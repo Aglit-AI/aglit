@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolveEmployeeDeviceInventory, resolveAssignedDeviceConnection, selectEmployeeDirectoryAssignments } from './registered-device-service';
-const workspace = { slug: 'example', workspaceId: 'workspace', remoteAccessAllowedEmailPatterns: ['allen@aglit.ai'] };
+import { resolveEmployeeDeviceInventory, resolveAssignedDeviceConnection, selectEmployeeDirectoryAssignments, selectEmployeeInventoryAssignments } from './registered-device-service';
+const workspace = { slug: 'example',  remoteAccessAllowedEmailPatterns: ['allen@aglit.ai'] };
 const legacyRegistry = [{
   employeeId: 'employee', deviceId: 'laptop', deviceName: 'Employee', platform: 'mac',
   remoteAccessAllowedEmailPatterns: ['allen@aglit.ai'], workspaces: [workspace],
@@ -19,12 +19,12 @@ const registry = {
   ],
 };
 const assignments = [{ employeeId: 'employee', agentId: 'agent', primaryLaptopDeviceId: 'laptop', additionalDeviceIds: ['phone'] }];
-const scope = { workspaceId: 'workspace', agentId: 'agent', primaryLaptopDeviceId: 'laptop' };
+const scope = {  agentId: 'agent', primaryLaptopDeviceId: 'laptop' };
 test('inventory binds employee, laptop, workspace, and exact assigned devices without exposing transports', () => {
  const result = resolveEmployeeDeviceInventory(registry, assignments, scope);
  assert.deepEqual(result.devices.map(device => device.deviceId), ['laptop', 'phone']);
  assert.equal(JSON.stringify(result).includes('private'), false);
- for (const overrides of [{workspaceId:'other'}, {agentId:'other'}, {primaryLaptopDeviceId:'other'}]) {
+ for (const overrides of [{}, {agentId:'other'}, {primaryLaptopDeviceId:'other'}]) {
   assert.throws(() => resolveEmployeeDeviceInventory(registry, assignments, {...scope,...overrides}));
  }
  assert.throws(() => resolveEmployeeDeviceInventory(registry, [{...assignments[0],additionalDeviceIds:['unregistered']}], scope), /Unregistered/);
@@ -69,6 +69,29 @@ test('directory validates visible employees and their manager chain without unre
     ['laptop', 'phone']
   );
   assert.throws(() => resolveEmployeeDeviceInventory(organizationRegistry, organizationAssignments, scope), /registered primary laptop/);
+  const scoped = selectEmployeeInventoryAssignments(organizationAssignments, scope);
+  assert.deepEqual(scoped.map(entry => entry.employeeId), ['owner', 'employee']);
+  assert.deepEqual(
+    resolveEmployeeDeviceInventory(organizationRegistry, scoped, scope).devices.map(device => device.deviceId),
+    ['laptop', 'phone']
+  );
+  assert.equal(
+    resolveAssignedDeviceConnection(
+      organizationRegistry, organizationAssignments, scope, 'phone', 'screen_view', 'laptop'
+    ).transport,
+    'ios_bridge'
+  );
+  assert.throws(() => resolveEmployeeDeviceInventory(registry, scoped, scope), /registered primary laptop/);
+  assert.throws(() => selectEmployeeInventoryAssignments(organizationAssignments, {
+    ...scope, primaryLaptopDeviceId: 'other-laptop',
+  }), /no unique/);
+  assert.throws(() => selectEmployeeInventoryAssignments([
+    ...organizationAssignments, { ...assignments[0], employeeId: 'duplicate' },
+  ], scope), /no unique/);
+  assert.throws(() => selectEmployeeInventoryAssignments([
+    ...organizationAssignments,
+    { ...assignments[0], employeeId: 'duplicate', primaryLaptopDeviceId: 'another-laptop' },
+  ], scope), /no unique/);
 });
 
 test('workspace assignment can change employee identity without changing device identity', () => {

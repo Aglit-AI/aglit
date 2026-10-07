@@ -12,17 +12,30 @@ $defs:
         description: Action to perform.
       taskId:
         type: string
-        description: Task ID to update.
+        description: Exact task ID in the authenticated team. Any team employee may update it regardless of reporting lines. Record completion only after inspecting the original acceptance evidence.
+      attention_reason:
+        type: [string, 'null']
+        minLength: 1
+        maxLength: 2000
+        description: Persist an actionable acceptance or review gap and exact remaining work in Needs attention without pausing execution. Null clears the gap after verification. Complete verified work with status=completed; completion clears attention. An assigned manager updates attention separately on its canonical manager record; employee execution edits use p1_employee.
       complexity:
         type: string
         enum: [low, medium, high]
         description: 'Reasoning complexity, independent of urgency or task size. When omitted, inherit the existing session setting or the code-owned workspace or agent default. An explicit value overrides that default. Low: ordinary feature work or summarizing websites. Medium: difficult debugging or reasoning. High: frontier research. Split large work into bounded outcomes at every level.'
+      reportHandoffPolicy:
+        type: string
+        enum: [hourly_persistent_chat]
+        description: Opt into one persistent, default-starred report chat for an hourly workspace task. Requires an hourly time trigger and p1_chat send_message entry point; preserves the existing chat and unfinished team tasks.
       name:
         type: string
         description: 'Task name. For agent-generated names, use 3-7 concise words (preferably <=50 characters), start with an imperative verb, and name one observable outcome. Do not include IDs, status words, implementation-detail clauses, or chained outcomes. Preserve an exact name explicitly supplied by the user.'
       kind:
         type: string
         enum: [task, project]
+      icon:
+        type: [string, 'null']
+        enum: [folder, meeting, briefcase, rocket, code, chart, task, null]
+        description: Task/project header icon; null clears the custom choice on update.
       project_color:
         type: string
         pattern: '^#[0-9A-Fa-f]{6}$'
@@ -80,7 +93,7 @@ $defs:
           - active
           - paused
           - completed
-        description: Task status.
+        description: Task status. After inspecting original acceptance evidence, the assigned manager may set completed on the canonical delegated manager record; this does not rerun or stop the employee execution. Use p1_employee for delegated pauses, edits and continuation. A pause rejection does not prohibit manager acceptance.
       priority:
         type: string
         enum:
@@ -101,7 +114,7 @@ $defs:
         description: Terminal resolution reason. Use this to mark tasks resolved for reasons such as completed, cancelled, or duplicate without deleting audit history.
       resolutionNote:
         type: string
-        description: Short human-readable explanation for the task resolution.
+        description: Short human-readable explanation for the task resolution. For manager acceptance, record the original reviewed evidence and remaining limitations; preserve the employee owner, run and history.
       trigger:
         type: array
         description: Task trigger configuration (schedule, events, etc.).

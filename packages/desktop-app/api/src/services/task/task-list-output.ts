@@ -26,3 +26,25 @@ export const compactTaskForList = (task: Task): Task => {
 };
 
 export const compactTasksForList = (tasks: Task[]): Task[] => tasks.map(compactTaskForList);
+
+
+/** Agent navigation only. Exact get/get_run remains authoritative before mutations. */
+export function summarizeTaskForNavigation(task: Task): Record<string, unknown> {
+  const summary: Record<string, unknown> = {};
+  for (const key of ['id', 'ticketId', 'name', 'kind', 'status',
+    'requestedByEmail', 'parentTaskId', 'priority', 'resolution', 'attentionReason', 'chatSessionId',
+    'latestRunId', 'latestRunExecution', 'latestRunChatSessionId', 'latestRunStatus', 'latestRunStartedAt',
+    'latestRunFinishedAt', 'createdAt', 'updatedAt', 'nextRunAt',
+    'projectReference', 'chatTarget', 'percentageComplete', 'progress']) {
+    const value = (task as unknown as Record<string, unknown>)[key];
+    if (value !== undefined && (value !== null || key === 'attentionReason' || key === 'nextRunAt' || key === 'percentageComplete')) summary[key] = value;
+  }
+  if (task.description) {
+    summary.description = task.description.slice(0, 1200);
+    if (task.description.length > 1200) summary.descriptionTruncated = true;
+  }
+  if (typeof task.latestRunSummary === 'string') {
+    summary.latestRunSummary = task.latestRunSummary.slice(0, 600);
+  }
+  return summary;
+}

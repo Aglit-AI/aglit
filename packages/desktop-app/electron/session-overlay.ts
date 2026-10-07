@@ -677,7 +677,6 @@ export async function enableSessionOverlay(
   agentName?: string,
   introductionPhrases?: string[],
   examplePhrases?: string[],
-  examplePhraseTagFilter?: string | string[],
   skipIntroPhrase?: boolean,
   hideLiveStreams?: boolean,
   summonMessage?: string,
@@ -711,7 +710,6 @@ export async function enableSessionOverlay(
         agentName,
         introductionPhrases,
         examplePhrases,
-        examplePhraseTagFilter,
         sessionContext: sessionContext ?? null,
         skipIntroPhrase,
         hideLiveStreams,
@@ -762,7 +760,6 @@ export async function enableSessionOverlay(
             agentName,
             introductionPhrases,
             examplePhrases,
-            examplePhraseTagFilter,
             sessionContext: sessionContext ?? null,
             skipIntroPhrase,
             hideLiveStreams,
@@ -921,7 +918,6 @@ export async function enableSessionOverlay(
       agentName, // may be undefined, will be resolved from store or fetched
       introductionPhrases,
       examplePhrases,
-      examplePhraseTagFilter,
       sessionContext: sessionContext ?? null,
       skipIntroPhrase, // Skip intro phrase when summoned via wake word with message
       hideLiveStreams,
@@ -2165,7 +2161,6 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         agentName,
         introductionPhrases,
         examplePhrases,
-        examplePhraseTagFilter,
         sessionContext,
         skipMinimize,
         skipIntroPhrase,
@@ -2180,7 +2175,6 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         agentName?: string;
         introductionPhrases?: string[];
         examplePhrases?: string[];
-        examplePhraseTagFilter?: string | string[];
         sessionContext?: string | null;
         skipMinimize?: boolean;
         skipIntroPhrase?: boolean;
@@ -2200,7 +2194,6 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
           agentName,
           introductionPhrases,
           examplePhrases,
-          examplePhraseTagFilter,
           skipIntroPhrase,
           hideLiveStreams,
           summonMessage,

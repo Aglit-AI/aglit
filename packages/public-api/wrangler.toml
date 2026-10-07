@@ -43,6 +43,9 @@ run_worker_first = true
 # Environment variables for main API worker
 [vars]
 ENVIRONMENT = "production"
+# Full app downloads: github bypasses R2; r2 serves only R2; unset reads R2 first.
+PUBLIC_API_DESKTOP_RELEASE_STORAGE = "github"
+PUBLIC_API_DESKTOP_RELEASE_ALLOW_GITHUB_FALLBACK = "1"
 GOOGLE_CLIENT_ID = "457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com"
 GOOGLE_IOS_CLIENT_ID = "457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com"
 GOOGLE_ANDROID_CLIENT_ID = "457287340016-3omr0jf3lfoeja2164ismgq2974531dg.apps.googleusercontent.com"
@@ -149,8 +152,14 @@ id = "f32cf82978244297becfaa91f60f542b"
 # Enable observability logs
 [observability]
 enabled = true
+# Persistent product audit records remain complete; sample diagnostic logs.
+head_sampling_rate = 0.1
 
 # Session handshakes require read-after-write consistency across worker colos.
+[[durable_objects.bindings]]
+name = "VM_RESTART_STATE"
+class_name = "VmRestartState"
+
 [[durable_objects.bindings]]
 name = "REALTIME_SESSION_STATE"
 class_name = "RealtimeSessionState"
@@ -158,3 +167,42 @@ class_name = "RealtimeSessionState"
 [[migrations]]
 tag = "realtime-session-state-v1"
 new_sqlite_classes = ["RealtimeSessionState"]
+
+# Per-user preferences require read-after-write consistency across devices.
+[[durable_objects.bindings]]
+name = "USER_CHAT_STARS"
+class_name = "UserChatStarState"
+
+[[migrations]]
+tag = "user-chat-stars-v1"
+new_sqlite_classes = ["UserChatStarState"]
+
+# Authenticated user-global notification stream and bounded reconnect replay.
+[[durable_objects.bindings]]
+name = "USER_NOTIFICATION_EVENTS"
+class_name = "UserNotificationEventState"
+
+[[migrations]]
+tag = "user-notification-events-v1"
+new_sqlite_classes = ["UserNotificationEventState"]
+
+# Opened-window layouts have separate retention from notification audit/delivery.
+[[kv_namespaces]]
+binding = "USER_OPENED_CHATS"
+id = "0dc03583264848d3b0971246fa33c05a"
+
+# Never overwrite merged fixes from an outdated task checkout.
+[build]
+command = "node ../../scripts/deploy/verify-public-api-release-source.cjs"
+# Per-team accepted memberships and invitation state require consistent authorization.
+[[durable_objects.bindings]]
+name = "TEAM_ACCESS_STATE"
+class_name = "TeamAccessState"
+
+[[migrations]]
+tag = "team-access-v1"
+new_sqlite_classes = ["TeamAccessState"]
+
+[[migrations]]
+tag = "vm-restart-state-v1"
+new_sqlite_classes = ["VmRestartState"]

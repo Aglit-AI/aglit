@@ -5,8 +5,23 @@ $defs:
       action:
         type: string
         const: type_text
+        description: Type into the exact browser target. There is no fixed overall typing time limit or 45-second deferred recovery deadline. Individual extension requests still have transport timeouts; configured hard tool limits and user cancellation still apply.
       text:
         type: string
+      typingDelayMs:
+        type: number
+        minimum: 0
+        maximum: 1000
+        default: 0
+        description: >-
+          Delay between characters in milliseconds (maximum 1000 ms per character,
+          not a total execution time limit). Default 0 uses native text insertion
+          without intentional delay. Use a positive delay only when the site requires
+          human-like keyboard input. Expected duration is approximately character
+          count multiplied by typingDelayMs, plus dispatch overhead; long text can
+          take minutes. No fixed overall typing deadline applies unless a hard tool
+          limit is configured. Individual extension requests can still time out,
+          and the user can cancel.
       sensitive_text:
         type: boolean
         default: false

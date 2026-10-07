@@ -30,14 +30,25 @@
       "types": "./dist/device-registration.d.ts",
       "import": "./dist/device-registration.js",
       "require": "./dist/device-registration.js"
+    },
+    "./device-metadata-refresh": {
+      "types": "./dist/device-metadata-refresh.d.ts",
+      "import": "./dist/device-metadata-refresh.js",
+      "require": "./dist/device-metadata-refresh.js"
+    },
+    "./task-email-template": {
+      "types": "./dist/task-email-template.d.ts",
+      "import": "./dist/task-email-template.js",
+      "require": "./dist/task-email-template.js"
     }
   },
   "scripts": {
     "generate:api-types": "node ../../scripts/sync/sync-api-types.js",
     "generate:host-ios-bridge": "node ../../scripts/sync/sync-host-ios-bridge.js",
     "generate:public-api-types": "node ../../scripts/sync/sync-public-api-types.js",
+    "generate:invitation-runtime": "node ../../scripts/sync/sync-invitation-runtime-api.js",
     "generate:branding-assets": "node scripts/generate-branding-assets.js",
-    "generate:interfaces": "pnpm run generate:host-ios-bridge && pnpm run generate:api-types && pnpm run generate:public-api-types && node ../../scripts/sync/sync-runtime-api.js && node ../../scripts/sync/sync-agent-interface.js && node ../../scripts/sync/sync-tool-interface.js && node ../../scripts/sync/sync-task-interface.js",
+    "generate:interfaces": "pnpm run generate:host-ios-bridge && pnpm run generate:api-types && pnpm run generate:public-api-types && pnpm run generate:invitation-runtime && node ../../scripts/sync/sync-runtime-api.js && node ../../scripts/sync/sync-agent-interface.js && node ../../scripts/sync/sync-tool-interface.js && node ../../scripts/sync/sync-task-interface.js",
     "prebuild": "pnpm run generate:branding-assets && pnpm run generate:interfaces",
     "build": "tsc",
     "dev": "tsc",

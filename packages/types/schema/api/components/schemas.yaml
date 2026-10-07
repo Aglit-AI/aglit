@@ -292,9 +292,6 @@ components:
               type: string
             progressToken:
               type: string
-            hiddenFromConversation:
-              type: boolean
-              description: When true, tool execution will not be logged to the session timeline
         profiles:
           type: object
           description: Optional profile overrides
@@ -326,6 +323,10 @@ components:
       properties:
         streamId:
           type: string
+        registeredDeviceId:
+          type: string
+          minLength: 1
+          description: Backend-resolved assigned screen target. Routing context only; viewers must authorize it in the chat workspace.
         appId:
           type: string
         appName:
@@ -895,6 +896,13 @@ components:
           type: string
         ttsVoice:
           type: string
+        voiceGender:
+          type: string
+          enum: [feminine, masculine]
+          description: Configured employee voice gender. Omit for a neutral default; never infer from the employee name.
+        realtimeVoice:
+          type: string
+          description: Explicit OpenAI OAuth realtime voice preference. Validated against the gateway's supported voice catalog before call creation.
         ttsSpeed:
           type: number
           description: TTS speech speed multiplier (0.5-2.0, default 1.0)
@@ -1505,6 +1513,11 @@ components:
         pausedAction:
           type: object
           nullable: true
+        pendingApprovals:
+          type: array
+          description: Unresolved native tool approvals in this authorized conversation.
+          items:
+            type: object
         sessionContext:
           type: object
           additionalProperties: true
@@ -2150,17 +2163,188 @@ components:
           type: string
         agentId:
           type: string
-        workspaceId:
+    TaskRunExecution:
+      type: object
+      additionalProperties: false
+      readOnly: true
+      required: [runId, state, isActive]
+      description: Exact durable execution evidence for the latest run. Independent of task/run lifecycle and never persisted by this read projection.
+      properties:
+        runId:
           type: string
+        state:
+          type: string
+          enum: [waiting, starting, running, paused, succeeded, failed, cancelled, unavailable]
+        isActive:
+          type: boolean
+          description: Starting/running with a current owner and unexpired durable lease. A retained provider PID alone is not execution evidence.
+        reason:
+          type: string
+          description: Durable wait reason, or reply from the matching current paused-for-input event.
+        updatedAt:
+          type: string
+          format: date-time
+
+    CanonicalProgressScope:
+      type: object
+      additionalProperties: false
+      required: [taskId, revision, capturedAt, basis, itemIds]
+      properties:
+        taskId: { type: string, minLength: 1 }
+        revision: { type: string, minLength: 1 }
+        capturedAt: { type: string, format: date-time }
+        basis:
+          type: string
+          enum: [original_acceptance_todos, accepted_canonical_deliverables]
+        itemIds:
+          type: array
+          maxItems: 1000
+          uniqueItems: true
+          items: { type: string, minLength: 1 }
+        sessionId: { type: string }
+        agentId: { type: string }
+        scopeEvidenceId: { type: string }
+        capturedByAgentId: { type: string }
+    CanonicalDeliveryReview:
+      type: object
+      additionalProperties: false
+      required: [taskId, acceptedByAgentId, acceptedAt, evidenceId, decision]
+      properties:
+        taskId: { type: string, minLength: 1 }
+        acceptedByAgentId: { type: string, minLength: 1 }
+        acceptedAt: { type: string, format: date-time }
+        evidenceId: { type: string, minLength: 1 }
+        decision:
+          type: string
+          enum: [pending, accepted, rejected]
+        deployedAt: { type: string, format: date-time }
+        deploymentRecordedAt: { type: string, format: date-time }
+        deploymentEvidenceId: { type: string, minLength: 1 }
+        deploymentState:
+          type: string
+          enum: [deployed, not_deployed]
+    ProgressMeasure:
+      type: object
+      additionalProperties: false
+      required:
+        [percentageComplete, completed, total, basis, reason, asOf, sourceAsOf, scopeRevision]
+      properties:
+        percentageComplete:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 100
+          description: Canonical completed divided by the frozen original total. Null when evidence or a nonempty denominator is unavailable.
+        completed:
+          type: [integer, 'null']
+          minimum: 0
+        total:
+          type: [integer, 'null']
+          minimum: 0
+        basis:
+          type: string
+          enum:
+            [
+              original_acceptance_todos,
+              accepted_canonical_deliverables,
+              implementation,
+              review,
+              deployment,
+            ]
+        reason:
+          type: [string, 'null']
+          description: Machine-readable explanation when percentageComplete is unavailable.
+        asOf:
+          type: string
+          format: date-time
+          description: Time this authorized projection was observed.
+        sourceAsOf:
+          type: [string, 'null']
+          format: date-time
+          description: Latest timestamp of the canonical evidence used; null when unavailable.
+        scopeRevision:
+          type: [string, 'null']
+          description: Immutable original acceptance scope identity; scope additions never silently change its denominator.
+    WorkProgress:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          percentageComplete,
+          completed,
+          total,
+          basis,
+          reason,
+          asOf,
+          sourceAsOf,
+          scopeRevision,
+          implementation,
+          review,
+          deployment,
+        ]
+      properties:
+        percentageComplete:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 100
+          description: Canonical completed divided by the frozen original total. Null when evidence or a nonempty denominator is unavailable.
+        completed:
+          type: [integer, 'null']
+          minimum: 0
+        total:
+          type: [integer, 'null']
+          minimum: 0
+        basis:
+          type: string
+          enum:
+            [
+              original_acceptance_todos,
+              accepted_canonical_deliverables,
+              implementation,
+              review,
+              deployment,
+            ]
+        reason:
+          type: [string, 'null']
+          description: Machine-readable explanation when percentageComplete is unavailable.
+        asOf:
+          type: string
+          format: date-time
+          description: Time this authorized projection was observed.
+        sourceAsOf:
+          type: [string, 'null']
+          format: date-time
+          description: Latest timestamp of the canonical evidence used; null when unavailable.
+        scopeRevision:
+          type: [string, 'null']
+          description: Immutable original acceptance scope identity; scope additions never silently change its denominator.
+        implementation:
+          $ref: '#/components/schemas/ProgressMeasure'
+        review:
+          $ref: '#/components/schemas/ProgressMeasure'
+        deployment:
+          $ref: '#/components/schemas/ProgressMeasure'
     Task:
       type: object
       additionalProperties: true
       required: [id, name, status, trigger, sequence, createdAt, updatedAt]
       properties:
+        percentageComplete:
+          type: [number, 'null']
+          readOnly: true
+          minimum: 0
+          maximum: 100
+          description: Canonical progress percentage, identical to progress.percentageComplete. Never derived from run labels.
+        progress:
+          readOnly: true
+          $ref: '#/components/schemas/WorkProgress'
         kind:
           type: string
           enum: [task, project]
           description: Project tasks share task identity, chat, and lifecycle. Omitted on legacy tasks means task.
+        icon:
+          type: string
+          enum: [folder, meeting, briefcase, rocket, code, chart, task]
+          description: Persisted task/project header icon. Standups use meeting.
         projectColor:
           type: string
           pattern: '^#[0-9A-Fa-f]{6}$'
@@ -2205,19 +2389,26 @@ components:
           type: string
         ticketId:
           type: string
-          description: Stable workspace ticket identifier for this task, for example AGLE-1.
+          description: Stable team ticket identifier for this task, for example AGLE-1.
         ticketNumber:
           type: integer
-          description: Monotonic workspace-local ticket number used to build ticketId.
+          description: Monotonic team-local ticket number used to build ticketId.
         delegatedExecution:
           readOnly: true
           $ref: '#/components/schemas/DelegatedTaskExecution'
-        workspaceId:
-          type: string
-          description: Workspace that owns the task and its ticket counter.
         chatSessionId:
           type: string
           description: Chat session mapped to this task, when the task represents a chat.
+        latestRunId:
+          type: string
+          readOnly: true
+        latestRunExecution:
+          readOnly: true
+          $ref: '#/components/schemas/TaskRunExecution'
+        reportHandoffPolicy:
+          type: string
+          enum: [hourly_persistent_chat]
+          description: Explicit opt-in for an hourly chat report whose audited handoff completes each occurrence while feature-work todos remain open in one persistent task chat.
         chatTarget:
           readOnly: true
           $ref: '#/components/schemas/TaskChatTarget'
@@ -2234,6 +2425,33 @@ components:
         parentTaskId:
           type: string
           description: Parent task identifier used for task hierarchy display.
+        projectReference:
+          type: object
+          readOnly: true
+          additionalProperties: false
+          required: [status]
+          description: Read-only Project ancestry resolved from authorized tasks in this workspace. Does not change parentTaskId. Missing, ambiguous, cyclic or inaccessible ancestry is unavailable; absent field means not yet resolved.
+          properties:
+            status:
+              type: string
+              enum: [project, none, unavailable]
+            parentKind:
+              type: string
+              enum: [task, project]
+              description: Kind of the authorized immediate parent; legacy missing kind is task.
+            parentId:
+              type: string
+              description: Canonical ID of the authorized immediate parent.
+            projectId:
+              type: string
+              description: Canonical ID of the authorized ancestor Project.
+            projectName:
+              type: string
+            projectColor:
+              type: string
+            projectIcon:
+              type: string
+              enum: [folder, meeting, briefcase, rocket, code, chart, task]
         cycleStartDate:
           type: string
           format: date
@@ -2263,6 +2481,10 @@ components:
                 enum: [physical_iphone]
               id:
                 type: string
+        attentionReason:
+          type: string
+          nullable: true
+          description: Persisted actionable acceptance or review gap. Shown in Needs attention without pausing execution; null clears the gap after verification.
         waitingReason:
           type: string
           nullable: true
@@ -2364,6 +2586,10 @@ components:
         kind:
           type: string
           enum: [task, project]
+        icon:
+          type: string
+          enum: [folder, meeting, briefcase, rocket, code, chart, task]
+          description: Persisted task/project header icon. Standups use meeting.
         projectColor:
           type: string
           pattern: '^#[0-9A-Fa-f]{6}$'
@@ -2385,12 +2611,13 @@ components:
           type: boolean
         systemTaskKey:
           type: string
-        workspaceId:
-          type: string
-          description: Workspace that owns the task and its ticket counter.
         chatSessionId:
           type: string
           description: Chat session mapped to this task, when the task represents a chat.
+        reportHandoffPolicy:
+          type: string
+          enum: [hourly_persistent_chat]
+          description: Explicit opt-in for one persistent hourly report chat and report-only occurrence handoff.
         requestedByEmail:
           type: string
           format: email
@@ -2443,9 +2670,18 @@ components:
       type: object
       additionalProperties: true
       properties:
+        attentionReason:
+          type: string
+          nullable: true
+          description: Record an actionable acceptance or review gap without pausing the task; null clears it. Completion clears existing attention.
         kind:
           type: string
           enum: [task, project]
+        icon:
+          type: string
+          nullable: true
+          enum: [folder, meeting, briefcase, rocket, code, chart, task]
+          description: Persisted task/project header icon. Standups use meeting.
         projectColor:
           type: string
           pattern: '^#[0-9A-Fa-f]{6}$'
@@ -2467,13 +2703,14 @@ components:
           type: boolean
         systemTaskKey:
           type: string
-        workspaceId:
-          type: string
-          description: Workspace that owns the task and its ticket counter.
         chatSessionId:
           type: string
           nullable: true
           description: Chat session mapped to this task, when the task represents a chat.
+        reportHandoffPolicy:
+          type: string
+          enum: [hourly_persistent_chat]
+          description: Explicit opt-in for one persistent hourly report chat and report-only occurrence handoff.
         requestedByEmail:
           type: string
           format: email

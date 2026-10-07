@@ -17,7 +17,6 @@ import type { Provider, SessionTodoItem } from '@aglit-ai/types';
 import { ListChecks, Loader2, Send } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
-import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
 import { normalizePendingAttachments, useAttachmentStore } from '../../../stores/attachmentStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
@@ -37,11 +36,9 @@ import {
   getFilesFromFileList,
   resolveAttachmentPreview,
 } from './chatInputAttachmentUtils';
-import {
-  resolveChatInputPlaceholder,
-  resolveChatInputPlaceholderHints,
-} from './chatInputPlaceholder';
+import { resolveChatInputPlaceholder } from './chatInputPlaceholder';
 import { resolveChatInputPrimaryActionMode } from './chatInputPrimaryAction';
+import { useMobileChatViewport } from './useMobileChatViewport';
 import { useMobileVoiceComposerFocus } from './useMobileVoiceComposerFocus';
 
 type MobileChatLaunchIntentPayload = {
@@ -165,6 +162,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   };
 
   const { t } = useTypedTranslation();
+  useMobileChatViewport();
   const { error: showError } = useToast();
   const requestVoiceStart = useVoiceSessionStore(state => state.requestVoiceStart);
   const requestVoiceStop = useVoiceSessionStore(state => state.requestVoiceStop);
@@ -209,18 +207,14 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     activeSessionEntry?.hasPendingApproval,
   ]);
   const isSending = isStreaming;
-  const placeholderHints = useMemo(
-    () => resolveChatInputPlaceholderHints(suggestions?.examplePhrases),
-    [suggestions?.examplePhrases]
-  );
-  const rotatingPlaceholder = useIntervalRotation(placeholderHints, 8000);
+  // This panel belongs to existing chats, including empty/task chats. The
+  // explicit new-chat page owns example rotation in NewChatComposer.
   const resolvedPlaceholder = useMemo(
     () =>
       resolveChatInputPlaceholder({
         explicitPlaceholder: placeholder,
-        rotatingPlaceholder,
       }),
-    [placeholder, rotatingPlaceholder]
+    [placeholder]
   );
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
   const lastHandledTodoDialogRequestRef = useRef<{ sessionId: string; nonce: number } | null>(null);
@@ -306,17 +300,19 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     if (learnedSuggestions.length > 0) {
       return learnedSuggestions;
     }
-    return sanitizeSuggestionList(suggestions?.examplePhrases);
+    return [];
   }, [
     suggestions?.awaitingUserMessage,
-    suggestions?.examplePhrases,
     suggestions?.followUpSuggestions,
     suggestions?.learnedSuggestions,
     suggestions?.prewarmSuggestions,
   ]);
   const hasSuggestedFollowUps = visibleFollowUpSuggestions.length > 0;
   const canQueueCurrentMessage =
-    !todo?.queueing && todo?.queueDisabled !== true && trimmedMessage.length > 0;
+    !todo?.queueing &&
+    todo?.queueDisabled !== true &&
+    trimmedMessage.length > 0 &&
+    pendingAttachments.length === 0;
   const enqueuePendingMessage = todo?.onQueuePendingMessage ?? todo?.onEnqueueClick;
   useEffect(() => {
     const lastHandled = lastHandledTodoDialogRequestRef.current;
@@ -433,8 +429,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     setQueueDialogOpen(false);
   }, [sessionId]);
   const isInlineLayout = layout === 'inline';
+  // A sub-16px editable field makes iPhone Safari zoom and clip the action buttons.
   const textareaBaseClasses =
-    'chat-input-textarea-theme min-w-0 flex-1 rounded-xl border text-sm leading-5 resize-none transition-colors pointer-events-auto focus:outline-none';
+    'chat-input-textarea-theme min-w-0 flex-1 rounded-xl border text-base sm:text-sm leading-5 resize-none transition-colors pointer-events-auto focus:outline-none';
   const hasContent = followUpMessage.trim().length > 0;
   const textareaSizeClasses = hasContent
     ? isInlineLayout
@@ -444,11 +441,15 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       ? 'min-h-10 px-3 py-2 overflow-y-auto'
       : 'min-h-9 px-3 py-2 overflow-y-auto';
   const hasAttachment = pendingAttachments.length > 0;
-  const shouldShowSpeakAction = !hasContent && !hasAttachment && !onAbort && !activeSessionHasRun;
+  const keepVoiceAction = isVoiceActive && !hasContent && !hasAttachment;
+  const shouldShowSpeakAction =
+    keepVoiceAction || (!hasContent && !hasAttachment && !onAbort && !activeSessionHasRun);
   const primaryActionMode = resolveChatInputPrimaryActionMode({
     hasAbortAction: Boolean(onAbort),
     canEnqueueMessage: shouldShowEnqueueButton,
+    hasPendingAttachments: hasAttachment,
     showSpeakAction: shouldShowSpeakAction,
+    keepVoiceAction,
   });
   const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
   const actionButtonSizeClass = isInlineLayout
@@ -723,6 +724,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               isInlineLayout={isInlineLayout}
               isSending={isSending}
               isStreaming={isStreaming}
+              // Existing chats accept attachment follow-ups during a response.
+              allowWhileStreaming
               attachmentOverride={attachment as AttachmentProps | undefined}
               allowAppCapture={allowAppCapture}
               allowCameraCapture={allowCameraCapture}
@@ -822,6 +825,15 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                     audioLevel={audioLevel}
                     size={isInlineLayout ? 34 : 32}
                     isVoiceMode={isVoiceActive}
+                    captureConfirmed={recordingState === 'recording'}
+                    iconOnly
+                    label={
+                      recordingState === 'recording'
+                        ? 'Microphone on · End voice session'
+                        : isVoiceActive
+                          ? 'Voice session active · End voice session'
+                          : 'Start voice session'
+                    }
                   />
                 ) : (
                   <button

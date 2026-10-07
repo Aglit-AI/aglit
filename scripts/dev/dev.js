@@ -8,7 +8,7 @@ const root = path.join(__dirname, '..', '..');
 function selectDevCommands({ platform = process.platform } = {}) {
   const isWin = platform === 'win32';
   return {
-    command: isWin ? 'node' : 'sh',
+    command: isWin ? 'node' : 'bash',
     args: [
       isWin
         ? path.join('scripts', 'dev', 'dev-windows-terminal.js')

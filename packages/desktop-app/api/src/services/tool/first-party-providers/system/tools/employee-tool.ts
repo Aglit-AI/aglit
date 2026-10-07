@@ -1,3 +1,4 @@
+import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 import type { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
@@ -8,11 +9,17 @@ import {
   type EmployeeTaskReference,
 } from '../../../../devices/employee-task-dispatch';
 import { scopeEmployeeTaskResult } from '../../../../devices/employee-task-result';
+import { listEmployeeTasks } from '../../../../devices/employee-task-discovery';
+import { requestEmployeeVmRestart } from '../../../../devices/employee-vm-restart';
+import { validateGeneratedToolInput } from '../../../tool-input-schema-validation';
 import { TaskService } from '../../../../task/task-service';
 import { container } from 'tsyringe';
+import { TASK_APPROVAL_ACTIONS } from '../../../../task/task-approval-oversight';
 
 const EMPLOYEE_ACTIONS = new Set([
+  'restart_vm',
   'list',
+  'list_tasks',
   'computer_load',
   'create',
   'continue',
@@ -24,9 +31,13 @@ const EMPLOYEE_ACTIONS = new Set([
   'resume',
   'pause_until',
   'cancel',
+  'list_pending_approvals',
+  'approve_pending_tool',
+  'reject_pending_tool',
 ]);
 
 const EMPLOYEE_ID_REQUIRED = new Set([
+  'restart_vm',
   'computer_load',
   'create',
   'continue',
@@ -38,6 +49,9 @@ const EMPLOYEE_ID_REQUIRED = new Set([
   'resume',
   'pause_until',
   'cancel',
+  'list_pending_approvals',
+  'approve_pending_tool',
+  'reject_pending_tool',
 ]);
 
 const recoveredDraftHasNoRun = (result: CallToolResult): boolean => {
@@ -77,7 +91,7 @@ export class EmployeeTool extends BaseTool {
   }
 
   get shortDescription(): string {
-    return 'List teammates and delegate work to employee laptops';
+    return 'Discover team tasks, delegate work, and restart same-team employee VMs';
   }
 
   get categories(): string[] {
@@ -88,18 +102,46 @@ export class EmployeeTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (args.action === 'restart_vm') {
+      if (!validateGeneratedToolInput('p1_employee', args).ok)
+        return this.createErrorResult('Invalid employee restart input.');
+      return this.createSuccessResult(await requestEmployeeVmRestart(
+        args.employee_id as string,
+        typeof args.request_id === 'string' ? args.request_id : undefined,
+        context
+      ));
+    }
+    args = omitRetiredWorkspaceSelectors(args);
     const action = typeof args.action === 'string' ? args.action : '';
+    if (TASK_APPROVAL_ACTIONS.has(action) && !validateGeneratedToolInput('p1_employee', args).ok)
+      return this.createErrorResult('Invalid scoped employee approval input.');
+    if (action === 'list_tasks') {
+      const validation = validateGeneratedToolInput('p1_employee', args);
+      if (!validation.ok) return this.createErrorResult('Invalid employee task discovery input');
+      const discoveryArgs = Object.fromEntries(
+        [
+          'action',
+          'employee_id',
+          'search',
+          'status',
+          'project_id',
+          'limit',
+          'cursor',
+          'view',
+          'read_task',
+        ]
+          .filter(key => args[key] !== undefined)
+          .map(key => [key, args[key]])
+      );
+      return this.createSuccessResult(await listEmployeeTasks(discoveryArgs, context));
+    }
     if (!action || !EMPLOYEE_ACTIONS.has(action)) {
       return this.createErrorResult(
-        'action is required. Valid p1_employee actions: list, computer_load, create, continue, run, get, get_run, list_runs, update, resume, pause_until, cancel. Local tasks stay on p1_task.'
+        'action is required. Valid p1_employee actions: list, list_tasks, computer_load, restart_vm, create, continue, run, get, get_run, list_runs, update, resume, pause_until, cancel. Local tasks stay on p1_task.'
       );
     }
     if (action === 'list') {
-      const roster = await listManagedEmployees(
-        context,
-        typeof args.workspace_id === 'string' ? args.workspace_id : undefined,
-        args.include_capacity === true
-      );
+      const roster = await listManagedEmployees(context, args.include_capacity === true);
       return this.createSuccessResult({ ...roster, action: 'list' });
     }
     if (EMPLOYEE_ID_REQUIRED.has(action) && typeof args.employee_id !== 'string') {

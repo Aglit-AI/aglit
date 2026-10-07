@@ -22,7 +22,6 @@ export type RemoteDesktopDevice = {
   registeredAt?: string;
   lastSeen?: string;
   lastUpdated?: string;
-  managedWorkspaces?: RemoteManagedWorkspace[];
   specs?: {
     architecture?: string;
     osVersion?: string;
@@ -30,20 +29,8 @@ export type RemoteDesktopDevice = {
     cpuCores?: number;
     memoryGb?: number;
     storageGb?: number;
+    storageFreeGb?: number;
   };
-};
-
-export type RemoteManagedWorkspace = {
-  slug?: string;
-  workspaceId?: string;
-  companyId?: string;
-  companyName?: string;
-  companyLogoUrl?: string;
-  primaryAssistantAgentId?: string;
-  primaryAssistantName?: string;
-  primaryAssistantShortDescription?: string;
-  primaryAssistantExamplePhrases?: string[];
-  remoteAccessAllowedEmailPatterns?: string[];
 };
 
 export type RemoteSessionRecord = {

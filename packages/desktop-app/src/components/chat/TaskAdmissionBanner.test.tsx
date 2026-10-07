@@ -22,6 +22,20 @@ jest.mock('../../hooks/useToolsAPI', () => ({
 }));
 
 describe('TaskAdmissionBanner', () => {
+  it('shows the full not-started banner for a task with a chat and no runs', () => {
+    const { useQuery } = jest.requireMock('@tanstack/react-query');
+    useQuery.mockReturnValueOnce({
+      isLoading: false,
+      data: { task: { status: 'draft' }, hasRun: false, durableState: {}, activeTasks: [] },
+    });
+    render(
+      <TaskAdmissionBanner taskId="draft-task" sessionId="reserved-chat" agentId="root-agent" />
+    );
+    expect(screen.getByText('Task has not started yet')).toBeInTheDocument();
+    expect(screen.getByText('Send a message here to start this task.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Review' })).toBeInTheDocument();
+  });
+
   it('hides paused tasks in the chat even when the execution is interrupted', () => {
     const { useQuery } = jest.requireMock('@tanstack/react-query');
     useQuery.mockReturnValueOnce({
@@ -44,6 +58,26 @@ describe('TaskAdmissionBanner', () => {
 
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
+  });
+
+  it('hides a user stop with stale active task metadata and shows a later system interruption', () => {
+    const { useQuery } = jest.requireMock('@tanstack/react-query');
+    const data = { task: { status: 'active' }, durableState: {}, activeTasks: [] };
+    useQuery.mockReturnValueOnce({ isLoading: false, data });
+    const props = {
+      taskId: 'stopped-task',
+      sessionId: 'session-id',
+      agentId: 'employee-agent',
+      executionStatus: 'interrupted',
+    };
+    const view = render(<TaskAdmissionBanner {...props} userStopped />);
+    expect(screen.queryByText('Task paused')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
+
+    useQuery.mockReturnValueOnce({ isLoading: false, data });
+    view.rerender(<TaskAdmissionBanner {...props} userStopped={false} />);
+    expect(screen.getByText('Task paused')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Review' })).toBeInTheDocument();
   });
 
   it('shows a retry wait when an earlier run failed', () => {

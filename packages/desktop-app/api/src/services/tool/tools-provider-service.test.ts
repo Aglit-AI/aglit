@@ -97,6 +97,7 @@ describe('ToolsProviderService Integration', () => {
       mockStreamingInterceptor,
       undefined,
       undefined,
+      undefined,
       mockSemanticService
     );
   });
@@ -160,6 +161,20 @@ describe('ToolsProviderService Integration', () => {
   });
 
   describe('executeTool', () => {
+    it.each([
+      ['p1_todo', 'mark_done'], ['p1_todo', 'view'], ['p1_system', 'respond_to_user'],
+    ])('preserves action-specific hints without adding completion policy (%s %s)', async (toolId, action) => {
+      mockFirstParty.getProviderDescriptors.mockResolvedValue([
+        { id: 'p1', displayName: 'First Party', originalId: 'system', type: 'first-party' },
+      ]);
+      mockFirstParty.executeTool.mockResolvedValue({
+        content: [{ type: 'text', text: 'executed' }],
+        _meta: { x_aglit_ai_hint: 'Action-specific guidance', result: { items: [{ status: 'pending' }] } },
+      });
+      const result = await service.executeTool(toolId, { action }, { sessionId: 'hint-check', agentId: 'root-agent' } as any);
+      expect(result._meta?.x_aglit_ai_hint).toBe('Action-specific guidance');
+    });
+
     it.each(
       ['agent_coordination', 'task_provider_recovery', 'hidden_queued_user_message'].flatMap(
         source => [false, true].map(withHuman => ({ source, withHuman }))
@@ -358,7 +373,7 @@ describe('ToolsProviderService Integration', () => {
 
       expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeGreaterThan(20480);
       expect(result._meta?.x_aglit_ai_tool_response_truncated).toBeUndefined();
-      expect((result as any).metadata).toEqual({
+      expect((result as any).metadata).toMatchObject({
         giantPreview: 'Y'.repeat(150_000),
       });
     });
@@ -389,6 +404,7 @@ describe('ToolsProviderService Integration', () => {
         mockStreamingInterceptor,
         undefined,
         pendingService as any,
+        undefined,
         mockSemanticService
       );
 
@@ -427,6 +443,7 @@ describe('ToolsProviderService Integration', () => {
         mockStreamingInterceptor,
         undefined,
         pendingService as any,
+        undefined,
         mockSemanticService
       );
 
@@ -440,7 +457,7 @@ describe('ToolsProviderService Integration', () => {
         {
           sessionId: 'abc',
           source: 'mcp_stdio',
-          metadata: { hiddenFromConversation: true },
+          metadata: {  },
         } as any
       );
 
@@ -467,6 +484,7 @@ describe('ToolsProviderService Integration', () => {
           mockStreamingInterceptor,
           undefined,
           pendingService as any,
+          undefined,
           mockSemanticService
         );
         const result = await pendingAwareService.executeTool(
@@ -508,6 +526,7 @@ describe('ToolsProviderService Integration', () => {
         mockStreamingInterceptor,
         undefined,
         pendingService as any,
+        undefined,
         mockSemanticService
       );
 
@@ -557,6 +576,7 @@ describe('ToolsProviderService Integration', () => {
         mockStreamingInterceptor,
         undefined,
         pendingService as any,
+        undefined,
         mockSemanticService
       );
 
@@ -610,6 +630,7 @@ describe('ToolsProviderService Integration', () => {
           mockStreamingInterceptor,
           undefined,
           pendingService as any,
+          undefined,
           mockSemanticService
         );
 

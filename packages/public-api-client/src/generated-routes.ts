@@ -1,6 +1,14 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 
 export interface GeneratedPublicApiRoutes {
+  '/companies/email-access': {
+    input: {
+  "email": string;
+};
+    output: {
+  "allowed": boolean;
+};
+  };
   '/companies/join-options': {
     input: {};
     output: components['schemas']['GenericObject'];
@@ -29,13 +37,64 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['PublicApiCompanyRolesResponse'];
   };
+  '/companies/me/team-invitations': {
+    input: {};
+    output: {
+  "invitations": components['schemas']['PublicApiTeamInvitation'][];
+};
+  };
   '/companies/members': {
     input: {};
     output: components['schemas']['GenericObject'];
   };
+  '/companies/teams/:teamId/accept': {
+    input: {
+  "teamId": string;
+};
+    output: components['schemas']['PublicApiTeamInvitation'];
+  };
+  '/companies/teams/:teamId/access': {
+    input: {
+  "teamId": string;
+} | {
+  "teamId": string;
+} & {
+  "action": "invite" | "approve_invite" | "reject_invite" | "add_pattern" | "revoke" | "remove_pattern" | "retry_invitation";
+  "value": string;
+  "reason"?: string;
+  "requestId"?: string;
+};
+    output: components['schemas']['PublicApiTeamAccess'];
+  };
   '/demo-requests': {
     input: components['schemas']['PublicApiDemoRequest'];
     output: components['schemas']['PublicApiDemoRequestResponse'];
+  };
+  '/device-recovery/poll': {
+    input: Record<string, unknown>;
+    output: {
+  "restart": components['schemas']['PublicApiVmRestart'] | unknown;
+};
+  };
+  '/device-recovery/restarts': {
+    input: {
+  "employee_id": string;
+  "request_id": string;
+};
+    output: components['schemas']['PublicApiVmRestart'];
+  };
+  '/device-recovery/result': {
+    input: {
+  "request_id": string;
+  "status": "restart_started" | "failed";
+};
+    output: components['schemas']['PublicApiVmRestart'];
+  };
+  '/devices/heartbeat': {
+    input: components['schemas']['PublicApiDeviceHeartbeatRequest'];
+    output: {
+  "success": boolean;
+};
   };
   '/models/:proxyPath': {
     input: {
@@ -48,6 +107,7 @@ export interface GeneratedPublicApiRoutes {
   '/models/voice/realtime': {
     input: {
   "sdp": string;
+  "voice"?: "juniper" | "maple" | "spruce" | "ember" | "vale" | "breeze" | "arbor" | "sol" | "cove";
 };
     output: {
   "sdp": string;
@@ -84,6 +144,12 @@ export interface GeneratedPublicApiRoutes {
   '/users/me': {
     input: {};
     output: components['schemas']['GenericObject'] | components['schemas']['PublicApiUserResponse'];
+  };
+  '/users/me/chat-stars': {
+    input: {} | components['schemas']['PublicApiChatStarChoice'];
+    output: {
+  "choices": components['schemas']['PublicApiChatStarChoice'][];
+} | components['schemas']['PublicApiChatStarChoice'];
   };
   '/users/me/delete-account': {
     input: {};
@@ -135,6 +201,14 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
+  '/users/me/opened-chats': {
+    input: {} | {
+  "chats": components['schemas']['PublicApiOpenedChat'][];
+};
+    output: components['schemas']['PublicApiOpenedChatLayoutResponse'] | {
+  "saved": boolean;
+};
+  };
   '/users/me/push/devices': {
     input: {} | components['schemas']['PublicApiPushDeviceRegistrationRequest'];
     output: components['schemas']['GenericObject'] | components['schemas']['PublicApiPushDeviceRegistrationResponse'];
@@ -178,7 +252,6 @@ export interface GeneratedPublicApiRoutes {
   "agentId": string;
   "sessionId": string;
   "deviceId": string;
-  "workspaceId": string;
   "taskId"?: string;
   "taskName"?: string;
   "ticketId"?: string;
@@ -191,6 +264,12 @@ export interface GeneratedPublicApiRoutes {
   '/users/me/push/notifications/latest': {
     input: {};
     output: components['schemas']['GenericObject'];
+  };
+  '/users/me/push/notifications/stream': {
+    input: {
+  "after"?: string;
+};
+    output: unknown;
   };
   '/users/me/push/preferences': {
     input: {} | components['schemas']['PublicApiPushNotificationPreferencesUpdateRequest'];
@@ -319,6 +398,12 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
+  '/me/push/notifications/stream': {
+    input: {
+  "after"?: string;
+};
+    output: unknown;
+  };
   '/me/push/preferences': {
     input: {} | components['schemas']['PublicApiPushNotificationPreferencesUpdateRequest'];
     output: components['schemas']['PublicApiPushNotificationPreferencesResponse'];
@@ -432,6 +517,14 @@ export type GeneratedPublicApiRouteSpec = {
 };
 
 export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
+  '/companies/email-access': {
+    pathTemplate: '/companies/email-access',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["email"],
+  },
   '/companies/join-options': {
     pathTemplate: '/companies/join-options',
     method: 'GET',
@@ -480,10 +573,34 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: null,
   },
+  '/companies/me/team-invitations': {
+    pathTemplate: '/companies/me/team-invitations',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
   '/companies/members': {
     pathTemplate: '/companies/members',
     method: 'GET',
     methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/companies/teams/:teamId/accept': {
+    pathTemplate: '/companies/teams/:teamId/accept',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/companies/teams/:teamId/access': {
+    pathTemplate: '/companies/teams/:teamId/access',
+    method: 'GET',
+    methods: ["GET","POST"],
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
@@ -495,6 +612,38 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["email","requestType","maxAnnualCommitUsd","computerCount","workflowDescription","workflowFrequency"],
+  },
+  '/device-recovery/poll': {
+    pathTemplate: '/device-recovery/poll',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: [],
+  },
+  '/device-recovery/restarts': {
+    pathTemplate: '/device-recovery/restarts',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["employee_id","request_id"],
+  },
+  '/device-recovery/result': {
+    pathTemplate: '/device-recovery/result',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["request_id","status"],
+  },
+  '/devices/heartbeat': {
+    pathTemplate: '/devices/heartbeat',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["platform","specs"],
   },
   '/models/:proxyPath': {
     pathTemplate: '/models/:proxyPath',
@@ -510,7 +659,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["sdp"],
+    requestBodyKeys: ["sdp","voice"],
   },
   '/subdomains/register-device': {
     pathTemplate: '/subdomains/register-device',
@@ -572,6 +721,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     pathTemplate: '/users/me',
     method: 'GET',
     methods: ["DELETE","GET","PUT"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/users/me/chat-stars': {
+    pathTemplate: '/users/me/chat-stars',
+    method: 'GET',
+    methods: ["GET","PUT"],
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
@@ -648,6 +805,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: null,
   },
+  '/users/me/opened-chats': {
+    pathTemplate: '/users/me/opened-chats',
+    method: 'GET',
+    methods: ["GET","PUT"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
   '/users/me/push/devices': {
     pathTemplate: '/users/me/push/devices',
     method: 'GET',
@@ -686,6 +851,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["GET"],
     target: 'api',
     responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/users/me/push/notifications/stream': {
+    pathTemplate: '/users/me/push/notifications/stream',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'text',
     requestBodyKeys: null,
   },
   '/users/me/push/preferences': {
@@ -894,6 +1067,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["GET"],
     target: 'root',
     responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/me/push/notifications/stream': {
+    pathTemplate: '/me/push/notifications/stream',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'text',
     requestBodyKeys: null,
   },
   '/me/push/preferences': {

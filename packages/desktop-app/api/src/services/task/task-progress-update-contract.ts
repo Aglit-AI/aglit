@@ -34,7 +34,8 @@ export const getTaskProgressIntervalMs = (): number => {
 export const resolveTaskProgressCheckpoint = async (
   runtime: DurableTaskRuntimeStore,
   context: ToolExecutionContext | undefined,
-  now = Date.now()
+  now = Date.now(),
+  includeInitialSpeak = false
 ): Promise<TaskProgressCheckpoint | null> => {
   const contextTaskId = readContextId(context, 'taskId');
   const contextRunId = readContextId(context, 'taskRunId');
@@ -63,8 +64,17 @@ export const resolveTaskProgressCheckpoint = async (
   const runId = run.id;
 
   const intervalMs = getTaskProgressIntervalMs();
-  const interval = Math.floor((now - startedAt) / intervalMs);
-  if (interval < 1) return null;
+  const initialEventKey = `task-progress:${taskId}:${runId}:0`;
+  const elapsedInterval = Math.floor((now - startedAt) / intervalMs);
+  // A retained start claim prevents duplicate delivery when the marker write fails.
+  // Once progress is due, do not let the missing marker pin every speak to interval zero.
+  const initialSpeak =
+    includeInitialSpeak &&
+    !(await runtime.getEvent(initialEventKey)) &&
+    (elapsedInterval < 1 ||
+      !(await runtime.getEvent(`task-start-speak:${taskId}:${runId}`)));
+  const interval = initialSpeak ? 0 : elapsedInterval;
+  if (interval < 1 && !initialSpeak) return null;
 
   const eventKey = `task-progress:${taskId}:${runId}:${interval}`;
   if (await runtime.getEvent(eventKey)) return null;
@@ -79,14 +89,6 @@ export const resolveTaskProgressCheckpoint = async (
     eventKey,
   };
 };
-
-export const buildTaskProgressHint = (checkpoint: TaskProgressCheckpoint): string =>
-  [
-    '[CRITICAL: SPOKEN TASK UPDATE REQUIRED]',
-    'You MUST call p1_system action="speak" now, before continuing work or sending a text-only update. Say one concise, useful status sentence. This is mandatory for delegated task acknowledgements, estimates, meaningful progress, and blockers; commentary text does not satisfy it. When fresh visual evidence materially shows the progress, inspect it first and include proof.imageAssetUri with the exact agent/session-scoped screenshot so the chat message and mobile notification show the same proof. Do not attach stale, ambient, irrelevant, blank, or uninspected images.',
-    `taskId=${checkpoint.taskId} runId=${checkpoint.runId} interval=${checkpoint.interval}`,
-    `startedAt=${checkpoint.startedAt} dueAt=${checkpoint.dueAt} cadenceMs=${checkpoint.intervalMs}`,
-  ].join('\n');
 
 export const buildTaskProgressContentEventKey = (input: {
   taskId: string;

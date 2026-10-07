@@ -1,33 +1,31 @@
+import {
+  type EmailTrigger,
+  type ToolPresentation,
+  buildRemoteBrowserRoutePath,
+  matchRemoteBrowserRoute,
+} from '@aglit-ai/types';
+import { renderAglitTaskEmail } from '@aglit-ai/types/task-email-template';
+import { EmailRoutingStore, type EmailRoute } from './email-routing-store';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import {
-  buildAglitEmailLogoHtml,
-  buildRemoteBrowserRoutePath,
-  matchRemoteBrowserRoute,
-  type EmailTrigger,
-  type ToolPresentation,
-} from '@aglit-ai/types';
-
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { PathManager } from '../../utils/path-manager';
-import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
-import { FileStorageManager } from '../core/file-storage-manager';
-import { AgentManagementService } from '../agent/agent-management-service';
-import { resolveEnterpriseAgentDisplayName } from '../agent/enterprise-agent-display-name';
-import { getManagedResourcesSnapshot } from '../workspace/workspace-service';
-import {
-  PUBLIC_CHAT_SESSION_TTL_MS,
-  RemoteAccessService,
-  getDeviceId,
-  getManagedRemoteAccessDeviceOverrides,
-} from '../remote/remote-access-service';
 import {
   createDesktopPublicApiClient,
   normalizePublicApiRefreshProvider,
 } from '../../utils/public-api-client';
+import { AgentManagementService } from '../agent/agent-management-service';
+import { resolveEnterpriseAgentDisplayName } from '../agent/enterprise-agent-display-name';
+import { FileStorageManager } from '../core/file-storage-manager';
+import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
+import {
+  PUBLIC_CHAT_SESSION_TTL_MS,
+  RemoteAccessService,
+} from '../remote/remote-access-service';
+import { getManagedResourcesSnapshot } from '../workspace/workspace-service';
 
 const EMAIL_EVENT_TYPES = new Set([
   'email.received',
@@ -46,11 +44,8 @@ const GMAIL_POLL_MAX_NEW_MESSAGE_DETAILS = 20;
 const GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS = 60 * 60_000;
 const GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS = 8 * 60 * 60_000;
 const GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS = 60_000;
-const DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX = 640;
-const DEFAULT_EMAIL_CARD_CONTENT_MAX_WIDTH_PX = 560;
 const EMAIL_RELAY_TARGET_FILENAME = 'email-relay-target.json';
 const EMAIL_AUDIT_SECRET_FILENAME = 'email-audit-secret.bin';
-const INBOUND_SESSION_RESOLUTION_CACHE_TTL_MS = 30_000;
 const DEFAULT_DEMO_GMAIL_EMAIL = 'allen@aglit.ai';
 const GMAIL_MONITORED_MAILBOX_REQUIRED_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -168,6 +163,7 @@ export interface EmailSessionRelayTarget {
   threadId: string;
   toEmail: string;
   replyMailboxEmail?: string;
+  senderMailboxEmail?: string;
   subject: string;
   sourceMessageId?: string;
   internetMessageId?: string;
@@ -205,6 +201,8 @@ export interface EmailAuditLink {
 }
 
 export interface EmailPostOptions {
+  expectedMailboxEmail?: string;
+  introduction?: { internetMessageId: string };
   attachments?: EmailRelayAttachment[];
   auditLink?: EmailAuditLink | null;
   agentName?: string;
@@ -215,6 +213,13 @@ export interface EmailPostOptions {
 
 export interface EmailPostResult {
   sent: boolean;
+  sentMessageId?: string;
+  sentThreadId?: string;
+  alreadySent?: boolean;
+  internetMessageId?: string;
+  fromEmail?: string;
+  toEmail?: string;
+  replyToEmail?: string;
   reason?:
     | 'no_target'
     | 'auth_missing'
@@ -340,19 +345,6 @@ function matchesCompanyDomain(emailDomain: string, companyId: string): boolean {
     normalizedEmailDomain === normalizedCompanyId ||
     normalizedEmailDomain.endsWith(`.${normalizedCompanyId}`)
   );
-}
-
-function buildEmailHeaderBrandImage(agentLabel: string): string {
-  const normalizedAgentLabel = normalizeEmailAgentLabel(agentLabel);
-  const altText = sanitizeMimeHeaderValue(normalizedAgentLabel || 'Aglit');
-  return `<span class="email-logo-wrap" style="display:inline-block;line-height:0;">${buildAglitEmailLogoHtml(
-    {
-      alt: altText,
-      width: 44,
-      height: 44,
-      style: 'display:block;width:44px;height:44px;object-fit:contain;border-radius:12px;',
-    }
-  )}</span>`;
 }
 
 function resolveEmailAgentLabelFromAddress(value: unknown): string | null {
@@ -621,14 +613,6 @@ function shouldUseDemoAccountEmailNotice(target: EmailSessionRelayTarget): boole
   return true;
 }
 
-function normalizeRemoteAccessDeviceId(value: unknown): string | null {
-  const trimmed = toNonEmptyString(value);
-  if (!trimmed || !/^[A-Za-z0-9_-]+$/.test(trimmed)) {
-    return null;
-  }
-  return trimmed;
-}
-
 function normalizeEmailCtaPhrases(phrases: EmailPostOptions['examplePhrases']): string[] {
   if (!Array.isArray(phrases)) {
     return [];
@@ -687,8 +671,7 @@ function deriveWorkspaceSubdomain(slug: string | undefined, companyId?: string):
   return normalized.length > 0 ? normalized : null;
 }
 
-function buildWorkspaceLink(
-  workspaceId: string,
+function buildTeamLink(
   slug?: string,
   companyId?: string,
   options?: {
@@ -696,7 +679,7 @@ function buildWorkspaceLink(
     runtimePath?: boolean;
   }
 ): string {
-  const params = new URLSearchParams({ workspaceId });
+  const params = new URLSearchParams();
   const trimmedDeviceId =
     typeof options?.deviceId === 'string' && options.deviceId.trim().length > 0
       ? options.deviceId.trim()
@@ -713,48 +696,38 @@ function buildWorkspaceLink(
   if (subdomain) {
     return `https://${subdomain}.aglit.ai${targetPath}?${query}`;
   }
-  return `${APP_BASE_URL}${targetPath}?${query}`;
+  return `${APP_BASE_URL}${targetPath}${query ? `?${query}` : ''}`;
 }
 
 function readUrlContext(value: string | null | undefined): {
   deviceId: string | null;
-  workspaceId: string | null;
 } {
   const trimmed = toNonEmptyString(value);
   if (!trimmed) {
-    return { deviceId: null, workspaceId: null };
+    return { deviceId: null };
   }
   try {
     const url = new URL(trimmed);
     const pathParts = url.pathname.split('/').filter(Boolean);
     const employeeRoute = matchRemoteBrowserRoute(url.pathname);
     const devicesIndex = pathParts.indexOf('devices');
-    const workspacesIndex = pathParts.indexOf('workspaces');
     const deviceId =
       toNonEmptyString(employeeRoute?.params.employeeId) ??
       toNonEmptyString(url.searchParams.get('deviceId')) ??
       (devicesIndex >= 0 ? toNonEmptyString(pathParts[devicesIndex + 1]) : null);
-    const workspaceId =
-      toNonEmptyString(url.searchParams.get('workspaceId')) ??
-      (workspacesIndex >= 0 ? toNonEmptyString(pathParts[workspacesIndex + 1]) : null);
-    return { deviceId, workspaceId };
+    return { deviceId };
   } catch {
-    return { deviceId: null, workspaceId: null };
+    return { deviceId: null };
   }
 }
 
 function buildMobileNativeDashboardDeepLink(context?: {
   deviceId?: string | null;
-  workspaceId?: string | null;
 }): string {
   const params = new URLSearchParams();
   const deviceId = toNonEmptyString(context?.deviceId);
-  const workspaceId = toNonEmptyString(context?.workspaceId);
   if (deviceId) {
     params.set('deviceId', deviceId);
-  }
-  if (workspaceId) {
-    params.set('workspaceId', workspaceId);
   }
   const query = params.toString();
   return `aglit-ai://dashboard${query ? `?${query}` : ''}`;
@@ -928,170 +901,6 @@ function buildToolApprovalEmailMarkdown(input: ToolApprovalEmailRequest): string
   return lines.join('\n');
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function renderInlineMarkdown(value: string): string {
-  let html = escapeHtml(value);
-  html = html.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_match, alt: string, src: string) => {
-    const trimmedSrc = src.trim();
-    const safeAlt = escapeHtml(alt?.trim() || 'Image');
-    if (/^(https?:\/\/|cid:)/i.test(trimmedSrc)) {
-      return `<img src="${escapeHtml(trimmedSrc)}" alt="${safeAlt}" />`;
-    }
-    return `<a href="${escapeHtml(trimmedSrc)}">${safeAlt}</a>`;
-  });
-  html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_match, label: string, href: string) => {
-    return `<a href="${escapeHtml(href.trim())}">${escapeHtml(label.trim())}</a>`;
-  });
-  html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
-  html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/__([^_]+)__/g, '<strong>$1</strong>');
-  html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-  html = html.replace(/_([^_]+)_/g, '<em>$1</em>');
-  return html;
-}
-
-function renderMarkdownTable(lines: string[]): string | null {
-  if (lines.length < 2) {
-    return null;
-  }
-  const divider = lines[1].trim();
-  if (!/^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(divider)) {
-    return null;
-  }
-
-  const parseRow = (line: string): string[] =>
-    line
-      .trim()
-      .replace(/^\|/, '')
-      .replace(/\|$/, '')
-      .split('|')
-      .map(cell => renderInlineMarkdown(cell.trim()));
-
-  const headerCells = parseRow(lines[0]);
-  const bodyRows = lines.slice(2).map(parseRow);
-  return [
-    '<table>',
-    '<thead><tr>',
-    ...headerCells.map(cell => `<th>${cell}</th>`),
-    '</tr></thead>',
-    '<tbody>',
-    ...bodyRows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join('')}</tr>`),
-    '</tbody>',
-    '</table>',
-  ].join('');
-}
-
-function renderMarkdownBlocks(markdown: string): string {
-  const normalized = normalizeLineEndings(
-    replaceLocalMarkdownImages(normalizeInlineImageMarkup(markdown))
-  ).trim();
-  if (!normalized) {
-    return '';
-  }
-
-  const lines = normalized.split('\n');
-  const blocks: string[] = [];
-  let index = 0;
-
-  while (index < lines.length) {
-    const rawLine = lines[index];
-    const line = rawLine.trim();
-
-    if (!line) {
-      index += 1;
-      continue;
-    }
-
-    if (line.startsWith('```')) {
-      const codeLines: string[] = [];
-      index += 1;
-      while (index < lines.length && !lines[index].trim().startsWith('```')) {
-        codeLines.push(lines[index]);
-        index += 1;
-      }
-      if (index < lines.length) {
-        index += 1;
-      }
-      blocks.push(`<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
-      continue;
-    }
-
-    const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
-    if (headingMatch?.[2]) {
-      const level = Math.min(6, headingMatch[1].length);
-      blocks.push(`<h${level}>${renderInlineMarkdown(headingMatch[2].trim())}</h${level}>`);
-      index += 1;
-      continue;
-    }
-
-    const tableCandidate: string[] = [];
-    let tableIndex = index;
-    while (
-      tableIndex < lines.length &&
-      lines[tableIndex].includes('|') &&
-      lines[tableIndex].trim()
-    ) {
-      tableCandidate.push(lines[tableIndex]);
-      tableIndex += 1;
-    }
-    const renderedTable = renderMarkdownTable(tableCandidate);
-    if (renderedTable) {
-      blocks.push(renderedTable);
-      index = tableIndex;
-      continue;
-    }
-
-    if (/^\s*[-*+]\s+/.test(rawLine)) {
-      const items: string[] = [];
-      while (index < lines.length && /^\s*[-*+]\s+/.test(lines[index])) {
-        items.push(lines[index].replace(/^\s*[-*+]\s+/, ''));
-        index += 1;
-      }
-      blocks.push(
-        `<ul>${items.map(item => `<li>${renderInlineMarkdown(item.trim())}</li>`).join('')}</ul>`
-      );
-      continue;
-    }
-
-    if (/^\s*\d+\.\s+/.test(rawLine)) {
-      const items: string[] = [];
-      while (index < lines.length && /^\s*\d+\.\s+/.test(lines[index])) {
-        items.push(lines[index].replace(/^\s*\d+\.\s+/, ''));
-        index += 1;
-      }
-      blocks.push(
-        `<ol>${items.map(item => `<li>${renderInlineMarkdown(item.trim())}</li>`).join('')}</ol>`
-      );
-      continue;
-    }
-
-    const paragraphLines: string[] = [];
-    while (index < lines.length && lines[index].trim()) {
-      if (
-        lines[index].trim().startsWith('```') ||
-        /^(#{1,6})\s+/.test(lines[index].trim()) ||
-        /^\s*[-*+]\s+/.test(lines[index]) ||
-        /^\s*\d+\.\s+/.test(lines[index])
-      ) {
-        break;
-      }
-      paragraphLines.push(lines[index].trim());
-      index += 1;
-    }
-    blocks.push(`<p>${renderInlineMarkdown(paragraphLines.join(' '))}</p>`);
-  }
-
-  return blocks.join('\n');
-}
-
 function markdownToEmailHtml(
   markdown: string,
   target: EmailSessionRelayTarget,
@@ -1100,180 +909,17 @@ function markdownToEmailHtml(
     'agentName' | 'auditLink' | 'examplePhrases' | 'workspaceLink' | 'auditLinkLabel'
   >
 ): string {
-  const body = renderMarkdownBlocks(markdown);
-  const auditUrl = toNonEmptyString(options?.auditLink?.url);
-  const auditLabel = toNonEmptyString(options?.auditLinkLabel) ?? 'Audit';
-  const workspaceUrl = toNonEmptyString(options?.workspaceLink);
-  const auditHref = buildMobileAuditLinkUrl(options) ?? auditUrl;
-  const workspaceHref = buildMobileWorkspaceLinkUrl(workspaceUrl) ?? workspaceUrl;
-  const agentLabel = normalizeEmailAgentLabel(options?.agentName);
-  const cardRailOpen = `<div class="email-card-rail" style="width:100%;max-width:${DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX}px;margin:0 auto;">`;
-  const cardRailClose = '</div>';
-  const cardInnerOpen = `<div class="email-card-inner" style="width:100%;max-width:${DEFAULT_EMAIL_CARD_CONTENT_MAX_WIDTH_PX}px;margin:0 auto;text-align:left;">`;
-  const cardInnerClose = '</div>';
-  const responseCardOpen =
-    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="email-card" style="width:100%;background:#ffffff;border:1px solid #e5e7eb;border-radius:18px;padding:28px;">';
-  const infoCardOpen =
-    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="email-card" style="width:100%;background:#ffffff;border:1px solid #e5e7eb;border-radius:18px;padding:20px 24px;">';
-  const responseHeaderHtml = [
-    '<div style="font-size:14px;line-height:20px;font-weight:700;color:#0f172a;margin:0 0 14px;">',
-    `${escapeHtml(agentLabel)} responded:`,
-    '</div>',
-  ].join('');
-  const actionCtaHtml =
-    auditHref || workspaceHref
-      ? [
-          '<tr>',
-          '<td style="padding-top:24px;padding-bottom:8px;">',
-          cardInnerOpen,
-          '<div style="font-size:0;line-height:0;">',
-          ...(auditHref
-            ? [
-                `<a href="${escapeHtml(auditHref)}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-size:14px;line-height:20px;font-weight:600;padding:12px 20px;border-radius:999px;border:1px solid #0f172a;margin:0 8px 8px 0;">${escapeHtml(auditLabel)}</a>`,
-              ]
-            : []),
-          ...(workspaceHref
-            ? [
-                `<a href="${escapeHtml(workspaceHref)}" style="display:inline-block;background:#ffffff;color:#0f172a;text-decoration:none;font-size:14px;line-height:20px;font-weight:600;padding:12px 20px;border-radius:999px;border:1px solid #0f172a;margin:0 8px 8px 0;">View Workspace</a>`,
-              ]
-            : []),
-          '</div>',
-          cardInnerClose,
-          '</td>',
-          '</tr>',
-        ].join('')
-      : '';
-  const examplePhrases = normalizeEmailCtaPhrases(options?.examplePhrases);
-  const useDemoAccountNotice = shouldUseDemoAccountEmailNotice(target);
-  const examplePhraseHtml =
-    examplePhrases.length > 0
-      ? [
-          '<tr>',
-          '<td style="padding-top:0;">',
-          cardInnerOpen,
-          '<div style="font-size:13px;line-height:18px;font-weight:600;color:#475569;margin-bottom:12px;">Try asking next</div>',
-          '<div style="font-size:0;line-height:0;">',
-          examplePhrases
-            .map(
-              phrase =>
-                `<a href="${escapeHtml(buildMailtoHref(target.replyMailboxEmail ?? target.toEmail, formatReplySubject(target.subject, true), phrase))}" style="display:inline-block;vertical-align:top;margin:0 8px 8px 0;background:#f8fafc;color:#0f172a;text-decoration:none;font-size:13px;line-height:18px;font-weight:500;padding:10px 14px;border-radius:12px;border:1px solid #cbd5e1;">&quot;${escapeHtml(phrase)}&quot;</a>`
-            )
-            .join(''),
-          '</div>',
-          cardInnerClose,
-          '</td>',
-          '</tr>',
-        ].join('')
-      : '';
-  const warningHtml = [
-    '<tr>',
-    `<td class="email-footnote" style="padding-top:${examplePhrases.length > 0 ? 18 : 0}px;font-size:12px;line-height:18px;color:#64748b;">`,
-    cardInnerOpen,
-    'Reply to this email to send a follow-up and continue the same conversation. ',
-    useDemoAccountNotice ? 'This is a shared demo account. ' : '',
-    'Please avoid sending passwords, secrets, regulated data, or other sensitive information. ',
-    `<a href="${escapeHtml(UPGRADE_PLAN_URL)}" style="color:#1d4ed8;text-decoration:underline;">Upgrade your plan</a>`,
-    ' for company-grade security and private deployments.',
-    cardInnerClose,
-    '</td>',
-    '</tr>',
-  ].join('');
-  return [
-    '<!doctype html>',
-    '<html>',
-    '<head>',
-    '<meta charset="UTF-8" />',
-    '<meta name="viewport" content="width=device-width, initial-scale=1.0" />',
-    '<style>',
-    '@media (prefers-color-scheme: dark) {',
-    '  .email-bg { background: #0f172a !important; }',
-    '  .email-card { background: #111827 !important; border-color: #1e293b !important; }',
-    '  .email-title, .email-content h1, .email-content h2, .email-content h3, .email-content h4, .email-content h5, .email-content h6 { color: #f8fafc !important; }',
-    '  .email-subcopy, .email-footnote, .email-content p, .email-content li, .email-content td, .email-content th { color: #cbd5e1 !important; }',
-    '  .email-content pre { background: #020617 !important; color: #e2e8f0 !important; }',
-    '  .email-content table, .email-content th, .email-content td { border-color: #334155 !important; }',
-    '  .email-content th { background: #0f172a !important; }',
-    '  .email-content blockquote { border-left-color: #334155 !important; color: #94a3b8 !important; }',
-    '  .email-logo-light { display: none !important; }',
-    '  .email-logo-dark { display: block !important; }',
-    '}',
-    '[data-ogsc] .email-bg { background: #0f172a !important; }',
-    '[data-ogsc] .email-card { background: #111827 !important; border-color: #1e293b !important; }',
-    '[data-ogsc] .email-title, [data-ogsc] .email-content h1, [data-ogsc] .email-content h2, [data-ogsc] .email-content h3, [data-ogsc] .email-content h4, [data-ogsc] .email-content h5, [data-ogsc] .email-content h6 { color: #f8fafc !important; }',
-    '[data-ogsc] .email-subcopy, [data-ogsc] .email-footnote, [data-ogsc] .email-content p, [data-ogsc] .email-content li, [data-ogsc] .email-content td, [data-ogsc] .email-content th { color: #cbd5e1 !important; }',
-    '[data-ogsc] .email-content pre { background: #020617 !important; color: #e2e8f0 !important; }',
-    '[data-ogsc] .email-content table, [data-ogsc] .email-content th, [data-ogsc] .email-content td { border-color: #334155 !important; }',
-    '[data-ogsc] .email-content th { background: #0f172a !important; }',
-    '[data-ogsc] .email-content blockquote { border-left-color: #334155 !important; color: #94a3b8 !important; }',
-    '[data-ogsc] .email-logo-light { display: none !important; }',
-    '[data-ogsc] .email-logo-dark { display: block !important; }',
-    '.email-logo-light { display: block; }',
-    '.email-logo-dark { display: none; }',
-    '.email-content p{margin:0 0 16px;line-height:1.6;}',
-    '.email-content h1,.email-content h2,.email-content h3,.email-content h4,.email-content h5,.email-content h6{margin:0 0 16px;color:#0f172a;line-height:1.3;}',
-    '.email-content ul,.email-content ol{margin:0 0 16px 24px;padding:0;}',
-    '.email-content li{margin:0 0 8px;line-height:1.6;}',
-    '.email-content pre{margin:0 0 16px;padding:16px;background:#0f172a;color:#e2e8f0;border-radius:12px;overflow:auto;}',
-    '.email-content code{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,Liberation Mono,monospace;}',
-    '.email-content table{width:100%;margin:0 0 16px;border-collapse:collapse;border:1px solid #cbd5e1;}',
-    '.email-content th,.email-content td{padding:10px 12px;border:1px solid #cbd5e1;text-align:left;vertical-align:top;}',
-    '.email-content th{background:#f1f5f9;font-weight:600;}',
-    '.email-content img{max-width:100%;height:auto;border-radius:12px;}',
-    '.email-content blockquote{margin:0 0 16px;padding-left:16px;border-left:4px solid #cbd5e1;color:#475569;}',
-    '.email-content a{color:#2563eb;text-decoration:underline;}',
-    '.email-content hr{border:none;border-top:1px solid #e2e8f0;margin:24px 0;}',
-    '.email-footnote a{color:#1d4ed8 !important;}',
-    '</style>',
-    '</head>',
-    '<body class="email-bg" style="margin:0;padding:0;background:#f5f7fb;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">',
-    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="email-bg" style="padding:24px 12px;">',
-    '<tr>',
-    '<td align="center">',
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:${DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX}px;">`,
-    '<tr>',
-    '<td align="center" style="padding-bottom:16px;">',
-    buildEmailHeaderBrandImage(agentLabel),
-    '</td>',
-    '</tr>',
-    '<tr>',
-    '<td>',
-    cardRailOpen,
-    responseCardOpen,
-    '<tr>',
-    '<td style="font-size:14px;line-height:20px;color:#0f172a;padding-top:4px;">',
-    cardInnerOpen,
-    responseHeaderHtml,
-    '<div class="email-content">',
-    body,
-    '</div>',
-    cardInnerClose,
-    '</td>',
-    '</tr>',
-    actionCtaHtml,
-    '</table>',
-    cardRailClose,
-    '</td>',
-    '</tr>',
-    '<tr>',
-    '<td style="height:12px;font-size:0;line-height:0;">&nbsp;</td>',
-    '</tr>',
-    '<tr>',
-    '<td>',
-    cardRailOpen,
-    infoCardOpen,
-    examplePhraseHtml,
-    warningHtml,
-    '</table>',
-    cardRailClose,
-    '</td>',
-    '</tr>',
-    '</table>',
-    '</td>',
-    '</tr>',
-    '</table>',
-    '</body>',
-    '</html>',
-  ].join('');
+  return renderAglitTaskEmail(markdown, {
+    agentName: normalizeEmailAgentLabel(options?.agentName),
+    subject: target.subject,
+    auditUrl: buildMobileAuditLinkUrl(options) ?? options?.auditLink?.url,
+    auditLabel: options?.auditLinkLabel,
+    workspaceUrl: buildMobileWorkspaceLinkUrl(options?.workspaceLink) ?? options?.workspaceLink,
+    replyToEmail: target.replyMailboxEmail ?? target.toEmail,
+    followUpSuggestions: options?.examplePhrases,
+    sharedDemoAccount: shouldUseDemoAccountEmailNotice(target),
+    continueConversation: true,
+  });
 }
 
 function toBase64UrlBuffer(value: Buffer): string {
@@ -1920,16 +1566,10 @@ function parseGmailRetryAfterMs(message: string): number | null {
 
 @singleton()
 export class TaskEmailRelayService {
-  private readonly threadToSession = new Map<string, string>();
   private readonly sessionTargets = new Map<string, EmailSessionRelayTarget>();
   private readonly emailedToolApprovalRequestIds = new Set<string>();
   private readonly emailedSessionMessageKeys = new Set<string>();
-  private readonly loadedPersistedThreadIds = new Set<string>();
-  private readonly inboundSessionResolutionCache = new Map<
-    string,
-    { expiresAt: number; sessionId: string | null }
-  >();
-  private persistedThreadIndexLoaded = false;
+
   private cachedGooglePollTargets: {
     targets: GooglePollTarget[];
     expiresAt: number;
@@ -1954,7 +1594,11 @@ export class TaskEmailRelayService {
     { expiresAt: number; message: EmailInboundMessage }
   >();
 
-  constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
+  private readonly emailRouting: EmailRoutingStore<EmailSessionRelayTarget>;
+
+  constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {
+    this.emailRouting = new EmailRoutingStore(storageManager, normalizeSubjectForReplyMatch);
+  }
 
   private gmailMailboxRateLimitPath(mailbox: string): string | null {
     const userDataPath = this.storageManager?.userDataPath;
@@ -2468,121 +2112,55 @@ export class TaskEmailRelayService {
   public async resolveSessionForInbound(
     inbound: Pick<EmailInboundMessage, 'threadId'> & Partial<EmailInboundMessage>
   ): Promise<string | null> {
-    const cacheKey = this.buildInboundSessionResolutionCacheKey(inbound);
-    const cached = cacheKey ? this.inboundSessionResolutionCache.get(cacheKey) : null;
-    const now = Date.now();
-    if (cached && cached.expiresAt > now) {
-      return cached.sessionId;
-    }
-    if (cacheKey && cached) {
-      this.inboundSessionResolutionCache.delete(cacheKey);
-    }
-
-    const direct = this.threadToSession.get(inbound.threadId);
-    let directHasPendingApproval = false;
-    const directIsOriginMessage = direct
-      ? this.isInboundOriginalMessageForSession(direct, inbound)
-      : false;
-    if (direct && !directIsOriginMessage) {
-      const directSessionDir = this.findSessionDirectory(direct, false);
-      directHasPendingApproval = Boolean(
-        directSessionDir && (await this.sessionHasPendingToolApproval(directSessionDir))
-      );
-      if (directHasPendingApproval) {
-        this.appendDebugLog('resolveSessionForInbound', {
-          threadId: inbound.threadId,
-          subject: inbound.subject,
-          selectedSessionId: direct,
-          selectedBy: 'direct_pending',
-        });
-        this.cacheInboundSessionResolution(cacheKey, direct);
-        return direct;
+    const accept = (route: EmailRoute<EmailSessionRelayTarget>): boolean => {
+      this.sessionTargets.set(route.sessionId, route.target);
+      return !this.isInboundOriginalMessageForSession(route.sessionId, inbound) &&
+        this.isIntroReplySenderAllowed(route.sessionId, inbound, route.agentId);
+    };
+    // Eligibility is checked before accepting a terminal batch. Continue by indexed
+    // keyset cursor when sender/original-message guards reject an entire batch.
+    const findEligible = async (action: 'thread' | 'reply', input: Record<string, unknown>) => {
+      let cursor: Record<string, unknown> = {};
+      while (true) {
+        const routes = await this.emailRouting.find(action, { ...input, ...cursor });
+        const route = routes.find(accept);
+        if (route) return route.sessionId;
+        if (routes.length < 32) return null;
+        const last = routes[routes.length - 1];
+        cursor = { afterUpdatedAt: last.updatedAt, afterSessionId: last.sessionId };
       }
+    };
+    const pendingThread = await findEligible('thread', { threadId: inbound.threadId, pendingOnly: true });
+    if (pendingThread) return pendingThread;
+    if (this.shouldAttemptPersistedInboundFallback(inbound)) {
+      const reply = await findEligible('reply', {
+        subject: normalizeSubjectForReplyMatch(inbound.subject),
+        references: [toNonEmptyString(inbound.internetMessageId), ...coerceStringArray(inbound.references)]
+          .filter((value): value is string => Boolean(value)).slice(0, 100),
+      });
+      if (reply) return reply;
     }
-
-    await this.loadPersistedThreadMappings(inbound.threadId);
-    const mapped = this.threadToSession.get(inbound.threadId);
-    let mappedHasPendingApproval = false;
-    const mappedIsOriginMessage = mapped
-      ? this.isInboundOriginalMessageForSession(mapped, inbound)
-      : false;
-    if (mapped && !mappedIsOriginMessage) {
-      const mappedSessionDir = this.findSessionDirectory(mapped, false);
-      mappedHasPendingApproval = Boolean(
-        mappedSessionDir && (await this.sessionHasPendingToolApproval(mappedSessionDir))
-      );
-      if (mappedHasPendingApproval) {
-        this.appendDebugLog('resolveSessionForInbound', {
-          threadId: inbound.threadId,
-          subject: inbound.subject,
-          selectedSessionId: mapped,
-          selectedBy: 'mapped_pending',
-          direct,
-        });
-        this.cacheInboundSessionResolution(cacheKey, mapped);
-        return mapped;
-      }
-    }
-
-    const fallback = this.shouldAttemptPersistedInboundFallback(inbound)
-      ? await this.resolvePersistedSessionForInboundFallback(inbound)
-      : null;
-    const selected =
-      fallback ??
-      (mapped && !mappedIsOriginMessage ? mapped : null) ??
-      (direct && !directIsOriginMessage ? direct : null);
-    this.appendDebugLog('resolveSessionForInbound', {
-      threadId: inbound.threadId,
-      subject: inbound.subject,
-      selectedSessionId: selected,
-      selectedBy: fallback
-        ? 'fallback_pending'
-        : mapped && !mappedIsOriginMessage
-          ? 'mapped'
-          : direct && !directIsOriginMessage
-            ? 'direct'
-            : 'none',
-      direct,
-      mapped,
-      directHasPendingApproval,
-      mappedHasPendingApproval,
-      directIsOriginMessage,
-      mappedIsOriginMessage,
-      referencesCount: inbound.references?.length ?? 0,
-      hasInternetMessageId: Boolean(inbound.internetMessageId),
-    });
-    this.cacheInboundSessionResolution(cacheKey, selected);
-    return selected;
+    return findEligible('thread', { threadId: inbound.threadId, pendingOnly: false });
   }
 
-  private buildInboundSessionResolutionCacheKey(
-    inbound: Pick<EmailInboundMessage, 'threadId'> & Partial<EmailInboundMessage>
-  ): string | null {
-    const threadId = toNonEmptyString(inbound.threadId);
-    if (!threadId) {
-      return null;
-    }
-    const internetMessageId = toNonEmptyString(inbound.internetMessageId) ?? '';
-    const references = coerceStringArray(inbound.references).join(',');
-    return `${threadId}\0${internetMessageId}\0${references}`;
-  }
-
-  private cacheInboundSessionResolution(cacheKey: string | null, sessionId: string | null): void {
-    if (!cacheKey) {
-      return;
-    }
-    const now = Date.now();
-    this.inboundSessionResolutionCache.set(cacheKey, {
-      expiresAt: now + INBOUND_SESSION_RESOLUTION_CACHE_TTL_MS,
-      sessionId,
-    });
-    if (this.inboundSessionResolutionCache.size <= 500) {
-      return;
-    }
-    for (const [key, cached] of this.inboundSessionResolutionCache.entries()) {
-      if (cached.expiresAt <= now) {
-        this.inboundSessionResolutionCache.delete(key);
-      }
+  private isIntroReplySenderAllowed(
+    sessionId: string,
+    inbound: Partial<EmailInboundMessage>,
+    agentId?: string
+  ): boolean {
+    const sessionDir = agentId
+      ? path.join(this.storageManager.userDataPath, 'agents', agentId, 'sessions', sessionId)
+      : this.findSessionDirectory(sessionId, false);
+    if (!sessionDir) return true;
+    const receiptPath = path.join(sessionDir, 'intro-email-receipt.json');
+    if (!fs.existsSync(receiptPath)) return true;
+    try {
+      const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+      return (
+        normalizeEmailAddress(inbound.fromEmail) === normalizeEmailAddress(receipt.recipientEmail)
+      );
+    } catch {
+      return false;
     }
   }
 
@@ -2671,16 +2249,17 @@ export class TaskEmailRelayService {
     if (!trimmedSessionId) {
       return;
     }
-    const existing = this.sessionTargets.get(trimmedSessionId);
+    const existing = this.getSessionRelayTarget(trimmedSessionId);
     const replyMailboxEmail =
       normalizeEmailAddress(replyMailboxEmailOverride) ??
       normalizeEmailAddress(existing?.replyMailboxEmail) ??
       normalizeEmailAddress(inbound.toEmails[0]) ??
       undefined;
-    this.threadToSession.set(inbound.threadId, trimmedSessionId);
     this.setSessionRelayTarget(trimmedSessionId, {
       threadId: inbound.threadId,
-      toEmail: inbound.replyToEmail ?? inbound.fromEmail,
+      toEmail: existing?.senderMailboxEmail
+        ? existing.toEmail
+        : (inbound.replyToEmail ?? inbound.fromEmail),
       replyMailboxEmail,
       subject: inbound.subject,
       sourceMessageId: inbound.messageId,
@@ -2700,6 +2279,7 @@ export class TaskEmailRelayService {
       threadId: target.threadId,
       toEmail: target.toEmail,
       replyMailboxEmail: target.replyMailboxEmail ?? existing?.replyMailboxEmail,
+      senderMailboxEmail: target.senderMailboxEmail ?? existing?.senderMailboxEmail,
       subject: target.subject || existing?.subject || '',
       sourceMessageId: target.sourceMessageId ?? existing?.sourceMessageId,
       internetMessageId: target.internetMessageId ?? existing?.internetMessageId,
@@ -2741,14 +2321,12 @@ export class TaskEmailRelayService {
     const persisted = this.loadPersistedSessionRelayTarget(trimmedSessionId);
     if (persisted && this.isSessionRelayTargetAllowed(trimmedSessionId, persisted)) {
       this.sessionTargets.set(trimmedSessionId, persisted);
-      this.threadToSession.set(persisted.threadId, trimmedSessionId);
       return persisted;
     }
 
     const configDerived = this.deriveRelayTargetFromSessionConfig(trimmedSessionId);
     if (configDerived) {
       this.sessionTargets.set(trimmedSessionId, configDerived);
-      this.threadToSession.set(configDerived.threadId, trimmedSessionId);
       return configDerived;
     }
 
@@ -2807,6 +2385,14 @@ export class TaskEmailRelayService {
     }
 
     this.setSessionRelayTarget(targetSessionId, target);
+  }
+
+  public resolveReplyMailboxIdentity(
+    trigger: Pick<EmailTrigger, 'mailbox' | 'to'>,
+    inbound?: Pick<EmailInboundMessage, 'toEmails' | 'ccEmails'>
+  ): string {
+    // Polling uses the login mailbox; outward replies use the configured recipient alias.
+    return normalizeEmailAddress(trigger.to) ?? this.resolveMailboxIdentity(trigger, inbound);
   }
 
   public resolveMailboxIdentity(
@@ -3199,7 +2785,30 @@ export class TaskEmailRelayService {
     options?: EmailPostOptions
   ): Promise<EmailPostResult> {
     const startedAt = Date.now();
-    const connectedMailboxEmail = await this.getConnectedGoogleMailboxEmail();
+    let connectedMailboxEmail = await this.getConnectedGoogleMailboxEmail();
+    let selectedAccessToken: string | undefined;
+    if (options?.expectedMailboxEmail || target.senderMailboxEmail) {
+      const expectedMailboxEmail = normalizeEmailAddress(
+        options?.expectedMailboxEmail ?? target.senderMailboxEmail
+      );
+      const tokens = await UserOAuthRouter.getGoogleAccessTokensForScopes(
+        this.storageManager,
+        GMAIL_SEND_REQUIRED_SCOPES
+      );
+      const selected = tokens.ok
+        ? tokens.tokens.find(entry => normalizeEmailAddress(entry.email) === expectedMailboxEmail)
+        : undefined;
+      if (!selected || !expectedMailboxEmail) {
+        return {
+          sent: false,
+          reason: 'auth_missing',
+          error:
+            'The configured sender mailbox needs an existing Gmail send connection on its owning device.',
+        };
+      }
+      connectedMailboxEmail = expectedMailboxEmail;
+      selectedAccessToken = selected.accessToken;
+    }
     const deliveryEmail = normalizeEmailAddress(target.toEmail);
     const replyToEmail = normalizeEmailAddress(target.replyMailboxEmail);
     const loopRecipient = getEmailRelayLoopRecipient(
@@ -3227,10 +2836,12 @@ export class TaskEmailRelayService {
           : 'Refusing to send an email reply without a valid recipient',
       };
     }
-    const tokenResult = await UserOAuthRouter.getGoogleAccessTokenForScopes(
-      this.storageManager,
-      GMAIL_SEND_REQUIRED_SCOPES
-    );
+    const tokenResult = selectedAccessToken
+      ? { ok: true as const, accessToken: selectedAccessToken }
+      : await UserOAuthRouter.getGoogleAccessTokenForScopes(
+          this.storageManager,
+          GMAIL_SEND_REQUIRED_SCOPES
+        );
     if (!tokenResult.ok) {
       return { sent: false, reason: 'auth_missing', error: tokenResult.message };
     }
@@ -3256,9 +2867,37 @@ export class TaskEmailRelayService {
     const senderDisplayName =
       resolveEmailAgentDisplayName(options?.agentName) ??
       resolveEmailAgentLabelFromAddress(senderIdentityEmail);
-    const fromEmail = connectedMailboxEmail ?? senderIdentityEmail;
+    // Every thread retains its configured reply identity, including ordinary inbound email.
+    // The team mailbox is the transport account, not permission to impersonate an alias.
+    let fromEmail = connectedMailboxEmail ?? senderIdentityEmail;
+    if (replyToEmail && replyToEmail !== connectedMailboxEmail) {
+      try {
+        const aliases = await this.fetchGmailJson<{
+          sendAs?: Array<{ sendAsEmail?: string; verificationStatus?: string }>;
+        }>('/settings/sendAs', accessToken);
+        const verified = aliases.sendAs?.some(
+          alias =>
+            normalizeEmailAddress(alias.sendAsEmail) === replyToEmail &&
+            alias.verificationStatus === 'accepted'
+        );
+        if (!verified) {
+          return {
+            sent: false,
+            reason: 'auth_missing',
+            error: `Verify ${replyToEmail} as a Gmail send-as address on the configured mailbox before sending. No shared-address fallback was sent.`,
+          };
+        }
+        fromEmail = replyToEmail;
+      } catch {
+        return {
+          sent: false,
+          reason: 'auth_missing',
+          error: 'Could not verify the employee send-as address on the configured Gmail connection. No email was sent.',
+        };
+      }
+    }
     const fromHeader = fromEmail ? buildAddressHeader(senderDisplayName, fromEmail) : null;
-    const replyToHeader = null;
+    const replyToHeader = replyToEmail;
     const text = markdownToEmailText(
       appendOutboundEmailTextSections(normalizedMarkdown, target, options)
     );
@@ -3280,6 +2919,7 @@ export class TaskEmailRelayService {
     const mimeLines = [
       ...(fromHeader ? [`From: ${fromHeader}`] : []),
       ...(replyToHeader ? [`Reply-To: ${replyToHeader}`] : []),
+      ...(options?.introduction ? [`Message-ID: ${options.introduction.internetMessageId}`] : []),
       `To: ${deliveryEmail}`,
       `Subject: ${formatReplySubject(target.subject, false)}`,
       'MIME-Version: 1.0',
@@ -3469,7 +3109,174 @@ export class TaskEmailRelayService {
     console.log(
       `✉️ [TaskEmailRelay] Gmail reply sent threadId=${target.threadId} sentThreadId=${sentThreadId ?? 'unknown'} to=${deliveryEmail} durationMs=${Date.now() - startedAt}`
     );
-    return { sent: true };
+    return {
+      sent: true,
+      ...(sentMessageId ? { sentMessageId } : {}),
+      ...(sentThreadId ? { sentThreadId } : {}),
+      ...(fromEmail ? { fromEmail } : {}),
+      ...(deliveryEmail ? { toEmail: deliveryEmail } : {}),
+      ...(replyToHeader ? { replyToEmail: replyToHeader } : {}),
+    };
+  }
+
+  public async sendIntroEmail(input: {
+    agentId: string;
+    sessionId: string;
+    recipientEmail: string;
+    mailboxEmail: string;
+    replyAlias: string;
+    agentName: string;
+    emailTaskId: string;
+  }): Promise<EmailPostResult> {
+    const recipientEmail = normalizeEmailAddress(input.recipientEmail);
+    const mailboxEmail = normalizeEmailAddress(input.mailboxEmail);
+    const replyAlias = normalizeEmailAddress(input.replyAlias);
+    const sessionDir = this.findSessionDirectory(input.sessionId, false);
+    if (!sessionDir || this.resolveAgentIdForSession(input.sessionId) !== input.agentId) {
+      return {
+        sent: false,
+        reason: 'no_target',
+        error: 'Intro requires an existing chat on the sender agent device.',
+      };
+    }
+    const config = JSON.parse(
+      fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf8')
+    );
+    if (
+      !recipientEmail ||
+      !mailboxEmail ||
+      !replyAlias ||
+      (normalizeEmailAddress(config.remoteAuth?.userEmail) ??
+        (config.emailIntro?.emailTaskId === input.emailTaskId
+          ? normalizeEmailAddress(config.emailIntro?.recipientEmail)
+          : null)) !== recipientEmail
+    ) {
+      return {
+        sent: false,
+        reason: 'no_target',
+        error:
+          'Intro recipient must match the existing authenticated chat recipient. No access was granted.',
+      };
+    }
+    const existing = this.getSessionRelayTarget(input.sessionId);
+    if (existing && normalizeEmailAddress(existing.toEmail) !== recipientEmail) {
+      return {
+        sent: false,
+        reason: 'no_target',
+        error: 'This chat already belongs to a different email recipient.',
+      };
+    }
+    const receiptPath = path.join(sessionDir, 'intro-email-receipt.json');
+    const internetMessageId = `<aglit-intro-${crypto.randomUUID()}@aglit.ai>`;
+    // An exclusive durable claim also protects concurrent calls and process restarts.
+    // Unknown delivery remains claimed: check Sent before any operator recovery.
+    try {
+      fs.writeFileSync(
+        receiptPath,
+        JSON.stringify({ status: 'sending', recipientEmail, internetMessageId }),
+        { flag: 'wx' }
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+      if (receipt.status === 'sent' && receipt.recipientEmail === recipientEmail) {
+        this.setSessionRelayTarget(input.sessionId, receipt.target);
+        return { ...receipt.result, alreadySent: true };
+      }
+      return {
+        sent: false,
+        reason: 'duplicate',
+        error:
+          'An intro send is pending or unconfirmed. Inspect Gmail Sent using the saved Message-ID before recovery; do not resend.',
+      };
+    }
+    const subject = `Meet ${input.agentName} — your Aglit assistant`;
+    const target: EmailSessionRelayTarget = {
+      threadId: `session:${input.sessionId}`,
+      toEmail: recipientEmail,
+      replyMailboxEmail: replyAlias,
+      senderMailboxEmail: mailboxEmail,
+      subject,
+      references: [],
+      progressRelayMode: 'first',
+    };
+    try {
+      const auditLink = await this.createRecipientAuditLink(
+        input.agentId,
+        input.sessionId,
+        recipientEmail
+      );
+      if (!auditLink) {
+        fs.unlinkSync(receiptPath);
+        return {
+          sent: false,
+          reason: 'no_target',
+          error: 'A recipient-bound login link could not be created. No email was sent.',
+        };
+      }
+      const result = await this.postMessage(
+        target,
+        [
+          `Hi, I’m ${input.agentName}, your Aglit assistant.`,
+          '',
+          'I can help with research, projects, recurring work, and everyday tasks.',
+          '',
+          'Use the login button below to open your chat, or reply to this email with the work you want me to do. I’ll reply in this thread when it’s finished.',
+        ].join('\n'),
+        {
+          agentName: input.agentName,
+          auditLink,
+          auditLinkLabel: 'Open Aglit',
+          expectedMailboxEmail: mailboxEmail,
+          introduction: { internetMessageId },
+        }
+      );
+      if (!result.sent) {
+        // These failures occur before Gmail receives a send request.
+        if (result.reason === 'auth_missing' || result.reason === 'loop_prevention') {
+          fs.unlinkSync(receiptPath);
+        }
+        return result;
+      }
+      if (!result.sentMessageId || !result.sentThreadId) {
+        return {
+          sent: false,
+          reason: 'api_error',
+          error:
+            'Gmail accepted the send without complete message/thread receipts. Inspect Sent before recovery; do not resend.',
+        };
+      }
+      const sentTarget = {
+        ...target,
+        threadId: result.sentThreadId,
+        sourceMessageId: result.sentMessageId,
+        internetMessageId,
+        references: [internetMessageId],
+      };
+      const receiptResult = { ...result, internetMessageId };
+      fs.writeFileSync(
+        receiptPath,
+        JSON.stringify(
+          {
+            status: 'sent',
+            recipientEmail,
+            target: sentTarget,
+            result: receiptResult,
+          },
+          null,
+          2
+        )
+      );
+      this.setSessionRelayTarget(input.sessionId, sentTarget);
+      return receiptResult;
+    } catch (error) {
+      // Retain the claim if delivery or persistence is uncertain.
+      return {
+        sent: false,
+        reason: 'api_error',
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
   }
 
   public async createAuditLink(
@@ -3485,7 +3292,15 @@ export class TaskEmailRelayService {
     if (!trimmedAgentId || !trimmedSessionId || !target) {
       return null;
     }
+    return this.createRecipientAuditLink(trimmedAgentId, trimmedSessionId, target.toEmail, options);
+  }
 
+  private async createRecipientAuditLink(
+    trimmedAgentId: string,
+    trimmedSessionId: string,
+    recipientEmail: string,
+    options?: { workspaceUrl?: string | null }
+  ): Promise<EmailAuditLink | null> {
     let remoteAccessService: RemoteAccessService;
     try {
       remoteAccessService = container.resolve(RemoteAccessService);
@@ -3508,7 +3323,7 @@ export class TaskEmailRelayService {
       remoteAccessService.createPublicChatLoginLink(
         trimmedAgentId,
         trimmedSessionId,
-        target.toEmail,
+        recipientEmail,
         { ttlMs: PUBLIC_CHAT_SESSION_TTL_MS }
       );
 
@@ -3519,45 +3334,11 @@ export class TaskEmailRelayService {
     return {
       url: url.toString(),
       expiresAt: new Date(expiresAtMs).toISOString(),
-      recipientEmail: target.toEmail,
+      recipientEmail,
       sessionId: trimmedSessionId,
       agentId: trimmedAgentId,
       loginToken,
     };
-  }
-
-  private readStoredRemoteAccessDeviceId(): string | null {
-    const userDataPath =
-      this.storageManager && typeof (this.storageManager as any).userDataPath === 'string'
-        ? ((this.storageManager as any).userDataPath as string)
-        : '';
-    if (!userDataPath) {
-      return null;
-    }
-
-    const settingsPath = path.join(userDataPath, 'system-settings.json');
-    if (!fs.existsSync(settingsPath)) {
-      return null;
-    }
-
-    try {
-      const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8')) as Record<string, unknown>;
-      const settings =
-        parsed.settings && typeof parsed.settings === 'object'
-          ? (parsed.settings as Record<string, unknown>)
-          : parsed;
-      return normalizeRemoteAccessDeviceId(settings.remoteAccessDeviceId);
-    } catch {
-      return null;
-    }
-  }
-
-  private resolveWorkspaceLinkDeviceId(): string {
-    return (
-      normalizeRemoteAccessDeviceId(getManagedRemoteAccessDeviceOverrides().deviceId) ??
-      this.readStoredRemoteAccessDeviceId() ??
-      getDeviceId()
-    );
   }
 
   private async resolveAgentEmailReplyMailbox(agentId: string): Promise<string | null> {
@@ -3631,14 +3412,12 @@ export class TaskEmailRelayService {
     if (!trimmedAgentId) {
       return null;
     }
-    const deviceId = this.resolveWorkspaceLinkDeviceId();
-
     try {
+      const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
       const snapshot = await getManagedResourcesSnapshot(this.storageManager);
       const managedAgent = snapshot.agents.find(entry => entry.id === trimmedAgentId);
-      if (managedAgent?.source?.workspaceId) {
-        return buildWorkspaceLink(
-          managedAgent.source.workspaceId,
+      if (managedAgent?.source) {
+        return buildTeamLink(
           managedAgent.source.slug,
           managedAgent.source.companyId,
           {
@@ -3673,8 +3452,7 @@ export class TaskEmailRelayService {
           // Best effort only.
         }
 
-        return buildWorkspaceLink(
-          reference.id,
+        return buildTeamLink(
           reference.slug || fallbackSlug,
           reference.companyId || fallbackCompanyId,
           {
@@ -3867,6 +3645,10 @@ export class TaskEmailRelayService {
       return;
     }
 
+    const agentId = path.basename(path.dirname(path.dirname(path.dirname(filePath))));
+    void this.emailRouting.upsert(sessionId, agentId, { ...target }).catch(error => {
+      console.error('[TaskEmailRelay] Failed to persist SQL email route:', error);
+    });
     try {
       fs.writeFileSync(filePath, JSON.stringify(target, null, 2), 'utf8');
     } catch {
@@ -3916,6 +3698,7 @@ export class TaskEmailRelayService {
         threadId,
         toEmail,
         replyMailboxEmail: toNonEmptyString(parsed.replyMailboxEmail) ?? undefined,
+        senderMailboxEmail: toNonEmptyString(parsed.senderMailboxEmail) ?? undefined,
         subject,
         sourceMessageId: toNonEmptyString(parsed.sourceMessageId) ?? undefined,
         internetMessageId: toNonEmptyString(parsed.internetMessageId) ?? undefined,
@@ -3937,246 +3720,6 @@ export class TaskEmailRelayService {
     } catch {
       return null;
     }
-  }
-
-  private async loadPersistedThreadMappings(threadId?: string): Promise<void> {
-    if (!threadId && this.persistedThreadIndexLoaded) {
-      return;
-    }
-    const requestedThreadId = toNonEmptyString(threadId);
-    if (requestedThreadId && this.loadedPersistedThreadIds.has(requestedThreadId)) {
-      return;
-    }
-
-    const userDataPath =
-      this.storageManager && typeof (this.storageManager as any).userDataPath === 'string'
-        ? ((this.storageManager as any).userDataPath as string)
-        : '';
-    if (!userDataPath) {
-      return;
-    }
-
-    const agentsDir = path.join(userDataPath, 'agents');
-    if (!fs.existsSync(agentsDir)) {
-      return;
-    }
-
-    const latestByThread = new Map<
-      string,
-      {
-        sessionId: string;
-        target: EmailSessionRelayTarget;
-        mtimeMs: number;
-        hasPendingApproval: boolean;
-      }
-    >();
-
-    for (const agentEntry of await fs.promises.readdir(agentsDir)) {
-      const sessionsDir = path.join(agentsDir, agentEntry, 'sessions');
-      if (!fs.existsSync(sessionsDir)) {
-        continue;
-      }
-
-      for (const sessionEntry of await fs.promises.readdir(sessionsDir)) {
-        const filePath = path.join(sessionsDir, sessionEntry, EMAIL_RELAY_TARGET_FILENAME);
-        if (!fs.existsSync(filePath)) {
-          continue;
-        }
-
-        try {
-          const parsed = JSON.parse(
-            await fs.promises.readFile(filePath, 'utf8')
-          ) as Partial<EmailSessionRelayTarget>;
-          const persistedThreadId = toNonEmptyString(parsed.threadId);
-          const toEmail = toNonEmptyString(parsed.toEmail);
-          if (!persistedThreadId || !toEmail) {
-            continue;
-          }
-          if (requestedThreadId && persistedThreadId !== requestedThreadId) {
-            continue;
-          }
-
-          const target: EmailSessionRelayTarget = {
-            threadId: persistedThreadId,
-            toEmail,
-            replyMailboxEmail: toNonEmptyString(parsed.replyMailboxEmail) ?? undefined,
-            subject: toNonEmptyString(parsed.subject) ?? '',
-            sourceMessageId: toNonEmptyString(parsed.sourceMessageId) ?? undefined,
-            internetMessageId: toNonEmptyString(parsed.internetMessageId) ?? undefined,
-            references: coerceStringArray(parsed.references),
-            progressMessages:
-              typeof parsed.progressMessages === 'boolean' ? parsed.progressMessages : undefined,
-            progressRelayMode:
-              parsed.progressRelayMode === 'off' ||
-              parsed.progressRelayMode === 'first' ||
-              parsed.progressRelayMode === 'all'
-                ? parsed.progressRelayMode
-                : undefined,
-            progressMessageCount:
-              typeof parsed.progressMessageCount === 'number' &&
-              Number.isFinite(parsed.progressMessageCount)
-                ? Math.max(0, Math.floor(parsed.progressMessageCount))
-                : undefined,
-          };
-          const mtimeMs = (await fs.promises.stat(filePath)).mtimeMs;
-          const sessionDir = path.join(sessionsDir, sessionEntry);
-          const hasPendingApproval = await this.sessionHasPendingToolApproval(sessionDir);
-          const existing = latestByThread.get(persistedThreadId);
-          if (
-            !existing ||
-            (hasPendingApproval && !existing.hasPendingApproval) ||
-            (hasPendingApproval === existing.hasPendingApproval && existing.mtimeMs <= mtimeMs)
-          ) {
-            latestByThread.set(persistedThreadId, {
-              sessionId: sessionEntry,
-              target,
-              mtimeMs,
-              hasPendingApproval,
-            });
-          }
-        } catch {
-          continue;
-        }
-      }
-    }
-
-    for (const [persistedThreadId, entry] of latestByThread.entries()) {
-      this.threadToSession.set(persistedThreadId, entry.sessionId);
-      this.sessionTargets.set(entry.sessionId, entry.target);
-    }
-
-    if (!requestedThreadId) {
-      this.persistedThreadIndexLoaded = true;
-    } else {
-      this.loadedPersistedThreadIds.add(requestedThreadId);
-    }
-  }
-
-  private async sessionHasPendingToolApproval(sessionDir: string): Promise<boolean> {
-    const toolUseDir = path.join(sessionDir, 'tool-use');
-    if (!fs.existsSync(toolUseDir)) {
-      return false;
-    }
-
-    try {
-      for (const fileName of await fs.promises.readdir(toolUseDir)) {
-        if (!fileName.endsWith('.json')) {
-          continue;
-        }
-        const parsed = JSON.parse(
-          await fs.promises.readFile(path.join(toolUseDir, fileName), 'utf8')
-        ) as Record<string, any> | null;
-        if (!parsed || typeof parsed !== 'object') {
-          continue;
-        }
-        const response =
-          parsed.response && typeof parsed.response === 'object'
-            ? (parsed.response as Record<string, unknown>)
-            : null;
-        const metadata =
-          parsed.metadata && typeof parsed.metadata === 'object'
-            ? (parsed.metadata as Record<string, unknown>)
-            : null;
-        if (
-          response?.status === 'pending_approval' ||
-          metadata?.status === 'pending' ||
-          metadata?.approvalStatus === 'pending'
-        ) {
-          return true;
-        }
-      }
-    } catch {
-      return false;
-    }
-
-    return false;
-  }
-
-  private async resolvePersistedSessionForInboundFallback(
-    inbound: Partial<Pick<EmailInboundMessage, 'subject' | 'internetMessageId' | 'references'>>
-  ): Promise<string | null> {
-    const userDataPath =
-      this.storageManager && typeof (this.storageManager as any).userDataPath === 'string'
-        ? ((this.storageManager as any).userDataPath as string)
-        : '';
-    if (!userDataPath) {
-      return null;
-    }
-
-    const agentsDir = path.join(userDataPath, 'agents');
-    if (!fs.existsSync(agentsDir)) {
-      return null;
-    }
-
-    const inboundSubject = normalizeSubjectForReplyMatch(inbound.subject);
-    const inboundReferences = new Set(
-      [
-        toNonEmptyString(inbound.internetMessageId),
-        ...coerceStringArray(inbound.references),
-      ].filter((entry): entry is string => Boolean(entry))
-    );
-    let best: { sessionId: string; mtimeMs: number } | null = null;
-    let pendingCandidateCount = 0;
-    let matchedCandidateCount = 0;
-
-    for (const agentEntry of await fs.promises.readdir(agentsDir)) {
-      const sessionsDir = path.join(agentsDir, agentEntry, 'sessions');
-      if (!fs.existsSync(sessionsDir)) {
-        continue;
-      }
-
-      for (const sessionEntry of await fs.promises.readdir(sessionsDir)) {
-        const sessionDir = path.join(sessionsDir, sessionEntry);
-        const filePath = path.join(sessionDir, EMAIL_RELAY_TARGET_FILENAME);
-        if (!fs.existsSync(filePath)) {
-          continue;
-        }
-
-        try {
-          const parsed = JSON.parse(
-            await fs.promises.readFile(filePath, 'utf8')
-          ) as Partial<EmailSessionRelayTarget>;
-          const targetReferences = new Set(
-            [
-              toNonEmptyString(parsed.internetMessageId),
-              ...coerceStringArray(parsed.references),
-            ].filter((entry): entry is string => Boolean(entry))
-          );
-          const hasReferenceMatch =
-            inboundReferences.size > 0 &&
-            Array.from(inboundReferences).some(reference => targetReferences.has(reference));
-          const hasSubjectMatch =
-            inboundSubject.length > 0 &&
-            inboundSubject === normalizeSubjectForReplyMatch(parsed.subject);
-          if (!hasReferenceMatch && !hasSubjectMatch) {
-            continue;
-          }
-          matchedCandidateCount += 1;
-          if (!(await this.sessionHasPendingToolApproval(sessionDir))) {
-            continue;
-          }
-          pendingCandidateCount += 1;
-
-          const mtimeMs = (await fs.promises.stat(filePath)).mtimeMs;
-          if (!best || best.mtimeMs <= mtimeMs) {
-            best = { sessionId: sessionEntry, mtimeMs };
-          }
-        } catch {
-          continue;
-        }
-      }
-    }
-
-    this.appendDebugLog('resolvePersistedSessionForInboundFallback', {
-      subject: inbound.subject,
-      normalizedSubject: inboundSubject,
-      pendingCandidateCount,
-      matchedCandidateCount,
-      selectedSessionId: best?.sessionId ?? null,
-      referencesCount: inbound.references?.length ?? 0,
-      hasInternetMessageId: Boolean(inbound.internetMessageId),
-    });
-    return best?.sessionId ?? null;
   }
 
   private appendDebugLog(event: string, payload: Record<string, unknown>): void {

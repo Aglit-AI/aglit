@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/mobile-app",
-  "version": "1.0.253",
+  "version": "1.0.263",
   "private": true,
   "main": "./index.js",
   "scripts": {
@@ -89,6 +89,7 @@
     "react-i18next": "^15.4.1",
     "react-native": "0.81.5",
     "react-native-svg": "~15.12.1",
+    "react-native-webrtc": "124.0.8",
     "react-native-webview": "~13.15.0",
     "tweetnacl": "^1.0.3"
   },

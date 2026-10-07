@@ -3,7 +3,9 @@ import type { Task } from '@aglit-ai/types';
 import {
   GeneratedToolInputIssue,
   validateGeneratedToolInput,
+  omitRetiredToolScopeInput,
 } from '../tool/tool-input-schema-validation';
+import { isSupportedPersistentReportTrigger } from './persistent-report-cadence';
 
 export const TASK_DEFINITION_SCHEMA_VERSION = 1 as const;
 
@@ -249,6 +251,24 @@ export function validateTaskDefinition(
       'task definition has no executable call-tool entry point'
     );
   }
+  if (source.reportHandoffPolicy !== undefined) {
+    const supportedRecurringReport =
+      source.trigger.length === 1 && isSupportedPersistentReportTrigger(source.trigger[0]);
+    if (
+      source.reportHandoffPolicy !== 'hourly_persistent_chat' ||
+      source.kind === 'project' ||
+      !supportedRecurringReport ||
+      toolId !== 'p1_chat' ||
+      !isRecord(config.arguments) ||
+      config.arguments.action !== 'send_message'
+    ) {
+      return reject(
+        source,
+        'invalid_task_definition',
+        'persistent report policy requires a supported recurring workspace task with a chat message entry point'
+      );
+    }
+  }
   let effectiveToolId = toolId;
   const args = isRecord(config.arguments) ? { ...config.arguments } : {};
   // Manager tracking records used to store p1_task run + employee_id. That
@@ -324,13 +344,24 @@ export function validateTaskDefinition(
 }
 
 export function migrateAndValidatePersistedTaskDefinition(value: unknown): TaskDefinitionAdmission {
-  const migration = migratePersistedTaskDefinitionV0(value);
+  const cleaned = isRecord(value) ? cloneTaskRecord(value) : value;
+  if (isRecord(cleaned)) {
+    delete cleaned.workspaceId;
+    delete cleaned.workspace_id;
+    const sequence = isRecord(cleaned.sequence) ? cleaned.sequence : null;
+    const tool = isRecord(sequence?.tool) ? sequence.tool : null;
+    const config = isRecord(tool?.config) ? tool.config : null;
+    if (isRecord(config) && isRecord(config.arguments) && typeof config.toolId === 'string')
+      config.arguments = omitRetiredToolScopeInput(config.toolId, config.arguments);
+  }
+  const routingHintsRemoved = JSON.stringify(cleaned) !== JSON.stringify(value);
+  const migration = migratePersistedTaskDefinitionV0(cleaned);
   if (!migration.accepted) return migration;
   const validation = validateTaskDefinition(migration.task, { persisted: false });
   if (!validation.accepted) return validation;
   return {
     accepted: true,
-    migrated: migration.migrated,
+    migrated: migration.migrated || routingHintsRemoved,
     task: {
       ...validation.task,
       schemaVersion: TASK_DEFINITION_SCHEMA_VERSION,

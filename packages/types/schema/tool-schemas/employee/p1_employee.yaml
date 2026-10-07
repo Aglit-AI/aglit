@@ -1,21 +1,30 @@
 p1_employee:
   displayName: Employee
-  description: Roster and cross-device employee task operations. Use action="list" to discover your manager, teammates, and direct reports, and computer_load for one direct report's fresh CPU, memory, disk, provider-slot, and task-load snapshot. Delegate new work with create plus employee_id; create also starts or queues the task and returns its persistent employee chat. Use run only to recover a legacy created task that has no run. Follow up on existing employee or teammate chats with continue. Teammates may create, continue or read team tasks; run, pause, cancel and acceptance remain manager operations. Managers may reprioritize or pause existing tasks with update, wait on declared dependencies with pause_until, resume the same task, or cancel its current run with a reason. Cancellation is a request; verify termination with get_run and preserve unfinished results. Local tasks on this laptop stay on p1_task. Cross-device calls authenticate with this laptop's managed device private key, not a user session cookie.
+  description: Roster and task operations within the authenticated workspace. Use list_tasks view=current_work for one fair bounded overview of every authorized employee, with live lease-verified execution and explicit offline or unknown states. Use list_tasks to search an exact ticket, UUID or title and filter owner/status/project; read_task=true with employee_id and exact ticket or UUID reads canonical task details without a delegation receipt. Follow returned exact read routes. Team employees may create, read, continue, update and control team tasks regardless of reporting lines. Cross-device requests require a verified enrolled device signature and same-team membership. Runtime approvals remain enforced. Local tasks stay on p1_task.
   x_aglit_ai_autoexecute:
+    - list_pending_approvals
+    - approve_pending_tool
+    - reject_pending_tool
     - list
+    - list_tasks
     - computer_load
     - get
     - list_runs
     - get_run
   inputSchema:
     oneOf:
+      - $ref: ./restart_vm.yaml#/$defs/P1EmployeeRestartVmInput
       - $ref: ./list.yaml#/$defs/P1EmployeeListInput
+      - $ref: ./list_tasks.yaml#/$defs/P1EmployeeListTasksInput
       - $ref: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadInput
       - $ref: ./create.yaml#/$defs/P1EmployeeCreateInput
       - $ref: ./continue.yaml#/$defs/P1EmployeeContinueInput
       - $ref: ./run.yaml#/$defs/P1EmployeeRunInput
       - $ref: ./get.yaml#/$defs/P1EmployeeGetInput
       - $ref: ./get_run.yaml#/$defs/P1EmployeeGetRunInput
+      - $ref: ./list_pending_approvals.yaml#/$defs/P1EmployeeListPendingApprovalsInput
+      - $ref: ./approve_pending_tool.yaml#/$defs/P1EmployeeApprovePendingToolInput
+      - $ref: ./reject_pending_tool.yaml#/$defs/P1EmployeeRejectPendingToolInput
       - $ref: ./list_runs.yaml#/$defs/P1EmployeeListRunsInput
       - $ref: ./update.yaml#/$defs/P1EmployeeUpdateInput
       - $ref: ./cancel.yaml#/$defs/P1EmployeeCancelInput
@@ -24,13 +33,18 @@ p1_employee:
     discriminator:
       propertyName: action
       mapping:
+        restart_vm: ./restart_vm.yaml#/$defs/P1EmployeeRestartVmInput
         list: ./list.yaml#/$defs/P1EmployeeListInput
+        list_tasks: ./list_tasks.yaml#/$defs/P1EmployeeListTasksInput
         computer_load: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadInput
         create: ./create.yaml#/$defs/P1EmployeeCreateInput
         continue: ./continue.yaml#/$defs/P1EmployeeContinueInput
         run: ./run.yaml#/$defs/P1EmployeeRunInput
         get: ./get.yaml#/$defs/P1EmployeeGetInput
         get_run: ./get_run.yaml#/$defs/P1EmployeeGetRunInput
+        list_pending_approvals: ./list_pending_approvals.yaml#/$defs/P1EmployeeListPendingApprovalsInput
+        approve_pending_tool: ./approve_pending_tool.yaml#/$defs/P1EmployeeApprovePendingToolInput
+        reject_pending_tool: ./reject_pending_tool.yaml#/$defs/P1EmployeeRejectPendingToolInput
         list_runs: ./list_runs.yaml#/$defs/P1EmployeeListRunsInput
         update: ./update.yaml#/$defs/P1EmployeeUpdateInput
         cancel: ./cancel.yaml#/$defs/P1EmployeeCancelInput
@@ -38,13 +52,18 @@ p1_employee:
         pause_until: ./pause_until.yaml#/$defs/P1EmployeePauseUntilInput
   outputSchema:
     oneOf:
+      - $ref: ./restart_vm.yaml#/$defs/P1EmployeeRestartVmOutput
       - $ref: ./list.yaml#/$defs/P1EmployeeListOutput
+      - $ref: ./list_tasks.yaml#/$defs/P1EmployeeListTasksOutput
       - $ref: ./computer_load.yaml#/$defs/P1EmployeeComputerLoadOutput
       - $ref: ./create.yaml#/$defs/P1EmployeeCreateOutput
       - $ref: ./continue.yaml#/$defs/P1EmployeeContinueOutput
       - $ref: ./run.yaml#/$defs/P1EmployeeRunOutput
       - $ref: ./get.yaml#/$defs/P1EmployeeGetOutput
       - $ref: ./get_run.yaml#/$defs/P1EmployeeGetRunOutput
+      - $ref: ./list_pending_approvals.yaml#/$defs/P1EmployeeListPendingApprovalsOutput
+      - $ref: ./approve_pending_tool.yaml#/$defs/P1EmployeeApprovePendingToolOutput
+      - $ref: ./reject_pending_tool.yaml#/$defs/P1EmployeeRejectPendingToolOutput
       - $ref: ./list_runs.yaml#/$defs/P1EmployeeListRunsOutput
       - $ref: ./update.yaml#/$defs/P1EmployeeUpdateOutput
       - $ref: ./cancel.yaml#/$defs/P1EmployeeCancelOutput

@@ -55,6 +55,86 @@ const createService = (): PrivateBrowserAutomationService => {
   return service;
 };
 
+describe('BrowserAutomationService recorded tab restoration', () => {
+  const savedTarget = {
+    agentId: 'agent-1',
+    sessionId: 'session-1',
+    windowId: '7',
+    browserType: 'chrome',
+    tabId: 101,
+    browserWindowId: 7,
+  };
+
+  const setup = (otherAgent = 'agent-1', otherWindow = 7) => {
+    const service = createService();
+    service.readExtensionOwnership = jest.fn().mockReturnValue([savedTarget]);
+    service.trackExtensionSession(
+      'session-2',
+      otherAgent,
+      String(otherWindow),
+      'chrome',
+      undefined,
+      101,
+      otherWindow
+    );
+    service.chromeExtensionService = {
+      listTabs: jest.fn().mockResolvedValue([{ id: 101, windowId: 7 }]),
+    };
+    return service;
+  };
+
+  it('restores a recorded tab after another session of the same agent uses it', async () => {
+    const service = setup();
+    await expect(
+      service.restoreOwnedExtensionTarget('agent-1', 'session-1', 101, '7')
+    ).resolves.toBe(true);
+    expect(service.getExtensionSession('session-1').tabId).toBe(101);
+    expect(service.getExtensionSession('session-2').tabId).toBe(101);
+    expect(service.extensionSessionsByTabId.get('101')).toBe('session-1');
+  });
+
+  it('does not adopt another session tab without its own persisted record', async () => {
+    const service = setup();
+    service.readExtensionOwnership.mockReturnValue([]);
+    await expect(service.restoreOwnedExtensionTarget('agent-1', 'session-1', 101)).resolves.toBe(
+      false
+    );
+    expect(service.chromeExtensionService.listTabs).not.toHaveBeenCalled();
+    expect(service.extensionSessionsByTabId.get('101')).toBe('session-2');
+  });
+
+  it.each([
+    ['agent-2', 7],
+    ['agent-1', 8],
+  ])('rejects a conflicting agent or window (%s, %s)', async (agent, window) => {
+    const service = setup(agent, window);
+    await expect(service.restoreOwnedExtensionTarget('agent-1', 'session-1', 101)).rejects.toThrow(
+      'belongs to another session'
+    );
+    expect(service.chromeExtensionService.listTabs).not.toHaveBeenCalled();
+    expect(service.extensionSessionsByTabId.get('101')).toBe('session-2');
+  });
+
+  it('does not substitute another live tab when the recorded target has closed', async () => {
+    const service = setup();
+    service.chromeExtensionService.listTabs.mockResolvedValue([{ id: 202, windowId: 7 }]);
+    await expect(service.restoreOwnedExtensionTarget('agent-1', 'session-1', 101)).rejects.toThrow(
+      'no longer present'
+    );
+    expect(service.extensionSessionsByTabId.get('101')).toBe('session-2');
+  });
+
+  it('does not restore across conflicting browser profile policies', async () => {
+    const service = setup();
+    service.getExtensionSession('session-2').browserProfileId = 'restricted-profile';
+    await expect(service.restoreOwnedExtensionTarget('agent-1', 'session-1', 101)).rejects.toThrow(
+      'belongs to another session'
+    );
+    expect(service.chromeExtensionService.listTabs).not.toHaveBeenCalled();
+    expect(service.extensionSessionsByTabId.get('101')).toBe('session-2');
+  });
+});
+
 describe('BrowserAutomationService live stream presentation', () => {
   afterEach(() => {
     jest.restoreAllMocks();
@@ -2218,9 +2298,10 @@ describe('BrowserAutomationService browser profile session modes', () => {
     expect(order).toEqual(['first:start', 'first:end', 'second:start', 'second:end']);
   });
 
-  it('dispatches full key events for editable extension typing', async () => {
+  it('dispatches full key events when human-like typing is requested', async () => {
     const service = createService();
     service.chromeExtensionService = {
+      getExtensionStatus: jest.fn().mockResolvedValue({ capabilities: [] }),
       executeJavaScript: jest.fn().mockResolvedValue({
         success: true,
         tabId: 42,
@@ -2255,7 +2336,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
     });
     service.extensionSessionsByTabId.set('42', 'session-1');
 
-    const result = await service.typeWithSpecialKeys('session-1', 'ab', { tabId: 42 });
+    const result = await service.typeWithSpecialKeys('session-1', 'ab', { tabId: 42, typingDelayMs: 1 });
 
     expect(result.success).toBe(true);
     expect(result.typingMethod).toBe('cdp-dispatch');
@@ -2265,6 +2346,54 @@ describe('BrowserAutomationService browser profile session modes', () => {
         ([event]: any[]) => `${event.type}:${event.key}`
       )
     ).toEqual(['rawKeyDown:a', 'char:a', 'keyUp:a', 'rawKeyDown:b', 'char:b', 'keyUp:b']);
+    expect(service.chromeExtensionService.sendDebuggerCommand).not.toHaveBeenCalled();
+  });
+
+it('inserts a long email body in one native call by default', async () => {
+    const service = createService();
+    service.chromeExtensionService = {
+      getExtensionStatus: jest.fn().mockResolvedValue({ capabilities: [] }),
+      executeJavaScript: jest.fn().mockResolvedValue({
+        success: true,
+        tabId: 42,
+        result: {
+          hasActive: true,
+          isEditable: true,
+          tagName: 'textarea',
+          id: '',
+          role: '',
+        },
+      }),
+      dispatchKeyEvent: jest.fn().mockResolvedValue({
+        success: true,
+        tabId: 42,
+      }),
+      insertText: jest.fn().mockResolvedValue({
+        success: true,
+        tabId: 42,
+      }),
+      sendDebuggerCommand: jest.fn().mockResolvedValue({
+        success: true,
+        tabId: 42,
+      }),
+    };
+    service.extensionSessions.set('session-1', {
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      windowId: '42',
+      browserType: 'chrome',
+      tabId: 42,
+      browserWindowId: 7,
+    });
+    service.extensionSessionsByTabId.set('42', 'session-1');
+
+    const result = await service.typeWithSpecialKeys('session-1', 'a'.repeat(2502), { tabId: 42 });
+
+    expect(result.success).toBe(true);
+    expect(result.typingMethod).toBe('cdp-insert-text');
+    expect(service.chromeExtensionService.insertText).toHaveBeenCalledTimes(1);
+    expect(service.chromeExtensionService.insertText).toHaveBeenCalledWith(expect.objectContaining({ text: 'a'.repeat(2502), tabId: 42 }));
+    expect(service.chromeExtensionService.dispatchKeyEvent).not.toHaveBeenCalled();
     expect(service.chromeExtensionService.sendDebuggerCommand).not.toHaveBeenCalled();
   });
 

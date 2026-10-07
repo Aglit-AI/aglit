@@ -1,3 +1,4 @@
+import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 /**
  * Unified Tool Tool - Consolidated custom tool management operations
  *
@@ -74,6 +75,8 @@ const parseOptionalNonEmptyString = (value: unknown): string | undefined => {
 };
 
 type ToolToolArgs = FlattenGeneratedInput<P1ToolInput> & {
+  // Server-derived scope; never accepted as a tool input.
+  workspaceId?: string;
   _defaultWorkspaceId?: string;
   // Runtime extension: allow staged "proposedTool" testing path.
   proposedTool?: ProposedToolUpdate;
@@ -169,6 +172,7 @@ export class ToolTool extends BaseAgentBuilderTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    args = omitRetiredWorkspaceSelectors(args);
     const inputArgs = args as ToolToolArgs;
     const { action } = inputArgs;
 

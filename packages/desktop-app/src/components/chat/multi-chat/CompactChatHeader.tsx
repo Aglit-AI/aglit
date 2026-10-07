@@ -1,6 +1,6 @@
 import type { KeyboardEvent } from 'react';
 
-import { Maximize2, Minimize2, X } from 'lucide-react';
+import { CircleAlert, Maximize2, Minimize2, X } from 'lucide-react';
 
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { useTaskProjectChat } from '../../../hooks/useTaskProjectChat';
@@ -9,7 +9,11 @@ import {
   type MiniChatParticipant,
 } from '../../../stores/webChatDockStore';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
+import { ChatGroupAvatar } from '../shared/ChatGroupAvatar';
+import { ChatHeaderStar } from '../shared/ChatHeaderStar';
+import { HoverScrollTitle } from '../shared/HoverScrollTitle';
 import { ProjectHeaderIcon } from '../shared/ProjectHeaderIcon';
+import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ActiveChatIndicator } from './ActiveChatIndicator';
 import { MiniChatSettingsPopover } from './MiniChatSettingsPopover';
 
@@ -23,6 +27,10 @@ function ParticipantStack({
   inverted?: boolean;
 }) {
   const isMini = density === 'mini';
+
+  if (participants.length > 1) {
+    return <ChatGroupAvatar participants={participants} compact={isMini} inverted={inverted} />;
+  }
 
   return (
     <div
@@ -76,19 +84,19 @@ export function CompactChatHeader({
     taskId: chat.taskId,
     sessionId: chat.sessionId,
     agentId: chat.agentId,
-    workspaceId: chat.workspaceId,
     deviceId: chat.deviceId,
   });
   const employeeName =
     chat.participants.find(participant => participant.id === chat.agentId)?.name?.trim() || '';
   const project = persistedTaskMetadata?.project;
+  const taskIcon = persistedTaskMetadata?.icon;
   const { openProject, pending: projectPending } = useTaskProjectChat({
     project,
     deviceId: chat.deviceId,
-    workspaceId: chat.workspaceId,
     agentId: chat.agentId,
   });
-  const title = chat.title.trim() || employeeName || 'Assistant';
+  const title =
+    persistedTaskMetadata?.title?.trim() || chat.title.trim() || employeeName || 'Assistant';
   const ticketLabel =
     persistedTaskMetadata?.ticketLabel || chat.ticketLabel?.trim() || chat.taskId?.trim() || '';
   const requesterEmail =
@@ -97,11 +105,10 @@ export function CompactChatHeader({
   const hasMetaLabel = Boolean(fixedMetaLabel || requesterEmail);
   const isMini = density === 'mini';
   const isMinimizedBar = Boolean(onRestore) && !onExpand && !onMinimize;
-  const hasAttention = attention !== null;
   const showAttention = isMinimizedBar && attention !== null;
   const showActivity = isMinimizedBar && active && !showAttention;
   const buttonClassName = `inline-flex ${isMini ? 'h-6 w-6' : 'h-8 w-8'} items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 ${
-    hasAttention
+    showAttention
       ? 'text-neutral-300 hover:bg-white/10 hover:text-white focus-visible:ring-white/40'
       : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-neutral-900/20'
   }`;
@@ -112,7 +119,7 @@ export function CompactChatHeader({
       className={`flex shrink-0 items-center border-b transition-colors ${
         isMini ? 'h-11 gap-2 px-2' : 'h-14 gap-3 px-3'
       } ${isMinimizedBar ? 'cursor-pointer' : ''} ${
-        hasAttention
+        showAttention
           ? 'border-neutral-950 bg-neutral-950 text-white'
           : 'border-neutral-200 bg-white'
       }`}
@@ -136,33 +143,66 @@ export function CompactChatHeader({
       <ParticipantStack
         participants={chat.participants}
         density={density}
-        inverted={hasAttention}
+        inverted={showAttention}
       />
       <div className="min-w-0 flex-1 text-left">
-        {showAttention ? (
-          <>
-            <span className="block truncate text-xs font-semibold leading-tight text-white">
-              {ATTENTION_LABELS[attention]}
-            </span>
-            <span className="flex min-w-0 items-center gap-1.5 text-[10px] font-medium leading-tight text-neutral-300">
-              {project?.isSelf ? <ProjectHeaderIcon project={project} /> : null}
-              <span className="truncate">{title}</span>
-            </span>
-          </>
-        ) : (
-          <span
-            className={`flex min-w-0 items-center gap-1.5 font-semibold ${hasAttention ? 'text-white' : 'text-neutral-950'} ${
-              isMini ? 'text-sm leading-tight' : 'text-sm'
-            }`}
-            title={title || undefined}
-          >
-            {project?.isSelf ? <ProjectHeaderIcon project={project} /> : null}
-            <span className="truncate">{title}</span>
-          </span>
-        )}
+        <div className="flex min-w-0 items-center gap-1.5">
+          {attention === 'approval' || attention === 'input' ? (
+            <CircleAlert
+              className={`h-4 w-4 shrink-0 ${showAttention ? 'text-white' : 'text-amber-600'}`}
+              role="img"
+              aria-label={ATTENTION_LABELS[attention]}
+            />
+          ) : null}
+          <div className="min-w-0 flex-1">
+            {showAttention ? (
+              <>
+                <span className="block truncate text-xs font-semibold leading-tight text-white">
+                  {ATTENTION_LABELS[attention]}
+                </span>
+                <span className="flex min-w-0 items-center gap-1.5 text-[10px] font-medium leading-tight text-neutral-300">
+                  {project?.isSelf ? (
+                    <ProjectHeaderIcon project={project} />
+                  ) : taskIcon ? (
+                    <TaskHeaderIcon icon={taskIcon} />
+                  ) : null}
+                  <HoverScrollTitle>{title}</HoverScrollTitle>
+                </span>
+              </>
+            ) : isMinimizedBar ? (
+              <span
+                className={`flex min-w-0 items-center gap-1.5 font-semibold text-neutral-950 ${
+                  isMini ? 'text-sm leading-tight' : 'text-sm'
+                }`}
+                title={title || undefined}
+              >
+                {project?.isSelf ? (
+                  <ProjectHeaderIcon project={project} />
+                ) : taskIcon ? (
+                  <TaskHeaderIcon icon={taskIcon} />
+                ) : null}
+                <HoverScrollTitle>{title}</HoverScrollTitle>
+              </span>
+            ) : (
+              <MiniChatSettingsPopover
+                chat={{ ...chat, title }}
+                buttonClassName={`flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-left font-semibold text-neutral-950 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
+                  isMini ? 'text-sm leading-tight' : 'text-sm'
+                }`}
+              >
+                {project?.isSelf ? (
+                  <ProjectHeaderIcon project={project} />
+                ) : taskIcon ? (
+                  <TaskHeaderIcon icon={taskIcon} />
+                ) : null}
+                <HoverScrollTitle>{title}</HoverScrollTitle>
+              </MiniChatSettingsPopover>
+            )}
+          </div>
+        </div>
         {hasMetaLabel && !isMinimizedBar ? (
           <span
-            className={`flex min-w-0 items-center font-medium ${hasAttention ? 'text-neutral-300' : 'text-neutral-500'} ${
+            className={`flex min-w-0 items-center font-medium ${showAttention ? 'text-neutral-300' : 'text-neutral-500'} ${
               isMini ? 'text-[11px] leading-tight' : 'text-[11px]'
             }`}
           >
@@ -190,14 +230,14 @@ export function CompactChatHeader({
         ) : null}
       </div>
       {showActivity ? <ActiveChatIndicator label={`${title} is active`} /> : null}
-      {isMinimizedBar ? null : (
-        <MiniChatSettingsPopover
-          chat={chat}
-          isMini={isMini}
-          buttonClassName={buttonClassName}
-          iconClassName={iconClassName}
+      {!isMinimizedBar ? (
+        <ChatHeaderStar
+          title={title}
+          deviceId={chat.deviceId}
+          agentId={chat.agentId}
+          sessionId={chat.sessionId}
         />
-      )}
+      ) : null}
       {onExpand ? (
         <button
           type="button"

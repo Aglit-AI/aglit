@@ -7,18 +7,22 @@ import { resolveDesktopDistDir } from '../../utils/dist-path-resolver';
 import { getNonImagePreviewLines } from '../tool/first-party-providers/terminal/terminal-proof-image-service';
 
 const normalizeText = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+export function isAuditedToolPreviewBodyVisible(auditedBody: string, visibleBody: string): boolean {
+  const normalize = (value: string) =>
+    value
+      .replace(/\u001b\[[0-?]*[ -/]*[@-~]/gu, '')
+      .replace(/\s+/gu, ' ')
+      .trim();
+  const expected = normalize(auditedBody).slice(0, 48);
+  return expected.length > 0 && normalize(visibleBody).includes(expected);
+}
+
 export type ToolPreviewCaptureInput = {
   execution: ToolExecutionRecord;
   phase: 'request' | 'response';
   approvalRequest?: string;
   sourceImage?: string;
 };
-const approvalAttentionFlag = Buffer.from(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="56" viewBox="0 0 40 56">' +
-    '<path d="M8 5v47" fill="none" stroke="#92400e" stroke-linecap="round" stroke-width="4"/>' +
-    '<path d="M10 7h27l-8 13 8 13H10z" fill="#f59e0b" stroke="#92400e" stroke-linejoin="round" stroke-width="2"/>' +
-    '</svg>'
-);
 
 let captureBrowser: Promise<import('playwright').Browser> | null = null;
 let captureIdleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -180,11 +184,8 @@ export async function createToolPreviewCapturePage(
         (typeof resultText === 'string'
           ? resultText.replace(/\u001b\[[0-?]*[ -/]*[@-~]/gu, '').trim()
           : '');
-      const visibleBody = (await preview.innerText()).replace(/\s+/gu, ' ').trim();
-      if (
-        !auditedBody ||
-        !visibleBody.includes(auditedBody.replace(/\s+/gu, ' ').trim().slice(0, 48))
-      ) {
+      const visibleBody = await preview.innerText();
+      if (!isAuditedToolPreviewBodyVisible(auditedBody, visibleBody)) {
         throw new Error('Audited result is not visible in the tool preview');
       }
     }
@@ -212,49 +213,27 @@ export async function captureToolPreviewImage(
       .screenshot({ path: outputPath, animations: 'disabled', timeout: 8000 });
     if (notificationImagePath) {
       try {
-        let flagTop = 14;
         // Keep the same rendered preview and colors in the notification. iOS
         // presents a square thumbnail, so pad the component screenshot without
         // inverting its colors or inventing another tool preview design.
-        if (input.sourceImage) {
-          const visualProof = await page
-            .locator('#tool-preview-capture > img')
-            .screenshot({ animations: 'disabled', timeout: 8000 });
-          await sharp(visualProof)
-            .trim({ background: '#ffffff', threshold: 12 })
-            .resize(780, 780, { fit: 'cover', position: 'attention' })
-            .png()
-            .toFile(notificationImagePath);
-        } else {
-          const textPreview = await sharp(outputPath)
-            .flatten({ background: '#fbfbfc' })
-            .resize(740, 740, { fit: 'inside', withoutEnlargement: true })
-            .png()
-            .toBuffer();
-          const { width = 740, height = 740 } = await sharp(textPreview).metadata();
-          flagTop = Math.max(14, Math.floor((780 - height) / 2) + 8);
-          await sharp({
-            create: { width: 780, height: 780, channels: 3, background: '#fbfbfc' },
-          })
-            .composite([
-              {
-                input: textPreview,
-                left: Math.floor((780 - width) / 2),
-                top: Math.floor((780 - height) / 2),
-              },
-            ])
-            .png()
-            .toFile(notificationImagePath);
-        }
-        // A flag on the left draws attention to approvals without repeating the
-        // request or modifying the tool preview captured for the session.
-        if (input.approvalRequest != null) {
-          const flagged = await sharp(notificationImagePath)
-            .composite([{ input: approvalAttentionFlag, left: 0, top: flagTop }])
-            .png()
-            .toBuffer();
-          await fs.promises.writeFile(notificationImagePath, flagged);
-        }
+        const componentPreview = await sharp(outputPath)
+          .flatten({ background: '#fbfbfc' })
+          .resize(740, 740, { fit: 'inside', withoutEnlargement: true })
+          .png()
+          .toBuffer();
+        const { width = 740, height = 740 } = await sharp(componentPreview).metadata();
+        await sharp({
+          create: { width: 780, height: 780, channels: 3, background: '#fbfbfc' },
+        })
+          .composite([
+            {
+              input: componentPreview,
+              left: Math.floor((780 - width) / 2),
+              top: Math.floor((780 - height) / 2),
+            },
+          ])
+          .png()
+          .toFile(notificationImagePath);
       } catch (error) {
         console.warn(
           '[tool-preview-capture] Notification crop failed:',
@@ -462,19 +441,25 @@ export async function createTodoNotificationPreview(
       filePath: '',
       presentation: createToolPresentation({
         toolName: 'p1_todo',
-        displayName: 'Todo completed',
-        actionLabel: input.todoContent,
+        displayName: 'Todos',
+        actionLabel: 'Complete todo',
       }),
       arguments: { action: 'mark_done', todoId: input.todoId },
-      result: { todo: input.todoContent, completionSummary: input.completionSummary },
+      result: {
+        todoId: input.todoId,
+        content: input.todoContent,
+        status: 'completed',
+        completionSummary: input.completionSummary,
+        ...(sourceImage ? { proof: { imageAssetUri: sourceImage } } : {}),
+      },
       metadata: {
-        displayName: 'Todo completed',
-        actionLabel: input.todoContent,
-        result: { completionSummary: input.completionSummary },
+        displayName: 'Todos',
+        actionLabel: 'Complete todo',
+        toolReason: input.todoContent,
       },
     } as ToolExecutionRecord;
     const captured = await captureToolPreviewImage(
-      { execution, phase: 'response', sourceImage },
+      { execution, phase: 'response' },
       outputPath,
       notificationPath
     );

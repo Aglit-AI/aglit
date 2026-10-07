@@ -4,6 +4,7 @@
 import 'reflect-metadata';
 
 import * as fs from 'node:fs';
+import * as orphanReplacement from './orphan-provider-replacement';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { ReadableStream } from 'node:stream/web';
@@ -147,6 +148,7 @@ describe('chat-orchestrator persisted invocation refresh', () => {
   });
 
   afterEach(() => {
+    cleanupTestStreams();
     jest.restoreAllMocks();
   });
 
@@ -265,7 +267,7 @@ describe('chat-orchestrator persisted invocation refresh', () => {
     );
   });
 
-  it('reports a durably completed session as ended while its provider exits', () => {
+  it.each(['local', 'previous-generation'])('reports a durably completed session as ended while its provider exits (%s)', ownership => {
     const streamId = `${TEST_STREAM_PREFIX}${Date.now()}-completed`;
     const sessionId = 'test-orchestrator-completed-session';
     const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-completed-session-'));
@@ -274,7 +276,30 @@ describe('chat-orchestrator persisted invocation refresh', () => {
       JSON.stringify({ terminalReason: 'completed', terminalAt: Date.now() })
     );
 
-    orchestrator.registerProviderInvocation(
+    const state = (globalThis as any).__aglit_chat_orchestrator_hmr_state__;
+    jest.spyOn(process, 'kill').mockImplementation(() => true as any);
+    if (ownership === 'previous-generation') {
+      state.persistedInvocationRecordsCache = new Map([
+        [
+          `${streamId}.json`,
+          {
+            streamId,
+            sessionId,
+            sessionPath,
+            agentId: 'root-agent',
+            startTime: Date.now(),
+            lastActivity: Date.now(),
+            pid: 424_299,
+            ownerProcessPid: 424_298,
+            status: 'active',
+            provider: 'codex',
+          },
+        ],
+      ]);
+      state.persistedInvocationRecordsCacheReady = true;
+      state.persistedInvocationRecordsFullRefreshNeeded = false;
+      state.persistedInvocationRecordsLastFullRefreshAt = Date.now();
+    } else orchestrator.registerProviderInvocation(
       streamId,
       {
         agentId: 'root-agent',
@@ -282,15 +307,19 @@ describe('chat-orchestrator persisted invocation refresh', () => {
         sessionPath,
         startTime: Date.now(),
         status: 'active',
+        pid: 424_299,
       },
       { persist: false }
     );
 
     expect(orchestrator.getActiveProviderInvocations(true)).toEqual(
-      expect.arrayContaining([expect.objectContaining({ streamId, sessionId, status: 'ended' })])
+      expect.arrayContaining([
+        expect.objectContaining({ streamId, sessionId, status: 'ended', providerProcessAlive: false }),
+      ])
     );
 
     orchestrator.unregisterProviderInvocation(streamId, { persist: false });
+    state.persistedInvocationRecordsCache.delete(`${streamId}.json`);
     fs.rmSync(sessionPath, { recursive: true, force: true });
   });
 });
@@ -303,6 +332,93 @@ describe('chat-orchestrator duplicate provider ownership', () => {
   afterEach(() => {
     cleanupTestStreams();
     jest.restoreAllMocks();
+  });
+
+  it('releases a persisted orphan before a startup placeholder overwrites its record', () => {
+    jest.spyOn(orphanReplacement, 'isBoundOrphanGrokProcess').mockReturnValue(true);
+    const streamId = `${TEST_STREAM_PREFIX}orphan-placeholder`;
+    const file = path.join(TEST_ACTIVE_INVOCATIONS_DIR, `${streamId}.json`);
+    fs.writeFileSync(file, JSON.stringify({
+      streamId, agentId: 'root-agent', sessionId: 'orphan-chat', startTime: 1,
+      provider: 'grok', pid: 700_001, ownerProcessPid: 700_002,
+      grokSessionId: 'original-native-thread', status: 'active', hasPendingApproval: true,
+    }));
+    let released = false;
+    const kill = jest.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (signal === 'SIGTERM') released = true;
+      if (pid === 700_001 && signal === 0 && released) throw Object.assign(new Error('exited'), { code: 'ESRCH' });
+      if (pid === 700_002) throw Object.assign(new Error('exited'), { code: 'ESRCH' });
+      return true as any;
+    });
+    orchestrator.registerProviderInvocation(streamId, {
+      agentId: 'root-agent', sessionId: 'orphan-chat', startTime: Date.now(), provider: 'grok',
+    });
+    expect(kill).toHaveBeenCalledWith(-700_001, 'SIGTERM');
+    expect(orchestrator.getProviderInvocationEntry(streamId)).toMatchObject({
+      grokSessionId: 'original-native-thread', hasPendingApproval: true,
+    });
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).pid).toBeUndefined();
+    orchestrator.unregisterProviderInvocation(streamId);
+  });
+
+  it('falls back to the exact orphan PID when a legacy process group is absent', () => {
+    jest.spyOn(orphanReplacement, 'isBoundOrphanGrokProcess').mockReturnValue(true);
+    const streamId = `${TEST_STREAM_PREFIX}orphan-no-group`;
+    fs.writeFileSync(path.join(TEST_ACTIVE_INVOCATIONS_DIR, `${streamId}.json`), JSON.stringify({
+      streamId, agentId: 'root-agent', sessionId: 'legacy-orphan-chat', startTime: 1,
+      provider: 'grok', pid: 700_003, ownerProcessPid: 700_004, status: 'active',
+    }));
+    let released = false;
+    const kill = jest.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (pid === 700_003 && signal === 'SIGTERM') released = true;
+      if (pid === 700_003 && signal === 0 && released) throw Object.assign(new Error('exited'), { code: 'ESRCH' });
+      if (pid === 700_004 || (pid === -700_003 && signal === 'SIGTERM')) {
+        throw Object.assign(new Error('absent'), { code: 'ESRCH' });
+      }
+      return true as any;
+    });
+    orchestrator.registerProviderInvocation(streamId, {
+      agentId: 'root-agent', sessionId: 'legacy-orphan-chat', startTime: Date.now(), provider: 'grok',
+    });
+    expect(kill).toHaveBeenCalledWith(700_003, 'SIGTERM');
+    orchestrator.unregisterProviderInvocation(streamId);
+  });
+
+  it('refuses an unverified or reused orphan PID without overwriting its owner record', () => {
+    jest.spyOn(orphanReplacement, 'isBoundOrphanGrokProcess').mockReturnValue(false);
+    const streamId = `${TEST_STREAM_PREFIX}orphan-reused`;
+    const file = path.join(TEST_ACTIVE_INVOCATIONS_DIR, `${streamId}.json`);
+    const old = { streamId, agentId: 'root-agent', sessionId: 'reused-chat', startTime: 1,
+      provider: 'grok', pid: 700_005, ownerProcessPid: 700_006, status: 'active' };
+    fs.writeFileSync(file, JSON.stringify(old));
+    const kill = jest.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (pid === 700_006) throw Object.assign(new Error('exited'), { code: 'ESRCH' });
+      return true as any;
+    });
+    expect(() => orchestrator.registerProviderInvocation(streamId, {
+      agentId: 'root-agent', sessionId: 'reused-chat', startTime: Date.now(), provider: 'grok',
+    })).toThrow('identity could not be verified');
+    expect(kill.mock.calls.some(([, signal]) => signal === 'SIGTERM')).toBe(false);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(old);
+  });
+
+  it.each(['exiting', 'denied'])('preserves an orphan record while its process is %s', mode => {
+    jest.spyOn(orphanReplacement, 'isBoundOrphanGrokProcess').mockReturnValue(true);
+    const streamId = `${TEST_STREAM_PREFIX}orphan-${mode}`;
+    const file = path.join(TEST_ACTIVE_INVOCATIONS_DIR, `${streamId}.json`);
+    const old = { streamId, agentId: 'root-agent', sessionId: `${mode}-chat`, startTime: 1,
+      provider: 'grok', pid: 700_007, ownerProcessPid: 700_008, status: 'active' };
+    fs.writeFileSync(file, JSON.stringify(old));
+    const kill = jest.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (pid === 700_008) throw Object.assign(new Error('exited'), { code: 'ESRCH' });
+      if (signal === 'SIGTERM' && mode === 'denied') throw Object.assign(new Error('denied'), { code: 'EPERM' });
+      return true as any;
+    });
+    expect(() => orchestrator.registerProviderInvocation(streamId, {
+      agentId: 'root-agent', sessionId: `${mode}-chat`, startTime: Date.now(), provider: 'grok',
+    })).toThrow(mode === 'exiting' ? 'still exiting' : 'could not be released');
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(old);
+    if (mode === 'denied') expect(kill).not.toHaveBeenCalledWith(700_007, 'SIGTERM');
   });
 
   it('gracefully releases the displaced tree and preserves native Codex resume ownership', () => {
@@ -1190,5 +1306,55 @@ describe('ChatOrchestratorService Codex provider args', () => {
       codexNativeSearchEnabled: true,
     });
     expect(userApprovedArgs).not.toContain('--dangerously-bypass-approvals-and-sandbox');
+  });
+});
+
+describe('provider output to mounted session subscribers', () => {
+  beforeAll(async () => {
+    orchestrator = await import('./chat-orchestrator-service');
+  });
+  afterEach(cleanupTestStreams);
+
+  it('delivers a resumed provider reply to an already mounted idle chat exactly once', () => {
+    const sessionId = 'test-orchestrator-live-voice';
+    const streamId = `${TEST_STREAM_PREFIX}live-voice`;
+    const receive = jest.fn();
+    const primary = jest.fn();
+    orchestrator.addSessionEventSubscriber(sessionId, receive);
+    try {
+      orchestrator.registerProviderInvocation(streamId, {
+        agentId: 'root-agent', sessionId, startTime: Date.now(), writeEvent: primary,
+      }, { persist: false });
+      const first = { type: 'message_added', message: { role: 'assistant', content: 'first reply' } };
+      expect(orchestrator.broadcastToSubscribers(streamId, first)).toBe(true);
+      expect(receive).toHaveBeenCalledWith(first);
+      expect(primary).not.toHaveBeenCalled();
+
+      // The same mounted SSE callback can also attach to the active stream.
+      orchestrator.addSubscriber(streamId, receive);
+      const second = { type: 'message_added', message: { role: 'assistant', content: 'second reply' } };
+      orchestrator.broadcastToSubscribers(streamId, second);
+      expect(receive).toHaveBeenCalledTimes(2);
+      expect(receive).toHaveBeenLastCalledWith(second);
+    } finally {
+      orchestrator.removeSessionEventSubscriber(sessionId, receive);
+    }
+  });
+
+  it('routes by the registered invocation and never by a payload claiming another session', () => {
+    const streamId = `${TEST_STREAM_PREFIX}live-voice-scope`;
+    const receive = jest.fn();
+    orchestrator.addSessionEventSubscriber('test-orchestrator-other-session', receive);
+    try {
+      orchestrator.registerProviderInvocation(streamId, {
+        agentId: 'root-agent', sessionId: 'test-orchestrator-owner-session', startTime: Date.now(),
+      }, { persist: false });
+      const claimed = { type: 'message_added', sessionId: 'test-orchestrator-other-session' };
+      expect(orchestrator.broadcastToSubscribers(streamId, claimed)).toBe(false);
+      expect(orchestrator.broadcastToSubscribers('missing-invocation', claimed)).toBe(false);
+      expect(receive).not.toHaveBeenCalled();
+    } finally {
+      orchestrator.removeSessionEventSubscriber('test-orchestrator-other-session', receive);
+    }
   });
 });

@@ -50,7 +50,31 @@ describe('exact employee transfer run binding', () => {
     expect(resolveExactEmployeeTransferRun([{ ...run, ...changes }], taskId, sessionId)).toBeNull();
   });
 
-  it('denies ambiguous runs with the same persisted session binding', () => {
+  it('selects the uniquely newest run bound to the same durable session', () => {
+    const older = {
+      ...run,
+      id: 'older-run',
+      startedAt: '2026-10-01T20:00:00.000Z',
+      actionSnapshot: {
+        workflowContext: { taskId, runId: 'older-run', sessionId },
+      },
+    };
+    const current = { ...run, startedAt: '2026-10-01T21:00:00.000Z' };
+    expect(resolveExactEmployeeTransferRun([older, current], taskId, sessionId)).toBe(current);
+    expect(resolveExactEmployeeTransferRun([current, older], taskId, sessionId)).toBe(current);
+  });
+
+  it('denies runs that cannot identify a unique latest persisted run', () => {
     expect(resolveExactEmployeeTransferRun([run, { ...run }], taskId, sessionId)).toBeNull();
+    expect(
+      resolveExactEmployeeTransferRun(
+        [
+          { ...run, startedAt: '2026-10-01T21:00:00.000Z' },
+          { ...run, startedAt: '2026-10-01T21:00:00.000Z' },
+        ],
+        taskId,
+        sessionId
+      )
+    ).toBeNull();
   });
 });

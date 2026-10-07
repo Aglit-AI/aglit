@@ -4,7 +4,7 @@ describe('scoped terminal transcript detection', () => {
   it('recognizes archived ANSI with session/device scope and fragments', () => {
     expect(
       isTerminalTranscriptPath(
-        '/session-assets/agent/session/terminal-assets/window.ansi?deviceId=mike&workspaceId=work#tail'
+        "/session-assets/agent/session/terminal-assets/window.ansi?deviceId=mike#tail"
       )
     ).toBe(true);
     expect(isTerminalTranscriptPath('https://console.aglit.ai/session-assets/window.ANSI')).toBe(

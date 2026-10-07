@@ -1,6 +1,7 @@
 type TransferRun = {
   id: string;
   taskId: string;
+  startedAt?: unknown;
   sessionId?: unknown;
   chatSessionId?: unknown;
   actionSnapshot?: unknown;
@@ -27,5 +28,17 @@ export function resolveExactEmployeeTransferRun<Run extends TransferRun>(
     );
     return persistedSessions.length > 0 && persistedSessions.every(value => value === sessionId);
   });
-  return matches.length === 1 ? matches[0] : null;
+  if (matches.length === 1) return matches[0];
+  if (matches.length === 0) return null;
+
+  // A durable session can have more than one run. Select its uniquely newest
+  // persisted run without relying on caller ordering or an unbound run id.
+  const dated = matches.map(run => ({
+    run,
+    startedAt:
+      typeof run.startedAt === 'string' ? Date.parse(run.startedAt) : Number.NaN,
+  }));
+  if (dated.some(candidate => !Number.isFinite(candidate.startedAt))) return null;
+  dated.sort((a, b) => b.startedAt - a.startedAt);
+  return dated[0].startedAt > dated[1].startedAt ? dated[0].run : null;
 }

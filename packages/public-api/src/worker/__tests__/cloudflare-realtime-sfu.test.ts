@@ -22,6 +22,44 @@ const createEnv = () => ({
 });
 
 describe('Cloudflare Realtime SFU adapter', () => {
+  it('bounds empty legacy scans while reading snapshots on every request and discovering new sessions immediately', async () => {
+    const env = createEnv();
+    const scope = {
+      deviceId: 'empty-device',
+      chatSessionId: 'empty-chat',
+      agentId: 'empty-agent',
+    };
+    const list = jest.spyOn(env.USER_SESSIONS, 'list');
+    const now = jest.spyOn(Date, 'now').mockReturnValue(100_000);
+    try {
+      await expect(listCloudflareRealtimeSessionsForScope(env, scope)).resolves.toEqual([]);
+      await expect(listCloudflareRealtimeSessionsForScope(env, scope)).resolves.toEqual([]);
+      expect(list).toHaveBeenCalledTimes(1);
+      // Another namespace must never inherit this namespace's negative result.
+      const other = createEnv();
+      const otherList = jest.spyOn(other.USER_SESSIONS, 'list');
+      await listCloudflareRealtimeSessionsForScope(other, scope);
+      expect(otherList).toHaveBeenCalledTimes(1);
+      now.mockReturnValue(105_001);
+      await listCloudflareRealtimeSessionsForScope(env, scope);
+      expect(list).toHaveBeenCalledTimes(2);
+      await createCloudflareRealtimeSession(env, {
+        ...scope,
+        realtimeSessionId: 'new-session',
+        participantId: 'p',
+        participantRole: 'viewer',
+        participantSubject: 'viewer',
+        createdAt: new Date().toISOString(),
+      });
+      await expect(listCloudflareRealtimeSessionsForScope(env, scope)).resolves.toEqual([
+        expect.objectContaining({ realtimeSessionId: 'new-session' }),
+      ]);
+      expect(list).toHaveBeenCalledTimes(2);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('creates sessions with server-side bearer credentials', async () => {
     const fetchMock = jest.fn<typeof fetch>(async (input, init) => {
       expect(String(input)).toBe(
@@ -242,7 +280,6 @@ describe('Cloudflare Realtime SFU adapter', () => {
       participantRole: 'viewer' as const,
       participantSubject: 'user-id',
       deviceId: 'device-id',
-      workspaceId: 'workspace-id',
       chatSessionId: 'chat-id',
       agentId: 'agent-id',
       createdAt: new Date().toISOString(),
@@ -262,6 +299,33 @@ describe('Cloudflare Realtime SFU adapter', () => {
     );
   });
 
+  it('publishes ready replicas once while retaining an active publisher during half-started replacement', async () => {
+    const env = createEnv();
+    const put = jest.spyOn(env.USER_SESSIONS, 'put');
+    const ready = {
+      realtimeSessionId: 'ready',
+      participantId: 'publisher',
+      participantRole: 'publisher' as const,
+      participantSubject: 'device',
+      deviceId: 'device',
+      chatSessionId: 'chat',
+      agentId: 'agent',
+      streamId: 'display',
+      createdAt: new Date().toISOString(),
+      tracks: [{ location: 'local', trackName: 'video', kind: 'video' }],
+    };
+    await createCloudflareRealtimeSession(env, ready);
+    expect(put).toHaveBeenCalledTimes(5); // Previously create + store required seven writes.
+    const scope = { deviceId: 'device', streamId: 'display' };
+    await expect(listCloudflareRealtimeSessionsForSourceScope(env, scope)).resolves.toEqual([ready]);
+    put.mockClear();
+    await createCloudflareRealtimeSession(env, { ...ready, realtimeSessionId: 'starting', tracks: [] });
+    expect(put).toHaveBeenCalledTimes(4);
+    await expect(listCloudflareRealtimeSessionsForSourceScope(env, scope)).resolves.toEqual([ready]);
+    await deleteCloudflareRealtimeSession(env, 'ready');
+    await expect(loadCloudflareRealtimeSession(env, 'ready')).resolves.toBeNull();
+  });
+
   it('keeps hot-path mutations to one viewer write and two publisher writes', async () => {
     const env = createEnv();
     const putSpy = jest.spyOn(env.USER_SESSIONS, 'put');
@@ -270,7 +334,6 @@ describe('Cloudflare Realtime SFU adapter', () => {
       participantId: 'participant-id',
       participantSubject: 'subject-id',
       deviceId: 'device-id',
-      workspaceId: 'workspace-id',
       chatSessionId: 'chat-id',
       agentId: 'agent-id',
       streamId: 'display-1',
@@ -319,7 +382,6 @@ describe('Cloudflare Realtime SFU adapter', () => {
         participantRole: 'viewer',
         participantSubject: 'subject-id',
         deviceId: 'device-id',
-        workspaceId: 'workspace-id',
         chatSessionId: 'chat-id',
         agentId: 'agent-id',
         streamId: 'display-1',
@@ -331,7 +393,6 @@ describe('Cloudflare Realtime SFU adapter', () => {
 
     const sessions = await listCloudflareRealtimeSessionsForScope(env, {
       deviceId: 'device-id',
-      workspaceId: 'workspace-id',
       chatSessionId: 'chat-id',
       agentId: 'agent-id',
       streamId: 'display-1',
@@ -351,7 +412,6 @@ describe('Cloudflare Realtime SFU adapter', () => {
       participantRole: 'publisher',
       participantSubject: 'device-1',
       deviceId: 'device-1',
-      workspaceId: 'workspace-1',
       chatSessionId: 'chat-1',
       agentId: 'agent-1',
       streamId: 'display-1',
@@ -367,7 +427,6 @@ describe('Cloudflare Realtime SFU adapter', () => {
         chatSessionId: 'chat-1',
         deviceId: 'device-1',
         streamId: 'display-1',
-        workspaceId: 'workspace-1',
       })
     ).resolves.toEqual([]);
   });
@@ -376,7 +435,6 @@ describe('Cloudflare Realtime SFU adapter', () => {
     const env = createEnv();
     const scope = {
       deviceId: 'device-a',
-      workspaceId: 'workspace-a',
       chatSessionId: 'chat-a',
       agentId: 'agent-a',
     };

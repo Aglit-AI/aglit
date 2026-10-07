@@ -531,6 +531,12 @@ if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" != "1" && ! -d "$SOURCE_APP/Contents/Resour
   echo "Build/package the managed macOS app with bundled workspaces before signing; deploy must not mutate the signed app bundle." >&2
   exit 1
 fi
+if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" && "$SIGN_STAGED_APP" == "0" ]]; then
+  test -x "$SOURCE_APP/Contents/MacOS/Aglit AI"
+  test -f "$SOURCE_APP/Contents/Info.plist"
+  test -f "$SOURCE_APP/Contents/_CodeSignature/CodeResources"
+  /usr/bin/codesign --verify --deep --strict "$SOURCE_APP"
+fi
 host_payload_rsync_target="${TAILSCALE_HOST}:$(printf '%q' "$host_payload_root")/"
 host_endpoint="${TAILSCALE_HOST#*@}"
 local_tailscale_dns="$(
@@ -630,13 +636,30 @@ run_host_shell() {
   fi
 }
 
+# Sum logical bytes in the sealed app only; allocated du blocks undercount sparse
+# files and APFS clones that will be materialized by the guest tar extraction.
+source_bundle_kib="$(python3 - "$SOURCE_APP" <<'PY_BUNDLE_SIZE'
+import os, stat, sys
+size = 0
+def fail_inventory(error):
+    raise error
+for root, dirs, files in os.walk(sys.argv[1], followlinks=False, onerror=fail_inventory):
+    for name in dirs + files:
+        info = os.lstat(os.path.join(root, name))
+        size += 4096
+        if stat.S_ISREG(info.st_mode):
+            size += (info.st_size + 4095) // 4096 * 4096
+print(max(1, (size + 1023) // 1024))
+PY_BUNDLE_SIZE
+)"
+
 ensure_remote_host_disk_headroom() {
   local budget_script="$ROOT_DIR/scripts/deploy/managed-host-disk-budget.sh"
   if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
-    /bin/bash "$budget_script" "$DEPLOY_ROOT" "$GUEST_TARGET_COUNT" "$DELTA_UNPACKED_RUNTIME_ONLY"
+    /bin/bash "$budget_script" "$DEPLOY_ROOT" "$GUEST_TARGET_COUNT" "$DELTA_UNPACKED_RUNTIME_ONLY" "$source_bundle_kib"
   else
     ssh "${SSH_BASE_ARGS[@]}" "$TAILSCALE_HOST" \
-      "/bin/bash -s -- $(printf '%q' "$DEPLOY_ROOT") $(printf '%q' "$GUEST_TARGET_COUNT") $(printf '%q' "$DELTA_UNPACKED_RUNTIME_ONLY")" \
+      "/bin/bash -s -- $(printf '%q' "$DEPLOY_ROOT") $(printf '%q' "$GUEST_TARGET_COUNT") $(printf '%q' "$DELTA_UNPACKED_RUNTIME_ONLY") $(printf '%q' "$source_bundle_kib")" \
       < "$budget_script"
   fi
 }
@@ -865,6 +888,11 @@ fi
 
 release_remote_lock() {
   run_host_shell "
+recovery_lock=\"\$HOME/.aglit-vm-recovery/operation.lock\"
+if [ -f \"\$recovery_lock/deploy_id\" ] && [ \"\$(cat \"\$recovery_lock/deploy_id\")\" = '$deploy_id' ]; then
+  rm -f \"\$recovery_lock/deploy_id\"
+  rmdir \"\$recovery_lock\"
+fi
 if [ ! -f '$remote_lock_dir/deploy_id' ] || [ \"\$(cat '$remote_lock_dir/deploy_id' 2>/dev/null || true)\" = '$deploy_id' ]; then
   rm -rf '$remote_lock_dir'
 fi
@@ -1261,6 +1289,8 @@ mkdir -p '$host_payload_cache_root'
 " >/dev/null
 acquire_remote_lock
 trap 'cleanup_remote_host_stage; release_remote_lock' EXIT INT TERM ERR
+# The minute poller and deployments share an atomic physical-host gate.
+run_host_shell "set -eu; umask 077; mkdir -p \"\$HOME/.aglit-vm-recovery\"; mkdir \"\$HOME/.aglit-vm-recovery/operation.lock\"; printf '%s' '$deploy_id' > \"\$HOME/.aglit-vm-recovery/operation.lock/deploy_id\""
 run_host_shell "rm -rf '$DEPLOY_ROOT/$deploy_id'" >/dev/null
 prune_remote_host_deploy_cache
 ensure_remote_host_disk_headroom
@@ -1297,6 +1327,11 @@ else
     if [[ -d "$source_runtime_root/node_modules/@aglit-ai/sdk" ]]; then
       runtime_delta_entries+=(node_modules/@aglit-ai/sdk)
     fi
+    if [[ ! -d "$source_runtime_root/node_modules/@aglit-ai/types" ]]; then
+      echo "Managed runtime delta is missing its current shared types package" >&2
+      exit 1
+    fi
+    runtime_delta_entries+=(node_modules/@aglit-ai/types)
     if [[ -d "$source_runtime_root/node_modules/node-pty" ]]; then
       runtime_delta_entries+=(node_modules/node-pty)
     fi
@@ -1417,6 +1452,15 @@ else
       "${RSYNC_BASE_CMD[@]}" "${rsync_args[@]}" \
         "$SOURCE_APP/Contents/_CodeSignature/" \
         "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_app/Contents/_CodeSignature")/"
+      # CodeResources is bound by the CodeDirectory embedded in the signed launcher.
+      # Transfer both from the sealed source; retaining the old launcher breaks --no-sign.
+      run_host_shell "mkdir -p $(shell_quote "$host_payload_app/Contents/MacOS")" >/dev/null
+      "${RSYNC_BASE_CMD[@]}" "${rsync_args[@]}" \
+        "$SOURCE_APP/Contents/MacOS/Aglit AI" \
+        "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_app/Contents/MacOS")/"
+      "${RSYNC_BASE_CMD[@]}" "${rsync_args[@]}" \
+        "$SOURCE_APP/Contents/Info.plist" \
+        "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_app/Contents")/"
       if [[ -f "$SOURCE_APP/Contents/CodeResources" ]]; then
         "${RSYNC_BASE_CMD[@]}" "${rsync_args[@]}" \
           "$SOURCE_APP/Contents/CodeResources" \
@@ -2335,11 +2379,10 @@ managed_macos_retention_script_b64 = os.environ['HOST_FANOUT_MANAGED_MACOS_RETEN
 managed_macos_replayd_watchdog_script_b64 = os.environ['HOST_FANOUT_MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64']
 managed_macos_tcc_script_bytes = base64.b64decode(managed_macos_tcc_script_b64) if managed_macos_tcc_script_b64 else b''
 tart_run_extra_args_raw = os.environ.get('HOST_FANOUT_TART_RUN_EXTRA_ARGS', '').strip()
-guest_full_bundle_min_free_kib = 12 * 1024 * 1024
-# Runtime-only candidates clone the serving bundle with APFS copy-on-write and
-# replace a small runtime payload. Keep a separate safety reserve so the full
-# physical bundle size does not block an otherwise isolated delta promotion.
-guest_runtime_delta_min_free_kib = 4 * 1024 * 1024
+guest_full_bundle_min_free_kib = 25 * 1024 * 1024
+# Keep the installation reserve on the guest filesystem in both modes.
+# Host transport separately budgets measured staging/backing-image writes.
+guest_runtime_delta_min_free_kib = 25 * 1024 * 1024
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
 http_archive_path = os.path.join(http_payload_dir, http_archive_name)
@@ -2962,6 +3005,24 @@ def resolve_host_runtime_root():
         'managed host payload is missing dist-electron under Contents/Resources/app.asar.unpacked or Contents/Resources/app'
     )
 
+def build_http_signature_payload():
+    if os.path.exists(http_signature_archive_path):
+        os.remove(http_signature_archive_path)
+    if not delta_unpacked_runtime_only:
+        return
+    app_path = os.path.join(host_payload_root, host_payload_name)
+    entries = ['Contents/_CodeSignature', 'Contents/MacOS/Aglit AI', 'Contents/Info.plist']
+    required = ['Contents/_CodeSignature/CodeResources', *entries[1:]]
+    if not all(os.path.isfile(os.path.join(app_path, entry)) for entry in required):
+        if not sign_staged_app:
+            raise RuntimeError('Deployer-sealed runtime delta is missing its signed outer closure')
+        return
+    run(
+        ['tar', '--no-mac-metadata', '-cf', http_signature_archive_path, '-C', app_path, *entries],
+        timeout=120,
+    )
+
+
 def build_http_payload():
     os.makedirs(http_payload_dir, exist_ok=True)
     http_bundle_link = os.path.join(http_payload_dir, host_payload_name)
@@ -2988,6 +3049,10 @@ def build_http_payload():
     aglit_sdk_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'sdk')
     if os.path.isdir(aglit_sdk_package):
         runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'sdk'))
+    aglit_types_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'types')
+    if not os.path.isdir(aglit_types_package):
+        raise RuntimeError('Managed host runtime payload is missing its current shared types package')
+    runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'types'))
     node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
     if os.path.isdir(node_pty_package):
         runtime_entries.append(os.path.join('node_modules', 'node-pty'))
@@ -3045,24 +3110,7 @@ def build_http_payload():
         ],
         timeout=60 * 60,
     )
-    signature_dir = os.path.join(
-        host_payload_root, host_payload_name, 'Contents', '_CodeSignature'
-    )
-    if os.path.exists(http_signature_archive_path):
-        os.remove(http_signature_archive_path)
-    if delta_unpacked_runtime_only and os.path.isdir(signature_dir):
-        run(
-            [
-                'tar',
-                '--no-mac-metadata',
-                '-cf',
-                http_signature_archive_path,
-                '-C',
-                signature_dir,
-                '.',
-            ],
-            timeout=120,
-        )
+    build_http_signature_payload()
     if os.path.isdir(temp_workspace_entry):
         shutil.rmtree(temp_workspace_entry)
     if os.path.isdir(temp_action_tools_entry):
@@ -3243,25 +3291,9 @@ vm_state() {{
   "$tart_bin" get "$vm_name" --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("State") or "")' 2>/dev/null || true
 }}
 
-host_has_headroom() {{
-  local free_kib
-  free_kib="$(df -Pk "$HOME" | awk 'END {{ print $4 }}')"
-  [[ "$free_kib" =~ ^[0-9]+$ ]] && (( free_kib >= 25 * 1024 * 1024 ))
-}}
-
 while true; do
   if [[ "$(vm_state)" == "running" ]]; then
-    if ! host_has_headroom; then
-      printf 'Host disk below 25 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
-      "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-    fi
     sleep 15
-    continue
-  fi
-
-  if ! host_has_headroom; then
-    printf 'Host disk below 25 GiB; refusing to start %s.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
-    sleep 30
     continue
   fi
 
@@ -3666,6 +3698,9 @@ test -x "$runtime_root/dist-electron/desktop-app/bin/screen-capture-helper.app/C
 test -e "$stage_app/Contents/Frameworks/Electron Framework.framework/Electron Framework"
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper.app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
+if [ {q('1' if sign_staged_app else '0')} != "1" ]; then
+  codesign --verify --deep --strict "$stage_app"
+fi
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
 ''',
@@ -3688,6 +3723,28 @@ find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
 ''',
         timeout=900,
     )
+
+def record_guest_current_generation(vm_name, slug, app_path, supervisor_port, expected_active_id):
+    # Read back the exact serving generation after handoff; the retention helper
+    # reconciles a retired current marker only with this complete cleanup receipt.
+    status = supervisor_status(vm_name, supervisor_port)
+    supervisor = (status or {}).get('supervisor') or {}
+    active = (supervisor.get('generations') or {}).get(expected_active_id) or {}
+    if (not expected_active_id or supervisor.get('activeGenerationId') != expected_active_id
+            or active.get('status') != 'ready' or active.get('appPath') != app_path
+            or (active.get('deployCleanup') or {}).get('status') != 'complete'):
+        raise RuntimeError('Cannot record current generation without exact completed cleanup')
+    encoded_status = base64.b64encode(json.dumps(status).encode()).decode()
+    command = (
+        "import base64; exec(compile(base64.b64decode("
+        + repr(managed_macos_retention_script_b64)
+        + "), '<managed-macos-deploy-retention>', 'exec'))"
+    )
+    tart_shell(vm_name,
+               f"python3 -c {q(command)} --deploy-root {q(deploy_root)} --record-current-app {q(app_path)} --slug {q(slug)} "
+               f"--promotion-status-base64 {q(encoded_status)} --expected-active-id {q(expected_active_id)} "
+               f"--recover-stale-markers --supervisor-port {q(str(supervisor_port))}",
+               timeout=900)
 
 def reclaim_guest_generations_for_space(vm_name):
     # Pre-stage reclaim: the post-success prune never runs if the free-space gate
@@ -3730,51 +3787,13 @@ printf '%s\\n' "$$" > "$lock_dir/owner-pid"
 trap 'rm -rf "$lock_dir"' EXIT HUP INT TERM
 /usr/bin/renice 15 -p "$$" >/dev/null 2>&1 || true
 
-path_is_running() {{
-  # Chrome owns its native-messaging bridge, so a generation remains live while any process
-  # references that generation rather than only while the Electron main binary is running.
-  escaped_path="$(printf '%s' "$1/" | sed 's/[][(){{}}.^$*+?|\\/]/\\\\&/g')"
-  pgrep -f "$escaped_path" >/dev/null 2>&1
-}}
-
 while :; do
   rm -f "$lock_dir/rerun"
-  cutoff_epoch="$(($(date +%s) - 60))"
-  keep_file="$lock_dir/keep"
-  : > "$keep_file"
-
-  for marker in "$deploy_root"/current/*.app-path; do
-    [ -f "$marker" ] || continue
-    app_path="$(sed -n '1p' "$marker" 2>/dev/null || true)"
-    retained_path="${{app_path%/Aglit AI.app}}"
-    case "$retained_path" in
-      "$deploy_root"/generations/*|"$deploy_root"/*.stage)
-        [ -d "$retained_path" ] && printf '%s\\n' "$retained_path" >> "$keep_file"
-        ;;
-    esac
-  done
-
-  for candidate in "$deploy_root"/deploy-*.stage "$deploy_root"/deploy-*.canonical-incoming.app "$deploy_root"/.deploy-*.canonical-incoming.app.*.tmp "$deploy_root"/manual-canonical-repair-* "$deploy_root"/broken-canonical-*.app; do
-    [ -d "$candidate" ] || continue
-    grep -Fxq "$candidate" "$keep_file" && continue
-    candidate_mtime="$(stat -f '%m' "$candidate" 2>/dev/null || echo 0)"
-    [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
-    path_is_running "$candidate" && continue
-    /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
-  done
-
-  if [ -d "$deploy_root/backups" ]; then
-    find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec stat -f '%m %N' {{}} \\; 2>/dev/null |
-      while IFS=' ' read -r candidate_mtime candidate; do
-        [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
-        /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
-      done
-  fi
-
+  # Stages and backups use the same fail-closed reference/session/rollback checks as generations.
   # Session-aware retention is off the promotion path. A failed inventory leaves bundles intact.
-  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))} || echo "Generation retention deferred; see error above."
+  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))} --include-retired-artifacts || echo "Generation retention deferred; see error above."
 
-  rm -f "$keep_file" "$lock_dir/owner-pid"
+  rm -f "$lock_dir/owner-pid"
   if [ -f "$lock_dir/rerun" ]; then
     continue
   fi
@@ -3792,6 +3811,7 @@ done
         vm_name,
         f'''set -e
 mkdir -p {q(deploy_root)}
+python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --install-schedule-source-base64 {q(managed_macos_retention_script_b64)} --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))}
 nohup /bin/sh -c {q(decoded_command)} </dev/null > {q(os.path.join(deploy_root, 'deploy-cache-prune.log'))} 2>&1 &
 ''',
         timeout=20,
@@ -4012,20 +4032,22 @@ fi
 COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
 if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
-  signature_dir="$target_app_path/Contents/_CodeSignature"
-  mkdir -p "$signature_dir"
   fetched_signature=0
   for host_ip in {host_candidates}; do
     if curl --noproxy '*' --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_signature_archive_name}" >/dev/null 2>&1; then
       curl --noproxy '*' --connect-timeout 3 --max-time 120 -fsL "http://$host_ip:$http_port/{http_signature_archive_name}" -o "$temp_unpack_root/.code-signature.tar"
-      COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_root/.code-signature.tar" -C "$signature_dir"
+      # Apply the resource seal and its embedded CodeDirectory together to the isolated stage.
+      COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_root/.code-signature.tar" -C "$target_app_path"
       rm -f "$temp_unpack_root/.code-signature.tar"
       fetched_signature=1
       break
     fi
   done
   if [ "$fetched_signature" != "1" ]; then
-    echo "warning: deployer-sealed CodeSignature was not in the runtime delta; guest signature may need a later full bundle" >&2
+    if [ {q('1' if sign_staged_app else '0')} != "1" ]; then
+      echo "deployer-sealed runtime delta is missing its signed outer closure" >&2
+      exit 1
+    fi
   fi
   # Preserve native/runtime subtrees that runtime deltas do not own.
   for preserved_path in runtime desktop-app/scripts/vendor; do
@@ -4054,45 +4076,47 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
       fi
     done
   fi
-  # build-info.json is generated before the runtime-only payload intentionally drops unchanged
-  # native helpers. Rebind its native artifact entries to the exact helper bytes merged into this
-  # isolated candidate so the supervisor can verify the final bundle rather than stale build-host
-  # state.
+  # A deployer-sealed candidate must retain its exact build-info bytes. Validate merged native
+  # artifacts without changing the signed manifest; only the guest-signing path may rebind it.
   build_info="$temp_unpack_root/dist-electron/desktop-app/build-info.json"
   native_root="$temp_unpack_root/dist-electron/desktop-app"
-  python3 - "$build_info" "$native_root" <<'AGLIT_NATIVE_MANIFEST_PY'
+  python3 - "$build_info" "$native_root" {q('1' if sign_staged_app else '0')} <<'AGLIT_NATIVE_MANIFEST_PY'
 import hashlib
 import json
 import os
 import sys
 
-build_info_path, native_root = sys.argv[1:3]
+build_info_path, native_root, sign_staged_app = sys.argv[1:4]
 required_paths = [
     "bin/screen-capture-helper",
     "bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper",
 ]
 with open(build_info_path, "r", encoding="utf-8") as handle:
     build_info = json.load(handle)
-files = [
-    entry
-    for entry in (build_info.get("files") or [])
-    if entry.get("path") not in required_paths
-]
+existing_files = build_info.get("files") or []
+native_files = []
 for relative_path in required_paths:
     artifact_path = os.path.join(native_root, *relative_path.split("/"))
     with open(artifact_path, "rb") as handle:
         artifact_bytes = handle.read()
-    files.append({{
+    native_files.append({{
         "path": relative_path,
         "sha256": hashlib.sha256(artifact_bytes).hexdigest(),
         "bytes": len(artifact_bytes),
     }})
-build_info["files"] = sorted(files, key=lambda entry: entry.get("path", ""))
-temporary_path = f"{{build_info_path}}.native-artifacts.tmp"
-with open(temporary_path, "w", encoding="utf-8") as handle:
-    json.dump(build_info, handle, indent=2)
-    handle.write("\\n")
-os.replace(temporary_path, build_info_path)
+if sign_staged_app == "0":
+    for actual in native_files:
+        matches = [entry for entry in existing_files if entry.get("path") == actual["path"]]
+        if len(matches) != 1 or any(matches[0].get(key) != actual[key] for key in ("sha256", "bytes")):
+            raise RuntimeError("Sealed native artifact manifest mismatch: " + actual["path"])
+else:
+    files = [entry for entry in existing_files if entry.get("path") not in required_paths]
+    build_info["files"] = sorted(files + native_files, key=lambda entry: entry.get("path", ""))
+    temporary_path = f"{{build_info_path}}.native-artifacts.tmp"
+    with open(temporary_path, "w", encoding="utf-8") as handle:
+        json.dump(build_info, handle, indent=2)
+        handle.write("\\n")
+    os.replace(temporary_path, build_info_path)
 AGLIT_NATIVE_MANIFEST_PY
 fi
 if [ -d "$target_unpacked_subtree" ]; then
@@ -4659,14 +4683,16 @@ def promotion_failure_classifier_source():
         body = {}
     generation = body.get("generation")
     generation = generation if isinstance(generation, dict) else {}
-    detail = " ".join(value for value in (body.get("message"), generation.get("lastError")) if isinstance(value, str))
+    detail = " ".join(value for value in (body.get("message"), body.get("error"), generation.get("lastError")) if isinstance(value, str))
     gate = "unknown"
     for needles, label in (
         (("MCP verification failed", "Candidate MCP", "Candidate packaged SDK", "Cannot find module"), "mcp"),
         (("desktop capture", "Desktop capture", "capture readiness", "capture became ready"), "capture"),
         (("extension", "browser bundle identity"), "extension"),
         (("routed verification", "candidate verification", "generation routing"), "routing"),
-        (("invalid_generation_lifecycle_request",), "lifecycle"),
+        (("invalid_generation_lifecycle_request", "generation_not_prepared", "generation_already_exists", "generation_promotion_in_progress", "stale_generation_promotion", "prepare_requires_active_generation"), "lifecycle"),
+        (("native_artifact_provenance_invalid", "code object is not signed", "invalid resource directory", "a sealed resource is missing or invalid"), "signature"),
+        (("immutable generation path", "Generation executable does not exist", "Generation app bundle does not exist", "Generation application archive is missing", "ENOENT:", "ENOSPC:", "EACCES:", "EPERM:", "EEXIST:"), "staging"),
     ):
         if any(needle in detail for needle in needles):
             gate = label
@@ -4685,6 +4711,25 @@ def promotion_failure_classifier_source():
         ("Live extension version does not match", "extension-version-not-live"),
         ("Extension native messaging is not connected", "extension-disconnected"),
         ("did not pass automatic installation", "extension-install-not-verified"),
+        ("Refusing to replace existing immutable generation path", "immutable-generation-exists"),
+        ("Generation executable does not exist", "generation-executable-missing"),
+        ("Generation app bundle does not exist", "generation-bundle-missing"),
+        ("Generation application archive is missing", "generation-archive-missing"),
+        ("Cannot find module", "packaged-module-missing"),
+        ("generation_not_prepared", "generation-not-prepared"),
+        ("generation_already_exists", "generation-already-exists"),
+        ("generation_promotion_in_progress", "promotion-in-progress"),
+        ("stale_generation_promotion", "stale-generation"),
+        ("prepare_requires_active_generation", "active-generation-required"),
+        ("native_artifact_provenance_invalid", "native-provenance-invalid"),
+        ("code object is not signed", "signature-missing"),
+        ("invalid resource directory", "signature-resource-invalid"),
+        ("a sealed resource is missing or invalid", "signature-resource-invalid"),
+        ("ENOENT:", "filesystem-path-missing"),
+        ("ENOSPC:", "filesystem-disk-full"),
+        ("EACCES:", "filesystem-permission-denied"),
+        ("EPERM:", "filesystem-permission-denied"),
+        ("EEXIST:", "filesystem-path-exists"),
     ):
         if needle in detail:
             reason = f" reason={label}"
@@ -4713,13 +4758,13 @@ def sanitized_deploy_failure(exc):
     for code in (400, 401, 403, 404, 409, 500, 502, 503, 504):
         if f'status={code}' in detail or f'HTTP Error {code}:' in detail:
             labels.append(f'HTTP {code}')
-    for gate in ('mcp', 'capture', 'extension', 'routing', 'lifecycle', 'unknown'):
+    for gate in ('mcp', 'capture', 'extension', 'routing', 'lifecycle', 'signature', 'staging', 'unknown'):
         if f'promotion_gate={gate}' in detail:
             labels.append(f'gate={gate}')
     for phase in ('post-promotion', 'candidate', 'unknown'):
         if f'promotion_phase={phase}' in detail:
             labels.append(f'phase={phase}')
-    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified'):
+    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified', 'immutable-generation-exists', 'generation-executable-missing', 'generation-bundle-missing', 'generation-archive-missing', 'packaged-module-missing', 'generation-not-prepared', 'generation-already-exists', 'promotion-in-progress', 'stale-generation', 'active-generation-required', 'native-provenance-invalid', 'signature-missing', 'signature-resource-invalid', 'filesystem-path-missing', 'filesystem-disk-full', 'filesystem-permission-denied', 'filesystem-path-exists'):
         if f'reason={reason}' in detail:
             labels.append(f'reason={reason}')
     return type(exc).__name__ + ': ' + ('; '.join(labels) or 'details withheld to protect credentials')
@@ -4832,6 +4877,8 @@ def matching_active_generation():
     snapshot = read_status_snapshot()
     active_id = snapshot.get("activeGenerationId")
     active = (snapshot.get("generations") or {}).get(active_id) or {}
+    if (active.get("deployCleanup") or {}).get("status") != "complete":
+        return None
     if (
         active.get("status") != "ready"
         or active.get("desktopCaptureReady") is not True
@@ -4922,7 +4969,7 @@ for attempt in attempts:
                 raise RuntimeError(classify_promotion_failure({}, response.status))
             parsed = json.loads(text)
             active_generation_id = parsed.get("activeGenerationId")
-            if parsed.get("success") is not True or active_generation_id != payload.get("generationId"):
+            if parsed.get("success") is not True or active_generation_id != payload.get("generationId") or (parsed.get("deployCleanup") or {}).get("status") != "complete":
                 raise RuntimeError("promotion_gate=routing promotion_phase=unknown status=200")
             print(text)
             success = True
@@ -4935,6 +4982,7 @@ for attempt in attempts:
         if (
             snapshot.get("activeGenerationId") == requested_id
             and active_generation.get("status") in ("ready", "draining")
+            and (active_generation.get("deployCleanup") or {}).get("status") == "complete"
         ):
             print(json.dumps({
                 "success": True,
@@ -4973,7 +5021,7 @@ if not success and last_err:
     )
     return json.loads(result.stdout.decode('utf-8'))
 
-def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, staged_app, wait_seconds=180):
+def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, staged_app, expected_active_id, wait_seconds=180):
     deadline = time.time() + max(1, wait_seconds)
     target_norm = os.path.normpath(target_app)
     while time.time() < deadline:
@@ -4988,7 +5036,9 @@ def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, st
             active_main_port = int(active.get('mainPort') or 0)
             active_remote_port = int(active.get('remotePort') or 0)
             if (
-                active_id
+                active_id == expected_active_id
+                and bool(expected_active_id)
+                and (active.get('deployCleanup') or {}).get('status') == 'complete'
                 and active_path == target_norm
                 and health.get('ok') is True
                 and health.get('mainOk') is True
@@ -5497,6 +5547,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None, canoni
         and int(capabilities.get('stableSdkHttpPublicationVersion') or 0) >= 2
         and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
         and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
+        and int(capabilities.get('verifiedGenerationRetirementVersion') or 0) >= 1
         and int(capabilities.get('activeWorkCutoverContinuityVersion') or 0) >= 1
         and (int(capabilities.get('immutableBundleRecoveryVersion') or 0) >= 2 or live_immutable_promotion)
     )
@@ -5863,6 +5914,37 @@ for extension_id in extension_ids:
     record["file_url_navigation_allowed"] = True
     settings[extension_id] = record
 payload["ExtensionSettings"] = settings
+# Default Store install; deliberately separate from Aglit file URL grants.
+# Official identity/permission review: docs/managed-default-chrome-extensions.md.
+nopecha_id = "dknlfmjaanfblgfdfebhijalfmhmjjjo"
+force_list = payload.get("ExtensionInstallForcelist", [])
+if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
+    raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
+if not any(entry.split(";", 1)[0] == nopecha_id for entry in force_list):
+    force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
+payload["ExtensionInstallForcelist"] = force_list
+
+# Force installation must be mandatory on macOS. Ordinary /Library/Preferences
+# values are recommended and Chrome rejects recommended force-install policies.
+managed_policy_path = "/Library/Managed Preferences/com.google.Chrome.plist"
+managed_payload = {}
+if os.path.exists(managed_policy_path):
+    with open(managed_policy_path, "rb") as handle:
+        managed_payload = plistlib.load(handle)
+    if not isinstance(managed_payload, dict):
+        raise ValueError("Existing managed Chrome preferences must be an object")
+managed_force_list = managed_payload.setdefault("ExtensionInstallForcelist", [])
+if not isinstance(managed_force_list, list) or not all(isinstance(entry, str) for entry in managed_force_list):
+    raise ValueError("Existing managed ExtensionInstallForcelist must be a list of strings")
+if not any(entry.split(";", 1)[0] == nopecha_id for entry in managed_force_list):
+    managed_force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
+managed_tmp_path = "/tmp/com.google.Chrome.aglit-nopecha-policy.plist"
+with open(managed_tmp_path, "wb") as handle:
+    plistlib.dump(managed_payload, handle, sort_keys=True)
+subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(managed_policy_path)], check=True)
+subprocess.run(["sudo", "-n", "cp", managed_tmp_path, managed_policy_path], check=True)
+subprocess.run(["sudo", "-n", "chmod", "644", managed_policy_path], check=True)
+subprocess.run(["sudo", "-n", "chown", "root:wheel", managed_policy_path], check=False)
 tmp_path = "/tmp/com.google.Chrome.aglit-file-url-policy.plist"
 with open(tmp_path, "wb") as handle:
     plistlib.dump(payload, handle, sort_keys=True)
@@ -7082,16 +7164,8 @@ done''',
                         'supervised promotion is live from an immutable generation; '
                         'skipping synchronous canonical app refresh to avoid deploy-time stream stalls'
                     )
-                tart_shell(
-                    vm_name,
-                    f'''
-set -e
-mkdir -p {q(deploy_root)}/current
-test -s {q(os.path.join(generation_app_path, 'Contents', 'Resources', 'app.asar'))}
-printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))}
-mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
-                    ''',
-                    timeout=20,
+                record_guest_current_generation(
+                    vm_name, slug, generation_app_path, supervisor_port, requested_generation_id
                 )
                 install_guest_managed_launch_agent(
                     vm_name,
@@ -7167,6 +7241,11 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                         (recovered_supervisor.get('generations') or {}).get(requested_generation_id)
                         or {}
                     )
+                    if (recovered_generation.get('deployCleanup') or {}).get('status') != 'complete':
+                        raise RuntimeError(
+                            f'generation_cleanup_incomplete: {requested_generation_id}; '
+                            'preserving the serving generation and in-flight retirement'
+                        )
                     generation_app_path = recovered_generation.get('appPath')
                     if not generation_app_path:
                         raise RuntimeError(
@@ -7178,15 +7257,8 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                         vm_name,
                         requested_generation_id,
                     )
-                    tart_shell(
-                        vm_name,
-                        f'''set -e
-mkdir -p {q(deploy_root)}/current
-test -s {q(os.path.join(generation_app_path, 'Contents', 'Resources', 'app.asar'))}
-printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))}
-mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
-                        ''',
-                        timeout=20,
+                    record_guest_current_generation(
+                        vm_name, slug, generation_app_path, supervisor_port, requested_generation_id
                     )
                     complete_guest_demo_replacement(vm_name, guest, generation_app_path, requested_generation_id, backup_app,
                                                     canonical_replaced=supervised_canonical_replaced)
@@ -7222,7 +7294,11 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                     supervisor_port,
                     target_app,
                     stage_app,
+                    requested_generation_id,
                 ):
+                    record_guest_current_generation(
+                        vm_name, slug, target_app, supervisor_port, requested_generation_id
+                    )
                     complete_guest_demo_replacement(vm_name, guest, target_app, '', backup_app, canonical_replaced=True)
                     elapsed_ms = int((time.time() - started_at) * 1000)
                     print(f'guest deploy recovered and succeeded in {elapsed_ms / 1000:.1f}s')
@@ -8024,6 +8100,24 @@ def resolve_host_runtime_root():
         'managed host payload is missing dist-electron under Contents/Resources/app.asar.unpacked or Contents/Resources/app'
     )
 
+def build_http_signature_payload():
+    if os.path.exists(http_signature_archive_path):
+        os.remove(http_signature_archive_path)
+    if not delta_unpacked_runtime_only:
+        return
+    app_path = os.path.join(host_payload_root, host_payload_name)
+    entries = ['Contents/_CodeSignature', 'Contents/MacOS/Aglit AI', 'Contents/Info.plist']
+    required = ['Contents/_CodeSignature/CodeResources', *entries[1:]]
+    if not all(os.path.isfile(os.path.join(app_path, entry)) for entry in required):
+        if not sign_staged_app:
+            raise RuntimeError('Deployer-sealed runtime delta is missing its signed outer closure')
+        return
+    run(
+        ['tar', '--no-mac-metadata', '-cf', http_signature_archive_path, '-C', app_path, *entries],
+        timeout=120,
+    )
+
+
 def build_http_payload():
     os.makedirs(http_payload_dir, exist_ok=True)
     http_bundle_link = os.path.join(http_payload_dir, host_payload_name)
@@ -8050,6 +8144,10 @@ def build_http_payload():
     aglit_sdk_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'sdk')
     if os.path.isdir(aglit_sdk_package):
         runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'sdk'))
+    aglit_types_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'types')
+    if not os.path.isdir(aglit_types_package):
+        raise RuntimeError('Managed host runtime payload is missing its current shared types package')
+    runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'types'))
     node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
     if os.path.isdir(node_pty_package):
         runtime_entries.append(os.path.join('node_modules', 'node-pty'))
@@ -8107,24 +8205,7 @@ def build_http_payload():
         ],
         timeout=60 * 60,
     )
-    signature_dir = os.path.join(
-        host_payload_root, host_payload_name, 'Contents', '_CodeSignature'
-    )
-    if os.path.exists(http_signature_archive_path):
-        os.remove(http_signature_archive_path)
-    if delta_unpacked_runtime_only and os.path.isdir(signature_dir):
-        run(
-            [
-                'tar',
-                '--no-mac-metadata',
-                '-cf',
-                http_signature_archive_path,
-                '-C',
-                signature_dir,
-                '.',
-            ],
-            timeout=120,
-        )
+    build_http_signature_payload()
     if os.path.isdir(temp_workspace_entry):
         shutil.rmtree(temp_workspace_entry)
     if os.path.isdir(temp_action_tools_entry):
@@ -8305,25 +8386,9 @@ vm_state() {{
   "$tart_bin" get "$vm_name" --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("State") or "")' 2>/dev/null || true
 }}
 
-host_has_headroom() {{
-  local free_kib
-  free_kib="$(df -Pk "$HOME" | awk 'END {{ print $4 }}')"
-  [[ "$free_kib" =~ ^[0-9]+$ ]] && (( free_kib >= 25 * 1024 * 1024 ))
-}}
-
 while true; do
   if [[ "$(vm_state)" == "running" ]]; then
-    if ! host_has_headroom; then
-      printf 'Host disk below 25 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
-      "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-    fi
     sleep 15
-    continue
-  fi
-
-  if ! host_has_headroom; then
-    printf 'Host disk below 25 GiB; refusing to start %s.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
-    sleep 30
     continue
   fi
 
@@ -8728,6 +8793,9 @@ test -x "$runtime_root/dist-electron/desktop-app/bin/screen-capture-helper.app/C
 test -e "$stage_app/Contents/Frameworks/Electron Framework.framework/Electron Framework"
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper.app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
+if [ {q('1' if sign_staged_app else '0')} != "1" ]; then
+  codesign --verify --deep --strict "$stage_app"
+fi
 ''',
         timeout=30,
     )
@@ -8748,6 +8816,28 @@ find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
 ''',
         timeout=900,
     )
+
+def record_guest_current_generation(vm_name, slug, app_path, supervisor_port, expected_active_id):
+    # Read back the exact serving generation after handoff; the retention helper
+    # reconciles a retired current marker only with this complete cleanup receipt.
+    status = supervisor_status(vm_name, supervisor_port)
+    supervisor = (status or {}).get('supervisor') or {}
+    active = (supervisor.get('generations') or {}).get(expected_active_id) or {}
+    if (not expected_active_id or supervisor.get('activeGenerationId') != expected_active_id
+            or active.get('status') != 'ready' or active.get('appPath') != app_path
+            or (active.get('deployCleanup') or {}).get('status') != 'complete'):
+        raise RuntimeError('Cannot record current generation without exact completed cleanup')
+    encoded_status = base64.b64encode(json.dumps(status).encode()).decode()
+    command = (
+        "import base64; exec(compile(base64.b64decode("
+        + repr(managed_macos_retention_script_b64)
+        + "), '<managed-macos-deploy-retention>', 'exec'))"
+    )
+    tart_shell(vm_name,
+               f"python3 -c {q(command)} --deploy-root {q(deploy_root)} --record-current-app {q(app_path)} --slug {q(slug)} "
+               f"--promotion-status-base64 {q(encoded_status)} --expected-active-id {q(expected_active_id)} "
+               f"--recover-stale-markers --supervisor-port {q(str(supervisor_port))}",
+               timeout=900)
 
 def reclaim_guest_generations_for_space(vm_name):
     # Pre-stage reclaim: the post-success prune never runs if the free-space gate
@@ -8790,51 +8880,13 @@ printf '%s\\n' "$$" > "$lock_dir/owner-pid"
 trap 'rm -rf "$lock_dir"' EXIT HUP INT TERM
 /usr/bin/renice 15 -p "$$" >/dev/null 2>&1 || true
 
-path_is_running() {{
-  # Chrome owns its native-messaging bridge, so a generation remains live while any process
-  # references that generation rather than only while the Electron main binary is running.
-  escaped_path="$(printf '%s' "$1/" | sed 's/[][(){{}}.^$*+?|\\/]/\\\\&/g')"
-  pgrep -f "$escaped_path" >/dev/null 2>&1
-}}
-
 while :; do
   rm -f "$lock_dir/rerun"
-  cutoff_epoch="$(($(date +%s) - 60))"
-  keep_file="$lock_dir/keep"
-  : > "$keep_file"
-
-  for marker in "$deploy_root"/current/*.app-path; do
-    [ -f "$marker" ] || continue
-    app_path="$(sed -n '1p' "$marker" 2>/dev/null || true)"
-    retained_path="${{app_path%/Aglit AI.app}}"
-    case "$retained_path" in
-      "$deploy_root"/generations/*|"$deploy_root"/*.stage)
-        [ -d "$retained_path" ] && printf '%s\\n' "$retained_path" >> "$keep_file"
-        ;;
-    esac
-  done
-
-  for candidate in "$deploy_root"/deploy-*.stage "$deploy_root"/deploy-*.canonical-incoming.app "$deploy_root"/.deploy-*.canonical-incoming.app.*.tmp "$deploy_root"/manual-canonical-repair-* "$deploy_root"/broken-canonical-*.app; do
-    [ -d "$candidate" ] || continue
-    grep -Fxq "$candidate" "$keep_file" && continue
-    candidate_mtime="$(stat -f '%m' "$candidate" 2>/dev/null || echo 0)"
-    [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
-    path_is_running "$candidate" && continue
-    /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
-  done
-
-  if [ -d "$deploy_root/backups" ]; then
-    find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec stat -f '%m %N' {{}} \\; 2>/dev/null |
-      while IFS=' ' read -r candidate_mtime candidate; do
-        [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
-        /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
-      done
-  fi
-
+  # Stages and backups use the same fail-closed reference/session/rollback checks as generations.
   # Session-aware retention is off the promotion path. A failed inventory leaves bundles intact.
-  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))} || echo "Generation retention deferred; see error above."
+  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))} --include-retired-artifacts || echo "Generation retention deferred; see error above."
 
-  rm -f "$keep_file" "$lock_dir/owner-pid"
+  rm -f "$lock_dir/owner-pid"
   if [ -f "$lock_dir/rerun" ]; then
     continue
   fi
@@ -8852,6 +8904,7 @@ done
         vm_name,
         f'''set -e
 mkdir -p {q(deploy_root)}
+python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --install-schedule-source-base64 {q(managed_macos_retention_script_b64)} --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))}
 nohup /bin/sh -c {q(decoded_command)} </dev/null > {q(os.path.join(deploy_root, 'deploy-cache-prune.log'))} 2>&1 &
 ''',
         timeout=20,
@@ -9072,20 +9125,22 @@ fi
 COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
 if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
-  signature_dir="$target_app_path/Contents/_CodeSignature"
-  mkdir -p "$signature_dir"
   fetched_signature=0
   for host_ip in {host_candidates}; do
     if curl --noproxy '*' --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/{http_signature_archive_name}" >/dev/null 2>&1; then
       curl --noproxy '*' --connect-timeout 3 --max-time 120 -fsL "http://$host_ip:$http_port/{http_signature_archive_name}" -o "$temp_unpack_root/.code-signature.tar"
-      COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_root/.code-signature.tar" -C "$signature_dir"
+      # Apply the resource seal and its embedded CodeDirectory together to the isolated stage.
+      COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_root/.code-signature.tar" -C "$target_app_path"
       rm -f "$temp_unpack_root/.code-signature.tar"
       fetched_signature=1
       break
     fi
   done
   if [ "$fetched_signature" != "1" ]; then
-    echo "warning: deployer-sealed CodeSignature was not in the runtime delta; guest signature may need a later full bundle" >&2
+    if [ {q('1' if sign_staged_app else '0')} != "1" ]; then
+      echo "deployer-sealed runtime delta is missing its signed outer closure" >&2
+      exit 1
+    fi
   fi
   # Preserve native/runtime subtrees that runtime deltas do not own.
   for preserved_path in runtime desktop-app/scripts/vendor; do
@@ -9114,45 +9169,47 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
       fi
     done
   fi
-  # build-info.json is generated before the runtime-only payload intentionally drops unchanged
-  # native helpers. Rebind its native artifact entries to the exact helper bytes merged into this
-  # isolated candidate so the supervisor can verify the final bundle rather than stale build-host
-  # state.
+  # A deployer-sealed candidate must retain its exact build-info bytes. Validate merged native
+  # artifacts without changing the signed manifest; only the guest-signing path may rebind it.
   build_info="$temp_unpack_root/dist-electron/desktop-app/build-info.json"
   native_root="$temp_unpack_root/dist-electron/desktop-app"
-  python3 - "$build_info" "$native_root" <<'AGLIT_NATIVE_MANIFEST_PY'
+  python3 - "$build_info" "$native_root" {q('1' if sign_staged_app else '0')} <<'AGLIT_NATIVE_MANIFEST_PY'
 import hashlib
 import json
 import os
 import sys
 
-build_info_path, native_root = sys.argv[1:3]
+build_info_path, native_root, sign_staged_app = sys.argv[1:4]
 required_paths = [
     "bin/screen-capture-helper",
     "bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper",
 ]
 with open(build_info_path, "r", encoding="utf-8") as handle:
     build_info = json.load(handle)
-files = [
-    entry
-    for entry in (build_info.get("files") or [])
-    if entry.get("path") not in required_paths
-]
+existing_files = build_info.get("files") or []
+native_files = []
 for relative_path in required_paths:
     artifact_path = os.path.join(native_root, *relative_path.split("/"))
     with open(artifact_path, "rb") as handle:
         artifact_bytes = handle.read()
-    files.append({{
+    native_files.append({{
         "path": relative_path,
         "sha256": hashlib.sha256(artifact_bytes).hexdigest(),
         "bytes": len(artifact_bytes),
     }})
-build_info["files"] = sorted(files, key=lambda entry: entry.get("path", ""))
-temporary_path = f"{{build_info_path}}.native-artifacts.tmp"
-with open(temporary_path, "w", encoding="utf-8") as handle:
-    json.dump(build_info, handle, indent=2)
-    handle.write("\\n")
-os.replace(temporary_path, build_info_path)
+if sign_staged_app == "0":
+    for actual in native_files:
+        matches = [entry for entry in existing_files if entry.get("path") == actual["path"]]
+        if len(matches) != 1 or any(matches[0].get(key) != actual[key] for key in ("sha256", "bytes")):
+            raise RuntimeError("Sealed native artifact manifest mismatch: " + actual["path"])
+else:
+    files = [entry for entry in existing_files if entry.get("path") not in required_paths]
+    build_info["files"] = sorted(files + native_files, key=lambda entry: entry.get("path", ""))
+    temporary_path = f"{{build_info_path}}.native-artifacts.tmp"
+    with open(temporary_path, "w", encoding="utf-8") as handle:
+        json.dump(build_info, handle, indent=2)
+        handle.write("\\n")
+    os.replace(temporary_path, build_info_path)
 AGLIT_NATIVE_MANIFEST_PY
 fi
 if [ -d "$target_unpacked_subtree" ]; then
@@ -9721,14 +9778,16 @@ def promotion_failure_classifier_source():
         body = {}
     generation = body.get("generation")
     generation = generation if isinstance(generation, dict) else {}
-    detail = " ".join(value for value in (body.get("message"), generation.get("lastError")) if isinstance(value, str))
+    detail = " ".join(value for value in (body.get("message"), body.get("error"), generation.get("lastError")) if isinstance(value, str))
     gate = "unknown"
     for needles, label in (
         (("MCP verification failed", "Candidate MCP", "Candidate packaged SDK", "Cannot find module"), "mcp"),
         (("desktop capture", "Desktop capture", "capture readiness", "capture became ready"), "capture"),
         (("extension", "browser bundle identity"), "extension"),
         (("routed verification", "candidate verification", "generation routing"), "routing"),
-        (("invalid_generation_lifecycle_request",), "lifecycle"),
+        (("invalid_generation_lifecycle_request", "generation_not_prepared", "generation_already_exists", "generation_promotion_in_progress", "stale_generation_promotion", "prepare_requires_active_generation"), "lifecycle"),
+        (("native_artifact_provenance_invalid", "code object is not signed", "invalid resource directory", "a sealed resource is missing or invalid"), "signature"),
+        (("immutable generation path", "Generation executable does not exist", "Generation app bundle does not exist", "Generation application archive is missing", "ENOENT:", "ENOSPC:", "EACCES:", "EPERM:", "EEXIST:"), "staging"),
     ):
         if any(needle in detail for needle in needles):
             gate = label
@@ -9747,6 +9806,25 @@ def promotion_failure_classifier_source():
         ("Live extension version does not match", "extension-version-not-live"),
         ("Extension native messaging is not connected", "extension-disconnected"),
         ("did not pass automatic installation", "extension-install-not-verified"),
+        ("Refusing to replace existing immutable generation path", "immutable-generation-exists"),
+        ("Generation executable does not exist", "generation-executable-missing"),
+        ("Generation app bundle does not exist", "generation-bundle-missing"),
+        ("Generation application archive is missing", "generation-archive-missing"),
+        ("Cannot find module", "packaged-module-missing"),
+        ("generation_not_prepared", "generation-not-prepared"),
+        ("generation_already_exists", "generation-already-exists"),
+        ("generation_promotion_in_progress", "promotion-in-progress"),
+        ("stale_generation_promotion", "stale-generation"),
+        ("prepare_requires_active_generation", "active-generation-required"),
+        ("native_artifact_provenance_invalid", "native-provenance-invalid"),
+        ("code object is not signed", "signature-missing"),
+        ("invalid resource directory", "signature-resource-invalid"),
+        ("a sealed resource is missing or invalid", "signature-resource-invalid"),
+        ("ENOENT:", "filesystem-path-missing"),
+        ("ENOSPC:", "filesystem-disk-full"),
+        ("EACCES:", "filesystem-permission-denied"),
+        ("EPERM:", "filesystem-permission-denied"),
+        ("EEXIST:", "filesystem-path-exists"),
     ):
         if needle in detail:
             reason = f" reason={label}"
@@ -9775,13 +9853,13 @@ def sanitized_deploy_failure(exc):
     for code in (400, 401, 403, 404, 409, 500, 502, 503, 504):
         if f'status={code}' in detail or f'HTTP Error {code}:' in detail:
             labels.append(f'HTTP {code}')
-    for gate in ('mcp', 'capture', 'extension', 'routing', 'lifecycle', 'unknown'):
+    for gate in ('mcp', 'capture', 'extension', 'routing', 'lifecycle', 'signature', 'staging', 'unknown'):
         if f'promotion_gate={gate}' in detail:
             labels.append(f'gate={gate}')
     for phase in ('post-promotion', 'candidate', 'unknown'):
         if f'promotion_phase={phase}' in detail:
             labels.append(f'phase={phase}')
-    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified'):
+    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified', 'immutable-generation-exists', 'generation-executable-missing', 'generation-bundle-missing', 'generation-archive-missing', 'packaged-module-missing', 'generation-not-prepared', 'generation-already-exists', 'promotion-in-progress', 'stale-generation', 'active-generation-required', 'native-provenance-invalid', 'signature-missing', 'signature-resource-invalid', 'filesystem-path-missing', 'filesystem-disk-full', 'filesystem-permission-denied', 'filesystem-path-exists'):
         if f'reason={reason}' in detail:
             labels.append(f'reason={reason}')
     return type(exc).__name__ + ': ' + ('; '.join(labels) or 'details withheld to protect credentials')
@@ -9893,6 +9971,8 @@ def matching_active_generation():
     snapshot = read_status_snapshot()
     active_id = snapshot.get("activeGenerationId")
     active = (snapshot.get("generations") or {}).get(active_id) or {}
+    if (active.get("deployCleanup") or {}).get("status") != "complete":
+        return None
     if (
         active.get("status") != "ready"
         or active.get("desktopCaptureReady") is not True
@@ -9983,7 +10063,7 @@ for attempt in attempts:
                 raise RuntimeError(classify_promotion_failure({}, response.status))
             parsed = json.loads(text)
             active_generation_id = parsed.get("activeGenerationId")
-            if parsed.get("success") is not True or active_generation_id != payload.get("generationId"):
+            if parsed.get("success") is not True or active_generation_id != payload.get("generationId") or (parsed.get("deployCleanup") or {}).get("status") != "complete":
                 raise RuntimeError("promotion_gate=routing promotion_phase=unknown status=200")
             print(text)
             success = True
@@ -9996,6 +10076,7 @@ for attempt in attempts:
         if (
             snapshot.get("activeGenerationId") == requested_id
             and active_generation.get("status") in ("ready", "draining")
+            and (active_generation.get("deployCleanup") or {}).get("status") == "complete"
         ):
             print(json.dumps({
                 "success": True,
@@ -10034,7 +10115,7 @@ if not success and last_err:
     )
     return json.loads(result.stdout.decode('utf-8'))
 
-def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, staged_app, wait_seconds=180):
+def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, staged_app, expected_active_id, wait_seconds=180):
     deadline = time.time() + max(1, wait_seconds)
     target_norm = os.path.normpath(target_app)
     while time.time() < deadline:
@@ -10049,7 +10130,9 @@ def recovered_canonical_generation_is_ready(vm_name, remote_port, target_app, st
             active_main_port = int(active.get('mainPort') or 0)
             active_remote_port = int(active.get('remotePort') or 0)
             if (
-                active_id
+                active_id == expected_active_id
+                and bool(expected_active_id)
+                and (active.get('deployCleanup') or {}).get('status') == 'complete'
                 and active_path == target_norm
                 and health.get('ok') is True
                 and health.get('mainOk') is True
@@ -10595,6 +10678,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None, canoni
         and int(capabilities.get('stableSdkHttpPublicationVersion') or 0) >= 2
         and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
         and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
+        and int(capabilities.get('verifiedGenerationRetirementVersion') or 0) >= 1
         and int(capabilities.get('activeWorkCutoverContinuityVersion') or 0) >= 1
         and (int(capabilities.get('immutableBundleRecoveryVersion') or 0) >= 2 or live_immutable_promotion)
     )
@@ -10952,6 +11036,37 @@ for extension_id in extension_ids:
     record["file_url_navigation_allowed"] = True
     settings[extension_id] = record
 payload["ExtensionSettings"] = settings
+# Default Store install; deliberately separate from Aglit file URL grants.
+# Official identity/permission review: docs/managed-default-chrome-extensions.md.
+nopecha_id = "dknlfmjaanfblgfdfebhijalfmhmjjjo"
+force_list = payload.get("ExtensionInstallForcelist", [])
+if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
+    raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
+if not any(entry.split(";", 1)[0] == nopecha_id for entry in force_list):
+    force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
+payload["ExtensionInstallForcelist"] = force_list
+
+# Force installation must be mandatory on macOS. Ordinary /Library/Preferences
+# values are recommended and Chrome rejects recommended force-install policies.
+managed_policy_path = "/Library/Managed Preferences/com.google.Chrome.plist"
+managed_payload = {}
+if os.path.exists(managed_policy_path):
+    with open(managed_policy_path, "rb") as handle:
+        managed_payload = plistlib.load(handle)
+    if not isinstance(managed_payload, dict):
+        raise ValueError("Existing managed Chrome preferences must be an object")
+managed_force_list = managed_payload.setdefault("ExtensionInstallForcelist", [])
+if not isinstance(managed_force_list, list) or not all(isinstance(entry, str) for entry in managed_force_list):
+    raise ValueError("Existing managed ExtensionInstallForcelist must be a list of strings")
+if not any(entry.split(";", 1)[0] == nopecha_id for entry in managed_force_list):
+    managed_force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
+managed_tmp_path = "/tmp/com.google.Chrome.aglit-nopecha-policy.plist"
+with open(managed_tmp_path, "wb") as handle:
+    plistlib.dump(managed_payload, handle, sort_keys=True)
+subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(managed_policy_path)], check=True)
+subprocess.run(["sudo", "-n", "cp", managed_tmp_path, managed_policy_path], check=True)
+subprocess.run(["sudo", "-n", "chmod", "644", managed_policy_path], check=True)
+subprocess.run(["sudo", "-n", "chown", "root:wheel", managed_policy_path], check=False)
 tmp_path = "/tmp/com.google.Chrome.aglit-file-url-policy.plist"
 with open(tmp_path, "wb") as handle:
     plistlib.dump(payload, handle, sort_keys=True)
@@ -12168,16 +12283,8 @@ done''',
                         'supervised promotion is live from an immutable generation; '
                         'skipping synchronous canonical app refresh to avoid deploy-time stream stalls'
                     )
-                tart_shell(
-                    vm_name,
-                    f'''
-set -e
-mkdir -p {q(deploy_root)}/current
-test -s {q(os.path.join(generation_app_path, 'Contents', 'Resources', 'app.asar'))}
-printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))}
-mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
-                    ''',
-                    timeout=20,
+                record_guest_current_generation(
+                    vm_name, slug, generation_app_path, supervisor_port, requested_generation_id
                 )
                 install_guest_managed_launch_agent(
                     vm_name,
@@ -12253,6 +12360,11 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                         (recovered_supervisor.get('generations') or {}).get(requested_generation_id)
                         or {}
                     )
+                    if (recovered_generation.get('deployCleanup') or {}).get('status') != 'complete':
+                        raise RuntimeError(
+                            f'generation_cleanup_incomplete: {requested_generation_id}; '
+                            'preserving the serving generation and in-flight retirement'
+                        )
                     generation_app_path = recovered_generation.get('appPath')
                     if not generation_app_path:
                         raise RuntimeError(
@@ -12264,15 +12376,8 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                         vm_name,
                         requested_generation_id,
                     )
-                    tart_shell(
-                        vm_name,
-                        f'''set -e
-mkdir -p {q(deploy_root)}/current
-test -s {q(os.path.join(generation_app_path, 'Contents', 'Resources', 'app.asar'))}
-printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))}
-mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
-                        ''',
-                        timeout=20,
+                    record_guest_current_generation(
+                        vm_name, slug, generation_app_path, supervisor_port, requested_generation_id
                     )
                     complete_guest_demo_replacement(vm_name, guest, generation_app_path, requested_generation_id, backup_app,
                                                     canonical_replaced=supervised_canonical_replaced)
@@ -12308,7 +12413,11 @@ mv -f {q(os.path.join(deploy_root, 'current', f'{slug}.app-path.tmp'))} {q(os.pa
                     supervisor_port,
                     target_app,
                     stage_app,
+                    requested_generation_id,
                 ):
+                    record_guest_current_generation(
+                        vm_name, slug, target_app, supervisor_port, requested_generation_id
+                    )
                     complete_guest_demo_replacement(vm_name, guest, target_app, '', backup_app, canonical_replaced=True)
                     elapsed_ms = int((time.time() - started_at) * 1000)
                     print(f'guest deploy recovered and succeeded in {elapsed_ms / 1000:.1f}s')
@@ -12460,6 +12569,11 @@ fi
 "
 fi
 
+if [[ "$GUEST_TARGET_COUNT" != "0" ]]; then
+  recovery_provision_code="$(cat "$ROOT_DIR/scripts/deploy/provision-managed-vm-recovery.py")"
+  printf '%s' "$GUEST_TARGETS_B64" | node "$ROOT_DIR/scripts/deploy/vm-recovery-install-payload.cjs" \
+    | run_host_shell "python3 -c $(shell_quote "$recovery_provision_code")"
+fi
 trap - ERR
 cleanup_remote_host_stage
 release_remote_lock

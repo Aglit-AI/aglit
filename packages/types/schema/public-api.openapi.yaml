@@ -23,11 +23,13 @@ x-aglit-public-api-client:
     - /api/users/
     - /api/companies/
     - /api/models/
+    - /api/device-recovery/
     - /api/subdomains/
     - /api/subscriptions/
     - /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/
   includeExact:
     - /api/demo-requests
+    - /api/devices/heartbeat
   exclude:
     - /api/companies/aglits/proposals
     - /api/companies/aglits/proposals/{proposalId}/approve
@@ -43,6 +45,314 @@ x-aglit-public-api-client:
     - /api/users/auth/email/request-code
     - /api/users/auth/email/verify-code
 paths:
+  /api/device-recovery/restarts:
+    post:
+      operationId: request_employee_vm_restart
+      security: [{ managedDeviceSignature: [] }]
+      summary: Queue a same-team employee VM restart using an enrolled device signature
+      description: Only an enrolled employee device in the target employee's explicit team may request recovery. No guest tunnel is contacted. Unknown inputs are rejected.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [employee_id, request_id]
+              properties:
+                employee_id: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$' }
+                request_id: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$' }
+      responses:
+        '200':
+          description: Queued or previously recorded request; never proof that the guest recovered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicApiVmRestart' }
+        '400': { description: Invalid or unknown input }
+        '401': { description: Enrolled device signature required }
+        '403': { description: Same-team employee or managed VM binding denied }
+        '409': { description: Recovery already pending or cooling down }
+        '503': { description: Durable recovery queue unavailable }
+  /api/device-recovery/poll:
+    post:
+      operationId: poll_device_vm_restart
+      security: [{ managedDeviceSignature: [] }]
+      summary: Physical host checks its device's restart queue once per minute
+      description: Authenticate with the same device ID and key as the guest. No caller-selected target, host path or command. Delivery repeats until a result is recorded; the host must durably deduplicate before touching the hypervisor.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: At most one unexpired restart for this signed device
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [restart]
+                properties:
+                  restart:
+                    oneOf:
+                      - { $ref: '#/components/schemas/PublicApiVmRestart' }
+                      - { type: 'null' }
+        '400': { description: Invalid or unknown input }
+        '401': { description: Enrolled device signature required }
+        '403': { description: Managed VM binding denied }
+        '503': { description: Durable recovery queue unavailable }
+  /api/device-recovery/result:
+    post:
+      operationId: report_device_vm_restart
+      security: [{ managedDeviceSignature: [] }]
+      summary: Host reports hypervisor restart outcome for its signed device
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [request_id, status]
+              properties:
+                request_id: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$' }
+                status: { type: string, enum: [restart_started, failed] }
+      responses:
+        '200':
+          description: Recorded hypervisor outcome, not guest health
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicApiVmRestart' }
+        '400': { description: Invalid or unknown input }
+        '401': { description: Enrolled device signature required }
+        '403': { description: Managed VM binding denied }
+        '409': { description: Request mismatch or expired request }
+        '503': { description: Durable recovery queue unavailable }
+  /api/companies/email-access:
+    post:
+      operationId: check_managed_employee_email_access
+      summary: Check current team access for inbound email using a signed managed-device principal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+      responses:
+        '200':
+          description: Current accepted or grandfathered device access; pending invitations grant no task execution
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowed]
+                properties:
+                  allowed: { type: boolean }
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Registered device signature required }
+        '403': { description: Human requests and non-team devices cannot check other senders }
+        '503': { description: Consistent policy unavailable }
+  /api/companies/teams/{teamId}/access:
+    parameters:
+      - { name: teamId, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: get_team_access
+      summary: Read team invitations and own requests; administrators also receive user management controls
+      responses:
+        '200':
+          description: Team access policy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicApiTeamAccess' }
+        '401': { description: Authentication required }
+        '403': { description: Accepted team administrator required }
+        '503': { description: Consistent storage unavailable }
+    post:
+      operationId: update_team_access
+      summary: Invite an individual, add an eligibility pattern, revoke access or retry failed invitation delivery
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, value]
+              properties:
+                action:
+                  {
+                    type: string,
+                    enum:
+                      [
+                        invite,
+                        approve_invite,
+                        reject_invite,
+                        add_pattern,
+                        revoke,
+                        remove_pattern,
+                        retry_invitation,
+                      ],
+                  }
+                value: { type: string, minLength: 1, maxLength: 254 }
+                reason:
+                  {
+                    type: string,
+                    minLength: 1,
+                    maxLength: 2000,
+                    description: Required after trimming for ordinary team member invitation requests,
+                  }
+                requestId:
+                  {
+                    type: string,
+                    minLength: 1,
+                    maxLength: 254,
+                    description: Existing team request identity for approval or rejection,
+                  }
+      responses:
+        '200':
+          description: Saved policy; pending invitations do not grant access, email failures are explicit
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicApiTeamAccess' }
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Authentication required }
+        '403': { description: Accepted team administrator required }
+        '503': { description: Consistent storage unavailable }
+  /api/companies/me/team-invitations:
+    get:
+      operationId: get_my_team_invitations
+      summary: List only teams the authenticated email is invited or eligible to join
+      responses:
+        '200':
+          description: Personal invitations
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invitations]
+                properties:
+                  invitations:
+                    type: array
+                    maxItems: 100
+                    items: { $ref: '#/components/schemas/PublicApiTeamInvitation' }
+        '401': { description: Authentication required }
+        '503': { description: Consistent storage unavailable }
+  /api/companies/teams/{teamId}/accept:
+    parameters:
+      - { name: teamId, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: accept_team_invitation
+      summary: Accept for the authenticated invited email; GET navigation never accepts an invitation
+      responses:
+        '200':
+          description: Accepted membership
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicApiTeamInvitation' }
+        '401': { description: Authentication required }
+        '403': { description: Current email has no pending invitation or eligible pattern }
+        '503': { description: Consistent storage unavailable }
+  /api/users/me/opened-chats:
+    get:
+      operationId: get_user_opened_chats
+      summary: Read the authenticated person's saved chat window layout
+      description: Account preferences only; saved references never grant chat access. No TTL or notification audit retention applies.
+      responses:
+        '200':
+          description: Saved layout, or null before the first migration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiOpenedChatLayoutResponse'
+        '401':
+          description: Authentication required
+        '503':
+          description: Layout storage unavailable
+    put:
+      operationId: put_user_opened_chats
+      summary: Replace only the authenticated person's saved chat window layout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [chats]
+              properties:
+                chats:
+                  type: array
+                  maxItems: 200
+                  items:
+                    $ref: '#/components/schemas/PublicApiOpenedChat'
+      responses:
+        '200':
+          description: Layout saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved]
+                properties:
+                  saved:
+                    type: boolean
+        '400':
+          description: Invalid or unknown inputs
+        '401':
+          description: Authentication required
+        '503':
+          description: Layout storage unavailable
+  /api/users/me/chat-stars:
+    get:
+      operationId: get_user_chat_stars
+      summary: Read authenticated user chat-star choices across devices
+      description: Returns only the current user's choices. References never grant chat access. Explicit false choices override default stand-up stars.
+      responses:
+        '200':
+          description: Persisted choices
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [choices]
+                properties:
+                  choices:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PublicApiChatStarChoice'
+        '401':
+          description: Authentication required
+        '503':
+          description: Consistent preference storage unavailable; no stale fallback is used
+    put:
+      operationId: put_user_chat_star
+      summary: Set one authenticated user chat-star choice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiChatStarChoice'
+      responses:
+        '200':
+          description: Saved choice
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiChatStarChoice'
+        '400':
+          description: Invalid or unknown inputs
+        '401':
+          description: Authentication required
+        '403':
+          description: Workspace or device unavailable to this user
+        '503':
+          description: Consistent preference storage unavailable; the choice was not acknowledged
   /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/sessions:
     post:
       operationId: create_remote_desktop_realtime_session
@@ -571,6 +881,10 @@ paths:
                 sdp:
                   type: string
                   maxLength: 65536
+                voice:
+                  type: string
+                  enum: [juniper, maple, spruce, ember, vale, breeze, arbor, sol, cove]
+                  description: Cosmetic voice preference selected from authorized employee settings. Does not identify an employee or grant access. Omitted means sol; model, credentials and instructions remain gateway-owned.
       responses:
         '200':
           description: WebRTC answer
@@ -1286,6 +1600,36 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /api/devices/heartbeat:
+    post:
+      operationId: post_api_devices_heartbeat
+      summary: Publish this managed device's current telemetry
+      description: Authenticates the registered device signing key at the consolidated boundary. Updates only telemetry for that signing device; grants no viewer access and changes no registry identity, ownership, or permissions. The signed request timestamp is the last-seen time, so replay cannot extend presence.
+      security:
+        - managedDeviceSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiDeviceHeartbeatRequest'
+      responses:
+        '200':
+          description: Telemetry accepted, or a newer sample already exists
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success]
+                properties:
+                  success: { type: boolean }
+        '400':
+          description: Invalid or unknown telemetry fields
+        '401':
+          description: Missing or invalid device signature
+        '503':
+          description: Telemetry persistence unavailable
   /api/users/me/devices:
     get:
       operationId: get_api_users_me_devices
@@ -1412,6 +1756,34 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /api/users/me/push/notifications/stream:
+    get:
+      operationId: get_api_users_me_push_notifications_stream
+      summary: Stream the authenticated user's notification attention events
+      description: Authenticated SSE with a bounded ten-minute replay window. Reconnect using the last event ID. Connections expire after four minutes to recheck authentication. No KV polling.
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      parameters:
+        - in: query
+          name: after
+          description: Last received audit event ID; unknown or expired IDs replay the retained window.
+          schema:
+            type: string
+            maxLength: 128
+      responses:
+        '200':
+          description: SSE notification events with audit ID and JSON notification audit record; comments are keepalives.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+        '400':
+          description: Invalid query parameters
+        '503':
+          description: Notification stream binding unavailable
   /api/users/me/push/notifications/latest:
     get:
       operationId: get_api_users_me_push_notifications_latest
@@ -1501,7 +1873,7 @@ paths:
                         attention:
                           type: object
                           description: Allowlisted chat target for authenticated in-app attention; excludes notification action credentials.
-                          required: [agentId, sessionId, deviceId, workspaceId]
+                          required: [agentId, sessionId, deviceId]
                           properties:
                             eventId:
                               type: string
@@ -1510,8 +1882,6 @@ paths:
                             sessionId:
                               type: string
                             deviceId:
-                              type: string
-                            workspaceId:
                               type: string
                             taskId:
                               type: string
@@ -2162,6 +2532,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /me/push/notifications/stream:
+    get:
+      operationId: get_me_push_notifications_stream
+      summary: Stream the authenticated user's notification attention events
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      parameters:
+        - in: query
+          name: after
+          schema:
+            type: string
+            maxLength: 128
+      responses:
+        '200':
+          description: Notification attention SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          description: Authentication required
+        '400':
+          description: Invalid query parameters
+        '503':
+          description: Notification stream binding unavailable
   /me/push/notifications/latest:
     get:
       operationId: get_me_push_notifications_latest
@@ -2356,6 +2752,156 @@ components:
         type: string
         minLength: 1
   schemas:
+    PublicApiVmRestart:
+      type: object
+      additionalProperties: false
+      required: [request_id, device_id, status, expires_at, poll_interval_seconds]
+      properties:
+        request_id: { type: string }
+        device_id: { type: string }
+        status: { type: string, enum: [queued, restart_started, failed, expired] }
+        expires_at: { type: string, format: date-time }
+        poll_interval_seconds: { type: integer, const: 60 }
+    PublicApiTeamAccess:
+      type: object
+      required: [teamId, teamName, managerName, managerEmail, members, patterns]
+      properties:
+        canManage: { type: boolean }
+        canApprove: { type: boolean }
+        canViewMembers:
+          type: boolean
+          description: Team members may view the roster except on Demo teams, where only accepted team admins may view it.
+        invitationRequests:
+          type: array
+          maxItems: 250
+          items:
+            type: object
+            required: [id, email, requestedBy, requesterName, reason, status, requestedAt]
+            properties:
+              id: { type: string }
+              email: { type: string, format: email }
+              requestedBy: { type: string, format: email }
+              requesterName: { type: string }
+              reason: { type: string }
+              status: { type: string, enum: [pending, approved, rejected] }
+              requestedAt: { type: string }
+              reviewedBy: { type: string }
+              reviewedAt: { type: string }
+        teamId: { type: string }
+        teamName: { type: string }
+        managerName: { type: string }
+        managerEmail: { type: string, format: email }
+        members:
+          type: array
+          maxItems: 250
+          items:
+            type: object
+            required: [email, role, status]
+            properties:
+              email: { type: string, format: email }
+              role: { type: string, enum: [team_admin, member] }
+              status: { type: string, enum: [pending, accepted, revoked] }
+              invitedBy: { type: string }
+              acceptedAt: { type: string }
+              delivery: { type: string, enum: [not_sent, sending, sent, failed, uncertain] }
+              deliveryError: { type: string }
+        patterns:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [id, pattern, grandfathered, deviceIds]
+            properties:
+              id: { type: string }
+              pattern: { type: string }
+              grandfathered: { type: boolean }
+              deviceIds: { type: array, items: { type: string } }
+    PublicApiTeamInvitation:
+      type: object
+      required: [teamId, teamName, managerName, managerEmail, status]
+      properties:
+        teamId: { type: string }
+        teamName: { type: string }
+        managerName: { type: string }
+        managerEmail: { type: string, format: email }
+        status: { type: string, enum: [pending, eligible, accepted] }
+        conversation:
+          type: object
+          additionalProperties: false
+          required:
+            [
+              companyId,
+              teamId,
+              recipientEmail,
+              deviceId,
+              agentId,
+              invitationId,
+              sessionId,
+              state,
+              taskId,
+              ticketId,
+            ]
+          properties:
+            companyId: { type: string }
+            teamId: { type: string }
+            recipientEmail: { type: string, format: email }
+            deviceId: { type: string }
+            agentId: { type: string }
+            invitationId: { type: string }
+            sessionId: { type: string }
+            state: { type: string, const: ready }
+            taskId: { type: string }
+            ticketId: { type: string }
+    PublicApiOpenedChatLayoutResponse:
+      type: object
+      required: [chats]
+      properties:
+        chats:
+          type: [array, 'null']
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/PublicApiOpenedChat'
+    PublicApiOpenedChat:
+      type: object
+      additionalProperties: false
+      required: [sessionId, agentId, deviceId, title, minimized]
+      properties:
+        sessionId:
+          type: string
+          minLength: 1
+          maxLength: 256
+        agentId:
+          type: string
+          minLength: 1
+          maxLength: 256
+        deviceId:
+          type: string
+          minLength: 1
+          maxLength: 256
+        title:
+          type: string
+          maxLength: 500
+        minimized:
+          type: boolean
+    PublicApiChatStarChoice:
+      type: object
+      additionalProperties: false
+      required: [deviceId, agentId, sessionId, starred]
+      properties:
+        deviceId:
+          type: string
+          minLength: 1
+          maxLength: 200
+        agentId:
+          type: string
+          minLength: 1
+          maxLength: 200
+        sessionId:
+          type: string
+          minLength: 1
+          maxLength: 200
+        starred:
+          type: boolean
     CloudflareRealtimeSessionDescription:
       type: object
       additionalProperties: false
@@ -2679,14 +3225,11 @@ components:
       additionalProperties: false
       required:
         - deviceId
-        - workspaceId
         - sessionId
         - agentId
         - sessions
       properties:
         deviceId:
-          type: string
-        workspaceId:
           type: string
         sessionId:
           type: string
@@ -2790,9 +3333,24 @@ components:
         - chatReplies
         - emailNotifications
       properties:
-        notificationsFromICs: { type: boolean, default: true, description: Enable notifications originating from authenticated individual contributors. }
-        notificationsFromManagers: { type: boolean, default: true, description: Enable notifications originating from authenticated managers. }
-        crossAgentCommunication: { type: boolean, default: true, description: Enable notifications about communication between agents. }
+        notificationsFromICs:
+          {
+            type: boolean,
+            default: true,
+            description: Enable notifications originating from authenticated individual contributors.,
+          }
+        notificationsFromManagers:
+          {
+            type: boolean,
+            default: true,
+            description: Enable notifications originating from authenticated managers.,
+          }
+        crossAgentCommunication:
+          {
+            type: boolean,
+            default: true,
+            description: Enable notifications about communication between agents.,
+          }
         taskCreated: { type: boolean, default: true }
         taskCompleted: { type: boolean, default: true }
         taskUpdates: { type: boolean, default: true }
@@ -2909,6 +3467,44 @@ components:
         mcpServerInfo:
           type: object
           additionalProperties: true
+    PublicApiDeviceHeartbeatRequest:
+      type: object
+      additionalProperties: false
+      required: [platform, specs]
+      properties:
+        platform:
+          type: string
+          enum: [mac, win, linux]
+        specs:
+          $ref: '#/components/schemas/PublicApiDeviceSpecs'
+    PublicApiDeviceSpecs:
+      type: object
+      additionalProperties: false
+      properties:
+        modelName: { type: string }
+        model: { type: string }
+        hardwareModel: { type: string }
+        productName: { type: string }
+        marketingName: { type: string }
+        architecture: { type: string }
+        osVersion: { type: string }
+        cpuModel: { type: string }
+        cpuCores: { type: integer, minimum: 1 }
+        memoryGb: { type: number, exclusiveMinimum: 0 }
+        storageGb: { type: number, exclusiveMinimum: 0 }
+        storageFreeGb:
+          type: number
+          minimum: 0
+          description: Space available to the runtime on its data volume, in GiB. Zero means full; absence means the probe failed.
+        battery:
+          type: object
+          additionalProperties: false
+          properties:
+            available: { type: boolean }
+            status: { type: string, enum: [unknown, not_supported] }
+            percentage: { type: number, minimum: 0, maximum: 100 }
+            charging: { type: boolean }
+            powerSource: { type: string }
     PublicApiRemoteDesktopDevice:
       type: object
       required:
@@ -2926,6 +3522,15 @@ components:
               deviceId: { type: string }
               displayName: { type: string }
               platform: { type: string }
+        vmRecovery:
+          type: object
+          additionalProperties: false
+          required: [employeeId, agentId, pollIntervalSeconds]
+          description: Restart-capable enrolled managed VM; presentation never grants execution authority.
+          properties:
+            employeeId: { type: string }
+            agentId: { type: string }
+            pollIntervalSeconds: { type: integer, const: 60 }
         employeeTeam:
           type: object
           additionalProperties: false
@@ -3000,8 +3605,7 @@ components:
             - win
             - linux
         specs:
-          type: object
-          additionalProperties: true
+          $ref: '#/components/schemas/PublicApiDeviceSpecs'
     PublicApiManagedWorkspace:
       type: object
       properties:

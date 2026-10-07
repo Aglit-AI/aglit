@@ -3,15 +3,16 @@ import {
   classifyRemoteBootstrapFailure,
   isAuthorizedRemoteScope,
   isRemoteDeviceUnavailableText,
+  shouldRetainRemoteBootstrapAuth,
 } from './remoteBootstrapFailurePolicy';
 
 describe('employee switch shell authorization', () => {
-  const mike = { deviceId: 'mike', workspaceId: 'squad' };
+  const mike = { deviceId: 'mike',  };
 
   it('retains a failure shell only for its previously authorized scope', () => {
     expect(isAuthorizedRemoteScope(mike, mike)).toBe(true);
-    expect(isAuthorizedRemoteScope(mike, { deviceId: 'agle', workspaceId: 'squad' })).toBe(false);
-    expect(isAuthorizedRemoteScope(mike, { deviceId: 'mike', workspaceId: 'private' })).toBe(false);
+    expect(isAuthorizedRemoteScope(mike, { deviceId: 'agle',  })).toBe(false);
+    expect(isAuthorizedRemoteScope(mike, { deviceId: 'mike',  })).toBe(false);
     expect(isAuthorizedRemoteScope(null, mike)).toBe(false);
   });
 
@@ -32,6 +33,33 @@ describe('employee switch shell authorization', () => {
         runtimeReady: true,
       })
     ).toBe(true);
+  });
+});
+
+describe('bootstrap revalidation readiness', () => {
+  const currentScope = { deviceId: 'mike-device',  };
+  const ready = {
+    authenticated: true,
+    runtimeAuthReady: true,
+    hasSessionCredentials: true,
+    currentScope,
+    authenticatedScope: currentScope,
+  };
+
+  it('keeps an authenticated employee usable during a same-scope page refresh', () => {
+    expect(shouldRetainRemoteBootstrapAuth(ready)).toBe(true);
+  });
+
+  it.each([
+    { currentScope: { deviceId: 'other-device',  } },
+    { currentScope: { deviceId: 'mike-device',  } },
+    { currentScope: { deviceId: 'mike-device',  } },
+    { authenticatedScope: null },
+    { authenticated: false },
+    { runtimeAuthReady: false },
+    { hasSessionCredentials: false },
+  ])('does not retain readiness without a matching authenticated binding: %o', change => {
+    expect(shouldRetainRemoteBootstrapAuth({ ...ready, ...change })).toBe(false);
   });
 });
 

@@ -1,3 +1,5 @@
+import { omitRetiredWorkspaceSelectors } from './workspace-scope';
+import { NATIVE_MAILBOX_CONTINUATION_PROMPT } from '../../../../chat/native-mailbox-continuation';
 import {
   createAuthenticatedUserAuthor,
   withMessageSenderContext,
@@ -29,7 +31,11 @@ import {
 } from '../../../../chat/session-timeline-log';
 import { resolveAgentProviderSettings } from '../../../../agent/agent-provider-settings';
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
-import { isSessionPersistentlyTerminal } from '../../../../chat/session-lifecycle-state-service';
+import { clearSessionTerminalState } from '../../../../chat/session-lifecycle-state-service';
+import { randomUUID } from 'crypto';
+import { getFollowUpDispatcher } from '../../../../chat/follow-up-dispatch-runtime';
+import { resolveChatTaskInput } from '../../../../chat/chat-task-target';
+import { getLocalSessionDeviceId } from '../../../../chat/session-config-utils';
 
 // Extract variant types from discriminated union
 type SendMessageInput = Extract<P1ChatInput, { action: 'send_message' }>;
@@ -41,8 +47,6 @@ type SetAgentModeInput = Extract<P1ChatInput, { action: 'set_agent_mode' }>;
 type SetVoiceModeInput = Extract<P1ChatInput, { action: 'set_voice_mode' }>;
 type SetProviderSettingsInput = Extract<P1ChatInput, { action: 'set_provider_settings' }>;
 
-const INACTIVE_FOLLOW_UP_RETRY_DELAYS_MS = [50, 250, 1_000] as const;
-const TERMINAL_RELEASE_RETRY_DELAYS_MS = [0, 100, 250, 500, 1_000, 2_000, 3_000, 4_000] as const;
 type ChatHistoryInput = Extract<
   P1ChatInput,
   {
@@ -65,6 +69,7 @@ type AwaitFinalizedMessageResult = {
   finalMessage?: string;
   lastAssistantMessage?: string;
   finalMessageSource?: string;
+  responseIntent?: 'reply' | 'complete_task';
   partials: FinalMessagePartial[];
   timedOut: boolean;
   unresolvedTodosPreventedFinalization?: boolean;
@@ -226,6 +231,10 @@ import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { SessionManager } from '../../../../core/session-manager';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import { getTaskContinuationAuthor } from '../../../../chat/task-continuation-author';
+import { resolveMessageOrigin } from '../../../../chat/message-origin-runtime';
+import { buildTaskMessagePresentation } from '../../../../chat/task-message-presentation';
+import { getScheduledTaskOrigin } from '../../../../chat/scheduled-task-dispatch';
+import { RemoteAccessService } from '../../../../remote/remote-access-service';
 import {
   ChatOrchestratorService,
   clearClarificationFlag,
@@ -234,7 +243,8 @@ import {
   extractLatestCodexSessionIdFromLog,
   getActiveProviderInvocations,
   hasProviderInvocationOwnerForSession,
-  isSessionProviderExplicitlyReleased,
+  clearUserCancelledFlag,
+  wasSessionUserCancelled,
   isSessionActive,
   invokeSession,
   markSessionAsFinalized,
@@ -275,18 +285,14 @@ import {
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { type ChatSessionTaskMetadata, TaskService } from '../../../../task/task-service';
 import { TaskSchedulerService } from '../../../../task/task-scheduler-service';
-import { getAgentWorkspaceId, resolveWorkspaceScope } from './workspace-scope';
+import { getConfiguredTeamId } from './workspace-scope';
 import { runIdempotentQueuedChatMessage } from './chat-queue-idempotency';
-import {
-  shouldReleaseManualStopForFollowUp,
-  shouldResumeInactiveChatSession,
-} from './chat-inactive-resume-policy';
+import { shouldReleaseManualStopForFollowUp } from './chat-inactive-resume-policy';
 import { extractLatestGrokSessionId } from '../../../../provider/adapters/grok-adapter';
 import { COMPLETION_REVIEWER_AUTHOR } from '../../../../chat/message-author';
 
-const getTaskDispatchVisibilityMetadata = (
-  context?: ToolExecutionContext,
-  initialRequest = false
+const getTaskDispatchOriginMetadata = (
+  context?: ToolExecutionContext
 ): Record<string, unknown> => {
   // A manager's delegated request is a visible conversation message, even though
   // the employee provider is launched by the background task scheduler.
@@ -296,7 +302,6 @@ const getTaskDispatchVisibilityMetadata = (
     typeof metadata?.taskId === 'string' && typeof metadata?.taskRunId === 'string';
   return isBackgroundTaskDispatch
     ? {
-        ...(!initialRequest ? { hiddenFromConversation: true } : {}),
         sourceDetail: 'background_task_execution',
       }
     : {};
@@ -380,7 +385,28 @@ export class ChatTool extends ChatInvocationTool {
           },
         };
       }
-      return {};
+      // A delivery flag alone cannot erase a verified calling agent's identity.
+    }
+    // The scheduler deliberately omits the calling agent and uses a hidden transport
+    // session for initial dispatch. Preserve its canonical run provenance separately.
+    const scheduledOrigin = getScheduledTaskOrigin(context);
+    if (scheduledOrigin) {
+      const author = await this.agentService.getAgent(scheduledOrigin.agentId).catch(() => null);
+      if (!author) return {};
+      let deviceId: string | undefined;
+      try {
+        deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
+      } catch {
+        // Optional provenance must not prevent the durable task from launching.
+      }
+      return {
+        author: {
+          kind: 'agent',
+          id: author.id,
+          displayName: author.name,
+          ...(deviceId ? { origin: { ...scheduledOrigin, deviceId } } : {}),
+        },
+      };
     }
     const sourceAgentId = context?.agentId;
     if (
@@ -391,7 +417,17 @@ export class ChatTool extends ChatInvocationTool {
       return {};
     }
     const author = await this.agentService.getAgent(sourceAgentId).catch(() => null);
-    return author ? { author: { kind: 'agent', id: author.id, displayName: author.name } } : {};
+    const origin = author ? await resolveMessageOrigin(context) : undefined;
+    return author
+      ? {
+          author: {
+            kind: 'agent',
+            id: author.id,
+            displayName: author.name,
+            ...(origin ? { origin } : {}),
+          },
+        }
+      : {};
   }
 
   private async prepareAttributedMessage(
@@ -474,6 +510,7 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   async execute(args: P1ChatInput, context?: ToolExecutionContext): Promise<CallToolResult> {
+    args = omitRetiredWorkspaceSelectors(args) as P1ChatInput;
     const rawAction = (args as any).action as unknown;
     if (typeof rawAction === 'string' && rawAction.trim().toLowerCase() === 'create') {
       return this.createErrorResult(
@@ -490,6 +527,7 @@ export class ChatTool extends ChatInvocationTool {
 
     const unsupportedTargetAliases = [
       ['sessionId', 'session_id'],
+      ['taskId', 'task_id'],
       ['agentId', 'agent_id'],
       ['workspaceId', 'workspace_id'],
       ['createSessionId', 'create_session_id'],
@@ -508,24 +546,78 @@ export class ChatTool extends ChatInvocationTool {
       }
     }
 
-    const normalizedArgs =
+    let normalizedArgs =
       typeof rawAction === 'string' && rawAction.trim().toLowerCase() !== action
         ? ({ ...(args as Record<string, any>), action } as P1ChatInput)
         : args;
+
+    const targetArgs = normalizedArgs as {
+      task_id?: string;
+      session_id?: string;
+      agent_id?: string;
+    };
+    const existingSession =
+      targetArgs.session_id && targetArgs.session_id !== 'hidden'
+        ? this.resolveExistingSession(
+            this.resolveAgentId(targetArgs.agent_id, context)!,
+            targetArgs.session_id
+          )
+        : null;
+    if (
+      'task_id' in normalizedArgs ||
+      (targetArgs.session_id && targetArgs.session_id !== 'hidden' && !existingSession)
+    ) {
+      try {
+        const taskService = this.resolveTaskService();
+        if (!taskService && 'task_id' in normalizedArgs)
+          return this.createErrorResult(
+            'Task chat lookup is unavailable. No chat action was performed.'
+          );
+        if (taskService) {
+          const configuredTeamId = await getConfiguredTeamId(container.resolve(FileStorageManager));
+          const resolvedArgs = await resolveChatTaskInput(
+            normalizedArgs,
+            { deviceId: getLocalSessionDeviceId() },
+            async identifier =>
+              (await taskService.getTaskForLifecycle(identifier, configuredTeamId)) ??
+              (/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(identifier)
+                ? taskService.resolveTaskByTicketId(identifier.toUpperCase(), configuredTeamId)
+                : null)
+          );
+          if (resolvedArgs !== normalizedArgs) {
+            const target = resolvedArgs as { agent_id: string; session_id: string };
+            this.assertSessionExists(target.agent_id, target.session_id);
+          }
+          normalizedArgs = resolvedArgs;
+        }
+      } catch (error) {
+        return this.createErrorResult(
+          error instanceof Error ? error.message : 'Task chat unavailable.'
+        );
+      }
+    }
 
     // Exhaustive switch ensures all actions are handled
     switch (action) {
       // Direct actions
       case 'send_message':
-        return this.sendMessage(normalizedArgs as SendMessageInput, context);
+        return this.withMessagePresentation(
+          await this.sendMessage(normalizedArgs as SendMessageInput, context),
+          normalizedArgs as SendMessageInput,
+          context
+        );
       case 'queue_message': {
         const queueArgs = normalizedArgs as QueueMessageInput & { client_message_id?: string };
         const clientMessageId = queueArgs.client_message_id?.trim();
         const sessionId = this.resolveSessionId(queueArgs.session_id, context);
         const idempotencyKey =
           clientMessageId && sessionId ? `${sessionId}:${clientMessageId}` : null;
-        return runIdempotentQueuedChatMessage(idempotencyKey, () =>
-          this.queueMessage(queueArgs, context)
+        return runIdempotentQueuedChatMessage(idempotencyKey, async () =>
+          this.withMessagePresentation(
+            await this.queueMessage(queueArgs, context),
+            queueArgs,
+            context
+          )
         );
       }
       case 'view':
@@ -557,6 +649,37 @@ export class ChatTool extends ChatInvocationTool {
     }
   }
 
+  private async withMessagePresentation(
+    result: CallToolResult,
+    args: { message?: string; agent_id?: string },
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    if (result.isError || !args.message || !context?.agentId || !context.sessionId) return result;
+    const sessionId = result._meta?.sessionId;
+    const agentId = result._meta?.agentId ?? args.agent_id ?? context.agentId;
+    if (
+      typeof sessionId !== 'string' ||
+      typeof agentId !== 'string' ||
+      (agentId === context.agentId && sessionId === context.sessionId)
+    )
+      return result;
+    try {
+      const author = await this.getMessageAuthorMetadata(agentId, context, sessionId);
+      const destination = await resolveMessageOrigin({ ...context, agentId, sessionId });
+      const recipient = await this.agentService.getAgent(agentId, { skipProviderHydration: true });
+      const presentation = buildTaskMessagePresentation(
+        author.author,
+        destination,
+        args.message,
+        recipient?.name
+      );
+      return { ...result, _meta: { ...result._meta, ...presentation } };
+    } catch {
+      // A receipt failure must not turn accepted delivery into an unsafe retry.
+      return result;
+    }
+  }
+
   /**
    * Queue a message to be injected into the next tool response as x_aglit_user_msg
    */
@@ -564,8 +687,8 @@ export class ChatTool extends ChatInvocationTool {
     args: QueueMessageInput,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const message = args.message?.trim();
-    if (!message) {
+    const message = args.message;
+    if (!message?.trim()) {
       return this.createErrorResult('message is required for queue_message action.');
     }
 
@@ -574,6 +697,24 @@ export class ChatTool extends ChatInvocationTool {
       return this.createErrorResult('session_id is required for queue_message action.');
     }
     const requestedAgentId = this.resolveAgentId(args.agent_id, context);
+    // The authenticated request boundary moves the composer/STT flag into trusted
+    // execution metadata and strips it from tool arguments. Use the same provenance
+    // for the self-reply guard and delivery policy.
+    const executionMetadata = context?.metadata as Record<string, unknown> | undefined;
+    const userInitiated =
+      executionMetadata?.userInitiated === true ||
+      (args as QueueMessageInput & { __userInitiated?: boolean }).__userInitiated === true;
+    if (
+      context?.id &&
+      sessionId === context.sessionId &&
+      requestedAgentId === context.agentId &&
+      !userInitiated &&
+      !getTaskContinuationAuthor(context)
+    ) {
+      return this.createErrorResult(
+        'queue_message cannot deliver an assistant reply to its own session. Use p1_system respond_to_user with responseIntent reply to answer the user without completing the task.'
+      );
+    }
     const clientMessageId = (
       args as QueueMessageInput & { client_message_id?: string }
     ).client_message_id?.trim();
@@ -608,37 +749,17 @@ export class ChatTool extends ChatInvocationTool {
       );
     }
     const agentId = requestedAgentId;
-    const wasPersistentlyTerminal = isSessionPersistentlyTerminal(
-      sessionId,
-      agentId,
-      resolvedSession.sessionPath
-    );
     const passiveCoordination = this.isPassiveCoordinationMessage(
       agentId ?? '',
       sessionId,
       context
     );
     const continuationAuthor = getTaskContinuationAuthor(context);
-    const executionMetadata = context?.metadata as Record<string, unknown> | undefined;
-    const userInitiated =
-      executionMetadata?.userInitiated === true ||
-      (args as QueueMessageInput & { __userInitiated?: boolean }).__userInitiated === true;
-    // The UI hides the p1_chat transport execution itself, but a user-authored
-    // follow-up must remain visible. Keep explicit hidden messages private while
-    // separating tool-call presentation from the queued user turn's visibility.
-    const hiddenFromConversation =
-      (passiveCoordination && !isEmployeeReportContext(context)) ||
-      args.hidden === true ||
-      (!userInitiated &&
-        (context?.hiddenFromConversation === true ||
-          executionMetadata?.hiddenFromConversation === true));
     const queuedMessageSource =
       passiveCoordination || continuationAuthor
         ? 'agent_coordination'
-        : hiddenFromConversation
-          ? executionMetadata?.recoveredProviderRestart === true
-            ? 'task_provider_recovery'
-            : 'hidden_queued_user_message'
+        : executionMetadata?.recoveredProviderRestart === true
+          ? 'task_provider_recovery'
           : 'queued_user_message';
 
     // A queued message is a real user turn even when it is delivered through
@@ -660,8 +781,8 @@ export class ChatTool extends ChatInvocationTool {
         resolvedSession?.sessionPath ?? (agentId ? this.getSessionPath(agentId, sessionId) : null),
         context
       );
-      // Persist the visible turn before waking a provider. Otherwise a fast reply can
-      // precede its own input in the timeline. The mailbox owns delivery across restarts.
+      // The mailbox owns acceptance; a timeline row is only a projection. Log before
+      // starting an idle provider, using the acceptance time to preserve turn ordering.
       const existingMessagePath =
         resolvedSession?.sessionPath ?? (agentId ? this.getSessionPath(agentId, sessionId) : null);
       const alreadyLogged = Boolean(
@@ -673,26 +794,70 @@ export class ChatTool extends ChatInvocationTool {
             clientMessageId
         )
       );
+      const messageTimestamp = new Date();
+      const sessionPath = resolvedSession.sessionPath;
+      const explicitInactiveResume = args.resume_inactive_session;
+      const employeeReportScope = getEmployeeReportScope(context);
+      const acceptedEmployeeReport =
+        agentId && shouldWakeForEmployeeReport(context) && employeeReportScope
+          ? isAcceptedEmployeeReport(
+              context,
+              await container
+                .resolve(TaskService)
+                .getTaskForExecution(employeeReportScope.taskId, employeeReportScope.workspaceId),
+              agentId,
+              sessionId
+            )
+          : false;
+
+      const dispatcher = getFollowUpDispatcher();
+      const messageId = clientMessageId ?? randomUUID();
+      const shouldWake =
+        (explicitInactiveResume ?? true) &&
+        (!passiveCoordination || shouldWakeForEmployeeReport(context)) &&
+        !acceptedEmployeeReport &&
+        this.sessionExists(sessionPath);
+      if (!passiveCoordination) await this.persistTaskRuntimeIdentity(sessionPath, context);
+      if (
+        shouldReleaseManualStopForFollowUp({
+          manuallyStopped:
+            wasSessionUserCancelled(sessionId) ||
+            ['stopped', 'cancelled'].includes(readSessionConfig(sessionPath)?.terminalReason ?? ''),
+          userInitiated,
+          explicitInactiveResume,
+        })
+      ) {
+        clearUserCancelledFlag(sessionId);
+        await clearSessionTerminalState(sessionId, agentId, sessionPath);
+      }
+      // Prepare before publishing the mailbox entry. A crash between publication and
+      // ready is recovered from this exact message ID, without scanning old conversations.
+      const dispatchRecord = shouldWake
+        ? await dispatcher.prepare({
+            agentId,
+            sessionId,
+            sessionPath,
+            messageId,
+            userInitiated,
+          })
+        : null;
+      pendingMessageService.queue(sessionId, deliveryMessage, {
+        displayMessage: message,
+        source: queuedMessageSource,
+        idempotencyKey: messageId,
+      });
       if (!alreadyLogged)
         await container
           .resolve(ChatHistoryService)
           .logUserMessage(sessionId, agentId ?? 'unknown', {
             content: message,
-            timestamp: new Date(),
+            timestamp: messageTimestamp,
             metadata: {
               source: continuationAuthor ? 'manager_task_follow_up' : queuedMessageSource,
               ...authorMetadata,
               ...(clientMessageId ? { clientMessageId } : {}),
-              ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
             },
           });
-      pendingMessageService.queue(sessionId, deliveryMessage, {
-        displayMessage: message,
-        hiddenFromConversation:
-          hiddenFromConversation || isEmployeeReportContext(context) || Boolean(continuationAuthor),
-        source: queuedMessageSource,
-        ...(clientMessageId ? { idempotencyKey: clientMessageId } : {}),
-      });
       if (!alreadyLogged) {
         this.notifyAgentToAgentMessage(
           agentId,
@@ -704,9 +869,7 @@ export class ChatTool extends ChatInvocationTool {
         );
       }
       let resumedInactiveSession = false;
-      let resumedPausedTaskRun = false;
       let deliveredToWaitingClarification = false;
-      let resumeAfterDeadClarification = false;
       try {
         // Human composer follow-ups supersede a pending approval. Treat any message other than an
         // explicit approval as rejection so the unresolved tool result releases immediately and
@@ -726,8 +889,6 @@ export class ChatTool extends ChatInvocationTool {
         if (waitingReply?.action === 'reply' && waitingReply.success) {
           if (waitingReply.handled) {
             deliveredToWaitingClarification = true;
-          } else {
-            resumeAfterDeadClarification = true;
           }
         }
       } catch (waitingReplyError) {
@@ -736,249 +897,18 @@ export class ChatTool extends ChatInvocationTool {
           waitingReplyError
         );
       }
-      const sessionPath = agentId
-        ? (resolvedSession?.sessionPath ?? this.getSessionPath(agentId, sessionId))
-        : null;
-      let taskRunIdentity = passiveCoordination ? null : this.resolveTaskRuntimeIdentity(context);
 
-      // Task recovery ownership must be durable before inspecting or starting a provider. A
-      // concurrent invocation can become visible between those operations; persisting only in
-      // the inactive-session branch leaves that provider with the previous generation's owner.
-      if (sessionPath && !passiveCoordination) {
-        await this.persistTaskRuntimeIdentity(sessionPath, context);
-      }
-
-      const employeeReportScope = getEmployeeReportScope(context);
-      const acceptedEmployeeReport =
-        agentId && shouldWakeForEmployeeReport(context) && employeeReportScope
-          ? isAcceptedEmployeeReport(
-              context,
-              await container
-                .resolve(TaskService)
-                .getTaskForExecution(employeeReportScope.taskId, employeeReportScope.workspaceId),
-              agentId,
-              sessionId
-            )
-          : false;
-      if (
-        agentId &&
-        (!passiveCoordination || shouldWakeForEmployeeReport(context)) &&
-        !acceptedEmployeeReport &&
-        !deliveredToWaitingClarification
-      ) {
-        try {
-          const { clearUserCancelledFlag, invokeSession, wasSessionUserCancelled } =
-            await import('../../../../chat/chat-orchestrator-service');
-          // A task run registers a synthetic `provider: task` invocation so the run remains
-          // auditable while its chat provider starts. That record is not a provider owner and can
-          // survive a generation handoff. Treating it as a running chat invocation leaves the
-          // follow-up queued forever instead of restarting Codex for the existing session.
-          let hasRunningInvocation = resumeAfterDeadClarification
-            ? false
-            : hasProviderInvocationOwnerForSession(sessionId);
-          const explicitInactiveResume = (args as { resume_inactive_session?: boolean })
-            .resume_inactive_session;
-          // respond_to_user releases its native provider from inside the provider's own
-          // tool call. A composer follow-up can land after the final response is visible but
-          // before that one-shot process exits. Its durable lease is `releasing`, so treating
-          // it as ordinary active work leaves the new mailbox entry orphaned forever. Wait a
-          // bounded interval for that already-terminal owner to unregister, then resume the
-          // same native session below. Never interrupt a genuinely active provider here.
-          if (
-            hasRunningInvocation &&
-            userInitiated &&
-            explicitInactiveResume !== false &&
-            (wasPersistentlyTerminal || isSessionProviderExplicitlyReleased(sessionId))
-          ) {
-            for (const retryDelayMs of TERMINAL_RELEASE_RETRY_DELAYS_MS) {
-              if (retryDelayMs > 0) {
-                await new Promise(resolve => setTimeout(resolve, retryDelayMs));
-              }
-              hasRunningInvocation = hasProviderInvocationOwnerForSession(sessionId);
-              if (!hasRunningInvocation) break;
-              if (!wasPersistentlyTerminal && !isSessionProviderExplicitlyReleased(sessionId))
-                break;
-            }
-          }
-          let manuallyStopped = wasSessionUserCancelled(sessionId);
-          if (
-            shouldReleaseManualStopForFollowUp({
-              manuallyStopped,
-              userInitiated,
-              explicitInactiveResume,
-            })
-          ) {
-            // A manual stop blocks automatic recovery, but a later composer submission is an
-            // explicit request to continue this same chat. The renderer can clear only its local
-            // stopped marker; release the backend cancellation barrier before evaluating resume.
-            clearUserCancelledFlag(sessionId);
-            manuallyStopped = false;
-          }
-          const allowInactiveResume = explicitInactiveResume ?? Boolean(resolvedSession);
-          const shouldResumeInactiveSession = shouldResumeInactiveChatSession({
-            explicitInactiveResume,
-            resolvedSessionExists: Boolean(resolvedSession),
-            hasRunningInvocation,
-            manuallyStopped,
+      if (dispatchRecord) {
+        if (deliveredToWaitingClarification) {
+          await dispatcher.forget(dispatchRecord);
+        } else {
+          await dispatcher.ready(dispatchRecord);
+          // One attempt for prompt response; lifecycle release and the bounded recovery
+          // sweep own subsequent attempts. No sleeps or restart ladder in ingress.
+          resumedInactiveSession = await dispatcher.dispatch(dispatchRecord).catch(error => {
+            console.warn('[ChatTool] Follow-up remains durably pending', error);
+            return false;
           });
-
-          if (shouldResumeInactiveSession) {
-            if (!taskRunIdentity) {
-              taskRunIdentity = await this.resolveOrResumeTaskRuntimeIdentity(sessionId, context);
-              resumedPausedTaskRun = Boolean(taskRunIdentity);
-              if (taskRunIdentity && sessionPath) {
-                await this.persistTaskRuntimeIdentity(sessionPath, context, taskRunIdentity);
-              }
-            }
-            if (resumedPausedTaskRun) {
-              console.log(
-                `▶️ [ChatTool] Resumed paused durable task run for ${sessionId}; launching its provider directly`
-              );
-            }
-            const agentConfig = await this.agentService.getAgent(agentId);
-            if (!sessionPath) {
-              throw new Error(`Unable to resolve session path for ${sessionId}`);
-            }
-            const hasConversationHistory = this.sessionExists(sessionPath);
-            const sessionConfig = readSessionConfig(sessionPath);
-            const sessionProvider = normalizeProviderInput(
-              sessionConfig?.providerSettings?.chatProvider
-            );
-            const systemDefaults = await this.getSystemChatDefaults();
-            const resolvedAgentProviderSettings = resolveAgentProviderSettings(agentConfig);
-            const provider =
-              sessionProvider ??
-              (normalizeProviderInput(
-                resolvedAgentProviderSettings.chatProvider ?? undefined
-              ) as Provider | null) ??
-              systemDefaults.provider;
-            const model =
-              (typeof sessionConfig?.providerSettings?.chatModel === 'string'
-                ? sessionConfig.providerSettings.chatModel
-                : null) ??
-              resolvedAgentProviderSettings.chatModel ??
-              systemDefaults.model ??
-              null;
-            const codexResumeSessionId =
-              provider === 'codex' || provider === 'aglit'
-                ? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'))
-                : null;
-            const grokResumeSessionId =
-              provider === 'grok' ? extractLatestGrokSessionId(sessionPath) : null;
-            const reviewerNeedsNativeThread =
-              context?.metadata?.completionProofFollowUp === true &&
-              (provider === 'codex' || provider === 'aglit' || provider === 'grok') &&
-              !codexResumeSessionId &&
-              !grokResumeSessionId;
-            if (reviewerNeedsNativeThread) {
-              // A tool-only SDK session has timeline records but no native owner to resume.
-              // Keep feedback visible and queued; never create a competing worker for its caller.
-              console.info(
-                '[ChatTool] Reviewer feedback queued without starting a new native thread',
-                {
-                  sessionId,
-                  provider,
-                }
-              );
-            } else if (!hasConversationHistory) {
-              console.log(
-                `⏱️ [ChatTool] Session ${sessionId} has no conversation history; queue_message will remain queued until the next tool response`
-              );
-            } else if (provider) {
-              // A stopped provider should resume with the follow-up itself. The durable mailbox
-              // remains the delivery fallback, but using a synthetic "inspect your mailbox"
-              // prompt as the primary native resume makes the agent narrate transport details and
-              // delays the user's instruction by an extra tool turn. Drain the messages we just
-              // persisted, pass them directly to the native session, and restore them only when
-              // startup fails or another generation wins the ownership race.
-              const pendingEntriesForDirectResume =
-                pendingMessageService.consumeAllEntries(sessionId);
-              const directResumePrompt =
-                pendingEntriesForDirectResume
-                  .map(entry => entry.message)
-                  .join('\n\n')
-                  .trim() || deliveryMessage;
-              let directResumeAccepted = false;
-              const restorePendingEntries = () => {
-                for (const entry of pendingEntriesForDirectResume) {
-                  pendingMessageService.queue(sessionId, entry.message, {
-                    displayMessage: entry.displayMessage,
-                    hiddenFromConversation: entry.hiddenFromConversation,
-                    source: entry.source,
-                    idempotencyKey: entry.idempotencyKey,
-                  });
-                }
-              };
-              const invokeInactiveFollowUp = async () => {
-                const accepted = await invokeSession({
-                  agentId,
-                  sessionId,
-                  query: directResumePrompt,
-                  provider,
-                  model,
-                  requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
-                  suppressUserMessageLog: true,
-                  recordUserMessage: false,
-                  // This owns the durable chat turn, not a disposable side invocation.
-                  isSubInvocation: false,
-                  taskRunIdentity: taskRunIdentity ?? undefined,
-                  codexResumeSessionId,
-                  grokResumeSessionId,
-                  returnAfterStart: true,
-                }).catch(error => {
-                  console.warn(
-                    `⚠️ [ChatTool] Failed to trigger follow-up for inactive session ${sessionId}:`,
-                    error
-                  );
-                  return false;
-                });
-                directResumeAccepted ||= accepted;
-                return accepted;
-              };
-              resumedInactiveSession = await invokeInactiveFollowUp();
-              for (const retryDelayMs of INACTIVE_FOLLOW_UP_RETRY_DELAYS_MS) {
-                if (resumedInactiveSession) break;
-
-                // Managed deploys can leave the accepting generation alive before the next
-                // generation is ready to own provider work. A single event-loop retry is too
-                // short for that handoff and turns an acknowledged follow-up into an orphaned
-                // mailbox entry. Give the durable owner a bounded recovery window, while
-                // stopping immediately if another generation acquires the session.
-                await new Promise(resolve => setTimeout(resolve, retryDelayMs));
-                if (hasProviderInvocationOwnerForSession(sessionId)) {
-                  resumedInactiveSession = true;
-                  break;
-                }
-                resumedInactiveSession = await invokeInactiveFollowUp();
-              }
-              if (!directResumeAccepted) {
-                restorePendingEntries();
-              }
-              if (resumedInactiveSession) {
-                console.log(
-                  `▶️ [ChatTool] Session ${sessionId} inactive; started follow-up invocation (${message.length} chars)`
-                );
-              } else {
-                console.warn(
-                  `⚠️ [ChatTool] Session ${sessionId} inactive; follow-up invocation did not start. Keeping message queued.`
-                );
-              }
-            } else {
-              console.warn(
-                `⚠️ [ChatTool] Session ${sessionId} inactive, but no provider resolved. Falling back to queue_message behavior.`
-              );
-            }
-          } else if (!allowInactiveResume && !hasRunningInvocation) {
-            console.log(
-              `⏱️ [ChatTool] Session ${sessionId} inactive; keeping message queued (resume_inactive_session not enabled)`
-            );
-          } else if (manuallyStopped) {
-            console.log(
-              `⏸️ [ChatTool] Session ${sessionId} was manually stopped; queue_message will remain queued until an explicit user follow-up`
-            );
-          }
-        } catch (resumeError) {
-          console.warn('⚠️ [ChatTool] Failed to inspect active session state:', resumeError);
         }
       }
 
@@ -1019,7 +949,6 @@ export class ChatTool extends ChatInvocationTool {
           action: 'queue_message',
           resumedInactiveSession,
           deliveredToWaitingClarification,
-          hiddenFromConversation,
         },
       };
     } catch (error) {
@@ -1050,6 +979,13 @@ export class ChatTool extends ChatInvocationTool {
     if (!hasMessage && !hasAudioPath) {
       return this.createErrorResult('message or audio_path is required for send_message action.');
     }
+    if (
+      'hidden' in args ||
+      args.session_id?.trim() === 'hidden' ||
+      args.create_session_id?.trim() === 'hidden'
+    ) {
+      return this.createErrorResult('Hidden chat invocation is no longer supported. Send the message to a persisted chat.');
+    }
 
     const agentId = this.resolveSendMessageAgentId(args, context);
     if (!agentId) {
@@ -1058,11 +994,7 @@ export class ChatTool extends ChatInvocationTool {
 
     let agentConfig = await this.agentService.getAgent(agentId);
     if (!agentConfig) {
-      const workspaceId = await this.resolveNewChatWorkspaceId(
-        args as unknown as Record<string, unknown>,
-        context,
-        null
-      );
+      const workspaceId = await getConfiguredTeamId(container.resolve(FileStorageManager));
       if (workspaceId) {
         agentConfig = await this.agentService.getManagedAgentForWorkspace(workspaceId, agentId);
       }
@@ -1105,17 +1037,6 @@ export class ChatTool extends ChatInvocationTool {
       return this.createErrorResult(
         'No chat provider configured. Configure a default provider in system settings, or pass provider explicitly.'
       );
-    }
-
-    // Hidden mode: sessionId='hidden' means no session directory, just invoke and return
-    if (sessionId === 'hidden') {
-      if (hasAudioPath) {
-        return this.createErrorResult('audio_path is not supported for hidden sessions.');
-      }
-      if (awaitFinalMessage) {
-        return this.createErrorResult('await_final_message is not supported for hidden sessions.');
-      }
-      return this.invokeHidden(args as SendMessageTextInput, agentId, agentConfig, provider);
     }
 
     if (hasAudioPath) {
@@ -1299,14 +1220,6 @@ export class ChatTool extends ChatInvocationTool {
         agentConfig.version ?? null
       );
       await this.persistTaskRuntimeIdentity(sessionPath, context);
-      const workspaceId = await this.resolveNewChatWorkspaceId(
-        args as unknown as Record<string, unknown>,
-        context,
-        agentConfig
-      );
-      if (workspaceId) {
-        await this.persistChatWorkspaceId(sessionPath, workspaceId);
-      }
       if (createdSessionId) {
         taskMetadata = await this.ensureTaskForNewChatSession({
           sessionId: createdSessionId,
@@ -1315,7 +1228,6 @@ export class ChatTool extends ChatInvocationTool {
           agentConfig,
           agentName: agentConfig.name ?? agentId,
           title: this.isTextSendMessage(args) ? this.deriveTaskChatTitle(args.message) : null,
-          workspaceId,
           context,
         });
       }
@@ -1443,7 +1355,7 @@ export class ChatTool extends ChatInvocationTool {
       : awaitResponse
         ? 'response'
         : 'queued';
-    const message = args.message.trim();
+    const message = args.message;
     const sessionContextValue = typeof args.context === 'string' ? args.context.trim() : '';
     const normalizedSessionContext = sessionContextValue.length > 0 ? sessionContextValue : null;
 
@@ -1493,14 +1405,6 @@ export class ChatTool extends ChatInvocationTool {
     );
     await this.persistTaskRuntimeIdentity(sessionPath, context);
     await this.persistTaskRequesterIdentity(sessionPath, context);
-    const workspaceId = await this.resolveNewChatWorkspaceId(
-      args as unknown as Record<string, unknown>,
-      context,
-      agentConfig
-    );
-    if (workspaceId) {
-      await this.persistChatWorkspaceId(sessionPath, workspaceId);
-    }
     if (this.isAutopilotEnabled(args)) {
       await this.enableAgentMode(sessionId, sessionPath);
       await this.persistSessionProjectPath(sessionPath);
@@ -1544,7 +1448,7 @@ export class ChatTool extends ChatInvocationTool {
           source: this.id,
           ...authorMetadata,
           ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
-          ...getTaskDispatchVisibilityMetadata(context, true),
+          ...getTaskDispatchOriginMetadata(context),
           attachments: attachmentMetadata,
           imageAttachment: imageAttachment
             ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
@@ -1584,7 +1488,6 @@ export class ChatTool extends ChatInvocationTool {
       agentConfig,
       agentName: agentConfig.name ?? agentId,
       title: this.deriveTaskChatTitle(message),
-      workspaceId,
       context,
     }).catch(error => {
       console.warn(`[ChatTool] Failed to link task metadata for session ${sessionId}:`, error);
@@ -1644,10 +1547,12 @@ export class ChatTool extends ChatInvocationTool {
         responseText: summaryText,
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
+        responseIntent: finalization.responseIntent,
       });
       const emailRelayFinalResponseRequired = this.hasEmailRelayTarget(sessionId);
       const emailRelayFinalResponseDelivered = this.isEmailRelayFinalResponseDelivered({
         finalMessageSource: finalization.finalMessageSource,
+        responseIntent: finalization.responseIntent,
         emailRelayFallbackSent,
       });
       const emailRelayFinalResponseMissing =
@@ -1670,6 +1575,7 @@ export class ChatTool extends ChatInvocationTool {
           ...(spawnedSubsession ? { spawnedSubsession } : {}),
           finalMessage: finalization.finalMessage,
           finalMessageSource: finalization.finalMessageSource,
+          responseIntent: finalization.responseIntent,
           emailRelayFallbackSent,
           emailRelayFinalResponseRequired,
           emailRelayFinalResponseDelivered,
@@ -1732,10 +1638,12 @@ export class ChatTool extends ChatInvocationTool {
         responseText: answer,
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
+        responseIntent: finalization.responseIntent,
       });
       const emailRelayFinalResponseRequired = this.hasEmailRelayTarget(sessionId);
       const emailRelayFinalResponseDelivered = this.isEmailRelayFinalResponseDelivered({
         finalMessageSource: finalization.finalMessageSource,
+        responseIntent: finalization.responseIntent,
         emailRelayFallbackSent,
       });
       const emailRelayFinalResponseMissing =
@@ -1758,6 +1666,7 @@ export class ChatTool extends ChatInvocationTool {
           ...(spawnedSubsession ? { spawnedSubsession } : {}),
           finalMessage: finalization.finalMessage,
           finalMessageSource: finalization.finalMessageSource,
+          responseIntent: finalization.responseIntent,
           emailRelayFallbackSent,
           emailRelayFinalResponseRequired,
           emailRelayFinalResponseDelivered,
@@ -1835,7 +1744,7 @@ export class ChatTool extends ChatInvocationTool {
     focusRequested: boolean = false,
     focusMode: 'text' | 'voice' = 'text'
   ): Promise<CallToolResult> {
-    const message = args.message.trim();
+    const message = args.message;
     const sessionPath = this.assertSessionExists(agentId, sessionId);
     const passiveCoordination = this.isPassiveCoordinationMessage(agentId, sessionId, context);
     const contextTaskRunIdentity = passiveCoordination
@@ -1909,9 +1818,7 @@ export class ChatTool extends ChatInvocationTool {
     const nativeMessage = this.buildNativeFollowUpPrompt(deliveryMessage, attachments);
     const useDurableMailbox =
       passiveCoordination || context?.metadata?.completionProofVerifier !== true;
-    const prompt = useDurableMailbox
-      ? 'Continue this existing native conversation. New follow-ups are waiting in the durable mailbox. Call p1_system wait with seconds=1 to receive them before any other action. Handle every message in arrival order and distinguish agent feedback from human direction.'
-      : nativeMessage;
+    const prompt = useDurableMailbox ? NATIVE_MAILBOX_CONTINUATION_PROMPT : nativeMessage;
 
     // Process image attachment if provided explicitly, otherwise use the first image attachment.
     let imageAttachment: { path: string; mimeType: string } | undefined =
@@ -1926,30 +1833,29 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     const attachmentMetadata = this.buildAttachmentMetadata(attachments);
-    this.appendConversationEntry(
-      sessionPath,
-      {
-        role: 'user',
-        content: message,
-        metadata: {
-          provider,
-          source: this.id,
-          ...authorMetadata,
-          ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
-          ...getTaskDispatchVisibilityMetadata(context),
-          attachments: attachmentMetadata,
-          imageAttachment: imageAttachment
-            ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
-            : undefined,
-        },
+    await container.resolve(ChatHistoryService).logUserMessage(sessionId, agentId, {
+      content: message,
+      timestamp: new Date(),
+      metadata: {
+        provider,
+        source: this.id,
+        excludeFromLLM: false,
+        ...authorMetadata,
+        ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
+        ...(passiveCoordination ? {} : getTaskDispatchOriginMetadata(context)),
+        attachments: attachmentMetadata,
+        imageAttachment: imageAttachment
+          ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
+          : undefined,
       },
-      {
-        agentId,
-        sessionId,
-        agentName: agentConfig.name ?? agentId,
-        windowTitle: message,
-      }
-    );
+    });
+    void this.publishChatStreamSnapshot({
+      sessionPath,
+      agentId,
+      sessionId,
+      agentName: agentConfig.name ?? agentId,
+      windowTitle: message,
+    });
     this.notifyAgentToAgentMessage(
       agentId,
       agentConfig.name ?? agentId,
@@ -2068,10 +1974,12 @@ export class ChatTool extends ChatInvocationTool {
         responseText: summaryText,
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
+        responseIntent: finalization.responseIntent,
       });
       const emailRelayFinalResponseRequired = this.hasEmailRelayTarget(sessionId);
       const emailRelayFinalResponseDelivered = this.isEmailRelayFinalResponseDelivered({
         finalMessageSource: finalization.finalMessageSource,
+        responseIntent: finalization.responseIntent,
         emailRelayFallbackSent,
       });
       const emailRelayFinalResponseMissing =
@@ -2092,6 +2000,7 @@ export class ChatTool extends ChatInvocationTool {
           focusError: focusResult.error,
           finalMessage: finalization.finalMessage,
           finalMessageSource: finalization.finalMessageSource,
+          responseIntent: finalization.responseIntent,
           emailRelayFallbackSent,
           emailRelayFinalResponseRequired,
           emailRelayFinalResponseDelivered,
@@ -2203,10 +2112,12 @@ export class ChatTool extends ChatInvocationTool {
       responseText: answer,
       finalMessage: finalization.finalMessage,
       finalMessageSource: finalization.finalMessageSource,
+      responseIntent: finalization.responseIntent,
     });
     const emailRelayFinalResponseRequired = this.hasEmailRelayTarget(sessionId);
     const emailRelayFinalResponseDelivered = this.isEmailRelayFinalResponseDelivered({
       finalMessageSource: finalization.finalMessageSource,
+      responseIntent: finalization.responseIntent,
       emailRelayFallbackSent,
     });
     const emailRelayFinalResponseMissing =
@@ -2230,6 +2141,7 @@ export class ChatTool extends ChatInvocationTool {
         focusError: focusResult.error,
         finalMessage: finalization.finalMessage,
         finalMessageSource: finalization.finalMessageSource,
+        responseIntent: finalization.responseIntent,
         emailRelayFallbackSent,
         emailRelayFinalResponseRequired,
         emailRelayFinalResponseDelivered,
@@ -2351,6 +2263,7 @@ export class ChatTool extends ChatInvocationTool {
       finalMessage?: string;
       lastAssistantMessage?: string;
       finalMessageSource?: string;
+      responseIntent?: 'reply' | 'complete_task';
       unresolvedTodosPreventedFinalization?: boolean;
       unresolvedTodosResumeHint?: string;
     };
@@ -2387,6 +2300,7 @@ export class ChatTool extends ChatInvocationTool {
 
   private isEmailRelayFinalResponseDelivered(options: {
     finalMessageSource?: string;
+    responseIntent?: 'reply' | 'complete_task';
     emailRelayFallbackSent?: boolean;
   }): boolean {
     const finalMessageSource =
@@ -2424,6 +2338,7 @@ export class ChatTool extends ChatInvocationTool {
     responseText: string;
     finalMessage?: string;
     finalMessageSource?: string;
+    responseIntent?: 'reply' | 'complete_task';
   }): Promise<boolean> {
     const responseText = options.responseText.trim();
     const finalMessage =
@@ -2585,6 +2500,7 @@ export class ChatTool extends ChatInvocationTool {
     let finalMessage: string | undefined;
     let lastAssistantMessage: string | undefined;
     let finalMessageSource: string | undefined;
+    let responseIntent: 'reply' | 'complete_task' | undefined;
     let unresolvedTodosPreventedFinalization = false;
     let unresolvedTodosMessage: string | undefined;
     let timedOut = false;
@@ -2693,10 +2609,24 @@ export class ChatTool extends ChatInvocationTool {
       }
       lastTimelineManifestFingerprint = manifestFingerprint;
       lastTimelineReadAtMs = now;
+      // A durable audited conversational handoff ends this turn regardless of
+      // unfinished work. Recover it across generations without accepting plain prose.
+      let auditedReply = false;
       let timelineAssistantMessage = this.getLatestAssistantMessage(
         options.sessionPath,
-        dispatchTimelineBaseline
+        dispatchTimelineBaseline,
+        metadata => {
+          auditedReply =
+            metadata?.fromRespondToUserTool === true && metadata.responseIntent === 'reply';
+        }
       );
+      if (auditedReply && timelineAssistantMessage) {
+        finalMessage = timelineAssistantMessage;
+        finalMessageSource = 'respond_to_user';
+        responseIntent = 'reply';
+        resolveFinal?.();
+        return true;
+      }
       if (!timelineAssistantMessage) {
         const persistedHistory = loadConversationHistory({
           agentId: options.agentId,
@@ -2851,9 +2781,23 @@ export class ChatTool extends ChatInvocationTool {
       }
 
       if (type === 'message_added') {
-        const message = (event as { message?: { role?: string; content?: string } }).message;
+        const message = (
+          event as {
+            message?: { role?: string; content?: string; metadata?: Record<string, unknown> };
+          }
+        ).message;
         if (message?.role === 'assistant' && typeof message.content === 'string') {
           lastAssistantMessage = message.content;
+          if (
+            message.metadata?.fromRespondToUserTool === true &&
+            message.metadata.responseIntent === 'reply'
+          ) {
+            finalMessage = message.content;
+            finalMessageSource = 'respond_to_user';
+            responseIntent = 'reply';
+            resolveFinal?.();
+            return;
+          }
           scheduleAssistantMessageSettleCheck();
         }
       }
@@ -2964,6 +2908,7 @@ export class ChatTool extends ChatInvocationTool {
       finalMessage,
       lastAssistantMessage,
       finalMessageSource,
+      responseIntent,
       partials,
       timedOut,
       unresolvedTodosPreventedFinalization,
@@ -2973,69 +2918,6 @@ export class ChatTool extends ChatInvocationTool {
         : undefined,
       dispatchTimelineBaseline,
     };
-  }
-
-  /**
-   * Hidden mode: invoke LLM without session or conversation history.
-   * No files are created. Useful for ephemeral tasks like intent classification.
-   */
-  private async invokeHidden(
-    args: SendMessageTextInput,
-    agentId: string,
-    agentConfig: AgentConfig,
-    provider: Provider
-  ): Promise<CallToolResult> {
-    const message = args.message.trim();
-    const { invokeSessionHidden } = await import('../../../../chat/chat-orchestrator-service');
-
-    // Use 'hidden' as the session ID - this is recognized by filters to skip persistence
-    // and exclude from conversation lists. Using exact 'hidden' matches the pattern checks
-    // in agent-management-service.ts (e.g., sessionPath.endsWith('/hidden'))
-    const ephemeralSessionId = 'hidden';
-    const reasoningEffort = normalizeReasoningEffortInput(args.reasoning_effort);
-    const explicitImageAttachment = args.image_attachment?.path
-      ? {
-          path: args.image_attachment.path,
-          mimeType:
-            args.image_attachment.mime_type ||
-            inferMimeTypeFromPath(args.image_attachment.path) ||
-            'application/octet-stream',
-        }
-      : undefined;
-
-    try {
-      const result = await invokeSessionHidden({
-        agentId,
-        sessionId: ephemeralSessionId,
-        query: message,
-        provider,
-        model: agentConfig.providerSettings?.chatModel ?? null,
-        reasoningEffort,
-        disableTools: true,
-        imageAttachment: explicitImageAttachment,
-      });
-
-      if (!result.success) {
-        return this.createErrorResult('Hidden invocation failed - provider returned false');
-      }
-
-      if (!result.response) {
-        return this.createErrorResult('Hidden invocation completed but no response captured');
-      }
-
-      return {
-        content: [{ type: 'text', text: result.response }],
-        isError: false,
-        _meta: {
-          agentId,
-          provider,
-          hidden: true,
-        },
-      };
-    } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Hidden invocation failed: ${errorMsg}`);
-    }
   }
 
   private async getSystemChatDefaults(): Promise<{
@@ -3195,8 +3077,7 @@ export class ChatTool extends ChatInvocationTool {
    * View chat history
    */
   private async viewChat(args: ViewInput, context?: ToolExecutionContext): Promise<CallToolResult> {
-    // View action gets agent_id from context since it's not in the schema
-    const agentId = this.resolveAgentId(undefined, context);
+    const agentId = this.resolveAgentId(args.agent_id, context);
     if (!agentId) {
       return this.createErrorResult('Agent ID is required to view chat history.');
     }
@@ -3419,7 +3300,6 @@ export class ChatTool extends ChatInvocationTool {
       taskId: taskMetadata.taskId,
       ticketId: taskMetadata.ticketId,
       ticketNumber: taskMetadata.ticketNumber,
-      ...(taskMetadata.workspaceId ? { workspaceId: taskMetadata.workspaceId } : {}),
       ...(taskMetadata.parentTaskId ? { parentTaskId: taskMetadata.parentTaskId } : {}),
       ...(taskMetadata.blockedByTaskIds && taskMetadata.blockedByTaskIds.length > 0
         ? { blockedByTaskIds: taskMetadata.blockedByTaskIds }
@@ -3484,32 +3364,6 @@ export class ChatTool extends ChatInvocationTool {
     });
   }
 
-  private async persistChatWorkspaceId(sessionPath: string, workspaceId: string): Promise<void> {
-    const normalizedWorkspaceId = workspaceId.trim();
-    if (!normalizedWorkspaceId) {
-      return;
-    }
-
-    const configPath = path.join(sessionPath, 'session-config.json');
-    let existing: Record<string, unknown> = {};
-    if (fs.existsSync(configPath)) {
-      try {
-        existing = JSON.parse(await fs.promises.readFile(configPath, 'utf-8'));
-      } catch (error) {
-        console.warn(
-          '[ChatTool] Failed to parse session config while persisting workspace:',
-          error
-        );
-      }
-    }
-
-    await writeSessionConfigFile(configPath, {
-      ...existing,
-      workspaceId: normalizedWorkspaceId,
-      updatedAt: new Date().toISOString(),
-    });
-  }
-
   private readSessionRequestedByEmail(sessionPath: string): string | null {
     const sessionConfig = readSessionConfig(sessionPath);
     const remoteAuth =
@@ -3545,7 +3399,6 @@ export class ChatTool extends ChatInvocationTool {
     agentConfig?: AgentConfig | null;
     agentName?: string | null;
     title?: string | null;
-    workspaceId?: string | null;
     context?: ToolExecutionContext;
     taskRunIdentity?: { taskId: string; runId: string; ownerId: string } | null;
   }): Promise<ChatSessionTaskMetadata | null> {
@@ -3573,10 +3426,6 @@ export class ChatTool extends ChatInvocationTool {
         ? params.context.metadata.taskId.trim()
         : null;
     let parentTaskId: string | null = null;
-    let workspaceId =
-      typeof params.workspaceId === 'string' && params.workspaceId.trim()
-        ? params.workspaceId.trim()
-        : null;
     let requestedByEmail = this.readSessionRequestedByEmail(params.sessionPath);
 
     if (parentSessionId && parentSessionId !== 'hidden' && parentSessionId !== params.sessionId) {
@@ -3598,24 +3447,13 @@ export class ChatTool extends ChatInvocationTool {
                   this.getSessionPath(parentAgentId, parentSessionId)
                 )
               : null));
-        if (!workspaceId) {
-          workspaceId =
-            typeof parentRecord.workspaceId === 'string' && parentRecord.workspaceId.trim()
-              ? parentRecord.workspaceId.trim()
-              : null;
-        }
       } else if (parentAgentId) {
         const parentSessionPath = this.getSessionPath(parentAgentId, parentSessionId);
         const parentConfig = readSessionConfig(parentSessionPath);
         const parentRequestedByEmail = this.readSessionRequestedByEmail(parentSessionPath);
-        const parentWorkspaceId =
-          typeof parentConfig?.workspaceId === 'string' && parentConfig.workspaceId.trim()
-            ? parentConfig.workspaceId.trim()
-            : null;
         const parentMetadata = await taskService.ensureTaskForChatSession({
           sessionId: parentSessionId,
           agentId: parentAgentId,
-          workspaceId: parentWorkspaceId,
           agentName:
             typeof parentConfig?.agentName === 'string' && parentConfig.agentName.trim()
               ? parentConfig.agentName.trim()
@@ -3627,21 +3465,8 @@ export class ChatTool extends ChatInvocationTool {
           requestedByEmail: parentRequestedByEmail,
         });
         parentTaskId = parentMetadata?.taskId ?? null;
-        workspaceId = workspaceId ?? parentMetadata?.workspaceId ?? parentWorkspaceId;
         requestedByEmail = requestedByEmail ?? parentRequestedByEmail;
       }
-    }
-
-    if (!workspaceId) {
-      const sessionConfig = readSessionConfig(params.sessionPath);
-      workspaceId =
-        typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim()
-          ? sessionConfig.workspaceId.trim()
-          : null;
-    }
-
-    if (!workspaceId) {
-      workspaceId = getAgentWorkspaceId(params.agentConfig) ?? null;
     }
 
     const taskMetadata = await taskService.ensureTaskForChatSession({
@@ -3649,7 +3474,6 @@ export class ChatTool extends ChatInvocationTool {
       agentId: params.agentId,
       startedByUserTurn: params.startedByUserTurn,
       taskId: sourceTaskId,
-      workspaceId,
       agentName: params.agentName,
       title: params.title,
       requestedByEmail,
@@ -3657,37 +3481,6 @@ export class ChatTool extends ChatInvocationTool {
     });
     await this.persistChatSessionTaskMetadata(params.sessionPath, taskMetadata, requestedByEmail);
     return taskMetadata;
-  }
-
-  private async resolveNewChatWorkspaceId(
-    args: Record<string, unknown>,
-    context?: ToolExecutionContext,
-    agentConfig?: AgentConfig | null
-  ): Promise<string | null> {
-    try {
-      const storageManager = container.resolve(FileStorageManager);
-      const explicitWorkspaceId =
-        typeof args.workspace_id === 'string' ? args.workspace_id.trim() : '';
-      if (explicitWorkspaceId) {
-        return explicitWorkspaceId;
-      }
-
-      const agentWorkspaceId = getAgentWorkspaceId(agentConfig);
-      if (agentWorkspaceId) {
-        return agentWorkspaceId;
-      }
-
-      const workspaceScope = await resolveWorkspaceScope(
-        storageManager,
-        {
-          workspaceId: undefined,
-        },
-        context
-      );
-      return workspaceScope.workspaceId ?? workspaceScope.defaultWorkspaceId ?? null;
-    } catch {
-      return null;
-    }
   }
 
   private resolveInvocationAgentConfig(
@@ -3987,7 +3780,8 @@ export class ChatTool extends ChatInvocationTool {
 
   private getLatestAssistantMessage(
     sessionPath: string,
-    after?: DispatchTimelineBaseline
+    after?: DispatchTimelineBaseline,
+    onMetadata?: (metadata: Record<string, unknown> | undefined) => void
   ): string | null {
     if (!hasSessionTimelineEntries(sessionPath)) {
       return null;
@@ -4005,6 +3799,7 @@ export class ChatTool extends ChatInvocationTool {
         continue;
       }
       if (entry.role === 'assistant' && typeof entry.content === 'string' && entry.content.trim()) {
+        onMetadata?.(entry.metadata as Record<string, unknown> | undefined);
         return entry.content.trim();
       }
     }
@@ -4511,10 +4306,11 @@ export class ChatTool extends ChatInvocationTool {
 
     const sessionId = this.resolveSessionId(args.session_id, context);
     if (!sessionId) {
-      return this.createErrorResult('Session ID is required to set autopilot.');
+      return this.createErrorResult('Session ID is required to set the approval method.');
     }
 
-    const autoApprove = args.auto_approve_tools === true;
+    const toolApprovalMode = args.tool_approval_mode;
+    const autoApprove = toolApprovalMode ? false : args.auto_approve_tools === true;
 
     const resolvedSession = this.resolveExistingSession(agentId, sessionId);
     if (!resolvedSession) {
@@ -4525,21 +4321,34 @@ export class ChatTool extends ChatInvocationTool {
     const { sessionPath } = resolvedSession;
 
     try {
+      await updateSessionAgentMode(sessionPath, {
+        autoApproveTools: autoApprove,
+        ...(toolApprovalMode ? { toolApprovalMode } : {}),
+      });
       setSessionAutoApproveTools(sessionId, autoApprove);
-      await updateSessionAgentMode(sessionPath, { autoApproveTools: autoApprove });
 
-      const modeLabel = autoApprove ? 'enabled' : 'disabled';
-      console.log(`[ChatTool] Autopilot ${modeLabel} for session ${sessionId}`);
+      const modeLabel = toolApprovalMode ?? (autoApprove ? 'automatic' : 'manual');
+      console.log(`[ChatTool] Approval method ${modeLabel} for session ${sessionId}`);
 
       return {
-        content: [{ type: 'text', text: `Autopilot ${modeLabel} for session ${sessionId}.` }],
+        content: [{ type: 'text', text: `Approval method saved for this chat: ${modeLabel}.` }],
         isError: false,
-        _meta: { sessionId, autoApproveTools: autoApprove },
+        structuredContent: {
+          action: 'set_agent_mode',
+          success: true,
+          autoApproveTools: autoApprove,
+          ...(toolApprovalMode ? { toolApprovalMode } : {}),
+        },
+        _meta: {
+          sessionId,
+          autoApproveTools: autoApprove,
+          ...(toolApprovalMode ? { toolApprovalMode } : {}),
+        },
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.error('[ChatTool] Failed to set autopilot:', error);
-      return this.createErrorResult(`Failed to set autopilot: ${message}`);
+      console.error('[ChatTool] Failed to set approval method:', error);
+      return this.createErrorResult(`Failed to set approval method: ${message}`);
     }
   }
 

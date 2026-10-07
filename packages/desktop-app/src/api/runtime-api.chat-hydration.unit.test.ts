@@ -17,7 +17,6 @@ describe('persisted chat hydration contract', () => {
     const methodSource = runtimeApiSource.slice(methodStart, methodEnd);
     expect(methodSource).toContain('agentId === undefined ? (this.agentId ?? null) : agentId');
     expect(methodSource).toContain("queryParams.set('agentId', normalizedAgentId);");
-    expect(methodSource).toContain("queryParams.set('workspaceId', normalizedWorkspaceId);");
   });
 
   it('uses HTTP only when an explicit desktop direct URL overrides Electron IPC', () => {
@@ -33,13 +32,6 @@ describe('persisted chat hydration contract', () => {
       'toolExecutionLimit: isAuditMode ? 50 : INITIAL_LATEST_TOOL_EXECUTION_LIMIT'
     );
     expect(remoteChatPageSource).toContain('so the latest action pill is visible');
-  });
-
-  it('coalesces identical in-flight chat reads across mounted surfaces', () => {
-    expect(runtimeApiSource).toContain('const chatReadRequests = new Map');
-    expect(runtimeApiSource).toContain(
-      'return coalesceChatRead(`${this.context}:${scopedPath}`, () =>'
-    );
   });
 
   it('bypasses browser caches when hydrating persisted chat history', () => {

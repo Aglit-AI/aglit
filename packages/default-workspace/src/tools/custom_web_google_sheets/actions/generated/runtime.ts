@@ -27,7 +27,6 @@ type RuntimeFns = {
     args: Record<string, unknown>;
     reason: string;
     timeoutMs?: number;
-    hiddenFromConversation?: boolean;
   }) => Promise<unknown>;
   unwrapToolResult: (response: unknown) => any;
   sleep: (ms: number) => Promise<void>;
@@ -255,7 +254,6 @@ export const browserCall = async (
     args: { action, ...args },
     reason,
     timeoutMs,
-    hiddenFromConversation: true,
   });
   return runtime.unwrapToolResult(response) || {};
 };
@@ -310,7 +308,6 @@ export const readPageInfo = async (
     {
       ...toTargetArgs(target),
       code: script,
-      timeout: 8000,
     },
     `${reasonPrefix}: read page info`,
     20_000
@@ -424,7 +421,6 @@ export const executeScript = async (
     {
       ...toTargetArgs(target),
       code,
-      timeout: timeoutMs,
     },
     reason,
     Math.max(20_000, timeoutMs + 5_000)

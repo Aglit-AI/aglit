@@ -31,7 +31,6 @@ it('upgrades partial compact snapshot session scope without changing execution l
           sessionId: 'session',
           agentId: 'agent',
           deviceId: 'device',
-          workspaceId: 'workspace',
         },
       },
     },

@@ -1,6 +1,5 @@
-import { FolderKanban } from 'lucide-react';
-
 import type { PersistedTaskPresentationMetadata } from '../../../utils/persistedTaskTitle';
+import { TaskHeaderIcon } from './TaskHeaderIcon';
 
 export function ProjectHeaderIcon({
   project,
@@ -11,13 +10,7 @@ export function ProjectHeaderIcon({
   onOpen?: () => void;
   pending?: boolean;
 }) {
-  const icon = (
-    <FolderKanban
-      className="h-3.5 w-3.5 shrink-0"
-      style={{ color: project.color }}
-      aria-hidden="true"
-    />
-  );
+  const icon = <TaskHeaderIcon icon={project.icon ?? 'folder'} color={project.color} />;
   if (project.isSelf || !onOpen) {
     return (
       <span

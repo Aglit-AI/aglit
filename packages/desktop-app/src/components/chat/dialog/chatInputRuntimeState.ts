@@ -53,6 +53,21 @@ type AutoLaunchPayload = {
   onDeliveryFailure?: () => void;
 };
 
+/** Clear the submitted draft before slow file reads, retaining recovery and newer edits. */
+export const prepareChatSend = async <T>(
+  sentDraft: string,
+  setMessage: Dispatch<SetStateAction<string>>,
+  prepare: () => Promise<T>
+): Promise<T> => {
+  setMessage(current => clearChatDraftAfterProgrammaticSend(current, sentDraft));
+  try {
+    return await prepare();
+  } catch (error) {
+    setMessage(current => restoreChatDraftAfterFailedSend(current, sentDraft));
+    throw error;
+  }
+};
+
 export const sendAutoLaunchMessage = async (
   payload: AutoLaunchPayload,
   setMessage: Dispatch<SetStateAction<string>>,
@@ -120,7 +135,10 @@ export const hasActiveToolExecution = ({
   awaitingUserMessage: boolean;
   sessionEnded: boolean;
   sessionStopped: boolean;
-  executions: Array<{ toolExecutionContext?: { status?: string }; metadata?: unknown }>;
+  executions: Array<{
+    toolExecutionContext?: { status?: string };
+    metadata?: unknown;
+  }>;
 }): boolean =>
   !awaitingUserMessage &&
   !sessionEnded &&
@@ -161,14 +179,17 @@ export const deriveChatInputRuntimeState = ({
   const optimisticRunActive =
     localSendPending ||
     (isChatActive &&
-      (loading || (hasExecutingToolExecution && !activity.isEnded && !activity.isStopped)) &&
+      !activity.isEnded &&
+      !activity.isStopped &&
+      (loading || hasExecutingToolExecution) &&
       !awaitingUserMessage &&
       !wasManuallyStoppedSession &&
       !activity.isAwaitingUserMessage);
   const sessionIsActive =
     activity.isUnfinished || activity.isAwaitingUserMessage || optimisticRunActive;
-  const hasActiveRunSignals =
-    (activity.isRunActive && !activity.isAwaitingUserMessage) || optimisticRunActive;
+  // Canonical activity already distinguishes an input wait from a live provider or
+  // approval. A stale input-wait flag must not hide Stop after dispatch catches up.
+  const hasActiveRunSignals = activity.isRunActive || optimisticRunActive;
   const stopAvailable = hasActiveRunSignals;
   const showQueuePendingButton = Boolean(
     !isVisiblePendingApprovalPending &&

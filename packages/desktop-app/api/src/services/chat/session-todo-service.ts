@@ -16,6 +16,8 @@ import { stripPastedTags } from '../../utils/text-utils';
 interface TodoListFile {
   items: SessionTodoItem[];
   nextOrder: number;
+  originalAcceptance?: { itemIds: string[]; capturedAt: string };
+  canCaptureOriginal?: boolean;
 }
 
 const TODO_FILENAME = 'todo-list.json';
@@ -83,17 +85,20 @@ export class SessionTodoService {
       return {
         items: sanitizedItems,
         nextOrder: parsed.nextOrder ?? sanitizedItems.length,
+        ...(parsed.originalAcceptance ? { originalAcceptance: parsed.originalAcceptance } : {}),
+        canCaptureOriginal: !parsed.originalAcceptance && !sanitizedItems.some(item => item.type === 'todo'),
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         console.warn('⚠️ [SessionTodo] Failed to load todo file:', error);
       }
-      return { items: [], nextOrder: 0 };
+      return { items: [], nextOrder: 0, canCaptureOriginal: (error as NodeJS.ErrnoException).code === 'ENOENT' };
     }
   }
 
   private async saveTodoList(todoPath: string, todoList: TodoListFile): Promise<void> {
-    const serialized = JSON.stringify(todoList, null, 2);
+    const { canCaptureOriginal: _captureState, ...persisted } = todoList;
+    const serialized = JSON.stringify(persisted, null, 2);
     await fs.promises.mkdir(path.dirname(todoPath), { recursive: true });
     await fs.promises.writeFile(todoPath, serialized, 'utf-8');
   }
@@ -212,6 +217,9 @@ export class SessionTodoService {
       addedItems.push(item);
     }
 
+    if (todoList.canCaptureOriginal && addedItems.length > 0) {
+      todoList.originalAcceptance = { itemIds: addedItems.map(item => item.id), capturedAt: now };
+    }
     await this.saveTodoList(todoPath, todoList);
 
     return {
@@ -338,6 +346,9 @@ export class SessionTodoService {
     };
 
     todoList.items.push(item);
+    if (type === 'todo' && todoList.canCaptureOriginal) {
+      todoList.originalAcceptance = { itemIds: [item.id], capturedAt: now };
+    }
     await this.saveTodoList(todoPath, todoList);
 
     return {
@@ -586,7 +597,7 @@ export class SessionTodoService {
       unresolvedMessage:
         `The following todos must be completed or marked as not possible before finalizing:\n\n${unresolvedList}\n\n` +
         `Use p1_todo with action: "mark_done" to mark each todo as completed (with proof via tool execution) or provide a reason why it cannot be done.\n` +
-        `If you are blocked on user input, call p1_system with action: "request_clarification" instead of respond_to_user.`,
+        `Continue available work. Only after exhausting available paths and needing user help, call p1_system with action: "request_clarification" instead of completing the task.`,
     };
   }
 }

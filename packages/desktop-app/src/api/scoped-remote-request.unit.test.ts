@@ -84,6 +84,28 @@ beforeEach(() => {
   fetcher = jest.fn();
   global.fetch = fetcher;
 });
+
+it('transports an asset reference in the protected POST body without filenames in its URL', async () => {
+  fetcher.mockResolvedValueOnce(auth('asset-session')).mockResolvedValueOnce(
+    json({ encrypted: true, decoded: { _binary: true, contentType: 'text/plain', data: Buffer.from('private').toString('base64') } })
+  );
+  const response = await requestScopedRemoteRaw({ deviceId: 'other-device' },
+    '/remote-access/api/session-assets/agent/chat/secret.txt?deviceId=other-device&raw=1');
+  const [url, options] = fetcher.mock.calls[1];
+  expect(url).toBe('/remote-access/api/assets/read?deviceId=other-device');
+  expect(options.method).toBe('POST');
+  // Encryption is mocked by this transport suite; real ciphertext is checked by the router suite.
+  expect(JSON.parse(options.body).reference).toContain('secret.txt');
+  expect(await response.text()).toBe('private');
+});
+
+it.each(['text/plain', 'application/json'])('refuses successful plaintext asset responses (%s)', async contentType => {
+  fetcher.mockResolvedValueOnce(auth('asset-session')).mockResolvedValueOnce(
+    new Response(contentType === 'application/json' ? JSON.stringify({ data: 'private' }) : 'private', { headers: { 'Content-Type': contentType } })
+  );
+  await expect(requestScopedRemoteRaw({ deviceId: 'other-device' },
+    '/remote-access/api/session-assets/agent/chat/secret.txt')).rejects.toThrow('Unencrypted asset response refused');
+});
 afterEach(() => {
   global.fetch = oldFetch;
   (global as any).window = oldWindow;
@@ -221,4 +243,26 @@ it('does not start auth recovery after the caller cancels', async () => {
     )
   ).rejects.toMatchObject({ name: 'AbortError' });
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('authenticates each device and never borrows another device credential on reload', async () => {
+  fetcher
+    .mockResolvedValueOnce(auth('mike-team-one'))
+    .mockResolvedValueOnce(json({ ok: true }))
+    .mockResolvedValueOnce(auth('mike-team-two'))
+    .mockResolvedValueOnce(json({ ok: true }))
+    .mockResolvedValueOnce(json({ ok: true }));
+  for (const deviceId of ['mike', 'miki', 'mike']) {
+    await requestScopedRemoteJson(
+      { deviceId },
+      `/chats/saved?deviceId=${deviceId}`,
+      'GET',
+      undefined,
+      { sessionId: 'saved' }
+    );
+  }
+  expect(fetcher).toHaveBeenCalledTimes(5);
+  expect(fetcher.mock.calls[0][0].searchParams.get('deviceId')).toBe('mike');
+  expect(fetcher.mock.calls[2][0].searchParams.get('deviceId')).toBe('miki');
+  expect(fetcher.mock.calls[4][1].headers['X-Aglit-Remote-Session']).toBe('mike-team-one');
 });

@@ -58,6 +58,7 @@ import {
 import { partitionRecurringTaskSummaries } from './taskRecurrence';
 import {
   type TaskStatusBucket,
+  getTaskAttentionReason,
   getTaskDependencyIds,
   getTaskStatusBucket,
   isOnDemandTaskSummary,
@@ -84,6 +85,8 @@ type TaskBoardPanelProps = {
   syncing?: boolean;
   searchQuery?: string;
   showHeader?: boolean;
+  showActions?: boolean;
+  hydrateConversations?: boolean;
   boardHref?: string;
   listHref?: string;
   onViewChange?: (view: 'board' | 'list') => void;
@@ -354,13 +357,8 @@ const isVisibleToolExecutionRecord = (
   if (!tool || typeof tool !== 'object') {
     return false;
   }
-  if (tool.hiddenFromConversation === true) {
-    return false;
-  }
-  const metadata = asRecord(tool.metadata);
-  return !(
-    metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true
-  );
+
+  return true;
 };
 
 const resolveLatestVisibleToolReason = (
@@ -488,6 +486,8 @@ const getTaskCardTitle = (
 };
 
 const getBlockedReason = (summary: P1ChatConversationSummary): string | null => {
+  const attentionReason = getTaskAttentionReason(summary);
+  if (attentionReason) return attentionReason;
   const waitingReason = getTaskWaitingReason(summary);
   if (waitingReason) {
     return waitingReason;
@@ -776,6 +776,8 @@ export function TaskBoardPanel({
   onOpenParentTask,
   searchQuery = '',
   showHeader = true,
+  showActions = true,
+  hydrateConversations = true,
   boardHref,
   listHref,
   onViewChange,
@@ -864,11 +866,12 @@ export function TaskBoardPanel({
   }, [activeMobileColumnId, visibleColumns]);
 
   React.useEffect(() => {
+    if (!hydrateConversations) return;
     if (getRemoteRuntime().enabled && !isRemoteAccessAuthReady()) {
       return;
     }
     void loadRecentConversations(TASK_BOARD_RICH_CONVERSATION_LIMIT, undefined, 0, { force: true });
-  }, [loadRecentConversations]);
+  }, [loadRecentConversations, hydrateConversations]);
 
   const cycleColumnSortMode = React.useCallback((columnId: TaskBoardColumnId) => {
     setColumnSortModes(current => {
@@ -1274,25 +1277,27 @@ export function TaskBoardPanel({
                   <ArrowDownWideNarrow className="h-3.5 w-3.5" />
                 )}
               </button>
-              <button
-                type="button"
-                onClick={event => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setOpenColumnMenuId(current => (current === column.id ? null : column.id));
-                }}
-                disabled={columnActionState != null}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-wait disabled:opacity-50"
-                aria-label={`${column.title} settings`}
-                aria-expanded={openColumnMenuId === column.id}
-              >
-                {columnActionState?.columnId === column.id ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Settings2 className="h-3.5 w-3.5" />
-                )}
-              </button>
-              {openColumnMenuId === column.id ? (
+              {showActions ? (
+                <button
+                  type="button"
+                  onClick={event => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setOpenColumnMenuId(current => (current === column.id ? null : column.id));
+                  }}
+                  disabled={columnActionState != null}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-wait disabled:opacity-50"
+                  aria-label={`${column.title} settings`}
+                  aria-expanded={openColumnMenuId === column.id}
+                >
+                  {columnActionState?.columnId === column.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Settings2 className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              ) : null}
+              {showActions && openColumnMenuId === column.id ? (
                 <div className="absolute right-3 top-11 z-20 w-44 overflow-hidden rounded-lg border border-neutral-200 bg-white py-1 text-left shadow-xl">
                   <button
                     type="button"
@@ -1416,7 +1421,7 @@ export function TaskBoardPanel({
                         </div>
                         <div className="flex min-w-0 items-center gap-2">
                           <div
-                            className={`min-w-0 flex-1 text-sm font-medium text-neutral-950 ${compactCards ? 'line-clamp-3' : 'truncate'}`}
+                            className={`min-w-0 flex-1 break-words text-sm font-medium text-neutral-950 ${compactCards ? 'line-clamp-3' : 'truncate'}`}
                             title={displayTitle}
                           >
                             {displayTitle}
@@ -1459,14 +1464,14 @@ export function TaskBoardPanel({
                             ))}
                           </div>
                         ) : null}
-                        <TaskCardDetails summary={summary} />
+                        {!compactCards ? <TaskCardDetails summary={summary} /> : null}
                         <TaskCompactMetadata
                           summary={summary}
                           conversation={conversation}
                           progressLoading={loading}
                           project={cardProject?.name === 'No Project' ? undefined : cardProject}
                           requesterEmail={requesterEmail ?? undefined}
-                          showStatus={column.id === 'recurring'}
+                          showStatus={compactCards || column.id === 'recurring'}
                           onOpenParentTask={onOpenParentTask}
                           parentTaskLabels={parentTaskLabels}
                         />
@@ -1486,7 +1491,7 @@ export function TaskBoardPanel({
                               )}
                               <span className="line-clamp-3">{blockedReason}</span>
                             </div>
-                            {pendingApprovalId ? (
+                            {showActions && pendingApprovalId ? (
                               <button
                                 type="button"
                                 onClick={event => handleApproveTask(event, summary)}

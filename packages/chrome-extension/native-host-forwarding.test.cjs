@@ -6,6 +6,18 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, 'chrome-native-host.js'), 'utf8');
 const start = source.indexOf('function handleMessage(message) {');
 const end = source.indexOf('\n}', start) + 2;
+test('native bridge forwards credentials as arguments only to the privileged action', () => {
+  const forwarded = [];
+  const context = vm.createContext({ stdinDisconnected: false, log() {},
+    sendMessage: value => { forwarded.push(value); return true; }, createMessageAuth: type => ({ type }),
+  });
+  vm.runInContext(source.slice(start, end), context);
+  const message = { type: 'credentialAutofill', tabId: 42, origin: 'https://login.example.test',
+    username: 'alice', password: 'synthetic-secret', submit: false, requestId: 'r', clientRequestId: 'c' };
+  assert.equal(context.handleMessage(message), true);
+  for (const [key, value] of Object.entries(message)) assert.equal(forwarded[0][key], value, key);
+  assert.equal(forwarded[0].code, undefined);
+});
 test('native bridge preserves screenshot budget, target, and focus restrictions', () => {
   const forwarded = [];
   const context = vm.createContext({ stdinDisconnected: false, log() {},

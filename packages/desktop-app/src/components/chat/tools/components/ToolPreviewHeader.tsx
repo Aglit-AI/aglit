@@ -17,6 +17,10 @@ interface ToolPreviewHeaderProps {
 }
 
 const ToolPreviewHeaderActionContext = createContext<ReactNode>(null);
+const ToolPreviewBodyContext = createContext(false);
+
+/** Artifact renderers retain their details/actions; the shared shell owns identity. */
+export const ToolPreviewBodyProvider = ToolPreviewBodyContext.Provider;
 
 export const ToolPreviewHeaderActionProvider = ToolPreviewHeaderActionContext.Provider;
 
@@ -43,6 +47,7 @@ export const ToolPreviewHeader = memo(
     hideReason = false,
   }: ToolPreviewHeaderProps) => {
     const contextualAction = useContext(ToolPreviewHeaderActionContext);
+    const isArtifactBody = useContext(ToolPreviewBodyContext);
     const presentation = useToolPreviewPresentation();
     const resolvedAction = action ?? contextualAction;
     const resolvedIcon = presentation ? (
@@ -66,6 +71,20 @@ export const ToolPreviewHeader = memo(
       reasonText !== normalizedText(resolvedOperationLabel)
         ? candidateReason
         : null;
+
+    if (isArtifactBody) {
+      if (!detail && !status && !resolvedAction) return null;
+      return (
+        <div
+          className="flex min-w-0 items-center gap-1.5 text-[10px] text-neutral-500"
+          data-tool-preview-artifact-details
+        >
+          {detail}
+          <span>{status}</span>
+          {resolvedAction && <span className="ml-auto shrink-0">{resolvedAction}</span>}
+        </div>
+      );
+    }
 
     return (
       <div

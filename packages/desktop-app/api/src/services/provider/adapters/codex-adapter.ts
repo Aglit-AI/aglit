@@ -1,7 +1,9 @@
+import {
+  classifyProviderPolicyRejection,
+  sanitizeProviderPolicyFailure,
+} from '../provider-policy-rejection';
 import { createCodexNativeGuard, codexNativeGuardManifest } from '../codex-native-hooks';
-import type { AgentConfig } from '@aglit-ai/types';
 import { CODEX_MCP_ONLY_GUARD } from './codex-mcp-only-guard';
-import { GLM_CODEX_TOOL_INSTRUCTIONS, isGlmModel } from './glm-codex-policy';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -34,12 +36,7 @@ import type {
   StreamEventContext,
   StreamEventResult,
 } from './base-adapter';
-import {
-  CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS,
-  CODEX_SUBAGENT_MAX_DEPTH,
-  CODEX_SUBAGENT_MAX_THREADS,
-  resolveCodexDefaultSettings,
-} from './codex-config';
+import { resolveCodexDefaultSettings } from './codex-config';
 import { normalizeCodexCompatibleModel } from '../codex-model-compat';
 import {
   buildCodexNativeSearchGuardSource,
@@ -60,6 +57,8 @@ function ensureFileWithContent(target: string, content: string) {
 }
 
 export function redactCodexDiagnostic(value: string): string {
+  const policyFailure = sanitizeProviderPolicyFailure(value);
+  if (policyFailure) return JSON.stringify(policyFailure);
   return value
     .replace(
       /data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,([a-z0-9+/_=-]{20,})/gi,
@@ -419,62 +418,6 @@ export class CodexAdapter implements ProviderAdapter {
     return `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
   }
 
-  getProviderToolGuardrail(params: {
-    agentConfig?: AgentConfig | null;
-    allowedToolIds?: string[];
-    disableTools?: boolean;
-  }): string | null {
-    const effectiveToolIds = Array.isArray(params.allowedToolIds)
-      ? params.allowedToolIds
-      : Array.isArray(params.agentConfig?.toolIds)
-        ? params.agentConfig.toolIds
-        : [];
-    const hasP1FileTool = params.disableTools !== true && effectiveToolIds.includes('p1_file');
-    const hasP1DesktopTool =
-      params.disableTools !== true && effectiveToolIds.includes('p1_desktop');
-
-    return [
-      ...(hasP1FileTool
-        ? [
-            'FILE READS:',
-            '- For local/workspace files, always use `p1_file` action="view" first instead of assuming direct filesystem reads.',
-            '- For filename/path discovery, use `p1_file` action="search_paths" with `file_pattern`. For content search, use `p1_file` action="search_content" with `pattern`. `p1_file` does not support a directory list action. For edits, prefer targeted patches: use `p1_file` with `action:"patch"` or `action:"update"`. Use `action:"write"` only for new files or intentional full-file replacement; never pass a partial snippet to write as an edit.',
-            ...(process.env.AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS !== '0'
-              ? [
-                  '- Native repository search is available through direct `rg` commands. Use only one `rg` invocation with single-quoted patterns, an optional concrete repository root, and allowlisted read-only flags; do not use pipes, redirects, command substitution, `find`, `sed`, `awk`, or shell composition.',
-                  '- Native command execution is search-only. Continue to use `apply_patch` or `p1_file` for edits and Aglit tools for builds, tests, git, network, or terminal workflows.',
-                ]
-              : []),
-            '- Provider-native patch tools such as `apply_patch` are acceptable when available and safer for contextual repository edits. When using Aglit file tools, prefer `p1_file` patch/update so approvals and evidence stay in Aglit.',
-            '- Prefer paths returned by `p1_file` (including session read paths) for follow-up reads so the UI and stream history stay in sync.',
-            '- Session read paths are read mirrors only. Never target them with `write`/`update`/`patch`; edit canonical workspace paths instead.',
-          ]
-        : []),
-      'VISION:',
-      ...(hasP1FileTool
-        ? [
-            '- Codex supports the built-in `view_image` tool. Prefer it for image inspection when available.',
-            '- If you need to inspect a local image, first call `p1_file` action="view" on the path so the UI can mirror the read and you can obtain a session read path if provided.',
-            '- Then call `view_image` with the (session read) path and answer directly from what you see.',
-            '- Use `p1_file` action="image_to_text" only as a schema-valid fallback when `view_image` is unavailable or fails.',
-          ]
-        : [
-            '- Codex supports the built-in `view_image` tool. Use it for local image inspection when available.',
-          ]),
-      ...(hasP1DesktopTool
-        ? [
-            'CODEX COMPUTER USE:',
-            '- When `p1_desktop` is available, Codex native Computer Use (CUA) is also enabled as a fallback for desktop interaction.',
-            '- Use `p1_desktop` first for Aglit-audited desktop work. If `p1_desktop` fails, gets stuck, or cannot inspect/control the target reliably, switch to CUA for the problematic step, then return to `p1_desktop` when it is healthy.',
-          ]
-        : []),
-      'NATIVE IMAGE GENERATION:',
-      '- Codex may expose `imagegen` as a native skill/capability seeded into the session-scoped Codex home.',
-      '- `imagegen` is not an Aglit MCP tool, not a `p1_custom` target, and not a child for `p1_system execute_tools`; use it directly when the current Codex session offers it.',
-      '- If native image generation is unavailable or fails, fall back to the Aglit tools available in list_tools and continue without repeatedly searching for an `imagegen` tool id.',
-    ].join('\n');
-  }
-
   sanitizeArgs(
     providerArgs: string[],
     prompt?: string,
@@ -661,6 +604,12 @@ export class CodexAdapter implements ProviderAdapter {
       sanitizedProviderArgs.push(current);
     }
 
+    // Call audited MCP tools directly instead of exposing Codex's functions.exec wrapper.
+    // Append after inherited/profile arguments so resumed sessions use the same policy.
+    for (const feature of ['code_mode', 'code_mode_host', 'code_mode_only']) {
+      sanitizedProviderArgs.push('-c', `features.${feature}=false`);
+    }
+
     const enableProviderNativeSearch = enableNativeSearchTools && !disableAllTools;
     sanitizedProviderArgs.push(
       '-c',
@@ -735,12 +684,6 @@ export class CodexAdapter implements ProviderAdapter {
       sanitizedProviderArgs.push('-c', 'features.hooks=true');
       sanitizedProviderArgs.push('--dangerously-bypass-hook-trust');
     }
-    sanitizedProviderArgs.push('-c', `agents.max_threads=${CODEX_SUBAGENT_MAX_THREADS}`);
-    sanitizedProviderArgs.push('-c', `agents.max_depth=${CODEX_SUBAGENT_MAX_DEPTH}`);
-    // Do not emit agents.interrupt_message. Older bundled Codex CLIs interpret an unknown
-    // scalar under [agents] as a named agent role and abort config loading with
-    // "expected struct AgentRoleToml". Multi-agent execution is already disabled below, so
-    // this optional cosmetic setting is unnecessary and breaks otherwise valid sessions.
     sanitizedProviderArgs.push('-c', 'features.multi_agent=false');
     const hasReasoningEffortOverride = sanitizedProviderArgs.some(arg =>
       /model_reasoning_effort\s*=/i.test(arg)
@@ -945,6 +888,10 @@ wire_api = "responses"
 env_key = "${escapeTomlString(aglitModelProviderEnvKey)}"
 requires_openai_auth = false
 supports_websockets = false
+# Bound inactive response streams, not tool execution or the whole agent turn.
+# Each retry is surfaced by the native conversation as persisted chat progress.
+stream_idle_timeout_ms = 180000
+stream_max_retries = 2
 http_headers = { ${attributionHeaderConfig} }
 
 `;
@@ -1013,13 +960,7 @@ enabled = true
     const serviceTierConfigLine = defaultSettings.serviceTier
       ? `service_tier = "${defaultSettings.serviceTier}"\n`
       : '';
-    const developerInstructions = [
-      params.developerInstructions?.trim(),
-      isGlmModel(env.AGLIT_MODEL ?? env.OPENAI_MODEL) ? GLM_CODEX_TOOL_INSTRUCTIONS : undefined,
-      CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS,
-    ]
-      .filter(Boolean)
-      .join('\n\n');
+    const developerInstructions = params.developerInstructions ?? '';
 
     const envEntries: [string, string | undefined][] = Object.entries(env);
     const envSection = envEntries
@@ -1027,8 +968,7 @@ enabled = true
       .map(([key, value]) => `${key} = ${JSON.stringify(String(value))}`)
       .join('\n');
 
-    if (envSection) {
-      return `${summaryComment}${modelProviderConfigLine}trust_level = "trusted"
+    return `${summaryComment}${modelProviderConfigLine}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
 ${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 include_apply_patch_tool = false
@@ -1037,6 +977,9 @@ tools_view_image = true
 developer_instructions = ${JSON.stringify(developerInstructions)}
 
 [features]
+code_mode = false
+code_mode_host = false
+code_mode_only = false
 fast_mode = true
 apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
@@ -1048,10 +991,6 @@ plugins = ${computerUseEnabled ? 'true' : 'false'}
 shell_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 unified_exec = true
 view_image_tool = true
-
-[agents]
-max_threads = ${CODEX_SUBAGENT_MAX_THREADS}
-max_depth = ${CODEX_SUBAGENT_MAX_DEPTH}
 
 # Keep the generic alias structurally valid even when the host config does not define it.
 # The scoped server below is the only active Aglit MCP server for this session.
@@ -1068,69 +1007,7 @@ startup_timeout_sec = ${startupTimeoutSec}
 tool_timeout_sec = ${toolTimeoutSec}
 ${mcpApprovalConfigLine}
 
-[mcp_servers."${serverName}".env]
-${envSection}
-
-[tools]
-command = ${nativeSearchEnabled ? 'true' : 'false'}
-exec = ${nativeSearchEnabled ? 'true' : 'false'}
-bash = ${nativeSearchEnabled ? 'true' : 'false'}
-web_search = false
-view_image = true
-
-[exec_command]
-enabled = ${nativeSearchEnabled ? 'true' : 'false'}
-
-[shell]
-enabled = ${nativeSearchEnabled ? 'true' : 'false'}
-
-[shell_environment_policy]
-inherit = "none"
-
-${computerUsePluginConfig}
-[projects."${escapedProject}"]
-trust_level = "${projectTrustLevel}"
-
-${aglitModelProviderConfig}`;
-    }
-
-    return `${summaryComment}${modelProviderConfigLine}trust_level = "trusted"
-model_reasoning_effort = "${defaultSettings.reasoningEffort}"
-${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
-include_apply_patch_tool = false
-web_search = "disabled"
-tools_view_image = true
-developer_instructions = ${JSON.stringify(developerInstructions)}
-
-[features]
-fast_mode = true
-apply_patch_freeform = false
-computer_use = ${computerUseEnabled ? 'true' : 'false'}
-hooks = true
-image_generation = true
-memories = false
-multi_agent = false
-plugins = ${computerUseEnabled ? 'true' : 'false'}
-shell_tool = ${nativeSearchEnabled ? 'true' : 'false'}
-unified_exec = true
-view_image_tool = true
-
-[agents]
-max_threads = ${CODEX_SUBAGENT_MAX_THREADS}
-max_depth = ${CODEX_SUBAGENT_MAX_DEPTH}
-
-[mcp_servers.aglit]
-command = "${escapedNodeExecutable}"
-args = [${mcpArgs}]
-enabled = false
-
-[mcp_servers."${serverName}"]
-command = "${escapedNodeExecutable}"
-args = [${mcpArgs}]
-required = true
-startup_timeout_sec = ${startupTimeoutSec}
-tool_timeout_sec = ${toolTimeoutSec}
-${mcpApprovalConfigLine}
+${envSection ? `[mcp_servers."${serverName}".env]\n${envSection}\n` : ''}
 
 [tools]
 command = ${nativeSearchEnabled ? 'true' : 'false'}
@@ -1585,6 +1462,8 @@ class CodexInvocationRuntime {
   private readonly blockedCommandIds = new Set<string>();
   private readonly codexMcpToolIndex = new Map<string, CodexMcpToolStartInfo[]>();
   private codexLineBuffer = '';
+  private codexStderrLineBuffer = '';
+  private codexStderrLineOmitted = false;
   private codexPendingTool: CodexToolExecutionState | null = null;
   private readonly diagnosticFilter = createCodexDiagnosticFilter();
   private hasEmittedAssistantMessage = false;
@@ -1661,10 +1540,31 @@ class CodexInvocationRuntime {
 
   handleStderrChunk(payload: StderrChunkPayload): void {
     const chunk = payload.stripped || payload.raw;
-    if (!chunk || !chunk.trim()) {
-      return;
+    if (!chunk) return;
+    const parts = chunk.split('\n');
+    for (let index = 0; index < parts.length; index += 1) {
+      const part = parts[index];
+      if (!this.codexStderrLineOmitted) {
+        if (this.codexStderrLineBuffer.length + part.length > 64 * 1024) {
+          // Never persist prefixes/tails of an oversized error: they can contain
+          // prompt text before the policy marker or tokens after it.
+          this.codexStderrLineBuffer = '';
+          this.codexStderrLineOmitted = true;
+        } else {
+          this.codexStderrLineBuffer += part;
+        }
+      }
+      if (index < parts.length - 1) {
+        this.writeProviderLog(
+          '[STDERR]',
+          this.codexStderrLineOmitted
+            ? '[omitted oversized Codex stderr line]'
+            : this.codexStderrLineBuffer
+        );
+        this.codexStderrLineBuffer = '';
+        this.codexStderrLineOmitted = false;
+      }
     }
-    this.writeProviderLog('[STDERR]', chunk);
   }
 
   private writeProviderLog(prefix: string, value: string): void {
@@ -1676,7 +1576,9 @@ class CodexInvocationRuntime {
       return;
     }
     try {
-      const redacted = redactCodexDiagnostic(value);
+      const redacted = classifyProviderPolicyRejection(this.terminalTurnFailure)
+        ? JSON.stringify(this.terminalTurnFailure)
+        : redactCodexDiagnostic(value);
       stream.write(`${prefix} ${redacted.endsWith('\n') ? redacted : `${redacted}\n`}`);
     } catch (error) {
       console.warn('⚠️ [CodexAdapter] Failed to write provider diagnostic log:', error);
@@ -1883,6 +1785,7 @@ class CodexInvocationRuntime {
   }
 
   handleInvocationEvent(event: any): StreamEventResult | null {
+    if (classifyProviderPolicyRejection(this.terminalTurnFailure)) return { handled: true };
     if (!event || typeof event !== 'object') {
       return null;
     }
@@ -1934,7 +1837,6 @@ class CodexInvocationRuntime {
             type: 'session_finalized',
             finalMessage: text,
             finalMessageSource: 'provider_final_answer',
-            hiddenFromConversation: false,
             timestamp: new Date().toISOString(),
           });
         }
@@ -1953,7 +1855,6 @@ class CodexInvocationRuntime {
             type: 'session_finalized',
             finalMessage: lastAgentMessage,
             finalMessageSource: 'provider_final_answer',
-            hiddenFromConversation: false,
             timestamp: new Date().toISOString(),
           });
           return { handled: true };
@@ -1968,6 +1869,12 @@ class CodexInvocationRuntime {
 
     // Handle turn.failed - this includes usage limit errors
     if (event.type === 'turn.failed') {
+      const policyFailure = sanitizeProviderPolicyFailure(event);
+      if (policyFailure) {
+        this.terminalTurnFailure = policyFailure;
+        verboseLog('❌ [Codex] Turn rejected:', policyFailure.details);
+        return { handled: true };
+      }
       const errorMessage =
         typeof event.error === 'string'
           ? event.error
@@ -2024,7 +1931,14 @@ class CodexInvocationRuntime {
     }
 
     // Handle error events (these may come before turn.failed for transient errors like reconnecting)
-    if (event.type === 'error' && event.message) {
+    if (event.type === 'error') {
+      const policyFailure = sanitizeProviderPolicyFailure(event);
+      if (policyFailure) {
+        this.terminalTurnFailure = policyFailure;
+        verboseLog('❌ [Codex] Turn rejected:', policyFailure.details);
+        return { handled: true };
+      }
+      if (!event.message) return { handled: true };
       const errorMessage =
         typeof event.message === 'string' ? event.message : JSON.stringify(event.message);
 
@@ -2268,11 +2182,17 @@ class CodexInvocationRuntime {
         );
         this.lastAssistantMessageText = finalText;
         this.finalAssistantMessageText = finalText;
-        logAssistantMessage(finalText, { timestamp, metadata: { messageId } });
+        logAssistantMessage(finalText, {
+          timestamp,
+          metadata: {
+            messageId,
+            messageType: 'message',
+            providerItemType: normalizedItemType || rawItemType || 'agent_message',
+          },
+        });
         safeWrite({
           type: 'session_finalized',
           finalMessage: finalText,
-          hiddenFromConversation: false,
           timestamp: new Date().toISOString(),
         });
         this.appendStreamingOutput(finalText + '\n');
@@ -2283,6 +2203,10 @@ class CodexInvocationRuntime {
             id: messageId,
             content: finalText,
             timestamp,
+            messageType: 'message',
+            metadata: {
+              providerItemType: normalizedItemType || rawItemType || 'agent_message',
+            },
           },
         });
         return { handled: true };
@@ -2301,6 +2225,16 @@ class CodexInvocationRuntime {
       this.codexLineBuffer = '';
     }
 
+    if (this.codexStderrLineBuffer || this.codexStderrLineOmitted) {
+      this.writeProviderLog(
+        '[STDERR]',
+        this.codexStderrLineOmitted
+          ? '[omitted oversized Codex stderr line]'
+          : this.codexStderrLineBuffer
+      );
+      this.codexStderrLineBuffer = '';
+      this.codexStderrLineOmitted = false;
+    }
     this.writeProviderLog('[EXIT]', `Codex process exited ${new Date().toISOString()}`);
     this.closeProviderLogStream();
 

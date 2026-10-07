@@ -1,3 +1,4 @@
+import { ROOT_GENERAL_SKILLS } from '@aglit-ai/root-workspace';
 import { DEFAULT_BROWSER_PROFILE_IDS, MANAGED_BROWSER_PROFILE_DEFINITIONS } from '@aglit-ai/types';
 
 import { GIZMO_AGENT } from './agents/gizmo';
@@ -54,7 +55,7 @@ export const DEFAULT_WORKSPACE_PACKAGE = {
     tasks: DEFAULT_WORKSPACE_TASKS,
     customTools: [...ROOT_AGENT_CUSTOM_TOOLS, ...MYRA_CUSTOM_TOOLS],
     widgets: [],
-    skills: [],
+    skills: ROOT_GENERAL_SKILLS,
     browserProfiles: dedupeById([
       resolveManagedBrowserProfile(DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX),
       ROOT_AGENT_PROFILES.browserProfile,

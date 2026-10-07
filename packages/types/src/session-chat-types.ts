@@ -166,6 +166,13 @@ export interface ActiveSessionSnapshot {
   screenshotPath?: string | null;
 }
 
+/** Current invocation state delivered when an authenticated per-chat stream connects. */
+export interface SessionActivitySnapshotEvent {
+  type: 'session_activity';
+  sessionId: string;
+  snapshot: ActiveSessionSnapshot;
+}
+
 type AttachmentIdentity = Partial<
   Pick<
     WindowIdentity,
@@ -197,7 +204,6 @@ export interface ToolPreviewNavigation {
   sessionId: string;
   agentId: string;
   deviceId: string;
-  workspaceId: string;
 }
 
 /**
@@ -264,6 +270,8 @@ export interface SessionContext {
   /** Provenance for the displayed conversation title. Only `explicit` was persisted intentionally. */
   titleSource?: 'explicit' | 'first_message' | 'external_mcp' | 'tool' | 'session_id';
   workspaceId?: string; // Workspace reference this session was started under
+  /** Runtime routing identity projected by the authenticated reader; grants no access. */
+  deviceId?: string;
   /** Linked task identity projected by the session history reader. Not authorization. */
   taskId?: string;
   project?: string; // Working directory/project path
@@ -300,6 +308,7 @@ export interface SessionContext {
   channel?: 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task';
   /** Agent mode: auto-approve tools without user confirmation */
   autoApproveTools?: boolean;
+  toolApprovalMode?: 'intelligent' | 'read_only' | 'all';
   /** Voice mode: session uses voice/avatar mode */
   voiceMode?: boolean;
   /** Scene state for avatar mode (3D objects, background, lighting) */
@@ -425,6 +434,7 @@ export interface SessionConversation {
   messages: SessionMessage[]; // Chronological conversation messages
   toolExecutions: ToolExecutionRecord[]; // Tool execution history
   pausedAction?: SessionPausedAction | null; // Currently paused action awaiting approval (if any)
+  pendingApprovals?: SessionPausedAction[]; // All unresolved native tool approvals in this chat
   recordings?: SessionRecording[]; // Video recordings from browser/desktop sessions
   sessionContext: SessionContext;
   /** @deprecated Use sessionContext instead */
@@ -680,7 +690,6 @@ export interface ToolExecutionRecord {
   requiresApproval?: boolean; // Whether this tool requires user approval before execution
   approvalStatus?: 'pending' | 'approved' | 'rejected'; // Approval state
   provider?: string; // Provider that emitted this tool execution (claude, mcp, etc.)
-  hiddenFromConversation?: boolean; // Whether this execution should be hidden from conversation prefills
   source?: 'user' | 'automation'; // Origin of the tool execution (user = interact mode, automation = agent)
   [key: string]: unknown;
 }
@@ -781,8 +790,6 @@ export interface ConversationLogEntry {
   content: string;
   timestamp: string; // ISO 8601 timestamp
   hidden?: boolean;
-  hidden_from_conversation?: boolean;
-  hiddenFromConversation?: boolean;
   // Tool-specific fields (when role === 'tool')
   // snake_case variants (original schema)
   tool_name?: string; // Name of the tool executed
@@ -807,8 +814,6 @@ export interface ConversationLogEntry {
     /** Exclude internal bookkeeping entries from provider conversation context. */
     excludeFromLLM?: boolean;
     /** Exclude internal bookkeeping entries from user-visible conversation history. */
-    hidden_from_conversation?: boolean;
-    hiddenFromConversation?: boolean;
     toolUse?: string; // Tool name if this message triggered tool use
     sessionId?: string;
     agentId?: string;
@@ -869,6 +874,8 @@ export interface SessionHistoryQuery {
  */
 export interface SessionHistoryResponse {
   conversations: SessionConversation[] | ConversationSummary[];
+  /** Authorized indexed defaults, independent of recent-history pagination. */
+  defaultConversations?: SessionConversation[];
   totalCount: number;
   hasMore: boolean;
   scannedPaths: string[]; // Session directories scanned

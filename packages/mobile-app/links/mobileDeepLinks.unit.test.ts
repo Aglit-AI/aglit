@@ -14,7 +14,6 @@ test('parses scoped mobile chat routes as session targets', () => {
       sessionId: 'session-1',
       mode: 'chat',
       deviceId: 'device-1',
-      workspaceId: 'workspace-1',
       audit: true,
       loginToken: 'login-1',
       followUp: null,
@@ -27,7 +26,6 @@ test('keeps scoped mobile chat collection routes as start targets', () => {
     type: 'start',
     deviceId: 'device-1',
     mode: 'chat',
-    workspaceId: 'workspace-1',
   });
 });
 
@@ -37,18 +35,16 @@ test('preserves an explicit agent on scoped mobile chat collection routes', () =
     agentId: 'aglit-agle-agent',
     deviceId: 'device-1',
     mode: 'chat',
-    workspaceId: 'workspace-1',
   });
 });
 
-test('uses root-agent when scoped session routes omit agentId', () => {
+test('lets the authenticated device resolve its agent when a session link omits agentId', () => {
   assert.deepEqual(parseDeepLink('aglit-ai://employees/device-1/chats/session-1'), {
     type: 'session',
-    agentId: 'root-agent',
+    agentId: '',
     sessionId: 'session-1',
     mode: null,
     deviceId: 'device-1',
-    workspaceId: 'workspace-1',
     audit: false,
     loginToken: null,
     followUp: null,
@@ -65,7 +61,6 @@ test('parses task notification targets without a chat session', () => {
       taskId: 'task-1',
       agentId: 'agent-1',
       deviceId: 'device-1',
-      workspaceId: 'workspace-1',
     }
   );
 });
@@ -77,7 +72,6 @@ test('parses notification follow-up text for session launch', () => {
     sessionId: 'session-1',
     mode: null,
     deviceId: null,
-    workspaceId: null,
     audit: false,
     loginToken: null,
     followUp: 'Show proof',
@@ -87,13 +81,27 @@ test('parses notification follow-up text for session launch', () => {
 test('decodes scoped mobile chat route path segments', () => {
   assert.deepEqual(parseDeepLink('aglit-ai://employees/device%201/chats/session%201'), {
     type: 'session',
-    agentId: 'root-agent',
+    agentId: '',
     sessionId: 'session 1',
     mode: null,
     deviceId: 'device 1',
-    workspaceId: 'workspace 1',
     audit: false,
     loginToken: null,
     followUp: null,
   });
+});
+
+test('discards obsolete workspace routing while preserving follow-up on employee links', () => {
+  const target = parseDeepLink(
+    'aglit-ai://employees/device-1/chats/session-1?workspaceId=workspace-1&followup=Show+proof'
+  );
+  assert.equal(target?.type, 'session');
+  if (target?.type !== 'session') assert.fail('Expected session target');
+  assert.equal('workspaceId' in target, false);
+  assert.equal(target.followUp, 'Show proof');
+});
+
+test('rejects malformed employee routes', () => {
+  assert.equal(parseDeepLink('aglit-ai://employees/device-1/tasks/session-1'), null);
+  assert.equal(parseDeepLink('aglit-ai://employees/device%ZZ/chats/session-1'), null);
 });

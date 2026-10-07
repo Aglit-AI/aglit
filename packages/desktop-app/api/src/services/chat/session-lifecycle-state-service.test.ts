@@ -5,6 +5,7 @@ import * as path from 'path';
 import { PathManager } from '../../utils/path-manager';
 import {
   clearSessionTerminalState,
+  clearCompletedSessionTerminalState,
   isSessionPersistentlyTerminal,
   persistSessionTerminalState,
   readSessionTerminalReason,
@@ -21,6 +22,58 @@ describe('session lifecycle state', () => {
   afterEach(() => {
     jest.restoreAllMocks();
     fs.rmSync(userDataPath, { recursive: true, force: true });
+  });
+
+  it.each(['completed', 'stopped', 'cancelled'] as const)(
+    'queued continuation resets only a completed turn, preserving %s ordering',
+    async reason => {
+      const sessionId = 'queued-follow-up';
+      const agentId = 'agent';
+      const configPath = path.join(
+        userDataPath,
+        'agents',
+        agentId,
+        'sessions',
+        sessionId,
+        'session-config.json'
+      );
+      const stopAudit = [{ timestamp: new Date(100).toISOString() }];
+      fs.mkdirSync(path.dirname(configPath), { recursive: true });
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({ terminalReason: reason, terminalAt: 123, stopAudit, taskId: 'task' })
+      );
+      await clearCompletedSessionTerminalState(sessionId, agentId);
+      expect(JSON.parse(fs.readFileSync(configPath, 'utf8'))).toMatchObject({
+        terminalReason: reason === 'completed' ? null : reason,
+        terminalAt: reason === 'completed' ? null : 123,
+        stopAudit,
+        taskId: 'task',
+      });
+    }
+  );
+
+  it('checks the latest terminal marker inside the write queue before a queued reset', async () => {
+    const sessionId = 'queued-stop-race';
+    const agentId = 'agent';
+    const configPath = path.join(
+      userDataPath,
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+      'session-config.json'
+    );
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, JSON.stringify({ terminalReason: 'completed' }));
+    const { patchSessionConfigFile } = await import('./session-config-utils');
+    const stop = patchSessionConfigFile(configPath, () => ({
+      terminalReason: 'stopped',
+      terminalAt: 456,
+    }));
+    const reset = clearCompletedSessionTerminalState(sessionId, agentId);
+    await Promise.all([stop, reset]);
+    expect(readSessionTerminalReason(sessionId, agentId)).toBe('stopped');
   });
 
   it('persists one terminal state with a typed reason and removes legacy pause fields', async () => {

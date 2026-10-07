@@ -8,6 +8,7 @@ import {
   isEmployeeTaskDelegationAuthorized,
   parseEmployeeFileTransferManifest,
 } from '@aglit-ai/types/employee-task-delegation';
+let mockRegisteredDeviceId = 'manager-device';
 const mockTasks = {
   getTaskForExecution: jest.fn(),
   resolveTaskBySessionId: jest.fn(),
@@ -31,7 +32,9 @@ const mockAssignments = [
 ];
 jest.mock('tsyringe', () => ({
   container: {
-    resolve: (type: any) => (type.name === 'FileStorageManager' ? mockStorage : mockTasks),
+    resolve: (type: any) => type.name === 'RemoteAccessService'
+      ? { getRegisteredDeviceId: async () => mockRegisteredDeviceId }
+      : (type.name === 'FileStorageManager' ? mockStorage : mockTasks),
   },
 }));
 jest.mock('../core/file-storage-manager', () => ({
@@ -47,9 +50,9 @@ jest.mock('../chat/session-path-resolver', () => ({
 jest.mock('../workspace/workspace-service', () => ({
   getManagedWorkspaceDeviceAssignments: async () => mockAssignments,
 }));
-jest.mock('../remote/remote-access-service', () => ({ getDeviceId: () => 'manager-device' }));
+jest.mock('../remote/remote-access-service', () => ({ RemoteAccessService: class RemoteAccessService {} }));
 jest.mock('../tool/first-party-providers/system/tools/workspace-scope', () => ({
-  resolveWorkspaceScope: async () => ({ workspaceId: 'workspace', workspaceIdSource: 'session' }),
+  resolveWorkspaceScope: async () => ({  workspaceIdSource: 'device' }),
 }));
 const delegation = {
   version: 1 as const,
@@ -58,7 +61,6 @@ const delegation = {
   employeeId: 'a',
   sourceDeviceId: 'manager-device',
   targetDeviceId: 'a-device',
-  workspaceId: 'workspace',
   agentId: 'a-agent',
   originSessionId: 'manager-chat',
   employeeTaskId: 'task-a',
@@ -83,13 +85,13 @@ const catalog = {
 } as any;
 beforeEach(() => {
   jest.clearAllMocks();
+  mockRegisteredDeviceId = 'manager-device';
   delete process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
   delete process.env.AGLIT_MANAGED_DEVICE_ID;
   mockTasks.resolveTaskBySessionId.mockResolvedValue(null);
   jest.spyOn(fs, 'readFile').mockResolvedValue(
     JSON.stringify({
       agentId: 'manager-agent',
-      workspaceId: 'workspace',
       sessionId: 'manager-chat',
       deviceId: 'manager-device',
     })
@@ -105,14 +107,13 @@ it('accepts an existing unticketed manager inbox without synthetic parent or out
 });
 it.each([
   { agentId: 'other' },
-  { workspaceId: 'other' },
+  {  },
   { deviceId: 'a-device' },
   { sessionId: 'other' },
 ])('denies wrong receiving session scope %j', async change => {
   jest.mocked(fs.readFile).mockResolvedValue(
     JSON.stringify({
       agentId: 'manager-agent',
-      workspaceId: 'workspace',
       sessionId: 'manager-chat',
       deviceId: 'manager-device',
       ...change,
@@ -131,7 +132,7 @@ it('denies an unrelated manager even with matching session names', async () => {
   ).rejects.toThrow('ownership mismatch');
 });
 it('allows teammates through the communication relationship and an exact recipient run', async () => {
-  process.env.AGLIT_MANAGED_DEVICE_ID = 'b-device';
+  mockRegisteredDeviceId = 'b-device';
   const scope = {
     ...delegation,
     sourceDeviceId: 'a-device',
@@ -147,14 +148,12 @@ it('allows teammates through the communication relationship and an exact recipie
   jest.mocked(fs.readFile).mockResolvedValue(
     JSON.stringify({
       agentId: 'b-agent',
-      workspaceId: 'workspace',
       sessionId: 'b-chat',
       deviceId: 'b-device',
     })
   );
   mockTasks.getTaskForExecution.mockResolvedValue({
     id: 'task-b',
-    workspaceId: 'workspace',
     agentId: 'b-agent',
   });
   mockTasks.listTaskRuns.mockResolvedValue([
@@ -187,7 +186,7 @@ it('allows teammates through the communication relationship and an exact recipie
   ).toBe(false);
   expect(
     isEmployeePeerCoordinationAuthorized(
-      { ...scope, workspaceId: 'other' },
+      { ...scope,  },
       mockAssignments as any,
       catalog,
       'get'
@@ -195,6 +194,10 @@ it('allows teammates through the communication relationship and an exact recipie
   ).toBe(false);
 });
 it('lets an unticketed manager send without manufacturing a task run', async () => {
+  mockTasks.resolveTaskBySessionId.mockResolvedValue({
+    id: 'unrelated-manager-task',
+    agentId: 'manager-agent',
+  });
   const result = await resolveEmployeeTransferSource(
     {
       employee_id: 'a',
@@ -205,6 +208,8 @@ it('lets an unticketed manager send without manufacturing a task run', async () 
     { agentId: 'manager-agent', sessionId: 'manager-chat', id: 'execution' } as any
   );
   expect(result.manifestScope.sourceRunId).toBeUndefined();
+  expect(mockTasks.resolveTaskBySessionId).not.toHaveBeenCalled();
+  expect(mockTasks.listTaskRuns).not.toHaveBeenCalled();
   expect(result.manifestScope.targetTaskId).toBe('task-a');
   expect(
     parseEmployeeFileTransferManifest({
@@ -216,14 +221,14 @@ it('lets an unticketed manager send without manufacturing a task run', async () 
   ).toBeUndefined();
 });
 it('constructs current team return scope without historical parent bindings', async () => {
-  process.env.AGLIT_MANAGED_DEVICE_ID = 'a-device';
-  mockTasks.resolveTaskBySessionId.mockResolvedValue({
+  mockRegisteredDeviceId = 'a-device';
+  mockTasks.getTaskForExecution.mockResolvedValue({
     id: 'task-a',
-    workspaceId: 'workspace',
     agentId: 'a-agent',
   });
   mockTasks.listTaskRuns.mockResolvedValue([
-    { id: 'a-run', taskId: 'task-a', chatSessionId: 'a-chat' },
+    { id: 'a-run-old', taskId: 'task-a', chatSessionId: 'a-chat', startedAt: '2026-09-30T00:00:00Z' },
+    { id: 'a-run', taskId: 'task-a', chatSessionId: 'a-chat', startedAt: '2026-10-01T00:00:00Z' },
   ]);
   const result = await resolveEmployeeTransferSource(
     {
@@ -236,6 +241,8 @@ it('constructs current team return scope without historical parent bindings', as
   );
   expect(result.manifestScope.targetTaskId).toBeUndefined();
   expect(result.manifestScope.sourceRunId).toBe('a-run');
+  expect(mockTasks.resolveTaskBySessionId).not.toHaveBeenCalled();
+  expect(mockTasks.getTaskForExecution).toHaveBeenCalledWith('task-a', 'workspace');
   expect(
     parseEmployeeFileTransferManifest({
       ...result.manifestScope,

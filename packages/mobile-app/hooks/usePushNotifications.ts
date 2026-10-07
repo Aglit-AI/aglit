@@ -11,7 +11,7 @@ import {
   registerForPushNotificationsAsync as registerForPushNotificationsAsyncWithContext,
 } from '../notifications/mobilePushRegistration';
 import {
-  prepareNotificationEncryptionIdentity,
+  preparePersistentNotificationEncryptionIdentity,
   type NotificationEncryptionKeyStore,
 } from '../notifications/mobilePushEncryptionIdentity';
 
@@ -54,11 +54,21 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
     },
     [onNotificationsEnabledChange]
   );
+  const [registrationRetryRevision, setRegistrationRetryRevision] = useState(0);
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const pushRegistrationStateRef = useRef<{
     inFlight: boolean;
+    pending: boolean;
     completedKey: string | null;
   }>({
     inFlight: false,
+    pending: false,
     completedKey: null,
   });
   useEffect(() => {
@@ -68,6 +78,7 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
     }
 
     if (pushRegistrationStateRef.current.inFlight) {
+      pushRegistrationStateRef.current.pending = true;
       return;
     }
 
@@ -79,7 +90,7 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
           return;
         }
 
-        const encryptionIdentity = await prepareNotificationEncryptionIdentity({
+        const encryptionIdentity = await preparePersistentNotificationEncryptionIdentity({
           privateKeyBase64: encryptionPrivateKey,
           publicKeyBase64: encryptionPublicKey,
           keyStore: notificationEncryptionKeyStore,
@@ -137,11 +148,18 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
         updateNotificationsEnabled(false);
       } finally {
         pushRegistrationStateRef.current.inFlight = false;
+        if (pushRegistrationStateRef.current.pending) {
+          pushRegistrationStateRef.current.pending = false;
+          if (mountedRef.current) {
+            setRegistrationRetryRevision(revision => revision + 1);
+          }
+        }
       }
     };
 
     void setupPushNotifications();
   }, [
+    registrationRetryRevision,
     accessTokenVersion,
     encryptionPrivateKey,
     encryptionPublicKey,

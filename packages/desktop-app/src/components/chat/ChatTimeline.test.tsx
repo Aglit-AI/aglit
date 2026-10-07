@@ -58,7 +58,7 @@ jest.mock('../../api/runtime-api', () => ({
 }));
 
 jest.mock('../../config/remote-runtime', () => ({
-  getRemoteRuntime: () => ({ workspaceId: null, deviceId: null }),
+  getRemoteRuntime: () => ({ deviceId: null }),
 }));
 
 jest.mock('../../i18n', () => ({
@@ -566,11 +566,12 @@ describe('ChatTimeline', () => {
       },
     }));
     expect(collapseAssistantTimelineItems(items).map(item => item.data.content)).toEqual([
-      '',
       'Reply from agent-a',
-      '',
       'Reply from agent-b',
     ]);
+    expect(collapseAssistantTimelineItems(items).map(item => item.data.metadata.author.id)).toEqual(
+      ['agent-a', 'agent-b']
+    );
   });
 
   it('does not hide another agent behind a different speakers final reply', () => {
@@ -700,6 +701,26 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
+  it('keeps examples hidden after a sent message while history is rehydrating', async () => {
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline
+        {...baseProps()}
+        sessionProp={
+          {
+            id: 'session-1',
+            agentId: 'test-agent',
+            messages: [],
+            toolExecutions: [],
+            sessionContext: { awaitingUserMessage: true },
+          } as any
+        }
+        showExampleChipsInEmptyState={true}
+        userMessageSentCounter={1}
+      />
+    );
+    expect(host.textContent).not.toContain('"Run tests"');
+    await cleanup();
+  });
   it('shows pending approval banner when store has pending approval', async () => {
     // Note: pendingToolApproval is now read from stores via useTextChatTimelineController.
     // To test this, we need to update the mock to return a pending approval.
@@ -1020,6 +1041,51 @@ describe('ChatTimeline', () => {
       'answer-1',
       'answer-2',
     ]);
+  });
+
+  it('shows authored agent coordination while preserving explicitly private turns', () => {
+    const session = {
+      id: 'agent-message-chat',
+      agentId: 'recipient',
+      messages: [
+        {
+          role: 'user',
+          content: 'Original request',
+          timestamp: new Date('2026-10-05T04:00:00Z'),
+        },
+        {
+          role: 'user',
+          content: 'Full report\n\nSecond paragraph.',
+          timestamp: new Date('2026-10-05T04:01:00Z'),
+          metadata: {
+            source: 'agent_coordination',
+            author: { kind: 'agent', agentId: 'sender', name: 'Sender' },
+          },
+        },
+        {
+          role: 'user',
+          content: 'Private coordination',
+          timestamp: new Date('2026-10-05T04:02:00Z'),
+          hidden: true,
+          metadata: { source: 'agent_coordination' },
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+    const messages = buildTimelineItems(session as any).filter(
+      item => item.type === 'message' && item.data?.role === 'user'
+    );
+    expect(messages.map(item => item.data.content)).toEqual([
+      'Original request',
+      'Full report Second paragraph.',
+    ]);
+    expect(messages[1].data.metadata.author.agentId).toBe('sender');
+    const privateOnly = buildTimelineItems({
+      ...session,
+      messages: [session.messages[2]],
+    } as any);
+    expect(privateOnly.filter(item => item.type === 'message')).toEqual([]);
   });
 
   it('surfaces a sanitized hidden task request when no visible user message exists', () => {
@@ -3312,7 +3378,98 @@ describe('ChatTimeline', () => {
     expect(assistantCards.some(item => item.data?.metadata?.fromSpeakTool === true)).toBe(false);
   });
 
-  it('renders waiting text with the shared agent card and initial avatar', async () => {
+  it('renders a duplicated persisted greeting once and retains the same reply in a later turn', () => {
+    const timestamp = new Date('2026-10-05T04:06:41Z');
+    const greeting = {
+      role: 'assistant',
+      content: 'Hi Allen, I’m Agle. How can I help?',
+      timestamp,
+      messageType: 'message',
+    };
+    const session = {
+      id: 'duplicate-greeting',
+      agentId: 'test-agent',
+      sessionContext: {},
+      startTime: new Date('2026-10-05T04:06:29Z'),
+      lastActivity: timestamp,
+      messages: [
+        { role: 'user', content: 'hi', timestamp: new Date('2026-10-05T04:06:29Z') },
+        greeting,
+        {
+          ...greeting,
+          metadata: { author: { kind: 'agent', id: 'reviewer', displayName: 'Reviewer' } },
+        },
+        { ...greeting, metadata: { fromRespondToUserTool: true } },
+        { role: 'user', content: 'hi again', timestamp: new Date('2026-10-05T04:07:00Z') },
+        { ...greeting, timestamp: new Date('2026-10-05T04:07:01Z') },
+      ],
+      toolExecutions: [],
+    };
+    const replies = buildTimelineItems(session as any).filter(
+      item => item.type === 'message' && item.data?.role === 'assistant'
+    );
+    expect(replies.map(item => item.data.content)).toEqual([
+      greeting.content,
+      greeting.content,
+      greeting.content,
+    ]);
+  });
+
+  it.each(['arguments', 'metadata'])(
+    'replaces filler with the real tool reason from %s',
+    async source => {
+      const started = new Date('2026-10-07T15:00:00Z');
+      const session = {
+        id: 'session-1',
+        agentId: 'test-agent',
+        agentName: 'Agle',
+        sessionPath: '',
+        startTime: started,
+        lastActivity: started,
+        title: 'Handoff',
+        sessionContext: {},
+        messages: [{ role: 'user', content: 'help', timestamp: started }],
+        toolExecutions: [] as any[],
+      };
+      const element = (snapshot: typeof session, pending: boolean) => (
+        <ChatTimeline
+          {...baseProps()}
+          sessionProp={snapshot as any}
+          isRequestInFlight={pending}
+          streamingText="One moment."
+          isStreamingTextSyntheticFiller={true}
+        />
+      );
+      const { host, rerender, cleanup } = await renderTimeline(element(session, true));
+      expect(host.textContent).toContain('One moment.');
+      await rerender(element(session, false));
+      expect(host.textContent).toContain('One moment.');
+      const tool = {
+        id: 'real-file-action',
+        toolId: 'p1_file',
+        toolName: 'p1_file',
+        timestamp: new Date(started.getTime() + 1000),
+        status: 'running',
+        arguments: {
+          action: 'view',
+          __userInitiated: true,
+          ...(source === 'arguments'
+            ? { x_aglit_ai_tool_reason: 'Reading the requested file' }
+            : {}),
+        },
+        metadata: {
+          isExecuting: true,
+          ...(source === 'metadata' ? { toolReason: 'Reading the requested file' } : {}),
+        },
+      };
+      await rerender(element({ ...session, toolExecutions: [tool] }, false));
+      expect(host.textContent).toContain('Reading the requested file');
+      expect(host.textContent).not.toContain('One moment.');
+      await cleanup();
+    }
+  );
+
+  it.each([false, true])('renders filler without delivery chrome (queued=%s)', async queued => {
     const session = {
       id: 'session-waiting',
       agentId: 'test-agent',
@@ -3322,7 +3479,22 @@ describe('ChatTimeline', () => {
       lastActivity: new Date(),
       title: 'Waiting',
       messages: [{ role: 'user', content: 'help', timestamp: new Date() }],
-      toolExecutions: [],
+      toolExecutions: queued
+        ? [
+            {
+              id: 'composer-delivery',
+              toolId: 'p1_chat',
+              toolName: 'p1_chat',
+              timestamp: new Date(),
+              status: 'running',
+              arguments: {
+                action: 'queue_message',
+                __userInitiated: true,
+                x_aglit_ai_tool_reason: 'UI: Deliver chat turn with durable follow-up',
+              },
+            },
+          ]
+        : [],
       sessionContext: {},
     };
     const { host, cleanup } = await renderTimeline(
@@ -3338,6 +3510,8 @@ describe('ChatTimeline', () => {
     expect(card?.textContent).toContain('Still thinking.');
     expect(card?.querySelector('[role="img"]')?.textContent).toBe('A');
     expect(card?.classList.contains('chat-message-assistant-plain')).toBe(true);
+    expect(host.textContent).not.toContain('Deliver chat turn');
+    expect(host.textContent).not.toContain('queue_message');
     await cleanup();
   });
 

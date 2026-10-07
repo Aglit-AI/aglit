@@ -51,6 +51,7 @@ interface ChatAttachmentControlsProps {
   isInlineLayout: boolean;
   isSending: boolean;
   isStreaming: boolean;
+  allowWhileStreaming?: boolean;
   buttonVariant?: 'icon' | 'pill';
   buttonTone?: 'default' | 'light';
   buttonLabel?: string;
@@ -87,6 +88,7 @@ export function ChatAttachmentControls({
   isInlineLayout,
   isSending,
   isStreaming,
+  allowWhileStreaming = false,
   buttonVariant = 'icon',
   buttonTone = 'default',
   buttonLabel,
@@ -541,7 +543,7 @@ export function ChatAttachmentControls({
         <div ref={attachmentMenuRef} className="relative" data-chat-attachment-controls="true">
           <button
             onClick={handleAttachmentButtonClick}
-            disabled={isSending || isStreaming}
+            disabled={!allowWhileStreaming && (isSending || isStreaming)}
             className={attachmentButtonClasses}
             type="button"
             data-chat-attachment-trigger="true"

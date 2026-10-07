@@ -8,9 +8,6 @@ $defs:
         type: string
         const: test
         description: Action to perform.
-      workspaceId:
-        type: string
-        description: Optional workspace ID. When omitted, defaults to the current session workspace or default user workspace.
       agentId:
         type: string
         description: Agent ID to test.
@@ -36,11 +33,6 @@ $defs:
         type: number
         minimum: 10
         description: Seconds to wait before checking results.
-      filterTags:
-        type: array
-        items:
-          type: string
-        description: Filter example phrases by tags.
       provider:
         type: string
         description: Provider to use for test.

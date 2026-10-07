@@ -21,7 +21,7 @@ const REMOTE_SCOPED_VIEWS = new Set<View>([
 export function isRemoteScopedLocation(): boolean {
   const routeState = useRemoteRouteStore.getState();
   const remoteScope = useRemoteScopeStore.getState();
-  if (routeState.deviceId && routeState.workspaceId) {
+  if (routeState.deviceId) {
     return true;
   }
   if (remoteScope.enabled) {
@@ -67,7 +67,7 @@ function toSurface(
 }
 
 export function getRemoteScopedReferenceIdFromUrl(): string | null {
-  return useRemoteRouteStore.getState().workspaceId;
+  return null;
 }
 
 export function syncRemoteScopedUrlForView(
@@ -89,10 +89,7 @@ export function syncRemoteScopedUrlForView(
   const routeMatchesCurrentScope =
     routeFromLocation?.matched &&
     routeFromLocation.deviceId &&
-    (!state.deviceId || state.deviceId === routeFromLocation.deviceId) &&
-    (!routeFromLocation.workspaceId ||
-      !state.workspaceId ||
-      state.workspaceId === routeFromLocation.workspaceId);
+    (!state.deviceId || state.deviceId === routeFromLocation.deviceId);
   if (
     options.history !== 'push' &&
     surface === 'new-chat' &&
@@ -102,12 +99,6 @@ export function syncRemoteScopedUrlForView(
   ) {
     state.replaceRoute({
       deviceId: routeFromLocation.deviceId,
-      workspaceId:
-        routeFromLocation.workspaceId ??
-        state.workspaceId ??
-        (useRemoteWorkspaceSelectionStore.getState().deviceId === routeFromLocation.deviceId
-          ? useRemoteWorkspaceSelectionStore.getState().workspaceId
-          : null),
       view: 'chat',
       sessionId: routeFromLocation.sessionId,
       agentId: state.agentId,
@@ -350,17 +341,15 @@ export function navigateToRemoteScopedChatSession(
     mode?: ChatUIMode;
     agentId?: string;
     deviceId?: string | null;
-    workspaceId?: string | null;
   }
 ): void {
   const state = useRemoteRouteStore.getState();
   const selection = useRemoteWorkspaceSelectionStore.getState();
-  const optionWorkspaceId =
-    typeof options?.workspaceId === 'string' ? options.workspaceId.trim() : '';
   const optionDeviceId = typeof options?.deviceId === 'string' ? options.deviceId.trim() : '';
-  const workspaceId = optionWorkspaceId || state.workspaceId || selection.workspaceId;
   const deviceId = optionDeviceId || state.deviceId || selection.deviceId;
-  if (!workspaceId || !deviceId) {
+  // Employee routes are device-centric. The authenticated bootstrap can resolve a
+  // missing workspace; never drop a recent click or borrow another device's team.
+  if (!deviceId) {
     return;
   }
 
@@ -371,7 +360,6 @@ export function navigateToRemoteScopedChatSession(
   const trimmedAgentId = typeof options?.agentId === 'string' ? options.agentId.trim() : '';
   state.pushRoute({
     deviceId,
-    workspaceId,
     view: 'chat',
     sessionId: trimmedSessionId,
     mode: options?.mode === 'voice' ? 'voice' : 'text',

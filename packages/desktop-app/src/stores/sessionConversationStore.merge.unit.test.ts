@@ -1,4 +1,11 @@
 /** @jest-environment jsdom */
+jest.mock('./webChatDockStore', () => ({
+  useWebChatDockStore: {
+    getState: () => ({ chats: [], accountScopeKey: null }),
+    subscribe: jest.fn(),
+  },
+}));
+
 import type { SessionConversation, SessionMessage } from '@aglit-ai/types';
 
 let useSessionConversationStore: typeof import('./sessionConversationStore').useSessionConversationStore;

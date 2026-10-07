@@ -1,4 +1,5 @@
 import { CodexAdapter } from './codex-adapter';
+import { providerMessageType } from '../../chat/provider-message-type';
 
 jest.mock('./provider-read-tool-mirror', () => ({ mirrorProviderReadTool: jest.fn() }));
 jest.mock('./provider-native-search-mirror', () => ({ mirrorProviderNativeSearch: jest.fn() }));
@@ -86,5 +87,7 @@ describe('Codex persisted and live message identity', () => {
     expect(live.id).toBe(saved[0].metadata.messageId);
     expect(new Date(live.timestamp).toISOString()).toBe(saved[0].timestamp);
     expect(live.content).toBe(saved[0].content);
+    expect(providerMessageType('assistant', saved[0].metadata)).toBe('message');
+    expect(live.messageType).toBe('message');
   });
 });

@@ -1,5 +1,6 @@
 const { spawn } = require('child_process');
 const { AppiumMcpClient } = require('./appium-mcp-client');
+const { createDeadline } = require('./iphone-bridge-reliability');
 
 const APPIUM_PROXY_BASE_PORT = Number.parseInt(
   process.env.AGLIT_IOS_APPIUM_PROXY_BASE_PORT || '18100',
@@ -63,6 +64,7 @@ const deterministicProxyPort = udid => {
 
 class AppiumIphoneBackend {
   constructor(options) {
+    this.now = options.now || Date.now;
     this.bootstrapWda = options.bootstrapWda;
     this.fetch = options.fetch || fetch;
     this.sessions = new Map();
@@ -198,10 +200,10 @@ class AppiumIphoneBackend {
     return { x: Math.round(x), y: Math.round(y) };
   }
 
-  async performTouchTap(session, point) {
+  async performTouchTap(session, point, callTool = this.client.callTool.bind(this.client)) {
     const x = Math.round(point.x);
     const y = Math.round(point.y);
-    return await this.client.callTool('appium_perform_actions', {
+    return await callTool('appium_perform_actions', {
       actions: [
         {
           type: 'pointer',
@@ -322,10 +324,10 @@ class AppiumIphoneBackend {
 
   async ensureSession(udid, requestedBundleId) {
     const existing = this.sessions.get(udid);
-    if (
-      existing &&
-      (!requestedBundleId || !existing.bundleId || existing.bundleId === requestedBundleId)
-    ) {
+    // The native session follows the foreground app. A bundle hint must not
+    // replace it or relaunch an app while inspecting a notification transition.
+    // Explicit launch owns foregrounding; rejected sessions own recovery.
+    if (existing) {
       return existing;
     }
     if (this.startPromises.has(udid)) return await this.startPromises.get(udid);
@@ -409,7 +411,7 @@ class AppiumIphoneBackend {
         await this.client.callTool('appium_session_management', {
           action: 'delete',
           sessionId: existing.sessionId,
-        });
+        }, options.timeoutMs);
       } catch {
         // A dead Appium session is repaired by the next ensureSession call.
       }
@@ -417,19 +419,22 @@ class AppiumIphoneBackend {
   }
 
   async execute(udid, payload) {
+    const deadline = createDeadline(payload.timeoutMs || 25_000, this.now);
     this.activeCommands.set(udid, (this.activeCommands.get(udid) || 0) + 1);
     try {
-      return await this.executeWithRecovery(udid, payload);
+      return await this.executeWithRecovery(udid, payload, deadline);
     } finally {
       this.activeCommands.set(udid, Math.max(0, (this.activeCommands.get(udid) || 1) - 1));
       this.lastCommands.set(udid, new Date().toISOString());
     }
   }
 
-  async executeWithRecovery(udid, payload) {
+  async executeWithRecovery(udid, payload, deadline) {
     try {
-      return await this.executeOnce(udid, payload);
+      return await this.executeOnce(udid, payload, deadline);
     } catch (firstError) {
+      // Recovery shares the action budget. Never send a late retry after its caller expired.
+      if (deadline?.expired()) throw firstError;
       if (!isRecoverableSessionError(firstError)) throw firstError;
       const readOnly = ['screenshot', 'source', 'windowSize'].includes(payload.action);
       const rejectedSession = /invalid session|session (?:does not exist|not found)/i.test(
@@ -457,7 +462,7 @@ class AppiumIphoneBackend {
           }
           if (status?.sessionId === existingSession.wdaSessionId &&
               this.sessions.get(udid) === existingSession) {
-            const result = await this.executeOnce(udid, payload);
+            const result = await this.executeOnce(udid, payload, deadline);
             this.lastRecoveries.set(udid, {
               at: new Date().toISOString(),
               action: payload.action,
@@ -478,7 +483,8 @@ class AppiumIphoneBackend {
         action: payload.action,
         error: firstError?.message || String(firstError),
       });
-      await this.invalidate(udid, { resetProxy: true });
+      if (deadline?.expired()) throw firstError;
+      await this.invalidate(udid, { resetProxy: true, timeoutMs: deadline?.remaining() });
       try {
         try {
           await this.startSession(udid, previousBundleId, { reuseRunningWda: true });
@@ -486,7 +492,7 @@ class AppiumIphoneBackend {
           // The installed WDA process may genuinely be gone. The normal
           // bootstrap path below relaunches it once before the retry.
         }
-        return await this.executeOnce(udid, payload);
+        return await this.executeOnce(udid, payload, deadline);
       } catch (retryError) {
         throw new Error(
           `Appium iPhone action failed after session recovery: ${retryError?.message || retryError}; initial failure: ${firstError?.message || firstError}`
@@ -538,14 +544,21 @@ class AppiumIphoneBackend {
     }
   }
 
-  async executeOnce(udid, payload) {
+  async executeOnce(udid, payload, deadline = createDeadline(25_000, this.now)) {
     const session = await this.ensureSession(udid, payload.bundleId);
+    if (deadline.expired()) throw new Error(`iPhone ${payload.action} deadline expired before control became ready; no input was sent`);
+    const callTool = async (name, args) => {
+      if (deadline.expired()) throw new Error(`iPhone ${payload.action} deadline expired; no further commands were sent`);
+      const result = await this.client.callTool(name, args, deadline.remaining());
+      if (deadline.expired()) throw new Error(`iPhone ${payload.action} deadline expired; command outcome is unknown and was not replayed`);
+      return result;
+    };
     let result;
     let contextSummary = '';
     if (payload.action === 'windowSize') {
       return await this.requestAppium(
         session, 'GET', `/session/${encodeURIComponent(session.sessionId)}/window/size`,
-        undefined, 5_000
+        undefined, Math.min(5_000, deadline.remaining())
       );
     }
     if (payload.action === 'tap') {
@@ -557,7 +570,7 @@ class AppiumIphoneBackend {
           selectorStrategy === 'css selector' ||
           selectorStrategy === 'xpath')
       ) {
-        const listedContexts = await this.client.callTool('appium_context', {
+        const listedContexts = await callTool('appium_context', {
           action: 'list',
           sessionId: session.sessionId,
         });
@@ -570,13 +583,13 @@ class AppiumIphoneBackend {
           let webElementFound = false;
           try {
             for (const webViewContext of webViewContexts) {
-              const switched = await this.client.callTool('appium_context', {
+              const switched = await callTool('appium_context', {
                 action: 'switch',
                 context: webViewContext,
                 sessionId: session.sessionId,
               });
               if (resultError(switched)) continue;
-              const found = await this.client.callTool('appium_find_element', {
+              const found = await callTool('appium_find_element', {
                 strategy:
                   selectorStrategy === 'accessibility id' ? 'css selector' : selectorStrategy,
                 selector:
@@ -589,7 +602,7 @@ class AppiumIphoneBackend {
               elementUUID = findError ? null : parseElementUuid(found);
               if (!elementUUID) continue;
               webElementFound = true;
-              result = await this.client.callTool('appium_gesture', {
+              result = await callTool('appium_gesture', {
                 action: 'tap',
                 elementUUID,
                 sessionId: session.sessionId,
@@ -597,7 +610,7 @@ class AppiumIphoneBackend {
               break;
             }
           } finally {
-            const restored = await this.client.callTool('appium_context', {
+            const restored = await callTool('appium_context', {
               action: 'switch',
               context: 'NATIVE_APP',
               sessionId: session.sessionId,
@@ -614,7 +627,7 @@ class AppiumIphoneBackend {
         }
       }
       if (payload.selector && !result) {
-        const found = await this.client.callTool('appium_find_element', {
+        const found = await callTool('appium_find_element', {
           strategy: payload.using || 'accessibility id',
           selector: payload.selector,
           sessionId: session.sessionId,
@@ -629,17 +642,17 @@ class AppiumIphoneBackend {
         // The WebView-context gesture already completed and the native context
         // was restored above.
       } else if (elementUUID) {
-        result = await this.client.callTool('appium_gesture', {
+        result = await callTool('appium_gesture', {
           action: 'tap',
           elementUUID,
           sessionId: session.sessionId,
         });
       } else {
         const point = this.resolveTapPoint(payload);
-        result = await this.performTouchTap(session, point);
+        result = await this.performTouchTap(session, point, callTool);
       }
     } else if (payload.action === 'longPress') {
-      result = await this.client.callTool('appium_gesture', {
+      result = await callTool('appium_gesture', {
         action: 'long_press',
         x: Math.round(payload.x),
         y: Math.round(payload.y),
@@ -647,7 +660,7 @@ class AppiumIphoneBackend {
         sessionId: session.sessionId,
       });
     } else if (payload.action === 'swipe') {
-      result = await this.client.callTool('appium_gesture', {
+      result = await callTool('appium_gesture', {
         action: 'swipe',
         x: Math.round(payload.x),
         y: Math.round(payload.y),
@@ -657,7 +670,7 @@ class AppiumIphoneBackend {
         sessionId: session.sessionId,
       });
     } else if (payload.action === 'pinch') {
-      result = await this.client.callTool('appium_gesture', {
+      result = await callTool('appium_gesture', {
         action: 'pinch_zoom',
         x: Math.round(payload.x),
         y: Math.round(payload.y),
@@ -666,7 +679,7 @@ class AppiumIphoneBackend {
         sessionId: session.sessionId,
       });
     } else if (payload.action === 'type') {
-      result = await this.client.callTool('appium_set_value', {
+      result = await callTool('appium_set_value', {
         text: String(payload.text || ''),
         w3cActions: true,
         sessionId: session.sessionId,
@@ -682,7 +695,7 @@ class AppiumIphoneBackend {
           selectorStrategy === 'css selector' ||
           selectorStrategy === 'xpath')
       ) {
-        const listedContexts = await this.client.callTool('appium_context', {
+        const listedContexts = await callTool('appium_context', {
           action: 'list',
           sessionId: session.sessionId,
         });
@@ -692,13 +705,13 @@ class AppiumIphoneBackend {
           : [...new Set(contentText(listedContexts).match(/WEBVIEW_[A-Za-z0-9._-]+/g) || [])];
         try {
           for (const webViewContext of webViewContexts) {
-            const switched = await this.client.callTool('appium_context', {
+            const switched = await callTool('appium_context', {
               action: 'switch',
               context: webViewContext,
               sessionId: session.sessionId,
             });
             if (resultError(switched)) continue;
-            const found = await this.client.callTool('appium_find_element', {
+            const found = await callTool('appium_find_element', {
               strategy: selectorStrategy === 'accessibility id' ? 'css selector' : selectorStrategy,
               selector:
                 selectorStrategy === 'accessibility id'
@@ -725,7 +738,7 @@ class AppiumIphoneBackend {
           }
         } finally {
           if (webViewContexts.length > 0) {
-            const restored = await this.client.callTool('appium_context', {
+            const restored = await callTool('appium_context', {
               action: 'switch',
               context: 'NATIVE_APP',
               sessionId: session.sessionId,
@@ -736,7 +749,7 @@ class AppiumIphoneBackend {
         }
       }
       if (!result) {
-        const target = await this.client.callTool('appium_find_element', {
+        const target = await callTool('appium_find_element', {
           strategy: selectorStrategy,
           selector: payload.selector,
           sessionId: session.sessionId,
@@ -746,14 +759,14 @@ class AppiumIphoneBackend {
         const elementUUID = parseElementUuid(target);
         if (!elementUUID)
           throw new Error(`Appium did not return an element UUID: ${contentText(target)}`);
-        result = await this.client.callTool('appium_set_value', {
+        result = await callTool('appium_set_value', {
           elementUUID,
           text: String(payload.text || ''),
           sessionId: session.sessionId,
         });
       }
     } else if (payload.action === 'source') {
-      result = await this.client.callTool('appium_get_page_source', {
+      result = await callTool('appium_get_page_source', {
         sessionId: session.sessionId,
       });
       const error = resultError(result);
@@ -773,7 +786,7 @@ class AppiumIphoneBackend {
           {
             method: 'POST', headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ orientation: 'UIA_DEVICE_ORIENTATION_LANDSCAPERIGHT' }),
-            signal: AbortSignal.timeout(15_000),
+            signal: AbortSignal.timeout(Math.min(15_000, deadline.remaining())),
           }
         );
         const payload = await response.json();
@@ -782,7 +795,7 @@ class AppiumIphoneBackend {
         }
         return { ok: true, backend: 'appium-wda', sessionId: session.sessionId };
       }
-      result = await this.client.callTool('appium_orientation', {
+      result = await callTool('appium_orientation', {
         action: 'set',
         orientation: payload.orientation,
         sessionId: session.sessionId,
@@ -793,22 +806,22 @@ class AppiumIphoneBackend {
       // -1 prevents Appium from automatically bringing the app back after 5s.
       result =
         payload.key === 'HOME'
-          ? await this.client.callTool('appium_app_lifecycle', {
+          ? await callTool('appium_app_lifecycle', {
               action: 'background',
               seconds: -1,
               sessionId: session.sessionId,
             })
-          : await this.client.callTool('appium_mobile_press_key', {
+          : await callTool('appium_mobile_press_key', {
               key: payload.key,
               sessionId: session.sessionId,
             });
     } else if (payload.action === 'hideKeyboard') {
-      result = await this.client.callTool('appium_mobile_keyboard', {
+      result = await callTool('appium_mobile_keyboard', {
         action: 'hide',
         sessionId: session.sessionId,
       });
     } else if (payload.action === 'screenshot') {
-      result = await this.client.callTool('appium_screenshot', {
+      result = await callTool('appium_screenshot', {
         returnRawBase64: true,
         sessionId: session.sessionId,
       });

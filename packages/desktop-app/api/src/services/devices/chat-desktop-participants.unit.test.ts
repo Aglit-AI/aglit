@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import { listChatDesktopParticipants } from './chat-desktop-participants';
 import { readEmployeeTaskReference } from './employee-task-dispatch';
 import { getDelegatedTaskAuthor } from '../chat/delegated-task-author';
+import { resolveEmployeeDeviceInventory } from './registered-device-service';
 jest.mock('../chat/delegated-task-author', () => ({ getDelegatedTaskAuthor: jest.fn() }));
 
 jest.mock('node:fs', () => ({ promises: { readdir: jest.fn() } }));
@@ -10,10 +11,11 @@ jest.mock('../workspace/workspace-service', () => ({
   getManagedWorkspaceAgent: jest.fn(async (_storage, _workspace, id) => ({ name: id })),
 }));
 jest.mock('./registered-device-service', () => ({
-  resolveEmployeeDeviceInventory: (_registry: unknown, assignments: any[], scope: any) => ({
+  selectEmployeeInventoryAssignments: jest.requireActual('./registered-device-service').selectEmployeeInventoryAssignments,
+  resolveEmployeeDeviceInventory: jest.fn((_registry: unknown, assignments: any[], scope: any) => ({
     assignment: assignments.find(entry => entry.agentId === scope.agentId),
     devices: [{ deviceId: scope.primaryLaptopDeviceId, platform: 'mac' }],
-  }),
+  })),
 }));
 
 describe('confirmed chat participants', () => {
@@ -30,6 +32,11 @@ describe('confirmed chat participants', () => {
         primaryLaptopDeviceId: 'device-agle',
         managerEmployeeId: 'employee-manager',
       },
+      {
+        employeeId: 'employee-unrelated',
+        agentId: 'unrelated',
+        primaryLaptopDeviceId: 'unregistered-device',
+      },
     ];
     (fs.readdir as jest.Mock).mockRejectedValue(
       Object.assign(new Error('missing'), { code: 'ENOENT' })
@@ -41,12 +48,10 @@ describe('confirmed chat participants', () => {
     });
     const scope = {
       agentId: 'agle',
-      workspaceId: 'workspace',
       primaryLaptopDeviceId: 'device-agle',
       sessionId: 'employee-chat',
     };
     const task = {
-      workspaceId: 'workspace',
       chatSessionId: 'employee-chat',
       delegatedExecution: {
         role: 'employee',
@@ -67,6 +72,9 @@ describe('confirmed chat participants', () => {
       ['agle', 'employee-chat'],
     ]);
     expect(result.map(item => item.desktopLabel)).toEqual(['manager’s Mac', 'agle’s Mac']);
+    expect((resolveEmployeeDeviceInventory as jest.Mock).mock.calls.every(
+      ([, selected]) => selected.every((entry: any) => entry.employeeId !== 'employee-unrelated')
+    )).toBe(true);
     expect(
       (
         await listChatDesktopParticipants(
@@ -92,7 +100,6 @@ describe('confirmed chat participants', () => {
         employeeId: `employee-${id}`,
         sourceDeviceId: 'device-manager',
         targetDeviceId: `device-${id}`,
-        workspaceId: 'workspace',
         agentId: id,
         originSessionId: index === 3 ? 'other-chat' : 'manager-chat',
         employeeTaskId: `et-${String(index).repeat(40)}`,
@@ -115,7 +122,6 @@ describe('confirmed chat participants', () => {
       assignments as any,
       {
         agentId: 'manager',
-        workspaceId: 'workspace',
         primaryLaptopDeviceId: 'device-manager',
         sessionId: 'manager-chat',
       }

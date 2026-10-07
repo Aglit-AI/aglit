@@ -17,7 +17,7 @@ const PUBLIC_CHAT_OWNER_TOKEN_PREFIX = 'aglit.publicChat.ownerToken.';
 const PUBLIC_CHAT_AUTH_SESSION_KEY = 'aglit.publicChat.authSessionId';
 const PUBLIC_CHAT_AUTH_SESSION_KEY_PREFIX = 'aglit.publicChat.authSessionId.';
 export const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
-const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
+export const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 export const REMOTE_SESSION_CLIENT_ID_STORAGE_KEY = 'aglit.remoteSession.clientId';
 export const REMOTE_SESSION_BINDING_STORAGE_KEY = 'aglit.remoteSession.binding.v1';
 const REMOTE_USER_EMAIL_STORAGE_KEY = 'aglit.remoteUser.email';
@@ -28,7 +28,7 @@ export const REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT = 'aglit:remote-session-cr
 export interface RemoteSessionBinding {
   version: 1;
   deviceId: string;
-  workspaceId: string;
+  /** Legacy metadata; team scope is resolved by the server. */
   clientInstanceId: string;
   sessionId: string;
   sessionToken: string;
@@ -48,21 +48,19 @@ export const getRemoteSessionBinding = (): RemoteSessionBinding | null => {
     }
     const candidate = JSON.parse(raw) as Partial<RemoteSessionBinding>;
     const deviceId = readRequiredBindingString(candidate.deviceId);
-    const workspaceId = readRequiredBindingString(candidate.workspaceId);
     const clientInstanceId = readRequiredBindingString(candidate.clientInstanceId);
     const sessionId = readRequiredBindingString(candidate.sessionId);
     const sessionToken = readRequiredBindingString(candidate.sessionToken);
     if (
       candidate.version !== 1 ||
       !deviceId ||
-      !workspaceId ||
       !clientInstanceId ||
       !sessionId ||
       !sessionToken
     ) {
       return null;
     }
-    return { version: 1, deviceId, workspaceId, clientInstanceId, sessionId, sessionToken };
+    return { version: 1, deviceId, clientInstanceId, sessionId, sessionToken };
   } catch {
     return null;
   }
@@ -259,14 +257,9 @@ const getPublicChatStorageScope = (): string | null => {
   }
 
   try {
-    const routeWorkspaceId = sanitizeToken(matchRemoteRoute(window.location.pathname).workspaceId);
-    if (routeWorkspaceId) {
-      return `workspace:${routeWorkspaceId}`;
-    }
-    const params = new URLSearchParams(window.location.search);
-    const workspaceId = sanitizeToken(params.get('workspaceId'));
-    if (workspaceId) {
-      return `workspace:${workspaceId}`;
+    const deviceId = sanitizeToken(matchRemoteRoute(window.location.pathname).deviceId);
+    if (deviceId) {
+      return `device:${deviceId}`;
     }
     const agentId = sanitizeToken(readMetaContent('aglit-remote-agent-id'));
     if (agentId) {
@@ -1004,10 +997,12 @@ export const getRemoteSessionToken = (): string | null => {
     const stored = window.localStorage.getItem(REMOTE_SESSION_TOKEN_STORAGE_KEY);
     if (stored && stored.trim()) {
       const trimmed = stored.trim();
+      // Publish the adopted value before notifying synchronous readers. A listener
+      // can read credentials again while refreshing its authenticated requests.
+      (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = trimmed;
       if (cached !== trimmed) {
         notifyRemoteSessionCredentialsChanged(REMOTE_SESSION_TOKEN_STORAGE_KEY);
       }
-      (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = trimmed;
       return trimmed;
     }
   } catch (error) {
@@ -1119,10 +1114,10 @@ export const getRemoteSessionId = (): string | null => {
     const stored = window.localStorage.getItem(REMOTE_SESSION_ID_STORAGE_KEY);
     if (stored && stored.trim()) {
       const trimmed = stored.trim();
+      (window as any).__AGLIT_REMOTE_SESSION_ID__ = trimmed;
       if (cached !== trimmed) {
         notifyRemoteSessionCredentialsChanged(REMOTE_SESSION_ID_STORAGE_KEY);
       }
-      (window as any).__AGLIT_REMOTE_SESSION_ID__ = trimmed;
       return trimmed;
     }
   } catch (error) {
@@ -1164,11 +1159,10 @@ export const getRemoteSessionClientId = (): string => {
 
   const normalized = sanitizeToken(stored) ?? cached ?? generateClientInstanceId();
 
+  (window as any).__AGLIT_REMOTE_CLIENT_ID__ = normalized;
   if (cached && cached !== normalized) {
     notifyRemoteSessionCredentialsChanged(REMOTE_SESSION_CLIENT_ID_STORAGE_KEY);
   }
-
-  (window as any).__AGLIT_REMOTE_CLIENT_ID__ = normalized;
 
   try {
     window.localStorage.setItem(REMOTE_SESSION_CLIENT_ID_STORAGE_KEY, normalized);

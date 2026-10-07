@@ -28,6 +28,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     surfaceMode,
     remoteApiBaseUrl,
     remoteDeviceId,
+    nativeSessionScopeId,
   } = params;
   // Inject the access token as a cookie so <img> tags can authenticate
   // The security middleware checks for 'aglit_access_token' cookie
@@ -45,10 +46,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   const embeddedSnapshotAgentId = renderedChatTarget
     ? parseCompositeAgentId(renderedChatTarget.agentId).agentId
     : null;
-  const embeddedWorkspaceId =
-    renderedChatTarget && typeof renderedChatTarget.workspaceId === 'string'
-      ? renderedChatTarget.workspaceId.trim() || null
-      : null;
   const embeddedDeviceId =
     (renderedChatTarget && typeof renderedChatTarget.deviceId === 'string'
       ? renderedChatTarget.deviceId.trim()
@@ -71,9 +68,9 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   const mobileAppState = AppState.currentState;
   const isRemoteControlSurface =
     surfaceMode === 'remote-control' || surfaceMode === 'remote-surface';
-  // Remote access API path prefix. Device/workspace chat and surfaces use the device proxy.
+  // Device chat and surfaces use the authenticated device proxy.
   const hasDeviceScopedTarget = Boolean(
-    embeddedDeviceId || embeddedWorkspaceId || isRemoteControlSurface
+    embeddedDeviceId || isRemoteControlSurface
   );
   const remoteApiBasePath = hasDeviceScopedTarget
     ? '/remote-access/api'
@@ -92,8 +89,8 @@ export function buildMobileWebViewBridgeScript(params: any): string {
 
   return `
 (function () {
-  var embeddedWorkspaceId = ${JSON.stringify(embeddedWorkspaceId)};
   var embeddedDeviceId = ${JSON.stringify(embeddedDeviceId)};
+  window.__AGLIT_NATIVE_SESSION_SCOPE__ = ${JSON.stringify(nativeSessionScopeId ?? null)};
   var aglitMobileBridgeBootStartedAt =
     typeof performance !== 'undefined' && typeof performance.now === 'function'
       ? performance.now()
@@ -125,7 +122,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         type: ${JSON.stringify(MOBILE_REMOTE_ROUTE_CHANGED_MESSAGE_TYPE)},
         route: {
           deviceId: typeof route.deviceId === 'string' ? route.deviceId : null,
-          workspaceId: typeof route.workspaceId === 'string' ? route.workspaceId : null,
           view: route.view,
           sessionId: typeof route.sessionId === 'string' ? route.sessionId : null,
           mode: route.mode,
@@ -137,11 +133,45 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     });
   };
   installRemoteRouteBridge();
+    // Native owns dispatch/playback while the iOS or Android WebView is suspended.
+    if (${JSON.stringify(Platform.OS === 'ios' || Platform.OS === 'android')}) {
+      if (!window.__AGLIT_NATIVE_REALTIME_VOICE__) {
+        var realtimePending = {};
+        var realtimeCounter = 0;
+        window.__AGLIT_NATIVE_REALTIME_VOICE__ = {
+          start: function(ownerId, scope) {
+            return new Promise(function(resolve, reject) {
+              var id = 'realtime-' + (++realtimeCounter);
+              var timeout = setTimeout(function() {
+                delete realtimePending[id];
+                window.ReactNativeWebView.postMessage(JSON.stringify({type:'nativeRealtimeVoiceStop',ownerId:ownerId}));
+                reject(new Error('Native Voice connection timed out.'));
+              }, 45000);
+              realtimePending[id] = {resolve:resolve,reject:reject,timeout:timeout};
+              window.ReactNativeWebView.postMessage(JSON.stringify({type:'nativeRealtimeVoiceStart',id:id,ownerId:ownerId,scope:scope}));
+            });
+          },
+          stop: function(ownerId) {
+            window.ReactNativeWebView.postMessage(JSON.stringify({type:'nativeRealtimeVoiceStop',ownerId:ownerId}));
+          },
+          preview: function(ownerId, scope, jpeg) {
+            window.ReactNativeWebView.postMessage(JSON.stringify({type:'nativeRealtimeVoicePreview',ownerId:ownerId,scope:scope,jpeg:jpeg}));
+          }
+        };
+        window.__AGLIT_HANDLE_NATIVE_REALTIME_VOICE_RESPONSE__ = function(response) {
+          var entry = realtimePending[response && response.id];
+          if (!entry) return;
+          delete realtimePending[response.id]; clearTimeout(entry.timeout);
+          if (response.error) entry.reject(new Error(response.error)); else entry.resolve();
+        };
+      }
+    }
+
+
   var apply = function () {
     try {
       var embeddedSnapshotAgentId = ${JSON.stringify(embeddedSnapshotAgentId)};
       var embeddedSnapshotSessionId = ${JSON.stringify(embeddedSnapshotSessionId)};
-      var embeddedWorkspaceId = ${JSON.stringify(embeddedWorkspaceId)};
       var embeddedDeviceId = ${JSON.stringify(embeddedDeviceId)};
       var embeddedSnapshotChatMode = ${JSON.stringify(embeddedSnapshotChatMode)};
       var embeddedInitialSessionSnapshot = ${JSON.stringify(embeddedInitialSessionSnapshot)};
@@ -161,7 +191,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         window.__AGLIT_EMBEDDED_CHAT_TARGET__ = {
           agentId: embeddedSnapshotAgentId,
           sessionId: embeddedSnapshotSessionId || null,
-          workspaceId: embeddedWorkspaceId || null,
           deviceId: embeddedDeviceId || null,
           mode: embeddedSnapshotChatMode,
         };
@@ -198,7 +227,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
             type: embeddedLaunchIntent,
             sessionId: embeddedSnapshotSessionId,
             agentId: embeddedSnapshotAgentId || null,
-            workspaceId: embeddedWorkspaceId || null,
             deviceId: embeddedDeviceId || null,
             mode: embeddedSnapshotChatMode,
             preserveExamplePhrases: true,
@@ -229,7 +257,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           window.__AGLIT_MOBILE_PENDING_NEW_CHAT_LAUNCH__ = {
             sessionId: embeddedSnapshotSessionId,
             agentId: embeddedSnapshotAgentId,
-            workspaceId: embeddedWorkspaceId || null,
             deviceId: embeddedDeviceId || null,
             message: firstUserMessage,
             createdAt: Date.now()
@@ -312,6 +339,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     } catch (error) {
       console.warn('aglit-mobile-bridge-signing-error', error);
     }
+
 
     // Native voice transport bridge. The WebView voice runtime computes the signed
     // WebSocket URL and config, then native owns mic capture/playback so voice can
@@ -421,7 +449,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       window.__REMOTE_CHAT_BASE_PATH__ = '/remote-access';
       window.__REMOTE_RUNTIME__ = {
         enabled: true,
-        workspaceId: embeddedWorkspaceId || null,
         deviceId: embeddedDeviceId || null,
         apiBasePath: ${JSON.stringify(remoteApiBasePath)},
         pageBasePath: '/remote-access',
@@ -889,12 +916,17 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         }
       };
       ensureMobileComposerAccessibility();
-      if (!window.__aglitMobileComposerAccessibilityInstalled) {
-        window.__aglitMobileComposerAccessibilityInstalled = true;
+      var installMobileComposerAccessibilityObserver = function () {
+        var root = document.documentElement || document.body;
+        if (!root || window.__aglitMobileComposerAccessibilityInstalled) return;
         new MutationObserver(ensureMobileComposerAccessibility).observe(
-          document.documentElement || document.body,
-          { childList: true, characterData: true, subtree: true }
+          root, { childList: true, characterData: true, subtree: true }
         );
+        window.__aglitMobileComposerAccessibilityInstalled = true;
+      };
+      installMobileComposerAccessibilityObserver();
+      if (!document.documentElement && !document.body) {
+        document.addEventListener('DOMContentLoaded', installMobileComposerAccessibilityObserver, { once: true });
       }
       var prevent = function(event) {
         if (event && typeof event.preventDefault === 'function') {
@@ -930,11 +962,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
               hasRemoteSessionId: Boolean(window.__AGLIT_RESTORED_REMOTE_SESSION_ID__),
               hasRemoteSessionToken: Boolean(window.__AGLIT_REMOTE_SESSION_TOKEN__),
             hasSigningBridge: typeof window.__AGLIT_MOBILE_SIGN_REQUEST__ === 'function',
-            hasEncryptionKeys: Boolean(window.__AGLIT_RESTORED_ENCRYPTION_KEYS__),
-            workspaceId:
-              window.__REMOTE_RUNTIME__ && typeof window.__REMOTE_RUNTIME__.workspaceId === 'string'
-                ? window.__REMOTE_RUNTIME__.workspaceId
-                : null
+            hasEncryptionKeys: Boolean(window.__AGLIT_RESTORED_ENCRYPTION_KEYS__)
           })
         );
       }
@@ -966,8 +994,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
             document && document.body && typeof document.body.innerText === 'string'
               ? document.body.innerText.trim().slice(0, 500)
               : '';
-          window.ReactNativeWebView.postMessage(
-            JSON.stringify({
+          var documentState = {
               type: 'webViewDocumentState',
               bridgeElapsedMs:
                 (typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -977,6 +1004,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
               href: typeof window.location.href === 'string' ? window.location.href : '',
               text: bodyText,
               hasMainDebug: Boolean(window.__AGLIT_MAIN_DEBUG__),
+              hasEmployeeSelector: Boolean(document.querySelector('button[aria-label="Select employee"]')),
               mainDebug: window.__AGLIT_MAIN_DEBUG__ || null,
               remoteAuthDebug: window.__AGLIT_REMOTE_AUTH_DEBUG__ || null,
               remoteTerminalDebug: window.__AGLIT_REMOTE_TERMINAL_DEBUG__ || null,
@@ -992,8 +1020,21 @@ export function buildMobileWebViewBridgeScript(params: any): string {
                   ? document.visibilityState
                   : null,
               isSecureContext: Boolean(window.isSecureContext),
-            })
-          );
+            };
+          var serializedDocumentState;
+          try {
+            serializedDocumentState = JSON.stringify(documentState);
+          } catch (diagnosticSerializationError) {
+            // Optional diagnostics must never hide a rendered shell or ready chat.
+            delete documentState.mainDebug;
+            delete documentState.remoteAuthDebug;
+            delete documentState.remoteTerminalDebug;
+            delete documentState.remoteComputerDebug;
+            delete documentState.newChatStreamDebug;
+            delete documentState.remoteDesktopWebRtcDebug;
+            serializedDocumentState = JSON.stringify(documentState);
+          }
+          window.ReactNativeWebView.postMessage(serializedDocumentState);
         } catch (postStateError) {
           console.warn('aglit-mobile-bridge-document-state-error', postStateError);
         }
@@ -1195,140 +1236,11 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         if (reason === 'csrf_invalid' || reason === 'public_session_expired') {
           return;
         }
-        var canRepairInWebView =
-          reason === 'missing_session' ||
-          reason === 'invalid_session' ||
-          reason === 'expired' ||
-          reason === 'revoked' ||
-          reason === 'no_encryption_key' ||
-          reason === 'e2e_decrypt_failed';
-        if (canRepairInWebView && !window.__aglitMobileWebViewRemoteAuthRepairInFlight) {
-          var signingKeys = window.__AGLIT_RESTORED_SIGNING_KEYS__;
-          var encryptionKeys = window.__AGLIT_RESTORED_ENCRYPTION_KEYS__;
-          var deviceId = ${JSON.stringify(embeddedDeviceId)};
-          var workspaceId = ${JSON.stringify(embeddedWorkspaceId)};
-          var clientInstanceId =
-            window.__AGLIT_REMOTE_CLIENT_ID__ ||
-            (typeof crypto !== 'undefined' && crypto.randomUUID
-              ? crypto.randomUUID()
-              : String(Date.now()) + '-' + Math.random().toString(36).slice(2));
-          if (
-            deviceId &&
-            signingKeys &&
-            signingKeys.publicKeyBase64 &&
-            encryptionKeys &&
-            encryptionKeys.publicKeyBase64
-          ) {
-            window.__aglitMobileWebViewRemoteAuthRepairInFlight = true;
-            var authUrl = '/remote-access/api/auth?deviceId=' + encodeURIComponent(deviceId);
-            fetch(authUrl, {
-              method: 'POST',
-              credentials: 'include',
-              headers: {
-                'Content-Type': 'application/json',
-                'X-Requested-With': 'XMLHttpRequest',
-                'Cache-Control': 'no-cache',
-                'X-Aglit-Client-Instance': clientInstanceId,
-                'X-Aglit-Device-Label': 'Mobile Device'
-              },
-              body: JSON.stringify({
-                deviceLabel: 'Mobile Device',
-                clientInstanceId: clientInstanceId,
-                signingPublicKey: signingKeys.publicKeyBase64,
-                signingKeyAlgorithm: signingKeys.algorithm || 'Ed25519',
-                encryptionPublicKey: encryptionKeys.publicKeyBase64
-              })
-            })
-              .then(function(response) {
-                return response
-                  .json()
-                  .catch(function() { return null; })
-                  .then(function(payload) {
-                    return { response: response, payload: payload };
-                  });
-              })
-              .then(function(result) {
-                var payload = result.payload || {};
-                if (
-                  !result.response.ok ||
-                  !payload.authenticated ||
-                  !payload.sessionId ||
-                  !payload.sessionToken ||
-                  !payload.serverEncryptionPublicKey
-                ) {
-                  window.ReactNativeWebView.postMessage(JSON.stringify({
-                    type: 'remoteSessionWebRepairFailed',
-                    reason: reason,
-                    status: result.response.status,
-                    payloadReason: payload.reason || payload.code || null,
-                    payloadMessage: payload.message || payload.error || null
-                  }));
-                  window.ReactNativeWebView.postMessage(JSON.stringify({
-                    type: 'remoteSessionAuthRequired',
-                    detail: Object.assign({}, detail, { webRepairFailed: true })
-                  }));
-                  return;
-                }
-
-                window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = String(payload.sessionId);
-                window.__AGLIT_REMOTE_SESSION_ID__ = String(payload.sessionId);
-                window.__AGLIT_REMOTE_SESSION_TOKEN__ = String(payload.sessionToken);
-                window.__AGLIT_REMOTE_CLIENT_ID__ = clientInstanceId;
-                window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = Object.assign({}, encryptionKeys, {
-                  serverPublicKeyBase64: String(payload.serverEncryptionPublicKey),
-                  aesKeyBase64: undefined
-                });
-                try {
-                  window.localStorage.setItem('aglit.remoteSession.sessionId', String(payload.sessionId));
-                  window.localStorage.setItem('aglit.remoteSession.token', String(payload.sessionToken));
-                  window.localStorage.setItem('aglit.remoteSession.clientId', clientInstanceId);
-                } catch (error) {}
-                document.cookie = 'aglit_remote_session=' + encodeURIComponent(String(payload.sessionToken)) + '; path=/; SameSite=Lax';
-                document.cookie = 'aglit_remote_session_token=' + encodeURIComponent(String(payload.sessionToken)) + '; path=/; SameSite=Lax';
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'remoteSessionId',
-                  sessionId: String(payload.sessionId)
-                }));
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'remoteSessionToken',
-                  token: String(payload.sessionToken)
-                }));
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'serverEncryptionPublicKey',
-                  serverPublicKeyBase64: String(payload.serverEncryptionPublicKey)
-                }));
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'remoteSessionWebRepairSucceeded',
-                  reason: reason,
-                  sessionId: String(payload.sessionId)
-                }));
-                window.dispatchEvent(new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
-                  detail: { source: 'remoteSessionWebRepair', reason: reason }
-                }));
-              })
-              .catch(function(error) {
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'remoteSessionWebRepairFailed',
-                  reason: reason,
-                  errorMessage: error && error.message ? String(error.message) : String(error)
-                }));
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'remoteSessionAuthRequired',
-                  detail: Object.assign({}, detail, { webRepairFailed: true })
-                }));
-              })
-              .finally(function() {
-                window.__aglitMobileWebViewRemoteAuthRepairInFlight = false;
-              });
-            return;
-          }
-        }
+        // Recovery policy lives in the shared runtime. Native coordinates the
+        // result for Voice and supplies a fallback only before that runtime loads.
         window.ReactNativeWebView.postMessage(JSON.stringify({
           type: 'remoteSessionAuthRequired',
-          detail:
-            reason === 'client_key_mismatch'
-              ? Object.assign({}, detail, { webRepairFailed: true })
-              : detail
+          detail: Object.assign({}, detail, { webRepairFailed: true })
         }));
       }
     });
@@ -1395,15 +1307,24 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           }
         } catch (desktopStreamStateError) {}
       };
-      var desktopStreamObserver = new MutationObserver(function () {
-        setTimeout(reportDesktopStreamState, 0);
-      });
-      desktopStreamObserver.observe(document.documentElement || document.body, {
-        attributes: true,
-        attributeFilter: ['class', 'data-aglit-stream-fullscreen'],
-        childList: true,
-        subtree: true
-      });
+      var installDesktopStreamObserver = function () {
+        var root = document.documentElement || document.body;
+        if (!root || window.__aglitMobileDesktopStreamObserverInstalled) return;
+        var desktopStreamObserver = new MutationObserver(function () {
+          setTimeout(reportDesktopStreamState, 0);
+        });
+        desktopStreamObserver.observe(root, {
+          attributes: true,
+          attributeFilter: ['class', 'data-aglit-stream-fullscreen'],
+          childList: true,
+          subtree: true
+        });
+        window.__aglitMobileDesktopStreamObserverInstalled = true;
+      };
+      installDesktopStreamObserver();
+      if (!document.documentElement && !document.body) {
+        document.addEventListener('DOMContentLoaded', installDesktopStreamObserver, { once: true });
+      }
       window.addEventListener('resize', reportDesktopStreamState, { passive: true });
       window.addEventListener('orientationchange', reportDesktopStreamState, { passive: true });
       window.addEventListener('pagehide', function () {

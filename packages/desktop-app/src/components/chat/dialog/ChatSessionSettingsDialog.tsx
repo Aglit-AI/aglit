@@ -11,12 +11,14 @@ import {
 import { Download, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
+import { useChatSettingsIdentity } from '../../../hooks/useChatSettingsIdentity';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { buildSessionExportData, downloadJson } from '../../../utils/downloadUtils';
 import { Dialog } from '../../Dialog';
 import { GlassSelectMenu } from '../../shared/GlassSelectMenu';
 import { SecureImage } from '../../shared/SecureMedia';
+import { ProjectSettingsTasksTab } from '../ProjectSettingsTasksTab';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import { ToolSummaryList } from '../shared/ToolSummaryRow';
@@ -24,6 +26,7 @@ import { SessionAudioTab } from './SessionAudioTab';
 import type { SessionConfigSummary } from './SessionDetailsTab';
 import { SessionDetailsTab } from './SessionDetailsTab';
 import { SessionModelsTab } from './SessionModelsTab';
+import { SessionNameTab } from './SessionNameTab';
 import type { ProfileSecurityData, SessionProfilesSummary } from './SessionSecurityTab';
 import { SessionSecurityTab } from './SessionSecurityTab';
 
@@ -31,6 +34,8 @@ import { SessionSecurityTab } from './SessionSecurityTab';
 export type { SessionConfigSummary, ProfileSecurityData, SessionProfilesSummary };
 
 export type ChatSessionSettingsTab =
+  | 'name'
+  | 'tasks'
   | 'participants'
   | 'approval'
   | 'audit'
@@ -122,7 +127,6 @@ interface ChatSessionSettingsDialogProps {
   participants?: readonly ChatSettingsParticipant[];
   auditStreams?: readonly LiveStream[];
   onOpenAuditStream?: (stream: LiveStream) => void;
-  workspaceId?: string | null;
   deviceId?: string | null;
 }
 
@@ -167,10 +171,14 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   participants = [],
   auditStreams = [],
   onOpenAuditStream,
-  workspaceId,
   deviceId,
 }: ChatSessionSettingsDialogProps) {
   const { t } = useTypedTranslation();
+  const identity = useChatSettingsIdentity({
+    sessionId,
+    agentId: analyticsContext?.agentId,
+    deviceId,
+  });
   // Suppress unused variable warnings - these may be used in future iterations
   void _onNavigateToBrowserProfile;
   void _onNavigateToTerminalProfile;
@@ -308,10 +316,12 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   );
 
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
+    { id: 'name', label: 'Name' },
     { id: 'participants', label: 'Participants' },
     { id: 'approval', label: 'Approval method' },
     { id: 'audit', label: 'Audit' },
-    { id: 'details', label: t('common.sessionSettings.tabs.details') },
+    { id: 'details', label: identity.label },
+    ...(identity.kind === 'project' ? [{ id: 'tasks' as const, label: 'Tasks' }] : []),
     { id: 'models', label: 'Models' },
     { id: 'audio', label: t('common.sessionSettings.tabs.audio') },
     { id: 'tools', label: t('common.sessionSettings.tabs.tools') },
@@ -369,7 +379,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   const customHeader = (
     <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-2.5 bg-slate-800/60 border-b border-slate-700/40 flex-shrink-0">
       <h2 className="text-[11px] sm:text-xs font-semibold text-slate-200">
-        {t('common.sessionSettings.title')}
+        {identity.settingsLabel}
       </h2>
       <div className="flex items-center gap-1">
         {hasExportData && (
@@ -522,7 +532,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
                     displayName={
                       stream.displayName ?? stream.tabName ?? stream.windowName ?? stream.appName
                     }
-                    workspaceId={workspaceId}
                     deviceId={deviceId}
                     allowLiveWebRtcPreview={false}
                     onExpand={() => onOpenAuditStream?.(stream)}
@@ -537,15 +546,29 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             )}
           </div>
         ) : null}
+        {activeTab === 'tasks' && identity.kind === 'project' ? (
+          <ProjectSettingsTasksTab
+            projectId={identity.taskId}
+            agentId={identity.agentId || 'root-agent'}
+            deviceId={deviceId}
+            onClose={onClose}
+          />
+        ) : null}
+        {activeTab === 'name' ? (
+          <SessionNameTab
+            label={identity.label}
+            displaySessionId={displaySessionId}
+            chatTitle={chatTitle}
+            onSaveChatTitle={onSaveChatTitle}
+            renameSaving={renameSaving}
+          />
+        ) : null}
         {activeTab === 'details' || activeTab === 'session' ? (
           <SessionDetailsTab
             sessionConfigSummary={sessionConfigSummary}
             displaySessionId={displaySessionId}
             autoApproveTools={autoApproveTools}
             onAutoApproveChange={onAutoApproveChange}
-            chatTitle={chatTitle}
-            onSaveChatTitle={onSaveChatTitle}
-            renameSaving={renameSaving}
             onCloseResources={onCloseResources}
             closeResourcesLoading={closeResourcesLoading}
             hasExportData={hasExportData}
@@ -553,7 +576,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             onDeleteChat={onDeleteChat}
             deleteDisabled={deleteDisabled}
             deviceId={deviceId}
-            workspaceId={workspaceId}
           />
         ) : null}
         {activeTab === 'models' ? (

@@ -94,6 +94,44 @@ describe('TerminalMirroringDialog', () => {
     useLiveStreamStore.getState().clearAll();
   });
 
+  it('opens a dialog with the referenced PTY selected without launching a terminal', async () => {
+    const executeTool = jest.fn<any>();
+    await act(async () => {
+      render(
+        <TerminalMirroringDialog
+          {...baseProps}
+          embedded={false}
+          targetSessionId="referenced-chat"
+          agentId="referenced-agent"
+          deviceId="referenced-device"
+          allowSessionActions={false}
+          executeTool={executeTool}
+          initialTerminalSession={{
+            sessionId: 'referenced-chat',
+            streamId: 'referenced-stream',
+            terminalSessionId: 'referenced-pty',
+            agentId: 'referenced-agent',
+          }}
+        />
+      );
+    });
+    await waitFor(() => expect(screen.getByTestId('terminal-stream-view')).toBeTruthy());
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(mockUseTerminalStreamCalls).toContainEqual(
+      expect.objectContaining({
+        sessionId: 'referenced-chat',
+        streamId: 'referenced-stream',
+        terminalSessionId: 'referenced-pty',
+        agentId: 'referenced-agent',
+        enabled: true,
+        metadata: expect.objectContaining({
+          deviceId: 'referenced-device',
+        }),
+      })
+    );
+    expect(executeTool).not.toHaveBeenCalled();
+  });
+
   it('lets workspace-scoped remote terminal launches resolve the workspace agent on the backend', async () => {
     const executeTool = jest.fn<any>().mockResolvedValue({
       success: true,
@@ -108,7 +146,6 @@ describe('TerminalMirroringDialog', () => {
         <TerminalMirroringDialog
           {...baseProps}
           agentId="workspace-primary-agent"
-          workspaceId="workspace-1"
           executeTool={executeTool}
         />
       );
@@ -139,7 +176,6 @@ describe('TerminalMirroringDialog', () => {
           {...baseProps}
           targetSessionId="chat-session-2"
           agentId="root-agent"
-          workspaceId={null}
           executeTool={executeTool}
         />
       );
@@ -170,7 +206,6 @@ describe('TerminalMirroringDialog', () => {
           {...baseProps}
           targetSessionId="chat-session-3"
           agentId="root-agent"
-          workspaceId={null}
           executeTool={executeTool}
         />
       );
@@ -211,7 +246,6 @@ describe('TerminalMirroringDialog', () => {
           {...baseProps}
           targetSessionId="chat-session-4"
           agentId="root-agent"
-          workspaceId={null}
           executeTool={executeTool}
           allowOpenChatButton
           chatOpen={false}
@@ -230,7 +264,6 @@ describe('TerminalMirroringDialog', () => {
           {...baseProps}
           targetSessionId="chat-session-4"
           agentId="root-agent"
-          workspaceId={null}
           executeTool={executeTool}
           allowOpenChatButton={false}
           chatOpen
@@ -291,7 +324,6 @@ describe('TerminalMirroringDialog', () => {
           embedded={false}
           targetSessionId="chat-session-6"
           agentId="root-agent"
-          workspaceId={null}
           executeTool={executeTool}
           initialTerminalSession={terminalSessionA}
         />
@@ -364,7 +396,6 @@ describe('TerminalMirroringDialog', () => {
           embedded={false}
           targetSessionId="chat-session-5"
           agentId="root-agent"
-          workspaceId={null}
           executeTool={jest.fn<any>()}
         />
       );
@@ -392,7 +423,6 @@ describe('TerminalMirroringDialog', () => {
           embedded={false}
           targetSessionId="chat-session-7"
           agentId="root-agent"
-          workspaceId={null}
           executeTool={executeTool}
           initialTerminalSession={terminalSession}
         />

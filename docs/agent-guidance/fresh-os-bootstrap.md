@@ -1,0 +1,55 @@
+# Fresh OS setup
+
+Install the OS, run the existing bootstrap, then deploy the full app. R2 VM
+images are optional backups; routine bootstrap does not restore or replace a VM.
+
+## macOS
+
+1. Install macOS into the host's Tart VM. Complete first login as `admin`, enable
+   Remote Login and verify guest SSH from the host with its authorized key.
+   Bootstrap currently expects guest user `admin` and noninteractive sudo. Keep
+   the host's verified remote access and Tart installation available.
+2. Register the host/VM and seed its managed device identity using the existing
+   registry workflow. For an unregistered guest, infrastructure-only bootstrap
+   accepts `--ssh-host <user@host> --vm-name <name> --skip-app-install`.
+3. Run `pnpm run bootstrap:managed-mac -- --host-id <host>`. This uses the existing
+   guest, configures sizing/power/display, installs Chrome if missing, seeds a
+   missing registered runtime identity, and configures the model proxy. An
+   existing different key is preserved and rejected, never overwritten.
+4. Run the existing full managed app deploy for that device. Do not start with
+   a fast delta on a machine that has no baseline app. Complete first-run macOS
+   permissions, Chrome extension enablement and required account sign-ins;
+   verify runtime health, browser connection and stable device alias.
+
+## Windows
+
+1. Install Windows into a Hyper-V guest and complete the initial login. Use the
+   canonical runtime account `User` (`C:\Users\User`), with administrator access
+   available for PowerShell Direct/bootstrap. Register the host/VM and seed its
+   managed identity through the existing registry workflow.
+2. Set `AGLIT_MANAGED_WINDOWS_GUEST_USER` and
+   `AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD` to the installed guest's credentials.
+   Run `pnpm run bootstrap:managed-windows -- --device-id <device-id>`.
+   Bootstrap uses the existing VM, sets disk/memory/display/power policy and
+   installs Chrome if absent. The MSI must have a valid Google signature.
+3. Run the existing full managed Windows app deploy. It installs the app,
+   registered identity, native host and extension resources. Complete first
+   browser launch/extension enablement and required account sign-ins, then
+   verify app health, live browser connection and stable device alias. Existing
+   deploy readiness checks still apply; missing prerequisites fail explicitly.
+
+```mermaid
+flowchart LR
+  OS[Manual OS install and first login] --> B[Existing bootstrap scripts]
+  B --> D[Full managed app deploy]
+  D --> V[First-run permissions and browser checks]
+```
+
+`pnpm run restore:managed-mac -- --target-host <host>` preserves the old explicit
+captured-image recovery flow. It intentionally replaces the target VM. The
+`@aglit-ai/vms` restore commands remain available for other captured recoveries.
+
+Before deleting the retained R2 images, prove this sequence on a spare fresh VM
+for each platform. Script tests are useful evidence but do not prove first-run
+OS permissions, guest authentication or a live browser extension connection.
+Never reset a serving employee VM to obtain that evidence.

@@ -4,8 +4,10 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertDeployerDiskCapacity } from './managed-deployer-disk-budget.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const gitRoot = process.env.AGLIT_DEPLOY_SOURCE_GIT_ROOT?.trim() || repoRoot;
 const registryPath = path.join(
   repoRoot,
   'packages/public-api/src/worker/managed-device-registry.json'
@@ -55,11 +57,10 @@ try {
   if (selected.length === 0) throw new Error('No enabled managed Mac matches this target.');
 
   const freeBytes = fs.statfsSync(repoRoot).bavail * fs.statfsSync(repoRoot).bsize;
-  if (freeBytes < 25 * 1024 ** 3) {
-    throw new Error(
-      `Deployer has less than 25 GiB free (${Math.floor(freeBytes / 1024 ** 3)} GiB).`
-    );
-  }
+  assertDeployerDiskCapacity(freeBytes, {
+    runtimeDelta: args.includes('--runtime-delta') && noInstall,
+    dependenciesReady: fs.existsSync(path.join(repoRoot, 'node_modules')),
+  });
 
   if (requireSigning) {
     const identities = checked('Code signing identity check', 'security', [
@@ -107,19 +108,19 @@ try {
   const shallow = checked('Git history check', 'git', [
     'rev-parse',
     '--is-shallow-repository',
-  ]).stdout.trim();
+  ], { cwd: gitRoot }).stdout.trim();
   if (shallow === 'true') {
     checked(
       'Fetch complete Git history',
       'git',
       ['-c', 'gc.auto=0', 'fetch', '--unshallow', '--filter=blob:none', 'origin'],
-      { timeout: 300_000 }
+      { cwd: gitRoot, timeout: 300_000 }
     );
     if (
       checked('Git history check', 'git', [
         'rev-parse',
         '--is-shallow-repository',
-      ]).stdout.trim() !== 'false'
+      ], { cwd: gitRoot }).stdout.trim() !== 'false'
     ) {
       throw new Error('Git history is still shallow after fetch.');
     }

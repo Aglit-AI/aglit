@@ -24,7 +24,6 @@ export const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 export const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
 export const REMOTE_SESSION_MAP_STORAGE_KEY = 'aglit_remote_session_by_device';
 export const ACTIVE_REMOTE_DEVICE_STORAGE_KEY = 'aglit_active_remote_device_id';
-export const ACTIVE_REMOTE_WORKSPACE_STORAGE_KEY = 'aglit_active_remote_workspace_id';
 export const ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY = 'aglit_active_remote_chat_target_v1';
 export const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
 export const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
@@ -50,13 +49,17 @@ interface MobileVoiceSessionModuleInterface {
     agentId: string;
     sessionId: string;
     title?: string | null;
-    workspaceId?: string | null;
     deviceId?: string | null;
   }): Promise<{
     active: boolean;
     platform: string;
     sessionId?: string;
   }>;
+  updateVoiceSessionState?(options: {
+    sessionId: string;
+    speaking: boolean;
+    previewJpeg?: string;
+  }): Promise<boolean>;
   stopVoiceSession(): Promise<boolean>;
   getCurrentVoiceSession(): Promise<{
     active: boolean;
@@ -123,7 +126,6 @@ export const PRIMARY_BUILD_SHORTCUT_KEYS: BuilderShortcutKey[] = [
 export const ROOT_AGENT_ID = 'root-agent';
 export const ROOT_AGENT_NAME = 'Lucas';
 export const DEFAULT_CHAT_LANDING_AGLIT_ID = '__default__';
-export const DEFAULT_REMOTE_WORKSPACE_ID = 'default';
 export const DESKTOP_TITLE_FONT_FAMILY = 'Sora';
 export const DESKTOP_BODY_FONT_FAMILY = 'Manrope';
 export const DESKTOP_CHAT_TITLE_FONT_FAMILY = DESKTOP_TITLE_FONT_FAMILY;

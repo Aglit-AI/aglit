@@ -64,7 +64,7 @@ const EXACT_VIEWER_STATUS_INTERVAL_MS = 5_000;
 const publisherSourceKey = (value: PersistentDesktopPublisherOrchestration): string =>
   [value.deviceId, value.streamId].join('\u001f');
 const orchestrationScopeKey = (value: PersistentDesktopPublisherOrchestration): string =>
-  [value.deviceId, value.workspaceId, value.sessionId, value.agentId, value.streamId].join(
+  [value.deviceId, value.sessionId, value.agentId, value.streamId].join(
     '\u001f'
   );
 const captureKey = (value: PersistentDesktopPublisherOrchestration): string =>
@@ -102,7 +102,6 @@ const publisherScopeDetails = (request: PersistentDesktopPublisherOrchestration)
   scopeKey: publisherSourceKey(request),
   sessionId: request.sessionId,
   streamId: request.streamId,
-  workspaceId: request.workspaceId,
 });
 
 const stopHeartbeat = (reason: string) => {
@@ -482,7 +481,6 @@ const pollOrchestration = async () => {
         deviceId: request.deviceId,
         sessionId: request.sessionId,
         streamId: request.streamId,
-        workspaceId: request.workspaceId,
         scopeKey: orchestrationScopeKey(request),
         sourceScopeKey: publisherSourceKey(request),
         sessions: state.sessions.length,

@@ -46,7 +46,7 @@ export function hasAuditedSessionHandoff(input: {
 }): boolean {
   return (
     input.clarificationRequested ||
-    (input.hasStructuredTerminalCompletion && !input.hasUnresolvedTodos)
+    input.hasStructuredTerminalCompletion
   );
 }
 
@@ -102,8 +102,6 @@ type DurableReplyTimelineEntry = {
   isError?: boolean;
   arguments?: Record<string, unknown>;
   hidden?: boolean;
-  hidden_from_conversation?: boolean;
-  hiddenFromConversation?: boolean;
   metadata?: Record<string, unknown>;
 };
 
@@ -116,10 +114,6 @@ export function isVisibleAssistantReplyEntry(entry: DurableReplyTimelineEntry): 
     typeof entry.content === 'string' &&
     entry.content.trim().length > 0 &&
     entry.hidden !== true &&
-    entry.hidden_from_conversation !== true &&
-    entry.hiddenFromConversation !== true &&
-    metadata.hiddenFromConversation !== true &&
-    metadata.hidden_from_conversation !== true &&
     messageType !== 'thought' &&
     metadata.isReasoning !== true
   );

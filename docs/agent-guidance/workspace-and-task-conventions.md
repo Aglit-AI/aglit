@@ -3,7 +3,7 @@
 - Use one task branch and isolated Git worktree per coding owner. Keep master as the integration/release checkout and preserve all existing dirty, staged and untracked work. Record the base commit, branch, worktree path and owned files with the existing task. Fetch before starting and before integration; review upstream ancestry and overlapping changes rather than blindly pulling. Never force-push or rebase shared/published history.
 - After an interrupted provider run, device restart, explicit task resumption, or roughly 15 minutes idle, re-read the canonical task and recent manager/employee updates before consequential work. Check owner, status, todos, blockers, merged commits, deployment, and remaining proof; skip work already completed elsewhere. For code, fetch and compare upstream with the dirty shared checkout, then coordinate safe integration. Keep checks bounded and avoid repeating them in rapid retries with no state change.
 
-- Create worktrees from an explicit current base with a unique task branch. For bounded tasks, prefer --no-checkout plus task-local sparse checkout to avoid copying tracked proof/media/cache artifacts. Do not copy production credentials or device identities. Isolate task ports, generated sources, dist output, incremental type caches and mutable dependencies: shared symlinked workspace node_modules can still overwrite generated packages. Only a read-only package store may be reused.
+- Create worktrees from an explicit current base with a unique task branch. Every coding agent must create with --no-checkout and set task-local sparse checkout before materializing files. Include only the source/test directories needed for the task; excluding just screenshots from an otherwise full tree is insufficient. Expand sparse paths explicitly when a task needs additional source or release inputs. Do not copy production credentials or device identities. Isolate task ports, generated sources, dist output, incremental type caches and mutable dependencies: shared symlinked workspace node_modules can still overwrite generated packages. Only a read-only package store may be reused.
 - Give overlapping files and schema generation one owner. Review each coherent task commit before integration through one integration owner; resolve conflicts with both diffs visible and preserve both intended behaviors. Existing live work need not move until its owner checkpoints it. In a dirty integration checkout, inspect staged paths and use a path-limited commit for owned files: ordinary git commit includes other owners' staged changes even after scoped git add.
 - Worktree isolation does not authorize competing builds/tests. Keep resource admission and serial checks on shared devices. Remove only an exact task-owned worktree after commits and required artifacts are integrated or preserved; never remove an active owner or deploy-source checkout.
 - Never `git stash` (including `stash push`, `stash -u`, or `stash --keep-index`) to hide in-progress or other agents' working-tree files before a deploy, commit, rebase, or type-check. Leave concurrent edits in place. Commit or deploy only the files you own. If a dirty tree blocks a command, stop and coordinate; do not sweep the tree into `wip-unrelated-*` stashes.
@@ -26,16 +26,86 @@
 - For local desktop tool execution, seeding, and smoke checks, use the typed SDK over localhost HTTP. The stable supervisor endpoint is preferred; use the token from `<userData>/ipc/sdk-ipc.json` only as the localhost HTTP authorization credential, not as a reason to select IPC transport.
 - In desktop dev, `/agents/:agentId/tools/execute` is localhost-HTTP-first. IPC is a compatibility fallback only when explicitly requested with `AGLIT_SDK_TRANSPORT=ipc`; do not silently fall back to IPC after an HTTP failure.
 - When the user asks to launch, run, or smoke-test an existing task, use the direct task execution path first (`p1_task` with `action="run"` or the equivalent existing launcher). Do not build one-off scripts, alternate wrappers, or deeper runtime probes unless the direct launcher fails or the user explicitly asks for deeper debugging.
-- ICs initialize Tasks for research, debugging, investigation, implementation, reusable automation, and other trackable work; reuse an assigned employee Task. The exception applies only to managers: pure delegation and routine oversight remain in the coordination chat with `createTask=false`. Assignment, progress checks, unblocking, proof review, and forwarding results use the employee's existing task. Create a manager Task only for substantial own work beyond reviewing, with a distinct deliverable such as original analysis or an authored report. Reviewing multiple outcomes alone does not qualify. If asked why the manager chat is not a Task, explain that it is a conversational command center where the user can ask to create Projects or Tasks. Preserve any existing linked task, run, and session without creating a duplicate wrapper Task. Simple greetings, time checks, and capability descriptions also remain chats; todos are not a substitute for task records.
-- Promptly after delegation, verify real provider attachment, tool activity, and progress. A running label alone is insufficient. If the durable run failed, the provider owner is absent, or no real progress appears, immediately inspect the original run, recover with same-task `p1_employee continue`, and verify resumed activity rather than waiting for the normal two-minute oversight interval. If recovery fails, investigate the authorized runtime/model proxy and reclaim or transfer bounded unfinished work with the old owner paused. Preserve user pauses, auth/security boundaries, and deployment approval requirements; never create a duplicate task to wake an employee.
-- Manager prompt generation includes the default [manager device recovery runbook](../managed-manager-recovery.md), alongside existing recommended skills. IC prompts keep their existing skill selection. Recovery checks the assigned transport, bounded logs, health, and authenticated model proxy through existing verified access, then proves provider/tool progress on the original task. The runbook pointer grants no SSH, repair, or deployment authority.
+- Use one independently executable task per outcome and owner. Encourage delegation to authorized teammates with clear scope: implementation, PR review and sprint planning are separate tasks; unrelated features, investigations and operational fixes get separate tasks too. Keep ordinary steps and corrections in their owning task, and reuse matching tasks rather than duplicating work. Acknowledge requests and preserve required speaking, focused validation and inspected proof. Implementation delivers the scoped change and PR artifact with its evidence; review returns a verdict; planning prioritizes and assigns work. Manager notification, a receiving task, evidence transfer or administrative acceptance is not a prerequisite for independent task execution. Record only genuine technical prerequisites. Routine conversation and status replies remain chats.
+- Generally allocate execution to ICs; managers prioritize, delegate, unblock, and review. Pure delegation, status checks, and routine coordination do not initialize a manager chat as a Task: use createTask=false. If you actually perform substantive review, analysis, testing, investigation, or implementation in this chat, track that work as a Task using p1_system set_chat_title with createTask=true and name it for the actual work, for example Review chat ownership changes or Investigate delegation failure. Preserve an existing linked task, run, and session; reuse it without creating a duplicate wrapper Task. Employee follow-ups remain in their existing tasks.
+- Manager hourly standup reviews progression, stale task status, and concrete blockers using original session evidence. Take a useful authorized action and verify its result. Recover unexpected failures on the existing task; open intermediate steps alone do not justify relaunching. Preserve user pauses, ownership, approvals, and deployment boundaries.
+- Load the [manager device recovery runbook](../managed-manager-recovery.md) when diagnosing an observed runtime problem; it is not injected into every manager prompt. Use existing identity-verified access and preserve authorization boundaries.
 - Keep manager computers available for user follow-ups and emergency employee-device recovery. Delegate expensive development, builds, broad tests, browser batches and captures to healthy employees; managers must not leave local dev servers or watchers running. Use bounded local diagnostics and focused serial checks. Any necessary temporary manager validation must stop after proof is saved, preserving production, the model proxy, signer, supervisor, tunnels and active user work.
-- Use Todos only as the current agent's local execution checklist for simple ordered steps that one agent can finish in the active session. Todos do not complete themselves, do not create Tasks page entries, and must be marked done by the agent with proof as work finishes.
+- Todos record meaningful intermediate steps for auditing. Mark finished steps with a concrete completion summary and attach relevant original evidence when available. Evidence is optional at the step level; open steps preserve history and do not block replies.
 - Validate changes with the smallest relevant focused tests, type checks, lint checks, or targeted smoke checks that fit available machine resources. Run heavier product-path validation only when the user explicitly requests it or the change cannot be assessed safely with focused checks.
 - Never use `request_clarification` as task-state bookkeeping: not to keep work open, avoid cancellation, report incomplete proof, or hand unfinished work back to the user. Continue the task instead. A clarification request is valid only when a concrete user answer or unavailable external action is actually required to proceed.
-- A task may be marked completed when its acceptance criteria and todos are satisfied with proportionate evidence from the focused checks appropriate to the change.
+- Managers reconcile task completion against the requested acceptance criteria and proportionate evidence. Replies and clean provider exits preserve task status; explicit completion records a claim for audit. See [agent task auditing](../architecture/agent-task-auditing.md).
 - Feature tasks must update relevant durable documentation for new behavior or changed architecture, including sequence diagrams or flow diagrams when interactions, ownership, auth boundaries, or multi-step state transitions materially change. Documentation evidence is part of completion when applicable.
 - Never deploy, publish, promote, roll back, or change production/canary traffic unless the user explicitly asks for that deployment action in the current conversation. A request to fix, test, validate, finish, or make a feature work authorizes local implementation and validation only; it does not imply deployment authority. Before any authorized deployment, state the exact target and report the focused validation that has passed.
+
+## Sparse worktree defaults
+
+Create new coding checkouts through the repository helper:
+
+```sh
+python3 scripts/dev/create-task-worktree.py /private/tmp/aglit-my-task \
+  --branch fix/my-task --base origin/master \
+  --include packages/desktop-app/api/src/services/chat \
+  --include packages/types/src
+```
+
+`--base` is required and resolved to a commit once. Fetch and review it before creation.
+`--include` accepts literal repo-relative source/test files or directories. The versioned
+`scripts/dev/task-worktree-profile.json` adds root configuration, the helper, agent guidance
+and the development runbook. It excludes proof/media archives, coverage, tracked
+`node_modules`, dist/cache outputs and environment files, even when a selected parent
+directory contains them. A task that explicitly needs archived media can add
+`--with-proof-media`; secret/dependency/generated-output exclusions remain in force.
+
+The helper refuses an existing destination, checks disk headroom, creates with
+`--no-checkout`, writes per-worktree rules, materializes the resolved commit, and verifies
+excluded tracked files are absent. It never changes another worktree's sparse selection.
+If setup fails after creation it retains that exact new checkout for inspection rather
+than deleting data. Plain Git commands can bypass this helper: the mandatory agent rule
+is the repo convention, not a Git-wide interception hook. Do not rely on
+`core.sparseCheckout=true` alone; shared config can report true without a path file.
+
+Keep the initial checkout dependency-free. Do not copy an existing `node_modules` tree or
+repoint one checkout at another's writable dependencies. Prefer dependency-free checks
+when sufficient. When installation is required, select only the needed package and its
+workspace dependency closure, materialize its manifests/source explicitly, and use the
+package manager's supported filtered install in this checkout. Inspect the resulting
+scope and disk use; a filter does not guarantee root development dependencies disappear.
+Sparse Git rules do not constrain untracked installs. Only an immutable package store
+may be reused; generated sources, native outputs and caches remain task-local.
+
+If an older parent checkout lacks the helper, read the helper and its sibling profile
+from the reviewed base with `git show` into one unique task-owned temporary directory.
+Invoke that copy with an explicit `--repo`, `--base` and `--branch`. Do not reset or switch
+the parent checkout or substitute a full checkout. Record the helper's actual exclusion
+verification, rather than just the presence of sparse configuration.
+
+## Capture and generated-output storage
+
+Keep reusable executable helpers under the appropriate `scripts/` directory. Root
+files are reserved for repository configuration, manifests and required entrypoints.
+Use `bash scripts/dev/start-root.sh` or `scripts/dev/start-dev.bat` for the relocated
+development launchers; both resolve this checkout instead of a fixed device path.
+Historical one-off device scripts were removed during artifact cleanup and remain
+in Git history. Keep reusable agent helpers in `./agents/`; use current managed-device
+runbooks for supported operations. Never use broad process-name kills during dev startup.
+
+Keep screenshots, recordings, DOM snapshots and execution-result dumps in the owning
+task/session workspace or external artifact storage. Do not commit copies under
+`docs/remote-access/screenshots`, `.agents/proofs`, `proof` or ticket-named folders.
+Preserve authored documentation and link its original session evidence. QA scripts
+default to temporary artifact storage; set their output directory to the owning session
+when the evidence must persist. Generated development bundles and native `.build`
+caches, `.swift-cache`, coverage reports and temporary QA browser profiles are local
+outputs, not source files. Do not copy them between task checkouts.
+The pre-commit artifact check rejects staged captures and caches even when force-added;
+functional application assets and authored Markdown remain allowed. Run
+`node scripts/git/check-no-generated-artifacts.js` for the same focused staged-file check.
+
+Historical proof artifacts removed by AGLI-2721 remain in Git history. Existing authored
+documentation can link the exact historical commit when a session artifact link is
+unavailable. Deleting these entries reduces new checkout size; it does not shrink old
+Git object packs or erase captures already materialized in other active worktrees.
 
 ## Repository Workflow
 

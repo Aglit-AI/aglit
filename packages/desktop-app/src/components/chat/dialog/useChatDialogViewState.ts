@@ -282,7 +282,7 @@ export const useChatDialogViewState = ({
   const fillerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fillerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const fillerRotationIndexRef = useRef(0);
-  const FILLER_INITIAL_DELAY_MS = 3000;
+  const FILLER_INITIAL_DELAY_MS = 1200;
   const FILLER_ROTATION_INTERVAL_MS = 5000;
 
   const clearSlowTextFillers = useCallback((options: { clearText?: boolean } = {}) => {

@@ -4837,7 +4837,6 @@ const openNewChatFromTray = async (
       agent.name,
       undefined,
       undefined,
-      undefined,
       false,
       undefined,
       undefined,
@@ -10695,7 +10694,6 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
           undefined, // agentName
           undefined, // introductionPhrases
           undefined, // examplePhrases
-          undefined, // examplePhraseTagFilter
           false, // skipIntroPhrase
           undefined, // hideLiveStreams
           undefined, // summonMessage

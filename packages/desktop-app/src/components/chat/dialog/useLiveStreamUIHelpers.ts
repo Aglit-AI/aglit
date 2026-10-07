@@ -122,8 +122,8 @@ export const compareStreamCreationDesc = (a: LiveStream, b: LiveStream): number 
  * Stream thumbnail rail order: newest interactive targets first, stable desktop/file surfaces last.
  */
 export const compareStreamThumbnailOrder = (a: LiveStream, b: LiveStream): number => {
-  const aPinned = isDesktopStream(a) || isFileStream(a);
-  const bPinned = isDesktopStream(b) || isFileStream(b);
+  const aPinned = (isDesktopStream(a) && !a.registeredDeviceId) || isFileStream(a);
+  const bPinned = (isDesktopStream(b) && !b.registeredDeviceId) || isFileStream(b);
   if (aPinned !== bPinned) {
     return Number(aPinned) - Number(bPinned);
   }
@@ -374,6 +374,15 @@ export type CollapsedPreviewClickAction =
   | 'open-desktop-fullscreen'
   | 'none';
 
+export function shouldOpenCollapsedPreviewHistory(stream: LiveStream): boolean {
+  // Capture completion does not mean a browser tab or app window has closed.
+  // Exact target activation still enforces the original session's ownership.
+  return (
+    (stream.status === 'ended' || stream.status === 'error') &&
+    resolveCollapsedPreviewClickAction(stream) !== 'focus-target'
+  );
+}
+
 export function resolveCollapsedPreviewClickAction(
   stream: LiveStream | null | undefined
 ): CollapsedPreviewClickAction {
@@ -390,6 +399,31 @@ export function resolveCollapsedPreviewClickAction(
     return 'open-desktop-fullscreen';
   }
   return 'focus-target';
+}
+
+/** Compact visual thumbnails show the computer while retaining the clicked focus target. */
+export function resolveCollapsedPreviewExpansionTarget({
+  stream,
+  desktopStream,
+  isCompactViewport,
+}: {
+  stream: LiveStream;
+  desktopStream: LiveStream | null;
+  isCompactViewport: boolean;
+}): LiveStream | null {
+  if (!isCompactViewport || resolveCollapsedPreviewClickAction(stream) !== 'focus-target') {
+    return stream;
+  }
+  // Never substitute another chat's desktop. Null tells the caller to start this chat's capture.
+  if (
+    !desktopStream ||
+    !isDesktopStream(desktopStream) ||
+    !isStreamRunning(desktopStream) ||
+    (stream.sessionId && desktopStream.sessionId && stream.sessionId !== desktopStream.sessionId)
+  ) {
+    return null;
+  }
+  return desktopStream;
 }
 
 export function shouldMountCollapsedPreviewActivityDialog({
@@ -558,16 +592,33 @@ export function getSessionFileActivityCollapsedStreams(
 
 export function getCompactPublicCollapsedStreams(
   orderedStreams: readonly LiveStream[],
-  fileActivityStreams: readonly LiveStream[]
+  fileActivityStreams: readonly LiveStream[],
+  { includeDesktop = true }: { includeDesktop?: boolean } = {}
 ): LiveStream[] {
-  const files = [...fileActivityStreams];
-  const desktop =
-    orderedStreams.find(stream => isRunningDesktopLiveStream(stream)) ??
-    orderedStreams.find(stream => isDesktopStream(stream) && canRenderInLiveStreamSurface(stream));
-  if (!desktop || files.some(stream => stream.streamId === desktop.streamId)) {
-    return files.sort(compareStreamThumbnailOrder);
-  }
-  return [desktop, ...files].sort(compareStreamThumbnailOrder);
+  const navigation = collapseTerminalStreamsToLatest(
+    orderedStreams.filter(
+      stream =>
+        (!isDesktopStream(stream) || Boolean(stream.registeredDeviceId)) &&
+        !isFileStream(stream) &&
+        !isSessionFileActivityStream(stream) &&
+        canRenderInLiveStreamSurface(stream)
+    )
+  );
+  const desktop = includeDesktop
+    ? (orderedStreams.find(
+        stream => !stream.registeredDeviceId && isRunningDesktopLiveStream(stream)
+      ) ??
+      orderedStreams.find(
+        stream =>
+          !stream.registeredDeviceId &&
+          isDesktopStream(stream) &&
+          canRenderInLiveStreamSurface(stream)
+      ))
+    : null;
+  const previews = [...navigation, ...fileActivityStreams];
+  if (desktop && !previews.some(stream => stream.streamId === desktop.streamId))
+    previews.push(desktop);
+  return previews.sort(compareStreamThumbnailOrder);
 }
 
 export function shouldShowCollapsedStreamPreviews({

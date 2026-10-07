@@ -48,7 +48,6 @@ export type DeepLinkTarget =
       sessionId: string;
       mode: ChatModeParam | null;
       deviceId?: string | null;
-      workspaceId?: string | null;
       audit?: boolean;
       loginToken?: string | null;
       followUp?: string | null;
@@ -58,7 +57,6 @@ export type DeepLinkTarget =
       taskId: string;
       agentId?: string | null;
       deviceId?: string | null;
-      workspaceId?: string | null;
     }
   | {
       type: 'remote-surface';
@@ -70,7 +68,6 @@ export type DeepLinkTarget =
       agentId?: string | null;
       deviceId?: string | null;
       mode: ChatModeParam;
-      workspaceId?: string | null;
     }
   | null;
 
@@ -97,7 +94,6 @@ export function parseDeepLink(url: string): DeepLinkTarget {
     const modeParam = readQueryParam(queryParams.mode);
     const mode = isValidChatModeParam(modeParam) ? modeParam : null;
     const deviceId = readQueryParam(queryParams.deviceId) ?? null;
-    const workspaceId = readQueryParam(queryParams.workspaceId) ?? null;
     const audit = readQueryParam(queryParams.audit) === '1';
     const loginToken = readQueryParam(queryParams.loginToken) ?? null;
     const followUp = readQueryParam(queryParams.followup) ?? null;
@@ -109,7 +105,6 @@ export function parseDeepLink(url: string): DeepLinkTarget {
         taskId,
         agentId: readQueryParam(queryParams.agentId) ?? null,
         deviceId,
-        workspaceId,
       };
     }
 
@@ -121,7 +116,6 @@ export function parseDeepLink(url: string): DeepLinkTarget {
         agentId: agentIdFromPath || agentIdFromQuery || null,
         deviceId,
         mode: mode ?? DEFAULT_VOICE_CHAT_MODE,
-        workspaceId,
       };
     }
 
@@ -133,7 +127,6 @@ export function parseDeepLink(url: string): DeepLinkTarget {
         agentId: agentIdFromPath || agentIdFromQuery || null,
         deviceId,
         mode: mode ?? DEFAULT_TEXT_CHAT_MODE,
-        workspaceId,
       };
     }
 
@@ -142,30 +135,20 @@ export function parseDeepLink(url: string): DeepLinkTarget {
         type: 'start',
         deviceId,
         mode: mode ?? DEFAULT_TEXT_CHAT_MODE,
-        workspaceId,
       };
     }
 
-    if (host === 'devices' && pathParts.length >= 4) {
-      const [deviceIdFromPath, workspacesSegment, workspaceIdFromPath, chatsSegment] = pathParts;
-      if (
-        typeof deviceIdFromPath === 'string' &&
-        deviceIdFromPath.trim().length > 0 &&
-        workspacesSegment === 'workspaces' &&
-        typeof workspaceIdFromPath === 'string' &&
-        workspaceIdFromPath.trim().length > 0 &&
-        chatsSegment === 'chats'
-      ) {
-        const sessionIdFromPath = pathParts[4];
+    if (host === 'employees' && pathParts.length >= 2) {
+      const [deviceIdFromPath, chatsSegment, sessionIdFromPath] = pathParts;
+      if (deviceIdFromPath.trim() && chatsSegment === 'chats') {
         const agentIdFromQuery = readQueryParam(queryParams.agentId);
-        if (typeof sessionIdFromPath === 'string' && sessionIdFromPath.trim().length > 0) {
+        if (sessionIdFromPath?.trim()) {
           return {
             type: 'session',
-            agentId: agentIdFromQuery || 'root-agent',
+            agentId: agentIdFromQuery || '',
             sessionId: sessionIdFromPath.trim(),
             mode,
             deviceId: deviceIdFromPath.trim(),
-            workspaceId: workspaceIdFromPath.trim(),
             audit,
             loginToken,
             followUp,
@@ -176,7 +159,6 @@ export function parseDeepLink(url: string): DeepLinkTarget {
           ...(agentIdFromQuery ? { agentId: agentIdFromQuery } : {}),
           deviceId: deviceIdFromPath.trim(),
           mode: mode ?? DEFAULT_TEXT_CHAT_MODE,
-          workspaceId: workspaceIdFromPath.trim(),
         };
       }
     }
@@ -208,7 +190,6 @@ export function parseDeepLink(url: string): DeepLinkTarget {
       sessionId,
       mode,
       deviceId,
-      workspaceId,
       audit,
       loginToken,
       followUp,

@@ -28,6 +28,7 @@ export type DeviceRegistration = {
     cpuCores?: number;
     memoryGb?: number;
     storageGb?: number;
+    storageFreeGb?: number;
     battery?: {
       available?: boolean;
       status?: 'unknown' | 'not_supported';
@@ -88,6 +89,7 @@ export type PublicRemoteBootstrapPayload = {
       cpuCores?: number;
       memoryGb?: number;
       storageGb?: number;
+      storageFreeGb?: number;
       battery?: DeviceSpecs['battery'];
     };
     lastSeen?: string;
@@ -130,6 +132,7 @@ export interface RemoteChatEnv {
   USER_TUNNELS: KVNamespace;
   USER_SESSIONS: KVNamespace;
   REALTIME_SESSION_STATE?: DurableObjectNamespace;
+  TEAM_ACCESS_STATE?: DurableObjectNamespace;
   SCOPED_REMOTE_DEVICES?: KVNamespace;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   SESSION_HMAC_SECRET?: string;

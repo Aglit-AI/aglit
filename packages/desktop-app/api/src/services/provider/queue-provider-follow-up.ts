@@ -3,6 +3,7 @@ import * as path from 'path';
 import { readFirstSessionTimelineMatches } from '../chat/session-timeline-log';
 import { runIdempotentQueuedChatMessage } from '../tool/first-party-providers/system/tools/chat-queue-idempotency';
 import { persistRequestAttachments } from './request-attachments';
+import type { FollowUpDispatcher } from '../chat/follow-up-dispatcher';
 
 /** The HTTP/SSE active-provider path must preserve the same turn on tunnel retries. */
 export async function queueProviderFollowUp(options: {
@@ -15,6 +16,7 @@ export async function queueProviderFollowUp(options: {
   metadata: Record<string, unknown>;
   logMessage: (metadata: Record<string, unknown>) => Promise<void>;
   deliver: (message: string) => void;
+  dispatcher: FollowUpDispatcher;
 }): Promise<void> {
   const { agentId, sessionId, sessionPath, messageId, message } = options;
   await runIdempotentQueuedChatMessage(
@@ -45,12 +47,23 @@ export async function queueProviderFollowUp(options: {
         : message;
       // Queue before the timeline acknowledgement. The mailbox deduplicates the same ID
       // if logging fails; never acknowledge text while silently dropping its attachments.
+      const intent = await options.dispatcher.prepare({
+        agentId,
+        sessionId,
+        sessionPath,
+        messageId,
+        userInitiated: true,
+      });
       options.deliver(deliveryMessage);
       await options.logMessage({
         ...options.metadata,
         messageId,
         clientMessageId: messageId,
         ...(attachments.length ? { attachments } : {}),
+      });
+      await options.dispatcher.ready(intent);
+      await options.dispatcher.dispatch(intent).catch(error => {
+        console.warn('[ProviderFollowUp] Follow-up remains durably pending', error);
       });
       return { content: [] };
     }

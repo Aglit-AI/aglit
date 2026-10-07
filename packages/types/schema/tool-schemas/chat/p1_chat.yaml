@@ -38,6 +38,15 @@ $defs:
     type: object
     additionalProperties: true
     properties:
+      workspaceId:
+        type: string
+        description: Persisted owning workspace. Presentation linkage never grants access.
+      deviceId:
+        type: string
+        description: Persisted owning device. Presentation linkage never grants access.
+      defaultStarred:
+        type: boolean
+        description: Canonical stand-up designation. The authenticated user's persisted explicit star choice, including false, takes precedence.
       reasoningEffortOverride:
         type: [string, 'null']
         enum: [low, medium, high, xhigh, null]
@@ -82,6 +91,20 @@ $defs:
         description: Suggested example phrases while awaiting first user message.
         items:
           type: string
+      remoteAuth:
+        type: object
+        additionalProperties: true
+        description: Persisted authenticated remote-user context. Identity fields are not outbound-email authorization; prefer current verified settings and preserve later user opt-outs.
+        properties:
+          userEmail:
+            type: string
+            description: Authenticated sender identity; never infer permission to notify from identity alone.
+          emailNotificationsEnabled:
+            type: boolean
+            description: Explicit opt-in for automatic email updates from this remotely authenticated chat. Absence is not an opt-in. A separate authenticated request for a particular email retains its own recipient/purpose authorization.
+      requestedByEmail:
+        type: string
+        description: Persisted initiating user identity, not automatic email consent.
       participantEmails:
         type: array
         description: Emails invited to send messages in this chat.
@@ -343,9 +366,6 @@ $defs:
       provider:
         type: string
         description: Provider.
-      hiddenFromConversation:
-        type: boolean
-        description: Hidden from conversation.
       source:
         type: string
         enum:

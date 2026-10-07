@@ -13,6 +13,7 @@ import {
 } from '@aglit-ai/types';
 import {
   AlertTriangle,
+  Filter,
   FlaskConical,
   GitBranch,
   Globe,
@@ -26,7 +27,14 @@ import {
 
 import { isRemoteAccessAuthReady } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
+import {
+  chatStarIdentity,
+  isChatStarred,
+  resolveChatStarRef,
+  useChatStars,
+} from '../hooks/useChatStars';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
+import { useRecentChatFilters } from '../hooks/useRecentChatFilters';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
@@ -58,16 +66,29 @@ import {
 import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProjection';
 import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sessionParticipants';
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
-import {
-  EmployeeStreamThumbnail,
-  resolveEmployeeDesktopPreview,
-} from './aglit/EmployeeStreamThumbnail';
+import { AnchoredMenu } from './AnchoredMenu';
+import { EmployeeStreamThumbnail } from './aglit/EmployeeStreamThumbnail';
 import type { RemoteHeaderDeviceOption } from './aglit/RemoteDeviceSelector';
-import { toEmployeeNameFromDevice } from './aglit/RemoteWorkspaceDeviceSelector';
 import { stripPastedTags } from './chat/PastedContentInput';
+import { PendingApprovalsButton } from './chat/PendingApprovalsButton';
 import { ActiveChatIndicator } from './chat/multi-chat/ActiveChatIndicator';
+import { ChatStarButton } from './chat/shared/ChatStarButton';
 import { resolveToolReason } from './chat/utils/toolReason';
+import {
+  DEFAULT_RECENT_CHAT_FILTERS,
+  type RecentChatFilters,
+  type RecentChatScope,
+  type RecentChatTaskMetadata,
+  matchesRecentChatFilters,
+  matchesRecentChatParticipants,
+  matchesRecentChatScope,
+  matchesRecentChatSearch,
+  recentChatTaskMetadata,
+} from './recentChatFilters';
 import { SecureImage } from './shared/SecureMedia';
+import { ApprovalOversightLauncher } from './ApprovalOversightLauncher';
+import { TaskSprintFilter } from './tasks/TaskSprintFilter';
+import { planningCycleDate } from './tasks/taskTimelineDate';
 
 const isElectronDesktopShell = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
@@ -93,6 +114,24 @@ interface ActivePausedAction {
 
 const isSessionEntryActive = (session?: ActiveSessionEntry) => {
   return deriveSessionActivityState(session).isRunActive;
+};
+
+const isSummaryActive = (summary: P1ChatConversationSummary): boolean => {
+  const context = summary.sessionContext as Record<string, unknown> | undefined;
+  return deriveSessionActivityState({
+    status:
+      summary.status === 'completed'
+        ? 'ended'
+        : summary.status === 'active' || summary.status === 'paused'
+          ? 'active'
+          : undefined,
+    executionStatus:
+      summary.executionStatus ??
+      (typeof context?.executionStatus === 'string' ? context.executionStatus : undefined),
+    hasPendingApproval: summary.hasPendingApproval === true,
+    awaitingUserMessage:
+      summary.awaitingUserMessage === true || context?.awaitingUserMessage === true,
+  }).isRunActive;
 };
 
 export type CustomConversationTag =
@@ -336,8 +375,7 @@ const chatsMatchAttention = (chats: MiniChatDescriptor[], data: unknown): boolea
     chat =>
       chat.sessionId === event.sessionId &&
       chat.agentId === event.agentId &&
-      chat.deviceId === event.deviceId &&
-      chat.workspaceId === event.workspaceId
+      chat.deviceId === event.deviceId
   );
 };
 
@@ -549,16 +587,8 @@ const isVisibleToolExecutionRecord = (
   if (!tool || typeof tool !== 'object') {
     return false;
   }
-  if (tool.hiddenFromConversation === true) {
-    return false;
-  }
-  const metadata =
-    tool.metadata && typeof tool.metadata === 'object'
-      ? (tool.metadata as Record<string, unknown>)
-      : null;
-  return !(
-    metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true
-  );
+
+  return true;
 };
 
 const extractPreviewFramePathFromMeta = (
@@ -682,7 +712,7 @@ const resolvePreviewFramePathFromToolExecutions = (
 
 const resolveLatestVisibleToolReason = (
   toolExecutions?: ToolExecutionRecord[]
-): string | undefined => {
+): { text: string; timestamp: number | null } | undefined => {
   if (!toolExecutions || toolExecutions.length === 0) {
     return undefined;
   }
@@ -698,7 +728,7 @@ const resolveLatestVisibleToolReason = (
     }
     const reason = resolveToolReason(execution);
     if (reason) {
-      return reason;
+      return { text: reason, timestamp: toTimestampMs(execution.timestamp) };
     }
   }
 
@@ -755,8 +785,10 @@ const resolveRecentConversationPreviewParts = (
       firstMessage = liveFirstUserMessage.content.trim();
     }
 
+    let latestTimestamp: number | null = null;
     if (liveLatestAssistantMessage?.content) {
       latestMessage = liveLatestAssistantMessage.content.trim();
+      latestTimestamp = toTimestampMs(liveLatestAssistantMessage.timestamp);
       const messageMetadata =
         liveLatestAssistantMessage.metadata &&
         typeof liveLatestAssistantMessage.metadata === 'object'
@@ -765,18 +797,30 @@ const resolveRecentConversationPreviewParts = (
       latestIsReasoning =
         liveLatestAssistantMessage.messageType === 'thought' ||
         messageMetadata?.isReasoning === true;
-    } else {
-      const liveDialogContent = pickNonEmptyString(liveContext?.lastDialogContent);
-      const liveDialogKind =
-        typeof liveContext?.lastDialogKind === 'string' ? liveContext.lastDialogKind : undefined;
-      const liveToolReason = resolveLatestVisibleToolReason(conversation.toolExecutions);
-      if (liveDialogContent) {
-        latestMessage = liveDialogContent;
-        latestIsReasoning = liveDialogKind === 'reasoning';
-      } else if (liveToolReason) {
-        latestMessage = liveToolReason;
-        latestIsReasoning = false;
-      }
+    }
+
+    const liveDialogContent = pickNonEmptyString(liveContext?.lastDialogContent);
+    const liveDialogTimestamp = toTimestampMs(liveContext?.lastDialogUpdatedAt);
+    if (
+      liveDialogContent &&
+      (!liveLatestAssistantMessage ||
+        (liveDialogTimestamp !== null &&
+          (latestTimestamp === null || liveDialogTimestamp > latestTimestamp)))
+    ) {
+      latestMessage = liveDialogContent;
+      latestIsReasoning = liveContext?.lastDialogKind === 'reasoning';
+      latestTimestamp = liveDialogTimestamp;
+    }
+
+    const liveToolReason = resolveLatestVisibleToolReason(conversation.toolExecutions);
+    if (
+      liveToolReason &&
+      ((!liveLatestAssistantMessage && !liveDialogContent) ||
+        (liveToolReason.timestamp !== null &&
+          (latestTimestamp === null || liveToolReason.timestamp > latestTimestamp)))
+    ) {
+      latestMessage = liveToolReason.text;
+      latestIsReasoning = false;
     }
   }
 
@@ -854,8 +898,7 @@ interface RecentConversationsPanelProps {
   compact?: boolean;
   employeeStreams?: readonly RemoteHeaderDeviceOption[];
   selectedEmployeeDeviceId?: string;
-  selectedEmployeeWorkspaceId?: string;
-  onEmployeeSelect?: (deviceId: string, workspaceId: string) => void;
+  onEmployeeSelect?: (deviceId: string, agentId: string) => void;
 }
 
 type ConversationSearchDeepLinkEventDetail = {
@@ -876,9 +919,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   includeTaskConversations = true,
   hideHeader = false,
   compact = false,
-  employeeStreams = [],
   selectedEmployeeDeviceId,
-  selectedEmployeeWorkspaceId,
   onEmployeeSelect,
 }: RecentConversationsPanelProps) {
   const { t } = useTypedTranslation();
@@ -888,6 +929,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const { connectionState } = useActiveSessionsConnectionState();
   const sseConnected = connectionState === 'connected';
   const summaries = useSessionHistoryStore(state => state.summaries);
+  const defaultSummaries = useSessionHistoryStore(state => state.defaultSummaries);
   const hasMore = useSessionHistoryStore(state => state.hasMore);
   const loading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
@@ -897,13 +939,49 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const isRemoteWorkspaceContext = React.useMemo(() => {
     return getRemoteRuntime().enabled;
   }, []);
-  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
-  const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
-  const effectiveRemoteWorkspaceId = remoteScopeWorkspaceId || remoteRouteWorkspaceId;
   const effectiveRemoteDeviceId = remoteScopeDeviceId || remoteRouteDeviceId;
-  const isSharedRemoteWorkspaceContext = Boolean(effectiveRemoteWorkspaceId);
+  const selectedEmployeeScope = React.useMemo(
+    () => ({
+      deviceId:
+        selectedEmployeeDeviceId?.trim() ||
+        (isRemoteWorkspaceContext ? effectiveRemoteDeviceId : null),
+      agentId: agentId?.trim() || null,
+    }),
+    [
+      selectedEmployeeDeviceId,
+      effectiveRemoteDeviceId,
+      isRemoteWorkspaceContext,
+      agentId,
+    ]
+  );
+  const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
+  const { filters, updateFilters } = useRecentChatFilters(remoteAccountLabel);
+  const employeeScope = React.useMemo<RecentChatScope>(
+    () => (filters.employee === 'selected' ? selectedEmployeeScope : {}),
+    [filters.employee, selectedEmployeeScope]
+  );
+  const matchesParticipants = React.useCallback(
+    (summary: P1ChatConversationSummary) =>
+      !isRemoteWorkspaceContext ||
+      matchesRecentChatParticipants(summary, filters.participants, remoteAccountLabel),
+    [isRemoteWorkspaceContext, filters.participants, remoteAccountLabel]
+  );
+  const [filtersOpen, setFiltersOpen] = React.useState(false);
+  const filterButtonRef = React.useRef<HTMLButtonElement>(null);
+  const closeFilterMenu = React.useCallback(() => {
+    setFiltersOpen(false);
+    filterButtonRef.current?.focus();
+  }, []);
+  const [taskFilterState, setTaskFilterState] = React.useState<{
+    scope: string;
+    value: Record<string, RecentChatTaskMetadata>;
+  }>({ scope: '', value: {} });
+  const taskFilterScope = JSON.stringify([remoteAccountLabel, employeeScope]);
+  const taskFilterMetadata = taskFilterState.scope === taskFilterScope ? taskFilterState.value : {};
+  const currentCycleStartDate = planningCycleDate(new Date());
+  const isSharedRemoteWorkspaceContext = isRemoteWorkspaceContext;
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
   const remoteWorkspaceAuthReady =
     !isSharedRemoteWorkspaceContext || remoteScopeAuthReady || isRemoteAccessAuthReady();
@@ -938,8 +1016,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         remote: true,
         accountDevices,
         deviceId: effectiveRemoteDeviceId?.trim() || null,
-        workspaceId: effectiveRemoteWorkspaceId?.trim() || null,
         agentId: normalizedAgentId,
+        employeeScope,
       });
     }
 
@@ -950,9 +1028,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }, [
     agentId,
     effectiveRemoteDeviceId,
-    effectiveRemoteWorkspaceId,
     isRemoteWorkspaceContext,
     accountDevices,
+    employeeScope,
   ]);
   const lastIdentityFetchKeyRef = React.useRef<string | null>(null);
   const [requestedLimit, setRequestedLimit] = React.useState(RECENT_CONVERSATIONS_PAGE_SIZE);
@@ -979,9 +1057,18 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       try {
         const result = await loadRecentConversations(
           limit,
-          agentId?.trim() || undefined,
+          filters.employee === 'selected' ? agentId?.trim() || undefined : undefined,
           normalizedOffset,
-          options?.force ? { force: true } : undefined
+          {
+            ...(options?.force ? { force: true } : {}),
+            ...(isRemoteWorkspaceContext && employeeScope.deviceId
+              ? {
+                  employeeScope: {
+                    deviceId: employeeScope.deviceId,
+                  },
+                }
+              : {}),
+          }
         );
         console.debug('[RecentConversationsPanel] fetchSummaries:done', {
           requestId,
@@ -1001,10 +1088,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     },
     [
       agentId,
+      filters.employee,
       isRemoteWorkspaceContext,
       isSharedRemoteWorkspaceContext,
       loadRecentConversations,
       remoteWorkspaceAuthReady,
+      employeeScope,
     ]
   );
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
@@ -1013,45 +1102,53 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const getStoreActivityState = useSessionStreamingStore(state => state.getActivityState);
   const conversations = useSessionConversationStore(state => state.conversations);
   const [searchResults, setSearchResults] = React.useState<ConversationSearchResult[]>([]);
+  const [searchResultScope, setSearchResultScope] = React.useState<string | null>(null);
+  const searchGenerationRef = React.useRef(0);
+  const searchIdentityRef = React.useRef(recentConversationsIdentityKey);
+  searchIdentityRef.current = recentConversationsIdentityKey;
   const [taskPresentationBySessionId, setTaskPresentationBySessionId] = React.useState<
     Record<string, PersistedTaskPresentationMetadata>
   >({});
   const attemptedTaskPresentationIdsRef = React.useRef(new Set<string>());
   const taskPresentationCandidates = React.useMemo(
     () => [
-      ...summaries,
-      ...customEntries.map(entry => entry.summary),
+      ...summaries.filter(summary => matchesRecentChatScope(summary, employeeScope)),
+      ...customEntries
+        .map(entry => entry.summary)
+        .filter(summary => matchesRecentChatScope(summary, employeeScope)),
+      ...(defaultSummaries ?? []).filter(summary => matchesRecentChatScope(summary, employeeScope)),
       ...searchResults.map(result => ({
         id: result.sessionId,
         agentId: result.agentId,
-        sessionContext: undefined,
+        sessionContext: {
+          deviceId: employeeScope.deviceId,
+        },
       })),
     ],
-    [customEntries, searchResults, summaries]
+    [customEntries, searchResults, summaries, defaultSummaries, employeeScope]
   );
   React.useEffect(() => {
     let cancelled = false;
+    let settled = false;
     const pending = taskPresentationCandidates.flatMap(summary => {
       const taskId = resolveSessionTaskId({
         id: summary.id,
         sessionContext: summary.sessionContext as SessionConversation['sessionContext'],
       });
-      if (!taskId || attemptedTaskPresentationIdsRef.current.has(taskId)) {
+      const lookupKey = JSON.stringify([taskFilterScope, summary.id, taskId]);
+      if (!taskId || attemptedTaskPresentationIdsRef.current.has(lookupKey)) {
         return [];
       }
-      attemptedTaskPresentationIdsRef.current.add(taskId);
+      attemptedTaskPresentationIdsRef.current.add(lookupKey);
       const context = summary.sessionContext as Record<string, unknown> | undefined;
       return [
         {
           sessionId: summary.id,
           taskId,
+          lookupKey,
           agentId: summary.agentId,
           deviceId:
             typeof context?.deviceId === 'string' ? context.deviceId : effectiveRemoteDeviceId,
-          workspaceId:
-            typeof context?.workspaceId === 'string'
-              ? context.workspaceId
-              : effectiveRemoteWorkspaceId,
         },
       ];
     });
@@ -1067,9 +1164,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           args: { action: 'get', taskId: candidate.taskId },
           x_aglit_ai_tool_reason: 'UI: Resolve recent task title',
           x_aglit_ai_risk_score: 10,
-          hiddenFromConversation: true,
           ...(candidate.agentId ? { agentId: candidate.agentId } : {}),
-          ...(candidate.workspaceId ? { workspaceId: candidate.workspaceId } : {}),
           ...(candidate.deviceId ? { deviceId: candidate.deviceId } : {}),
         });
         if (!result.success) {
@@ -1078,10 +1173,17 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         return {
           sessionId: candidate.sessionId,
           metadata: readPersistedTaskPresentationMetadata(result.data?.task),
+          filters: recentChatTaskMetadata(result.data?.task),
         };
       })
     ).then(resolved => {
       if (cancelled) return;
+      settled = true;
+      setTaskFilterState(previous => {
+        const next = previous.scope === taskFilterScope ? { ...previous.value } : {};
+        for (const item of resolved) if (item) next[item.sessionId] = item.filters;
+        return { scope: taskFilterScope, value: next };
+      });
       setTaskPresentationBySessionId(previous => {
         const next = { ...previous };
         for (const item of resolved) {
@@ -1094,8 +1196,16 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     });
     return () => {
       cancelled = true;
+      if (!settled)
+        for (const candidate of pending)
+          attemptedTaskPresentationIdsRef.current.delete(candidate.lookupKey);
     };
-  }, [effectiveRemoteDeviceId, effectiveRemoteWorkspaceId, taskPresentationCandidates]);
+  }, [
+    effectiveRemoteDeviceId,
+    taskPresentationCandidates,
+    employeeScope,
+    taskFilterScope,
+  ]);
   const dockChats = useWebChatDockStore(state => state.chats);
   const streamingSessionEntries = React.useMemo(
     () => Object.entries(activeSessionsMap),
@@ -1359,25 +1469,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         title: taskTitle || resolveRowTitle(summary, summary.title),
       };
       // History supplies a display fallback only before the shared lifecycle store has a record.
-      const summaryStatus = summary.status;
-      const summaryContext = summary.sessionContext as Record<string, unknown> | undefined;
-      const executionStatus =
-        summary.executionStatus ??
-        (typeof summaryContext?.executionStatus === 'string'
-          ? summaryContext.executionStatus
-          : undefined);
-      const isActiveFromSummary = deriveSessionActivityState({
-        status:
-          summaryStatus === 'completed'
-            ? 'ended'
-            : summaryStatus === 'active' || summaryStatus === 'paused'
-              ? 'active'
-              : undefined,
-        executionStatus,
-        hasPendingApproval: summary.hasPendingApproval === true,
-        awaitingUserMessage:
-          summary.awaitingUserMessage === true || summaryContext?.awaitingUserMessage === true,
-      }).isRunActive;
+      const isActiveFromSummary = isSummaryActive(summary);
       entries.set(summary.id, {
         summary: normalizedSummary,
         isActive:
@@ -1540,6 +1632,23 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     () =>
       displaySummaries.filter(entry => {
         if (
+          !matchesRecentChatScope(entry.summary, employeeScope) ||
+          !matchesParticipants(entry.summary) ||
+          !matchesRecentChatFilters(
+            entry.summary,
+            entry.isActive,
+            taskFilterMetadata[entry.summary.id],
+            filters,
+            currentCycleStartDate,
+            getLastMessageActivityMs(
+              entry.summary,
+              entry.activeEntry,
+              conversations[entry.summary.id]
+            )
+          )
+        )
+          return false;
+        if (
           !includeTaskConversations &&
           isTaskLinkedConversation(entry.summary, conversations[entry.summary.id])
         ) {
@@ -1561,8 +1670,90 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         );
         return Boolean(previewText);
       }),
-    [conversations, displaySummaries, includeTaskConversations]
+    [
+      conversations,
+      displaySummaries,
+      matchesParticipants,
+      includeTaskConversations,
+      employeeScope,
+      taskFilterMetadata,
+      filters,
+      currentCycleStartDate,
+    ]
   );
+  const stars = useChatStars(isRemoteWorkspaceContext && remoteWorkspaceAuthReady, summaries, {
+    deviceId: effectiveRemoteDeviceId,
+  });
+  const starRefFor = (summary: P1ChatConversationSummary) =>
+    resolveChatStarRef(summary, {
+      deviceId: effectiveRemoteDeviceId,
+    });
+  const starredSummaries = React.useMemo(() => {
+    if (!stars.ready) return [];
+    const entries = [
+      ...displaySummaries.map(entry => entry.summary),
+      ...(defaultSummaries ?? []),
+      ...stars.hydrated,
+    ];
+    const unique = new Map<string, P1ChatConversationSummary>();
+    for (const summary of entries) {
+      if (
+        !matchesRecentChatScope(summary, employeeScope) ||
+        !matchesParticipants(summary) ||
+        (!includeTaskConversations &&
+          isTaskLinkedConversation(summary, conversations[summary.id])) ||
+        !matchesRecentChatFilters(
+          summary,
+          isSummaryActive(summary),
+          taskFilterMetadata[summary.id],
+          filters,
+          currentCycleStartDate,
+          getLastMessageActivityMs(summary, undefined, conversations[summary.id])
+        )
+      )
+        continue;
+      const ref = resolveChatStarRef(summary, {
+        deviceId: effectiveRemoteDeviceId,
+      });
+      if (ref && isChatStarred(summary, ref, stars.choices))
+        unique.set(chatStarIdentity(ref), summary);
+    }
+    return Array.from(unique.values());
+  }, [
+    displaySummaries,
+    matchesParticipants,
+    stars.ready,
+    defaultSummaries,
+    stars.hydrated,
+    stars.choices,
+    effectiveRemoteDeviceId,
+    employeeScope,
+    includeTaskConversations,
+    conversations,
+    taskFilterMetadata,
+    filters,
+    currentCycleStartDate,
+  ]);
+  const renderStar = (
+    summary: P1ChatConversationSummary,
+    displayTitle: string,
+    overlay = false
+  ) => {
+    const ref = starRefFor(summary);
+    if (!isRemoteWorkspaceContext || !ref) return null;
+    const starred = stars.ready && isChatStarred(summary, ref, stars.choices);
+    return (
+      <ChatStarButton
+        title={displayTitle}
+        overlay={overlay}
+        starred={starred}
+        disabled={!stars.ready || stars.pending.includes(chatStarIdentity(ref))}
+        onToggle={() => {
+          void stars.setStarred(ref, !starred);
+        }}
+      />
+    );
+  };
   const receiptChats = React.useMemo(() => {
     if (!isRemoteWorkspaceContext || !remoteWorkspaceAuthReady) return [];
     return visibleDisplaySummaries.flatMap(({ summary }) => {
@@ -1570,10 +1761,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       const deviceId =
         (typeof context?.deviceId === 'string' && context.deviceId.trim()) ||
         effectiveRemoteDeviceId;
-      const workspaceId =
-        (typeof context?.workspaceId === 'string' && context.workspaceId.trim()) ||
-        effectiveRemoteWorkspaceId;
-      if (!deviceId || !workspaceId || !summary.agentId?.trim()) return [];
+      if (!deviceId || !summary.agentId?.trim()) return [];
       return [
         {
           sessionId: summary.id,
@@ -1581,7 +1769,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           title: summary.title,
           participants: [],
           deviceId,
-          workspaceId,
         } satisfies MiniChatDescriptor,
       ];
     });
@@ -1590,7 +1777,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     isRemoteWorkspaceContext,
     remoteWorkspaceAuthReady,
     effectiveRemoteDeviceId,
-    effectiveRemoteWorkspaceId,
   ]);
   const receiptScopeKey = receiptChats
     .map(chat => {
@@ -1890,38 +2076,135 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   */
 
   // Search functionality
-  const runConversationSearch = React.useCallback(async (queryInput: string) => {
-    const query = queryInput.trim();
-    if (!query) {
-      setSearchResults([]);
-      setShowSearchResults(false);
-      setIsSearching(false);
-      return;
-    }
+  const runConversationSearch = React.useCallback(
+    async (queryInput: string) => {
+      const generation = ++searchGenerationRef.current;
+      const identity = recentConversationsIdentityKey;
+      const isCurrent = () =>
+        generation === searchGenerationRef.current && identity === searchIdentityRef.current;
+      const query = queryInput.trim();
+      if (!query) {
+        setSearchResults([]);
+        setShowSearchResults(false);
+        setIsSearching(false);
+        return;
+      }
 
-    setIsSearching(true);
-    try {
-      const result = await executeTool({
-        toolName: 'p1_chat',
-        agentId: 'root-agent',
-        args: { action: 'search', query, limit: 20 },
-        x_aglit_ai_tool_reason: 'UI: Search conversations',
-      });
+      setIsSearching(true);
+      try {
+        const result = await executeTool({
+          toolName: 'p1_chat',
+          ...(employeeScope.agentId ? { agentId: employeeScope.agentId } : {}),
+          ...(employeeScope.deviceId ? { deviceId: employeeScope.deviceId } : {}),
+          args: { action: 'search', query, limit: 20 },
+          x_aglit_ai_tool_reason: 'UI: Search conversations',
+        });
 
-      if (result?.success && result.data?.results) {
-        setSearchResults(result.data.results as unknown as ConversationSearchResult[]);
-        setShowSearchResults(true);
-      } else {
+        if (!isCurrent()) return;
+        setSearchResultScope(identity);
+        if (result?.success && result.data?.results) {
+          setSearchResults(result.data.results as unknown as ConversationSearchResult[]);
+          setShowSearchResults(true);
+        } else {
+          setSearchResults([]);
+          setShowSearchResults(true);
+        }
+      } catch {
+        if (!isCurrent()) return;
+        setSearchResultScope(identity);
         setSearchResults([]);
         setShowSearchResults(true);
+      } finally {
+        if (isCurrent()) setIsSearching(false);
       }
-    } catch {
-      setSearchResults([]);
-      setShowSearchResults(true);
-    } finally {
-      setIsSearching(false);
-    }
-  }, []);
+    },
+    [employeeScope, recentConversationsIdentityKey]
+  );
+
+  React.useEffect(() => {
+    if (searchQuery.trim()) void runConversationSearch(searchQuery);
+  }, [recentConversationsIdentityKey]);
+
+  const searchSummaryFor = (result: ConversationSearchResult): P1ChatConversationSummary =>
+    summaries.find(
+      summary => summary.id === result.sessionId && matchesRecentChatScope(summary, employeeScope)
+    ) ??
+    displaySummaries.find(
+      entry =>
+        entry.summary.id === result.sessionId &&
+        matchesRecentChatScope(entry.summary, employeeScope)
+    )?.summary ?? {
+      id: result.sessionId,
+      agentId: result.agentId,
+      agentName: result.agentName || result.agentId,
+      title: result.title,
+      preview: result.snippet,
+      lastActivity: new Date(result.lastActivity).toISOString(),
+      status: 'completed',
+      messageCount: 0,
+      toolExecutionCount: 0,
+      hasErrors: false,
+      sessionContext: {
+        deviceId: employeeScope.deviceId ?? undefined,
+      },
+    };
+  const filteredSearchResults =
+    searchResultScope === recentConversationsIdentityKey
+      ? [
+          ...new Map(
+            [
+              ...displaySummaries
+                .filter(
+                  entry =>
+                    matchesRecentChatScope(entry.summary, employeeScope) &&
+                    matchesRecentChatSearch(entry.summary, searchQuery)
+                )
+                .map(entry => ({
+                  sessionId: entry.summary.id,
+                  agentId: entry.summary.agentId,
+                  agentName: entry.summary.agentName,
+                  title: entry.summary.title,
+                  snippet: entry.summary.preview || '',
+                  lastActivity: new Date(
+                    getLastMessageActivityMs(
+                      entry.summary,
+                      entry.activeEntry,
+                      conversations[entry.summary.id]
+                    )
+                  ),
+                  score: 0,
+                })),
+              ...searchResults,
+            ].map(result => [result.sessionId, result])
+          ).values(),
+        ].filter(result => {
+          const summary = searchSummaryFor(result);
+          // Search returns no run status. A filtered status needs an authorized summary.
+          if (
+            filters.status !== 'all' &&
+            !displaySummaries.some(
+              entry =>
+                entry.summary.id === result.sessionId &&
+                matchesRecentChatScope(entry.summary, employeeScope)
+            )
+          )
+            return false;
+          return (
+            matchesRecentChatScope(summary, employeeScope) &&
+            matchesParticipants(summary) &&
+            (includeTaskConversations ||
+              !isTaskLinkedConversation(summary, conversations[summary.id])) &&
+            matchesRecentChatFilters(
+              summary,
+              isSummaryActive(summary),
+              taskFilterMetadata[summary.id],
+              filters,
+              currentCycleStartDate,
+              getLastMessageActivityMs(summary, undefined, conversations[summary.id])
+            )
+          );
+        })
+      : [];
 
   const handleSearchChange = React.useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1948,6 +2231,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   );
 
   const clearSearch = React.useCallback(() => {
+    ++searchGenerationRef.current;
     setSearchQuery('');
     setSearchResults([]);
     setShowSearchResults(false);
@@ -1996,6 +2280,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           fallback: extractTaskTitleFromMessage(result.snippet),
         }).title || sanitizeTitle(result.title, t('common.sessionHistory.session'));
       const summary: P1ChatConversationSummary = {
+        ...searchSummaryFor(result),
         id: result.sessionId,
         agentId: result.agentId,
         agentName: result.agentName || result.agentId,
@@ -2024,7 +2309,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       // Clear search after selection
       clearSearch();
     },
-    [clearSearch, onConversationClick]
+    [clearSearch, onConversationClick, summaries, employeeScope]
   );
 
   const handleConversationClick = React.useCallback(
@@ -2060,10 +2345,64 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     [handleConversationClick]
   );
 
+  const starredContext = (summary: P1ChatConversationSummary): RecentConversationContext => {
+    const ref = starRefFor(summary);
+    const entry =
+      ref &&
+      displaySummaries.find(candidate => {
+        const candidateRef = starRefFor(candidate.summary);
+        return candidateRef && chatStarIdentity(candidateRef) === chatStarIdentity(ref);
+      });
+    return entry ?? { isActive: isSummaryActive(summary), isSynthetic: false, source: 'history' };
+  };
+
   if (compact) {
     return (
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-1 pb-2">
         <div ref={conversationListRef} className="min-h-0 flex-1 overflow-y-auto scrollbar-hide">
+          {isRemoteWorkspaceContext ? (
+            <section aria-label="Starred chats" className="mb-2 border-b border-white/10 pb-2">
+              {starredSummaries.map(summary => {
+                const context = starredContext(summary);
+                const displayTitle = resolveRowTitle(summary) || 'Chat';
+                const href = getConversationHref?.(summary, context);
+                return (
+                  <div
+                    key={chatStarIdentity(starRefFor(summary)!)}
+                    className="flex flex-col items-center"
+                  >
+                    {React.createElement(
+                      href ? 'a' : 'button',
+                      {
+                        ...(href ? { href } : { type: 'button' as const }),
+                        onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
+                          handleConversationLinkClick(event, summary, context),
+                        title: displayTitle,
+                        'aria-label': displayTitle,
+                        className:
+                          'flex h-11 w-11 items-center justify-center rounded-xl text-slate-300 hover:bg-slate-900/50 focus-visible:ring-2 focus-visible:ring-blue-500',
+                      },
+                      <MessageCircle size={16} />
+                    )}
+                    {renderStar(summary, displayTitle)}
+                  </div>
+                );
+              })}
+              {stars.error ? (
+                <button
+                  type="button"
+                  aria-label={stars.error + ' Retry'}
+                  title={stars.error}
+                  onClick={() => {
+                    void stars.refresh();
+                  }}
+                  className="h-11 w-11 text-rose-400"
+                >
+                  <AlertTriangle size={16} />
+                </button>
+              ) : null}
+            </section>
+          ) : null}
           {loading && visibleDisplaySummaries.length === 0 ? (
             <div className="flex justify-center py-2">
               <div className="h-4 w-4 rounded-full border border-slate-500 border-t-transparent animate-spin" />
@@ -2130,81 +2469,92 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   ? undefined
                   : getConversationHref?.(summary, context);
 
-                return React.createElement(
-                  conversationHref ? 'a' : 'button',
-                  {
-                    key: summary.id,
-                    'data-testid': 'recent-conversation-row',
-                    'data-focused-conversation': isHighlightedConversation ? 'true' : undefined,
-                    'data-open-in-dock': isOpenInDock ? 'true' : undefined,
-                    'data-unread': isUnread ? 'true' : undefined,
-                    ...(conversationHref
-                      ? { href: conversationHref }
-                      : { type: 'button' as const, disabled }),
-                    onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
-                      handleConversationLinkClick(event, summary, context),
-                    className: `group flex w-full justify-center rounded-xl p-0.5 no-underline transition-all hover:bg-slate-900/50 ${
-                      isSelectedConversation
-                        ? 'bg-cyan-400/10 shadow-[0_0_18px_rgba(34,211,238,0.18)] ring-1 ring-cyan-300/25'
-                        : ''
-                    } ${
-                      isOpenInDock
-                        ? 'hover:ring-1 hover:ring-black/40 hover:shadow-[0_0_10px_rgba(0,0,0,0.28)]'
-                        : ''
-                    } ${disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''}`,
-                    title: tooltip,
-                    'aria-label': isUnread ? `Unread, ${displayTitle}` : displayTitle,
-                  },
-                  <>
-                    <div
-                      className={`relative h-9 w-9 overflow-hidden rounded-xl border bg-slate-900/70 shadow-[0_4px_14px_rgba(15,23,42,0.3)] ${
-                        isSelectedConversation
-                          ? 'border-cyan-300/45 shadow-[0_0_16px_rgba(34,211,238,0.24)]'
-                          : 'border-white/10'
-                      }`}
-                    >
-                      {previewFrameSrc ? (
-                        <SecureImage
-                          src={previewFrameSrc}
-                          alt={t('common.sessionHistory.previewAlt', { title: displayTitle })}
-                          className="h-full w-full object-cover object-center"
-                          loading="lazy"
-                          decoding="async"
-                          onError={() => {
-                            if (previewFrameSrc) {
-                              markPreviewFrameAsFailed(summary.id, previewFrameSrc);
-                            }
-                          }}
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top,rgba(51,65,85,0.8),rgba(15,23,42,0.98))]">
-                          {summary.hasPendingApproval &&
-                          summary.sessionContext?.autoApproveTools === false ? (
-                            <AlertTriangle size={13} className="text-amber-300" />
-                          ) : customTag === 'tool-test' ? (
-                            <FlaskConical size={13} className="text-sky-300" />
-                          ) : customTag === 'delegation-child' ||
-                            customTag === 'delegation-parent' ? (
-                            <GitBranch size={13} className="text-blue-300" />
+                return (
+                  <div key={summary.id} className="flex flex-col items-center">
+                    {React.createElement(
+                      conversationHref ? 'a' : 'button',
+                      {
+                        key: summary.id,
+                        'data-testid': 'recent-conversation-row',
+                        'data-focused-conversation': isHighlightedConversation ? 'true' : undefined,
+                        'data-open-in-dock': isOpenInDock ? 'true' : undefined,
+                        'data-unread': isUnread ? 'true' : undefined,
+                        ...(conversationHref
+                          ? { href: conversationHref }
+                          : { type: 'button' as const, disabled }),
+                        onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
+                          handleConversationLinkClick(event, summary, context),
+                        className: `group flex w-full justify-center rounded-xl p-0.5 no-underline transition-all hover:bg-slate-900/50 ${
+                          isSelectedConversation
+                            ? 'bg-cyan-400/10 shadow-[0_0_18px_rgba(34,211,238,0.18)] ring-1 ring-cyan-300/25'
+                            : ''
+                        } ${
+                          isOpenInDock
+                            ? 'hover:ring-1 hover:ring-black/40 hover:shadow-[0_0_10px_rgba(0,0,0,0.28)]'
+                            : ''
+                        } ${disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''}`,
+                        title: tooltip,
+                        'aria-label': isUnread ? `Unread, ${displayTitle}` : displayTitle,
+                      },
+                      <>
+                        <div
+                          className={`relative h-9 w-9 overflow-hidden rounded-xl border bg-slate-900/70 shadow-[0_4px_14px_rgba(15,23,42,0.3)] ${
+                            isSelectedConversation
+                              ? 'border-cyan-300/45 shadow-[0_0_16px_rgba(34,211,238,0.24)]'
+                              : 'border-white/10'
+                          }`}
+                        >
+                          {previewFrameSrc ? (
+                            <SecureImage
+                              src={previewFrameSrc}
+                              alt={t('common.sessionHistory.previewAlt', { title: displayTitle })}
+                              className="h-full w-full object-cover object-center"
+                              loading="lazy"
+                              decoding="async"
+                              onError={() => {
+                                if (previewFrameSrc) {
+                                  markPreviewFrameAsFailed(summary.id, previewFrameSrc);
+                                }
+                              }}
+                            />
                           ) : (
-                            defaultIcon
+                            <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top,rgba(51,65,85,0.8),rgba(15,23,42,0.98))]">
+                              {summary.awaitingUserMessage ||
+                              summary.sessionContext?.awaitingUserMessage === true ||
+                              (summary.hasPendingApproval &&
+                                summary.sessionContext?.autoApproveTools === false) ? (
+                                <AlertTriangle
+                                  size={13}
+                                  className="text-amber-300"
+                                  aria-label="Input or approval needed"
+                                />
+                              ) : customTag === 'tool-test' ? (
+                                <FlaskConical size={13} className="text-sky-300" />
+                              ) : customTag === 'delegation-child' ||
+                                customTag === 'delegation-parent' ? (
+                                <GitBranch size={13} className="text-blue-300" />
+                              ) : (
+                                defaultIcon
+                              )}
+                            </div>
                           )}
+                          {isUnread ? (
+                            <span
+                              className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full border border-slate-950 bg-blue-500"
+                              aria-hidden="true"
+                            />
+                          ) : null}
+                          {isActive ? (
+                            <ActiveChatIndicator
+                              compact
+                              className="absolute bottom-0.5 right-0.5 rounded-full border border-slate-950/80 bg-slate-950/90 px-0.5 py-0.5 shadow-[0_0_8px_rgba(74,222,128,0.6)]"
+                            />
+                          ) : null}
                         </div>
-                      )}
-                      {isUnread ? (
-                        <span
-                          className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full border border-slate-950 bg-blue-500"
-                          aria-hidden="true"
-                        />
-                      ) : null}
-                      {isActive ? (
-                        <ActiveChatIndicator
-                          compact
-                          className="absolute bottom-0.5 right-0.5 rounded-full border border-slate-950/80 bg-slate-950/90 px-0.5 py-0.5 shadow-[0_0_8px_rgba(74,222,128,0.6)]"
-                        />
-                      ) : null}
-                    </div>
-                  </>
+                      </>
+                    )}
+                    {renderStar(summary, displayTitle)}
+                  </div>
                 );
               })}
               {isLoadingMoreHistory ? (
@@ -2223,12 +2573,215 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     );
   }
 
+  const scopedTaskMetadata = displaySummaries
+    .filter(entry => matchesRecentChatScope(entry.summary, employeeScope))
+    .map(entry => taskFilterMetadata[entry.summary.id])
+    .filter((metadata): metadata is RecentChatTaskMetadata => Boolean(metadata));
+  const projectOptions = [
+    ...new Map(
+      scopedTaskMetadata
+        .filter(metadata => metadata.projectId && metadata.projectName)
+        .map(metadata => [metadata.projectId!, metadata.projectName!])
+    ).entries(),
+  ];
+  const tagOptions = [
+    ...new Set(scopedTaskMetadata.flatMap(metadata => metadata.tags ?? [])),
+  ].sort();
+  const cycleOptions = [
+    ...new Set(
+      scopedTaskMetadata.flatMap(metadata =>
+        [metadata.cycleStartDate, ...(metadata.workedCycleStartDates ?? [])].filter(
+          (date): date is string => Boolean(date)
+        )
+      )
+    ),
+  ];
+  const hasFilters = JSON.stringify(filters) !== JSON.stringify(DEFAULT_RECENT_CHAT_FILTERS);
+  const filterButton = (
+    <button
+      ref={filterButtonRef}
+      type="button"
+      aria-label="Filter chats"
+      aria-haspopup="dialog"
+      aria-expanded={filtersOpen}
+      aria-pressed={hasFilters}
+      onClick={() => setFiltersOpen(open => !open)}
+      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${hasFilters ? 'bg-neutral-950 text-white' : 'text-neutral-700 hover:bg-neutral-100'}`}
+    >
+      <Filter size={16} aria-hidden="true" />
+    </button>
+  );
+  const filterControls = (
+    <div className="flex-none px-3">
+      <AnchoredMenu
+        isOpen={filtersOpen}
+        onClose={closeFilterMenu}
+        anchorRef={filterButtonRef}
+        title="Chat filters"
+        hideHeader={false}
+        widthClassName="w-[320px]"
+        bodyClassName="p-3"
+        mobilePresentation="popover"
+      >
+        <div
+          role="dialog"
+          aria-label="Chat filters"
+          className="flex max-h-[65vh] flex-col gap-3 overflow-y-auto text-sm"
+        >
+          <label>
+            Employee{' '}
+            <select
+              autoFocus
+              aria-label="Filter chats by employee"
+              value={filters.employee}
+              onChange={event =>
+                updateFilters({
+                  employee: event.target.value as RecentChatFilters['employee'],
+                })
+              }
+              className="ml-2 h-9 rounded-lg border border-neutral-200 px-2"
+            >
+              <option value="all">All employees</option>
+              <option value="selected">Selected employee</option>
+            </select>
+          </label>
+          <label>
+            Participants{' '}
+            <select
+              aria-label="Filter chats by participants"
+              value={filters.participants}
+              onChange={event =>
+                updateFilters({
+                  participants: event.target.value as RecentChatFilters['participants'],
+                })
+              }
+              className="ml-2 h-9 rounded-lg border border-neutral-200 px-2"
+            >
+              <option value="me">Me</option>
+              <option value="anyone">Anyone</option>
+            </select>
+          </label>
+          <label>
+            Status{' '}
+            <select
+              aria-label="Filter chats by status"
+              value={filters.status}
+              onChange={event =>
+                updateFilters({
+                  status: event.target.value as RecentChatFilters['status'],
+                })
+              }
+              className="ml-2 h-9 rounded-lg border border-neutral-200 px-2"
+            >
+              <option value="all">All statuses</option>
+              <option value="active">Active</option>
+              <option value="completed">Completed</option>
+            </select>
+          </label>
+          <label>
+            Project{' '}
+            <select
+              aria-label="Filter chats by Project"
+              value={filters.projectId}
+              onChange={event => updateFilters({ projectId: event.target.value })}
+              className="ml-2 h-9 max-w-full rounded-lg border border-neutral-200 px-2"
+            >
+              <option value="all">All chats</option>
+              <option value="unassigned">No project</option>
+              {projectOptions.map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Tag{' '}
+            <select
+              aria-label="Filter chats by tag"
+              value={filters.tag}
+              onChange={event => updateFilters({ tag: event.target.value })}
+              className="ml-2 h-9 rounded-lg border border-neutral-200 px-2"
+            >
+              <option value="all">All tags</option>
+              {tagOptions.map(tag => (
+                <option key={tag} value={tag}>
+                  {tag}
+                </option>
+              ))}
+            </select>
+          </label>
+          <TaskSprintFilter
+            subject="chats"
+            filter={filters}
+            currentCycleStartDate={currentCycleStartDate}
+            availableCycleStartDates={cycleOptions}
+            onChange={updateFilters}
+          />
+          <label>
+            Activity from{' '}
+            <input
+              type="date"
+              aria-label="Filter chats after date"
+              value={filters.after}
+              onChange={event => updateFilters({ after: event.target.value })}
+              className="h-9 max-w-full rounded-lg border border-neutral-200 px-2"
+            />
+          </label>
+          <label>
+            Activity through{' '}
+            <input
+              type="date"
+              aria-label="Filter chats before date"
+              value={filters.before}
+              onChange={event => updateFilters({ before: event.target.value })}
+              className="h-9 max-w-full rounded-lg border border-neutral-200 px-2"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              updateFilters(DEFAULT_RECENT_CHAT_FILTERS);
+              clearSearch();
+            }}
+            className="rounded-lg border border-neutral-200 px-3 py-2 text-sm font-medium"
+          >
+            Clear filters
+          </button>
+          <button
+            type="button"
+            onClick={closeFilterMenu}
+            className="rounded-lg bg-neutral-950 px-3 py-2 text-sm font-medium text-white"
+          >
+            Done
+          </button>
+        </div>
+      </AnchoredMenu>
+      {hasFilters && !loading && visibleDisplaySummaries.length === 0 && !showSearchResults ? (
+        <p role="status" className="mt-2 text-xs text-neutral-500">
+          No chats match these filters.
+        </p>
+      ) : null}
+    </div>
+  );
+
   return (
     <div
       className={`relative flex min-h-0 flex-col overflow-hidden bg-white text-neutral-950 ${
         hideHeader ? 'h-auto' : 'min-h-0 flex-1 rounded-b-[18px]'
       }`}
     >
+      {isRemoteWorkspaceContext && (
+        <div className="flex shrink-0 justify-end px-3 py-1">
+          <ApprovalOversightLauncher
+            deviceId={selectedEmployeeScope.deviceId}
+            sessions={visibleDisplaySummaries.map(({ summary }) => ({
+              sessionId: summary.id,
+              agentId: summary.agentId,
+            }))}
+          />
+        </div>
+      )}
       {!hideHeader && (
         <div className="relative px-3 py-2 pb-1 flex-shrink-0 min-h-[44px] flex items-center justify-end">
           <div className="text-xs font-semibold text-slate-400 mr-auto">{resolvedTitle}</div>
@@ -2278,48 +2831,82 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         </div>
       )}
 
-      {isRemoteWorkspaceContext && employeeStreams.length > 0 && onEmployeeSelect ? (
+      {isRemoteWorkspaceContext ? (
         <section
-          className="flex-none border-b border-neutral-100 pb-2 pt-2"
-          aria-label="Employee desktop streams"
+          className="flex-none border-b border-neutral-100 px-3 pb-2 pt-2"
+          aria-label="Starred chats"
         >
-          <div className="flex gap-3 overflow-x-auto overscroll-x-contain px-3 pb-1 scrollbar-hide">
-            {Array.from(
-              new Map(employeeStreams.map(device => [device.deviceId, device])).values()
-            ).map(device => {
-              const { workspaceId, src: previewSrc } = resolveEmployeeDesktopPreview(
-                device,
-                selectedEmployeeWorkspaceId
-              );
-              if (!workspaceId) return null;
-              const selected = device.deviceId === selectedEmployeeDeviceId;
+          <div className="flex gap-2 overflow-x-auto overscroll-x-contain pb-1">
+            {starredSummaries.map(summary => {
+              const context = starredContext(summary);
+              const displayTitle = resolveRowTitle(summary) || 'Chat';
+              const ref = starRefFor(summary)!;
+              const href = getConversationHref?.(summary, context);
+              const previewFrameSrc = resolveRenderablePreviewFrameSrc(summary.id);
               return (
-                <button
-                  key={device.deviceId}
-                  type="button"
-                  onClick={() => onEmployeeSelect(device.deviceId, workspaceId)}
-                  className="stream-preview-card group relative flex w-[132px] flex-none items-center overflow-hidden rounded-lg"
-                  aria-label={`Open ${toEmployeeNameFromDevice(device)} desktop`}
-                  aria-current={selected ? 'page' : undefined}
-                  aria-pressed={selected}
-                >
-                  <EmployeeStreamThumbnail
-                    src={previewSrc}
-                    platform={device.platform}
-                    displayName={device.desktopLabel || device.deviceName}
-                    selected={selected}
-                    className="h-[78px] w-[132px]"
-                  />
-                </button>
+                <div key={chatStarIdentity(ref)} className="relative w-[98.42px] shrink-0">
+                  {React.createElement(
+                    href ? 'a' : 'button',
+                    {
+                      ...(href ? { href } : { type: 'button' as const }),
+                      onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
+                        handleConversationLinkClick(event, summary, context),
+                      className:
+                        'block w-full rounded-[10px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
+                    },
+                    <>
+                      <div className="h-[74.48px] w-full overflow-hidden rounded-[10px] border border-neutral-200 bg-neutral-100">
+                        {previewFrameSrc ? (
+                          <EmployeeStreamThumbnail
+                            src={previewFrameSrc}
+                            className="h-full w-full rounded-[10px]"
+                            onError={() => markPreviewFrameAsFailed(summary.id, previewFrameSrc)}
+                          />
+                        ) : (
+                          <span className="flex h-full items-center justify-center text-neutral-500">
+                            <MessageCircle size={20} />
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className="mt-1 block truncate text-[11px] font-medium text-neutral-950"
+                        title={displayTitle}
+                      >
+                        {displayTitle}
+                      </span>
+                    </>
+                  )}
+                  {renderStar(summary, displayTitle, true)}
+                </div>
               );
             })}
+            {!stars.ready && !stars.error ? (
+              <p className="py-2 text-xs text-neutral-500">Loading starred chats…</p>
+            ) : null}
+            {stars.ready && starredSummaries.length === 0 ? (
+              <p className="py-2 text-xs text-neutral-500">Star a chat to keep it here.</p>
+            ) : null}
           </div>
+          {stars.error ? (
+            <div role="status" className="flex items-center gap-2 py-1 text-xs text-rose-700">
+              <span>{stars.error}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  void stars.refresh();
+                }}
+                className="underline"
+              >
+                Retry
+              </button>
+            </div>
+          ) : null}
         </section>
       ) : null}
 
       {/* Search Bar */}
-      <div className="flex-shrink-0 px-3 pb-2 pt-3">
-        <div className="relative">
+      <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-3">
+        <div className="relative min-w-0 flex-1">
           <Search
             size={14}
             className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
@@ -2346,10 +2933,39 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             </div>
           )}
         </div>
+        {filterButton}
+        <PendingApprovalsButton
+          identity={JSON.stringify([
+            recentConversationsIdentityKey,
+            filters.participants,
+            employeeScope,
+          ])}
+          targets={displaySummaries
+            .filter(
+              entry =>
+                (entry.summary.hasPendingApproval || entry.activeEntry?.hasPendingApproval) &&
+                matchesRecentChatScope(entry.summary, employeeScope) &&
+                matchesParticipants(entry.summary)
+            )
+            .map(({ summary }) => ({
+              sessionId: summary.id,
+              agentId: summary.agentId,
+              deviceId: summary.sessionContext?.deviceId as string | undefined,
+              title: summary.title,
+              taskId: resolveSessionTaskId(summary) || undefined,
+              ticketId: ticketLabelFromSession(summary.sessionContext) || undefined,
+            }))}
+          matchesUser={conversation =>
+            !isRemoteWorkspaceContext ||
+            matchesRecentChatParticipants(conversation, filters.participants, remoteAccountLabel)
+          }
+        />
       </div>
 
+      {filterControls}
+
       {/* Search Results */}
-      {showSearchResults && searchResults.length > 0 && (
+      {showSearchResults && filteredSearchResults.length > 0 && (
         <div
           className={`min-h-0 overflow-y-auto px-1 pb-2 scrollbar-hide ${
             hideHeader ? '' : 'flex-1 pb-3'
@@ -2357,12 +2973,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         >
           <div className="px-3 pb-1 text-[11px] font-medium text-neutral-500">
             {t('common.sessionHistory.searchResultsFor', {
-              count: searchResults.length,
+              count: filteredSearchResults.length,
               query: searchQuery,
             })}
           </div>
           <div>
-            {searchResults.map(result => {
+            {filteredSearchResults.map(result => {
               const isUnread = isUnreadConversation(result.sessionId);
               const taskPresentation = taskPresentationBySessionId[result.sessionId];
               const matchingSummary =
@@ -2406,60 +3022,72 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   taskId: taskLabel,
                   fallback: extractTaskTitleFromMessage(result.snippet),
                 }).title || t('common.sessionHistory.session');
+              const starSummary =
+                matchingSummary ??
+                ({
+                  id: result.sessionId,
+                  agentId: result.agentId,
+                  agentName: result.agentName,
+                  title: result.title,
+                  sessionContext: matchingConversation?.sessionContext,
+                } as P1ChatConversationSummary);
               return (
-                <button
-                  key={`${result.sessionId}-${result.score}`}
-                  type="button"
-                  data-testid="recent-conversation-row"
-                  onClick={() => handleSearchResultClick(result)}
-                  className="group relative w-full rounded-lg px-2 py-1 text-left no-underline transition-all hover:bg-neutral-100"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-neutral-100 text-neutral-600 shadow-sm">
-                      <Search size={16} className="text-neutral-500" />
-                    </div>
-                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <div
-                        className={`truncate text-sm normal-case tracking-normal text-neutral-950 ${isUnread ? 'font-bold' : 'font-medium'}`}
-                      >
-                        {resultDisplayTitle}
+                <div key={`${result.sessionId}-${result.score}`} className="flex items-center">
+                  <button
+                    key={`${result.sessionId}-${result.score}`}
+                    type="button"
+                    data-testid="recent-conversation-row"
+                    onClick={() => handleSearchResultClick(result)}
+                    className="group relative min-w-0 flex-1 rounded-lg px-2 py-1 text-left no-underline transition-all hover:bg-neutral-100"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-neutral-100 text-neutral-600 shadow-sm">
+                        <Search size={16} className="text-neutral-500" />
                       </div>
-                      <div
-                        className={`flex min-w-0 items-center overflow-hidden text-[11px] text-neutral-500 ${isUnread ? 'font-bold' : ''}`}
-                      >
-                        {searchMetadata.map((value, index) => (
-                          <React.Fragment key={`${result.sessionId}-search-metadata-${index}`}>
-                            {index > 0 ? (
-                              <span className="shrink-0 px-1" aria-hidden="true">
-                                •
+                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <div
+                          className={`truncate text-sm normal-case tracking-normal text-neutral-950 ${isUnread ? 'font-bold' : 'font-medium'}`}
+                        >
+                          {resultDisplayTitle}
+                        </div>
+                        <div
+                          className={`flex min-w-0 items-center overflow-hidden text-[11px] text-neutral-500 ${isUnread ? 'font-bold' : ''}`}
+                        >
+                          {searchMetadata.map((value, index) => (
+                            <React.Fragment key={`${result.sessionId}-search-metadata-${index}`}>
+                              {index > 0 ? (
+                                <span className="shrink-0 px-1" aria-hidden="true">
+                                  •
+                                </span>
+                              ) : null}
+                              <span
+                                className={index === 2 ? 'min-w-0 truncate' : 'shrink-0'}
+                                title={value}
+                              >
+                                {value}
                               </span>
-                            ) : null}
-                            <span
-                              className={index === 2 ? 'min-w-0 truncate' : 'shrink-0'}
-                              title={value}
-                            >
-                              {value}
-                            </span>
-                          </React.Fragment>
-                        ))}
-                      </div>
-                      <div className="line-clamp-1 text-xs text-neutral-600">
-                        {buildSearchSnippetSegments(searchPreview).map((segment, index) =>
-                          segment.highlighted ? (
-                            <span
-                              key={`highlight-${index}`}
-                              className="rounded bg-yellow-100 px-0.5 text-neutral-900"
-                            >
-                              {segment.text}
-                            </span>
-                          ) : (
-                            <React.Fragment key={`text-${index}`}>{segment.text}</React.Fragment>
-                          )
-                        )}
+                            </React.Fragment>
+                          ))}
+                        </div>
+                        <div className="line-clamp-1 text-xs text-neutral-600">
+                          {buildSearchSnippetSegments(searchPreview).map((segment, index) =>
+                            segment.highlighted ? (
+                              <span
+                                key={`highlight-${index}`}
+                                className="rounded bg-yellow-100 px-0.5 text-neutral-900"
+                              >
+                                {segment.text}
+                              </span>
+                            ) : (
+                              <React.Fragment key={`text-${index}`}>{segment.text}</React.Fragment>
+                            )
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </button>
+                  </button>
+                  {renderStar(starSummary, resultDisplayTitle)}
+                </div>
               );
             })}
           </div>
@@ -2467,7 +3095,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       )}
 
       {/* No Search Results */}
-      {showSearchResults && searchResults.length === 0 && !isSearching && searchQuery && (
+      {showSearchResults && filteredSearchResults.length === 0 && !isSearching && searchQuery && (
         <div className="flex flex-1 items-center justify-center px-4">
           <div className="text-center text-xs text-neutral-500">
             <Search size={24} className="mx-auto mb-2 opacity-50" />
@@ -2558,111 +3186,124 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   ? undefined
                   : getConversationHref?.(summary, context);
 
-                return React.createElement(
-                  conversationHref ? 'a' : 'button',
-                  {
-                    key: summary.id,
-                    'data-testid': 'recent-conversation-row',
-                    'data-focused-conversation': isHighlightedConversation ? 'true' : undefined,
-                    'data-open-in-dock': isOpenInDock ? 'true' : undefined,
-                    'data-unread': isUnread ? 'true' : undefined,
-                    ...(conversationHref
-                      ? { href: conversationHref }
-                      : { type: 'button' as const, disabled }),
-                    onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
-                      handleConversationLinkClick(event, summary, context),
-                    className: `group relative flex min-h-[80px] w-full items-center rounded-lg px-3 py-2.5 text-left no-underline transition-all hover:bg-neutral-100 ${
-                      isSelectedConversation ? 'bg-blue-50 ring-1 ring-blue-200' : ''
-                    } ${
-                      isOpenInDock
-                        ? 'hover:ring-1 hover:ring-black/30 hover:shadow-[0_0_10px_rgba(0,0,0,0.22)]'
-                        : ''
-                    } ${disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''}`,
-                  },
-                  <>
-                    <div className="flex min-h-0 w-full min-w-0 items-center gap-3 overflow-hidden">
-                      <span
-                        className={`shrink-0 rounded-[10px] ${isSelectedConversation ? 'ring-2 ring-blue-400' : ''}`}
-                      >
-                        {previewFrameSrc ? (
-                          <EmployeeStreamThumbnail
-                            src={previewFrameSrc}
-                            className="h-14 w-[74px] rounded-[10px]"
-                            onError={() => markPreviewFrameAsFailed(summary.id, previewFrameSrc)}
-                          />
-                        ) : (
-                          <span className="flex h-14 w-[74px] items-center justify-center rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-600">
-                            {customTag === 'tool-test' ? (
-                              <FlaskConical size={20} className="text-sky-600" />
+                return (
+                  <div key={summary.id} className="flex items-center">
+                    {React.createElement(
+                      conversationHref ? 'a' : 'button',
+                      {
+                        key: summary.id,
+                        'data-testid': 'recent-conversation-row',
+                        'data-focused-conversation': isHighlightedConversation ? 'true' : undefined,
+                        'data-open-in-dock': isOpenInDock ? 'true' : undefined,
+                        'data-unread': isUnread ? 'true' : undefined,
+                        ...(conversationHref
+                          ? { href: conversationHref }
+                          : { type: 'button' as const, disabled }),
+                        onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
+                          handleConversationLinkClick(event, summary, context),
+                        className: `group relative flex min-h-[80px] min-w-0 flex-1 items-center rounded-lg px-3 py-2.5 text-left no-underline transition-all hover:bg-neutral-100 ${
+                          isSelectedConversation ? 'bg-blue-50 ring-1 ring-blue-200' : ''
+                        } ${
+                          isOpenInDock
+                            ? 'hover:ring-1 hover:ring-black/30 hover:shadow-[0_0_10px_rgba(0,0,0,0.22)]'
+                            : ''
+                        } ${disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''}`,
+                      },
+                      <>
+                        <div className="flex min-h-0 w-full min-w-0 items-center gap-3 overflow-hidden">
+                          <span
+                            className={`shrink-0 rounded-[10px] ${isSelectedConversation ? 'ring-2 ring-blue-400' : ''}`}
+                          >
+                            {previewFrameSrc ? (
+                              <EmployeeStreamThumbnail
+                                src={previewFrameSrc}
+                                className="h-14 w-[74px] rounded-[10px]"
+                                onError={() =>
+                                  markPreviewFrameAsFailed(summary.id, previewFrameSrc)
+                                }
+                              />
                             ) : (
-                              renderChannelIcon(channelType, 'text-neutral-600')
+                              <span className="flex h-14 w-[74px] items-center justify-center rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-600">
+                                {customTag === 'tool-test' ? (
+                                  <FlaskConical size={20} className="text-sky-600" />
+                                ) : (
+                                  renderChannelIcon(channelType, 'text-neutral-600')
+                                )}
+                              </span>
                             )}
                           </span>
-                        )}
-                      </span>
-                      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-hidden">
-                        <div className="flex min-w-0 items-center gap-2">
-                          {displayTitle ? (
-                            <div
-                              className={`min-w-0 flex-1 truncate text-[15px] normal-case tracking-normal text-neutral-950 ${isUnread ? 'font-bold' : 'font-medium'}`}
-                            >
-                              {displayTitle}
-                            </div>
-                          ) : null}
-                          {isUnread ? (
-                            <span
-                              className="h-2 w-2 shrink-0 rounded-full bg-blue-500"
-                              aria-label="Unread"
-                            />
-                          ) : null}
-                          {isActive ? <ActiveChatIndicator compact /> : null}
-                          {summary.hasPendingApproval &&
-                          summary.sessionContext?.autoApproveTools === false ? (
-                            <AlertTriangle size={14} className="shrink-0 text-amber-500" />
-                          ) : null}
-                          {metadata?.badge ? (
-                            <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-blue-300 bg-blue-500/10 border border-blue-400/30 rounded-full px-2 py-[2px]">
-                              {metadata.badge}
-                            </span>
-                          ) : customTag === 'agent-test' || customTag === 'tool-test' ? (
-                            <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
-                          ) : null}
-                        </div>
-                        <div
-                          className={`flex min-w-0 items-center overflow-hidden text-xs text-neutral-500 ${isUnread ? 'font-bold' : ''}`}
-                        >
-                          {rowMetadata.map((value, index) => (
-                            <React.Fragment key={`${summary.id}-metadata-${index}`}>
-                              {index > 0 ? (
-                                <span className="shrink-0 px-1" aria-hidden="true">
-                                  •
-                                </span>
+                          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-hidden">
+                            <div className="flex min-w-0 items-center gap-2">
+                              {displayTitle ? (
+                                <div
+                                  className={`min-w-0 flex-1 truncate text-[15px] normal-case tracking-normal text-neutral-950 ${isUnread ? 'font-bold' : 'font-medium'}`}
+                                >
+                                  {displayTitle}
+                                </div>
                               ) : null}
-                              <span
-                                className={index === 2 ? 'min-w-0 truncate' : 'shrink-0'}
-                                title={value}
-                              >
-                                {value}
-                              </span>
-                            </React.Fragment>
-                          ))}
-                        </div>
-                        {hasPreviewText ? (
-                          <div className="mt-0.5 space-y-0.5">
-                            {assistantPreviewText ? (
-                              <div
-                                className={`flex min-w-0 items-center gap-1 text-[13px] text-neutral-600 ${previewParts.latestIsReasoning ? 'italic' : ''} ${isUnread ? 'font-semibold text-neutral-950' : ''}`}
-                              >
-                                <span className="min-w-0 flex-1 truncate">
-                                  {assistantPreviewText}
+                              {isUnread ? (
+                                <span
+                                  className="h-2 w-2 shrink-0 rounded-full bg-blue-500"
+                                  aria-label="Unread"
+                                />
+                              ) : null}
+                              {isActive ? <ActiveChatIndicator compact /> : null}
+                              {summary.awaitingUserMessage ||
+                              summary.sessionContext?.awaitingUserMessage === true ||
+                              (summary.hasPendingApproval &&
+                                summary.sessionContext?.autoApproveTools === false) ? (
+                                <AlertTriangle
+                                  size={14}
+                                  className="shrink-0 text-amber-500"
+                                  aria-label="Input or approval needed"
+                                />
+                              ) : null}
+                              {metadata?.badge ? (
+                                <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-blue-300 bg-blue-500/10 border border-blue-400/30 rounded-full px-2 py-[2px]">
+                                  {metadata.badge}
                                 </span>
+                              ) : customTag === 'agent-test' || customTag === 'tool-test' ? (
+                                <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
+                              ) : null}
+                            </div>
+                            <div
+                              className={`flex min-w-0 items-center overflow-hidden text-xs text-neutral-500 ${isUnread ? 'font-bold' : ''}`}
+                            >
+                              {rowMetadata.map((value, index) => (
+                                <React.Fragment key={`${summary.id}-metadata-${index}`}>
+                                  {index > 0 ? (
+                                    <span className="shrink-0 px-1" aria-hidden="true">
+                                      •
+                                    </span>
+                                  ) : null}
+                                  <span
+                                    className={index === 2 ? 'min-w-0 truncate' : 'shrink-0'}
+                                    title={value}
+                                  >
+                                    {value}
+                                  </span>
+                                </React.Fragment>
+                              ))}
+                            </div>
+                            {hasPreviewText ? (
+                              <div className="mt-0.5 space-y-0.5">
+                                {assistantPreviewText ? (
+                                  <div
+                                    className={`flex min-w-0 items-center gap-1 text-[13px] text-neutral-600 ${previewParts.latestIsReasoning ? 'italic' : ''} ${isUnread ? 'font-semibold text-neutral-950' : ''}`}
+                                  >
+                                    <span className="min-w-0 flex-1 truncate">
+                                      {assistantPreviewText}
+                                    </span>
+                                  </div>
+                                ) : null}
                               </div>
                             ) : null}
                           </div>
-                        ) : null}
-                      </div>
-                    </div>
-                  </>
+                        </div>
+                      </>
+                    )}
+                    {disabled || isSynthetic ? null : renderStar(summary, displayTitle)}
+                  </div>
                 );
               })}
               {isLoadingMoreHistory ? (

@@ -1,3 +1,16 @@
+import { persistRemoteSessionMapping } from './remote-session-mapping';
+import {
+  assertInvitationProxyTarget,
+  invitationProxyCapability as invitationCapability,
+} from '../invitation-proxy-guard';
+import {
+  requestTeamPolicy,
+  TeamPolicyError,
+  type TeamMember,
+  type TeamPolicy,
+} from '../team-access-state';
+import type { TeamDefinition } from '../team-access-catalog';
+import type { InvitationBootstrapRuntime, PersistedInvitationChat } from '../team-access-bootstrap';
 import {
   RemoteAuthenticationUnavailableError,
   remoteAuthenticationUnavailableResponse,
@@ -43,9 +56,12 @@ import {
   resolveEmployeeAuthContext,
 } from './employee-auth-context';
 import managedDeviceRegistryRaw from '../managed-device-registry.json';
-import { isManagedDeviceViewerAuthorized } from './managed-device-viewer-access';
+import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './managed-device-viewer-access';
 
-export { isManagedDeviceViewerAuthorized };
+export {
+  isManagedDeviceViewerAuthorized,
+  isManagedDeviceViewerAuthorizedWithTeamAccess,
+} from './managed-device-viewer-access';
 import {
   normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries,
   type ManagedDeviceRegistryEntry,
@@ -589,10 +605,11 @@ const applyManagedRegistryMetadataToDeviceRegistration = (
 /** Code-owned managed-device restrictions are a ceiling on stored sharing records.
  * A true result for an unmanaged device leaves ordinary ownership checks in charge.
  */
-const loadManagedRegistryDeviceForViewer = (
+const loadManagedRegistryDeviceForViewer = async (
+  env: import('../team-access-state').TeamAccessEnv,
   requestedDeviceId: string | null | undefined,
   viewerEmail: string | null | undefined
-): ScopedRemoteDeviceRecord | null => {
+): Promise<ScopedRemoteDeviceRecord | null> => {
   const normalizedDeviceId = typeof requestedDeviceId === 'string' ? requestedDeviceId.trim() : '';
   if (!normalizedDeviceId) {
     return null;
@@ -607,16 +624,14 @@ const loadManagedRegistryDeviceForViewer = (
 
   const normalizedViewerEmail =
     typeof viewerEmail === 'string' ? viewerEmail.trim().toLowerCase() : '';
-  const ownerEmail = entry.remoteAccess?.ownerEmail?.trim().toLowerCase() || '';
-  const registeredByEmail = entry.remoteAccess?.registeredByEmail?.trim().toLowerCase() || '';
   const allowedPatterns = normalizeRemoteAccessAllowedEmailPatterns(
     entry.remoteAccessAllowedEmailPatterns
   );
-  const canView =
-    normalizedViewerEmail &&
-    (normalizedViewerEmail === ownerEmail ||
-      normalizedViewerEmail === registeredByEmail ||
-      isAllowedEmailForPatterns(normalizedViewerEmail, allowedPatterns));
+  const canView = await isManagedDeviceViewerAuthorizedWithTeamAccess(
+    env,
+    normalizedDeviceId,
+    normalizedViewerEmail
+  );
   if (!canView) {
     return null;
   }
@@ -2455,13 +2470,11 @@ const storeRemoteSessionDeviceMapping = async (
     return;
   }
   try {
-    await env.USER_SESSIONS.put(
+    await persistRemoteSessionMapping(
+      env.USER_SESSIONS,
       buildRemoteSessionDeviceKey(userId, tokenHash),
-      JSON.stringify({
-        deviceId,
-        storedAt: new Date().toISOString(),
-      }),
-      { expirationTtl: REMOTE_SESSION_DEVICE_TTL_SECONDS }
+      { deviceId },
+      REMOTE_SESSION_DEVICE_TTL_SECONDS
     );
   } catch (error) {
     console.warn('[RemoteChatProxy] Failed to persist remote-session->device mapping', error);
@@ -2483,13 +2496,11 @@ const storeDeviceSessionTokenMapping = async (
     return;
   }
   try {
-    await env.USER_SESSIONS.put(
+    await persistRemoteSessionMapping(
+      env.USER_SESSIONS,
       buildDeviceSessionTokenKey(userId, normalizedDeviceId),
-      JSON.stringify({
-        sessionToken: normalizedToken,
-        storedAt: new Date().toISOString(),
-      }),
-      { expirationTtl: DEVICE_SESSION_TOKEN_TTL_SECONDS }
+      { sessionToken: normalizedToken },
+      DEVICE_SESSION_TOKEN_TTL_SECONDS
     );
   } catch (error) {
     console.warn('[RemoteChatProxy] Failed to persist device->session mapping', error);
@@ -2883,6 +2894,11 @@ const removeCookiesByName = (
 const app = new Hono<{ Bindings: RemoteChatEnv; Variables: Variables }>();
 app.use('*', async (c, next) => {
   initializeInfoLogging(getRemoteEnv(c));
+  if ((c.req.method === 'GET' || c.req.method === 'HEAD') &&
+      /\/session-assets(?:\/|$)/.test(new URL(c.req.url).pathname)) {
+    c.header('Cache-Control', 'no-store');
+    return c.json({ error: 'asset_url_retired' }, 410);
+  }
   await next();
 });
 
@@ -4247,7 +4263,10 @@ const resolveTunnelRegistrationForRequestedDevice = async (
   const env = getRemoteEnv(c);
   // Resolve authorization before any stored sharing record, owner tunnel, or
   // deterministic alias can be mistaken for evidence of viewer access.
-  if (requestedDeviceId && !isManagedDeviceViewerAuthorized(requestedDeviceId, viewerEmail)) {
+  if (
+    requestedDeviceId &&
+    !(await isManagedDeviceViewerAuthorizedWithTeamAccess(env, requestedDeviceId, viewerEmail))
+  ) {
     return { tunnelInfo: null, ownerUserId: userId, sharedDevice: null };
   }
   if (!requestedDeviceId) {
@@ -4277,7 +4296,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
       ? await loadCompanyScopedSharedDeviceForEmailDomain(env, viewerEmail, requestedDeviceId)
       : null) ??
     globalDeviceRegistration ??
-    loadManagedRegistryDeviceForViewer(requestedDeviceId, viewerEmail) ??
+    (await loadManagedRegistryDeviceForViewer(env, requestedDeviceId, viewerEmail)) ??
     (await loadScopedSharedDeviceByDeviceId(env, requestedDeviceId));
   const directPinnedDevice =
     directTunnelInfo && requestedDeviceId
@@ -5479,6 +5498,153 @@ const resolveAgentBaseUrl = async (
  * Create a proxied request. For GET/HEAD requests, pass null for bodyBuffer.
  * For requests with a body, pre-buffer it to allow retries (ReadableStream can only be consumed once).
  */
+export function createInvitationBootstrapRuntime(
+  c: HonoRequestContext,
+  team: TeamDefinition,
+  member: TeamMember,
+  welcome: string
+): InvitationBootstrapRuntime {
+  const principal = c.get('authenticatedUser') as { id?: string; email?: string } | undefined;
+  if (!principal?.id || !principal.email || !member.invitationId)
+    throw new TeamPolicyError('Authenticated invitation administrator required');
+  const actorEmail = principal.email.trim().toLowerCase();
+  const env = getRemoteEnv(c);
+  const authorizeTarget: InvitationBootstrapRuntime['authorizeTarget'] = async (actor, scope) => {
+    if (
+      actor !== actorEmail ||
+      scope.companyId !== team.companyId ||
+      scope.teamId !== team.teamId ||
+      !team.deviceIds.includes(scope.deviceId)
+    )
+      throw new TeamPolicyError('Invitation target denied');
+    const current = await requestTeamPolicy<TeamPolicy>(env, team, {
+      action: 'view',
+      email: actorEmail,
+    });
+    if (
+      !current.members.some(
+        m => m.email === actorEmail && m.status === 'accepted' && m.role === 'team_admin'
+      ) ||
+      !current.members.some(
+        m =>
+          m.email === member.email &&
+          m.invitationId === member.invitationId &&
+          m.status !== 'revoked'
+      )
+    )
+      throw new TeamPolicyError('Current approved invitation required');
+    if (!(await isManagedDeviceViewerAuthorizedWithTeamAccess(env, scope.deviceId, actorEmail)))
+      throw new TeamPolicyError('Invitation device denied');
+  };
+  const call = async (
+    action: 'read' | 'prepare' | 'deliver',
+    scope: Parameters<InvitationBootstrapRuntime['authorizeTarget']>[1],
+    sessionId: string,
+    deliveryAttempt?: string
+  ) => {
+    await authorizeTarget(actorEmail, scope);
+    const origin = await resolveWorkspaceTunnelBaseUrl(
+      c,
+      null,
+      principal.id!,
+      scope.deviceId,
+      'query',
+      crypto.randomUUID(),
+      actorEmail
+    );
+    if (typeof origin !== 'string')
+      throw new TeamPolicyError('Invitation runtime unavailable', 409);
+    const target = new URL(REMOTE_API_PREFIX + '/invitation-conversations', origin);
+    target.searchParams.set('agentId', scope.agentId);
+    target.searchParams.set('deviceId', scope.deviceId);
+    const body = JSON.stringify({
+      ...scope,
+      action,
+      sessionId,
+      invitationId: member.invitationId,
+      inviterEmail: member.invitedBy || actorEmail,
+      inviterName: member.inviterName || actorEmail,
+      welcome,
+      ...(action === 'deliver'
+        ? {
+            deliveryAttempt,
+            environment: env.ENVIRONMENT === 'development' ? 'development' : 'production',
+          }
+        : {}),
+    });
+    const original = new Request(c.req.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body,
+    });
+    const request = await createProxiedRequest(
+      env,
+      original,
+      target.toString(),
+      { id: principal.id, email: actorEmail, source: 'session' },
+      scope.agentId,
+      new TextEncoder().encode(body).buffer,
+      { stripRemoteSessionHeader: true, invitationCapability }
+    );
+    let response: Response;
+    try {
+      response = await fetch(request);
+    } catch (error) {
+      if (action === 'deliver')
+        return {
+          delivery: {
+            delivery: 'uncertain' as const,
+            error:
+              'Invitation device response was interrupted; reconcile delivery before retrying.',
+          },
+        };
+      throw error;
+    }
+    if (action === 'deliver' && response.status >= 500)
+      return {
+        delivery: {
+          delivery: 'uncertain' as const,
+          error: 'Invitation device delivery response is unavailable; reconcile before retrying.',
+        },
+      };
+    if (!response.ok) throw new TeamPolicyError('Invitation runtime readback unavailable', 409);
+    try {
+      return (await response.json()) as {
+        conversation?: PersistedInvitationChat | null;
+        delivery?: { delivery: 'sent' | 'failed' | 'uncertain'; error?: string };
+      };
+    } catch (error) {
+      if (action === 'deliver')
+        return {
+          delivery: {
+            delivery: 'uncertain' as const,
+            error: 'Invitation device receipt is unreadable; reconcile delivery before retrying.',
+          },
+        };
+      throw error;
+    }
+  };
+  return {
+    authorizeTarget,
+    readPersistedChat: async (scope, sessionId) =>
+      (await call('read', scope, sessionId)).conversation ?? null,
+    deliverEmail: async (scope, sessionId, attempt) => {
+      const result = await call('deliver', scope, sessionId, attempt);
+      if (!result.delivery || !['sent', 'failed', 'uncertain'].includes(result.delivery.delivery))
+        return {
+          delivery: 'uncertain',
+          error: 'Invitation device receipt is incomplete; reconcile before retrying.',
+        };
+      return result.delivery;
+    },
+    preparePersistedChat: async (scope, reservation) => {
+      await call('prepare', scope, reservation.sessionId);
+    },
+    executeChat: async () => {
+      throw new TeamPolicyError('Invitation persistence only', 409);
+    },
+  };
+}
 const createProxiedRequest = async (
   env: RemoteChatEnv,
   original: Request,
@@ -5486,8 +5652,9 @@ const createProxiedRequest = async (
   user: AuthenticatedUser | null,
   _agentId: string | null,
   bodyBuffer: ArrayBuffer | null = null,
-  options?: ProxiedRequestOptions
+  options?: ProxiedRequestOptions & { invitationCapability?: symbol }
 ): Promise<Request> => {
+  assertInvitationProxyTarget(targetUrl, options?.invitationCapability);
   const headers = new Headers(original.headers);
   const targetUrlObj = new URL(targetUrl);
   const originalUrl = new URL(original.url);
@@ -5655,7 +5822,12 @@ const createProxiedRequest = async (
 
   if (!isBootstrapAuthRequest) {
     headers.set(AGLIT_PROXY_TARGET_HOST_HEADER, effectiveProxyHost);
-    headers.set('x-forwarded-host', effectiveProxyHost);
+    // A loopback transport is not the client-visible host. Retain that host so
+    // the runtime cannot mistake a hosted page for a direct local API request.
+    headers.set(
+      'x-forwarded-host',
+      isLoopbackHostname(targetUrlObj.hostname) ? preservedForwardedHost : effectiveProxyHost
+    );
     headers.set('x-forwarded-proto', 'https');
     headers.set('x-aglit-original-host', preservedForwardedHost);
   } else {
@@ -6415,9 +6587,9 @@ const proxyEmployeeRequest = async (
   request: AuthenticatedEmployeeRequest
 ): Promise<Response> => {
   const env = getRemoteEnv(c);
+  const registeredOrigin = await resolveRegisteredDeviceTunnelOrigin(request.targetDeviceId, env);
   const origin =
-    (await resolveRegisteredDeviceTunnelOrigin(request.targetDeviceId, env)) ||
-    resolveDeviceTunnelOrigin({ deviceId: request.targetDeviceId }, env).origin;
+    registeredOrigin || resolveDeviceTunnelOrigin({ deviceId: request.targetDeviceId }, env).origin;
   if (!origin) return c.json({ error: 'Employee transport unavailable' }, 503);
   const pathname = new URL(c.req.url).pathname;
   const file = request.kind === 'file';
@@ -6487,7 +6659,7 @@ const proxyEmployeeRequest = async (
     // The authenticated public worker can dispatch through an internal service
     // URL, so incoming host detection does not identify the configured alias
     // transport. Match the same environment used by the canonical alias builder.
-    if (env.ENVIRONMENT !== 'production') {
+    if (env.ENVIRONMENT !== 'production' && !registeredOrigin) {
       headers.set(AGLIT_PROXY_TARGET_HOST_HEADER, new URL(origin).host);
       transportOrigin = env.DEV_SUBDOMAIN_PROXY_UPSTREAM_ORIGIN?.trim() || 'http://127.0.0.1:8789';
     }
@@ -6590,6 +6762,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     : canonicalizeRemoteAccessPath(rawPathname);
   if (
     requestHostname === 'console.aglit.ai' &&
+    !buildVanityPublicLoginHintPayload(resolvedVanitySubdomain) &&
     (earlyNormalizedPathname === REMOTE_ACCESS_PAGE_PREFIX ||
       earlyNormalizedPathname === `${REMOTE_ACCESS_PAGE_PREFIX}/`) &&
     SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())
@@ -6838,7 +7011,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       : null);
   const requestedWorkspaceId =
     requestedWorkspaceIdFromPageEntry ||
-    trimOptionalString(url.searchParams.get('workspaceId')) ||
     resolvedWorkspaceIdFromHeader ||
     // Canonical employee URLs intentionally omit workspace metadata. Resolve the
     // employee's single registered workspace before building its authenticated
@@ -6889,6 +7061,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     !authenticatedUser &&
     requestHostname === 'console.aglit.ai' &&
     isPageEntryRequest &&
+    !hasVanityPublicLoginHint &&
     !hasScopedAccessContext &&
     !isExplicitPrimaryAppLoginRequest &&
     // Local console.aglit.app is presented to the worker as the production route host.
@@ -7343,7 +7516,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               }
             : scopedPublishedWorkspaceAccess;
           enriched = {
-            ...alignResolvedEmployeeAuthContext(enriched, scopedPublishedWorkspaceAccess),
+            ...alignResolvedEmployeeAuthContext(enriched, scopedPublishedWorkspaceAccess, requestedWorkspaceId ?? ''),
             aglitAccess: mergeWorkspaceAccessPayload(
               'aglitAccess' in enriched ? enriched.aglitAccess : null,
               authoritativeWorkspaceAccess,

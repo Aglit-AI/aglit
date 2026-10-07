@@ -266,3 +266,34 @@ describe('shouldFailoverAglitAttempt', () => {
     ).toBe(false);
   });
 });
+
+describe('policy refusals never rotate or fail over', () => {
+  it.each([401, 422, 429, 503])(
+    'stops before status %s rotation even with another candidate and idle timeout',
+    status => {
+      const options = {
+        hasRemainingCandidates: true,
+        idleTimeoutTriggered: true,
+        details: { status, error: 'This content was flagged for possible cybersecurity risk.' },
+        currentRouteCandidate: {
+          provider: 'grok' as const,
+          transport: 'public-model-proxy' as const,
+        },
+      };
+      expect(isCodexCliUserFacingFailure(options)).toBe(false);
+      expect(shouldFailoverAglitAttempt(options)).toBe(false);
+    }
+  );
+  it('honors sanitized refusal metadata after the original text has been discarded', () => {
+    expect(
+      shouldFailoverAglitAttempt({
+        hasRemainingCandidates: true,
+        details: {
+          nonRetryable: true,
+          policyCategory: 'policy',
+          status: 429,
+        },
+      })
+    ).toBe(false);
+  });
+});

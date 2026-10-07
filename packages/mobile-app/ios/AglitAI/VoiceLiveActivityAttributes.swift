@@ -9,6 +9,8 @@ struct VoiceLiveActivityAttributes: ActivityAttributes {
         var isMicrophoneActive: Bool
         var isSpeaking: Bool
         var startedAt: Date
+        var previewFileName: String? = nil
+        var previewUpdatedAt: Date? = nil
     }
 
     var title: String

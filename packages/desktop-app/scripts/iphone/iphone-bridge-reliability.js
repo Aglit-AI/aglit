@@ -19,14 +19,31 @@ function createDeadline(timeoutMs, now = Date.now) {
 
 function createKeyedOperationGate() {
   const active = new Map();
-  return async function runExclusive(key, operation) {
+  return async function runExclusive(key, operation, options = {}) {
     const previous = active.get(key) || Promise.resolve();
     let release;
     const current = new Promise(resolve => {
       release = resolve;
     });
     active.set(key, current);
-    await previous.catch(() => undefined);
+    let queueTimer;
+    try {
+      await Promise.race([
+        previous.catch(() => undefined),
+        ...(options.timeoutMs ? [new Promise((_, reject) => {
+          queueTimer = setTimeout(() => reject(new Error('iPhone operation timed out waiting for the device')), options.timeoutMs);
+        })] : []),
+      ]);
+    } catch (error) {
+      // Keep successors behind the active owner even when this caller gives up.
+      previous.catch(() => undefined).then(() => {
+        release();
+        if (active.get(key) === current) active.delete(key);
+      });
+      throw error;
+    } finally {
+      if (queueTimer) clearTimeout(queueTimer);
+    }
     try {
       return await operation();
     } finally {

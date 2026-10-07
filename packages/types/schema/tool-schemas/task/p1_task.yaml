@@ -1,7 +1,10 @@
 p1_task:
   displayName: Task
-  description: Local automation task management on this laptop. Split large objectives into smaller independently useful outcomes that fit a context window. Give each a concise self-contained handoff, acceptance criteria, and dependencies; do not copy full parent history. Set complexity to low by default (straightforward features and multi-site summaries), medium for complicated reasoning (difficult bugs or proofs), and high only for frontier research or novel concepts. Urgency and project size do not raise complexity. Create records work; only the run result confirms started or queued. Ordinary tools execute locally. Continue the task already linked to this chat. To track the current chat, use p1_system set_chat_title with createTask=true instead of creating a separate task. Use action="continue" to find overlapping existing local work. Create a child task only for a substantial, independently useful subtask with a distinct outcome, linked by parentTaskId. Ordinary steps, recovery, validation, and reviewer follow-ups remain in the current task; do not recursively create tasks for the same objective. Use action="get_active_count" before starting additional concurrent work; when it reports no available provider slots, enqueue additional work. Admission uses resident task-provider owners and pending launch reservations; priority never bypasses capacity. Roster, delegation, and teammate follow-ups use p1_employee, not this tool.
+  description: Local automation task management on this laptop. Split large objectives into smaller independently useful outcomes that fit a context window. Give each a concise self-contained handoff, acceptance criteria, and dependencies; do not copy full parent history. Set complexity to low by default (straightforward features and multi-site summaries), medium for complicated reasoning (difficult bugs or proofs), and high only for frontier research or novel concepts. Urgency and project size do not raise complexity. Create records work; only the run result confirms started or queued. Ordinary tools execute locally. Continue the task already linked to this chat. To track the current chat, use p1_system set_chat_title with createTask=true instead of creating a separate task. Use action="continue" to find overlapping existing local work. Create a child task only for a substantial, independently useful subtask with a distinct outcome, linked by parentTaskId. Ordinary steps, recovery, validation, and reviewer follow-ups remain in the current task; do not recursively create tasks for the same objective. Use action="get_active_count" before starting additional concurrent work; when it reports no available provider slots, enqueue additional work. Admission uses resident task-provider owners and pending launch reservations; priority never bypasses capacity. Roster, delegation, and teammate follow-ups use p1_employee, not this tool. After reviewing original evidence, an assigned manager accepts a delegated task on its canonical manager record with action="update", exact taskId, status="completed" and an evidence-backed resolutionNote. Verify the manager board with a bounded list; get may return the employee execution. Employee completion is ready for review and does not automatically accept the manager record. Use p1_employee for employee edits, pauses and continuation; a rejected local pause does not prohibit manager acceptance.
   x_aglit_ai_autoexecute:
+    - list_pending_approvals
+    - approve_pending_tool
+    - reject_pending_tool
     - get
     - get_active_count
     - list
@@ -238,6 +241,7 @@ p1_task:
             description: Config.
     oneOf:
       - $ref: ./create.yaml#/$defs/P1TaskCreateInput
+      - $ref: ./record_project_progress.yaml#/$defs/P1TaskRecordProjectProgressInput
       - $ref: ./update.yaml#/$defs/P1TaskUpdateInput
       - $ref: ./delete.yaml#/$defs/P1TaskDeleteInput
       - $ref: ./clone.yaml#/$defs/P1TaskCloneInput
@@ -248,11 +252,15 @@ p1_task:
       - $ref: ./open_project_chat.yaml#/$defs/P1TaskOpenProjectChatInput
       - $ref: ./get_active_count.yaml#/$defs/P1TaskGetActiveCountInput
       - $ref: ./run.yaml#/$defs/P1TaskRunInput
+      - $ref: ./send_intro_email.yaml#/$defs/P1TaskSendIntroEmailInput
       - $ref: ./pause_until.yaml#/$defs/P1TaskPauseUntilInput
       - $ref: ./resume.yaml#/$defs/P1TaskResumeInput
       - $ref: ./cancel.yaml#/$defs/P1TaskCancelInput
       - $ref: ./list_runs.yaml#/$defs/P1TaskListRunsInput
       - $ref: ./get_run.yaml#/$defs/P1TaskGetRunInput
+      - $ref: ./list_pending_approvals.yaml#/$defs/P1TaskListPendingApprovalsInput
+      - $ref: ./approve_pending_tool.yaml#/$defs/P1TaskApprovePendingToolInput
+      - $ref: ./reject_pending_tool.yaml#/$defs/P1TaskRejectPendingToolInput
       - $ref: ./get_webhook_config.yaml#/$defs/P1TaskGetWebhookConfigInput
       - $ref: ./enable_webhook.yaml#/$defs/P1TaskEnableWebhookInput
       - $ref: ./disable_webhook.yaml#/$defs/P1TaskDisableWebhookInput
@@ -268,6 +276,7 @@ p1_task:
       propertyName: action
       mapping:
         create: ./create.yaml#/$defs/P1TaskCreateInput
+        record_project_progress: ./record_project_progress.yaml#/$defs/P1TaskRecordProjectProgressInput
         update: ./update.yaml#/$defs/P1TaskUpdateInput
         delete: ./delete.yaml#/$defs/P1TaskDeleteInput
         clone: ./clone.yaml#/$defs/P1TaskCloneInput
@@ -278,11 +287,15 @@ p1_task:
         open_project_chat: ./open_project_chat.yaml#/$defs/P1TaskOpenProjectChatInput
         get_active_count: ./get_active_count.yaml#/$defs/P1TaskGetActiveCountInput
         run: ./run.yaml#/$defs/P1TaskRunInput
+        send_intro_email: ./send_intro_email.yaml#/$defs/P1TaskSendIntroEmailInput
         pause_until: ./pause_until.yaml#/$defs/P1TaskPauseUntilInput
         resume: ./resume.yaml#/$defs/P1TaskResumeInput
         cancel: ./cancel.yaml#/$defs/P1TaskCancelInput
         list_runs: ./list_runs.yaml#/$defs/P1TaskListRunsInput
         get_run: ./get_run.yaml#/$defs/P1TaskGetRunInput
+        list_pending_approvals: ./list_pending_approvals.yaml#/$defs/P1TaskListPendingApprovalsInput
+        approve_pending_tool: ./approve_pending_tool.yaml#/$defs/P1TaskApprovePendingToolInput
+        reject_pending_tool: ./reject_pending_tool.yaml#/$defs/P1TaskRejectPendingToolInput
         get_webhook_config: ./get_webhook_config.yaml#/$defs/P1TaskGetWebhookConfigInput
         enable_webhook: ./enable_webhook.yaml#/$defs/P1TaskEnableWebhookInput
         disable_webhook: ./disable_webhook.yaml#/$defs/P1TaskDisableWebhookInput
@@ -296,6 +309,41 @@ p1_task:
         create_ephemeral_play_video_task: ./create_ephemeral_play_video_task.yaml#/$defs/P1TaskCreateEphemeralPlayVideoTaskInput
   outputSchema:
     $defs:
+      TaskRunExecution:
+        type: object
+        additionalProperties: false
+        readOnly: true
+        required:
+          - runId
+          - state
+          - isActive
+        description: Exact durable execution evidence for the latest run. Independent of
+          task/run lifecycle and never persisted by this read projection.
+        properties:
+          runId:
+            type: string
+          state:
+            type: string
+            enum:
+              - waiting
+              - starting
+              - running
+              - paused
+              - succeeded
+              - failed
+              - cancelled
+              - unavailable
+          isActive:
+            type: boolean
+            description: Starting/running with a current owner and unexpired durable lease.
+              A retained provider PID alone is not execution evidence.
+          reason:
+            type: string
+            description: Durable wait reason, or reply from the matching current
+              paused-for-input event.
+          updatedAt:
+            type: string
+            format: date-time
       TaskDef:
         type: object
         required:
@@ -307,6 +355,27 @@ p1_task:
           - createdAt
           - updatedAt
         properties:
+          attentionReason:
+            type: [string, 'null']
+            description: Persisted actionable acceptance or review gap, visible in Needs attention.
+          latestRunId:
+            type: string
+            readOnly: true
+          latestRunExecution:
+            readOnly: true
+            $ref: '#/$defs/TaskRunExecution'
+          icon:
+            type: string
+            enum: [folder, meeting, briefcase, rocket, code, chart, task]
+          percentageComplete:
+            type: [number, 'null']
+            minimum: 0
+            maximum: 100
+            readOnly: true
+            description: Canonical progress percentage, identical to progress.percentageComplete. Null when original scope or acceptance evidence is unavailable.
+          progress:
+            $ref: '../../api/components/schemas.yaml#/components/schemas/WorkProgress'
+            readOnly: true
           complexity:
             type: string
             enum: [low, medium, high]
@@ -357,6 +426,33 @@ p1_task:
           parentTaskId:
             type: string
             description: Parent task/session ticket id or task id. Use this whenever creating a subtask for a larger user request so the Tasks page can group delegated work.
+          projectReference:
+            type: object
+            readOnly: true
+            additionalProperties: false
+            required: [status]
+            description: Read-only Project ancestry resolved from authorized tasks in this workspace. Does not change parentTaskId. Missing, ambiguous, cyclic or inaccessible ancestry is unavailable; absent field means not yet resolved.
+            properties:
+              status:
+                type: string
+                enum: [project, none, unavailable]
+              parentKind:
+                type: string
+                enum: [task, project]
+                description: Kind of the authorized immediate parent; legacy missing kind is task.
+              parentId:
+                type: string
+                description: Canonical ID of the authorized immediate parent.
+              projectId:
+                type: string
+                description: Canonical ID of the authorized ancestor Project.
+              projectName:
+                type: string
+              projectColor:
+                type: string
+              projectIcon:
+                type: string
+                enum: [folder, meeting, briefcase, rocket, code, chart, task]
           cycleStartDate:
             type: string
             format: date
@@ -463,6 +559,7 @@ p1_task:
         additionalProperties: false
     oneOf:
       - $ref: ./create.yaml#/$defs/P1TaskCreateOutput
+      - $ref: ./record_project_progress.yaml#/$defs/P1TaskRecordProjectProgressOutput
       - $ref: ./update.yaml#/$defs/P1TaskUpdateOutput
       - $ref: ./delete.yaml#/$defs/P1TaskDeleteOutput
       - $ref: ./clone.yaml#/$defs/P1TaskCloneOutput
@@ -473,11 +570,15 @@ p1_task:
       - $ref: ./open_project_chat.yaml#/$defs/P1TaskOpenProjectChatOutput
       - $ref: ./get_active_count.yaml#/$defs/P1TaskGetActiveCountOutput
       - $ref: ./run.yaml#/$defs/P1TaskRunOutput
+      - $ref: ./send_intro_email.yaml#/$defs/P1TaskSendIntroEmailOutput
       - $ref: ./pause_until.yaml#/$defs/P1TaskPauseUntilOutput
       - $ref: ./resume.yaml#/$defs/P1TaskResumeOutput
       - $ref: ./cancel.yaml#/$defs/P1TaskCancelOutput
       - $ref: ./list_runs.yaml#/$defs/P1TaskListRunsOutput
       - $ref: ./get_run.yaml#/$defs/P1TaskGetRunOutput
+      - $ref: ./list_pending_approvals.yaml#/$defs/P1TaskListPendingApprovalsOutput
+      - $ref: ./approve_pending_tool.yaml#/$defs/P1TaskApprovePendingToolOutput
+      - $ref: ./reject_pending_tool.yaml#/$defs/P1TaskRejectPendingToolOutput
       - $ref: ./get_webhook_config.yaml#/$defs/P1TaskGetWebhookConfigOutput
       - $ref: ./enable_webhook.yaml#/$defs/P1TaskEnableWebhookOutput
       - $ref: ./disable_webhook.yaml#/$defs/P1TaskDisableWebhookOutput

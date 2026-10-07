@@ -37,3 +37,9 @@ service = "aglit-public-api"
 # Enable observability logs
 [observability]
 enabled = true
+# Persistent product audit records remain complete; sample diagnostic logs.
+head_sampling_rate = 0.1
+
+# Never overwrite merged fixes from an outdated task checkout.
+[build]
+command = "node ../../scripts/deploy/verify-public-api-release-source.cjs"

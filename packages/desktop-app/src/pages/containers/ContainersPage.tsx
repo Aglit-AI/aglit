@@ -609,9 +609,7 @@ export function ContainersPage() {
   const preferredProviderRef = useRef<SessionProvider>('claude');
   const preferredModelRef = useRef<string | undefined>(undefined);
   const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
-  const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
-    null
-  );
+
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
     useState<SessionConversation | null>(null);
@@ -1270,7 +1268,6 @@ export function ContainersPage() {
           'Loading terminal resources for deferred launch resolution',
           {
             sessionId: toolSessionId,
-            hiddenFromConversation: true,
             userInitiated: true,
             source: 'user',
           }
@@ -1301,7 +1298,6 @@ export function ContainersPage() {
         'Waiting for deferred terminal profile launch',
         {
           sessionId: toolSessionId,
-          hiddenFromConversation: true,
           userInitiated: true,
           source: 'user',
         }
@@ -1340,7 +1336,6 @@ export function ContainersPage() {
           'Launching terminal profile',
           {
             sessionId: toolSessionId,
-            hiddenFromConversation: true,
             userInitiated: true,
             source: 'user',
           }
@@ -1387,7 +1382,6 @@ export function ContainersPage() {
                 'Resolving deferred terminal launch result',
                 {
                   sessionId: toolSessionId,
-                  hiddenFromConversation: true,
                   userInitiated: true,
                   source: 'user',
                 }
@@ -1920,7 +1914,6 @@ export function ContainersPage() {
       containerSessionContext
     );
     setEnhanceSessionContext(contextPayload.sessionContext);
-    setEnhanceExampleTagFilter(contextPayload.examplePhraseTagFilter ?? null);
     return contextPayload.defaultInitialMessage ?? '';
   }, [containerSessionContext]);
 
@@ -1977,7 +1970,6 @@ export function ContainersPage() {
     setEnhanceSessionAutoLaunch(false);
     setEnhanceSessionInitialSession(null);
     setEnhanceSessionContext(null);
-    setEnhanceExampleTagFilter(null);
   }, []);
 
   const handleEnhanceAutoLaunchComplete = useCallback(() => {
@@ -2378,9 +2370,6 @@ export function ContainersPage() {
             autoLaunch={enhanceSessionAutoLaunch}
             onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
             sessionContext={enhanceSessionContext ?? containerSessionContext}
-            examplePhraseTagFilter={
-              enhanceExampleTagFilter || ROOT_AGENT_CONTEXT_IDS.terminalProfile
-            }
           />
         )}
 

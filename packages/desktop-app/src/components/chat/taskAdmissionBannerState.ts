@@ -2,7 +2,7 @@ export type TaskAdmissionBannerState = {
   visible: boolean;
   title: string;
   description?: string;
-  kind?: 'queued' | 'paused' | 'retrying' | 'continuing';
+  kind?: 'not-started' | 'queued' | 'paused' | 'retrying' | 'continuing';
 };
 
 const TERMINAL_TASK_STATUSES = new Set([
@@ -53,6 +53,8 @@ export const resolveTaskAdmissionRunActivity = ({
 
 export const resolveTaskAdmissionBannerState = ({
   executionStatus,
+  userStopped,
+  hasRun,
   taskStatus,
   taskPaused,
   queued,
@@ -68,6 +70,8 @@ export const resolveTaskAdmissionBannerState = ({
   pausedBy,
 }: {
   executionStatus?: string | null;
+  userStopped?: boolean;
+  hasRun?: boolean;
   taskStatus?: string | null;
   taskPaused?: boolean;
   queued: boolean;
@@ -92,7 +96,9 @@ export const resolveTaskAdmissionBannerState = ({
       : `${normalizedPauseReason}.`
     : 'This task was interrupted.';
   const pausedDescription = `${normalizedPausedBy ? `Paused by ${normalizedPausedBy}. ` : ''}${basePausedDescription} Send a message here to continue.`;
-  if (awaitingClarification) {
+  // A user stop is already acknowledged by the chat controls. Polled task state
+  // and the generic interrupted execution status can lag behind that action.
+  if (userStopped || awaitingClarification) {
     return { visible: false, title: '' };
   }
   // Older runtimes recorded provider completion as a pause before the task's
@@ -126,6 +132,14 @@ export const resolveTaskAdmissionBannerState = ({
   }
   if (paused || normalizedStatus === 'paused') return { visible: false, title: '' };
   if (!queued) {
+    if (hasRun === false && normalizedTaskStatus && !hasStartedRun) {
+      return {
+        visible: true,
+        title: 'Task has not started yet',
+        description: 'Send a message here to start this task.',
+        kind: 'not-started',
+      };
+    }
     return { visible: false, title: '' };
   }
   if (retryingAfterFailure) {

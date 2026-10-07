@@ -24,6 +24,35 @@ describe('SqliteStorageBackend', () => {
     roots.clear();
   });
 
+  it('shares watches and delivers committed changes from a second runtime', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sqlite-watch-'));
+    const reader = createBackend(root);
+    const writer = createBackend(root);
+    const changed = jest.fn();
+    const release = await reader.subscribe('tasks', changed);
+    let resolve!: () => void;
+    const observed = new Promise<void>(r => {
+      resolve = r;
+    });
+    const secondRelease = await reader.subscribe('tasks', resolve);
+    await writer.put('tasks', 'task:one', { id: 'one' });
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        observed,
+        new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(new Error('Cross-runtime notification missing')), 4000);
+        }),
+      ]);
+      expect(changed).toHaveBeenCalledTimes(1);
+      await expect(reader.get('tasks', 'task:one')).resolves.toEqual({ id: 'one' });
+    } finally {
+      clearTimeout(timeout);
+      release();
+      secondRelease();
+    }
+  });
+
   it('coalesces concurrent reads while returning independently mutable results', async () => {
     const backend = createBackend(fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sqlite-reads-')));
     await backend.put('settings', 'value', { enabled: true });
@@ -197,6 +226,32 @@ describe('SqliteStorageBackend', () => {
       drainingWriter.close();
     }
   }, 15_000);
+
+  it('preserves supervisor snapshots and deletions across a draining writer lock', async () => {
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sqlite-state-busy-'));
+    const backend = createBackend(userData);
+    await backend.put('deploy', 'runtime-generations', { revision: 1 });
+    const writer = new DatabaseSync(path.join(userData, 'storage-v2.sqlite'));
+    try {
+      for (const operation of [
+        () => backend.put('deploy', 'runtime-generations', { revision: 2 }),
+        () => backend.delete('deploy', 'runtime-generations'),
+      ]) {
+        writer.exec('BEGIN IMMEDIATE');
+        let released = false;
+        const release = setTimeout(() => { writer.exec('COMMIT'); released = true; }, 5200);
+        try {
+          await expect(operation()).resolves.toBeUndefined();
+        } finally {
+          clearTimeout(release);
+          if (!released) writer.exec('ROLLBACK');
+        }
+      }
+      await expect(backend.get('deploy', 'runtime-generations')).resolves.toBeNull();
+    } finally {
+      writer.close();
+    }
+  }, 30_000);
 
   it('migrates legacy task-run arrays into run-keyed entries', async () => {
     const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sqlite-task-runs-'));

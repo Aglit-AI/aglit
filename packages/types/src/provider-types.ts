@@ -1,4 +1,5 @@
 import type { components } from './generated/desktop-api-types';
+import { CARTESIA_VOICE_AGENT_VOICE_IDS } from './realtime-voice-selection';
 // Import from generated schemas (SSOT) - exported via tool-schemas in index.ts
 import type { Provider, ProviderModelSettings } from './generated/tool-schemas';
 
@@ -408,10 +409,7 @@ export interface TTSModelInfo {
 }
 
 /** Cartesia voice-agent presets recommended for stable conversational assistants. */
-export const CARTESIA_VOICE_AGENT_VOICE_IDS = {
-  feminine: 'f786b574-daa5-4673-aa0c-cbe3e8534c02',
-  masculine: '228fca29-3a0a-435c-8728-5cb483251068',
-} as const;
+export { CARTESIA_VOICE_AGENT_VOICE_IDS } from './realtime-voice-selection';
 
 export const DEFAULT_CHAT_PROVIDER = 'aglit' as const;
 export const DEFAULT_TTS_PROVIDER: TTSProvider = 'cartesia';

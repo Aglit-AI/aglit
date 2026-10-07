@@ -1,7 +1,8 @@
-import { type RefObject, useEffect, useState } from 'react';
+import { type RefObject, useEffect, useRef, useState } from 'react';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 import {
   ActivityIndicator,
+  AppState,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -13,7 +14,11 @@ import {
 } from 'react-native';
 import WebView, { type WebViewProps } from 'react-native-webview';
 
-import { buildMobileWebViewInstanceKey } from '../../utils/mobileWebViewRuntimeRecovery';
+import { createMobileWebViewLivenessRecovery } from '../../utils/mobileWebViewLivenessRecovery';
+import {
+  buildMobileWebViewInstanceKey,
+  isMobileWebViewDocumentHttpError,
+} from '../../utils/mobileWebViewRuntimeRecovery';
 
 type WebViewSource = WebViewProps['source'];
 type WebViewErrorEvent = Parameters<NonNullable<WebViewProps['onError']>>[0];
@@ -71,8 +76,52 @@ export function MobileAuthenticatedWebViewPage({
   onError,
   onHttpError,
 }: MobileAuthenticatedWebViewPageProps): React.JSX.Element {
+  const documentUrlRef = useRef<string | undefined>(
+    source && 'uri' in source ? source.uri : undefined
+  );
+  const documentBridgeInjectionPendingRef = useRef(true);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
+  // Shell presentation is independent of selected-employee authentication.
+  // An offline employee must not hide the shared employee selector.
+  const [shellVisible, setShellVisible] = useState(false);
   const [webViewFailed, setWebViewFailed] = useState(false);
+  const recoveryInputs = useRef({ onRetry, ready, source });
+  recoveryInputs.current = { onRetry, ready, source };
+  const recoveryRef = useRef<ReturnType<typeof createMobileWebViewLivenessRecovery> | null>(null);
+  useEffect(() => {
+    const recovery = createMobileWebViewLivenessRecovery({
+      inject: script => {
+        if (!webViewRef.current) throw new Error('WebView unavailable');
+        webViewRef.current.injectJavaScript(script);
+      },
+      recover: () => recoveryInputs.current.onRetry(),
+      exhausted: () => setWebViewFailed(true),
+    });
+    recoveryRef.current = recovery;
+    let previousState = AppState.currentState;
+    const subscription = AppState.addEventListener('change', nextState => {
+      if (nextState === 'active' && previousState !== 'active') {
+        const current = recoveryInputs.current;
+        recovery.foreground(current.ready && Boolean(current.source));
+      } else if (nextState !== 'active') {
+        recovery.cancelProbe();
+      }
+      previousState = nextState;
+    });
+    return () => {
+      subscription.remove();
+      recovery.dispose();
+      recoveryRef.current = null;
+    };
+  }, [webViewRef]);
+  useEffect(() => {
+    // A probe for an old document cannot recover a newer route/auth scope.
+    recoveryRef.current?.documentChanged();
+    documentBridgeInjectionPendingRef.current = true;
+  }, [reloadKey, source]);
+  useEffect(() => {
+    setShellVisible(false);
+  }, [reloadKey, source]);
   useEffect(() => {
     setLoadTimedOut(false);
     setWebViewFailed(false);
@@ -150,13 +199,32 @@ export function MobileAuthenticatedWebViewPage({
     <>
       <ActivityIndicator color="#111827" />
       <Text style={styles.mobileWebShellLoadingText}>{loadingLabel}</Text>
+      <Pressable accessibilityRole="button" onPress={onReturnToSignIn} style={{ padding: 16 }}>
+        <Text style={{ color: '#0369a1' }}>Return to sign in</Text>
+      </Pressable>
     </>
   );
   const [nativeKeyboardVisible, setNativeKeyboardVisible] = useState(Keyboard.isVisible());
   const handleMessage = (event: WebViewMessageEvent) => {
     if (Platform.OS === 'android' || Platform.OS === 'ios') {
       try {
-        const message = JSON.parse(event.nativeEvent.data) as { type?: string };
+        const message = JSON.parse(event.nativeEvent.data) as {
+          type?: string;
+          token?: unknown;
+          hasEmployeeSelector?: unknown;
+        };
+        if (message.type === 'webViewDocumentState' && message.hasEmployeeSelector === true) {
+          // Only reveal the shell; the shared handler still gates chat/voice readiness.
+          setShellVisible(true);
+        }
+        if (message.type === 'mobileWebViewLiveness') {
+          recoveryRef.current?.acknowledge(message.token);
+          return;
+        }
+        if (message.type === 'mobileNewChatKeyboardDismiss') {
+          Keyboard.dismiss();
+          return;
+        }
         if (message.type === 'mobileNewChatKeyboardRequest') {
           webViewRef.current?.requestFocus();
           if (Platform.OS === 'android') {
@@ -288,7 +356,9 @@ export function MobileAuthenticatedWebViewPage({
         style={styles.mobileWebShellWebView}
         containerStyle={styles.mobileWebShellWebView}
         injectedJavaScriptBeforeContentLoaded={`${bridgeScript}\n${safeAreaScript}`}
-        injectedJavaScript={"'true';"}
+        // Document-start injection can run before the DOM root or an auth redirect.
+        // Reapply the idempotent native bridge in the final loaded document.
+        injectedJavaScript={`${bridgeScript}\n${safeAreaScript}`}
         javaScriptEnabled
         webviewDebuggingEnabled={__DEV__}
         domStorageEnabled
@@ -323,11 +393,25 @@ export function MobileAuthenticatedWebViewPage({
         allowsBackForwardNavigationGestures
         allowsLinkPreview={false}
         onMessage={handleMessage}
-        onLoadStart={onLoadStart}
+        onContentProcessDidTerminate={() =>
+          recoveryRef.current?.processTerminated(AppState.currentState === 'active')
+        }
+        onRenderProcessGone={() =>
+          recoveryRef.current?.processTerminated(AppState.currentState === 'active')
+        }
+        onLoadStart={event => {
+          documentUrlRef.current = event.nativeEvent.url;
+          documentBridgeInjectionPendingRef.current = true;
+          onLoadStart?.(event);
+        }}
         onLoadEnd={event => {
           // Authenticated redirects can skip before-content injection on either platform.
-          // Reapply the guarded bridge to the final document so it can report readiness.
-          if (Platform.OS === 'android' || Platform.OS === 'ios') {
+          // iOS also emits load-end for history.replaceState. The bridge restores
+          // route history, so reinjecting for those events loops and starves readiness.
+          // Consume the document load before injection; only a new load-start resets it.
+          const installDocumentBridge = documentBridgeInjectionPendingRef.current;
+          documentBridgeInjectionPendingRef.current = false;
+          if (installDocumentBridge && (Platform.OS === 'android' || Platform.OS === 'ios')) {
             webViewRef.current?.injectJavaScript(`${bridgeScript}\n${safeAreaScript}`);
           }
           onLoadEnd?.(event);
@@ -337,17 +421,15 @@ export function MobileAuthenticatedWebViewPage({
           onError?.(event);
         }}
         onHttpError={event => {
-          if (event.nativeEvent.url === (source && 'uri' in source ? source.uri : undefined)) {
-            setWebViewFailed(true);
+          if (!isMobileWebViewDocumentHttpError(event.nativeEvent.url, documentUrlRef.current)) {
+            return;
           }
+          setWebViewFailed(true);
           onHttpError?.(event);
         }}
       />
-      {!ready ? (
-        <View
-          pointerEvents={failureMessage ? 'auto' : 'none'}
-          style={styles.mobileWebShellLoadingOverlay}
-        >
+      {(!ready && !shellVisible) || webViewFailed ? (
+        <View pointerEvents="auto" style={styles.mobileWebShellLoadingOverlay}>
           {loadingContent}
         </View>
       ) : null}

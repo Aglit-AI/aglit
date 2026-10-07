@@ -8,7 +8,7 @@ describe('automatic spoken replies feature switch', () => {
   it('defaults to message-only reply delivery', () => {
     expect(areAutomaticSpokenRepliesEnabled({})).toBe(false);
     expect(buildAutomaticSpokenReplyInstruction({})).toContain(
-      'Do not call p1_avatar merely for an automatic acknowledgement'
+      'Do not call p1_system action=speak merely for an automatic acknowledgement'
     );
     expect(buildAutomaticSpokenReplyInstruction({})).toContain('complete intended text');
     expect(buildAutomaticSpokenReplyInstruction({})).toContain(
@@ -23,7 +23,7 @@ describe('automatic spoken replies feature switch', () => {
     const env = { AGLIT_AUTOMATIC_SPOKEN_REPLIES_ENABLED: 'true' };
     expect(areAutomaticSpokenRepliesEnabled(env)).toBe(true);
     expect(buildAutomaticSpokenReplyInstruction(env)).toContain(
-      'Immediately acknowledge with p1_avatar speak'
+      'Immediately acknowledge with p1_system action=speak'
     );
   });
 });

@@ -252,6 +252,21 @@ const PUSH_NOTIFICATION_PREFERENCE_OPTIONS: Array<{
   label: string;
   description: string;
 }> = [
+  {
+    key: 'notificationsFromICs',
+    label: 'Notifications from individual contributors',
+    description: 'Task and chat notifications from individual contributors.',
+  },
+  {
+    key: 'notificationsFromManagers',
+    label: 'Notifications from managers',
+    description: 'Task and chat notifications from managers.',
+  },
+  {
+    key: 'crossAgentCommunication',
+    label: 'Communication between agents',
+    description: 'Messages exchanged between agents.',
+  },
   { key: 'taskCreated', label: 'Task created', description: 'When a new task is created.' },
   { key: 'taskCompleted', label: 'Task completed', description: 'Final task responses.' },
   { key: 'taskUpdates', label: 'Task updates', description: 'Non-final task status changes.' },

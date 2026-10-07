@@ -28,6 +28,8 @@ export const mockDock: {
   mockSelectParticipant: jest.Mock;
   mockUpdateChat: jest.Mock;
   mockAccountScopeKey: string;
+  mockChatRevealRequest: { identityKey: string } | null;
+  mockAcknowledgeChatReveal: jest.Mock;
 } = {
   mockViewedUpdate: undefined,
   mockDialogMountCount: 0,
@@ -45,6 +47,8 @@ export const mockDock: {
   mockSelectParticipant: jest.fn(),
   mockUpdateChat: jest.fn(),
   mockAccountScopeKey: 'email:allen@aglit.ai',
+  mockChatRevealRequest: null,
+  mockAcknowledgeChatReveal: jest.fn(),
 };
 
 jest.mock('./miniChatNavigation', () => ({ selectMiniChatDesktop: jest.fn() }));
@@ -78,6 +82,7 @@ jest.mock('../dialog/ChatDialog', () => ({
   ChatDialog: (props: {
     autoLaunch?: boolean;
     initialMessage?: string;
+    initialSession?: { messages?: Array<{ content?: string }> };
     layout?: string;
     onAutoLaunchComplete?: () => void;
     suppressPublicStreamPane?: boolean;
@@ -104,6 +109,9 @@ jest.mock('../dialog/ChatDialog', () => ({
         data-windowed={String(props.windowed)}
         data-preserve-stream={String(props.preserveLiveStreamOnPresentationChange)}
       >
+        {props.initialSession?.messages?.map((message, index) => (
+          <p key={index}>{message.content}</p>
+        ))}
         {props.additionalStreamPreview}
         <video data-testid="stream-video-probe" />
       </div>
@@ -112,7 +120,9 @@ jest.mock('../dialog/ChatDialog', () => ({
 }));
 
 jest.mock('./MiniChatSettingsPopover', () => ({
-  MiniChatSettingsPopover: () => null,
+  MiniChatSettingsPopover: ({ children }: { children: ReactNode }) => (
+    <button aria-label="Chat settings">{children}</button>
+  ),
 }));
 
 jest.mock('../../../hooks/useChatViewedUpdate', () => ({
@@ -140,6 +150,9 @@ jest.mock('../../../stores/agentStore', () => ({
 }));
 
 jest.mock('../../../stores/sessionConversationStore', () => ({
+  scopedConversationKey: (id: string, scope: MiniChatDescriptor) =>
+    JSON.stringify([scope.deviceId ?? null, scope.agentId, id]),
+  selectScopedConversation: (values: Record<string, unknown>, id: string) => values[id] ?? null,
   useSessionConversationStore: Object.assign(
     (selector: (state: unknown) => unknown) =>
       selector({
@@ -168,11 +181,19 @@ jest.mock('../../../stores/sessionStreamingStore', () => ({
 }));
 
 jest.mock('../../../stores/webChatDockStore', () => ({
+  miniChatIdentityKey: (scope: MiniChatDescriptor) =>
+    JSON.stringify([
+      scope.deviceId ?? null,
+      scope.agentId,
+      scope.sessionId,
+    ]),
   resolveMiniChatTitle: () => ({ title: '', hasExplicitTitle: false }),
   useWebChatDockStore: (selector: (state: unknown) => unknown) =>
     selector({
       updateChat: mockDock.mockUpdateChat,
       accountScopeKey: mockDock.mockAccountScopeKey,
+      chatRevealRequest: mockDock.mockChatRevealRequest,
+      acknowledgeChatReveal: mockDock.mockAcknowledgeChatReveal,
     }),
 }));
 
@@ -182,7 +203,6 @@ export const chat: MiniChatDescriptor = {
   title: 'Persistent stream chat',
   hasExplicitTitle: true,
   participants: [{ id: 'agent-1', name: 'Agent' }],
-  workspaceId: 'workspace-1',
   deviceId: 'device-1',
 };
 
@@ -204,6 +224,8 @@ export function resetWebChatDockTestState() {
   mockDock.mockSelectParticipant.mockReset();
   window.sessionStorage.clear();
   mockDock.mockAccountScopeKey = 'email:allen@aglit.ai';
+  mockDock.mockChatRevealRequest = null;
+  mockDock.mockAcknowledgeChatReveal.mockReset();
   useRemoteNewChatLaunchStore.setState({ pendingBySessionId: {} });
 }
 

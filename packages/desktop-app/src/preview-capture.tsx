@@ -5,19 +5,14 @@ import { MemoryRouter } from 'react-router-dom';
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-import { ApprovalRequestFallback } from './components/chat/ApprovalRequestFallback';
-import {
-  FormattedToolRequestAndResponse,
-  hasMeaningfulFormattedRequest,
-} from './components/chat/FormattedToolRequestAndResponse';
-import { ToolPreviewPresentationProvider } from './components/chat/shared/ToolPreviewPresentation';
+import { FormattedToolRequestAndResponse } from './components/chat/FormattedToolRequestAndResponse';
 import { TimelineToolPreviewProvider } from './components/chat/tool-previews/TimelineToolPreviewContext';
 import { readableToolSummary } from './components/chat/tool-previews/readable-tool-summary';
-import { ToolPreviewHeader } from './components/chat/tools/components/ToolPreviewHeader';
+import { stripEchoedTerminalCommand } from './components/chat/tool-previews/terminal-action-preview';
+import { extractTypedOutput } from './components/chat/tools/shared';
 import './i18n';
 import './index.css';
 import './preview-capture.css';
-import { useToolPresentationStore } from './stores/toolPresentationStore';
 
 export type ToolPreviewCaptureInput = {
   execution: ToolExecutionRecord;
@@ -33,17 +28,51 @@ const queryClient = new QueryClient({
 // This entry has no app bootstrap, credentials, runtime API, or live session subscriptions.
 // The capture service supplies an already scoped, sanitized execution and blocks network I/O.
 (window as any).__aglitRenderToolPreview = (input: ToolPreviewCaptureInput) => {
-  const presentation = useToolPresentationStore
-    .getState()
-    .resolvePresentation({ execution: input.execution });
+  // Inline the already-scoped frame in the canonical renderer. Capture must not
+  // stack its own image, header or result summary around that component.
+  const execution = input.sourceImage
+    ? {
+        ...input.execution,
+        metadata: {
+          ...input.execution.metadata,
+          latestFrame: {
+            type: 'visual' as const,
+            path: input.sourceImage,
+            timestamp: Date.now(),
+          },
+        },
+      }
+    : input.execution;
+  const isTerminal = input.execution.toolName === 'p1_terminal';
+  const terminalOutput = isTerminal
+    ? extractTypedOutput<{ output?: string }>(input.execution.result, input.execution.metadata)
+        ?.output
+    : null;
+  const args = input.execution.arguments as Record<string, unknown> | undefined;
+  const command =
+    typeof args?.command === 'string'
+      ? args.command.trim()
+      : args?.action === 'type' && typeof args.text === 'string'
+        ? args.text.trim()
+        : null;
+  // Match the canonical terminal body. Transport receipts contain private
+  // session identifiers and must never be substituted as captured output.
   const auditedSummary =
-    input.phase === 'response' ? readableToolSummary(input.execution.result)?.slice(0, 160) : null;
+    input.phase === 'response' && !isTerminal
+      ? readableToolSummary(input.execution.result)?.slice(0, 160)
+      : null;
   const result = input.execution.result;
   const hasDetailedText =
     result !== null &&
     typeof result === 'object' &&
     ['content', 'output'].some(key => typeof (result as Record<string, unknown>)[key] === 'string');
-  const visibleSummary = hasDetailedText ? null : auditedSummary;
+  const auditedBody = isTerminal
+    ? input.phase === 'response' && typeof terminalOutput === 'string'
+      ? stripEchoedTerminalCommand(terminalOutput, command)
+      : null
+    : hasDetailedText
+      ? null
+      : auditedSummary;
   flushSync(() =>
     root.render(
       <MemoryRouter>
@@ -52,40 +81,15 @@ const queryClient = new QueryClient({
             id="tool-preview-capture"
             className="w-[390px] bg-background p-3 text-foreground"
             data-preview-surface="notification"
-            data-audited-response={visibleSummary ?? ''}
+            data-audited-response={typeof auditedBody === 'string' ? auditedBody : ''}
           >
-            {input.sourceImage ? (
-              <img
-                src={input.sourceImage}
-                alt="Approval context"
-                className="mb-2 max-h-64 w-full object-contain"
-              />
-            ) : null}
-            <ToolPreviewPresentationProvider presentation={presentation}>
-              <ToolPreviewHeader title="Tool activity" />
-            </ToolPreviewPresentationProvider>
-            {visibleSummary ? <p className="break-words text-xs">{visibleSummary}</p> : null}
             <TimelineToolPreviewProvider>
-              {input.phase === 'request' && !hasMeaningfulFormattedRequest(input.execution) ? (
-                <ApprovalRequestFallback
-                  args={
-                    input.execution.arguments && typeof input.execution.arguments === 'object'
-                      ? (input.execution.arguments as Record<string, unknown>)
-                      : {}
-                  }
-                  reason={
-                    typeof input.execution.metadata?.toolReason === 'string'
-                      ? input.execution.metadata.toolReason
-                      : undefined
-                  }
-                />
-              ) : (
-                <FormattedToolRequestAndResponse
-                  execution={input.execution}
-                  showResponse={input.phase === 'response'}
-                  showApprovalFallback={input.phase === 'request'}
-                />
-              )}
+              <FormattedToolRequestAndResponse
+                execution={execution}
+                showResponse={input.phase === 'response'}
+                showApprovalFallback={input.phase === 'request'}
+                showHeader
+              />
             </TimelineToolPreviewProvider>
           </main>
         </QueryClientProvider>

@@ -1,0 +1,64 @@
+const { execFileSync } = require('node:child_process');
+const path = require('node:path');
+const fs = require('node:fs');
+
+function verifyReleaseSource(repoRoot, env = process.env) {
+  let gitRoot = repoRoot;
+  let releaseRevision = 'HEAD';
+  let manifest;
+  if (env.AGLIT_DEPLOY_COMMITTED_SOURCE === '1') {
+    if (!env.AGLIT_DEPLOY_SOURCE_GIT_ROOT || !env.AGLIT_DEPLOY_SOURCE_MANIFEST) {
+      throw new Error('Public API release blocked: committed source Git provenance is missing.');
+    }
+    gitRoot = path.resolve(env.AGLIT_DEPLOY_SOURCE_GIT_ROOT);
+    manifest = JSON.parse(fs.readFileSync(env.AGLIT_DEPLOY_SOURCE_MANIFEST, 'utf8'));
+    if (
+      typeof manifest.sourceRoot !== 'string' ||
+      fs.realpathSync(manifest.sourceRoot) !== fs.realpathSync(repoRoot) ||
+      !/^[a-f0-9]{40}$/.test(manifest.sourceCommit) ||
+      manifest.sourceCommit !== env.AGLIT_DEPLOY_SOURCE_COMMIT
+    ) {
+      throw new Error(
+        'Public API release blocked: committed source provenance does not match this archive.'
+      );
+    }
+    releaseRevision = manifest.sourceCommit;
+  }
+  const git = args =>
+    execFileSync('git', args, {
+      cwd: gitRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  if (fs.realpathSync(git(['rev-parse', '--show-toplevel'])) !== fs.realpathSync(gitRoot)) {
+    throw new Error(
+      'Public API release blocked: release Git root does not match the selected checkout.'
+    );
+  }
+  if (manifest && git(['rev-parse', `${releaseRevision}^{tree}`]) !== manifest.sourceTree) {
+    throw new Error(
+      'Public API release blocked: committed source tree provenance does not match Git.'
+    );
+  }
+  git(['fetch', '--quiet', 'origin', 'master']);
+  const integrated = git(['rev-parse', 'origin/master']);
+  try {
+    git(['merge-base', '--is-ancestor', integrated, releaseRevision]);
+  } catch {
+    throw new Error(
+      'Public API release blocked: this checkout is missing merged master changes. Integrate origin/master in an isolated task branch before building or deploying.'
+    );
+  }
+  return integrated;
+}
+
+if (require.main === module) {
+  try {
+    const revision = verifyReleaseSource(path.resolve(__dirname, '../..'));
+    console.log('[release-source] Includes integrated master ' + revision.slice(0, 12));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}
+module.exports = { verifyReleaseSource };

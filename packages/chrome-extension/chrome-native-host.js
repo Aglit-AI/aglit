@@ -825,7 +825,6 @@ async function dispatchCreateWebToolTaskViaDesktopApi(baseUrl, csrfToken, chatSe
       conversationSessionId: chatSessionId,
       stream: false,
       source: 'chrome-extension-recording',
-      hiddenFromConversation: false,
       useDesktopApprovals: true,
     },
   };
@@ -1376,6 +1375,14 @@ function handleMessage(message) {
         persist: message.persist === true,
         requestId: message.requestId,
         auth: createMessageAuth('attach'),
+      });
+      break;
+
+    case 'credentialAutofill':
+      forwardMessage({
+        type: 'credentialAutofill', tabId: message.tabId, origin: message.origin,
+        username: message.username, password: message.password, submit: message.submit,
+        requestId: message.requestId, auth: createMessageAuth('credentialAutofill'),
       });
       break;
 

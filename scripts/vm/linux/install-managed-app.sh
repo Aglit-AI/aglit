@@ -1262,13 +1262,6 @@ def discover_ids():
     return ids
 
 extension_ids = sorted({*known_ids, *discover_ids()})
-policy = {
-    "ExtensionSettings": {
-        extension_id: {"file_url_navigation_allowed": True}
-        for extension_id in extension_ids
-    }
-}
-policy_json = json.dumps(policy, indent=2, sort_keys=True) + "\n"
 for directory in (
     "/etc/opt/chrome/policies/managed",
     "/etc/chromium/policies/managed",
@@ -1277,6 +1270,29 @@ for directory in (
 ):
     os.makedirs(directory, exist_ok=True)
     path = os.path.join(directory, "aglit-extension-file-url-policy.json")
+    # Merge each existing policy file independently; preserve other installs/settings.
+    policy = {}
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as handle:
+            policy = json.load(handle)
+        if not isinstance(policy, dict):
+            raise ValueError("Existing managed Chrome policy must be an object")
+    settings = policy.setdefault("ExtensionSettings", {})
+    if not isinstance(settings, dict):
+        raise ValueError("Existing ExtensionSettings must be an object")
+    for extension_id in extension_ids:
+        record = settings.setdefault(extension_id, {})
+        if not isinstance(record, dict):
+            raise ValueError("Existing extension settings must be an object")
+        record["file_url_navigation_allowed"] = True
+    # Default Store install stays outside Aglit's file URL permission set.
+    nopecha_id = "dknlfmjaanfblgfdfebhijalfmhmjjjo"
+    force_list = policy.setdefault("ExtensionInstallForcelist", [])
+    if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
+        raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
+    if not any(entry.split(";", 1)[0] == nopecha_id for entry in force_list):
+        force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
+    policy_json = json.dumps(policy, indent=2, sort_keys=True) + "\n"
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(policy_json)
     os.chmod(path, 0o644)

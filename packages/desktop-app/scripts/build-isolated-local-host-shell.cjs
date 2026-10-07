@@ -8,20 +8,31 @@ const esbuild = require('esbuild');
 const packageDir = path.resolve(__dirname, '..');
 
 /** Build only the held host entry. Never replace managed/release outputs or launch Electron. */
-async function buildIsolatedLocalHostShell() {
+async function buildIsolatedLocalHostShell({ portable = false } = {}) {
   const cacheRoot = path.join(packageDir, '.cache');
   fs.mkdirSync(cacheRoot, { recursive: true });
   const outputDirectory = fs.mkdtempSync(path.join(cacheRoot, 'isolated-local-host-shell-'));
+  const nativeDirectory = path.join(outputDirectory, 'native');
+  fs.mkdirSync(nativeDirectory, { recursive: true });
+  fs.chmodSync(outputDirectory, 0o700);
   try {
     const result = await esbuild.build({
       absWorkingDir: packageDir,
       entryPoints: {
-        'local-host-shell-main': 'electron/local-host-shell-main.ts',
-        'local-host-shell-preload': 'electron/local-host-shell-preload.ts',
+        'native/local-host-shell-main': 'electron/local-host-shell-main.ts',
+        'native/local-host-shell-preload': 'electron/local-host-shell-preload.ts',
+        'controller/local-host-controller':
+          'api/src/standalone/local-host-controller-installation.ts',
       },
       outdir: outputDirectory,
       bundle: true,
-      packages: 'external',
+      ...(portable
+        ? {
+            external: ['electron', 'better-sqlite3'],
+            // The held shell uses only SDK config resolution; avoid barrel schema/transport setup.
+            alias: { '@aglit-ai/sdk': path.resolve(packageDir, '../sdk/src/ipc-client.ts') },
+          }
+        : { packages: 'external' }),
       platform: 'node',
       target: 'node20',
       format: 'cjs',
@@ -32,10 +43,16 @@ async function buildIsolatedLocalHostShell() {
     });
     // Bundled FileStorageManager resolves its SQLite worker beside the native entry.
     // Copy code assets only; do not read any installed user profile or identity material.
-    for (const name of ['sqlite-storage-worker.cjs', 'sqlite-task-list-index.cjs']) {
+    for (const name of [
+      'sqlite-storage-worker.cjs',
+      'sqlite-task-list-index.cjs',
+      'sqlite-task-discovery-index.cjs',
+      'sqlite-storage-revisions.cjs',
+      'sqlite-email-routing-index.cjs',
+    ]) {
       fs.copyFileSync(
         path.join(packageDir, 'api/src/services/core', name),
-        path.join(outputDirectory, name)
+        path.join(nativeDirectory, name)
       );
     }
     const inputs = Object.keys(result.metafile.inputs);
@@ -43,13 +60,17 @@ async function buildIsolatedLocalHostShell() {
       'electron/main.ts',
       'electron/runtime-supervisor.ts',
       'api/src/services/deploy/runtime-generation-supervisor.ts',
+      'api/src/routers/remote-access-public-auth.ts',
     ]);
     if (inputs.some(input => forbidden.has(input.replaceAll('\\', '/')))) {
       throw new Error('Managed runtime code is forbidden in the isolated host entry');
     }
     const manifest = {
-      entry: path.join(outputDirectory, 'local-host-shell-main.js'),
-      preload: path.join(outputDirectory, 'local-host-shell-preload.js'),
+      rootDirectory: outputDirectory,
+      entry: path.join(nativeDirectory, 'local-host-shell-main.js'),
+      preload: path.join(nativeDirectory, 'local-host-shell-preload.js'),
+      controllerEntry: path.join(outputDirectory, 'controller/local-host-controller.js'),
+      portable,
       requiredArgument: '--aglit-isolated-local-host-shell',
       startsRuntime: false,
       launchesApplication: false,

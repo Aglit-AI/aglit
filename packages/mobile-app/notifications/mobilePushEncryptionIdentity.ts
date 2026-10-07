@@ -79,3 +79,42 @@ export async function prepareNotificationEncryptionIdentity(input: {
 
   return { ready: true, publicKeyBase64 };
 }
+
+// The extension has one installation key, independent of each remote desktop's
+// auth session. Serialize first initialization so simultaneous bootstrap paths
+// cannot replace the private half of an already registered notification identity.
+let notificationIdentityPreparation: Promise<unknown> = Promise.resolve();
+
+export async function preparePersistentNotificationEncryptionIdentity(
+  input: Parameters<typeof prepareNotificationEncryptionIdentity>[0]
+): Promise<NotificationEncryptionIdentityResult> {
+  const prepare = async (): Promise<NotificationEncryptionIdentityResult> => {
+    if (!input.keyStore) {
+      return { ready: false, reason: 'native_key_store_unavailable' };
+    }
+    let storedPrivateKey: string;
+    try {
+      storedPrivateKey = normalizeKey(await input.keyStore.getEncryptionKey());
+    } catch {
+      return { ready: false, reason: 'native_key_store_read_failed' };
+    }
+    if (storedPrivateKey) {
+      try {
+        return {
+          ready: true,
+          publicKeyBase64: input.derivePublicKeyBase64(storedPrivateKey),
+        };
+      } catch {
+        // Never replace an existing key while older encrypted pushes may be pending.
+        return { ready: false, reason: 'native_key_store_key_mismatch' };
+      }
+    }
+    return prepareNotificationEncryptionIdentity(input);
+  };
+  const result = notificationIdentityPreparation.then(prepare, prepare);
+  notificationIdentityPreparation = result.then(
+    () => undefined,
+    () => undefined
+  );
+  return result;
+}

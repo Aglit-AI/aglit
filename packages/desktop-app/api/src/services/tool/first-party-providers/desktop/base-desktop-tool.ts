@@ -599,6 +599,10 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       {
         format: format === 'jpg' ? 'jpeg' : format,
         quality: format === 'webp' ? 85 : format === 'jpg' ? 85 : undefined,
+        // Match the display aspect ratio; the helper's default 1280x720 frame
+        // letterboxes other displays and makes screenshot-to-screen input ambiguous.
+        width: Math.round(display.bounds.width),
+        height: Math.round(display.bounds.height),
       }
     );
 

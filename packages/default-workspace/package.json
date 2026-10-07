@@ -21,7 +21,8 @@
     "@aglit-ai/types": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
     "adm-zip": "^0.6.0",
-    "fast-xml-parser": "^5.11.2"
+    "fast-xml-parser": "^5.11.2",
+    "@aglit-ai/root-workspace": "workspace:*"
   },
   "devDependencies": {
     "@aglit-ai/testing": "workspace:*",

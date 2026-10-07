@@ -93,7 +93,6 @@ export type UseChatDialogLiveStreamsViewParams = {
   participantSessionIds?: readonly string[];
   currentSession: SessionConversation | null;
   agentId: string | null | undefined;
-  workspaceId?: string | null | undefined;
   isPublicLayout: boolean;
   storeActiveSession: { status?: string; isStreaming?: boolean } | undefined;
   storeSessionEnded: boolean;
@@ -115,7 +114,6 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     participantSessionIds = EMPTY_PARTICIPANT_SESSIONS,
     currentSession,
     agentId,
-    workspaceId,
     isPublicLayout,
     storeActiveSession,
     storeSessionEnded,
@@ -450,12 +448,17 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
   const visualStreams = useMemo(() => {
     return orderedStreams.filter(stream => {
       if (isTerminalStream(stream) || isFileStream(stream)) return false;
-      return getVisualFrames(stream).length > 0;
+      return (
+        getVisualFrames(stream).length > 0 ||
+        Boolean(stream.registeredDeviceId && isStreamRunning(stream))
+      );
     });
   }, [orderedStreams]);
 
   const desktopStream = useMemo(() => {
-    const candidates = orderedStreams.filter(isDesktopStream);
+    const candidates = orderedStreams.filter(
+      stream => isDesktopStream(stream) && !stream.registeredDeviceId
+    );
     if (candidates.length === 0) return null;
     return candidates.find(isStreamRunning) ?? candidates[0];
   }, [orderedStreams]);
@@ -485,7 +488,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
 
     let cancelled = false;
     void runtimeAPI
-      .getLiveStreamState(targetSessionId, targetAgentId, workspaceId ?? undefined)
+      .getLiveStreamState(targetSessionId, targetAgentId)
       .then(state => {
         if (cancelled || !state || typeof state !== 'object') {
           return;
@@ -519,7 +522,6 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     isPublicLayout,
     orderedStreams,
     sessionId,
-    workspaceId,
   ]);
 
   useEffect(() => {

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import {
@@ -10,7 +11,7 @@ import {
   getFirstImageContent,
 } from './cua-mcp-client.mjs';
 
-const DEFAULT_SCREENSHOT_DIR = 'docs/remote-access/screenshots/mobile-cua-smoke';
+const DEFAULT_SCREENSHOT_DIR = path.join(os.tmpdir(), 'aglit-qa', 'mobile-cua-smoke', `${Date.now()}-${process.pid}`);
 
 function parseArgs(argv) {
   const options = {

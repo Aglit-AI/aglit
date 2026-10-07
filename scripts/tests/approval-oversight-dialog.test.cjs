@@ -62,6 +62,42 @@ const row = (id, extra = {}) => ({
   canBatchApprove: true,
   ...extra,
 });
+test('mounted launcher loads the authorized chat page and clears rows when device scope changes', async () => {
+  const calls = [];
+  const { ApprovalOversightLauncher } = load('ApprovalOversightLauncher.tsx', {
+    '../api/runtime-api': {
+      runtimeAPI: {
+        listApprovalOversight: async (sessionId, agentId, scope) => {
+          calls.push({ sessionId, agentId, scope });
+          return { items: [row('mounted')] };
+        },
+        decideApprovalOversight: async current => ({ id: current.id, status: 'approved' }),
+      },
+    },
+    './ApprovalOversightDialog': { ApprovalOversightDialog },
+  });
+  const view = render(
+    React.createElement(ApprovalOversightLauncher, {
+      sessions: [{ sessionId: 'session', agentId: 'agent' }],
+      deviceId: 'device',
+    })
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Review pending requests' }));
+  await waitFor(() => assert.ok(screen.getByText('Original task')));
+  assert.deepEqual(calls, [
+    { sessionId: 'session', agentId: 'agent', scope: { deviceId: 'device' } },
+  ]);
+  assert.ok(screen.getByRole('tab', { name: 'Approvals' }));
+  assert.ok(screen.getByRole('tab', { name: 'Clarification Needed' }));
+  view.rerender(
+    React.createElement(ApprovalOversightLauncher, {
+      sessions: [{ sessionId: 'other-session', agentId: 'other-agent' }],
+      deviceId: 'other-device',
+    })
+  );
+  await waitFor(() => assert.equal(screen.queryByRole('dialog'), null));
+  assert.equal(screen.queryByText('Original task'), null);
+});
 const props = items => ({
   isOpen: true,
   onClose() {},

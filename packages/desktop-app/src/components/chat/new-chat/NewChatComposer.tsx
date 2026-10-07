@@ -16,6 +16,7 @@ import {
   getFilesFromFileList,
   resolveAttachmentPreview,
 } from '../shared/chatInputAttachmentUtils';
+import { useMobileChatViewport } from '../shared/useMobileChatViewport';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { NewChatAttachmentChip } from './NewChatAttachmentChip';
 import { shouldShowNewChatSpeakAction } from './newChatComposerState';
@@ -32,6 +33,7 @@ interface NewChatComposerProps {
   launchingText: boolean;
   launchingVoice: boolean;
   initializingSession: boolean;
+  connectionPending?: boolean;
   activeSessionLaunch?: boolean;
   canSend: boolean;
   autoFocus?: boolean;
@@ -49,10 +51,12 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   launchingText,
   launchingVoice,
   initializingSession,
+  connectionPending = false,
   activeSessionLaunch = false,
   canSend,
   autoFocus = false,
 }: NewChatComposerProps) {
+  useMobileChatViewport();
   const inputRef = React.useRef<HTMLDivElement | null>(null);
   const isSubmitAwaitingDraftClearRef = React.useRef(false);
   const { error: showError } = useToast();
@@ -68,7 +72,9 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     transcriptionOnly: true,
     onTranscription: text => {
       const transcript = text.trim();
-      if (!acceptingTranscriptRef.current || !transcript) return;
+      // A recognizer can finalize silence as punctuation (for example "-").
+      // Keep listening until it recognizes speech before creating a chat.
+      if (!acceptingTranscriptRef.current || !/[\p{L}\p{N}]/u.test(transcript)) return;
       // Claim the first final transcript before dispatch. Repeated finals and late
       // callbacks after cancel cannot create a second chat or send another turn.
       acceptingTranscriptRef.current = false;
@@ -99,8 +105,15 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     startupPendingRef.current = true;
     setStartupPending(true);
     setListening(true);
+    inputRef.current?.blur();
+    (
+      window as Window & { ReactNativeWebView?: { postMessage?: (message: string) => void } }
+    ).ReactNativeWebView?.postMessage?.(JSON.stringify({ type: 'mobileNewChatKeyboardDismiss' }));
     try {
       await recorder.startRecording();
+    } catch {
+      // The recorder reports startup failures through its error state below.
+      // Keep expected mic failures out of the WebView's global crash recovery.
     } finally {
       // Permission and connection may resolve after cancellation or unmount.
       // Do not allow a new startup until the cancelled startup releases its mic.
@@ -145,15 +158,17 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     hasTextDraft,
     hasPendingAttachments,
   });
-  const primaryDisabled = listening
-    ? false
-    : shouldShowSpeakAction
-      ? startupPending ||
-        launchingText ||
-        launchingVoice ||
-        initializingSession ||
-        activeSessionLaunch
-      : launchingText || !canSendNow;
+  const primaryDisabled =
+    connectionPending ||
+    (listening
+      ? false
+      : shouldShowSpeakAction
+        ? startupPending ||
+          launchingText ||
+          launchingVoice ||
+          initializingSession ||
+          activeSessionLaunch
+        : launchingText || !canSendNow);
 
   React.useLayoutEffect(() => {
     if (!autoFocus || typeof window === 'undefined') return;
@@ -181,6 +196,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       bridge.postMessage(JSON.stringify({ type: 'mobileNewChatKeyboardRequest' }));
     };
     const focusComposer = (retry = false) => {
+      if (acceptingTranscriptRef.current) return;
       const input = inputRef.current;
       if (!input || document.visibilityState === 'hidden') return;
       if (input.closest('[aria-hidden="true"], [inert]')) return;
@@ -341,7 +357,12 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       } else {
         root.style.removeProperty('--aglit-new-chat-stream-keyboard-height');
       }
-      if (root.dataset.aglitNativePlatform === 'ios' && keyboardVisible && dock) {
+      if (
+        root.dataset.aglitNativePlatform === 'ios' &&
+        root.dataset.aglitMobileChatViewport !== 'true' &&
+        keyboardVisible &&
+        dock
+      ) {
         const previousOffset =
           Number.parseFloat(root.style.getPropertyValue('--aglit-new-chat-composer-offset')) || 0;
         const unshiftedBottom = dock.getBoundingClientRect().bottom - previousOffset;
@@ -428,7 +449,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
         liveDraftPreview: liveDraft.slice(0, 120),
       });
     }
-    if (!hasSubmitPayload || launchingText) {
+    if (connectionPending || !hasSubmitPayload || launchingText) {
       return;
     }
     if (liveDraft !== draft) {
@@ -445,6 +466,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   }, [
     canSendNow,
     canSend,
+    connectionPending,
     draft,
     handleDraftChange,
     resolveSubmitPayload,
@@ -657,13 +679,26 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             }}
             disabled={primaryDisabled}
             recordingState={
-              listening ? recorder.recordingState : launchingVoice ? 'connecting' : 'idle'
+              listening
+                ? startupPending && recorder.recordingState === 'idle'
+                  ? 'connecting'
+                  : recorder.recordingState
+                : launchingVoice
+                  ? 'connecting'
+                  : 'idle'
             }
             audioLevel={recorder.audioLevel}
             size={40}
-            label={listening ? 'Cancel listening' : 'Speak'}
+            label={
+              listening
+                ? recorder.recordingState === 'recording'
+                  ? 'Cancel listening'
+                  : 'Cancel voice startup'
+                : 'Speak'
+            }
+            iconOnly
             className="aglit-new-chat-speak-action shrink-0"
-            isVoiceMode={listening || launchingVoice}
+            captureConfirmed={listening && recorder.recordingState === 'recording'}
           />
         ) : (
           <button

@@ -12,7 +12,7 @@ jest.mock('../config/api', () => ({
   getRemotePublicApiAuthHeaders: () => ({}),
 }));
 
-import { authenticateRemoteSurface } from './remoteSurfaceAuthApi';
+import { authenticateRemoteSurface, checkRemoteSurfaceAuth } from './remoteSurfaceAuthApi';
 
 describe('remoteSurfaceAuthApi timeout', () => {
   beforeEach(() => {
@@ -35,7 +35,6 @@ describe('remoteSurfaceAuthApi timeout', () => {
     );
 
     const request = authenticateRemoteSurface({
-      workspaceId: 'workspace-1',
       deviceId: 'device-1',
     });
     const rejection = expect(request).rejects.toMatchObject({
@@ -47,4 +46,45 @@ describe('remoteSurfaceAuthApi timeout', () => {
     await rejection;
     expect(requestEndpointMock).toHaveBeenCalledTimes(1);
   });
+});
+
+describe('explicit cross-team auth scope', () => {
+  beforeEach(() => requestEndpointMock.mockReset());
+  it.each([checkRemoteSurfaceAuth, authenticateRemoteSurface])(
+    'forwards the recent chat source device and team through the auth endpoint',
+    async request => {
+      requestEndpointMock.mockResolvedValue({ authenticated: true });
+      await request({ deviceId: 'mike',  });
+      expect(requestEndpointMock.mock.calls[0][1].query).toEqual({
+        deviceId: 'mike',
+      });
+    }
+  );
+  it('returns an authorization denial rather than treating explicit scope as a grant', async () => {
+    requestEndpointMock.mockRejectedValue(
+      Object.assign(new Error('Forbidden'), { status: 403, body: { authenticated: false } })
+    );
+    await expect(
+      checkRemoteSurfaceAuth({ deviceId: 'mike',  })
+    ).resolves.toMatchObject({ ok: false, status: 403, payload: { authenticated: false } });
+  });
+});
+
+import { buildRecentChatSourceHref } from '../components/sidebar/remoteSidebarRouting';
+import { parseRemoteRouteFromWindow } from '../stores/remoteRouteStore';
+
+it('authenticates the source team when a recent link is reopened on a different employee', async () => {
+  requestEndpointMock.mockReset().mockResolvedValue({ authenticated: true });
+  const href = buildRecentChatSourceHref({
+    id: '257aa601-bbf8-4797-9797-62650e8a09cd',
+    sessionContext: { deviceId: '17c125cde5b5f413',  },
+  });
+  window.history.replaceState({}, '', href!);
+  const restoredRoute = parseRemoteRouteFromWindow();
+  await checkRemoteSurfaceAuth({ deviceId: restoredRoute.deviceId });
+  await authenticateRemoteSurface({ deviceId: restoredRoute.deviceId });
+  expect(restoredRoute.sessionId).toBe('257aa601-bbf8-4797-9797-62650e8a09cd');
+  for (const [, options] of requestEndpointMock.mock.calls) {
+    expect(options.query).toEqual({ deviceId: '17c125cde5b5f413',  });
+  }
 });

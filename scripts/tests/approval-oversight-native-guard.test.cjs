@@ -55,7 +55,7 @@ function fixture(agentId = 'agent') {
 test('late original-request guard denies approval before authoritative consumption', async () => {
   const f = fixture();
   await assert.rejects(
-    f.instance.approvePendingTool('agent', 'request', undefined, undefined, async () => {
+    f.instance.approvePendingTool('agent', 'request', undefined, undefined, undefined, async () => {
       f.calls.push('guard');
       throw new Error('User hold');
     }),

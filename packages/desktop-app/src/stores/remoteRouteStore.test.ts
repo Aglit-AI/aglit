@@ -4,14 +4,6 @@ jest.mock('../config/api', () => ({
   buildCanonicalRemoteDevicePath: (deviceId: string) => `/employees/${deviceId}`,
   buildCanonicalRemoteDeviceViewPath: (deviceId: string, page?: string) =>
     `/employees/${deviceId}${page ? `/${page}` : ''}`,
-  buildRemoteAccessViewPath: (
-    deviceId: string,
-    workspaceId: string,
-    options?: { page?: string; sessionId?: string | null }
-  ) =>
-    `/employees/${deviceId}/${options?.page === 'new-chat' ? 'chats' : (options?.page ?? 'chats')}${
-      options?.sessionId ? `/${options.sessionId}` : ''
-    }`,
 }));
 
 import { REMOTE_ROUTE_CHANGED_EVENT } from '@aglit-ai/types';
@@ -32,7 +24,6 @@ describe('parseRemoteRouteFromWindow', () => {
         version: 1,
         route: {
           deviceId: 'device-1',
-          workspaceId: 'workspace-1',
           view: 'chat',
           sessionId: 'old-session',
           mode: 'text',
@@ -43,12 +34,11 @@ describe('parseRemoteRouteFromWindow', () => {
     window.history.replaceState(
       null,
       '',
-      '/remote-access?workspaceId=workspace-1&deviceId=device-1&view=new-chat'
+      "/remote-access?deviceId=device-1&view=new-chat"
     );
 
     expect(parseRemoteRouteFromWindow()).toMatchObject({
       deviceId: 'device-1',
-      workspaceId: 'workspace-1',
       view: 'new-chat',
       sessionId: null,
     });
@@ -58,12 +48,11 @@ describe('parseRemoteRouteFromWindow', () => {
     window.history.replaceState(
       null,
       '',
-      '/remote-access?workspaceId=aglref_workspace_123&deviceId=vm-device%3Aaglit.ai%3Ademo_mac&surface=computer&view=computer'
+      "/remote-access?deviceId=vm-device%3Aaglit.ai%3Ademo_mac&surface=computer&view=computer"
     );
 
     expect(parseRemoteRouteFromWindow()).toMatchObject({
       deviceId: 'vm-device:aglit.ai:demo_mac',
-      workspaceId: 'workspace_123',
       view: 'computer',
       sessionId: null,
       mode: 'text',
@@ -80,7 +69,6 @@ describe('useRemoteRouteStore', () => {
     );
     useRemoteRouteStore.setState({
       deviceId: 'device-1',
-      workspaceId: null,
       view: 'chat',
       sessionId: 'session-1',
       mode: 'text',
@@ -101,7 +89,6 @@ describe('useRemoteRouteStore', () => {
     window.history.replaceState(null, '', '/home');
     useRemoteRouteStore.setState({
       deviceId: null,
-      workspaceId: null,
       view: 'new-chat',
       sessionId: null,
       mode: 'text',
@@ -119,7 +106,6 @@ describe('useRemoteRouteStore', () => {
   it('preserves the remote surface chat overlay when a stream route gets a new session id', () => {
     useRemoteRouteStore.setState({
       deviceId: 'device-1',
-      workspaceId: 'workspace-1',
       view: 'computer',
       sessionId: 'session-1',
       mode: 'text',
@@ -137,7 +123,6 @@ describe('useRemoteRouteStore', () => {
   it('clears stale session init agent when hydrating a different remote desktop scope', () => {
     useRemoteRouteStore.setState({
       deviceId: 'device-old',
-      workspaceId: 'workspace-old',
       view: 'computer',
       sessionId: 'session-old',
       mode: 'text',
@@ -149,13 +134,12 @@ describe('useRemoteRouteStore', () => {
     window.history.replaceState(
       null,
       '',
-      '/remote-access?workspaceId=workspace-new&deviceId=device-new&surface=computer'
+      "/remote-access?deviceId=device-new&surface=computer"
     );
     useRemoteRouteStore.getState().hydrateFromLocation();
 
     expect(useRemoteRouteStore.getState()).toMatchObject({
       deviceId: 'device-new',
-      workspaceId: 'workspace-new',
       view: 'computer',
       sessionInitAgentId: null,
     });
@@ -164,7 +148,6 @@ describe('useRemoteRouteStore', () => {
   it('uses an explicit route agent instead of a stale preserved session init agent', () => {
     useRemoteRouteStore.setState({
       deviceId: 'device-1',
-      workspaceId: 'workspace-1',
       view: 'new-chat',
       sessionId: null,
       mode: 'text',
@@ -176,13 +159,12 @@ describe('useRemoteRouteStore', () => {
     window.history.replaceState(
       null,
       '',
-      '/remote-access?workspaceId=workspace-1&deviceId=device-1&view=new-chat&agentId=thrshld-ai-iris-agent'
+      "/remote-access?deviceId=device-1&view=new-chat&agentId=thrshld-ai-iris-agent"
     );
     useRemoteRouteStore.getState().hydrateFromLocation();
 
     expect(useRemoteRouteStore.getState()).toMatchObject({
       deviceId: 'device-1',
-      workspaceId: 'workspace-1',
       view: 'new-chat',
       agentId: 'thrshld-ai-iris-agent',
       sessionInitAgentId: 'thrshld-ai-iris-agent',
@@ -193,7 +175,6 @@ describe('useRemoteRouteStore', () => {
     window.history.replaceState(null, '', '/employees/device-old/chats?agentId=agent-old');
     useRemoteRouteStore.setState({
       deviceId: 'device-old',
-      workspaceId: 'workspace-old',
       view: 'new-chat',
       sessionId: null,
       mode: 'text',
@@ -204,7 +185,6 @@ describe('useRemoteRouteStore', () => {
 
     useRemoteRouteStore.getState().pushRoute({
       deviceId: 'device-new',
-      workspaceId: null,
       view: 'new-chat',
       sessionId: null,
       agentId: null,
@@ -213,7 +193,6 @@ describe('useRemoteRouteStore', () => {
 
     expect(useRemoteRouteStore.getState()).toMatchObject({
       deviceId: 'device-new',
-      workspaceId: null,
       agentId: null,
       sessionInitAgentId: null,
     });
@@ -223,11 +202,10 @@ describe('useRemoteRouteStore', () => {
     expect(routedUrl.searchParams.has('sessionInitAgentId')).toBe(false);
   });
 
-  it('keeps employee identity in memory while reload resolves it from the backend', () => {
+  it('keeps the employee on reload while backend authentication resolves its team', () => {
     window.history.replaceState(null, '', '/employees/6274c588cc041450/chats?client=mobile');
     useRemoteRouteStore.setState({
       deviceId: '6274c588cc041450',
-      workspaceId: 'workspace-1',
       view: 'new-chat',
       sessionId: null,
       mode: 'text',
@@ -245,7 +223,6 @@ describe('useRemoteRouteStore', () => {
     expect(new URL(window.location.href).searchParams.has('agentId')).toBe(false);
     expect(parseRemoteRouteFromWindow()).toMatchObject({
       deviceId: '6274c588cc041450',
-      workspaceId: null,
       agentId: null,
       sessionInitAgentId: null,
     });
@@ -255,7 +232,6 @@ describe('useRemoteRouteStore', () => {
     window.history.replaceState(null, '', '/employees/device-old/chats');
     useRemoteRouteStore.setState({
       deviceId: 'device-old',
-      workspaceId: 'workspace-old',
       view: 'new-chat',
       sessionId: null,
       mode: 'text',
@@ -268,7 +244,6 @@ describe('useRemoteRouteStore', () => {
 
     useRemoteRouteStore.getState().pushRoute({
       deviceId: 'device-new',
-      workspaceId: 'workspace-new',
       sessionId: null,
       agentId: null,
       sessionInitAgentId: null,
@@ -279,7 +254,6 @@ describe('useRemoteRouteStore', () => {
       navigation: 'push',
       route: {
         deviceId: 'device-new',
-        workspaceId: 'workspace-new',
         view: 'new-chat',
         sessionId: null,
         mode: 'text',
@@ -294,3 +268,83 @@ describe('useRemoteRouteStore', () => {
     window.removeEventListener(REMOTE_ROUTE_CHANGED_EVENT, listener);
   });
 });
+
+it('retains a cross-team recent chat identity across refresh and history restoration', () => {
+  window.history.replaceState({}, '', '/employees/6ff440cb793a8849/chats');
+  useRemoteRouteStore.getState().hydrateFromLocation();
+  useRemoteRouteStore.getState().pushRoute({
+    deviceId: '17c125cde5b5f413',
+    view: 'chat',
+    sessionId: '257aa601-bbf8-4797-9797-62650e8a09cd',
+    agentId: 'mike-agent',
+    sessionInitAgentId: 'mike-agent',
+  });
+  expect(parseRemoteRouteFromWindow()).toMatchObject({
+    deviceId: '17c125cde5b5f413',
+    sessionId: '257aa601-bbf8-4797-9797-62650e8a09cd',
+    view: 'chat',
+  });
+  useRemoteRouteStore.getState().hydrateFromLocation();
+  expect(useRemoteRouteStore.getState().deviceId).toBe('17c125cde5b5f413');
+  const savedHref = window.location.href;
+  const savedHistoryState = window.history.state;
+  expect(new URL(savedHref).search).toBe('');
+  useRemoteRouteStore.getState().pushRoute({
+    deviceId: '6ff440cb793a8849',
+    view: 'new-chat',
+    sessionId: null,
+  });
+  window.history.replaceState(savedHistoryState, '', savedHref);
+  useRemoteRouteStore.getState().hydrateFromLocation();
+  expect(useRemoteRouteStore.getState()).toMatchObject({
+    deviceId: '17c125cde5b5f413',
+    sessionId: '257aa601-bbf8-4797-9797-62650e8a09cd',
+  });
+  expect(new URLSearchParams(window.location.search).has('agentId')).toBe(false);
+});
+
+it('leaves fresh employee links unscoped for authenticated backend resolution', () => {
+  window.history.replaceState({}, '', '/employees/device-new/chats/session-new');
+  expect(parseRemoteRouteFromWindow()).toMatchObject({
+    deviceId: 'device-new', sessionId: 'session-new',
+  });
+});
+
+it.each([
+  ['/employees/device-other/chats/session-1', 'device-other', 'session-1'],
+  ['/employees/device-1/chats/session-other', 'device-1', 'session-other'],
+])('ignores stale history scope when the URL changes to %s', (path, deviceId, sessionId) => {
+  window.history.replaceState(
+    { aglitRemoteRouteScope: { deviceId: 'device-1', sessionId: 'session-1', } },
+    '', path
+  );
+  expect(parseRemoteRouteFromWindow()).toMatchObject({ deviceId, sessionId, });
+});
+
+it('updates team scope without adding a history entry when the URL is unchanged', () => {
+  window.history.replaceState({ unrelated: 'preserved' }, '', '/employees/device-1/chats');
+  useRemoteRouteStore.setState({
+    deviceId: 'device-1', view: 'new-chat', sessionId: null, mode: 'text',
+  });
+  const historyLength = window.history.length;
+  useRemoteRouteStore.getState().pushRoute({ });
+  expect(window.location.search).toBe('');
+  expect(window.history.length).toBe(historyLength);
+  expect(window.history.state.unrelated).toBe('preserved');
+  expect(parseRemoteRouteFromWindow().deviceId).toBe('device-1');
+});
+
+it.each(['chat', 'new-chat', 'tasks', 'computer', 'terminal'] as const)(
+  'removes legacy workspace parameters when navigating to %s',
+  view => {
+    window.history.replaceState({}, '', "/employees/device-1/chats/session-1");
+    useRemoteRouteStore.getState().hydrateFromLocation();
+    useRemoteRouteStore.getState().replaceRoute({
+      view, sessionId: view === 'new-chat' || view === 'tasks' ? null : 'session-1',
+    });
+    expect(Object.fromEntries(new URL(window.location.href).searchParams)).toEqual(
+      view === 'computer' || view === 'terminal' ? { sessionId: 'session-1' } : {}
+    );
+    expect(useRemoteRouteStore.getState().deviceId).toBe('device-1');
+  }
+);

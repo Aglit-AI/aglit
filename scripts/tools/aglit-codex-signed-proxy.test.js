@@ -102,6 +102,17 @@ test('installer defaults the signed proxy to direct HTTP/2 over the Mike Tailnet
   assert.match(installer, /AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2:-1/);
 });
 
+test('installer preserves the stable Tailnet route and HTTP/2 setting', () => {
+  const installer = fs.readFileSync(
+    path.join(process.cwd(), 'scripts/install/install-codex-proxy-wrapper.sh'),
+    'utf8'
+  );
+
+  assert.match(installer, /AGLIT_CODEX_MODEL_WORKER_BASE_URL/);
+  assert.match(installer, /https:\/\/mike\.tailnet\.ts\.net/);
+  assert.match(installer, /AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2:-1/);
+});
+
 test('signed Codex proxy keeps its HTTP/2 session error listener attached for the session lifetime', () => {
   const proxySource = fs.readFileSync(
     path.join(process.cwd(), 'scripts/tools/aglit-codex-signed-proxy.js'),

@@ -24,7 +24,7 @@ if (commandArgs.length === 0) {
 const isWin = process.platform === 'win32';
 // Keep background builds below serving processes without starving short compiler and schema
 // steps indefinitely when Chrome, WindowServer, and task providers are active.
-const niceLevel = parseInt(process.env.AGLIT_LOW_RESOURCE_NICE || '10', 10);
+const niceLevel = parseInt(process.env.AGLIT_LOW_RESOURCE_NICE || '20', 10);
 const alreadyActive = process.env.AGLIT_LOW_RESOURCE_ACTIVE === '1';
 // Lowered priority does not imply a parent owns the finite-work queue.
 const inheritedFiniteWorkLease = process.env.AGLIT_LOW_RESOURCE_LEASE_HELD === '1';

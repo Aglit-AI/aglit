@@ -8,15 +8,19 @@ export function normalizeTaskChatTarget(
   task: Task,
   scope?: { deviceId?: string; agentId?: string | null }
 ): Task {
-  if (task.chatTarget) return task;
-  const delegation = task.delegatedExecution;
-  const sessionId = nonEmpty(delegation?.sessionId) ?? nonEmpty(task.chatSessionId);
+  const { workspaceId: _legacyWorkspaceId, ...normalized } = task;
+  if (normalized.chatTarget) {
+    const { sessionId, deviceId, agentId } = normalized.chatTarget;
+    const chatTarget = { sessionId, deviceId, agentId };
+    return { ...normalized, chatTarget };
+  }
+  const delegation = normalized.delegatedExecution;
+  const sessionId = nonEmpty(delegation?.sessionId) ?? nonEmpty(normalized.chatSessionId);
   const deviceId = nonEmpty(delegation?.employeeDeviceId) ?? nonEmpty(scope?.deviceId);
   const agentId = nonEmpty(delegation?.employeeAgentId) ?? nonEmpty(scope?.agentId);
-  if (!sessionId || !deviceId || !agentId) return task;
-  const workspaceId = nonEmpty(task.workspaceId);
+  if (!sessionId || !deviceId || !agentId) return normalized;
   return {
-    ...task,
-    chatTarget: { sessionId, deviceId, agentId, ...(workspaceId ? { workspaceId } : {}) },
+    ...normalized,
+    chatTarget: { sessionId, deviceId, agentId },
   };
 }

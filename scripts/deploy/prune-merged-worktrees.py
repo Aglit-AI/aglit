@@ -23,7 +23,7 @@ def run(argv, *, timeout=30, check=True):
 
 
 def git(repo, *args, timeout=30, check=True):
-    return run(["git", "-C", str(repo), *args], timeout=timeout, check=check)
+    return run(["git", "--no-optional-locks", "-C", str(repo), *args], timeout=timeout, check=check)
 
 
 def worktrees(repo):
@@ -46,6 +46,8 @@ def disposable_ignored(path):
         return True
     if len(parts) < 3 or parts[0] != "packages":
         return False
+    if parts[1:4] == ("desktop-app", "api", "node_modules"):
+        return True
     if parts[2] in {"node_modules", "dist", ".cache", ".wrangler"}:
         return True
     if parts[2].startswith("dist-"):
@@ -94,9 +96,12 @@ def checkout_age_seconds(repo, path):
     age_path = path / ".git"
     git_dir = git(path, "rev-parse", "--absolute-git-dir").stdout.strip()
     timestamps = [path.stat().st_mtime, age_path.stat().st_mtime]
-    index = Path(git_dir) / "index"
-    if index.exists():
-        timestamps.append(index.stat().st_mtime)
+    # Index refreshes happen during read-only status audits. Use checkout/ref
+    # changes, not those refreshes, as the activity watermark; dirty/staged work
+    # is independently protected below.
+    for metadata in (Path(git_dir) / "HEAD", Path(git_dir) / "logs" / "HEAD"):
+        if metadata.exists():
+            timestamps.append(metadata.stat().st_mtime)
     return time.time() - max(timestamps)
 
 

@@ -1,4 +1,5 @@
 import type { TaskListPage, TaskListQuery } from './task-list-query';
+import type { AuthorizedTaskDiscoveryQuery, TaskDiscoveryPage } from './task-discovery-query';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -11,8 +12,11 @@ type StorageOperation =
   | 'list'
   | 'entries'
   | 'health'
+  | 'watch'
   | 'task-runtime'
-  | 'task-list';
+  | 'task-list'
+  | 'email-routing'
+  | 'task-discovery';
 
 type PendingRequest = {
   resolve: (value: unknown) => void;
@@ -23,6 +27,7 @@ type PendingRequest = {
 };
 
 type WorkerResponse = {
+  change?: { namespace: string; revision: number };
   id?: number;
   ready?: boolean;
   result?: unknown;
@@ -152,6 +157,43 @@ export class SqliteStorageBackend {
   private readonly ready: Promise<void>;
   private failure: Error | null = null;
   private closed = false;
+  private readonly changeListeners = new Map<string, Set<() => void>>();
+  private readonly changeWatches = new Map<string, Promise<unknown>>();
+
+  async subscribe(namespace: string, listener: () => void): Promise<() => void> {
+    const callback = () => listener();
+    let listeners = this.changeListeners.get(namespace);
+    if (!listeners) {
+      listeners = new Set();
+      this.changeListeners.set(namespace, listeners);
+    }
+    listeners.add(callback);
+    let watch = this.changeWatches.get(namespace);
+    if (!watch) {
+      watch = this.request('watch', namespace, { enabled: true });
+      this.changeWatches.set(namespace, watch);
+    }
+    try {
+      await watch;
+    } catch (error) {
+      listeners.delete(callback);
+      if (!listeners.size && this.changeListeners.get(namespace) === listeners) {
+        this.changeListeners.delete(namespace);
+        this.changeWatches.delete(namespace);
+      }
+      throw error;
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      listeners!.delete(callback);
+      if (listeners!.size || this.changeListeners.get(namespace) !== listeners) return;
+      this.changeListeners.delete(namespace);
+      this.changeWatches.delete(namespace);
+      void this.request('watch', namespace, { enabled: false }).catch(() => undefined);
+    };
+  }
 
   constructor(
     private readonly userDataRoot: string,
@@ -228,9 +270,17 @@ export class SqliteStorageBackend {
     return (await this.request('health', '', {})) === true;
   }
 
+  async queryTaskDiscovery(query: AuthorizedTaskDiscoveryQuery): Promise<TaskDiscoveryPage> {
+    return (await this.request('task-discovery', 'tasks', query)) as TaskDiscoveryPage;
+  }
+
   /** Execute a purpose-built durable task-runtime transaction in the shared WAL worker. */
   async taskRuntime<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
     return (await this.request('task-runtime', '', { action, payload })) as T;
+  }
+
+  async emailRouting<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+    return (await this.request('email-routing', 'tool-approvals', { action, payload })) as T;
   }
 
   async close(): Promise<void> {
@@ -242,6 +292,8 @@ export class SqliteStorageBackend {
     for (const request of this.pending.values()) request.reject(error);
     this.pending.clear();
     this.reads.clear();
+    this.changeListeners.clear();
+    this.changeWatches.clear();
     this.worker.removeAllListeners();
     await this.worker.terminate();
   }
@@ -312,6 +364,16 @@ export class SqliteStorageBackend {
   }
 
   private handleResponse(response: WorkerResponse): void {
+    if (response.change) {
+      for (const listener of this.changeListeners.get(response.change.namespace) ?? []) {
+        try {
+          listener();
+        } catch (error) {
+          console.warn('[SqliteStorageBackend] Change subscriber failed:', error);
+        }
+      }
+      return;
+    }
     if (response.ready) {
       this.readyResolve();
       return;

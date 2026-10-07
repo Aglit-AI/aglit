@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const { execSync } = require('child_process');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
+const { rootSkillRuntimeResources } = require('./utils/root-skill-runtime-resources.cjs');
 
 const packageDir = path.resolve(__dirname, '..');
 const electronDir = path.join(packageDir, 'electron');
@@ -45,17 +46,6 @@ const sqliteStorageWorkerEntry = path.join(
   'sqlite-storage-worker.cjs'
 );
 
-for (const [name, entry] of Object.entries(entryPoints)) {
-  if (!fs.existsSync(entry)) {
-    console.error(`[build-electron-main] Entry point not found for ${name}: ${entry}`);
-    process.exit(1);
-  }
-}
-
-if (!fs.existsSync(outDir)) {
-  fs.mkdirSync(outDir, { recursive: true });
-}
-
 const isProd = process.env.NODE_ENV === 'production';
 const enableSourceMaps = process.env.AGLIT_ELECTRON_SOURCEMAP === '1';
 
@@ -82,8 +72,30 @@ const externalModules = [
   '@hurdlegroup/robotjs',
 ];
 
+function stageMainRuntimeResources(outputDir) {
+  // root-workspace is inlined by esbuild, so its __dirname becomes the directory
+  // containing main.js. Keep all published instruction resources there.
+  for (const relativePath of rootSkillRuntimeResources) {
+    const source = path.resolve(packageDir, '..', 'root-workspace', relativePath);
+    const target = path.join(outputDir, relativePath);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(source, target);
+  }
+}
+
 async function build() {
   try {
+    for (const [name, entry] of Object.entries(entryPoints)) {
+      if (!fs.existsSync(entry)) {
+        console.error(`[build-electron-main] Entry point not found for ${name}: ${entry}`);
+        process.exit(1);
+      }
+    }
+
+    if (!fs.existsSync(outDir)) {
+      fs.mkdirSync(outDir, { recursive: true });
+    }
+
     // Type-check first to catch TypeScript errors before bundling
     // esbuild only transpiles and doesn't perform type checking
     const skipTypeCheck = process.env.AGLIT_SKIP_ELECTRON_TYPE_CHECK === '1';
@@ -151,6 +163,8 @@ async function build() {
     });
     fs.copyFileSync(publisherHtmlEntry, path.join(tempOutDir, 'persistent-desktop-publisher.html'));
 
+    stageMainRuntimeResources(tempOutDir);
+
     // Replace old output atomically
     if (fs.existsSync(outDir)) {
       // On macOS, we sometimes race with file watchers briefly holding onto files
@@ -192,8 +206,20 @@ async function build() {
     fs.mkdirSync(path.dirname(sqliteStorageWorkerOut), { recursive: true });
     fs.copyFileSync(sqliteStorageWorkerEntry, sqliteStorageWorkerOut);
     fs.copyFileSync(
+      path.join(path.dirname(sqliteStorageWorkerEntry), 'sqlite-storage-revisions.cjs'),
+      path.join(path.dirname(sqliteStorageWorkerOut), 'sqlite-storage-revisions.cjs')
+    );
+    fs.copyFileSync(
       path.join(path.dirname(sqliteStorageWorkerEntry), 'sqlite-task-list-index.cjs'),
       path.join(path.dirname(sqliteStorageWorkerOut), 'sqlite-task-list-index.cjs')
+    );
+    fs.copyFileSync(
+      path.join(path.dirname(sqliteStorageWorkerEntry), 'sqlite-task-discovery-index.cjs'),
+      path.join(path.dirname(sqliteStorageWorkerOut), 'sqlite-task-discovery-index.cjs')
+    );
+    fs.copyFileSync(
+      path.join(path.dirname(sqliteStorageWorkerEntry), 'sqlite-email-routing-index.cjs'),
+      path.join(path.dirname(sqliteStorageWorkerOut), 'sqlite-email-routing-index.cjs')
     );
 
     console.log(`[build-electron-main] Wrote bundled Electron files to ${outDir}`);
@@ -204,4 +230,8 @@ async function build() {
   }
 }
 
-build();
+if (require.main === module) {
+  build();
+}
+
+module.exports = { stageMainRuntimeResources };

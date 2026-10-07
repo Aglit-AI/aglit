@@ -1723,6 +1723,27 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     fs.renameSync(temporary, file);
   }
 
+  private persistCreatedPopupOwnership(
+    record: ExtensionSessionRecord,
+    parentTabId: number,
+    createdTabs: Array<{ id: number; windowId: number; openerTabId: number }> = []
+  ): void {
+    // Only Chrome's onCreated events during this session's successful click
+    // establish a child relationship. Requested IDs or live inventory never do.
+    if (record.browserType !== 'chrome' || record.tabId !== parentTabId) return;
+    for (const child of createdTabs) {
+      if (!child || !Number.isSafeInteger(child.id) || child.id < 0 ||
+          !Number.isSafeInteger(child.windowId) || child.windowId < 0 ||
+          child.id === parentTabId || child.openerTabId !== parentTabId) continue;
+      const existingOwner = this.extensionSessionsByTabId.get(String(child.id));
+      if (existingOwner && existingOwner !== record.sessionId) continue;
+      this.persistExtensionOwnership({
+        ...record, tabId: child.id, browserWindowId: child.windowId,
+        windowId: String(child.windowId),
+      });
+    }
+  }
+
   private forgetExtensionOwnership(sessionId: string, tabId: number): void {
     const record = this.getExtensionSession(sessionId);
     if (!record || record.browserType !== 'chrome') return;
@@ -1735,6 +1756,14 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     fs.writeFileSync(temporary, JSON.stringify({ version: 1, targets }), { mode: 0o600 });
     fs.renameSync(temporary, file);
     if (record.tabId === tabId) this.invalidateExtensionSessionTarget(sessionId);
+  }
+
+  /** Read-only authority check for privileged two-tab credential operations. */
+  async hasOwnedExtensionTarget(agentId: string, sessionId: string, tabId: number): Promise<boolean> {
+    const saved = this.readExtensionOwnership(agentId, sessionId).find(record => record.tabId === tabId);
+    if (!saved) return false;
+    const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
+    return tabs.some(tab => tab.id === tabId && tab.windowId === saved.browserWindowId);
   }
 
   /** Reattach only the exact persisted owner/target; live inventory is not ownership. */
@@ -1763,7 +1792,18 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
     const otherOwner = this.extensionSessionsByTabId.get(String(tabId));
     if (otherOwner && otherOwner !== sessionId) {
-      throw new Error('Requested browser tab belongs to another session');
+      const otherRecord = this.getExtensionSession(otherOwner);
+      // The index records the latest session using a tab, not an exclusive grant.
+      // This session must still have its own persisted exact-target ownership.
+      if (
+        !otherRecord ||
+        otherRecord.agentId !== agentId ||
+        otherRecord.browserType !== saved.browserType ||
+        otherRecord.browserProfileId !== saved.browserProfileId ||
+        otherRecord.browserWindowId !== saved.browserWindowId
+      ) {
+        throw new Error('Requested browser tab belongs to another session');
+      }
     }
     const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
     const live = tabs.find(tab => tab.id === tabId && tab.windowId === saved.browserWindowId);
@@ -4641,6 +4681,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         const resolvedTabId = typeof tabId === 'number' ? tabId : cdpResult.tabId;
         if (extensionSession && typeof resolvedTabId === 'number') {
           this.updateExtensionSessionTab(sessionId, resolvedTabId);
+          this.persistCreatedPopupOwnership(extensionSession, resolvedTabId, cdpResult.createdTabs);
         }
         return {
           success: true,
@@ -4728,6 +4769,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     sessionId: string,
     text: string,
     options: {
+      typingDelayMs?: number;
       pressEnter?: boolean;
       specialKeys?: string[];
       clearBehavior?: 'none' | 'selectAllDelete';
@@ -4735,6 +4777,10 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       abortSignal?: AbortSignal;
     } = {}
   ): Promise<any> {
+    const typingDelayMs = options.typingDelayMs ?? 0;
+    if (!Number.isFinite(typingDelayMs) || typingDelayMs < 0 || typingDelayMs > 1000) {
+      throw new Error('typingDelayMs must be a number between 0 and 1000');
+    }
     const throwIfAbortRequested = () => {
       const abortSignal = options.abortSignal;
       if (!abortSignal?.aborted) {
@@ -4889,26 +4935,33 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             throw new Error(result.error || `Failed to dispatch CDP key event (${params.type})`);
           }
         };
-        const resolvedTypingDelayMs = Number(process.env.AGLIT_BROWSER_TYPING_DELAY_MS);
-        const keyDelayMs =
-          Number.isFinite(resolvedTypingDelayMs) && resolvedTypingDelayMs >= 0
-            ? resolvedTypingDelayMs
-            : 70;
-        const resolvedTypingJitterMs = Number(process.env.AGLIT_BROWSER_TYPING_JITTER_MS);
-        const keyDelayJitterMs =
-          Number.isFinite(resolvedTypingJitterMs) && resolvedTypingJitterMs >= 0
-            ? resolvedTypingJitterMs
-            : 50;
+        const keyDelayMs = typingDelayMs;
+        const keyDelayJitterMs = 0;
+        // Remote control surfaces need keyboard events to forward input to the guest.
+        const useInstantInsertion = keyDelayMs === 0 && activeEditablePayload.isEditable === true;
 
         try {
           const capabilities =
-            text.length <= 100
+            keyDelayMs > 0 && text.length <= 100
               ? ((await this.chromeExtensionService.getExtensionStatus()).capabilities ?? [])
               : [];
           const pacedEvents: Array<Record<string, unknown>> = [];
           const usePacedBatch = capabilities.includes('pacedKeyEvents');
           await CdpBrowserAutomationService.runCdpTypingSequence({
             text,
+            ...(useInstantInsertion ? {
+              dispatchText: async (textChunk: string) => {
+                throwIfAbortRequested();
+                const result = await this.chromeExtensionService.insertText({
+                  ...controllerMetadata,
+                  tabId: resolvedTabId,
+                  skipAvailabilityCheck: true,
+                  text: textChunk,
+                });
+                updateResolvedTabId(result.tabId);
+                if (!result.success) throw new Error(result.error || 'Native text insertion failed; input was not replayed');
+              },
+            } : {}),
             clearBeforeType: shouldClear,
             pressEnter,
             specialKeys,
@@ -4946,7 +4999,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           return {
             success: true,
             typedText: text,
-            typingMethod: usePacedBatch ? 'cdp-paced-batch' : 'cdp-dispatch',
+            typingMethod: useInstantInsertion ? 'cdp-insert-text' : usePacedBatch ? 'cdp-paced-batch' : 'cdp-dispatch',
             tabId: resolvedTabId,
           };
         } catch (error) {

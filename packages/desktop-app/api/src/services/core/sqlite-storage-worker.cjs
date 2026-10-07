@@ -5,6 +5,76 @@ const path = require('node:path');
 const Module = require('node:module');
 const { parentPort, workerData } = require('node:worker_threads');
 
+const { performance } = require('node:perf_hooks');
+
+const isBusy = error =>
+  /SQLITE_(?:BUSY|LOCKED)|database(?: table| schema)? is (?:locked|busy)/i.test(
+    `${error?.code || ''} ${error instanceof Error ? error.message : String(error)}`
+  ) || [5, 6].includes(Number(error?.errcode) & 0xff);
+
+// Keep mutations in arrival order across namespaces, and reads behind earlier requests in
+// their namespace. An external writer must not strand unrelated WAL reads behind its retry.
+function createStorageRequestQueue(
+  execute,
+  { retryWindowMs = 15_000, retryDelayMs = 25, maxRetryDelayMs = 250 } = {}
+) {
+  const scopes = new Map();
+  let mutations = Promise.resolve();
+  const retry = async message => {
+    const deadline = performance.now() + retryWindowMs;
+    let attempts = 0;
+    for (;;) {
+      try {
+        return execute(message);
+      } catch (error) {
+        const remaining = deadline - performance.now();
+        if (!isBusy(error) || remaining <= 0) throw error;
+        // Every transactional attempt has rolled back before reaching this wait. Yield the
+        // worker event loop instead of sleeping synchronously while holding up other scopes.
+        const delay = Math.min(retryDelayMs * ++attempts, maxRetryDelayMs, remaining);
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+    }
+  };
+
+  return message => {
+    const read =
+      ['get', 'list', 'entries', 'health', 'task-discovery'].includes(message.operation) ||
+      (message.operation === 'email-routing' &&
+        ['cursor', 'thread', 'reply', 'plans'].includes(message.action));
+    const cursorWrite =
+      message.operation === 'task-runtime' && message.action === 'task.advance-next-run';
+    const scope = cursorWrite
+      ? JSON.stringify(['storage', message.payload?.namespace || ''])
+      : JSON.stringify([
+          ['health', 'task-runtime', 'task-list'].includes(message.operation)
+            ? message.operation
+            : 'storage',
+          message.namespace || '',
+        ]);
+    const previous = scopes.get(scope) || Promise.resolve();
+    const dependency = read ? previous : Promise.all([previous, mutations]);
+    const result = dependency.then(() => retry(message));
+    // Failure belongs to this caller. It must not poison later reads or mutations.
+    const settled = result.then(
+      () => undefined,
+      () => undefined
+    );
+    scopes.set(scope, settled);
+    if (!read) mutations = settled;
+    settled.then(() => {
+      if (scopes.get(scope) === settled) scopes.delete(scope);
+    });
+    return result;
+  };
+}
+
+// The queue is also exported for focused tests; requiring it does not open a runtime database.
+if (!parentPort) {
+  module.exports = createStorageRequestQueue;
+  return;
+}
+
 function resolveSqliteRoot(betterSqlitePath) {
   if (typeof betterSqlitePath !== 'string' || !betterSqlitePath) {
     return null;
@@ -112,7 +182,8 @@ try {
   try {
     database = openBetterSqliteDatabase();
   } catch (error) {
-    const fallback = nodeSqliteError instanceof Error ? nodeSqliteError.message : String(nodeSqliteError);
+    const fallback =
+      nodeSqliteError instanceof Error ? nodeSqliteError.message : String(nodeSqliteError);
     const wrapped = error instanceof Error ? error : new Error(String(error));
     wrapped.message = `${wrapped.message} (node:sqlite fallback: ${fallback})`;
     throw wrapped;
@@ -123,33 +194,12 @@ try {
 database.exec('PRAGMA busy_timeout = 5000');
 
 const sqliteBusyWait = new Int32Array(new SharedArrayBuffer(4));
-function runWithSqliteBusyRetry(operation, attempts = 3) {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return operation();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (!/database is (?:locked|busy)/i.test(message) || attempt >= attempts) throw error;
-      // A promoted generation and its provider-owning predecessor legitimately share the WAL
-      // during a drain. busy_timeout covers the common short writer overlap; retry the complete
-      // atomic transaction when that overlap outlives one timeout instead of dropping a durable
-      // task claim or heartbeat. This worker thread may block without freezing Electron's main
-      // event loop, and every failed transaction has already rolled back before this wait.
-      Atomics.wait(sqliteBusyWait, 0, 0, Math.min(25 * attempt, 100));
-    }
-  }
-}
-
-const createTransaction = runTransaction;
-runTransaction = fn => {
-  const transaction = createTransaction(fn);
-  return (...args) => runWithSqliteBusyRetry(() => transaction(...args));
-};
 
 function runSqliteStartup(sql, attempts = 20) {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return database.exec(sql);
+      // Atomic projection installers roll back their savepoint before a retry.
+      return typeof sql === 'function' ? sql() : database.exec(sql);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (!/database is (?:locked|busy)/i.test(message) || attempt >= attempts) throw error;
@@ -175,11 +225,27 @@ runSqliteStartup(`
   );
   CREATE INDEX IF NOT EXISTS storage_entries_namespace_key
     ON storage_entries(namespace, key);
+  CREATE INDEX IF NOT EXISTS storage_entries_latest_task_run
+    ON storage_entries(namespace, json_extract(value, '$.startedAt') DESC, key)
+    WHERE deleted = 0 AND substr(namespace, 1, 10) = 'task-runs/'
+      AND substr(key, 1, 4) = 'run:';
   CREATE TABLE IF NOT EXISTS storage_migrations (
     namespace TEXT PRIMARY KEY,
     legacy_mtime_ms INTEGER NOT NULL,
     migrated_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS chat_follow_up_dispatch (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    ready INTEGER NOT NULL DEFAULT 0,
+    available_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS chat_follow_up_dispatch_due
+    ON chat_follow_up_dispatch(available_at, created_at, id);
+  CREATE INDEX IF NOT EXISTS chat_follow_up_dispatch_session
+    ON chat_follow_up_dispatch(session_id, created_at, id);
   CREATE TABLE IF NOT EXISTS task_runtime_runs (
     id TEXT PRIMARY KEY,
     task_id TEXT NOT NULL,
@@ -213,6 +279,8 @@ runSqliteStartup(`
     ON task_runtime_events(type, created_at, sequence);
   CREATE INDEX IF NOT EXISTS task_runtime_events_run
     ON task_runtime_events(run_id, sequence);
+  CREATE INDEX IF NOT EXISTS task_runtime_events_run_type_sequence
+    ON task_runtime_events(run_id, type, sequence);
   CREATE TABLE IF NOT EXISTS task_runtime_leases (
     resource_key TEXT PRIMARY KEY,
     owner_id TEXT NOT NULL,
@@ -529,6 +597,52 @@ const finishRuntimeRun = runTransaction(
 
 function executeTaskRuntime(action, payload) {
   const now = Number(payload.now || Date.now());
+  if (action === 'follow-up.prepare') {
+    database.prepare(`INSERT INTO chat_follow_up_dispatch
+      (id, session_id, payload, available_at, created_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO NOTHING`).run(
+        payload.id, payload.sessionId, JSON.stringify(payload.intent), now + 30000, now
+      );
+    return database.prepare('SELECT * FROM chat_follow_up_dispatch WHERE id = ?').get(payload.id);
+  }
+  if (action === 'follow-up.ready') {
+    return database.prepare('UPDATE chat_follow_up_dispatch SET ready = 1, available_at = ? WHERE id = ?')
+      .run(now, payload.id).changes === 1;
+  }
+  if (action === 'follow-up.list') {
+    if (payload.sessionId) {
+      return database.prepare(`SELECT * FROM chat_follow_up_dispatch
+        WHERE session_id = ? ORDER BY created_at, id LIMIT 50`).all(payload.sessionId);
+    }
+    return database.prepare(`SELECT * FROM chat_follow_up_dispatch
+      WHERE available_at <= ? ORDER BY available_at, created_at, id LIMIT ?`)
+      .all(now, Math.max(1, Math.min(50, Number(payload.limit || 50))));
+  }
+  if (action === 'follow-up.defer') {
+    return database.prepare('UPDATE chat_follow_up_dispatch SET available_at = ? WHERE id = ?')
+      .run(now + 30000, payload.id).changes === 1;
+  }
+  if (action === 'follow-up.delete') {
+    return database.prepare('DELETE FROM chat_follow_up_dispatch WHERE id = ?').run(payload.id).changes === 1;
+  }
+  if (action === 'task.advance-next-run') {
+    if (!['tasks', 'managed-task-runtime'].includes(payload.namespace)) {
+      throw new Error('Conditional task cursor write requires a task namespace');
+    }
+    // Full-record comparison closes races across hydration and every await before this write.
+    // Existing revision triggers commit the namespace notification with this single statement.
+    return (
+      database
+        .prepare(
+          `
+      UPDATE storage_entries SET value = ?, updated_at = ?
+      WHERE namespace = ? AND key = ? AND deleted = 0 AND value = ?
+    `
+        )
+        .run(payload.value, now, payload.namespace, payload.key, payload.expectedValue).changes ===
+      1
+    );
+  }
   if (action === 'lease.acquire') {
     return acquireRuntimeLease(
       String(payload.resourceKey),
@@ -1132,11 +1246,13 @@ function executeTaskRuntime(action, payload) {
   }
   if (action === 'run.list-capacity') {
     const limit = Math.max(1, Math.min(500, Number(payload.limit || 500)));
-    return database.prepare(
-      `SELECT * FROM task_runtime_runs
+    return database
+      .prepare(
+        `SELECT * FROM task_runtime_runs
        WHERE state IN ('waiting', 'starting', 'running', 'paused')
        ORDER BY enqueued_at ASC, id ASC LIMIT ?`
-    ).all(limit);
+      )
+      .all(limit);
   }
   if (action === 'run.list-active') {
     const limit = Math.max(1, Math.min(500, Number(payload.limit || 100)));
@@ -1148,6 +1264,46 @@ function executeTaskRuntime(action, payload) {
          LIMIT ?`
       )
       .all(limit);
+  }
+  if (action === 'run.get-latest-summaries') {
+    const taskIds = Array.isArray(payload.taskIds) ? [...new Set(payload.taskIds)] : [];
+    if (taskIds.length > 100) throw new Error('Execution reads are limited to 100 exact tasks');
+    const latest = database.prepare(`
+      SELECT json_extract(value, '$.id') AS id,
+        json_extract(value, '$.taskId') AS taskId,
+        json_extract(value, '$.status') AS status,
+        json_extract(value, '$.startedAt') AS startedAt,
+        json_extract(value, '$.finishedAt') AS finishedAt,
+        json_extract(value, '$.chatSessionId') AS chatSessionId,
+        json_extract(value, '$.sessionId') AS sessionId
+      FROM storage_entries
+      WHERE namespace = ? AND deleted = 0 AND substr(namespace, 1, 10) = 'task-runs/'
+        AND substr(key, 1, 4) = 'run:'
+      ORDER BY json_extract(value, '$.startedAt') DESC, key LIMIT 1
+    `);
+    return taskIds.flatMap(taskId => {
+      const row = latest.get(`task-runs/${String(taskId)}`);
+      return row && row.taskId === taskId ? [row] : [];
+    });
+  }
+  if (action === 'run.get-execution') {
+    const runIds = Array.isArray(payload.runIds) ? [...new Set(payload.runIds)] : [];
+    if (runIds.length > 100) throw new Error('Execution reads are limited to 100 exact runs');
+    if (runIds.length === 0) return [];
+    return database
+      .prepare(
+        `
+      SELECT r.*, e.payload AS pause_payload, e.created_at AS pause_created_at
+      FROM task_runtime_runs r
+      LEFT JOIN task_runtime_events e ON e.sequence = (
+        SELECT sequence FROM task_runtime_events
+        WHERE run_id = r.id AND type = 'run.paused_for_input'
+        ORDER BY sequence DESC LIMIT 1
+      )
+      WHERE r.id IN (${runIds.map(() => '?').join(',')})
+    `
+      )
+      .all(...runIds.map(String));
   }
   if (action === 'run.get') {
     return database
@@ -1210,12 +1366,18 @@ function executeTaskRuntime(action, payload) {
       .get(String(payload.idempotencyKey));
   }
   if (action === 'event.list-recent') {
-    return database.prepare(
-      `SELECT * FROM task_runtime_events
+    return database
+      .prepare(
+        `SELECT * FROM task_runtime_events
        WHERE type = ? AND created_at >= ? AND sequence > ?
        ORDER BY sequence ASC LIMIT ?`
-    ).all(String(payload.type), Number(payload.since), Number(payload.afterSequence ?? 0),
-      Math.min(100, Math.max(1, Number(payload.limit) || 100)));
+      )
+      .all(
+        String(payload.type),
+        Number(payload.since),
+        Number(payload.afterSequence ?? 0),
+        Math.min(100, Math.max(1, Number(payload.limit) || 100))
+      );
   }
   if (action === 'event.get') {
     return database
@@ -1293,10 +1455,20 @@ function executeTaskRuntime(action, payload) {
   throw new Error(`Unsupported task runtime action: ${action}`);
 }
 
+const queryEmailRouting = require('./sqlite-email-routing-index.cjs')(database, runSqliteStartup);
 const queryTaskList = require('./sqlite-task-list-index.cjs')(database);
+const queryTaskDiscovery = runSqliteStartup(() =>
+  require('./sqlite-task-discovery-index.cjs')(database)
+);
+const storageRevisions = require('./sqlite-storage-revisions.cjs')(
+  database,
+  change => parentPort.postMessage({ change }),
+  runSqliteStartup
+);
 
 function execute(message) {
   const { operation, namespace, legacyPath } = message;
+  if (operation === 'watch') return storageRevisions.watch(namespace, message.enabled === true);
   if (operation === 'task-list') return queryTaskList(message);
   if (operation === 'health') {
     return database.prepare('SELECT 1 AS ok').get().ok === 1;
@@ -1305,6 +1477,9 @@ function execute(message) {
     return executeTaskRuntime(message.action, message.payload || {});
   }
   ensureLegacyImported(namespace, legacyPath);
+  if (operation === 'email-routing')
+    return queryEmailRouting(message.action, message.payload || {});
+  if (operation === 'task-discovery') return queryTaskDiscovery(message);
   if (operation === 'get') {
     const row = selectEntry.get(namespace, message.key);
     return !row || row.deleted ? null : row.value;
@@ -1360,17 +1535,23 @@ function execute(message) {
   throw new Error(`Unsupported storage operation: ${operation}`);
 }
 
+// Schema startup retains its longer busy wait. Once ready, short native attempts and asynchronous
+// retries preserve the same bounded write budget without blocking unrelated auth/settings reads.
+database.exec('PRAGMA busy_timeout = 25');
+const enqueue = createStorageRequestQueue(execute);
 parentPort.on('message', message => {
-  try {
-    parentPort.postMessage({ id: message.id, result: execute(message) });
-  } catch (error) {
-    parentPort.postMessage({
-      id: message.id,
-      error: `${message.operation || 'unknown'}${
-        message.action ? `:${message.action}` : ''
-      } failed: ${error instanceof Error ? error.message : String(error)}`,
-    });
-  }
+  enqueue(message)
+    .then(
+      result => parentPort.postMessage({ id: message.id, result }),
+      error =>
+        parentPort.postMessage({
+          id: message.id,
+          error: `${message.operation || 'unknown'}${
+            message.action ? `:${message.action}` : ''
+          } failed: ${error instanceof Error ? error.message : String(error)}`,
+        })
+    )
+    .then(() => storageRevisions.check());
 });
 
 parentPort.postMessage({ ready: true });

@@ -31,7 +31,6 @@ export type RemoteSurfaceAuthResult = {
 };
 
 type RemoteSurfaceAuthRequestOptions = {
-  workspaceId?: string | null;
   deviceId?: string | null;
   includeRemoteSessionToken?: boolean;
   headers?: Record<string, string>;

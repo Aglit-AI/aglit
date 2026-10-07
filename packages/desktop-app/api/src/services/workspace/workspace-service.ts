@@ -4,9 +4,11 @@ import {
   validateEmployeeManagement,
   type EmployeeDeviceAssignment,
 } from '@aglit-ai/types/device-registration';
+import { selectEmployeeTeamAssignments } from '@aglit-ai/types/employee-task-delegation';
 import { withManagerRolePrompt } from '../agent/manager-role-prompt';
 import { createHash } from 'crypto';
-import { appendFileSync, mkdirSync, promises as fs } from 'fs';
+import { promises as fs } from 'fs';
+import { logWorkspaceServiceTrace } from './workspace-service-trace';
 import path from 'path';
 import { pathToFileURL } from 'url';
 
@@ -471,43 +473,6 @@ function markPackageReferenceLoadFailed(
     expiresAt: Date.now() + FAILED_REFERENCE_RETRY_TTL_MS,
   });
   failedReferenceCache.set(storageManager, failedReferences);
-}
-
-function logWorkspaceServiceTrace(event: string, details?: Record<string, unknown>): void {
-  const configuredPath =
-    typeof process.env.AGLIT_WORKSPACE_TRACE_LOG_PATH === 'string'
-      ? process.env.AGLIT_WORKSPACE_TRACE_LOG_PATH.trim()
-      : '';
-  const traceEnabled =
-    process.env.AGLIT_WORKSPACE_SERVICE_TRACE === '1' || configuredPath.length > 0;
-  if (!traceEnabled) {
-    return;
-  }
-
-  const payload = {
-    ts: new Date().toISOString(),
-    source: 'service',
-    event,
-    ...(details ?? {}),
-  };
-  console.info(`[WorkspaceServiceTrace] ${event}`, payload);
-  try {
-    const homeDir = process.env.HOME || process.env.USERPROFILE || process.cwd();
-    const logPath =
-      configuredPath ||
-      path.join(
-        homeDir,
-        'Library',
-        'Application Support',
-        'Aglit AI',
-        'logs',
-        'workspace-route-trace.log'
-      );
-    mkdirSync(path.dirname(logPath), { recursive: true });
-    appendFileSync(logPath, `${JSON.stringify(payload)}\n`, 'utf8');
-  } catch {
-    // Best-effort diagnostics only.
-  }
 }
 
 const RESOURCE_SELECTION_KINDS: ReferenceResourceSelectionKind[] = [
@@ -2956,10 +2921,14 @@ export async function isManagedWidgetId(
   return snapshot.widgets.some(widget => widget.id === widgetId);
 }
 
-/** Return code-owned device assignments for one explicit workspace. Authorization belongs to the caller's consolidated middleware. */
+/** Return code-owned assignments. Employee communication must pass the signing device to select
+ * its explicit squad; unscoped reads are reserved for identity and workspace presentation.
+ * Signature verification remains in consolidated middleware.
+ */
 export async function getManagedWorkspaceDeviceAssignments(
   storageManager: FileStorageManager,
-  workspaceId: string
+  workspaceId: string,
+  teamDeviceId?: string
 ): Promise<EmployeeDeviceAssignment[]> {
   const aliases = new Set(getWorkspaceReferenceIdAliases(workspaceId));
   if (!aliases.size) throw new Error('Workspace identity is required for device assignments');
@@ -2987,7 +2956,13 @@ export async function getManagedWorkspaceDeviceAssignments(
     throw new Error('Every workspace employee requires a primary laptop assignment');
   }
   validateEmployeeManagement(deviceAssignments);
-  return deviceAssignments;
+  return teamDeviceId === undefined
+    ? deviceAssignments
+    : selectEmployeeTeamAssignments(
+        deviceAssignments,
+        context.manifest.resources.employeeTeams ?? [],
+        teamDeviceId
+      );
 }
 
 /** Select guidance only from the resolved code resource and its explicit employee assignment. */

@@ -2,7 +2,6 @@ export interface EmployeeTaskReferenceShape {
   delegation: {
     employeeId: string;
     employeeTaskId: string;
-    workspaceId: string;
     originSessionId: string;
     requestId?: string;
     canonicalTicketId?: string;
@@ -66,8 +65,17 @@ const referenceSimilarity = (objective: string, reference: EmployeeTaskReference
 export function rankEmployeeTaskReferences<T extends EmployeeTaskReferenceShape>(
   references: readonly T[],
   objective: string,
-  employeeId: string
+  employeeId: string,
+  lookupScope: { sessionId?: string; runId?: string } = {}
 ): EmployeeTaskReferenceMatch<T>[] {
+  // This path has no task identifier and only ranks objectives. Session/run hints must not
+  // be silently discarded in favor of a similarly named task (including read-only lookup).
+  if (lookupScope.sessionId?.trim() || lookupScope.runId?.trim()) {
+    throw new Error(
+      'An exact delegated task identifier is required when a session or run is supplied. ' +
+        'No task or session was selected; use the original task identifier or the owning employee\'s authenticated local task path.'
+    );
+  }
   return references
     .filter(
       reference =>
@@ -101,9 +109,11 @@ export function hasUnambiguousEmployeeTaskMatch<T extends EmployeeTaskReferenceS
 ): boolean {
   const top = candidates[0];
   if (!top) return false;
-  // An exact normalized objective or ticket match is definitive. Similar older drafts must not
+  // A unique exact normalized objective or ticket match is definitive. Similar older drafts must not
   // force a manager to recover an internal task id just because their names share most words.
-  if (top.score === 1 && top.reasons.includes('exact task objective match')) return true;
+  if (top.score === 1 && top.reasons.includes('exact task objective match')) {
+    return candidates[1]?.score !== 1;
+  }
   return !candidates[1] || top.score - candidates[1].score >= 0.15;
 }
 
@@ -111,7 +121,6 @@ export function findRecentDuplicateCreation<T extends EmployeeTaskReferenceShape
   references: readonly T[],
   input: {
     employeeId: string;
-    workspaceId: string;
     originSessionId: string;
     requestId: string;
     name: string;
@@ -123,7 +132,6 @@ export function findRecentDuplicateCreation<T extends EmployeeTaskReferenceShape
       const reference = candidate.reference;
       const updatedAt = Date.parse(reference.updatedAt);
       return (
-        reference.delegation.workspaceId === input.workspaceId &&
         reference.delegation.originSessionId === input.originSessionId &&
         reference.delegation.requestId === input.requestId &&
         Number.isFinite(updatedAt) &&

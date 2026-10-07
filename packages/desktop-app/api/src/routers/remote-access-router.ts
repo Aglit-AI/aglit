@@ -21,6 +21,7 @@ import { TerminalService } from '../services/core/terminal/terminal-automation-s
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { PausedToolService } from '../services/agent/paused-tool-service';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
+import { sendTimedChatDetailResponse } from '../services/chat/chat-detail-response-timing';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import {
   getActiveProviderInvocations,
@@ -32,6 +33,9 @@ import {
 } from '../services/chat/recent-conversation-summary';
 import { DurableTaskRuntimeStore } from '../services/task/durable-task-runtime-store';
 import { FileStorageManager } from '../services/core/file-storage-manager';
+import { TaskService } from '../services/task/task-service';
+import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import { invitationConversationHandler } from './invitation-conversation-router';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
@@ -689,11 +693,9 @@ const handleToolApproval = async (
         }
       }
 
-      const remainingPendingCount =
-        pausedToolService
-          .listPendingApprovalsForSession(targetSessionId)
-          .filter(entry => isApprovalInRequestedScope(entry, targetAgentId, targetSessionId))
-          .length;
+      const remainingPendingCount = pausedToolService
+        .listPendingApprovalsForSession(targetSessionId)
+        .filter(entry => isApprovalInRequestedScope(entry, targetAgentId, targetSessionId)).length;
       return res.json({
         success: true,
         result: {
@@ -1007,6 +1009,20 @@ const createSurfaceApiRouter = (): Router => {
   const sharedChatsRouter = lazyMount(() => createChatsRouter());
   const alreadyAuthenticated: RequestHandler = (_req, _res, next) => next();
   router.use(remoteAccessSecurity);
+  router.post(
+    '/invitation-conversations',
+    invitationConversationHandler({
+      localDeviceId: getLocalSessionDeviceId,
+      sendInvitation: async (input, deps) => {
+        const { sendInvitationEmail } = await import('../services/chat/invitation-email-sender');
+        return sendInvitationEmail(input, deps.storage);
+      },
+      dependencies: () => ({
+        storage: container.resolve<FileStorageManager>('StorageManager'),
+        tasks: container.resolve(TaskService),
+      }),
+    })
+  );
   router.use((req, _res, next) => {
     if (req.path === '/chats/init') {
       logRemoteAccessInfo('[RemoteAccessRouter] chats/init:incoming', {
@@ -1230,10 +1246,12 @@ const createSurfaceApiRouter = (): Router => {
         error: 'sessionId is required',
       });
     }
+    const startedAtMs = Date.now();
 
-    const conversation = await container
-      .resolve(ChatHistoryService)
-      .getConversationById(sessionId, agentId, {
+    const conversation = await container.resolve(ChatHistoryService).getConversationById(
+      sessionId,
+      agentId,
+      {
         includeMessages: getBooleanQueryValue(req.query, 'includeMessages') ?? true,
         includeToolExecutions: getBooleanQueryValue(req.query, 'includeToolExecutions') ?? true,
         includeFullToolData: getBooleanQueryValue(req.query, 'includeFullToolData') ?? false,
@@ -1241,11 +1259,13 @@ const createSurfaceApiRouter = (): Router => {
         messageOffset: getPositiveIntQueryValue(req.query, 'messageOffset'),
         toolExecutionLimit: getPositiveIntQueryValue(req.query, 'toolExecutionLimit') ?? 100,
         toolExecutionOffset: getPositiveIntQueryValue(req.query, 'toolExecutionOffset'),
-      });
+      },
+      `${sessionId.slice(0, 8)}-${startedAtMs}`
+    );
     if (!conversation) {
       return res.status(404).json({ success: false, error: 'Conversation not found' });
     }
-    return res.json({ success: true, conversation });
+    return sendTimedChatDetailResponse(res, sessionId, startedAtMs, conversation);
   });
   router.post('/agents/:agentId/tools/execute', async (req, res) => {
     return container
@@ -1312,9 +1332,7 @@ const createSurfaceApiRouter = (): Router => {
       createTerminalSessionsRouter({ terminalService: container.resolve(TerminalService) })
     )
   );
-  router.use(
-    '/session-assets',
-    lazyMount(() => {
+  const assetReadRouter = lazyMount(() => {
       const storageManager =
         tryResolve<FileStorageManager>('FileStorageManager') ??
         container.resolve<FileStorageManager>('StorageManager');
@@ -1334,10 +1352,16 @@ const createSurfaceApiRouter = (): Router => {
             });
           },
         },
-        { prefix: 'session-assets' }
+        { prefix: 'assets', requireEncryptedRead: true }
       );
-    })
-  );
+    });
+  router.use('/assets', assetReadRouter);
+  router.use('/session-assets', (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      return res.status(410).json({ error: 'asset_url_retired' });
+    }
+    return next();
+  }, assetReadRouter);
   router.use(
     '/session-live-streams',
     lazyMount(() => {

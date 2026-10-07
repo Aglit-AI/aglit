@@ -1,10 +1,7 @@
 import type { Task } from '@aglit-ai/types';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 import type { EmployeeTaskContinuationScope } from '@aglit-ai/types/employee-task-delegation';
-import {
-  employeeTaskOwnership,
-  isEmployeePeerCoordinationAction,
-} from '@aglit-ai/types/employee-task-delegation';
+import { employeeTaskOwnership } from '@aglit-ai/types/employee-task-delegation';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { getTaskDefinitionAgentId } from '../task/task-definition-contract';
 
@@ -23,7 +20,6 @@ export function isEmployeeContinuationRecoveryMatch(
     'employeeId',
     'sourceDeviceId',
     'targetDeviceId',
-    'workspaceId',
     'agentId',
     'employeeTaskId',
   ] as const;
@@ -39,7 +35,7 @@ export function isEmployeeContinuationRecoveryMatch(
 /** Used by consolidated device authentication before admitting any task operation. */
 export function assertEmployeeTaskBinding(
   task: Task | null,
-  scope: EmployeeTaskDelegation,
+  scope: Pick<EmployeeTaskDelegation, 'employeeTaskId' | 'agentId'>,
   action: string
 ): void {
   if (!task) {
@@ -47,29 +43,12 @@ export function assertEmployeeTaskBinding(
     throw new Error('The delegated employee task does not exist');
   }
   const config = record(record(record(task.sequence).tool).config);
-  const binding = record(record(config.metadata).employeeTaskDelegation);
   const taskAgentId = getTaskDefinitionAgentId(task) ?? config.agentId;
-  const peerFollowUp =
-    isEmployeePeerCoordinationAction(action) && scope.sourceDeviceId !== binding.sourceDeviceId;
-  if (peerFollowUp) {
-    if (
-      task.id !== scope.employeeTaskId ||
-      task.workspaceId !== scope.workspaceId ||
-      taskAgentId !== scope.agentId ||
-      (binding.managerEmployeeId && binding.managerEmployeeId !== scope.managerEmployeeId) ||
-      (binding.employeeId && binding.employeeId !== scope.employeeId)
-    ) {
-      throw new Error('Employee task ownership does not match the authenticated teammate');
-    }
-    return;
-  }
   if (
     task.id !== scope.employeeTaskId ||
-    task.workspaceId !== scope.workspaceId ||
-    config.agentId !== scope.agentId ||
-    Object.entries(employeeTaskOwnership(scope)).some(([key, value]) => binding[key] !== value)
+    taskAgentId !== scope.agentId
   ) {
-    throw new Error('Employee task ownership does not match the authenticated manager');
+    throw new Error('Employee task ownership does not match the authenticated teammate');
   }
 }
 

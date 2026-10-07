@@ -167,6 +167,25 @@ test('recognizes tunnel and physical disconnect failures', () => {
   assert.equal(isDisconnectedOutput('DeviceLocked'), false);
 });
 
+test('a queued deadline rejects promptly without replay or overlapping its owner', async () => {
+  const gate = createKeyedOperationGate();
+  let releaseOwner;
+  const events = [];
+  const owner = gate('phone', async () => {
+    events.push('owner');
+    await new Promise(resolve => { releaseOwner = resolve; });
+    events.push('owner-end');
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  await assert.rejects(gate('phone', async () => events.push('expired'), { timeoutMs: 20 }), /timed out waiting/);
+  const next = gate('phone', async () => events.push('next'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, ['owner']);
+  releaseOwner();
+  await Promise.all([owner, next]);
+  assert.deepEqual(events, ['owner', 'owner-end', 'next']);
+});
+
 test('recognizes incomplete and timed-out WDA responses as transport failures', () => {
   assert.equal(isWdaTransportFailure('WDA response did not contain headers terminator'), true);
   assert.equal(isWdaTransportFailure('Transport closed'), true);

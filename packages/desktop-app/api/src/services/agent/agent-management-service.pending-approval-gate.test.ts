@@ -34,13 +34,16 @@ import {
 } from '../chat/chat-orchestrator-service';
 
 const harnessRoots: string[] = [];
+const harnessServices: any[] = [];
 const createHarness = async () => {
   const harness = await createDesktopAppTestHarness();
   harnessRoots.push(harness.storage.userDataPath);
+  harnessServices.push(harness.agentManagementService);
   return harness;
 };
 
 afterEach(() => {
+  for (const service of harnessServices.splice(0)) service.backgroundManager.shutdown();
   jest.restoreAllMocks();
   for (const root of harnessRoots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
@@ -63,6 +66,111 @@ const buildMockResponse = () => {
 };
 
 describe('AgentManagementService pending-approval dependency gate', () => {
+  it.each([
+    ['p1_file', { action: 'view', file_path: 'README.md' }],
+    ['p1_task', { action: 'get', taskId: 'read-task' }],
+    ['p1_iphone', { action: 'status' }],
+  ])(
+    'executes independently approved %s reads without consuming or replaying pending approval',
+    async (toolName, toolArguments) => {
+      const harness = await createHarness();
+      const service = harness.agentManagementService as any;
+      const approvals = service.toolApprovalService as PausedToolService;
+      const pending: PendingApprovalEntry = {
+        id: 'read-gate-approval',
+        agentId: 'root-agent',
+        toolName: 'p1_terminal',
+        presentation: { resolvedToolId: 'p1_terminal', displayName: 'Terminal' },
+        arguments: {},
+        sessionId: 'read-gate-session',
+        requestedAt: new Date().toISOString(),
+        status: 'pending',
+      };
+      approvals.registerPendingApproval(pending);
+      jest.spyOn(service, 'toolRequiresApproval').mockReturnValue(false);
+      const dispatch = jest
+        .spyOn(service.requireToolsProviderService(), 'executeTool')
+        .mockResolvedValue({ content: [{ type: 'text', text: 'Read completed' }] });
+      const wait = jest.spyOn(approvals, 'waitForApprovalResolution');
+      const req: any = {
+        params: { agentId: 'root-agent' },
+        headers: {},
+        get: jest.fn(),
+        body: {
+          id: 'read-while-pending',
+          params: {
+            name: toolName,
+            arguments: {
+              ...toolArguments,
+              x_aglit_ai_tool_reason: 'Inspect task file',
+            },
+          },
+          _meta: { sessionId: pending.sessionId, persistExecution: false },
+        },
+      };
+      const { res, state } = buildMockResponse();
+      await service.executeAgentTool(req, res);
+      expect(state.payload?.result?.content?.[0]?.text).toContain('Read completed');
+      expect(wait).not.toHaveBeenCalled();
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      expect(approvals.getPendingApproval(pending.id)?.status).toBe('pending');
+      approvals.resolvePendingApproval(pending.id, { status: 'approved' });
+      await Promise.resolve();
+      expect(dispatch).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('does not bypass a read that independently requires approval', async () => {
+    const harness = await createHarness();
+    const service = harness.agentManagementService as any;
+    const approvals = service.toolApprovalService as PausedToolService;
+    const pending: PendingApprovalEntry = {
+      id: 'prior-approval',
+      agentId: 'root-agent',
+      toolName: 'p1_terminal',
+      presentation: { resolvedToolId: 'p1_terminal', displayName: 'Terminal' },
+      arguments: {},
+      sessionId: 'sensitive-read-session',
+      requestedAt: new Date().toISOString(),
+      status: 'pending',
+    };
+    approvals.registerPendingApproval(pending);
+    jest.spyOn(service, 'toolRequiresApproval').mockReturnValue(true);
+    const wait = jest.spyOn(approvals, 'waitForApprovalResolution').mockResolvedValue({
+      status: 'rejected',
+      entry: { ...pending, status: 'rejected' },
+    });
+    const dispatch = jest.spyOn(service.requireToolsProviderService(), 'executeTool');
+    const req: any = {
+      params: { agentId: 'root-agent' },
+      headers: {},
+      get: jest.fn(),
+      body: {
+        id: 'sensitive-read-while-pending',
+        params: {
+          name: 'p1_file',
+          arguments: {
+            action: 'view',
+            file_path: 'README.md',
+            x_aglit_ai_tool_reason: 'Inspect sensitive file',
+            x_aglit_ai_risk_score: 90,
+            x_aglit_ai_approval_request: 'May I read this file?',
+          },
+        },
+        _meta: { sessionId: pending.sessionId, persistExecution: false },
+      },
+    };
+    const { res, state } = buildMockResponse();
+    await service.executeAgentTool(req, res);
+    expect(wait).toHaveBeenCalledWith(
+      pending.id,
+      expect.objectContaining({ pollerKind: 'dependency_waiter' })
+    );
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(state.payload?.result?.content?.[0]?.text).toContain('PENDING_APPROVAL_REJECTED');
+    expect(approvals.getPendingApproval(pending.id)?.status).toBe('pending');
+  });
+
   it('sends redacted text-only approval through the local push path after a stalled capture', async () => {
     const harness = await createHarness();
     const service = harness.agentManagementService as any;
@@ -149,7 +257,6 @@ describe('AgentManagementService pending-approval dependency gate', () => {
             sessionId,
             conversationSessionId: sessionId,
             source: 'user',
-            hiddenFromConversation: true,
             stream: false,
           },
         },
@@ -182,7 +289,6 @@ describe('AgentManagementService pending-approval dependency gate', () => {
         expect.objectContaining({
           agentId: agent.id,
           sessionId,
-          hiddenFromConversation: true,
           source: 'user',
         })
       );
@@ -217,7 +323,6 @@ describe('AgentManagementService pending-approval dependency gate', () => {
         _meta: {
           sessionId: 'provider-session',
           source: 'mcp_stdio',
-          hiddenFromConversation: false,
         },
       },
       headers: {},

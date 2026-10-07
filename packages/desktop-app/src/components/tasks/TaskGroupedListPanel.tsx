@@ -20,6 +20,11 @@ export function TaskGroupedListPanel({ projects, organizeByProjects, ...props }:
             name={group.name}
             color={group.color}
             count={group.summaries.length}
+            onOpen={
+              props.onOpenParentTask && projects.some(project => project.id === group.id)
+                ? () => props.onOpenParentTask?.(group.id)
+                : undefined
+            }
           />
           <TaskListPanel {...props} summaries={group.summaries} />
         </section>

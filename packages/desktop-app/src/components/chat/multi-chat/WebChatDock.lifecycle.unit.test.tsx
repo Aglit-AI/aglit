@@ -12,11 +12,25 @@ import {
 describe('WebChatDock runtime lifecycle and workload', () => {
   beforeEach(resetWebChatDockTestState);
 
+  it('passes the optimistic first turn to the window before history hydration resolves', () => {
+    mockDock.mockConversation = {
+      id: chat.sessionId,
+      agentId: chat.agentId,
+      messages: [{ role: 'user', content: 'Show this immediately', status: 'queued' }],
+    };
+    mockDock.mockGetChat.mockImplementation(() => new Promise(() => {}));
+    const { getByTestId } = render(
+      <WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    expect(getByTestId('chat-dialog-probe').textContent).toContain('Show this immediately');
+    expect(getByTestId('chat-dialog-probe').getAttribute('data-windowed')).toBe('true');
+    expect(mockDock.mockAutoLaunchCount).toBe(0);
+  });
+
   it('atomically consumes a launch and does not replay it after restore or expansion', () => {
     useRemoteNewChatLaunchStore.getState().setPendingLaunch({
       sessionId: chat.sessionId,
       agentId: chat.agentId,
-      workspaceId: chat.workspaceId ?? null,
       message: 'send this once',
       attachments: null,
       clientMessageId: `remote-new-chat-${chat.sessionId}`,
@@ -57,7 +71,6 @@ describe('WebChatDock runtime lifecycle and workload', () => {
     const persistedLaunch = {
       sessionId: chat.sessionId,
       agentId: chat.agentId,
-      workspaceId: chat.workspaceId ?? null,
       message: 'restore this once',
       attachments: null,
       clientMessageId: `remote-new-chat-${chat.sessionId}`,
@@ -82,10 +95,12 @@ describe('WebChatDock runtime lifecycle and workload', () => {
   });
 
   it('keeps independently visible mini chats mounted for simultaneous clients', async () => {
-    mockDock.mockGetChat.mockResolvedValue({
-      success: true,
-      conversation: { id: 'session-1', agentId: 'agent-1', agentName: 'Agent', messages: [] },
-    });
+    mockDock.mockGetChat.mockImplementation((id: string, agentId: string) =>
+      Promise.resolve({
+        success: true,
+        conversation: { id, agentId, agentName: 'Agent', messages: [] },
+      })
+    );
     const secondChat: MiniChatDescriptor = {
       ...chat,
       sessionId: 'session-2',
@@ -307,10 +322,12 @@ describe('WebChatDock runtime lifecycle and workload', () => {
   });
 
   it('prefetches nearby chats without mounting them or fetching distant chats', async () => {
-    mockDock.mockGetChat.mockResolvedValue({
-      success: true,
-      conversation: { id: 'session-1', agentId: 'agent-1', agentName: 'Agent', messages: [] },
-    });
+    mockDock.mockGetChat.mockImplementation((id: string, agentId: string) =>
+      Promise.resolve({
+        success: true,
+        conversation: { id, agentId, agentName: 'Agent', messages: [] },
+      })
+    );
     const originalIntersectionObserver = window.IntersectionObserver;
     const observed: Array<{
       callback: IntersectionObserverCallback;
@@ -414,7 +431,7 @@ describe('WebChatDock runtime lifecycle and workload', () => {
     }
   });
 
-  it('preserves an already mounted runtime across a hidden-tab idle lease', async () => {
+  it('preserves visible runtimes among dozens of chats across repeated browser tab switches', async () => {
     mockDock.mockConversation = {
       id: 'session-1',
       agentId: 'agent-1',
@@ -450,39 +467,49 @@ describe('WebChatDock runtime lifecycle and workload', () => {
     const view = render(<WebChatDock chats={chats} onClose={jest.fn()} onExpand={jest.fn()} />);
 
     try {
-      act(() => {
-        observed[0].callback(
-          [{ isIntersecting: true, target: observed[0].target } as IntersectionObserverEntry],
-          {} as IntersectionObserver
-        );
-      });
-      await waitFor(() => expect(view.getByTestId('chat-dialog-probe')).toBeTruthy());
+      const visibleEntries = [observed[0], observed[2], observed[4]];
+      const notifyVisibleChats = (isIntersecting: boolean) => {
+        visibleEntries.forEach(({ callback, target }) => {
+          callback(
+            [{ isIntersecting, target } as IntersectionObserverEntry],
+            {} as IntersectionObserver
+          );
+        });
+      };
+      act(() => notifyVisibleChats(true));
+      await waitFor(() => expect(view.getAllByTestId('chat-dialog-probe')).toHaveLength(3));
+      const originalDialogs = view.getAllByTestId('chat-dialog-probe');
 
-      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
-      act(() => document.dispatchEvent(new Event('visibilitychange')));
+      for (let tabSwitch = 0; tabSwitch < 3; tabSwitch += 1) {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+        // Exercise delivery both before React receives visibilitychange and after it.
+        act(() => {
+          notifyVisibleChats(false);
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        act(() => notifyVisibleChats(false));
+        expect(view.getAllByTestId('chat-dialog-probe')).toEqual(originalDialogs);
 
-      expect(view.getByTestId('chat-dialog-probe')).toBeTruthy();
-      expect(mockDock.mockDialogUnmountCount).toBe(0);
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          value: 'visible',
+        });
+        act(() => document.dispatchEvent(new Event('visibilitychange')));
+        expect(view.getAllByTestId('chat-dialog-probe')).toEqual(originalDialogs);
+        expect(mockDock.mockDialogMountCount).toBe(3);
+        expect(mockDock.mockDialogUnmountCount).toBe(0);
+        expect(observed).toHaveLength(42);
+      }
 
+      // Actual foreground scrolling must still virtualize a card that leaves the viewport.
       act(() => {
         observed[0].callback(
           [{ isIntersecting: false, target: observed[0].target } as IntersectionObserverEntry],
           {} as IntersectionObserver
         );
       });
-      expect(view.getByTestId('chat-dialog-probe')).toBeTruthy();
-      expect(mockDock.mockDialogUnmountCount).toBe(0);
 
-      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
-      act(() => document.dispatchEvent(new Event('visibilitychange')));
-      act(() => {
-        observed[0].callback(
-          [{ isIntersecting: false, target: observed[0].target } as IntersectionObserverEntry],
-          {} as IntersectionObserver
-        );
-      });
-
-      await waitFor(() => expect(view.queryByTestId('chat-dialog-probe')).toBeNull());
+      await waitFor(() => expect(view.queryAllByTestId('chat-dialog-probe')).toHaveLength(2));
       expect(mockDock.mockDialogUnmountCount).toBe(1);
     } finally {
       view.unmount();
@@ -558,6 +585,51 @@ describe('WebChatDock runtime lifecycle and workload', () => {
     expect(scrollTo).toHaveBeenCalledWith({ left: 760, behavior: 'smooth' });
   });
 
+  it.each([
+    { left: -360, right: 0, expected: 40 },
+    { left: 900, right: 1260, expected: 860 },
+    { left: 20, right: 380, expected: null },
+  ])('reveals a selected existing chat in place: %p', bounds => {
+    const second = { ...chat, deviceId: 'another-device' };
+    const view = render(
+      <WebChatDock chats={[chat, second]} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    const dock = view.getByRole('region', { name: 'Open chats' });
+    const cards = view.container.querySelectorAll<HTMLElement>('[data-chat-identity]');
+    dock.scrollLeft = 400;
+    const scrollTo = jest.fn();
+    Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
+    jest.spyOn(dock, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 800 } as DOMRect);
+    jest
+      .spyOn(cards[0], 'getBoundingClientRect')
+      .mockReturnValue({ left: bounds.left, right: bounds.right } as DOMRect);
+    jest
+      .spyOn(cards[1], 'getBoundingClientRect')
+      .mockReturnValue({ left: 1800, right: 2160 } as DOMRect);
+    for (let click = 0; click < 2; click += 1) {
+      const request = { identityKey: cards[0].dataset.chatIdentity! };
+      mockDock.mockChatRevealRequest = request;
+      view.rerender(
+        <WebChatDock
+          chats={[chat, second]}
+          reservePendingPositions
+          onClose={jest.fn()}
+          onExpand={jest.fn()}
+        />
+      );
+      expect(mockDock.mockAcknowledgeChatReveal).toHaveBeenLastCalledWith(request);
+    }
+    if (bounds.expected === null) expect(scrollTo).not.toHaveBeenCalled();
+    else {
+      expect(scrollTo).toHaveBeenCalledTimes(2);
+      expect(scrollTo).toHaveBeenLastCalledWith({ left: bounds.expected, behavior: 'smooth' });
+    }
+    expect(mockDock.mockDialogUnmountCount).toBe(0);
+    expect(Array.from(view.container.querySelectorAll('[data-chat-identity]'))).toEqual(
+      Array.from(cards)
+    );
+  });
+
   it('reveals an existing chat when reopening moves it to the right edge', () => {
     const secondChat: MiniChatDescriptor = {
       ...chat,
@@ -627,5 +699,214 @@ describe('WebChatDock runtime lifecycle and workload', () => {
     rerender(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
 
     expect(scrollTo).not.toHaveBeenCalled();
+  });
+});
+
+describe('saved layout presentation across employee selection and authorization restore', () => {
+  beforeEach(resetWebChatDockTestState);
+  it('keeps scroll fixed as saved windows return from route exclusion and permission checks', () => {
+    const second = { ...chat, sessionId: 'session-2' };
+    const third = { ...chat, sessionId: 'session-3' };
+    const layout = [chat, second, third];
+    const view = render(
+      <WebChatDock chats={[second]} layoutChats={layout} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    const dock = view.getByRole('region', { name: 'Open chats' });
+    dock.scrollLeft = 240;
+    const scrollTo = jest.fn();
+    Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
+    view.rerender(
+      <WebChatDock
+        chats={[chat, second]}
+        layoutChats={layout}
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    view.rerender(
+      <WebChatDock chats={layout} layoutChats={layout} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(dock.scrollLeft).toBe(240);
+  });
+  it('presents thirty saved window shells together before any access check completes', () => {
+    const layout = Array.from({ length: 30 }, (_, index) => ({
+      ...chat,
+      sessionId: `restore-${index}`,
+      title: `Private saved title ${index}`,
+    }));
+    window.sessionStorage.setItem(
+      'aglit:web-chat-dock-scroll-left:v2:email:allen@aglit.ai',
+      '3600'
+    );
+    const view = render(
+      <WebChatDock
+        chats={[]}
+        layoutChats={layout}
+        reservePendingPositions
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    const dock = view.getByRole('region', { name: 'Open chats' });
+    const row = dock.firstElementChild!;
+    expect(row.children).toHaveLength(30);
+    expect(view.getAllByLabelText('Loading saved chat')).toHaveLength(30);
+    expect(view.queryByText('Private saved title 0')).toBeNull();
+    expect(view.queryByTestId('chat-dialog-probe')).toBeNull();
+    expect(row.children[0].className).toContain('h-[min(480px,calc(100dvh-96px))]');
+    expect(dock.scrollLeft).toBe(3600);
+    const scrollTo = jest.fn();
+    Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
+    // Browser-generated clamping events during restore must not replace the old viewport.
+    dock.scrollLeft = 0;
+    fireEvent.scroll(dock);
+    expect(
+      window.sessionStorage.getItem('aglit:web-chat-dock-scroll-left:v2:email:allen@aglit.ai')
+    ).toBe('3600');
+    view.rerender(
+      <WebChatDock
+        chats={[layout[10]]}
+        layoutChats={layout}
+        reservePendingPositions
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    expect(row.children).toHaveLength(30);
+    expect(view.getAllByLabelText('Loading saved chat')).toHaveLength(29);
+    const firstVerifiedWindow = row.children[10];
+    expect(firstVerifiedWindow.getAttribute('data-chat-identity')).toContain('restore-10');
+    expect(dock.scrollLeft).toBe(3600);
+    view.rerender(
+      <WebChatDock chats={layout} layoutChats={layout} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    expect(row.children).toHaveLength(30);
+    expect(row.children[10]).toBe(firstVerifiedWindow);
+    expect(view.queryByLabelText('Loading saved chat')).toBeNull();
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(dock.scrollLeft).toBe(3600);
+  });
+
+  it('lets an intentional scroll replace the saved viewport while checks are pending', () => {
+    window.sessionStorage.setItem(
+      'aglit:web-chat-dock-scroll-left:v2:email:allen@aglit.ai',
+      '3600'
+    );
+    const layout = Array.from({ length: 30 }, (_, index) => ({
+      ...chat,
+      sessionId: `saved-${index}`,
+    }));
+    const view = render(
+      <WebChatDock
+        chats={[]}
+        layoutChats={layout}
+        reservePendingPositions
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    const dock = view.getByRole('region', { name: 'Open chats' });
+    fireEvent.wheel(dock, { deltaX: 100 });
+    dock.scrollLeft = 3700;
+    fireEvent.scroll(dock);
+    view.rerender(
+      <WebChatDock
+        chats={[layout[0]]}
+        layoutChats={layout}
+        reservePendingPositions
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    expect(dock.scrollLeft).toBe(3700);
+    expect(
+      window.sessionStorage.getItem('aglit:web-chat-dock-scroll-left:v2:email:allen@aglit.ai')
+    ).toBe('3700');
+  });
+
+  it('does not treat a later saved account snapshot as thirty new open actions', () => {
+    const layout = Array.from({ length: 30 }, (_, index) => ({
+      ...chat,
+      sessionId: `saved-${index}`,
+    }));
+    const view = render(
+      <WebChatDock
+        chats={[chat]}
+        layoutChats={[chat]}
+        reservePendingPositions
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    const dock = view.getByRole('region', { name: 'Open chats' });
+    const scrollTo = jest.fn();
+    Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
+    view.rerender(
+      <WebChatDock
+        chats={[layout[0]]}
+        layoutChats={layout}
+        reservePendingPositions
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    expect(dock.firstElementChild!.children).toHaveLength(30);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('reserves pending positions without mounting their runtime, then fills the same slot', () => {
+    const second = { ...chat, sessionId: 'session-2' };
+    const layout = [chat, second];
+    const view = render(
+      <WebChatDock
+        chats={[second]}
+        layoutChats={layout}
+        reservePendingPositions
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    const row = view.getByRole('region', { name: 'Open chats' }).firstElementChild!;
+    expect(row.children[0].getAttribute('data-pending-chat-position')).toBe('true');
+    expect(row.children[0].hasAttribute('data-chat-identity')).toBe(false);
+    const mountedSecond = row.children[1];
+    expect(mountedSecond.getAttribute('data-chat-identity')).toContain('session-2');
+    view.rerender(
+      <WebChatDock
+        chats={layout}
+        layoutChats={layout}
+        reservePendingPositions
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    expect(row.children[1]).toBe(mountedSecond);
+    expect(row.children[0].getAttribute('data-pending-chat-position')).toBeNull();
+  });
+  it('still reveals an explicitly opened new window with a filtered layout', () => {
+    const second = { ...chat, sessionId: 'session-2' };
+    const third = { ...chat, sessionId: 'session-3' };
+    const view = render(
+      <WebChatDock
+        chats={[second]}
+        layoutChats={[chat, second]}
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    const dock = view.getByRole('region', { name: 'Open chats' });
+    const scrollTo = jest.fn();
+    Object.defineProperty(dock, 'scrollWidth', { configurable: true, value: 900 });
+    Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
+    view.rerender(
+      <WebChatDock
+        chats={[second, third]}
+        layoutChats={[chat, second, third]}
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    expect(scrollTo).toHaveBeenCalledWith({ left: 900, behavior: 'smooth' });
   });
 });

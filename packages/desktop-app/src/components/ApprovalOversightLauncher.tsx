@@ -7,18 +7,16 @@ import type { OversightItem } from './approvalOversightModel';
 export function ApprovalOversightLauncher({
   sessions,
   deviceId,
-  workspaceId,
 }: {
   sessions: readonly { sessionId: string; agentId?: string }[];
   deviceId?: string | null;
-  workspaceId?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<OversightItem[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const generation = useRef(0);
-  const scope = JSON.stringify([workspaceId, deviceId]);
+  const scope = JSON.stringify([deviceId]);
   useEffect(() => {
     generation.current++;
     setOpen(false);
@@ -27,7 +25,7 @@ export function ApprovalOversightLauncher({
     setLoading(false);
   }, [scope]);
   const refresh = async () => {
-    if (!deviceId || !workspaceId) return;
+    if (!deviceId) return;
     const current = ++generation.current;
     const result: OversightItem[] = [];
     let failures = 0;
@@ -43,14 +41,13 @@ export function ApprovalOversightLauncher({
       try {
         const response = await runtimeAPI.listApprovalOversight(target.sessionId, target.agentId, {
           deviceId,
-          workspaceId,
         });
         if (
           !Array.isArray(response.items) ||
           response.items.some(
             row =>
               row.deviceId !== deviceId ||
-              row.workspaceId !== workspaceId ||
+              !row.workspaceId ||
               row.sessionId !== target.sessionId ||
               row.agentId !== target.agentId
           )
@@ -70,7 +67,7 @@ export function ApprovalOversightLauncher({
     );
     setLoading(false);
   };
-  if (!deviceId || !workspaceId) return null;
+  if (!deviceId) return null;
   return (
     <>
       <button

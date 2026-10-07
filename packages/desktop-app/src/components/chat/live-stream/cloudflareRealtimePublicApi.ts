@@ -16,7 +16,7 @@ import {
   createCloudflareRealtimeSessionApi,
   type CloudflareRealtimeOrchestrationInvoker,
 } from './cloudflareRealtimeSessionApi';
-import { peekPublisherPresence, waitForSharedPublisherPresence } from './publisherPresenceSocket';
+import { waitForSharedPublisherPresence } from './publisherPresenceSocket';
 
 const ROUTES = {
   create:
@@ -367,11 +367,9 @@ export const createCloudflareRealtimeViewerBindings = (
   }),
   async getViewerSource(requestScope) {
     const origin = new URL(apiBaseUrl || 'https://console.aglit.ai').origin;
-    const cached = peekPublisherPresence(origin, requestScope);
-    if (cached) {
-      return cached;
-    }
-    const fromSocket = await waitForSharedPublisherPresence(origin, requestScope, 8_000);
+    const fromSocket = await waitForSharedPublisherPresence(
+      origin, requestScope, 12_000, getRemotePublicApiAuthHeaders()
+    );
     if (fromSocket) {
       return fromSocket;
     }

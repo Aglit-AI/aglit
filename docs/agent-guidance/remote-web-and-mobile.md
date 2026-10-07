@@ -1,3 +1,145 @@
 # Aglit guidance
 
+## Restoring activity in employee chats
+
+The authenticated per-chat event stream sends `session_activity` with its current
+`ActiveSessionSnapshot` after connecting. The shared chat controller reconciles
+that snapshot using the chat's explicit device, workspace, agent, and session.
+This restores run controls after refresh even when the page's global activity
+stream belongs to another employee. A reconnect for the same locally stopped
+invocation does not resume it; a replacement invocation can resume the chat.
+
+Conversation hydration must also adopt changed waiting-for-user, approval,
+placeholder, and pagination state when the transcript row count stays the same.
+Snapshot equivalence compares every message's identity, text, send status, and
+verified speaker, plus tool execution/approval state. Keep this comparison bounded
+to declared fields; nested tool payloads may be large or cyclic. Cover cache-to-
+server transitions through the conversation store and the mounted hydration hook.
+
+An admitted queued follow-up clears the preceding turn's durable `completed`
+marker before launching its unlogged native continuation. That launch is not
+classified as an explicit logged user follow-up by the provider request handler.
+The reset reads current config inside the write queue and preserves `stopped`,
+`cancelled`, and Stop audit records. Otherwise a healthy resumed provider is
+projected as ended and refresh restores incorrect run controls.
+
+Approval rejection messages remain visible in history but do not supply automatic
+chat titles or the first-request title preview. Filter `tool_rejection_reason`
+metadata in both full and lightweight history; treat legacy `Rejected by user`
+text as a generic title so it cannot displace the conversation objective.
+
+Automatic naming establishes a title once. Resuming a chat, handling follow-ups,
+or attaching its existing task preserves an established title, including agent
+and legacy titles. Only placeholders can be replaced automatically; explicit
+user rename remains available. Make the preservation decision inside the session
+config write queue and propagate the applied title to task metadata and events.
+
+Global activity snapshots carry their selected employee scope. An absent chat
+from a different device is retained, while account/workspace invalidation still
+clears all activity. Live provider ownership takes precedence over stale completed
+or interrupted history; clarification waits and approval state retain their own
+semantics.
+
+```mermaid
+sequenceDiagram
+  participant Chat as Restored employee chat
+  participant Owner as Authenticated employee stream
+  participant Store as Shared activity store
+  Chat->>Owner: Subscribe with explicit chat owner scope
+  Owner-->>Chat: session_activity snapshot
+  Chat->>Store: Reconcile matching owner and invocation
+  Store-->>Chat: Current run controls or clarification wait
+  Note over Store: Another employee's global snapshot cannot discard this chat
+```
+
+## Sending-conversation device identity
+
+Task and chat origin links use the verified signing device identity when supplied.
+Otherwise, use `RemoteAccessService.getRegisteredDeviceId()`, the same resolver
+used by device registration. It preserves configured managed-runtime guards and
+the persisted `remoteAccessDeviceId`; a VM hostname hash is only the registration
+fallback. Never duplicate this policy in provenance with environment/hardware
+fallbacks. Employee directory, discovery, task dispatch/control, receipt migration,
+and device metadata use the same resolver. The hardware hash helper is private to
+registration/diagnostics; it is not an exported routing resolver. If resolution
+fails, omit provenance and reject employee operations rather than emit or use a
+hardware identity.
+Preserve the sending session and workspace; never substitute the receiving
+conversation or infer access from a link.
+
+```mermaid
+flowchart LR
+  Registration[Remote device registration] --> Identity[Registered device ID resolver]
+  Provenance[Sending chat or task provenance] --> Signer{Verified signer supplied?}
+  Signer -->|No| Identity
+  Signer -->|Yes| Signed[Verified signing device ID]
+  Identity --> Origin[Source session and workspace link]
+  Signed --> Origin
+```
+
+## Agent settings: permissions and team access
+
+The Agent Settings dialog has separate Permissions and Access tabs. Permissions
+shows the agent's tools and website, folder, and app capabilities. Access opens
+the existing authenticated team access policy: allowed emails, invitations,
+approval requests, delivery status, and email whitelist patterns. The selected
+workspace's team identity takes precedence over the device's employee team.
+The backend policy remains authoritative for access and management rights;
+showing a tab or selecting a team never grants permission.
+
+```mermaid
+flowchart LR
+  Settings[Agent Settings] --> Permissions[Permissions: tools and profiles]
+  Settings --> Access[Access: selected workspace team]
+  Access --> Policy[Authenticated team access API]
+  Policy --> Emails[Allowed emails and invitations]
+  Policy --> Whitelist[Email whitelist]
+```
+
+## Employee switch loading
+
+Employee selection keeps the account shell, selector and new-chat composer mounted
+while bootstrap is `booting` after a previously authorized session. The selected
+desktop area and selector show connection progress; runtime readiness and sending
+remain disabled until the new scope passes authentication. Initial bootstrap and
+login/2FA/error states still gate the shell. Route selection never grants runtime access.
+
+```mermaid
+flowchart LR
+  Ready[Authenticated shell] -->|Select employee| Pending[Retain shell; show selector and stream progress]
+  Pending -->|New scope authenticated| Ready
+  Pending -->|Login, 2FA or access failure| Gate[Replace shell with auth or error gate]
+```
+
 This guide now lives in the [aglit-remote-development skill](../../codex-skills/aglit-remote-development/SKILL.md). Its [maintained reference](../../codex-skills/aglit-remote-development/references/guidance.md) preserves the detailed guidance.
+
+## Disabling automatic task triggers
+
+The chat's Scheduled task card opens Active triggers. Disable triggers clears all
+triggers through the existing authenticated `p1_task` update action on the linked
+task's agent, session, device, and workspace. It keeps the task, status, sequence,
+and run history. The backend clears the next scheduled run when triggers change.
+An in-flight run is not cancelled. The dialog blocks repeated submissions, displays
+save failures for retry, and hides the card after a successful save while refreshing
+persisted task state. Configure triggers again from task settings to restore them.
+
+### Open-chat identity
+
+Unmodified internal chat and message-attribution links open or restore the source
+windowed chat through the authenticated dock. An identity-scoped reveal request
+scrolls that window into view after mount. If the source is currently expanded,
+return it to its windowed layout rather than opening the legacy drawer. Modified
+clicks and unsupported or external URLs retain normal browser link behavior.
+
+An opened web chat belongs to the complete `(deviceId, workspaceId, agentId, sessionId)` tuple.
+Dock merging, presentation state, attention dismissals, React keys and transcript reads must use
+that identity. Session-only actions may resolve a unique saved chat; collisions require an
+explicit descriptor and must never select the first owner. Switching teams on one device retains
+the authenticated outgoing chat just as switching devices does.
+
+Dock descriptors remain persisted per account. Transcript checkpoints use account-scoped v4
+session storage and exact owner metadata; account changes cancel pending checkpoints and clear
+in-memory transcripts. Legacy dock descriptors keep their recorded identity, including unknown
+scope. Unknown-account v3 transcripts are rehydrated from the authenticated owner rather than
+adopted into a new account. A matching session ID never authorizes retargeting an older descriptor
+or cache entry. Authorized-scope filtering and authenticated owner validation remain required.

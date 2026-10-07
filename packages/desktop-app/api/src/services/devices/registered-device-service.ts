@@ -40,6 +40,19 @@ export function selectEmployeeDirectoryAssignments(
   return assignments.filter(assignment => selected.has(assignment.employeeId));
 }
 
+export function selectEmployeeInventoryAssignments(
+  assignments: readonly EmployeeDeviceAssignment[],
+  scope: RegisteredDeviceScope
+): EmployeeDeviceAssignment[] {
+  const matches = assignments.filter(
+    assignment => assignment.agentId === scope.agentId
+  );
+  if (matches.length !== 1 || matches[0].primaryLaptopDeviceId !== scope.primaryLaptopDeviceId) {
+    throw new Error('This employee has no unique code-owned laptop assignment');
+  }
+  return selectEmployeeDirectoryAssignments(assignments, [matches[0].employeeId]);
+}
+
 /** Resolve native routing only after consolidated authorization and explicit assignment checks.
  * The result is private runtime data, never a public API response.
  */
@@ -51,7 +64,11 @@ export function resolveAssignedDeviceConnection(
   capability: RegisteredDeviceDescriptor['capabilities'][number],
   runtimeHostDeviceId: string
 ): RegisteredDeviceConnection {
-  const inventory = resolveEmployeeDeviceInventory(rawRegistry, assignments, scope);
+  const inventory = resolveEmployeeDeviceInventory(
+    rawRegistry,
+    selectEmployeeInventoryAssignments(assignments, scope),
+    scope
+  );
   const selected = inventory.devices.find(device => device.deviceId === targetDeviceId);
   if (!selected || !selected.capabilities.includes(capability)) {
     throw new Error('The assigned device does not support this action');

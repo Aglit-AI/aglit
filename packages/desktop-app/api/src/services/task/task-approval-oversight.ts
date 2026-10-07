@@ -1,0 +1,197 @@
+import type { Task } from '@aglit-ai/types';
+import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
+import type { PendingApprovalEntry, ApprovalDecisionActor } from '../agent/paused-tool-service';
+
+export const TASK_APPROVAL_ACTIONS = new Set([
+  'list_pending_approvals',
+  'approve_pending_tool',
+  'reject_pending_tool',
+]);
+export type TaskApprovalAction =
+  | 'list_pending_approvals'
+  | 'approve_pending_tool'
+  | 'reject_pending_tool';
+export type ApprovalScope = {
+  task: Task;
+  agentId: string;
+  deviceId: string;
+  employeeId?: string;
+  delegation?: EmployeeTaskDelegation;
+};
+export type ApprovalSession = { id: string; held: boolean };
+export type ApprovalDependencies = {
+  authorize: (taskId: string) => Promise<ApprovalScope>;
+  sessions: (scope: ApprovalScope, sessionId?: string) => Promise<ApprovalSession[]>;
+  pending: (sessionId: string) => Promise<PendingApprovalEntry[]>;
+  approve: (
+    entry: PendingApprovalEntry,
+    actor: ApprovalDecisionActor,
+    validate: (current: PendingApprovalEntry) => void
+  ) => Promise<unknown>;
+  reject: (
+    entry: PendingApprovalEntry,
+    reason: string,
+    actor: ApprovalDecisionActor,
+    validate: (current: PendingApprovalEntry) => void
+  ) => Promise<unknown>;
+  sanitize: (value: string) => string;
+};
+
+// Only explicit reversible file actions are delegated initially. Shell/custom/browser mutations
+// have no authoritative release/effect classification and therefore remain user approvals.
+const ROUTINE_FILE_ACTIONS = new Set([
+  'view',
+  'search_paths',
+  'search_content',
+  'patch',
+  'update',
+  'session_write',
+]);
+export function managerApprovalDenial(
+  scope: ApprovalScope,
+  session: ApprovalSession,
+  entry: PendingApprovalEntry
+): string {
+  if (!scope.delegation)
+    return 'Agents cannot resolve their own approvals; an authenticated assigned manager is required.';
+  if (
+    scope.delegation.sourceDeviceId === scope.delegation.targetDeviceId ||
+    scope.delegation.managerEmployeeId === scope.delegation.employeeId
+  )
+    return 'Agents cannot resolve their own approvals; an authenticated assigned manager is required.';
+  if (!scope.delegation.requestedByEmail)
+    return 'The original authenticated requester is unavailable.';
+  if (scope.task.status === 'paused' || scope.task.status === 'completed' || session.held)
+    return 'The task or session is held or stopped; preserve the user decision.';
+  if (entry.status !== 'pending') return 'This approval is already resolved.';
+  if (entry.pausedType === 'manual') return 'User input requires the original user.';
+  if (entry.agentId !== scope.agentId || entry.sessionId !== session.id)
+    return 'Pending approval ownership does not match the authorized task session.';
+  if (!Number.isFinite(entry.riskScore) || entry.riskScore! < 0 || entry.riskScore! > 75)
+    return 'Unknown or high risk requires user approval.';
+  const tool = entry.presentation.resolvedToolId || entry.toolName;
+  if (tool !== 'p1_file' || !ROUTINE_FILE_ACTIONS.has(String(entry.arguments.action)))
+    return 'This action requires user approval; release and consequential effects are not delegated.';
+  return '';
+}
+
+/** Dependencies authorize persisted task/run/session identity before consulting approval state.
+ * This service never accepts an arbitrary agent, device, workspace, role, or requester input.
+ */
+export async function executeTaskApprovalAction(
+  args: Record<string, unknown>,
+  deps: ApprovalDependencies
+): Promise<Record<string, unknown>> {
+  const action = args.action as TaskApprovalAction;
+  const scope = await deps.authorize(args.task_id as string);
+  const sessions = await deps.sessions(scope, args.session_id as string | undefined);
+  const sanitize = (value: unknown) =>
+    deps.sanitize(typeof value === 'string' ? value : '').slice(0, 1200);
+  const base = {
+    success: true,
+    action,
+    task_id: scope.task.id,
+    ...(scope.task.ticketId ? { ticket_id: scope.task.ticketId } : {}),
+  };
+  const approvals: { entry: PendingApprovalEntry; session: ApprovalSession }[] = [];
+  for (const session of sessions) {
+    for (const entry of await deps.pending(session.id)) {
+      if (
+        entry.status === 'pending' &&
+        entry.pausedType !== 'manual' &&
+        entry.agentId === scope.agentId &&
+        entry.sessionId === session.id
+      )
+        approvals.push({ entry, session });
+    }
+  }
+  if (action === 'list_pending_approvals') {
+    const limit = typeof args.limit === 'number' ? args.limit : 20;
+    return {
+      ...base,
+      has_more: approvals.length > limit,
+      approvals: approvals.slice(0, limit).map(({ entry, session }) => {
+        const denial_reason = managerApprovalDenial(scope, session, entry);
+        return {
+          tool_execution_id: entry.id,
+          session_id: session.id,
+          agent_id: scope.agentId,
+          device_id: scope.deviceId,
+          ...(scope.employeeId ? { employee_id: scope.employeeId } : {}),
+          tool_name: entry.presentation.resolvedToolId || entry.toolName,
+          ...(typeof entry.arguments.action === 'string'
+            ? { action: sanitize(entry.arguments.action) }
+            : {}),
+          display_name: sanitize(entry.presentation.displayName),
+          reason: sanitize(entry.approvalRequest || entry.arguments.x_aglit_ai_tool_reason),
+          ...(typeof entry.riskScore === 'number' &&
+          Number.isFinite(entry.riskScore) &&
+          entry.riskScore >= 0 &&
+          entry.riskScore <= 100
+            ? { risk_score: entry.riskScore }
+            : {}),
+          requested_at: entry.requestedAt,
+          can_approve: !denial_reason,
+          denial_reason,
+        };
+      }),
+    };
+  }
+  if (!scope.delegation) throw new Error('Agents cannot resolve their own pending approvals.');
+  if (sessions.length !== 1 || sessions[0].id !== args.session_id)
+    throw new Error('An exact authorized task session is required.');
+  const match = approvals.find(({ entry }) => entry.id === args.tool_execution_id);
+  if (!match)
+    return {
+      ...base,
+      session_id: args.session_id,
+      tool_execution_id: args.tool_execution_id,
+      status: 'already_resolved',
+    };
+  const { entry, session } = match;
+  const validate = (current: PendingApprovalEntry) => {
+    if (
+      current.id !== entry.id ||
+      current.requestedAt !== entry.requestedAt ||
+      current.agentId !== scope.agentId ||
+      current.sessionId !== session.id ||
+      current.status !== 'pending'
+    )
+      throw new Error('The exact pending approval changed; inspect a fresh inventory.');
+    const denial = managerApprovalDenial(scope, session, current);
+    if (denial) throw new Error(denial);
+  };
+  validate(entry);
+  const delegation = scope.delegation;
+  const actor: ApprovalDecisionActor = {
+    manager_employee_id: delegation.managerEmployeeId,
+    source_device_id: delegation.sourceDeviceId,
+    origin_session_id: delegation.originSessionId,
+    request_id: delegation.requestId,
+    original_requester_email: delegation.requestedByEmail!,
+    task_id: scope.task.id,
+    employee_id: delegation.employeeId,
+    target_device_id: scope.deviceId,
+    target_agent_id: scope.agentId,
+    target_session_id: session.id,
+    reason: sanitize(args.reason),
+  };
+  if (action === 'approve_pending_tool') await deps.approve(entry, actor, validate);
+  else await deps.reject(entry, sanitize(args.reason), actor, validate);
+  const {
+    task_id: _task,
+    employee_id: _employee,
+    target_device_id: _device,
+    target_agent_id: _agent,
+    target_session_id: _session,
+    reason: _reason,
+    ...decision_actor
+  } = actor;
+  return {
+    ...base,
+    session_id: session.id,
+    tool_execution_id: entry.id,
+    status: action === 'approve_pending_tool' ? 'approved' : 'rejected',
+    decision_actor,
+  };
+}

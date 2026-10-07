@@ -65,6 +65,14 @@ const makeDesktopStream = (streamId: string) =>
   }) as any;
 
 describe('liveStreamStore stream targeting', () => {
+  it('preserves the assigned phone across stream activity updates', () => {
+    const store = useLiveStreamStore.getState();
+    const initial = { ...makeDesktopStream('device:phone'), registeredDeviceId: 'phone' };
+    store.ingestEvent('chat-session-1', initial);
+    store.ingestEvent('chat-session-1', { ...initial, registeredDeviceId: undefined, timestamp: initial.timestamp + 1 });
+    expect(useLiveStreamStore.getState().getStream('chat-session-1', 'device:phone')?.registeredDeviceId).toBe('phone');
+  });
+
   beforeEach(() => {
     useLiveStreamStore.getState().clearAll();
   });

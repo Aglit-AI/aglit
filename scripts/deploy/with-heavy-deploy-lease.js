@@ -32,20 +32,10 @@ const deployRoot = process.env.AGLIT_DEPLOY_WORK_DIR
   ? path.resolve(process.env.AGLIT_DEPLOY_WORK_DIR)
   : path.join(os.homedir(), '.aglit-ai', 'deploy', 'aglit-ai');
 
-function leaseFamily(rawLabel) {
-  const normalized =
-    String(rawLabel || 'heavy-deploy')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9._-]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'heavy-deploy';
-  // Desktop packaging, Public API worker deploys, and iOS review are independent
-  // ship paths. Serialize within a family so two wrangler or two managed-desktop
-  // rollouts cannot race, but never block Public API behind Windows packaging.
-  if (normalized.startsWith('desktop')) return 'desktop';
-  if (normalized.startsWith('public-api')) return 'public-api';
-  if (normalized.startsWith('ios')) return 'ios';
-  return normalized;
+function leaseFamily() {
+  // All release build types share one machine budget, including nested wrappers.
+  // The child can release this lease once local heavy work ends and external polling begins.
+  return 'build';
 }
 
 const family = leaseFamily(label);
@@ -98,7 +88,15 @@ function release() {
 
 function removeStaleLease() {
   const owner = readOwner();
-  if (!owner) return;
+  if (!owner) {
+    // A crashed writer can leave an empty directory. Give an initializing owner
+    // five seconds before recovering it, rather than queueing forever.
+    if (Date.now() - fs.statSync(leaseDir).mtimeMs > 5000) {
+      console.warn('[HeavyDeployLease] Removing abandoned initializing lease.');
+      fs.rmSync(leaseDir, { recursive: true, force: true });
+    }
+    return;
+  }
   const heartbeatAt = Date.parse(owner.heartbeatAt || owner.startedAt || '');
   const expired = !Number.isFinite(heartbeatAt) || Date.now() - heartbeatAt > staleMs;
   if (!processExists(Number(owner.pid)) || expired) {
@@ -206,7 +204,7 @@ async function main() {
   // Apply before spawn so build subprocesses inherit the lower scheduling priority.
   // Keep any already-lower priority; never compete with interactive device control.
   try {
-    os.setPriority(Math.max(os.getPriority(), os.constants.priority.PRIORITY_BELOW_NORMAL));
+    os.setPriority(Math.max(os.getPriority(), os.constants.priority.PRIORITY_LOW));
   } catch (error) {
     console.warn(`[HeavyDeployLease] Could not lower build priority: ${error.code || error.message}`);
   }

@@ -375,6 +375,20 @@ describe('DesktopWindowTool app selection', () => {
     expect(() => tool.validateArgs({ ...args, coordinateSystem: 'window' })).toThrow();
   });
 
+  it('routes explicit desktop Escape without resolving an app window', async () => {
+    const service = { getWindowById: jest.fn(), getWindows: jest.fn() } as any;
+    const tool = new DesktopWindowTool(service);
+    const execute = jest.fn().mockResolvedValue({ content: [], isError: false });
+    (tool as any).keyTool = { execute };
+    const args = { action: 'key', appId: 'desktop', key: 'ESC' };
+    expect(() => tool.validateArgs(args)).not.toThrow();
+    await tool.execute(args);
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ appId: 'desktop', key: 'ESC' }), undefined);
+    expect(service.getWindowById).not.toHaveBeenCalled();
+    expect(service.getWindows).not.toHaveBeenCalled();
+    expect(() => tool.validateArgs({ ...args, appId: 'com.google.Chrome' })).toThrow('windowId is required');
+  });
+
   it('keeps rejecting input actions without appId or windowId', () => {
     const tool = new DesktopWindowTool({} as any);
 

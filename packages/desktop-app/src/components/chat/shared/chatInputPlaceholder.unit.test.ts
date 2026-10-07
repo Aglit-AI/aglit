@@ -41,7 +41,7 @@ describe('resolveChatInputPlaceholder', () => {
     ).toBe('Plan my week');
   });
 
-  it('uses a descriptive fallback when no placeholder hint is available', () => {
-    expect(resolveChatInputPlaceholder({})).toBe('Ask a follow-up question…');
+  it('keeps the compact fallback when no placeholder hint is available', () => {
+    expect(resolveChatInputPlaceholder({})).toBe('Aa');
   });
 });

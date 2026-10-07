@@ -568,3 +568,9 @@ describe('DesktopChatHeader', () => {
     await cleanup();
   });
 });
+
+test('renders a configured meeting icon for a task header', async () => {
+  const {host,cleanup}=await renderHeader(<DesktopChatHeader agent={null} agentId="agle" allowSessionActions={false} chatTitle="Hourly Standup" taskIcon="meeting" />);
+  expect(host.querySelector('[aria-label="Meeting icon"]')).not.toBeNull();
+  await cleanup();
+});

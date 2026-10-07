@@ -9,6 +9,101 @@ const { EventEmitter } = require('node:events');
 
 const bridgeSource = fs.readFileSync(path.join(__dirname, 'host-ios-device-bridge.js'), 'utf8');
 
+function launchHarness({ queueMs = 0, cleanupMs = 0 } = {}) {
+  const { createDeadline } = require('./iphone-bridge-reliability');
+  let now = 0;
+  const launches = [];
+  const cleanups = [];
+  const context = vm.createContext({
+    LAUNCH_TIMEOUT_MS: 25000,
+    createDeadline: ms => createDeadline(ms, () => now),
+    runDeviceOperation: async (_udid, operation) => { now += queueMs; return operation(); },
+    appiumIphoneBackend: { invalidate: async (_udid, options) => {
+      cleanups.push(options); now += cleanupMs;
+    } },
+    launchAppUnlocked: async (_payload, deadline) => {
+      launches.push(deadline.remaining()); return { ok: true };
+    },
+  });
+  const start = bridgeSource.indexOf('async function launchApp(payload)');
+  const end = bridgeSource.indexOf('\nconst APPIUM_INTERACTIVE_ACTIONS', start);
+  return { launch: vm.runInContext(`${bridgeSource.slice(start, end)}; launchApp`, context), launches, cleanups };
+}
+
+test('dev launch cleanup consumes the shared launch deadline', async () => {
+  const h = launchHarness({ cleanupMs: 5000 });
+  assert.equal((await h.launch({ udid: 'phone', payloadUrl: 'aglit-ai://dev' })).ok, true);
+  assert.equal(h.cleanups[0].resetProxy, true);
+  assert.equal(h.cleanups[0].timeoutMs, 5000);
+  assert.deepEqual(h.launches, [20000]);
+});
+
+test('expired queued or cleanup launches never reach the phone', async () => {
+  for (const options of [{ queueMs: 25000 }, { cleanupMs: 25000 }]) {
+    const h = launchHarness(options);
+    assert.equal((await h.launch({ udid: 'phone', payloadUrl: 'aglit-ai://dev' })).ok, false);
+    assert.equal(h.launches.length, 0);
+    if (options.queueMs) assert.equal(h.cleanups.length, 0);
+  }
+});
+
+test('ordinary foregrounding preserves the control session', async () => {
+  const h = launchHarness();
+  assert.equal((await h.launch({ udid: 'phone' })).ok, true);
+  assert.equal(h.cleanups.length, 0);
+  assert.deepEqual(h.launches, [25000]);
+});
+
+test('mobile input shares its budget with the queue and never runs after expiry', async () => {
+  const { createDeadline } = require('./iphone-bridge-reliability');
+  for (const queueMs of [9000, 25000]) {
+    let now = 0;
+    const inputs = [];
+    const context = vm.createContext({
+      createDeadline: ms => createDeadline(ms, () => now),
+      runDeviceOperation: async (_udid, operation) => { now += queueMs; return operation(); },
+      activeMobileActionUdids: new Set(),
+      mobileActionUnlocked: async (payload, deadline) => {
+        inputs.push({ timeoutMs: payload.timeoutMs, remaining: deadline.remaining() });
+        return { ok: true };
+      },
+    });
+    const start = bridgeSource.lastIndexOf('async function mobileAction(payload)');
+    const end = bridgeSource.indexOf('\nfunction checkAuth', start);
+    const action = vm.runInContext(`${bridgeSource.slice(start, end)}; mobileAction`, context);
+    if (queueMs === 25000) {
+      await assert.rejects(action({ udid: 'phone', action: 'tap' }), /expired waiting/);
+      assert.equal(inputs.length, 0);
+    } else {
+      assert.equal((await action({ udid: 'phone', action: 'tap' })).ok, true);
+      assert.deepEqual(inputs, [{ timeoutMs: 16000, remaining: 16000 }]);
+    }
+    assert.equal(context.activeMobileActionUdids.size, 0);
+  }
+});
+
+test('an ambiguous coordinate tap is not replayed through HID and expired geometry sends no tap', async () => {
+  const { createDeadline } = require('./iphone-bridge-reliability');
+  for (const expired of [false, true]) {
+    let now = 0;
+    let taps = 0;
+    let fallbackTaps = 0;
+    const context = vm.createContext({
+      APPIUM_INTERACTIVE_ACTIONS: new Set(['tap']),
+      toWdaPointCoordinates: async () => { if (expired) now = 25; return { x: 1, y: 2 }; },
+      appiumIphoneBackend: { execute: async () => { taps++; throw new Error('tap outcome unknown'); } },
+      hidTapBestEffort: async () => { fallbackTaps++; return { ok: true }; },
+    });
+    const start = bridgeSource.indexOf('async function executeAppiumInteractiveAction(');
+    const end = bridgeSource.indexOf('\nasync function mobileActionUnlocked', start);
+    const tap = vm.runInContext(`${bridgeSource.slice(start, end)}; executeAppiumInteractiveAction`, context);
+    const result = await tap({ udid: 'phone', action: 'tap', x: 1, y: 2 }, createDeadline(25, () => now));
+    assert.equal(result.ok, false);
+    assert.equal(taps, expired ? 0 : 1);
+    assert.equal(fallbackTaps, 0);
+  }
+});
+
 test('live frames stay in memory while explicit screenshot artifacts are persisted', async () => {
   const os = require('node:os');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iphone-frame-storage-'));
@@ -252,7 +347,7 @@ test('warm input skips developer image mounting while cold WDA startup mounts fi
   const setupStart = bridgeSource.indexOf('const appiumIphoneBackend = new AppiumIphoneBackend(');
   const setupEnd = bridgeSource.indexOf('\nconst isLoopbackBind', setupStart);
   vm.runInContext(bridgeSource.slice(setupStart, setupEnd), context);
-  const start = bridgeSource.indexOf('async function mobileActionUnlocked(payload)');
+  const start = bridgeSource.indexOf('async function mobileActionUnlocked(payload, deadline)');
   const end = bridgeSource.indexOf('\nasync function mobileAction(payload)', start);
   const input = vm.runInContext(`${bridgeSource.slice(start, end)}; mobileActionUnlocked`, context);
   await backendOptions.bootstrapWda('phone');

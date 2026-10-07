@@ -94,7 +94,7 @@ $defs:
         type: string
         description: Agent ID configured by the task sequence for the run.
       run:
-        $ref: "#/$defs/TaskRunDef"
+        $ref: '#/$defs/TaskRunDef'
         description: Run.
       recovery:
         type: object

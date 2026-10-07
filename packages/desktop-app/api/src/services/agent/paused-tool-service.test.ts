@@ -12,8 +12,27 @@ jest.mock('../chat/chat-orchestrator-service', () => ({
 import { setSessionPendingApproval, wasSessionFinalized } from '../chat/chat-orchestrator-service';
 import { PausedToolService, type PendingApprovalEntry } from './paused-tool-service';
 import { createToolPresentation } from '@aglit-ai/types';
+import { clearSessionPathResolverCache } from '../chat/session-path-resolver';
+
+// Model the canonical owned session that exists before its approval is requested.
+const ensureOwnedToolUsePath = (toolUsePath: string): void => {
+  fs.mkdirSync(toolUsePath, { recursive: true });
+  const sessionPath = path.dirname(toolUsePath);
+  const configPath = path.join(sessionPath, 'session-config.json');
+  if (!fs.existsSync(configPath)) {
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        agentId: path.basename(path.dirname(path.dirname(sessionPath))),
+        sessionId: path.basename(sessionPath),
+      })
+    );
+  }
+};
 
 type StorageMock = {
+  userDataPath?: string;
+  getFullFilePath: (parts: string[]) => string;
   list: jest.Mock<Promise<string[]>, [string]>;
   get: jest.Mock<Promise<PendingApprovalEntry | undefined>, [string, string]>;
   put: jest.Mock<Promise<void>, [string, string, PendingApprovalEntry]>;
@@ -25,6 +44,10 @@ const createStorageMock = (
 ): { storage: StorageMock; store: Map<string, PendingApprovalEntry> } => {
   const store = new Map<string, PendingApprovalEntry>(Object.entries(seed));
   const storage: StorageMock = {
+    getFullFilePath(parts) {
+      if (!this.userDataPath) throw new Error('No fixture root');
+      return path.join(this.userDataPath, ...parts);
+    },
     list: jest.fn(async (_prefix: string) => Array.from(store.keys())),
     get: jest.fn(async (_namespace: string, key: string) => store.get(key)),
     put: jest.fn(async (_namespace: string, key: string, value: PendingApprovalEntry) => {
@@ -62,6 +85,7 @@ describe('PausedToolService pending-approval session sync', () => {
   >;
 
   beforeEach(() => {
+    clearSessionPathResolverCache();
     setSessionPendingApprovalMock.mockReset();
     wasSessionFinalizedMock.mockReset();
     wasSessionFinalizedMock.mockReturnValue(false);
@@ -84,6 +108,31 @@ describe('PausedToolService pending-approval session sync', () => {
       expect.any(Object)
     );
     expect(service.getPendingApproval('approval-b')?.status).toBe('pending');
+  });
+
+  it('lists grouped native approvals and retains remaining requests after one decision', async () => {
+    const { storage } = createStorageMock();
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+    service.registerPendingApproval(
+      buildEntry({ id: 'group-a', requestedAt: new Date(Date.now() - 1000).toISOString() })
+    );
+    service.registerPendingApproval(
+      buildEntry({ id: 'group-b', requestedAt: new Date().toISOString() })
+    );
+    service.registerPendingApproval(buildEntry({ id: 'manual', pausedType: 'manual' }));
+    service.registerPendingApproval(buildEntry({ id: 'other-chat', sessionId: 'other-session' }));
+    expect(service.getSessionPendingApprovals('session-1').map(entry => entry.id)).toEqual([
+      'group-a',
+      'group-b',
+    ]);
+    service.resolvePendingApproval('group-a', { status: 'approved' });
+    expect(service.getSessionPendingApprovals('session-1').map(entry => entry.id)).toEqual([
+      'group-b',
+    ]);
+    service.resolvePendingApproval('group-b', { status: 'rejected' });
+    expect(service.getSessionPendingApprovals('session-1')).toEqual([]);
+    expect(service.getPendingApproval('other-chat')?.status).toBe('pending');
   });
 
   it('sets session pending=false when the last pending approval resolves', async () => {
@@ -228,7 +277,7 @@ describe('PausedToolService pending-approval session sync', () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-service-'));
     const sessionPath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', 'session-1');
     const toolUsePath = path.join(sessionPath, 'tool-use');
-    fs.mkdirSync(toolUsePath, { recursive: true });
+    ensureOwnedToolUsePath(toolUsePath);
 
     const toolExecutionId = 'approval-stale';
     const pendingFilePath = path.join(toolUsePath, `2026-02-16T10-00-00Z_${toolExecutionId}.json`);
@@ -397,9 +446,12 @@ describe('PausedToolService pending-approval session sync', () => {
     service.registerPendingApproval(buildEntry());
     const controller = new AbortController();
     controller.abort();
-    await expect(service.waitForApprovalResolution('approval-1', {
-      pollerKind: 'dependency_waiter', abortSignal: controller.signal,
-    })).resolves.toEqual({ status: 'aborted' });
+    await expect(
+      service.waitForApprovalResolution('approval-1', {
+        pollerKind: 'dependency_waiter',
+        abortSignal: controller.signal,
+      })
+    ).resolves.toEqual({ status: 'aborted' });
     expect(service.hasActivePoller('approval-1')).toBe(false);
     expect((service as any).approvalResolvers.size).toBe(0);
     expect(service.getPendingApproval('approval-1')?.status).toBe('pending');
@@ -433,7 +485,7 @@ describe('PausedToolService pending-approval session sync', () => {
     const toolExecutionId = 'approval-rehydrate';
     const sessionId = 'session-rehydrate';
     const toolUsePath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', sessionId, 'tool-use');
-    fs.mkdirSync(toolUsePath, { recursive: true });
+    ensureOwnedToolUsePath(toolUsePath);
     fs.writeFileSync(
       path.join(toolUsePath, `2026-03-25T08-35-13Z_${toolExecutionId}.json`),
       JSON.stringify({
@@ -481,7 +533,7 @@ describe('PausedToolService pending-approval session sync', () => {
     const toolExecutionId = 'c270a444-41cb-49fa-a2c1-43d09f281560';
     const sessionId = 'session-exact-id-terminal';
     const toolUsePath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', sessionId, 'tool-use');
-    fs.mkdirSync(toolUsePath, { recursive: true });
+    ensureOwnedToolUsePath(toolUsePath);
     const completedPath = path.join(toolUsePath, `2026-08-29T10-00-12Z_${toolExecutionId}.json`);
     const duplicatePendingPath = path.join(
       toolUsePath,
@@ -562,7 +614,7 @@ describe('PausedToolService pending-approval session sync', () => {
     const toolExecutionId = 'approval-consumed';
     const sessionId = 'session-consumed';
     const toolUsePath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', sessionId, 'tool-use');
-    fs.mkdirSync(toolUsePath, { recursive: true });
+    ensureOwnedToolUsePath(toolUsePath);
     const toolUseFilePath = path.join(toolUsePath, `2026-03-25T08-35-13Z_${toolExecutionId}.json`);
     fs.writeFileSync(
       toolUseFilePath,
@@ -613,7 +665,7 @@ describe('PausedToolService pending-approval session sync', () => {
     const toolExecutionId = 'approval-expired';
     const sessionId = 'session-expired';
     const toolUsePath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', sessionId, 'tool-use');
-    fs.mkdirSync(toolUsePath, { recursive: true });
+    ensureOwnedToolUsePath(toolUsePath);
     const filePath = path.join(toolUsePath, `2026-03-25T08-35-13Z_${toolExecutionId}.json`);
     fs.writeFileSync(
       filePath,
@@ -663,7 +715,7 @@ describe('PausedToolService pending-approval session sync', () => {
     const toolExecutionId = 'approval-already-terminal';
     const sessionId = 'session-already-terminal';
     const toolUsePath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', sessionId, 'tool-use');
-    fs.mkdirSync(toolUsePath, { recursive: true });
+    ensureOwnedToolUsePath(toolUsePath);
     fs.writeFileSync(
       path.join(toolUsePath, `2026-03-25T08-35-13Z_${toolExecutionId}.json`),
       JSON.stringify({
@@ -710,7 +762,7 @@ describe('PausedToolService pending-approval session sync', () => {
     const toolExecutionId = 'approval-atomic-failure';
     const sessionId = 'session-atomic-failure';
     const toolUsePath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', sessionId, 'tool-use');
-    fs.mkdirSync(toolUsePath, { recursive: true });
+    ensureOwnedToolUsePath(toolUsePath);
     const filePath = path.join(toolUsePath, `2026-03-25T08-35-13Z_${toolExecutionId}.json`);
     const original = {
       request: { toolName: 'p1_task', arguments: {} },
@@ -749,7 +801,7 @@ describe('PausedToolService pending-approval session sync', () => {
     const toolExecutionId = 'approval-session-scan';
     const sessionId = 'session-scan';
     const toolUsePath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', sessionId, 'tool-use');
-    fs.mkdirSync(toolUsePath, { recursive: true });
+    ensureOwnedToolUsePath(toolUsePath);
     fs.writeFileSync(
       path.join(toolUsePath, `2026-03-25T08-35-13Z_${toolExecutionId}.json`),
       JSON.stringify({
@@ -792,14 +844,14 @@ describe('PausedToolService pending-approval session sync', () => {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
-  it('rehydrates a pending approval by tool execution id without an explicit session id', async () => {
+  it('does not scan unrelated sessions when recovery lacks an exact session id', async () => {
     const tempRoot = fs.mkdtempSync(
       path.join(os.tmpdir(), 'paused-tool-service-rehydrate-global-')
     );
     const toolExecutionId = 'approval-global';
     const sessionId = 'session-global';
     const toolUsePath = path.join(tempRoot, 'agents', 'agent-2', 'sessions', sessionId, 'tool-use');
-    fs.mkdirSync(toolUsePath, { recursive: true });
+    ensureOwnedToolUsePath(toolUsePath);
     fs.writeFileSync(
       path.join(toolUsePath, `2026-03-25T08-35-13Z_${toolExecutionId}.json`),
       JSON.stringify({
@@ -833,12 +885,72 @@ describe('PausedToolService pending-approval session sync', () => {
 
     const entry = await service.rehydratePendingApproval(toolExecutionId);
 
-    expect(entry?.id).toBe(toolExecutionId);
-    expect(entry?.agentId).toBe('agent-2');
-    expect(entry?.sessionId).toBe(sessionId);
-    expect(service.listPendingApprovalsForSession(sessionId)).toHaveLength(1);
+    expect(entry).toBeNull();
+    expect(service.listPendingApprovalsForSession(sessionId)).toHaveLength(0);
 
     fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  it('recovers the owned approval when an ownerless global session shell also exists', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-owned-shell-'));
+    const sessionId = 'owned-shell';
+    const toolUsePath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', sessionId, 'tool-use');
+    ensureOwnedToolUsePath(toolUsePath);
+    fs.mkdirSync(path.join(tempRoot, 'sessions', sessionId, 'tool-use'), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(toolUsePath, 'now_owned-approval.json'),
+      JSON.stringify({
+        request: { toolName: 'p1_file', arguments: { action: 'view' } },
+        response: { status: 'pending_approval' },
+        metadata: {
+          id: 'owned-approval',
+          agentId: 'agent-1',
+          requestedAt: new Date().toISOString(),
+          status: 'pending',
+          presentation: { resolvedToolId: 'p1_file', displayName: 'File' },
+        },
+      })
+    );
+    const { storage } = createStorageMock();
+    const service = new PausedToolService({
+      ...storage,
+      userDataPath: tempRoot,
+    } as any);
+    try {
+      await service.ensureStorageLoaded();
+      const entries = await service.rehydratePendingApprovalsForSession(sessionId);
+      expect(entries.map(entry => entry.id)).toEqual(['owned-approval']);
+      expect(entries[0].sessionPath).toBe(path.dirname(toolUsePath));
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses ambiguous owned sessions without restoring either approval', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-ambiguous-'));
+    const sessionId = 'ambiguous-approval-session';
+    for (const agentId of ['agent-1', 'agent-2']) {
+      ensureOwnedToolUsePath(
+        path.join(tempRoot, 'agents', agentId, 'sessions', sessionId, 'tool-use')
+      );
+    }
+    const { storage } = createStorageMock();
+    const service = new PausedToolService({
+      ...storage,
+      userDataPath: tempRoot,
+    } as any);
+    try {
+      await service.ensureStorageLoaded();
+      await expect(service.rehydratePendingApprovalsForSession(sessionId)).rejects.toThrow(
+        'Ambiguous session ownership'
+      );
+      expect(service.listPendingApprovalsForSession(sessionId)).toEqual([]);
+      expect(storage.put).not.toHaveBeenCalled();
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
   });
 
   it('ignores pending approvals for finalized sessions and hides stale paused actions', async () => {
@@ -859,7 +971,7 @@ describe('PausedToolService pending-approval session sync', () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-service-finalized-'));
     const sessionPath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', 'session-1');
     const toolUsePath = path.join(sessionPath, 'tool-use');
-    fs.mkdirSync(toolUsePath, { recursive: true });
+    ensureOwnedToolUsePath(toolUsePath);
     fs.writeFileSync(
       path.join(toolUsePath, '2026-03-29T19-30-32Z_final.json'),
       JSON.stringify({
@@ -899,7 +1011,7 @@ describe('PausedToolService pending-approval session sync', () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-service-resumed-'));
     const sessionPath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', 'session-1');
     const toolUsePath = path.join(sessionPath, 'tool-use');
-    fs.mkdirSync(toolUsePath, { recursive: true });
+    ensureOwnedToolUsePath(toolUsePath);
     fs.writeFileSync(
       path.join(toolUsePath, '2026-03-29T19-30-32Z_final.json'),
       JSON.stringify({

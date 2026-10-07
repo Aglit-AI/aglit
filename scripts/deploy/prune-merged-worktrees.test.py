@@ -1,4 +1,6 @@
 import importlib.util
+import os
+import time
 from pathlib import Path
 import subprocess
 import tempfile
@@ -52,6 +54,10 @@ class PruneMergedWorktreesTest(unittest.TestCase):
             "packages/desktop-app/native/camera-capture-helper/.build/release/"))
         self.assertTrue(MODULE.disposable_ignored(
             "packages/desktop-app/tsconfig.tsbuildinfo"))
+        self.assertTrue(MODULE.disposable_ignored(
+            "packages/desktop-app/api/node_modules/"))
+        self.assertFalse(MODULE.disposable_ignored(
+            "packages/desktop-app/api/secrets/node_modules/"))
         self.assertFalse(MODULE.disposable_ignored(
             "packages/managed-devices/secrets/"))
         self.assertFalse(MODULE.disposable_ignored(".env.production"))
@@ -85,6 +91,31 @@ class PruneMergedWorktreesTest(unittest.TestCase):
                                 allowed_roots=(self.base / "other", self.worktree.parent),
                                 min_age_seconds=0, refs="")
         self.assertEqual(result["action"], "would-remove")
+
+    def test_status_index_refresh_does_not_reset_checkout_age(self):
+        git_dir = Path(git(self.worktree, "rev-parse", "--absolute-git-dir"))
+        old = time.time() - 7200
+        for p in [self.worktree, self.worktree / ".git", git_dir / "HEAD", git_dir / "logs" / "HEAD"]:
+            os.utime(p, (old, old))
+        os.utime(git_dir / "index", None)
+        entry = next(e for e in MODULE.worktrees(self.repo)
+                     if e["worktree"] == str(self.worktree))
+        result = MODULE.inspect(self.repo, self.worktree, entry,
+                                allowed_roots=(self.worktree.parent,),
+                                min_age_seconds=3600, refs="")
+        self.assertEqual(result["action"], "would-remove")
+
+    def test_recent_checkout_head_is_protected_even_with_old_index(self):
+        git_dir = Path(git(self.worktree, "rev-parse", "--absolute-git-dir"))
+        old = time.time() - 7200
+        for p in [self.worktree, self.worktree / ".git", git_dir / "index", git_dir / "logs" / "HEAD"]:
+            os.utime(p, (old, old))
+        entry = next(e for e in MODULE.worktrees(self.repo)
+                     if e["worktree"] == str(self.worktree))
+        result = MODULE.inspect(self.repo, self.worktree, entry,
+                                allowed_roots=(self.worktree.parent,),
+                                min_age_seconds=3600, refs="")
+        self.assertEqual(result["reason"], "recent-checkout")
 
     def test_apply_removes_only_eligible_worktree(self):
         (self.worktree / "node_modules").mkdir()

@@ -17,7 +17,7 @@ import {
   normalizePublicApiRefreshProvider,
 } from '../utils/public-api-client';
 import { verifyRemoteWorkerEmailIdentity } from '../utils/remote-worker-identity';
-import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from '../routers/remote-access-public-auth';
+import { PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER } from '../utils/remote-auth-headers';
 
 /**
  * Extended request interface with authenticated user session

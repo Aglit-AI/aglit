@@ -8,7 +8,8 @@
 import { buildFcmData } from './fcm-notification-data';
 import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
-import { isManagedDeviceViewerAuthorized } from './remote-access/managed-device-viewer-access';
+import { loadDeviceTelemetry, mergeDeviceTelemetry } from './device-telemetry';
+import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './remote-access/managed-device-viewer-access';
 import {
   isFixedReviewLoginCode,
   isFixedReviewLoginEmail,
@@ -44,7 +45,10 @@ import {
 import { infoLog, initializeInfoLogging } from '../core/info-logging';
 import { SubscriptionService } from '../core/services/subscription-service';
 import { UserInformationService } from '../core/services/user-information-service';
-import { shouldLoadOptionalAuthUserProfile } from '../services/auth-profile-enrichment';
+import {
+  loadOptionalAuthUserProfile,
+  shouldLoadOptionalAuthUserProfile,
+} from '../services/auth-profile-enrichment';
 import {
   AuthorizationService,
   createAuthorizationService,
@@ -61,6 +65,7 @@ import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.jso
 import { getEmployeeDesktopLabel } from '@aglit-ai/types/device-registration';
 import {
   employeeTeamForDevice,
+  vmRecoveryForDevice,
   employeeProfileForWorkspace,
   isRetiredEmployeeDevice,
 } from './employee-team-presentation';
@@ -97,7 +102,7 @@ import {
 } from './remote-access-device-types';
 
 // Import Cloudflare Workers types
-import type { KVNamespace } from '@cloudflare/workers-types';
+import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
 
 const isLocalDevHost = (hostname: string): boolean =>
   hostname === 'localhost' ||
@@ -141,6 +146,9 @@ type Variables = {
 };
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
+  USER_CHAT_STARS?: DurableObjectNamespace;
+  USER_OPENED_CHATS?: KVNamespace;
+  TEAM_ACCESS_STATE?: DurableObjectNamespace;
   USER_REGISTRY: KVNamespace;
   SCOPED_REMOTE_DEVICES?: KVNamespace;
   EMAIL_TO_USER_ID: KVNamespace;
@@ -226,7 +234,8 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
 }
 
 // Create Hono app with type safety
-export type WorkerContext = Context<{ Bindings: Env; Variables: Variables }>;
+export type WorkerEnvironment = { Bindings: Env; Variables: Variables };
+export type WorkerContext = Context<WorkerEnvironment>;
 
 // Hono's non-strict router lets explicitly authorized routes serve both their
 // canonical form and a trailing-slash variant. The deny-by-default middleware
@@ -374,6 +383,11 @@ const normalizeRegisteredDeviceSpecs = (value: unknown): RegisteredDeviceSpecs |
       : {}),
     ...(normalizePositiveNumber(record.storageGb)
       ? { storageGb: normalizePositiveNumber(record.storageGb) }
+      : {}),
+    ...(typeof record.storageFreeGb === 'number' &&
+    Number.isFinite(record.storageFreeGb) &&
+    record.storageFreeGb >= 0
+      ? { storageFreeGb: Math.round(record.storageFreeGb * 10) / 10 }
       : {}),
     ...(battery ? { battery } : {}),
   };
@@ -942,10 +956,8 @@ const getAppleMobileBundleId = (env: Env): string => env.APPLE_BUNDLE_ID || 'ai.
 const requiresSandboxInDevelopment = (env: Env): boolean =>
   env.ENVIRONMENT === 'development' && env.APNS_USE_SANDBOX !== 'true';
 
-// =============================================================================
-// PUSH NOTIFICATION HELPERS
-// =============================================================================
-
+// ======================================================================// PUSH NOTIFICATION HELPERS
+// ======================================================================
 // KV key prefixes for push device storage
 const PUSH_DEVICE_PREFIX = 'push-device:'; // {userId}:{deviceId} -> RegisteredPushDevice
 const PUSH_USER_DEVICES_PREFIX = 'push-user-devices:'; // {userId} -> string[] (device IDs)
@@ -2189,34 +2201,45 @@ const listScopedSharedDevicesForMemberships = async (
   return rows.sort((left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left));
 };
 
-const listManagedRegistryDevicesForUser = (
+const listManagedRegistryDevicesForUser = async (
+  env: import('./team-access-state').TeamAccessEnv,
   authenticatedUser: AuthenticatedContextUser | undefined
-): Array<{
-  deviceId: string;
-  deviceName: string;
-  platform?: RegisteredDevicePlatform;
-  specs?: RegisteredDeviceSpecs;
-  enabled: boolean;
-  shared: boolean;
-  registrationType: 'personal' | 'shared' | 'managed';
-  scopeType?: 'company' | 'organization' | 'team';
-  scopeId?: string;
-  companyId?: string;
-  organizationId?: string;
-  teamId?: string;
-  tags?: string[];
-  registeredAt?: string;
-  lastUpdated?: string;
-  lastSeen?: string;
-  isHealthy?: boolean;
-  managedWorkspaces?: Array<Record<string, unknown>>;
-}> => {
+): Promise<
+  Array<{
+    deviceId: string;
+    deviceName: string;
+    platform?: RegisteredDevicePlatform;
+    specs?: RegisteredDeviceSpecs;
+    enabled: boolean;
+    shared: boolean;
+    registrationType: 'personal' | 'shared' | 'managed';
+    scopeType?: 'company' | 'organization' | 'team';
+    scopeId?: string;
+    companyId?: string;
+    organizationId?: string;
+    teamId?: string;
+    tags?: string[];
+    registeredAt?: string;
+    lastUpdated?: string;
+    lastSeen?: string;
+    isHealthy?: boolean;
+    managedWorkspaces?: Array<Record<string, unknown>>;
+  }>
+> => {
   const normalizedUserId = authenticatedUser?.id?.trim() || '';
   const normalizedEmail = authenticatedUser?.email?.trim().toLowerCase() || '';
   if (!normalizedUserId && !normalizedEmail) {
     return [];
   }
 
+  const allowedIds = new Set<string>();
+  for (const device of MANAGED_DEVICE_REGISTRY) {
+    if (
+      device.deviceId &&
+      (await isManagedDeviceViewerAuthorizedWithTeamAccess(env, device.deviceId, normalizedEmail))
+    )
+      allowedIds.add(device.deviceId);
+  }
   return MANAGED_DEVICE_REGISTRY.flatMap(device => {
     const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
     if (!deviceId) {
@@ -2227,7 +2250,7 @@ const listManagedRegistryDevicesForUser = (
           .filter((tag): tag is string => typeof tag === 'string')
           .map(tag => tag.trim().toLowerCase())
       : [];
-    if (!isManagedDeviceViewerAuthorized(deviceId, normalizedEmail)) {
+    if (!allowedIds.has(deviceId)) {
       return [];
     }
 
@@ -2818,73 +2841,6 @@ const resolveStoredUserByEmail = async (
   };
 };
 
-const AUTH_PROFILE_ENRICHMENT_TIMEOUT_MS = 250;
-const AUTH_PROFILE_CACHE_TTL_MS = 30_000;
-const AUTH_PROFILE_CACHE_MAX_ENTRIES = 256;
-
-type AuthProfileCacheEntry = { user: User | null; cachedAt: number };
-
-const authProfileCaches = new WeakMap<object, Map<string, AuthProfileCacheEntry>>();
-
-const getAuthProfileCache = (
-  userService: UserInformationService
-): Map<string, AuthProfileCacheEntry> => {
-  let cache = authProfileCaches.get(userService);
-  if (!cache) {
-    cache = new Map();
-    authProfileCaches.set(userService, cache);
-  }
-  return cache;
-};
-
-const loadOptionalAuthUserProfile = async (
-  userService: UserInformationService,
-  userId: string
-): Promise<User | null> => {
-  const now = Date.now();
-  const cache = getAuthProfileCache(userService);
-  const cached = cache.get(userId);
-  if (cached && now - cached.cachedAt <= AUTH_PROFILE_CACHE_TTL_MS) {
-    cache.delete(userId);
-    cache.set(userId, cached);
-    return cached.user;
-  }
-
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
-  let timedOut = false;
-  try {
-    const user = await Promise.race([
-      userService
-        .getUser(userId)
-        .then(({ user }) => user)
-        .catch(error => {
-          console.warn('[UserManagement] Failed to load optional auth user profile:', error);
-          return null;
-        }),
-      new Promise<null>(resolve => {
-        timeoutId = setTimeout(() => {
-          timedOut = true;
-          resolve(null);
-        }, AUTH_PROFILE_ENRICHMENT_TIMEOUT_MS);
-      }),
-    ]);
-    if (!timedOut) {
-      cache.delete(userId);
-      cache.set(userId, { user, cachedAt: now });
-      while (cache.size > AUTH_PROFILE_CACHE_MAX_ENTRIES) {
-        const oldestKey = cache.keys().next().value as string | undefined;
-        if (!oldestKey) break;
-        cache.delete(oldestKey);
-      }
-    }
-    return user;
-  } finally {
-    if (timeoutId !== undefined) {
-      clearTimeout(timeoutId);
-    }
-  }
-};
-
 // Authentication middleware (for protected routes)
 export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
   if (c.get('authenticatedUser')) {
@@ -3083,7 +3039,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
       }
 
       const userProfile = shouldLoadOptionalAuthUserProfile(c.req.path)
-        ? await loadOptionalAuthUserProfile(userService, session.userId)
+        ? await loadOptionalAuthUserProfile(userService, session.userId, c.env.USER_REGISTRY)
         : null;
 
       c.set('authenticatedUser', {
@@ -3158,7 +3114,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
       }
 
       const userProfile = shouldLoadOptionalAuthUserProfile(c.req.path)
-        ? await loadOptionalAuthUserProfile(userService, session.userId)
+        ? await loadOptionalAuthUserProfile(userService, session.userId, c.env.USER_REGISTRY)
         : null;
 
       const authenticatedUser = {
@@ -3262,10 +3218,8 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
   await next();
 };
 
-// =============================================================================
-// USER MANAGEMENT ROUTES
-// =============================================================================
-
+// ======================================================================// USER MANAGEMENT ROUTES
+// ======================================================================
 const USER_WORKER_ROOT_PUBLIC_ROUTES = [
   buildRouteMatcher('GET', /^\/oauth\/microsoft\/client-config$/),
   buildRouteMatcher('GET', /^\/oauth\/x\/client-config$/),
@@ -4448,7 +4402,7 @@ app.post('/create-with-oauth', async c => {
     let usedNativeGoogleLoginIdentityToken = false;
 
     if (requestBody.provider === 'apple') {
-      // ==================== Apple Sign In Flow ====================
+      // ==================== Apple Sign In Flow =============
       provider = 'apple';
       infoLog('🍎 [Hono] Processing Apple Sign In request');
 
@@ -4543,7 +4497,7 @@ app.post('/create-with-oauth', async c => {
         hasRefreshToken: !!refreshToken,
       });
     } else if (requestBody.provider === 'google') {
-      // ==================== Google Sign In Flow ====================
+      // ==================== Google Sign In Flow =============
       provider = 'google';
       const {
         authorizationCode,
@@ -4708,7 +4662,7 @@ app.post('/create-with-oauth', async c => {
         googleUserId: userId,
       });
     } else if (requestBody.provider === 'facebook') {
-      // ==================== Facebook Login Flow ====================
+      // ==================== Facebook Login Flow =============
       provider = 'facebook';
       const { authorizationCode, redirectUri } = requestBody;
       const normalizedRedirectUri = redirectUri?.trim() || null;
@@ -5064,7 +5018,7 @@ app.post('/create-with-oauth', async c => {
       );
     }
 
-    // ==================== Common User Creation/Update Logic ====================
+    // ==================== Common User Creation/Update Logic =============
     const normalizedUserEmail = normalizeEmailAddress(userEmail);
     if (!normalizedUserEmail) {
       return c.json(
@@ -6416,10 +6370,8 @@ app.post('/me/logout', requireAuth, async c => {
   }
 });
 
-// =============================================================================
-// REMOTE ACCESS TUNNEL MANAGEMENT
-// =============================================================================
-
+// ======================================================================// REMOTE ACCESS TUNNEL MANAGEMENT
+// ======================================================================
 const registerRemoteAccess = async (c: any) => {
   const authenticatedUser = c.get('authenticatedUser');
 
@@ -6653,10 +6605,8 @@ app.get('/me/remote-access', requireAuth, async c => {
   }
 });
 
-// =============================================================================
-// MULTI-DEVICE REMOTE ACCESS ENDPOINTS
-// =============================================================================
-
+// ======================================================================// MULTI-DEVICE REMOTE ACCESS ENDPOINTS
+// ======================================================================
 /**
  * POST /me/devices
  * Register or update a user-owned device for remote access.
@@ -6738,9 +6688,9 @@ app.post('/me/devices', requireAuth, async c => {
     const normalizedSpecs =
       normalizeRegisteredDeviceSpecs(body.specs) ||
       normalizeRegisteredDeviceSpecs(existingDevice?.specs);
-    const managedRegistryDevice = listManagedRegistryDevicesForUser(authenticatedUser).find(
-      device => device.deviceId === deviceId
-    );
+    const managedRegistryDevice = (
+      await listManagedRegistryDevicesForUser(c.env, authenticatedUser)
+    ).find(device => device.deviceId === deviceId);
     const managedWorkspaces = Array.isArray(managedRegistryDevice?.managedWorkspaces)
       ? managedRegistryDevice.managedWorkspaces
       : existingDevice?.managedWorkspaces;
@@ -6959,17 +6909,20 @@ app.get('/me/devices', requireAuth, async c => {
       );
       return [];
     });
-    const managedDevices = listManagedRegistryDevicesForUser(acting.subject);
+    const managedDevices = await listManagedRegistryDevicesForUser(c.env, acting.subject);
     const managedLiveRowsList = await Promise.all(
       managedDevices.map(async device => {
-        const live = await loadGlobalRemoteDeviceByDeviceId(c.env, device.deviceId).catch(error => {
+        const [live, telemetry] = await Promise.all([
+          loadGlobalRemoteDeviceByDeviceId(c.env, device.deviceId),
+          loadDeviceTelemetry(c.env.SCOPED_REMOTE_DEVICES, device.deviceId),
+        ]).catch(error => {
           console.warn('[UserManagement] Live managed-device KV lookup unavailable', {
             deviceId: device.deviceId,
             error: error instanceof Error ? error.message : String(error),
           });
-          return null;
+          return [null, null] as const;
         });
-        return [device.deviceId, live] as const;
+        return [device.deviceId, mergeDeviceTelemetry(device, [live, telemetry])] as const;
       })
     );
     const managedLiveRows = new Map(
@@ -7082,8 +7035,9 @@ app.get('/me/devices', requireAuth, async c => {
       const managedWorkspaces = (device as { managedWorkspaces?: unknown[] }).managedWorkspaces;
       const managedWorkspaceId = extractFirstManagedWorkspaceId(managedWorkspaces);
       const agentEmailBoxes = (device as { agentEmailBoxes?: AgentEmailBox[] }).agentEmailBoxes;
-      const lastSeen = live?.lastSeen ?? device.lastSeen;
-      const lastUpdated = live?.lastUpdated ?? device.lastUpdated;
+      const runtime = mergeDeviceTelemetry(device, [existing, live]);
+      const lastSeen = runtime.lastSeen;
+      const lastUpdated = runtime.lastUpdated;
       const registeredAt = live?.registeredAt ?? device.registeredAt;
       const hasHealthTimestamp =
         getDeviceSortTimestamp({ registeredAt, lastUpdated, lastSeen }) > 0;
@@ -7092,8 +7046,8 @@ app.get('/me/devices', requireAuth, async c => {
           ...existing,
           deviceName: device.deviceName || existing.deviceName,
           agentEmailBoxes: agentEmailBoxes ?? existing.agentEmailBoxes,
-          platform: existing.platform ?? device.platform,
-          specs: existing.specs ?? device.specs,
+          platform: runtime.platform,
+          specs: runtime.specs,
           registrationType: 'managed',
           ...(Array.isArray(managedWorkspaces) && managedWorkspaces.length > 0
             ? { managedWorkspaces }
@@ -7123,6 +7077,8 @@ app.get('/me/devices', requireAuth, async c => {
       }
       visibleDevices.set(device.deviceId, {
         ...device,
+        platform: runtime.platform,
+        specs: runtime.specs,
         registeredAt,
         lastUpdated,
         lastSeen,
@@ -7153,6 +7109,7 @@ app.get('/me/devices', requireAuth, async c => {
       devices: devices.map(d => ({
         deviceId: d.deviceId,
         employeeTeam: employeeTeamForDevice(d.deviceId),
+        vmRecovery: vmRecoveryForDevice(d.deviceId),
         attachedDevices: MANAGED_DEVICE_REGISTRY.find(
           device => device.deviceId === d.deviceId
         )?.registeredDevices?.map(device => ({
@@ -7202,10 +7159,8 @@ app.get('/me/devices', requireAuth, async c => {
   }
 });
 
-// =============================================================================
-// PUSH NOTIFICATION DEVICE REGISTRATION (KV STORAGE)
-// =============================================================================
-
+// ======================================================================// PUSH NOTIFICATION DEVICE REGISTRATION (KV STORAGE)
+// ======================================================================
 /**
  * POST /me/push/diagnostic
  * Receive diagnostic info from mobile app when push notification registration fails
@@ -7383,3 +7338,33 @@ export const createAuthenticatedPublicApiWorkerDependencies = (): {
 } => ({
   requireAuth,
 });
+
+/** Reuse the device-list's authenticated subject and membership boundary. */
+export const authorizeChatStarScope = async (
+  context: Context,
+  choice: { deviceId: string }
+): Promise<boolean> => {
+  const c = context as WorkerContext;
+  const user = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+  if (!user?.id) return false;
+  const acting = await resolveCurrentDeviceActingContext(c, user);
+  const managed = (await listManagedRegistryDevicesForUser(c.env, acting.subject)).find(
+    device => device.deviceId === choice.deviceId
+  );
+  if (managed) return true;
+  const personalRaw = await c.env.USER_TUNNELS.get(acting.subject.id, 'text');
+  if (personalRaw) {
+    let personal: UserTunnelRecord | null = null;
+    try {
+      personal = JSON.parse(personalRaw) as UserTunnelRecord;
+    } catch {
+      /* Fail closed for malformed registration. */
+    }
+    const device = personal
+      ? getEnabledDevices(personal).find(entry => entry.deviceId === choice.deviceId)
+      : undefined;
+    if (device) return true;
+  }
+  const scoped = await listScopedSharedDevicesForMemberships(c.env, acting.memberships);
+  return scoped.some(device => device.deviceId === choice.deviceId);
+};

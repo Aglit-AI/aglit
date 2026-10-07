@@ -12,6 +12,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
 import { singleton } from 'tsyringe';
+import { decodeRuntimeEvaluation } from './runtime-evaluation-result';
 import { FileStorageManager } from '../file-storage-manager';
 import { PathManager } from '../../../utils/path-manager';
 import { getPreparedChromeExtensionPath } from '../../deploy/managed-chrome-extension';
@@ -73,7 +74,7 @@ export const buildChromeProfileBootstrapArgs = (options: {
 export const shouldBootstrapChromeWindow = (options: {
   chromeRunning: boolean;
   preferredUrl?: string;
-}): boolean => !options.chromeRunning || Boolean(options.preferredUrl);
+}): boolean => !options.chromeRunning;
 
 type OwnedChromeCdpTarget = {
   id: string;
@@ -140,6 +141,7 @@ export const buildDarwinNativeHostWrapper = (options: {
     `  echo "Aglit native host runtime is unavailable" >&2\n` +
     `  exit 1\n` +
     `fi\n` +
+    `cd "$AGLIT_USER_DATA_PATH"\n` +
     `exec "$runtime_node" "$host_script"\n`
   );
 };
@@ -625,7 +627,8 @@ export class ChromeExtensionService {
     args: string[],
     options: Parameters<typeof spawn>[2]
   ): ReturnType<typeof spawn> {
-    return spawn(command, args, options);
+    // Chrome may outlive this runtime; never inherit its immutable generation cwd.
+    return spawn(command, args, { ...options, cwd: this.resolveOwnedChromeProfilePath() });
   }
 
   private readOwnedChromeDebuggingPort(): number | null {
@@ -919,21 +922,7 @@ export class ChromeExtensionService {
         Number(message.timeoutMs) || timeoutMs
       );
       if (type === 'evalRuntime') return { ok: true, tabId, result: runtimeResult };
-      if (runtimeResult?.exceptionDetails) {
-        return {
-          ok: false,
-          tabId,
-          error:
-            runtimeResult.exceptionDetails.exception?.description ||
-            runtimeResult.exceptionDetails.text ||
-            'Runtime evaluation failed',
-        };
-      }
-      return {
-        ok: true,
-        tabId,
-        result: runtimeResult?.result?.value ?? runtimeResult?.result?.unserializableValue ?? null,
-      };
+      return { ...decodeRuntimeEvaluation(runtimeResult), tabId };
     }
 
     if (type === 'captureScreenshot') {
@@ -1498,7 +1487,9 @@ export class ChromeExtensionService {
     }
   }
 
-  async getExtensionStatus(): Promise<{
+  async getExtensionStatus(options?: { readOnly?: boolean }): Promise<{
+    connected?: boolean;
+    connectionError?: string;
     userScriptsSupported?: boolean;
     userScriptsEnabled?: boolean;
     userScriptsRegistered?: number;
@@ -1511,11 +1502,20 @@ export class ChromeExtensionService {
     fileSchemeAccessAllowed?: boolean | null;
   }> {
     try {
-      const response = await this.sendNativeMessage({ type: 'status' }, 2000);
-      if (!response.ok || typeof response !== 'object') {
-        return {};
+      const response = await this.sendNativeMessage(
+        { type: 'status' },
+        2000,
+        0,
+        !options?.readOnly
+      );
+      if (!response || typeof response !== 'object' || !response.ok) {
+        return {
+          connected: false,
+          connectionError: response?.error || 'Extension status unavailable',
+        };
       }
       return {
+        connected: true,
         extensionId: response.extensionId ?? null,
         extensionVersion: response.extensionVersion ?? null,
         protocolVersion: response.protocolVersion ?? 1,
@@ -1534,7 +1534,10 @@ export class ChromeExtensionService {
       };
     } catch (error) {
       console.warn('⚠️ [ChromeExtensionService] Failed to fetch extension status:', error);
-      return {};
+      return {
+        connected: false,
+        connectionError: error instanceof Error ? error.message : String(error),
+      };
     }
   }
 
@@ -1859,9 +1862,48 @@ export class ChromeExtensionService {
     }
   }
 
-  /**
-   * Execute JavaScript in the active Chrome tab via the extension
-   */
+  /** Privileged credential transport: isolated-world function arguments, no code
+   * strings, debugger fallback, logging, screenshots, or automatic replay. */
+  async autofillManagedLogin(options: {
+    tabId: number; origin: string; username: string; password: string; submit: boolean;
+  }, authorize: () => boolean): Promise<{ success: boolean; filledUsername?: boolean; filledPassword?: boolean; submitted?: boolean }> {
+    try {
+      if (!Number.isSafeInteger(options.tabId) || options.tabId < 1 || !(await this.ensureAvailable())) {
+        return { success: false };
+      }
+      const response = await this.runSerializedTabOperation(options.tabId, 'credentialAutofill', () => {
+        if (!authorize()) return Promise.resolve({ ok: false });
+        return this.sendNativeMessage({ type: 'credentialAutofill', ...options }, 10000);
+      });
+      return {
+        success: response?.ok === true,
+        filledUsername: response?.filledUsername === true,
+        filledPassword: response?.filledPassword === true,
+        submitted: response?.submitted === true,
+      };
+    } catch { return { success: false }; }
+  }
+
+  /** Approved provider-specific secret handoff. The native response is metadata
+   * only; the generated value never crosses into the tool runtime or model. */
+  async transferGoogleAppPassword(options: {
+    sourceTabId: number; tabId: number; username: string; senderEmail: string;
+  }, authorize: () => Promise<boolean>): Promise<{ success: boolean; filledPassword: boolean }> {
+    try {
+      if (options.sourceTabId === options.tabId ||
+          ![options.sourceTabId, options.tabId].every(id => Number.isSafeInteger(id) && id > 0) ||
+          !(await this.ensureAvailable())) return { success: false, filledPassword: false };
+      const ids = [options.sourceTabId, options.tabId].sort((a, b) => a - b);
+      const response = await this.runSerializedTabOperation(ids[0], 'googleAppPasswordTransfer', () =>
+        this.runSerializedTabOperation(ids[1], 'googleAppPasswordTransfer', async () => {
+          if (!(await authorize())) return { ok: false };
+          return this.sendNativeMessage({ type: 'googleAppPasswordTransfer', ...options }, 10000);
+        }));
+      return { success: response?.ok === true, filledPassword: response?.filledPassword === true };
+    } catch { return { success: false, filledPassword: false }; }
+  }
+
+  /** Execute JavaScript in the active Chrome tab via the extension. */
   async executeJavaScript(
     code: string,
     options?: {
@@ -1931,18 +1973,11 @@ export class ChromeExtensionService {
 
             if (runtimeResponse.ok) {
               const runtimeResult = runtimeResponse.result;
-              if (runtimeResult?.exceptionDetails) {
-                const errorText =
-                  runtimeResult.exceptionDetails.exception?.description ||
-                  runtimeResult.exceptionDetails.text ||
-                  'Runtime evaluation failed';
-                return { success: false, error: errorText };
-              }
-              const value =
-                runtimeResult?.result?.value ?? runtimeResult?.result?.unserializableValue ?? null;
+              const decoded = decodeRuntimeEvaluation(runtimeResult);
+              if (!decoded.ok) return { success: false, error: decoded.error };
               return {
                 success: true,
-                result: value,
+                result: decoded.result,
                 tabId:
                   typeof runtimeResponse.tabId === 'number'
                     ? runtimeResponse.tabId
@@ -2301,11 +2336,18 @@ export class ChromeExtensionService {
   private async sendNativeMessage(
     message: any,
     timeoutMs: number = 5000,
-    attempt: number = 0
+    attempt: number = 0,
+    allowRecovery: boolean = true
   ): Promise<any> {
     const outboundMessage = this.ensureNativeMessageRequestIdentity(message);
-    let port = await this.resolveNativeHostPort();
+    let port = allowRecovery
+      ? await this.resolveNativeHostPort()
+      : await this.discoverConnectedNativeHostPort(false);
     if (port === null) {
+      if (!allowRecovery)
+        throw new Error(
+          'Native host unavailable; read-only diagnostics did not launch Chrome or reinstall the host'
+        );
       port = await this.recoverNativeHostPort('native-host-port-unresolved', outboundMessage);
       if (port === null) {
         this.logAvailabilityFailure('native-host-port-unresolved', this.getNativeHostDebugInfo());
@@ -2335,7 +2377,7 @@ export class ChromeExtensionService {
         const canRetry = attempt + 1 < this.nativeMessageMaxAttempts;
         const retryAllowedByType = this.isSafeNativeMessageRetry(outboundMessage);
 
-        if (!canRetry || !retryAllowedByType) {
+        if (!allowRecovery || !canRetry || !retryAllowedByType) {
           reject(new Error(reason));
           return;
         }
@@ -2403,6 +2445,10 @@ export class ChromeExtensionService {
                   try {
                     const response = JSON.parse(body);
                     if (this.isNativeConnectionClosedError(response?.error)) {
+                      if (!allowRecovery) {
+                        reject(new Error(response.error || 'Native extension connection closed'));
+                        return;
+                      }
                       try {
                         const retried = await this.recoverFromNativeConnectionClosed(
                           outboundMessage,
@@ -2439,6 +2485,10 @@ export class ChromeExtensionService {
                 error.message
               );
               const canRetry = attempt + 1 < this.nativeMessageMaxAttempts;
+              if (!allowRecovery) {
+                reject(new Error(`Native host connection failed: ${error.message}`));
+                return;
+              }
               if (error.message.includes('ECONNREFUSED') && canRetry) {
                 this.clearNativeHostPortFile();
                 this.refreshAvailability();
@@ -2766,7 +2816,7 @@ export class ChromeExtensionService {
     return matches.find(match => match.port === selectedPort) ?? null;
   }
 
-  private async discoverConnectedNativeHostPort(): Promise<number | null> {
+  private async discoverConnectedNativeHostPort(persist: boolean = true): Promise<number | null> {
     const expectedUserDataPath = this.getExpectedUserDataPathForHost();
     const expectedRuntimeNodePath = this.getExpectedRuntimeNodePathForHost();
     const candidatePorts = this.buildNativeHostCandidatePorts();
@@ -2794,7 +2844,7 @@ export class ChromeExtensionService {
     }
 
     const portFile = this.getNativeHostPortFilePath();
-    this.persistNativeHostPort(portFile, selected.port);
+    if (persist) this.persistNativeHostPort(portFile, selected.port);
     return selected.port;
   }
 
@@ -4079,7 +4129,7 @@ export class ChromeExtensionService {
     agentName?: string;
     agentDisplayName?: string;
     controllerName?: string;
-  }): Promise<{ success: boolean; error?: string; tabId?: number }> {
+  }): Promise<{ success: boolean; error?: string; tabId?: number; createdTabs?: Array<{ id: number; windowId: number; openerTabId: number }> }> {
     try {
       if (!(typeof options.tabId === 'number' && Number.isFinite(options.tabId))) {
         return { success: false, error: 'dispatchMouseClick requires tabId' };
@@ -4114,6 +4164,7 @@ export class ChromeExtensionService {
         return {
           success: true,
           tabId: typeof response.tabId === 'number' ? response.tabId : undefined,
+          createdTabs: Array.isArray(response.createdTabs) ? response.createdTabs : [],
         };
       }
       return { success: false, error: response.error || 'Mouse click dispatch failed' };

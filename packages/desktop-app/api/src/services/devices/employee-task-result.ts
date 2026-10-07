@@ -1,5 +1,7 @@
 import type { CallToolResult, Task } from '@aglit-ai/types';
 import type { EmployeeTaskReference } from './employee-task-dispatch';
+import { delegatedTaskExecution } from './canonical-employee-task';
+import { TASK_APPROVAL_ACTIONS } from '../task/task-approval-oversight';
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -23,12 +25,11 @@ export function scopeEmployeeTaskResult(
   const scope = reference.delegation;
   if (
     managerTask.id !== scope.employeeTaskId ||
-    (managerTask.parentTaskId ?? undefined) !==
-      (reference.projectTaskId === undefined
-        ? reference.parentTaskId
-        : (reference.projectTaskId ?? undefined)) ||
-    managerTask.workspaceId !== scope.workspaceId ||
-    managerTask.delegatedExecution?.role !== 'manager'
+    !managerTask.delegatedExecution ||
+    Object.entries(delegatedTaskExecution(scope, managerAgentId, 'manager')).some(
+      ([field, value]) =>
+        managerTask.delegatedExecution![field as keyof NonNullable<Task['delegatedExecution']>] !== value
+    )
   ) {
     throw new Error('Canonical manager task does not match the persisted delegation');
   }
@@ -42,7 +43,6 @@ export function scopeEmployeeTaskResult(
   const manager = {
     taskId: managerTask.id,
     ...(managerTask.ticketId ? { ticketId: managerTask.ticketId } : {}),
-    workspaceId: scope.workspaceId,
     deviceId: scope.sourceDeviceId,
     agentId: managerAgentId,
     sessionId: scope.originSessionId,
@@ -50,7 +50,6 @@ export function scopeEmployeeTaskResult(
   const employee = {
     employeeId: scope.employeeId,
     deviceId: scope.targetDeviceId,
-    workspaceId: scope.workspaceId,
     agentId: scope.agentId,
     taskId: scope.employeeTaskId,
     ...(employeeSessionId ? { sessionId: employeeSessionId } : {}),
@@ -75,7 +74,9 @@ export function scopeEmployeeTaskResult(
       task: manager,
       employeeTask: { ...reference, manager, employee },
       result:
-        employeeResult.action === 'cancel'
+        TASK_APPROVAL_ACTIONS.has(String(employeeResult.action))
+          ? employeeResult
+          : employeeResult.action === 'cancel'
           ? {
               success: !result.isError && employeeResult.success !== false,
               action: 'cancel',

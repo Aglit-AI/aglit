@@ -15,7 +15,7 @@ $defs:
       employee_id:
         type: string
         minLength: 1
-        description: Direct report or teammate who shares your manager. Teammates may continue existing tasks only.
+        description: Employee in the authenticated team. Use the exact existing task ID for a follow-up; reporting lines do not restrict access.
       objective:
         type: string
         description: Current user objective or follow-up request.

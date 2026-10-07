@@ -2,6 +2,7 @@ import {
   COMPACT_STREAM_WINDOW_MAX_WIDTH_PX,
   isCompactStreamWindow,
   shouldShowConversationTextOnly,
+  isSelectedStreamExpanded,
   shouldUseCompactStreamThumbnails,
 } from './newChatCompactStreamViewport';
 
@@ -65,5 +66,36 @@ describe('new chat compact stream viewport', () => {
         isAuditChatRoute: true,
       })
     ).toBe(true);
+  });
+  it('shows a compact conversation without its desktop behind it until explicitly opened', () => {
+    const scope = {
+      hasActiveChat: true,
+      hasStreamStageSurface: true,
+      isRemoteLaunchedDesktopView: false,
+      isCompactChat: true,
+    };
+    expect(shouldShowConversationTextOnly({ ...scope, participantDesktopOpen: false })).toBe(true);
+    expect(shouldShowConversationTextOnly({ ...scope, participantDesktopOpen: true })).toBe(false);
+  });
+
+  it('expands the selected scoped placeholder before live inventory arrives and ignores stale selections', () => {
+    expect(
+      isSelectedStreamExpanded({
+        selectedStreamId: 'desktop:chat-one',
+        placeholderStreamId: 'desktop:chat-one',
+      })
+    ).toBe(true);
+    expect(
+      isSelectedStreamExpanded({
+        selectedStreamId: 'desktop:chat-one',
+        placeholderStreamId: 'desktop:chat-two',
+      })
+    ).toBe(false);
+    expect(
+      isSelectedStreamExpanded({ selectedStreamId: 'live:one', liveStreamId: 'live:one' })
+    ).toBe(true);
+    expect(
+      isSelectedStreamExpanded({ selectedStreamId: null, placeholderStreamId: 'desktop:chat-one' })
+    ).toBe(false);
   });
 });

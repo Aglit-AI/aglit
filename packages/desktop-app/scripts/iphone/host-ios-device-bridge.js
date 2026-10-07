@@ -3986,10 +3986,22 @@ async function launchAppUnlocked(payload, deadline) {
 
 async function launchApp(payload) {
   if (!payload.udid) throw new Error('Missing udid');
+  const deadline = createDeadline(LAUNCH_TIMEOUT_MS);
   return await runDeviceOperation(payload.udid, async () => {
-    if (payload.payloadUrl) await appiumIphoneBackend.invalidate(payload.udid);
-    return await launchAppUnlocked(payload, createDeadline(LAUNCH_TIMEOUT_MS));
-  });
+    if (deadline.expired()) {
+      return { ok: false, error: `iPhone launch timed out after ${LAUNCH_TIMEOUT_MS}ms` };
+    }
+    if (payload.payloadUrl) {
+      await appiumIphoneBackend.invalidate(payload.udid, {
+        resetProxy: true,
+        timeoutMs: Math.min(5_000, deadline.remaining()),
+      });
+    }
+    if (deadline.expired()) {
+      return { ok: false, error: `iPhone launch timed out after ${LAUNCH_TIMEOUT_MS}ms` };
+    }
+    return await launchAppUnlocked(payload, deadline);
+  }, { timeoutMs: deadline.remaining() });
 }
 
 const APPIUM_INTERACTIVE_ACTIONS = new Set([
@@ -4006,47 +4018,41 @@ const APPIUM_INTERACTIVE_ACTIONS = new Set([
   'setOrientation',
 ]);
 
-async function executeAppiumInteractiveAction(payload) {
+async function executeAppiumInteractiveAction(payload, deadline) {
+  const execute = async args => {
+    if (deadline?.expired()) throw new Error(`iPhone ${payload.action} deadline expired; no further input was sent`);
+    return await appiumIphoneBackend.execute(payload.udid, {
+      ...args, timeoutMs: deadline?.remaining() || payload.timeoutMs,
+    });
+  };
   const { udid, action } = payload;
   if (!APPIUM_INTERACTIVE_ACTIONS.has(action)) return null;
   try {
     if (action === 'tap') {
       if (typeof payload.selector === 'string' && payload.selector.trim()) {
-        return await appiumIphoneBackend.execute(udid, {
+        return await execute({
           action: 'tap',
           selector: payload.selector.trim(),
           using: payload.using || 'accessibility id',
           bundleId: payload.bundleId,
         });
       }
-      try {
-        const point =
-          payload.coordinatesArePoints === true
-            ? { x: Math.round(Number(payload.x)), y: Math.round(Number(payload.y)) }
-            : await toWdaPointCoordinates(
-                udid,
-                payload.x,
-                payload.y,
-                payload.coordinateSpaceWidth,
-                payload.coordinateSpaceHeight
-              );
-        return await appiumIphoneBackend.execute(udid, {
-          action: 'tap',
-          x: point.x,
-          y: point.y,
-          bundleId: payload.bundleId,
-        });
-      } catch (appiumError) {
-        const hidTap = await hidTapBestEffort(
-          udid,
-          payload.x,
-          payload.y,
-          payload.coordinateSpaceWidth,
-          payload.coordinateSpaceHeight
-        );
-        if (hidTap.ok) return { ...hidTap, backend: 'core-device-hid-tap' };
-        throw appiumError;
-      }
+      const point =
+        payload.coordinatesArePoints === true
+          ? { x: Math.round(Number(payload.x)), y: Math.round(Number(payload.y)) }
+          : await toWdaPointCoordinates(
+              udid,
+              payload.x,
+              payload.y,
+              payload.coordinateSpaceWidth,
+              payload.coordinateSpaceHeight
+            );
+      return await execute({
+        action: 'tap',
+        x: point.x,
+        y: point.y,
+        bundleId: payload.bundleId,
+      });
     }
     if (action === 'swipe' || action === 'drag') {
       // Failures are intentionally not cached across requests: probing again
@@ -4068,7 +4074,7 @@ async function executeAppiumInteractiveAction(payload) {
         payload.coordinateSpaceHeight,
         display
       );
-      return await appiumIphoneBackend.execute(udid, {
+      return await execute({
         action: 'swipe',
         x: start.x,
         y: start.y,
@@ -4084,7 +4090,7 @@ async function executeAppiumInteractiveAction(payload) {
           .trim()
           .toLowerCase();
         if (normalizedButton === 'keyboard-dismiss') {
-          return await appiumIphoneBackend.execute(udid, {
+          return await execute({
             action: 'hideKeyboard',
             bundleId: payload.bundleId,
           });
@@ -4128,7 +4134,7 @@ async function executeAppiumInteractiveAction(payload) {
               : `Unsupported Appium iPhone button: ${payload.button}`
           );
         }
-        return await appiumIphoneBackend.execute(udid, {
+        return await execute({
           action: 'key',
           key,
           bundleId: payload.bundleId,
@@ -4141,7 +4147,7 @@ async function executeAppiumInteractiveAction(payload) {
         payload.coordinateSpaceWidth,
         payload.coordinateSpaceHeight
       );
-      return await appiumIphoneBackend.execute(udid, {
+      return await execute({
         action: 'longPress',
         x: point.x,
         y: point.y,
@@ -4162,7 +4168,7 @@ async function executeAppiumInteractiveAction(payload) {
       if (!(startDistance > 0) || !(endDistance > 0)) {
         throw new Error('pinch distances must be positive');
       }
-      return await appiumIphoneBackend.execute(udid, {
+      return await execute({
         action: 'pinch',
         x: center.x,
         y: center.y,
@@ -4172,7 +4178,7 @@ async function executeAppiumInteractiveAction(payload) {
       });
     }
     if (action === 'set-orientation' || action === 'setOrientation') {
-      return await appiumIphoneBackend.execute(udid, {
+      return await execute({
         action: 'orientation',
         orientation: String(payload.orientation || '')
           .trim()
@@ -4181,7 +4187,7 @@ async function executeAppiumInteractiveAction(payload) {
       });
     }
     if (action === 'set-value' || action === 'setValue') {
-      return await appiumIphoneBackend.execute(udid, {
+      return await execute({
         action: 'setValue',
         selector: payload.selector,
         using: payload.using,
@@ -4189,7 +4195,7 @@ async function executeAppiumInteractiveAction(payload) {
         bundleId: payload.bundleId,
       });
     }
-    return await appiumIphoneBackend.execute(udid, {
+    return await execute({
       action,
       text: payload.text,
       bundleId: payload.bundleId,
@@ -4203,7 +4209,7 @@ async function executeAppiumInteractiveAction(payload) {
   }
 }
 
-async function mobileActionUnlocked(payload) {
+async function mobileActionUnlocked(payload, deadline) {
   const { udid, action } = payload;
   if (!udid) throw new Error('Missing udid');
   if (!action) throw new Error('Missing action');
@@ -4252,7 +4258,7 @@ async function mobileActionUnlocked(payload) {
     );
   }
 
-  const appiumResult = await executeAppiumInteractiveAction(payload);
+  const appiumResult = await executeAppiumInteractiveAction(payload, deadline);
   if (appiumResult) return appiumResult;
 
   return { ok: false, error: `Unsupported mobile action: ${action}` };
@@ -4271,19 +4277,21 @@ async function mobileAction(payload) {
           payload.targetUrl
         ? 120_000
         : 25_000;
+  const deadline = createDeadline(operationTimeoutMs);
   // Launch, capture, and input all use the same physical usbmux/CoreDevice
   // transport. Serialize them through one per-device gate.
   return await runDeviceOperation(payload.udid, async () => {
+    if (deadline.expired()) throw new Error(`iPhone ${payload.action} expired waiting for the device; no input was sent`);
     activeMobileActionUdids.add(payload.udid);
     try {
       // The subprocess helpers own their deadlines, terminate their child
       // process trees, and wait for exit. An outer Promise.race would release
       // this gate while the device operation kept running.
-      return await mobileActionUnlocked({ ...payload, timeoutMs: operationTimeoutMs });
+      return await mobileActionUnlocked({ ...payload, timeoutMs: deadline.remaining() }, deadline);
     } finally {
       activeMobileActionUdids.delete(payload.udid);
     }
-  });
+  }, { timeoutMs: deadline.remaining() });
 }
 
 function checkAuth(req) {

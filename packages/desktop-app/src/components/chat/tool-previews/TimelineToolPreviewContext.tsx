@@ -1,7 +1,7 @@
 import { type ReactNode, createContext, useContext } from 'react';
 
-export const TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX = 144;
-export const TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS = 'max-h-[144px]';
+export const TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX = 120;
+export const TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS = 'max-h-[120px]';
 
 export type TimelineToolPreviewValue = {
   frameSrc?: string | null;

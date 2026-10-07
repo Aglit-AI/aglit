@@ -138,7 +138,6 @@ const mergeHydrationEvents = (existingEvents: any[], incomingEvents: any[]): any
 export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
   const {
     agentId,
-    workspaceId,
     deviceId,
     sessionId,
     currentSession,
@@ -189,6 +188,13 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       const normalized = sanitizeConversationUserMessages(
         dedupeSessionToolExecutions(conversation)
       );
+      if (
+        deviceId &&
+        ((normalized.sessionContext?.deviceId && normalized.sessionContext.deviceId !== deviceId) ||
+          (agentId && normalized.agentId && normalized.agentId !== agentId))
+      ) {
+        throw new Error('Chat history owner does not match the requested scope');
+      }
       const normalizedSnapshots = normalized.liveStreamSnapshots ?? undefined;
 
       sessionContextRef.current[normalized.id] = {
@@ -251,6 +257,15 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         }
       }
       conversationForState = stripConversationSnapshots(conversationForState);
+      if (deviceId) {
+        conversationForState = {
+          ...conversationForState,
+          sessionContext: {
+            ...conversationForState.sessionContext,
+            deviceId,
+          },
+        };
+      }
 
       // Always sync to cross-window store for overlay windows
       // This ensures conversation data is available even when switching modes
@@ -258,8 +273,12 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         .getState()
         .updateConversation(normalized.id, conversationForState);
       conversationForState =
-        useSessionConversationStore.getState().getConversation(normalized.id) ??
-        conversationForState;
+        useSessionConversationStore
+          .getState()
+          .getConversation(
+            normalized.id,
+            deviceId ? { deviceId, agentId } : undefined
+          ) ?? conversationForState;
 
       const authoritativeActivity = useSessionStreamingStore
         .getState()
@@ -358,6 +377,8 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       sessionId,
       updateAwaitingUserMessageState,
       windowed,
+      deviceId,
+      agentId,
     ]
   );
 
@@ -365,8 +386,8 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
     if (sessionApiConfig) {
       return true;
     }
-    return Boolean(getPublicChatAuthSessionId() || getRemoteRuntime().workspaceId || workspaceId);
-  }, [sessionApiConfig, workspaceId]);
+    return Boolean(getPublicChatAuthSessionId() || getRemoteRuntime().enabled || deviceId);
+  }, [sessionApiConfig, deviceId]);
   const hydrateRecentToolWindow = useCallback(
     async (targetSessionId: string, targetAgentId: string, { force }: { force?: boolean } = {}) => {
       if (!targetSessionId || !targetAgentId) {
@@ -377,7 +398,10 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       const existingConversation = (
         sessionIdRef.current === targetSessionId && activeCurrentSession?.id === targetSessionId
           ? activeCurrentSession
-          : storeState.getConversation(targetSessionId)
+          : storeState.getConversation(
+              targetSessionId,
+              deviceId ? { deviceId, agentId } : undefined
+            )
       ) as SessionConversation | null;
       if (
         force &&
@@ -413,7 +437,6 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
                 toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
                 toolExecutionOffset: 0,
               },
-              workspaceId ?? undefined,
               deviceId ?? undefined
             )
           : await p1_chatTools.chat(
@@ -542,7 +565,10 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       const shouldHydrateToolsInBackground = false;
 
       const conversationStore = useSessionConversationStore.getState();
-      const existingConversation = conversationStore.getConversation(targetSessionId);
+      const existingConversation = conversationStore.getConversation(
+        targetSessionId,
+        deviceId ? { deviceId, agentId } : undefined
+      );
       const cachedMessageCount = existingConversation?.messages?.length ?? 0;
       const lastStoreHydratedAt = conversationStore.hydratedAtBySessionId[targetSessionId] ?? 0;
       const targetAgentId =
@@ -638,14 +664,12 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       // reopening any session (including historical ones).
 
       try {
-        const workspaceScopedRemote = Boolean(getRemoteRuntime().workspaceId);
         if (
           useRuntimeChatHistory &&
-          !workspaceScopedRemote &&
           !primedRuntimeHistorySessionsRef.current.has(targetSessionId)
         ) {
           try {
-            await getRuntimeAPI().checkAuth(targetSessionId, workspaceId ?? undefined);
+            await getRuntimeAPI().checkAuth(targetSessionId);
             primedRuntimeHistorySessionsRef.current.add(targetSessionId);
           } catch (error) {
             console.warn('⚠️ Failed to prime runtime chat history auth:', error);
@@ -668,7 +692,6 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
                     }
                   : {}),
               },
-              workspaceId ?? undefined,
               deviceId ?? undefined
             )
           : await p1_chatTools.chat(
@@ -912,7 +935,6 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             agentId,
             provider: sessionProvider,
             ...(sessionModel ? { model: sessionModel } : {}),
-            ...(workspaceId ? { workspaceId } : {}),
             ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
             userInitiated: true,
             remotelyInitiated: true,
@@ -969,8 +991,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         toolExecutions: [],
         pausedAction: null,
         sessionContext: {
-          ...(deviceId ? {deviceId} : {}),
-          ...(workspaceId ? {workspaceId} : {}),
+          ...(deviceId ? { deviceId } : {}),
           providerSettings: {
             chatProvider:
               normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,
@@ -1014,7 +1035,6 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
     hydrateSessionLiveStreams,
     initialSession?.id,
     normalizedSessionContext,
-    workspaceId,
     deviceId,
     resolvedAgent?.name,
     resolvedAgent?.providerSettings?.chatModel,

@@ -23,7 +23,6 @@ test('publishes task-created chat attention without browser push permission', as
           agentId: 'brian-agent',
           sessionId: 'brian-session',
           deviceId: 'brian-device',
-          workspaceId: 'demo-workspace',
           taskId: 'task-10',
         },
       },
@@ -38,7 +37,6 @@ test('publishes task-created chat attention without browser push permission', as
       agentId: 'brian-agent',
       sessionId: 'brian-session',
       deviceId: 'brian-device',
-      workspaceId: 'demo-workspace',
     });
     expect(persist).toHaveBeenCalledWith(attention);
     expect(broadcastSessionEventGlobally).toHaveBeenCalledWith(

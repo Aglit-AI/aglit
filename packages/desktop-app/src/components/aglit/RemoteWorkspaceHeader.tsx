@@ -1,7 +1,6 @@
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useAgentConfigStore } from '@/stores/agentConfigStore';
 import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
-import { useRemoteRouteStore } from '@/stores/remoteRouteStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
 import React, { useCallback, useRef } from 'react';
@@ -62,7 +61,6 @@ export function RemoteWorkspaceHeader({
   const onRemoteAccountLogout = useRemoteBootstrapStore(state => state.onRemoteAccountLogout);
   const previewDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const previewAuthReady = useRemoteBootstrapStore(state => state.remoteRuntimeAuthReady);
-  const previewWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const chatsMenuRef = useRef<HTMLButtonElement | null>(null);
   const closeChatsMenu = useCallback(() => {
     if (chatsOpen) {
@@ -75,7 +73,7 @@ export function RemoteWorkspaceHeader({
   return (
     <>
       {showChatToggle && previewAuthReady ? (
-        <EmployeeDesktopPreviewPrefetch devices={previewDevices} workspaceId={previewWorkspaceId} />
+        <EmployeeDesktopPreviewPrefetch devices={previewDevices} />
       ) : null}
       <header className="aglit-remote-workspace-header flex h-auto min-h-14 shrink-0 flex-wrap items-center gap-2 sm:gap-4">
         <a

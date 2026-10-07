@@ -2054,6 +2054,11 @@ h6 {
   --aglit-new-chat-panel-gap: 0px;
 }
 
+/* Rounded white chat panels must not reveal the computer's black backing. */
+.aglit-new-chat-desktop-frame.is-chat-only {
+  background: #fff !important;
+}
+
 .aglit-new-chat-conversation-surface,
 .aglit-new-chat-conversation-surface .aglit-remote-chat-light-theme,
 .aglit-new-chat-conversation-surface .aglit-remote-chat-layout,
@@ -2842,6 +2847,13 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     white-space: nowrap;
   }
 
+  .aglit-new-chat-composer-actions > .aglit-new-chat-speak-action[data-icon-only='true'] {
+    min-height: 40px !important;
+    height: 40px !important;
+    min-width: 40px !important;
+    width: 40px !important;
+  }
+
   .aglit-new-chat-composer-actions > .aglit-new-chat-speak-action > span {
     flex-shrink: 0;
     white-space: nowrap;
@@ -3626,18 +3638,18 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
 
 .aglit-new-chat-embedded-panel [class*='border-sky-'],
 .aglit-remote-chat-light-theme [class*='border-sky-'],
-.aglit-remote-chat-light-theme [class*='border-blue-'],
+.aglit-remote-chat-light-theme [class*='border-blue-']:not([data-voice-control]),
 .aglit-remote-chat-light-theme [class*='border-cyan-'],
-.aglit-new-chat-embedded-panel [class*='border-blue-'],
+.aglit-new-chat-embedded-panel [class*='border-blue-']:not([data-voice-control]),
 .aglit-new-chat-embedded-panel [class*='border-cyan-'] {
   border-color: rgb(212 212 212 / 0.9) !important;
 }
 
 .aglit-new-chat-embedded-panel [class*='bg-sky-'],
 .aglit-remote-chat-light-theme [class*='bg-sky-'],
-.aglit-remote-chat-light-theme [class*='bg-blue-'],
+.aglit-remote-chat-light-theme [class*='bg-blue-']:not([data-voice-control]),
 .aglit-remote-chat-light-theme [class*='bg-cyan-'],
-.aglit-new-chat-embedded-panel [class*='bg-blue-'],
+.aglit-new-chat-embedded-panel [class*='bg-blue-']:not([data-voice-control]),
 .aglit-new-chat-embedded-panel [class*='bg-cyan-'] {
   background: rgb(245 245 245 / 0.9) !important;
 }
@@ -4421,6 +4433,31 @@ html.aglit-mobile-webview-embed
     border-radius: inherit !important;
   }
 
+  /* The stream stays mounted but hidden behind the mobile conversation.
+     Match the drawer backing so its rounded white corners cannot expose black. */
+  html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
+    .aglit-new-chat-desktop-frame.is-chat-open:not(.is-mobile-stream-expanded):not(
+      .is-stream-fullscreen
+    ) {
+    background: #fff !important;
+  }
+
+  html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
+    .aglit-new-chat-desktop-frame.is-chat-open:not(.is-mobile-stream-expanded):not(
+      .is-stream-fullscreen
+    )
+    .aglit-new-chat-drawer {
+    border-radius: inherit !important;
+  }
+
+  html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
+    .aglit-new-chat-desktop-frame.is-chat-open:not(.is-mobile-stream-expanded):not(
+      .is-stream-fullscreen
+    )
+    .aglit-new-chat-embedded-panel {
+    border-radius: inherit;
+  }
+
   html.aglit-mobile-webview-embed .aglit-new-chat-composer {
     border-radius: 14px !important;
     border-color: rgba(255, 255, 255, 0.72) !important;
@@ -4533,7 +4570,7 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
 /* Timeline motion never hides the live preview while the next tool is prepared. */
 .timeline-tool-transition {
   position: relative;
-  overflow: visible;
+  overflow: hidden;
 }
 .timeline-tool-outgoing {
   position: absolute;
@@ -4580,8 +4617,37 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
   }
 }
 
-/* WKWebView keeps 100dvh behind the keyboard; voice chat follows the visible viewport. */
-html.aglit-mobile-webview-embed[data-aglit-mobile-voice-viewport='true'] #root {
-  height: var(--aglit-mobile-voice-viewport-height, 100dvh) !important;
-  min-height: var(--aglit-mobile-voice-viewport-height, 100dvh) !important;
+/* WKWebView keeps 100dvh behind the keyboard. Shrink chat, keeping the header anchored. */
+html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
+    [data-aglit-mobile-stream-fullscreen="true"]
+  ),
+html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
+    [data-aglit-mobile-stream-fullscreen="true"]
+  )
+  body {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: var(--aglit-mobile-chat-viewport-height, 100dvh) !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+}
+
+html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
+    [data-aglit-mobile-stream-fullscreen="true"]
+  )
+  #root,
+html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
+    [data-aglit-mobile-stream-fullscreen="true"]
+  )
+  .remote-chat-page,
+html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
+    [data-aglit-mobile-stream-fullscreen="true"]
+  )
+  .safe-area-container {
+  height: var(--aglit-mobile-chat-viewport-height, 100dvh) !important;
+  max-height: var(--aglit-mobile-chat-viewport-height, 100dvh) !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
 }

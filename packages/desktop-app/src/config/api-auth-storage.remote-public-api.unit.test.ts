@@ -2,6 +2,10 @@ import {
   getRemotePublicApiAuthHeaders,
   getRemoteSessionClientId,
   getRemoteSessionToken,
+  getRemoteSessionId,
+  getRemoteSessionBinding,
+  setRemoteSessionBinding,
+  REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
   setPublicChatAuthSessionId,
   setRemoteSessionToken,
 } from './api-auth-storage';
@@ -9,9 +13,8 @@ import {
 jest.mock('../stores/remoteScopeStore', () => ({
   useRemoteScopeStore: {
     getState: () => ({
-      activeContext: { workspaceId: 'workspace-test' },
+      activeContext: {  },
       enabled: true,
-      workspaceId: 'workspace-test',
     }),
   },
 }));
@@ -28,7 +31,6 @@ jest.mock('./remote-route-paths', () => ({
 jest.mock('./remote-runtime', () => ({
   getRemoteRuntime: jest.fn(() => ({
     enabled: true,
-    workspaceId: 'workspace-test',
     apiBasePath: '/remote-access/api',
     authReady: true,
   })),
@@ -36,6 +38,21 @@ jest.mock('./remote-runtime', () => ({
 }));
 
 describe('remote public API auth headers', () => {
+  it('binds credentials to employee, client and session without a workspace selector', () => {
+    const binding = {
+      version: 1 as const,
+      deviceId: 'device-test',
+      clientInstanceId: 'client-test',
+      sessionId: 'session-test',
+      sessionToken: 'token-test',
+    };
+    setRemoteSessionBinding(binding);
+    expect(getRemoteSessionBinding()).toEqual(binding);
+    setRemoteSessionBinding({ ...binding,  });
+    expect(getRemoteSessionBinding()).toEqual(binding);
+    localStorage.setItem('aglit.remoteSession.binding.v1', JSON.stringify({ ...binding, deviceId: '' }));
+    expect(getRemoteSessionBinding()).toBeNull();
+  });
   beforeEach(() => {
     window.history.replaceState({}, '', '/employees/device-test/chats');
     document.cookie = 'aglit_public_chat_session=; Max-Age=0; path=/';
@@ -81,5 +98,29 @@ describe('remote public API auth headers', () => {
     expect(getRemoteSessionToken()).toBe('shared-token');
     expect((window as any).__AGLIT_REMOTE_CLIENT_ID__).toBe('shared-client');
     expect((window as any).__AGLIT_REMOTE_SESSION_TOKEN__).toBe('shared-token');
+  });
+
+  it.each([
+    ['token', '__AGLIT_REMOTE_SESSION_TOKEN__', getRemoteSessionToken],
+    ['sessionId', '__AGLIT_REMOTE_SESSION_ID__', getRemoteSessionId],
+    ['clientId', '__AGLIT_REMOTE_CLIENT_ID__', getRemoteSessionClientId],
+  ] as const)('notifies %s adoption once when a listener reads credentials synchronously', (key, cacheKey, read) => {
+    localStorage.setItem(`aglit.remoteSession.${key}`, 'new-shared-value');
+    (window as any)[cacheKey] = 'old-tab-value';
+    const observed: (string | null)[] = [];
+    const listener = () => {
+      // The bound keeps a regression from overflowing the test process stack.
+      if (observed.length < 3) {
+        observed.push((window as any)[cacheKey]);
+        expect(read()).toBe('new-shared-value');
+      }
+    };
+    window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, listener);
+    try {
+      expect(read()).toBe('new-shared-value');
+      expect(observed).toEqual(['new-shared-value']);
+    } finally {
+      window.removeEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, listener);
+    }
   });
 });

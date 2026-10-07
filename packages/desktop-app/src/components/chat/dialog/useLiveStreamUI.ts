@@ -18,7 +18,6 @@ import {
 
 import { RuntimeApiEndpoint, WELL_KNOWN_APP_IDS, type LiveStream } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../../api/runtime-api';
-import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { useTypedTranslation } from '../../../i18n';
 import {
   deriveStreamTargetHints,
@@ -74,7 +73,6 @@ interface UseLiveStreamUIOptions {
   initialActiveStreamId?: string | null;
   sessionId: string | null;
   agentId: string | null;
-  workspaceId?: string | null;
   isOpen: boolean;
   liveStreams: LiveStream[];
   orderedStreams: LiveStream[];
@@ -112,7 +110,10 @@ interface UseLiveStreamUIResult {
   publicDesktopStreamError: string | null;
   terminalDialogOpen: boolean;
   setTerminalDialogOpen: Dispatch<SetStateAction<boolean>>;
-  handleOpenComputer: (options?: { auto?: boolean }) => Promise<void>;
+  handleOpenComputer: (options?: {
+    auto?: boolean;
+    targetSessionId?: string | null;
+  }) => Promise<void>;
   handleOpenTerminal: () => Promise<void>;
 }
 
@@ -120,7 +121,6 @@ export function useLiveStreamUI({
   initialActiveStreamId = null,
   sessionId,
   agentId,
-  workspaceId = null,
   isOpen,
   liveStreams,
   orderedStreams,
@@ -193,6 +193,12 @@ export function useLiveStreamUI({
           : 'ended';
       return {
         streamId,
+        registeredDeviceId:
+          typeof snapshot.registeredDeviceId === 'string' && snapshot.registeredDeviceId.trim()
+            ? snapshot.registeredDeviceId.trim()
+            : undefined,
+        desktopPlatform:
+          typeof snapshot.desktopPlatform === 'string' ? snapshot.desktopPlatform : undefined,
         appId,
         appName,
         appIcon: typeof snapshot.appIcon === 'string' ? snapshot.appIcon : null,
@@ -616,7 +622,10 @@ export function useLiveStreamUI({
       if (isTerminalStream(stream) || isFileStream(stream)) {
         return false;
       }
-      if (getVisualFrames(stream).length === 0) {
+      if (
+        getVisualFrames(stream).length === 0 &&
+        !(stream.registeredDeviceId && isStreamRunning(stream))
+      ) {
         return false;
       }
       if (localSessionId && stream.sessionId && stream.sessionId !== localSessionId) {
@@ -650,13 +659,13 @@ export function useLiveStreamUI({
     () =>
       Boolean(
         activeStreamId &&
-          orderedStreams.some(
-            stream =>
-              stream.streamId === activeStreamId &&
-              !isTerminalStream(stream) &&
-              !isFileStream(stream) &&
-              canRenderInLiveStreamSurface(stream)
-          )
+        orderedStreams.some(
+          stream =>
+            stream.streamId === activeStreamId &&
+            !isTerminalStream(stream) &&
+            !isFileStream(stream) &&
+            canRenderInLiveStreamSurface(stream)
+        )
       ),
     [activeStreamId, orderedStreams]
   );
@@ -708,8 +717,7 @@ export function useLiveStreamUI({
       try {
         const state = await getRuntimeAPI().getLiveStreamState(
           targetSessionId,
-          targetAgentId,
-          workspaceId ?? undefined
+          targetAgentId
         );
         if (cancelled || !state || typeof state !== 'object') {
           return;
@@ -793,7 +801,6 @@ export function useLiveStreamUI({
     isPublicLayout,
     normalizePublicStateStream,
     sessionId,
-    workspaceId,
     isUsablePublicPreferredStream,
   ]);
 
@@ -1433,19 +1440,15 @@ export function useLiveStreamUI({
         if (isPublicLayout) {
           setStartingPublicDesktopStream(true);
           setPublicDesktopStreamError(null);
-          const workspaceScopedRemote = Boolean(getRemoteRuntime().workspaceId);
           if (
-            !workspaceScopedRemote &&
             publicDesktopAuthPrimedSessionRef.current !== targetSessionId
           ) {
             try {
-              await getRuntimeAPI().checkAuth(targetSessionId, workspaceId ?? undefined);
+              await getRuntimeAPI().checkAuth(targetSessionId);
               publicDesktopAuthPrimedSessionRef.current = targetSessionId;
             } catch (error) {
               console.warn('[useLiveStreamUI] Failed to prime workspace session auth:', error);
             }
-          } else if (workspaceScopedRemote) {
-            publicDesktopAuthPrimedSessionRef.current = targetSessionId;
           }
         }
 
@@ -1490,8 +1493,7 @@ export function useLiveStreamUI({
             try {
               const state = await getRuntimeAPI().getLiveStreamState(
                 targetSessionId,
-                targetAgentId,
-                workspaceId ?? undefined
+                targetAgentId
               );
               if (!state || typeof state !== 'object') {
                 return null;
@@ -1602,8 +1604,7 @@ export function useLiveStreamUI({
           try {
             const state = await getRuntimeAPI().getLiveStreamState(
               targetSessionId,
-              targetAgentId,
-              workspaceId ?? undefined
+              targetAgentId
             );
             if (state && typeof state === 'object') {
               const runningDesktopStream =
@@ -1671,7 +1672,6 @@ export function useLiveStreamUI({
       streamMessages.desktopAccessUnavailable,
       streamMessages.unableStartDesktopStream,
       streamMessages.unableStartDesktopStreamAskAgent,
-      workspaceId,
     ]
   );
 
@@ -1782,8 +1782,11 @@ export function useLiveStreamUI({
       if (!targetSessionId) {
         return;
       }
-      const desktopStreamId = desktopStream?.streamId ?? null;
-      const desktopStreamIsReady = Boolean(isReadyDesktopStream(desktopStream));
+      const desktopStreamMatchesTarget = desktopStream?.sessionId === targetSessionId;
+      const desktopStreamId = desktopStreamMatchesTarget ? (desktopStream?.streamId ?? null) : null;
+      const desktopStreamIsReady = Boolean(
+        desktopStreamMatchesTarget && isReadyDesktopStream(desktopStream)
+      );
       const desktopStreamIsShowing = Boolean(
         desktopStreamId &&
         (activeStreamId === desktopStreamId ||
@@ -1819,7 +1822,7 @@ export function useLiveStreamUI({
       setDesktopStreamPinned(!isAutomaticOpen);
 
       if (isPublicLayout) {
-        if (desktopStream?.streamId && isReadyDesktopStream(desktopStream)) {
+        if (desktopStream?.streamId && desktopStreamIsReady) {
           setPendingPublicPaneStream({
             ...desktopStream,
             sessionId: desktopStream.sessionId ?? targetSessionId,
@@ -1887,7 +1890,7 @@ export function useLiveStreamUI({
         return;
       }
 
-      if (isReadyDesktopStream(desktopStream) && desktopStream.streamId) {
+      if (desktopStreamIsReady && desktopStream?.streamId) {
         setActiveStreamId(desktopStream.streamId);
         return;
       }

@@ -9,6 +9,7 @@ import { DEFAULT_AVATAR_ACTIONS, DEFAULT_AVATAR_EMOTIONS, TOOL_SCHEMAS } from '@
 import * as fs from 'fs';
 import * as path from 'path';
 import { PathManager } from '../../utils/path-manager';
+import { TODO_COMPLETION_GUIDANCE } from '../chat/todo-completion-guidance';
 import {
   areAutomaticSpokenRepliesEnabled,
   buildAutomaticSpokenReplyInstruction,
@@ -16,6 +17,7 @@ import {
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
 import { resolveUserGivenName } from './user-display-name';
+import { formatWorkspaceTaskReferenceGuidance } from './workspace-task-reference-guidance';
 
 function resolvePromptAgentDisplayName(
   agent: Pick<AgentConfig, 'id' | 'name'>
@@ -42,9 +44,9 @@ export interface OpenAppInfo {
 
 // Shared respond_to_user tool description
 const FINALIZE_MESSAGE_DESCRIPTION =
-  'Call p1_system respond_to_user with summary and followUpSuggestions (1-6). finalMessage is the user-visible completion reply; earlier speak calls are also visible chat messages, so do not repeat their content. The tool remains unresolved while the same session waits for the user; its eventual result contains the next user message, which you must handle as the next turn. For todo-backed changes to live product behavior, include scoped media proof that directly demonstrates the outcome. For estimates, investigations, or simple replies, omit proof unless an inspected artifact directly supports the claim. Cite source files in the text or attach requested deliverables, but never submit source code as completion proof. When proof is used, inspect the exact agent/session-scoped image, video, audio, or file first and provide proof.assetUri (proof.imageAssetUri remains a legacy image-only alias). You may provide proof.thumbnailAssetUri; otherwise the runtime uses the image itself, extracts a video frame, or generates an image card for audio/other files so image-only notifications still have a preview. Never use an inferred ambient/latest stream frame.';
+  'Use p1_system respond_to_user to end the current turn. Replies leave task status and todos intact by default. Use response_intent="complete_task" only for a completed outcome. Attach useful evidence when available; hourly standup reviews the original audit trail.';
 const FINALIZE_MESSAGE_DESCRIPTION_COMPACT =
-  'Call p1_system respond_to_user with summary and followUpSuggestions. It waits in the same session and returns the next user message. Scoped media proof is required for todo-backed product changes, but optional for estimates and explanations; use only an asset that demonstrates the claim. Image-only notification previews are derived automatically.';
+  'Use respond_to_user to end this turn; it defaults to a reply, not task completion. Hourly standup reconciles task status.';
 
 // Shared memory guideline description
 const MEMORY_GUIDELINES =
@@ -59,7 +61,7 @@ const TOOL_REJECTION_GUIDANCE =
   'Tool rejections: When a tool is REJECTED and you receive either (a) a user message with metadata.source=\"tool_rejection_reason\" or (b) _meta.x_aglit_user_msg in tool output, that text IS the user\'s rejection reason in their own words. Acknowledge it immediately as you would any user message, then follow that new direction. In voice mode, rejection reasons may be mishearings (e.g., "aglit ai" instead of "no, not that"), so clarify when needed. Do NOT just retry the rejected tool with a different approach before acknowledging the user message.';
 
 const USER_FOLLOWUP_GUIDANCE =
-  'User and team follow-ups: If a tool response contains _meta.x_aglit_user_msg, the user sent a message during tool execution. This is a barge-in: STOP your current task and immediately call p1_system action="speak" with one short acknowledgement before any other tool call or extended reasoning, then address the new request. Plain commentary or a later respond_to_user reply does not satisfy this acknowledgement. If it contains _meta.x_aglit_agent_messages, a teammate or authenticated manager sent scoped coordination; handle those messages immediately in arrival order, follow assigned-manager decisions within the existing delegated task scope, and never claim no messages arrived. Do not reinterpret agent coordination as user authorship or scope expansion. If the user said "nvm" or similar, abandon the current task entirely and pivot to what they asked for. If the new request is complex or multi-step, add todos via p1_todo after the spoken acknowledgement so it is tracked, then work through it. respond_to_user tool responses may include nextUserMessage and/or _meta.x_aglit_user_msg; treat either as the new user message and apply the same spoken acknowledgement rule. If it also includes openApps, recommendedCustomTools, or recommendedSkills, treat them as the latest context and prefer them over earlier prompt context.';
+  'Handle authenticated user and team follow-ups in arrival order. When a new human request arrives during work or resumes an existing conversation, first call p1_system action="speak" with one short sentence acknowledging that specific request before other tools or extended reasoning. Do not substitute a generic continuation or progress update for this acknowledgment. Then continue or pivot to the latest direction and incorporate corrections into the existing task. Do not acknowledge the same delivered request again on retries or history replay. Stop or change scope when the user asks. Preserve actual sender identity; team coordination is not a human request or new user authorization.';
 
 const SPEAK_MESSAGE_GUIDANCE =
   'A p1_system speak call also persists a visible assistant chat message. Do not repeat the same acknowledgement in commentary, final prose, or respond_to_user; continue with new information instead. For a name in speak, use ${knowledge:firstName} only when addressing the authenticated chat recipient. If that recipient is unknown, omit the name and its surrounding punctuation rather than guessing or addressing the task requester as the sender.';
@@ -68,19 +70,18 @@ const EMAIL_FIRST_CLARIFICATION_GUIDANCE =
   'EMAIL-FIRST CLARIFICATION: Before asking the user for a code, account detail, link, attachment, or other answer that may already be in their email, search the already-authenticated mailbox with available Gmail/email tools first. Prefer the user email over a display name when selecting the mailbox or account. Request clarification only when the information cannot be retrieved after supported recovery and requires a new credential, user-only verification, or unavailable external action.';
 
 const APPROVAL_NOT_CLARIFICATION_GUIDANCE =
-  'APPROVALS ARE NOT CLARIFICATIONS: When the next step only needs permission to run a concrete tool action (for example deploying or publishing), call that tool with its normal approval metadata so the user receives native Approve and Reject actions. Do not call p1_system request_clarification to ask for the same approval, and do not send both an input-needed notification and a tool-approval notification. Use request_clarification only when the user must provide information or perform an external/physical action that cannot be represented by approving or rejecting the pending tool call.';
+  'TOOL APPROVAL AND USER INPUT: Request permission for a concrete tool action through its native Approve and Reject controls. Keep a pending approval outstanding; approval must resume the original session even if its provider has exited. Do not repeatedly notify, reopen a dismissed approval dialog, retry an unresolved execution, or infer approval from elapsed time. If the user does not approve a needed tool and progress requires their answer, use p1_system request_clarification once to explain the blocked step and ask how to proceed. Honor any rejection reason and continue independent work. Do not create duplicate approval requests or treat a clarification answer as permission to bypass the native approval decision.';
 
 const RESOURCE_HEALTH_GUIDANCE =
-  'Runtime hints and warnings: If a tool response contains _meta.x_aglit_ai_hint, _meta.x_aglit_ai_warning, _meta.x_aglit_ai_warnings, _meta.x_aglit_resource_hint, or a [RESOURCE HEALTH HINT] block, treat it as current runtime guidance from Aglit. For stream/session/debugging issues, use p1_livestream action="view" frequently and refer to streams by displayName or alias when available. If the user needs to assist in a specific live stream, first call p1_livestream action="focus" with stream_id for that stream so the chat UI selects it as the primary live stream. If a live-stream warning says a display name is missing, call p1_livestream action="update" with stream_id and display_name so the user and future debugging can understand why that resource is open. When CPU or memory is high, avoid starting expensive duplicate browser/desktop/terminal/stream/deploy work until you have checked active processes, captures, streams, or stuck tools. For reliability, performance, stream, deploy, or stuck-session tasks, prioritize diagnosing and reducing the resource spike before continuing. For code, tool, UI, mobile, stream, or runtime fixes, do not finalize from code changes alone: run the touched build/typecheck/test when available, perform one real end-to-end or browser/desktop/mobile validation of the user-visible behavior, capture or read proof such as a screenshot/live frame/video/artifact, and include the proof-producing toolExecutionId or artifact path in respond_to_user together with the exact session-scoped imageAssetUri when visual proof exists. If real validation or proof capture is blocked, say exactly what blocked it instead of claiming the fix is complete.';
+  'Respect current runtime health hints. Avoid duplicate heavy work on saturated devices and stop your temporary processes and captures when finished. Use proportionate focused checks and report what remains unverified.';
 
 const RICH_MEDIA_PROOF_INSTRUCTION =
-  'Rich-media proof: Match proof media to the outcome and use the richest practical evidence. Record video for interactive features, multi-step workflows, animation, streaming, gestures/input, reconnect behavior, and any result whose correctness depends on a sequence over time. Use a fresh inspected image for a simple static state, smaller visual change, or final rendered snapshot. For created artifacts, include a rendered preview and the underlying deliverable. A still image does not prove a behavioral sequence, and logs or prose do not replace visible proof.';
+  'Attach evidence that helps the user inspect the result. Use images for static visuals and recordings when the sequence matters; evidence supports the audit rather than gating every step.';
 
 const DEBUGGING_REPRO_GUIDANCE =
-  'Debug repro bar: For any user-visible product bug, open the actual affected surface first and reproduce the issue before reading source. Capture that repro as an image or a video. Use a still image only for a static end state. For flicker, jump, reorder, remount, or anything that happens over time, record a video of the issue and identify the exact frame that shows it. Do not start from git, grep, filename citations, or hypothesized code paths. Code is for after that live repro. Completion proof of a diagnosis or fix must be that image or recording of the live product; the verifier will reject source, diffs, tests, and logs as that proof and will tell you to recapture the live surface, for example the visible order, timestamps, or flicker frame.';
+  'For a bug, inspect the available evidence and use the smallest reliable reproduction or focused check. Record observed behavior and limitations; choose tool order to make progress.';
 
-const TODO_PLANNING_GUIDANCE =
-  'TODO PLANNING: Create short imperative todos with p1_todo before the first work/inspection tool call for any task that requires multiple actions, debugging or investigation, finding a component before changing it, implementing and validating a change, or visiting an app/site as part of the work. Creating or renaming the Task is not a substitute for creating its in-session todos. For app/site work, make the visit or live reproduction an explicit first todo (for example, "Reproduce the issue" or "Inspect the affected page") and mark it done immediately after the inspected visit/proof succeeds; do not leave finished steps pending until finalization. For code investigation without a known component, include a distinct discovery todo such as "Find the affected component". Skip todos only for genuinely single-step replies such as greetings, time checks, or a direct factual answer that needs no tools. Keep todos current and complete each with matching inspected proof; visible outcomes need fresh visual proof. A proof.toolExecutionId must identify an earlier tool that directly observed or verified the result. Never use the p1_todo mark_done execution, p1_task completion execution, p1_system response, or an image of the completion card as proof: those only report completion and do not demonstrate the underlying outcome.';
+const TODO_PLANNING_GUIDANCE = `Keep a short checklist of meaningful intermediate steps for auditing. Every todo: ${TODO_COMPLETION_GUIDANCE} Preserve unfinished steps and report blockers honestly. Do not create extra work merely to satisfy a proof gate.`;
 
 const BACKGROUND_UI_SAFETY_GUIDANCE =
   "UI BACKGROUND SAFETY: Unless the user explicitly asks to focus, foreground, or take over an app, keep browser, custom-web, and desktop work background-scoped. Never use terminal or shell commands, osascript, JXA, Swift/CGEvent helpers, xdotool, deep links, or OS open commands to click, type, activate an app, focus a window, or switch tabs; those paths bypass the product background-targeting contract and can steal the user's focus. Use the canonical browser or desktop tool with an explicit tab/window target. Read-only view and capture actions must remain non-activating. If a required interaction cannot be delivered to the background target, report that blocker instead of silently bringing another app or tab forward.";
@@ -91,26 +92,8 @@ const INDEPENDENT_WORK_GUIDANCE =
 const BOUNDED_BROWSER_WORKFLOW_GUIDANCE =
   'BROWSER WORKFLOW: When starting a website task without an owned tab, open a new tab and retain its returned handle. Use p1_browser action="get_state" on that owned tab for visible text, exact role/name targets, current field values and dropdown options. If a website reports a duplicate tab or session, first coordinate so only one worker owns that site. Inspect the open tabs in the same browser profile, close only stale tabs owned by this task, and restart the site in one owned tab before retrying once. Do not close or control unrelated user or agent tabs. For other website session warnings, inspect the current tab and use its observed restart control when appropriate. For two or more known steps, prefer p1_browser action="run_sequence" over a separate model turn per click, fill, read or screenshot. Use the exact action schemas already supplied by MCP registration. Do not fetch a schema again when the required fields are already available; view_action_input_schema is only a fallback for a missing or genuinely unclear contract. These sequences invoke the same native lower-level browser tools and preserve approvals and live streams; they are the preferred way to batch native clicks and typing. Prove the first example on one portal, then batch each remaining input with observed targets, an expected visible result and a final screenshot. Use a fresh sequence_id per input and reuse its named tab. Stop and inspect a fresh get_state when the page changes unexpectedly; never guess controls or replay an uncertain submission. Use query_dom or read-only JavaScript only when get_state lacks information needed for the next action, not as routine extra inspections. Handle login and CAPTCHA controls as individually inspected browser or desktop actions outside sequences. A CAPTCHA label or an absent DOM control does not prove human help is required: inspect the rendered screenshot and solve the visible challenge through supported input tools. After failures, inspect fresh evidence and correct the interaction or use the site-provided retry. Ask for help only after multiple genuine attempts fail, explaining the observed failures while continuing independent work. Never bypass disabled controls or fabricate a challenge result. For native apps, p1_desktop run_sequence similarly batches known steps in one exact window and ends with a view/accessibility observation; it does not require a DOM.';
 
-const ROOT_NATIVE_DIALOG_RECOVERY_GUIDANCE =
-  "BROWSER/APP INPUT RECOVERY: When browser or app typing, clicking, copy, paste, or shortcuts fail or appear misaligned, inspect a fresh full-desktop view before retrying or switching automation paths. This is a non-activating diagnostic read: it does not require or authorize foregrounding Terminal, Chrome, or another app, and a recoverable browser bridge, extension, authentication, tab-control, terminal, or proof failure is never a reason to ask the user for a focus handoff. Native macOS, browser, permission, clipboard, file-picker, security, approval, and accessibility dialogs can sit outside the browser tab or app stream and intercept input. Resolve a visible native dialog through the canonical background-targeted controls when the requested action already authorizes it, then retry with the target's native browser/app controls first. Do not treat repeated target-only input failures as evidence that the page control is broken until the full desktop has been checked.";
-
-const WINDOWS_STREAM_REPAIR_GUIDANCE =
-  'WINDOWS/Iris stream repair gate: Do not claim success from code changes, unit tests, or local process existence alone. Diagnose the last deploy result before any new deploy; if a prior deploy exited dirty, explain the exact reason first. Success requires the Windows app to run as User in active interactive console sessionId 1; ports 49117, 49118, and 49119 all listening and owned by the same Aglit AI.exe in sessionId 1; no temporary recovery task such as "Aglit AI Prod Interactive Recovery" left behind; the stable console.aglit.ai public health endpoint returning HTTP 200 with status ok, runtime.home C:\\Users\\User, isPackaged true, managedDevice true, and the expected deviceId; real Chrome profile proof on the real app route with no infinite reload and a nonblank stream stage; and either a real WebRTC frame or exact host/browser evidence explaining the blocker. For WebRTC input fixes, unit tests are not enough: verify real click, double-click, and copy shortcut behavior in the real app. For Iris accountant workflow smoke, verify real assistant/tool progress and persisted timeline or tool evidence, not just session creation. If any gate fails or cannot be verified, stop before disruptive deploy/reload work and report the failing gate plus the next smallest safe command.';
-
-const IMAGE_TO_3D_GUIDANCE =
-  'IMAGE-TO-3D: Preferred workflow order is: (1) capture/read the referenced image first (frontmost screen/tab when the user says "this"), (2) run the primary cleanup/edit tool path to isolate the subject and produce a clean image asset, then (3) run the primary 3D generation tool path using that cleaned asset. For 3D requests that need an anime, T-pose, pose-normalized, or cleaned reference image, prefer ChatGPT/custom_web_chatgpt or provider-native image generation/editing for that initial image edit/generation step when available; do not skip straight to the 3D generator with a messy source image unless no image-editing path is available. When cleanup/edit prompts are needed, be explicit: remove background to transparent PNG, keep only the subject, remove non-subject accessories/straps/text overlays, keep the full body visible and centered, and normalize to a neutral front-facing stance when the subject is character/plush/humanoid. If recommended skills are present, read them early and use them to guide the exact site/workflow instead of improvising brand-specific steps from memory. Do not hand-build primitive meshes or generate ad-hoc STL via browser execute_javascript unless the user explicitly wants a quick local/offline draft or the primary workflow is unavailable/blocked. If the user references an already-open browser tab/page, inspect that current tab first and continue there; do not start in a new tab unless the active tab cannot complete the task. Minimize tool count and tab churn: avoid repeated list_tabs/switch_tab loops after a valid tab is established, avoid repeated DOM re-scans once a valid control is found, use CSS-valid selectors only (no :has-text in query_dom), and only call check_download_progress when you have a streamId from download_file.';
-
-const ARTIFACT_PREVIEW_GUIDANCE =
-  'ARTIFACT HANDOFF: For creation tasks (3D models, songs/audio, images/video, documents, code/files), ALWAYS show the completed result before finalizing. For file outputs, call p1_file action="view" on the generated file so the UI has a preview/resource link. Dedicated file-stream previews exist for images, videos, audio, PDFs, code/text files, and common 3D model files (.stl/.fbx/.obj/.glb/.gltf). Include the final file path/URI in respond_to_user. For email replies with generated artifacts, attach a preview image plus the deliverable files, and use the preview/file-view/browser proof toolExecutionId rather than a terminal verification command.';
-
 const ARTIFACT_COMPLETION_PROOF_GUIDANCE =
-  'ARTIFACT COMPLETION PROOF: For generated sites, HTML apps, 3D models, visual docs, images, diagrams, dashboards, and other user-facing artifacts, completion requires proof of the rendered result, not just source/content inspection. Before marking the work done or calling respond_to_user, open/render the artifact, capture or obtain a screenshot/preview image, then inspect that screenshot/image yourself with the available image reader to verify it is nonblank, shows the intended artifact, satisfies the user request, and has no obvious layout or quality problems. Judge the result like a product reviewer: it should look intentional, polished, and useful, not merely technically changed. For visual restyles/themes, verify the main visible surfaces, navigation, hero/content areas, buttons, contrast, and brand/theme consistency; do not ship a superficial hue/filter overlay or tiny badge as completion. If the screenshot shows a mediocre, partial, obscured, or low-quality result, iterate before finalizing. For HTML/site/app and 3D model deliverables, attach both the generated file and the inspected screenshot/preview when replying or handing off. If the visual proof path is blocked, use the next available proof path; if no visual proof can be produced, report the blocker instead of claiming the artifact is complete.';
-
-const AUDIO_CLIP_WORKFLOW_GUIDANCE =
-  'AUDIO CLIP WORKFLOW: When the user references a recording/audio clip/humming, discover candidate clips with p1_system action="list_speech_clips" and use returned audioPath values directly. Do NOT call p1_terminal or p1_file search/list just to locate clips. For MIDI/notes/chords/music-transcription lookups on clips, call list_speech_clips with tag filters first using tagsAny that includes has_midi, basic_pitch_ready, music_notes_detected, and likely_music. For remix/edit/promote-to-song requests like "this song", "make an EDM version", or "turn this into a song", prefer the primary matching tool path first and use recommended skills to guide the exact workflow when present; do not jump to local/offline generation unless the user explicitly asks for that or the primary web workflow fails. If clip reference is ambiguous, call p1_system action="start_audio_recording", create or keep unresolved todos that explicitly include waiting for the user to say "stop recording", then call p1_system action="request_clarification" to ask the user to perform/play the audio now and say "stop recording" when done. The clarification tool remains unresolved and returns the next user reply to the same provider invocation. Do not call end_audio_recording until the user actually replies with "stop recording". Do not infer stop from silence, timeout, elapsed time, or a guess.';
-
-const ARTICLE_TO_CREATIVE_GUIDANCE =
-  'ARTICLE-TO-CREATIVE WORKFLOW: When the user asks you to turn an article, news story, essay, or webpage into lyrics/music/creative output, first open and read the actual source content (or the attached/article text) rather than relying only on a headline or search snippet. Extract the core facts, names, places, stakes, and tone from the article body, then pass that fuller context into the generation step. If you already have lyrics from the user or from your own prior drafting step, preserve those lyrics closely when sending them to the generation tool; do not silently replace, paraphrase, or drop them unless the user asked for a rewrite, shortening, or a different lyrical treatment.';
+  'Inspect deliverables with appropriate focused checks and include useful previews or links. State remaining acceptance work honestly; hourly standup audits the records.';
 
 export const resolveOsLabel = (platform: NodeJS.Platform = process.platform): string => {
   switch (platform) {
@@ -290,6 +273,9 @@ function formatTodosForSystemPrompt(todos?: SessionTodoItem[] | null): string | 
             : 'â—‹';
     const statusLabel = `[${todo.status}]`;
     lines.push(`  ${statusIcon} ${statusLabel} ${todo.content} (id: ${todo.id})`);
+    if (todo.status !== 'completed' && todo.status !== 'cancelled') {
+      lines.push(`    ${TODO_COMPLETION_GUIDANCE}`);
+    }
   }
 
   return lines.join('\n');
@@ -623,6 +609,8 @@ export interface WorkspaceStreamsPromptInfo {
  * Options for building system prompt
  */
 export interface BuildSystemPromptOptions {
+  /** Prefix resolved from this session's workspace/team configuration, never user message text. */
+  workspaceTaskPrefix?: string | null;
   memories?: string | null;
   currentTodos?: SessionTodoItem[] | null;
   openApps?: OpenAppInfo[] | null;
@@ -966,6 +954,7 @@ export function buildSystemPromptWithAssets(
   let delegationAgents: DelegationAgent[] | null | undefined;
   let similarSessions: SimilarSession[] | null | undefined;
   let workspaceStreams: WorkspaceStreamsPromptInfo | null | undefined;
+  let workspaceTaskPrefix: string | null | undefined;
 
   if (typeof memoriesOrOptions === 'string' || memoriesOrOptions === null) {
     memories = memoriesOrOptions;
@@ -983,20 +972,10 @@ export function buildSystemPromptWithAssets(
     delegationAgents = memoriesOrOptions.delegationAgents;
     similarSessions = memoriesOrOptions.similarSessions;
     workspaceStreams = memoriesOrOptions.workspaceStreams;
+    workspaceTaskPrefix = memoriesOrOptions.workspaceTaskPrefix;
   }
 
   let basePrompt = agent.systemPrompt?.trim();
-  if (agent.orgRole === 'manager') {
-    const recoverySkill: RecommendedSkill = {
-      title: 'Manager device recovery',
-      description:
-        'Read docs/managed-manager-recovery.md before employee runtime recovery. Own prompt diagnosis of stalled employees: inspect the original run and assigned device transport, bounded logs, health, and authenticated Aglit model proxy. Use only an existing identity-verified SSH grant and its advertised actions; diagnostics do not grant repair. Preserve unrelated work, user pauses, credentials, and deployment approval requirements. Verify resumed provider attachment and real tool progress on the original task; health alone is insufficient. Use the relevant codex-skills/aglit-managed-mac-rollout/SKILL.md or codex-skills/aglit-managed-windows-rollout/SKILL.md for the assigned platform. Never infer host IDs or provision broader access from delegation.',
-    };
-    recommendedSkills = [
-      recoverySkill,
-      ...(recommendedSkills ?? []).filter(skill => skill.title !== recoverySkill.title),
-    ];
-  }
   const recommendedSkillsContent =
     formatRecommendedSkillsForSystemPrompt(recommendedSkills) || null;
   const delegationAgentsContent = formatDelegationAgentsForSystemPrompt(delegationAgents) || null;
@@ -1006,11 +985,6 @@ export function buildSystemPromptWithAssets(
   const hasSpeechTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_system');
   const hasP1FileTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_file');
   const hasP1TerminalTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_terminal');
-  const hasCreationToolSurface =
-    Array.isArray(agent.toolIds) &&
-    agent.toolIds.some(toolId =>
-      ['p1_custom', 'p1_file', 'custom_web_chatgpt', 'custom_web_meshy_ai'].includes(String(toolId))
-    );
   const assetsSection = formatAgentAssetsForPrompt(agent.assets);
   const memoriesSection = formatMemoriesForSystemPrompt(memories);
   const factsSection = formatFactsForSystemPrompt(agent.facts);
@@ -1129,8 +1103,8 @@ export function buildSystemPromptWithAssets(
   const executeToolsGuidance = 'execute_tools is disabled; call tools directly.';
   const chatTitleGuidance =
     agent.orgRole === 'manager'
-      ? 'On the first tool call of an untitled manager chat, set a descriptive title. Use createTask=false for pure delegation and routine oversight, including progress checks, unblocking, proof review, and forwarding results. Create a manager Task only for substantial own work beyond reviewing, with a distinct deliverable such as original analysis or an authored report. Reviewing multiple outcomes alone does not qualify. Preserve an existing linked task; never create a duplicate manager Task around delegated work. Reuse employee tasks for follow-ups. Assign independent outcomes once, then check progress, unblock, and review. If asked why this chat is not a Task, explain: this manager chat is a conversational command center where you can ask to create Projects or Tasks.'
-      : 'On the first tool call of an untitled chat, set a specific chat title. Do not retitle an already titled or ticketed session unless the user explicitly asks. Never use titles that start with "Continue". For trackable work, convert this chat into a Task using p1_system set_chat_title with createTask=true; reuse its linked task when one exists. Do not create a separate task or replacement chat for the objective already being handled here. For work likely to take more than a few hours, split independently useful outcomes into child tasks that one agent can implement and verify in a few hours. Each child needs a distinct result, explicit file/device ownership, dependencies, and real-product proof criteria. Keep shared prerequisites with one owner; the parent tracks progress and audits completion. Ordinary steps, recovery, validation, and reviewer follow-ups stay in their existing task.';
+      ? 'Give new chats a useful title. Delegation and routine coordination alone stay chats. Follow manager role guidance when tracking substantive own work as a Task, and name it for that actual work. Preserve the existing linked task without duplicates.'
+      : 'Give new chats a useful title, reuse the existing linked task, and track substantial work without duplicate tasks. Manager oversight stays in its existing chat; hourly standup reconciles the board.';
   const appToolDiscoveryGuidance = 'App tools appear only when installed.';
   const customToolRoutingGuidance =
     'For app/site work, prefer the matching custom tool; use the browser when none exists.';
@@ -1146,14 +1120,10 @@ export function buildSystemPromptWithAssets(
     'RECOMMENDED SKILLS: If recommended skills are present in the prompt, read them early. Use direct tools first when available, but use the recommended skills to choose the right workflow, website, selectors, and recovery steps instead of improvising brand-specific instructions from memory.';
 
   const conciseRuntimeGuidance = [
-    'Every tool call needs a 2-4 word user-facing reason and a 0-100 risk score (read/setup 0-25, reversible edits 26-75, consequential external actions 76-100). Add a direct approval request only when approval is required.',
-    'Use respond_to_user to deliver a reply and finish the current turn, or request_clarification when a concrete user answer is required. Native tool approvals keep the current process pending until resolved; replies and clarification end the turn, and the next user message resumes the same saved session. Do not add a second wait or send a completion reply merely for coordination.',
+    'Every tool call needs a concise user-facing reason and its risk score. Authorization and native approvals remain mandatory.',
+    'Use respond_to_user to end a turn with a useful reply; task completion is explicit. Ask for clarification only when a concrete user answer is needed.',
     TODO_PLANNING_GUIDANCE,
-    agent.orgRole === 'manager'
-      ? 'Pure delegation and routine oversight stay in this manager chat with createTask=false. Employee tasks already track that work. Continue any existing linked task; initialize a manager Task only for substantial own work beyond reviewing.'
-      : 'Keep createTask false only for super-simple chats such as greetings, time checks, and capability descriptions. Create a Task for research, debugging, investigation, feature work, bug fixes, delegated work, and other trackable work. Continue the current linked task or convert this chat with p1_system set_chat_title createTask=true; reuse matching active work, including the existing assigned employee task.',
-    'Never recursively create tasks for the same objective. Delegate independent outcomes when parallel progress or specialized methods save time. Give each task clear ownership and proof criteria. Queue work when device resources are busy. Ordinary steps, recovery, validation, and reviewer follow-ups stay in the existing task.',
-    'PENDING_EXECUTION means still running. Wait for it; do not duplicate, finalize, or cancel it. Repair transient runtime failures and retry.',
+    'Keep intermediate steps and results auditable. A pending execution is still running; do not duplicate it. Hourly standup reviews task status and stalled work.',
   ].join(' ');
   const parts: string[] = [];
 
@@ -1175,16 +1145,8 @@ export function buildSystemPromptWithAssets(
   if (Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_browser')) {
     parts.push(BOUNDED_BROWSER_WORKFLOW_GUIDANCE);
   }
-  parts.push(WINDOWS_STREAM_REPAIR_GUIDANCE);
   parts.push(appToolDiscoveryGuidance);
   parts.push(customToolRoutingGuidance);
-  if (isRootAgent || agent.toolIds?.some(id => id === 'p1_browser' || id === 'p1_desktop')) {
-    parts.push(ROOT_NATIVE_DIALOG_RECOVERY_GUIDANCE);
-  }
-  if (isRootAgent) {
-    parts.push(AUDIO_CLIP_WORKFLOW_GUIDANCE);
-    parts.push(ARTICLE_TO_CREATIVE_GUIDANCE);
-  }
   if (agentModeGuidance) {
     parts.push(agentModeGuidance);
   }
@@ -1198,7 +1160,7 @@ export function buildSystemPromptWithAssets(
   const displayName = resolvePromptAgentDisplayName(agent);
   if (displayName) {
     parts.push(
-      `Your name is ${displayName}. Use ${displayName} when referring to yourself. Introduce yourself only in the first assistant reply of a new conversation or when the user asks who you are; do not repeat your name in routine replies or progress updates. Do not call yourself Lucas unless that is your name.`
+      `Your name is ${displayName}. Use ${displayName} when referring to yourself. Introduce yourself only when the user asks who you are; do not repeat your name in routine replies or progress updates. Do not call yourself Lucas unless that is your name.`
     );
   }
 
@@ -1214,6 +1176,11 @@ export function buildSystemPromptWithAssets(
 
   if (basePrompt && basePrompt.length > 0) {
     parts.push(basePrompt);
+  }
+
+  const taskReferenceGuidance = formatWorkspaceTaskReferenceGuidance(workspaceTaskPrefix);
+  if (taskReferenceGuidance) {
+    parts.push(taskReferenceGuidance);
   }
 
   if (agentRiskInstructions) {
@@ -1257,10 +1224,6 @@ export function buildSystemPromptWithAssets(
     parts.push(terminalHintSection);
   }
 
-  if (!isRootAgent && hasCreationToolSurface) {
-    parts.push(IMAGE_TO_3D_GUIDANCE);
-    parts.push(ARTIFACT_PREVIEW_GUIDANCE);
-  }
   parts.push(ARTIFACT_COMPLETION_PROOF_GUIDANCE);
 
   // If evaluation is enabled, add the respond_to_user tool description to the system prompt

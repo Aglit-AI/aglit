@@ -163,6 +163,18 @@ for (const pattern of [
   if (!config.files.includes(pattern)) config.files.push(pattern);
 }
 
+// The inlined root-workspace module eagerly reads this Markdown resource next
+// to main.js. A separate file set preserves it despite the general *.md exclusion.
+const { rootSkillRuntimeResources } = require('./scripts/utils/root-skill-runtime-resources.cjs');
+for (const relativePath of rootSkillRuntimeResources) {
+  const resourceDirectory = `dist-electron/desktop-app/electron/${relativePath.slice(0, -'/SKILL.md'.length)}`;
+  config.files.push({
+    from: resourceDirectory,
+    to: resourceDirectory,
+    filter: ['SKILL.md'],
+  });
+}
+
 // The managed supervisor verifies a candidate bundle before replacing the
 // canonical app. Keep the generated identity manifest explicit: broad
 // directory globs can omit root-level files when electron-builder merges
@@ -184,11 +196,20 @@ if (!config.asarUnpack.includes(managedBuildIdentityPattern)) {
 const sqliteStorageWorkerPatterns = [
   'dist-electron/desktop-app/api/src/services/core/sqlite-storage-worker.cjs',
   'dist-electron/desktop-app/api/src/services/core/sqlite-task-list-index.cjs',
+  'dist-electron/desktop-app/api/src/services/core/sqlite-task-discovery-index.cjs',
+  'dist-electron/desktop-app/api/src/services/core/sqlite-storage-revisions.cjs',
+  'dist-electron/desktop-app/api/src/services/core/sqlite-email-routing-index.cjs',
 ];
 for (const pattern of sqliteStorageWorkerPatterns) {
   if (!config.asarUnpack.includes(pattern)) {
     config.asarUnpack.push(pattern);
   }
+}
+
+// Native tools launch standalone Node, which cannot load the Chat SDK or its
+// HTTP transport through Electron's virtual app.asar filesystem.
+for (const pattern of ['node_modules/@aglit-ai/sdk/**', 'node_modules/undici/**']) {
+  if (!config.asarUnpack.includes(pattern)) config.asarUnpack.push(pattern);
 }
 
 // The storage worker runs on standalone Node, which cannot read JS helpers from

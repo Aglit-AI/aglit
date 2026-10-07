@@ -101,8 +101,11 @@ jest.mock('./WebRTCLiveStreamWindow', () => ({
       data-stream-id={event.streamId}
     >
       <button type="button" data-testid="nested-stream-control">
-        Stream control
+        <span data-testid="nested-stream-control-label">Stream control</span>
       </button>
+      <div role="button" data-testid="nested-stream-role-control">
+        <span data-testid="nested-stream-role-control-label">Stream action</span>
+      </div>
     </div>
   ),
 }));
@@ -286,10 +289,42 @@ describe('CollapsedStreamPreview', () => {
     expect(container.querySelector('button button')).toBeNull();
     expect(container.querySelector('.stream-preview-card')?.getAttribute('role')).toBe('button');
     getByTestId('nested-stream-control').click();
+    getByTestId('nested-stream-control-label').click();
+    getByTestId('nested-stream-role-control-label').click();
     expect(onExpand).not.toHaveBeenCalled();
+    getByTestId('collapsed-webrtc-preview').click();
+    expect(onExpand).toHaveBeenCalledTimes(1);
+    onExpand.mockClear();
     (container.querySelector('.stream-preview-card') as HTMLElement).click();
     expect(onExpand).toHaveBeenCalledTimes(1);
     await cleanup();
+  });
+
+  it.each([
+    ['application', buildMeridianStream()],
+    ['desktop', buildDesktopStream()],
+  ] as const)('expands %s resources from image and label taps', async (_kind, stream) => {
+    mockLiveStreamState = { streams: { 'session-1': { [stream.streamId]: stream } } };
+    const onExpand = jest.fn();
+    const { container, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: stream.streamId,
+      displayName: 'Selected resource',
+      allowLiveWebRtcPreview: false,
+      onExpand,
+    });
+    try {
+      const label = container.querySelector('.stream-preview-label-text') as HTMLElement;
+      const frame = container.querySelector('.stream-preview-frame') as HTMLElement;
+      expect(label).not.toBeNull();
+      expect(frame).not.toBeNull();
+      label.click();
+      expect(onExpand).toHaveBeenCalledTimes(1);
+      frame.click();
+      expect(onExpand).toHaveBeenCalledTimes(2);
+    } finally {
+      await cleanup();
+    }
   });
 
   it('shows the device name and OS icon for a desktop thumbnail', async () => {
@@ -1072,7 +1107,6 @@ describe('CollapsedStreamPreview', () => {
     const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
       sessionId: 'session-1',
       streamId: 'web-stream',
-      workspaceId: 'workspace-1',
       deviceId: 'device-1',
       selected: true,
     });
@@ -1106,7 +1140,6 @@ describe('CollapsedStreamPreview', () => {
     const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
       sessionId: 'session-1',
       streamId: 'web-stream',
-      workspaceId: 'workspace-1',
       deviceId: 'device-1',
       selected: true,
     });
@@ -1159,7 +1192,6 @@ describe('CollapsedStreamPreview', () => {
     const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
       sessionId: 'session-1',
       streamId: 'desktop-stream',
-      workspaceId: 'workspace-1',
       deviceId: 'device-1',
     });
 
@@ -1182,7 +1214,6 @@ describe('CollapsedStreamPreview', () => {
     const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
       sessionId: 'session-1',
       streamId: 'desktop-stream',
-      workspaceId: 'workspace-1',
       deviceId: 'device-1',
       selected: true,
     });
@@ -1206,7 +1237,6 @@ describe('CollapsedStreamPreview', () => {
     const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
       sessionId: 'session-1',
       streamId: 'desktop-stream',
-      workspaceId: 'workspace-1',
       deviceId: 'device-1',
       selected: true,
       allowLiveWebRtcPreview: false,
@@ -1252,7 +1282,6 @@ describe('CollapsedStreamPreview', () => {
       sessionId: 'session-1',
       streamId: 'desktop-stream',
       stream: backendStream,
-      workspaceId: 'workspace-1',
       deviceId: 'device-1',
       selected: true,
     });

@@ -19,7 +19,6 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
     expect(source).toContain("provider: 'google'");
     expect(source).toContain('setPublicChatAuthSessionId(payload.sessionId)');
     expect(source).toContain('if (!savedState || savedState !== state)');
-    expect(source).toContain('if (isOAuthCallbackPending)');
   });
 
   it('runs the initial auth check for hidden background chat routes', () => {
@@ -72,7 +71,6 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
   it('does not rewrite an explicit scoped route to the same device and workspace', () => {
     expect(source).toContain("'[RemoteSurface] Skipped no-op accessible-device route'");
     expect(source).toContain('liveRoute?.deviceId === selectedDevice.deviceId');
-    expect(source).toContain('liveRoute.workspaceId === selectedWorkspaceId');
   });
 
   it('keeps every matched browser route authoritative during bootstrap', () => {
@@ -87,7 +85,6 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
   it('canonicalizes the legacy suffix-less workspace entry to the chats route', () => {
     expect(source).toContain("routeFromLocation?.routeId !== 'deviceWorkspaceHome'");
     expect(source).toContain("view: 'new-chat'");
-    expect(source).toContain('workspaceId: routeFromLocation.workspaceId');
   });
 
   it('resolves missing device and workspace scope before writing a canonical route', () => {
@@ -98,7 +95,6 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
     expect(source).toContain(
       'if (!workspaceReferenceId && effectiveDeviceId && !isConcreteChatSessionWithoutWorkspace) {'
     );
-    expect(source).toContain('workspaceId: fallbackWorkspaceId,');
   });
 
   it('removes a redundant primary workspace agent from the public URL', () => {
@@ -175,7 +171,6 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
 
   it('keeps the matched scoped URL authoritative during header refreshes', () => {
     expect(source).toContain('liveRouteDeviceId === effectiveRouteDeviceId');
-    expect(source).toContain('liveRoute.workspaceId === effectiveRouteWorkspaceId');
     expect(source).toContain('setRemoteHeaderSelectedDeviceId(liveRouteDeviceId)');
   });
 });

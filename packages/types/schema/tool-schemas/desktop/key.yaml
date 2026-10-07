@@ -13,8 +13,8 @@ $defs:
           type: string
       appId:
         type: string
-        description: Optional when windowId is provided; inferred from the target window
-          when omitted.
+        description: Use desktop for keys delivered to current OS keyboard focus, including
+          dismissal of native dialogs. Otherwise inferred from windowId when omitted.
       windowId:
         oneOf:
           - type: string
@@ -24,7 +24,12 @@ $defs:
         description: Target window id. When provided, appId can be omitted.
     required:
       - action
-      - windowId
+    anyOf:
+      - required: [ windowId ]
+      - required: [ appId ]
+        properties:
+          appId:
+            const: desktop
     additionalProperties: false
   P1DesktopKeyOutput:
     type: object

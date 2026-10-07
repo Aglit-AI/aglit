@@ -35,7 +35,6 @@ const reference = {
     employeeId: 'employee',
     sourceDeviceId: 'manager-device',
     targetDeviceId: 'employee-device',
-    workspaceId: 'workspace',
     agentId: 'employee-agent',
     originSessionId: 'manager-session',
     employeeTaskId: 'et-child',
@@ -46,8 +45,11 @@ const manager = {
   id: 'et-child',
   parentTaskId: 'manager-task',
   ticketId: 'AGLE-42',
-  workspaceId: 'workspace',
-  delegatedExecution: { role: 'manager' },
+  delegatedExecution: {
+    role: 'manager', managerEmployeeId: 'manager', managerDeviceId: 'manager-device',
+    managerAgentId: 'manager-agent', employeeId: 'employee', employeeDeviceId: 'employee-device',
+    employeeAgentId: 'employee-agent', taskId: 'et-child', originSessionId: 'manager-session',
+  },
 } as Task;
 
 test('employee task, run, session and ticket remain scoped to the employee device', () => {
@@ -73,7 +75,6 @@ test('employee task, run, session and ticket remain scoped to the employee devic
   assert.deepEqual(output._meta?.task, {
     taskId: 'et-child',
     ticketId: 'AGLE-42',
-    workspaceId: 'workspace',
     deviceId: 'manager-device',
     agentId: 'manager-agent',
     sessionId: 'manager-session',
@@ -91,17 +92,25 @@ test('employee task, run, session and ticket remain scoped to the employee devic
   assert.equal(output.content, input.content);
 });
 
-test('mismatched manager task and workspace fail closed', () => {
+test('mismatched manager task fails closed', () => {
   const input: CallToolResult = { content: [] };
   for (const change of [
     { id: 'manager-task' },
-    { workspaceId: 'other-workspace' },
-    { parentTaskId: 'wrong-parent' },
   ]) {
     assert.throws(
       () => scopeEmployeeTaskResult(input, reference, { ...manager, ...change }, 'manager-agent'),
       /persisted delegation/
     );
+  }
+});
+
+test('every immutable delegation identity mismatch fails closed', () => {
+  for (const field of Object.keys(manager.delegatedExecution!)) {
+    assert.throws(() => scopeEmployeeTaskResult(
+      { content: [] }, reference,
+      { ...manager, delegatedExecution: { ...manager.delegatedExecution!, [field]: 'unrelated' } } as Task,
+      'manager-agent'
+    ), /persisted delegation/);
   }
 });
 
@@ -116,10 +125,12 @@ test('reassigned Project is the expected canonical parent without changing deleg
       'manager-agent'
     )
   );
-  assert.throws(
+  assert.doesNotThrow(
     () => scopeEmployeeTaskResult({ content: [] }, reassignedReference, manager, 'manager-agent'),
-    /persisted delegation/
   );
+  assert.doesNotThrow(() => scopeEmployeeTaskResult(
+    { content: [] }, reference, reassignedManager, 'manager-agent'
+  ));
   assert.throws(
     () =>
       scopeEmployeeTaskResult(
@@ -135,7 +146,7 @@ test('reassigned Project is the expected canonical parent without changing deleg
   );
 });
 
-test('explicit Project removal expects no parent while legacy receipts retain their original parent', () => {
+test('Project planning changes preserve canonical task identity across historical receipts', () => {
   assert.doesNotThrow(() =>
     scopeEmployeeTaskResult(
       { content: [] },
@@ -144,7 +155,7 @@ test('explicit Project removal expects no parent while legacy receipts retain th
       'manager-agent'
     )
   );
-  assert.throws(
+  assert.doesNotThrow(
     () =>
       scopeEmployeeTaskResult(
         { content: [] },
@@ -152,7 +163,6 @@ test('explicit Project removal expects no parent while legacy receipts retain th
         manager,
         'manager-agent'
       ),
-    /persisted delegation/
   );
   assert.doesNotThrow(() =>
     scopeEmployeeTaskResult({ content: [] }, reference, manager, 'manager-agent')

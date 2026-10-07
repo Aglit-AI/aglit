@@ -56,7 +56,6 @@ interface CollapsedStreamPreviewProps {
   displayName?: string | null;
   emphasized?: boolean;
   selected?: boolean;
-  workspaceId?: string | null;
   deviceId?: string | null;
   liveSurfaceTargetRef?: RefCallback<HTMLDivElement>;
   allowLiveWebRtcPreview?: boolean;
@@ -83,12 +82,13 @@ function StreamPreviewInteractiveCard({
 }) {
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target;
-    if (
-      target instanceof Element &&
-      target !== event.currentTarget &&
-      target.closest('button, a, input, select, textarea, [role="button"]')
-    ) {
-      return;
+    if (target instanceof Element) {
+      const control = target.closest('button, a, input, select, textarea, [role="button"]');
+      // The card itself is a button. Image and label taps belong to it; only
+      // a distinct nested control (such as the audit action) owns its own click.
+      if (control && control !== event.currentTarget) {
+        return;
+      }
     }
     onExpand();
   };
@@ -163,7 +163,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   displayName,
   emphasized = false,
   selected = false,
-  workspaceId,
   deviceId,
   liveSurfaceTargetRef,
   allowLiveWebRtcPreview = true,
@@ -432,7 +431,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         stream={displayEntry}
         sessionId={displayEntry.sessionId ?? sessionId}
         agentId={displayEntry.agentId}
-        workspaceId={workspaceId}
         deviceId={deviceId}
         onClose={() => setLocalAuditOpen(false)}
       />
@@ -462,7 +460,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
                 event={displayEntry}
                 allowPreviewWebRtc={selected}
                 attachmentSessionId={displayEntry.sessionId ?? sessionId}
-                workspaceId={workspaceId}
                 deviceId={deviceId}
                 variant="preview"
                 compact

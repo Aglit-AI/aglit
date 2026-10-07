@@ -59,7 +59,272 @@ jest.mock('../../../../agent/agent-management-service', () => ({
 import { TaskTool } from './task-tool';
 import * as callerChatHistory from '../../../../chat/chat-history-service';
 
+describe('canonical project progress authorization', () => {
+  beforeEach(() => jest.clearAllMocks());
+  it('rejects missing authentication, delegated authority and unknown inputs before reading storage', async () => {
+    const getTaskForLifecycle = jest.fn();
+    const tool = new TaskTool({ getTaskForLifecycle } as any, {} as any);
+    const request = { action: 'record_project_progress', task_id: 'project', operation: 'declare_scope',
+      evidence_id: 'proof', deliverable_ids: [] };
+    for (const [args, context] of [
+      [request, undefined],
+      [request, { agentId: 'manager', sessionId: 'session', employeeTaskDelegation: {} }],
+      [{ ...request,  }, { agentId: 'manager', sessionId: 'session' }],
+    ]) expect((await tool.execute(args as any, context as any)).isError).toBe(true);
+    expect(getTaskForLifecycle).not.toHaveBeenCalled();
+    expect(mockContainerResolve).not.toHaveBeenCalled();
+    expect(mockResolveWorkspaceScope).not.toHaveBeenCalled();
+  });
+  it('rejects default workspace and configured employees without manager authority', async () => {
+    const getTaskForLifecycle = jest.fn();
+    const put = jest.fn();
+    mockContainerResolve.mockReturnValue({ put });
+    const tool = new TaskTool({ getTaskForLifecycle } as any, {} as any);
+    const request = { action: 'record_project_progress', task_id: 'project', operation: 'declare_scope',
+      evidence_id: 'proof', deliverable_ids: [] };
+    const context = { agentId: 'employee', sessionId: 'session' } as any;
+    mockResolveWorkspaceScope.mockResolvedValue({  workspaceIdSource: 'default' });
+    expect((await tool.execute(request, context)).isError).toBe(true);
+    mockResolveWorkspaceScope.mockResolvedValue({  workspaceIdSource: 'device' });
+    mockGetManagedWorkspaceDeviceAssignments.mockResolvedValue([{ agentId: 'employee', managerEmployeeId: 'manager' }]);
+    expect((await tool.execute(request, context)).isError).toBe(true);
+    expect(getTaskForLifecycle).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+});
+
 describe('TaskTool', () => {
+  it('returns the canonical original-chat link only after workspace-authorized lookup', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({  workspaceIdSource: 'device' });
+    const task = { id: 'task-link', name: 'Original conversation', status: 'active',
+      chatSessionId: 'original-session', trigger: [], sequence: { steps: [] },
+      delegatedExecution: { role: 'manager', employeeDeviceId: 'original-device', employeeAgentId: 'original-agent' },
+      createdAt: '2026-10-03T00:00:00Z', updatedAt: '2026-10-03T00:00:00Z' };
+    const service = { getTaskForLifecycle: jest.fn().mockResolvedValue(task),
+      attachCanonicalProgress: jest.fn(async (rows: any[]) => rows) };
+    const tool = new TaskTool(service as any, {} as any);
+    const read = () => tool.execute({ action: 'get', taskId: task.id }, { agentId: 'manager', sessionId: 'caller-chat' } as any);
+    const result = await read();
+    expect(result.isError).toBe(false);
+    expect(result._meta.result.chatLink).toBe("/employees/original-device/chats/task-link");
+    expect(JSON.stringify(result.content)).toContain('Open original task chat');
+    service.getTaskForLifecycle.mockResolvedValue({ ...task, chatSessionId: undefined });
+    expect((await read())._meta.result.chatLink).toBeNull();
+    service.getTaskForLifecycle.mockResolvedValue(task);
+    mockResolveWorkspaceScope.mockResolvedValue({  workspaceIdSource: 'device' });
+    const denied = await read();
+    expect(denied.isError).toBe(true);
+    expect(JSON.stringify(denied)).not.toContain('/employees/original-device');
+  });
+
+  it('forwards attention updates through the authorized canonical update', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({  defaultWorkspaceId: 'workspace' });
+    const task = { id: 'attention-task', name: 'Finish proof', status: 'active',  trigger: [], sequence: { tool: { id: 'chat', type: 'call-tool', config: { toolId: 'p1_chat', agentId: 'manager', arguments: {} } } } };
+    const updateTask = jest.fn(async (_id, updates) => ({ ...task, ...updates }));
+    const tool = new TaskTool({ getTaskForLifecycle: jest.fn().mockResolvedValue(task), getTaskForExecution: jest.fn().mockResolvedValue(task), getTask: jest.fn().mockResolvedValue(task), updateTask } as any, {} as any, { sendTaskUpdatedPushNotification: jest.fn() } as any);
+    for (const reason of ['Owner: attach working proof and mark complete', null]) {
+      const result = await tool.execute({ action: 'update', taskId: task.id, attention_reason: reason }, { agentId: 'manager' } as any);
+      if (result.isError) throw new Error(JSON.stringify(result));
+      expect(updateTask).toHaveBeenLastCalledWith(task.id, { attentionReason: reason }, undefined);
+    }
+  });
+
+  it('keeps delegated manager attention local and rejects a foreign manager or mixed execution edit', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({  defaultWorkspaceId: 'workspace' });
+    const task = { id: 'manager-gap', status: 'completed',  delegatedExecution: { role: 'manager', managerAgentId: 'manager', employeeId: 'employee', taskId: 'employee-task' } };
+    const updateTask = jest.fn(async (_id, updates) => ({ ...task, ...updates }));
+    const tool = new TaskTool({ getTaskForLifecycle: jest.fn().mockResolvedValue(task), updateTask } as any, {} as any, { sendTaskUpdatedPushNotification: jest.fn() } as any);
+    const args = { action: 'update', taskId: task.id, attention_reason: 'Owner: fix proof and complete' };
+    const accepted = await tool.execute(args, { agentId: 'manager' } as any);
+    if (accepted.isError) throw new Error(JSON.stringify(accepted));
+    expect(updateTask).toHaveBeenCalledWith(task.id, { attentionReason: args.attention_reason }, undefined);
+    updateTask.mockClear();
+    expect((await tool.execute(args, { agentId: 'foreign' } as any)).isError).toBe(true);
+    expect((await tool.execute({ ...args, description: 'Edit employee work' }, { agentId: 'manager' } as any)).isError).toBe(true);
+    expect(updateTask).not.toHaveBeenCalled();
+  });
+
+  it('filters attention before scoped pagination and preserves the reason in summaries', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({  workspaceIdSource: 'device', defaultWorkspaceId: 'workspace' });
+    const base = { status: 'active',  trigger: [], sequence: { tool: { id: 'chat', type: 'call-tool', config: {} } }, createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z' };
+    const tasks = [{ ...base, id: 'gap', attentionReason: 'Owner: fix acceptance and mark complete' }, { ...base, id: 'clean', attentionReason: null }, { ...base, id: 'foreign',  attentionReason: 'private gap' }];
+    const queryTaskList = jest.fn(async (rows: any[]) => ({ page: rows.slice(0, 1), total: rows.length, hasMore: rows.length > 1 }));
+    mockContainerResolve.mockImplementation((token: any) => token?.name === 'FileStorageManager' ? { queryTaskList } : token?.name === 'AgentManagementService' ? { getAgent: jest.fn() } : {});
+    const tool = new TaskTool({ listTasks: jest.fn().mockResolvedValue(tasks), projectTaskPageExecution: jest.fn(async rows => rows), attachCanonicalProgress: jest.fn(async rows => rows) } as any, {} as any);
+    const result = await tool.execute({ action: 'list', needs_attention: true, summary_only: true,  limit: 1 }, { agentId: 'root-agent' } as any);
+    if (result.isError) throw new Error(JSON.stringify(result));
+    expect(queryTaskList.mock.calls[0][0].map(row => row.id)).toEqual(['gap']);
+    expect(result._meta.result.tasks).toEqual([expect.objectContaining({ id: 'gap', attentionReason: tasks[0].attentionReason })]);
+  });
+
+  it('reads a listed historical Completed record without executable admission and denies foreign scope', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({  workspaceIdSource: 'device' });
+    const task = { id: 'historical-completed', name: 'Extension diagnostics', status: 'completed',
+      delegatedExecution: { role: 'manager', managerAgentId: 'manager', employeeId: 'missing-mirror' },
+       trigger: [], sequence: { steps: [] },
+      createdAt: '2026-10-03T00:00:00Z', updatedAt: '2026-10-03T00:00:00Z' };
+    const progress = { percentageComplete: null, reason: 'original_acceptance_scope_unavailable' };
+    const taskService = {
+      getTaskForLifecycle: jest.fn().mockResolvedValue(task),
+      getTaskForExecution: jest.fn().mockResolvedValue(null),
+      attachCanonicalProgress: jest.fn(async (tasks: any[]) => tasks.map(row => ({ ...row, percentageComplete: null, progress }))),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+    const result = await tool.execute({ action: 'get', taskId: task.id }, { agentId: 'manager', sessionId: 'manager-chat' } as any);
+    expect(result.isError).toBe(false);
+    expect(result._meta.result.task).toEqual(expect.objectContaining({ id: task.id, status: 'completed', percentageComplete: null, progress }));
+    expect(taskService.getTaskForLifecycle).toHaveBeenCalledWith(task.id, 'workspace');
+    expect(taskService.getTaskForExecution).not.toHaveBeenCalled();
+    taskService.attachCanonicalProgress.mockClear();
+    mockResolveWorkspaceScope.mockResolvedValue({  workspaceIdSource: 'device' });
+    const denied = await tool.execute({ action: 'get', taskId: task.id }, { agentId: 'manager', sessionId: 'manager-chat' } as any);
+    expect(denied.isError).toBe(true);
+    expect(taskService.attachCanonicalProgress).not.toHaveBeenCalled();
+  });
+
+  it('opts an authorized existing hourly task into its persistent report chat without replacing its sequence', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({  defaultWorkspaceId: 'workspace-report' });
+    const existingTask = { id: 'hourly-task', name: 'Team Standup', status: 'active',
+      chatSessionId: 'existing-chat', sequence: { tool: { id: 'report', type: 'call-tool', config: {
+        toolId: 'p1_chat', agentId: 'manager', arguments: { action: 'send_message', message: 'Review outcomes.' },
+      } } } };
+    const taskService = { getTaskForExecution: jest.fn().mockResolvedValue(existingTask), getTask: jest.fn().mockResolvedValue(existingTask), updateTask: jest.fn().mockImplementation(async (_id, updates) => ({ ...existingTask, ...updates })) };
+    const tool = new TaskTool(taskService as any, {} as any, { sendTaskUpdatedPushNotification: jest.fn().mockResolvedValue(undefined) } as any);
+    const result = await tool.execute({ action: 'update', taskId: existingTask.id, reportHandoffPolicy: 'hourly_persistent_chat' }, { agentId: 'manager' } as any);
+    if (result.isError) throw new Error(JSON.stringify(result));
+    expect(result.isError).toBe(false);
+    expect(taskService.updateTask).toHaveBeenCalledWith(existingTask.id, { reportHandoffPolicy: 'hourly_persistent_chat' }, undefined);
+    expect(existingTask.chatSessionId).toBe('existing-chat');
+  });
+
+  it('resolves Project references before filtered pagination without exposing foreign ancestry', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceIdSource: 'device',
+      defaultWorkspaceId: 'managed-workspace',
+    });
+    const project = {
+      id: 'project',
+      name: 'Authorized Project',
+      kind: 'project',
+      status: 'draft',
+    };
+    const parent = {
+      id: 'ordinary-parent',
+      name: 'Retired parent',
+      chatSessionId: 'parent-session',
+      parentTaskId: project.id,
+      status: 'completed',
+    };
+    const child = {
+      id: 'child',
+      name: 'Original child',
+      parentTaskId: 'parent-session',
+      status: 'paused',
+      trigger: [],
+      sequence: { tool: { id: 'chat', type: 'call-tool', config: {} } },
+      createdAt: '2026-09-01T00:00:00Z',
+      updatedAt: '2026-09-01T00:00:00Z',
+    };
+    const denied = {
+      ...project,
+      id: 'denied-project',
+      name: 'Foreign Project',
+    };
+    const missing = { ...child, id: 'unresolved', parentTaskId: denied.id };
+    const queryTaskList = jest.fn().mockImplementation(async (tasks: any[]) => ({
+      page: tasks.filter(task => task.id === child.id || task.id === missing.id),
+      total: 2,
+      hasMore: false,
+    }));
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') return { queryTaskList };
+      if (token?.name === 'AgentManagementService') return { getAgent: jest.fn() };
+      return {};
+    });
+    const originals = [project, parent, child, denied, missing];
+    const before = JSON.stringify(originals);
+    const tool = new TaskTool(
+      { listTasks: jest.fn().mockResolvedValue(originals),
+        projectTaskPageExecution: jest.fn(async (rows: any[]) => rows),
+        attachCanonicalProgress: jest.fn(async (rows: any[]) => rows),
+      } as any,
+      {} as any
+    );
+    const result = await tool.execute(
+      { action: 'list', kind: 'task', limit: 2,  },
+      { agentId: 'root-agent' } as any
+    );
+    expect(result.isError).toBe(false);
+    expect((result._meta?.result as any).tasks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: child.id,
+          parentTaskId: 'parent-session',
+          projectReference: {
+            status: 'project',
+            parentKind: 'task',
+            parentId: parent.id,
+            projectId: project.id,
+            projectName: project.name,
+          },
+        }),
+        expect.objectContaining({ id: missing.id, projectReference: { status: 'unavailable' } }),
+      ])
+    );
+    expect(JSON.stringify(originals)).toBe(before);
+    expect(queryTaskList.mock.calls[0][0]).not.toContain(project);
+    expect(queryTaskList.mock.calls[0][0]).not.toContain(denied);
+  });
+
+  it('resolves exact Project references through authorized original aliases without listing all tasks', async () => {
+    const project = {
+      id: 'project',
+      kind: 'project',
+      name: 'Authorized Project',
+    };
+    const parent = {
+      id: 'parent',
+      kind: 'task',
+      parentTaskId: project.id,
+    };
+    const child = {
+      id: 'child',
+      name: 'Original child',
+      status: 'paused',
+      parentTaskId: 'legacy-parent-alias',
+      trigger: [],
+      sequence: { tool: { id: 'chat', type: 'call-tool', config: {} } },
+      createdAt: '2026-09-01T00:00:00Z',
+      updatedAt: '2026-09-01T00:00:00Z',
+    };
+    const listTasks = jest.fn();
+    const tool = new TaskTool({ listTasks, attachCanonicalProgress: jest.fn(async (rows: any[]) => rows) } as any, {} as any);
+    const resolve = jest
+      .fn()
+      .mockImplementation(
+        async (id: string) =>
+          (({ child, 'legacy-parent-alias': parent, project }) as any)[id] ?? null
+      );
+    (tool as any).resolveAccessibleTask = resolve;
+    const result = await (tool as any).getTask({ taskId: child.id });
+    expect(result.isError).toBe(false);
+    expect((result._meta?.result as any).task).toMatchObject({
+      id: child.id,
+      parentTaskId: 'legacy-parent-alias',
+      projectReference: {
+        status: 'project',
+        parentId: parent.id,
+        parentKind: 'task',
+        projectId: project.id,
+      },
+    });
+    expect(listTasks).not.toHaveBeenCalled();
+    expect(resolve.mock.calls.map(call => call[0])).toEqual([
+      'child',
+      'legacy-parent-alias',
+      'project',
+    ]);
+  });
   it.each(['employee-agent', 'other-agent', undefined])(
     'limits participant mutation to the task owner: %s',
     async callerAgentId => {
@@ -70,14 +335,12 @@ describe('TaskTool', () => {
         id: 'owned-task',
         name: 'Owned task',
         status: 'active',
-        workspaceId: 'managed-workspace',
         chatSessionId: 'owned-chat',
         trigger: [],
         sequence: { tool: { config: { agentId: 'employee-agent' } } },
       };
       mockResolveWorkspaceScope.mockResolvedValue({
-        workspaceId: 'managed-workspace',
-        workspaceIdSource: 'session',
+        workspaceIdSource: 'device',
         defaultWorkspaceId: 'managed-workspace',
       });
       mockContainerResolve.mockImplementation((token: { name?: string }) =>
@@ -122,8 +385,7 @@ describe('TaskTool', () => {
 
   it('allows an employee agent to resume the task owned by its current chat session', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: 'managed-workspace',
-      workspaceIdSource: 'session',
+      workspaceIdSource: 'device',
       defaultWorkspaceId: 'managed-workspace',
     });
     mockGetManagedWorkspaceDeviceAssignments.mockResolvedValue([
@@ -144,7 +406,6 @@ describe('TaskTool', () => {
       id: 'owned-task',
       name: 'Owned task',
       status: 'paused',
-      workspaceId: 'managed-workspace',
       chatSessionId: 'owned-session',
       trigger: [],
       sequence: { steps: [] },
@@ -165,8 +426,7 @@ describe('TaskTool', () => {
 
   it('keeps employee task resume denied outside the owning chat session', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: 'managed-workspace',
-      workspaceIdSource: 'session',
+      workspaceIdSource: 'device',
       defaultWorkspaceId: 'managed-workspace',
     });
     mockGetManagedWorkspaceDeviceAssignments.mockResolvedValue([
@@ -187,7 +447,6 @@ describe('TaskTool', () => {
       id: 'other-task',
       name: 'Other task',
       status: 'paused',
-      workspaceId: 'managed-workspace',
       chatSessionId: 'other-session',
       trigger: [],
       sequence: { steps: [] },
@@ -212,12 +471,12 @@ describe('TaskTool', () => {
       id: 'et-existing',
       name: 'Existing employee task',
       status: 'active',
-      workspaceId: 'managed-workspace',
       delegatedExecution: { role: 'employee' },
       trigger: [],
       sequence: { steps: [] },
     };
     const taskService = {
+      attachCanonicalProgress: jest.fn(async (rows: any[]) => rows),
       listTaskRuns: jest.fn().mockResolvedValue([
         {
           id: 'already-running',
@@ -247,7 +506,6 @@ describe('TaskTool', () => {
       id: 'legacy-task',
       name: 'Legacy task',
       status: 'active',
-      workspaceId: 'workspace-agent-home',
       trigger: [],
       sequence: { steps: [] },
     };
@@ -266,7 +524,7 @@ describe('TaskTool', () => {
       getTaskForExecution: jest.fn().mockResolvedValue(executableTask),
     };
     const tool = new TaskTool(taskService as any, {} as any);
-    const args = { workspaceId: 'workspace-agent-home' } as any;
+    const args = {  } as any;
 
     await expect((tool as any).resolveAccessibleTask('legacy-task', args)).resolves.toBe(
       lifecycleTask
@@ -280,7 +538,6 @@ describe('TaskTool', () => {
 
   it('stops provider ownership when an update makes a task terminal', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: 'workspace-agent-home',
       defaultWorkspaceId: 'workspace-agent-home',
     });
     const stopTaskForTerminalStatus = jest.fn().mockResolvedValue({
@@ -298,7 +555,6 @@ describe('TaskTool', () => {
       id: 'task-terminal-update',
       name: 'Terminal task',
       status: 'active',
-      workspaceId: 'workspace-agent-home',
       trigger: [],
     };
     const taskService = {
@@ -310,7 +566,7 @@ describe('TaskTool', () => {
 
     const result = await tool.execute(
       { action: 'update', taskId: existingTask.id, status: 'completed' } as any,
-      { agentId: 'root-agent', workspaceId: 'workspace-agent-home' } as any
+      { agentId: 'root-agent',  } as any
     );
 
     expect(result.isError).toBe(false);
@@ -330,7 +586,6 @@ describe('TaskTool', () => {
 
   it('does not finalize an existing paused run when promoting Project metadata', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: 'workspace-agent-home',
       defaultWorkspaceId: 'workspace-agent-home',
     });
     const stopTaskForTerminalStatus = jest.fn();
@@ -346,7 +601,6 @@ describe('TaskTool', () => {
       status: 'paused',
       latestRunStatus: 'running',
       latestRunChatSessionId: 'existing-chat',
-      workspaceId: 'workspace-agent-home',
       trigger: [],
     };
     const promotedTask = { ...existingTask, kind: 'project' };
@@ -359,7 +613,7 @@ describe('TaskTool', () => {
 
     const result = await tool.execute(
       { action: 'update', taskId: existingTask.id, kind: 'project' } as any,
-      { agentId: 'root-agent', workspaceId: 'workspace-agent-home' } as any
+      { agentId: 'root-agent',  } as any
     );
 
     expect(result.isError).toBe(false);
@@ -375,7 +629,6 @@ describe('TaskTool', () => {
 
   it('preserves terminal cleanup when the post-completion reviewer fails to run', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: 'workspace-agent-home',
       defaultWorkspaceId: 'workspace-agent-home',
     });
     const stopTaskForTerminalStatus = jest.fn();
@@ -389,7 +642,6 @@ describe('TaskTool', () => {
       id: 'task-proof-rejected',
       name: 'Verify reconnect workflow',
       status: 'active',
-      workspaceId: 'workspace-agent-home',
       trigger: [],
     };
     const taskService = {
@@ -409,7 +661,7 @@ describe('TaskTool', () => {
 
     const result = await tool.execute(
       { action: 'update', taskId: existingTask.id, status: 'completed' } as any,
-      { agentId: 'root-agent', workspaceId: 'workspace-agent-home' } as any
+      { agentId: 'root-agent',  } as any
     );
 
     expect(result.isError).toBe(false);
@@ -419,23 +671,21 @@ describe('TaskTool', () => {
     );
   });
 
-  it('requires the owning session to complete through the exact respond_to_user handoff', async () => {
+  it('allows an authorized owning session to update task status independently of replying', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: 'workspace-agent-home',
       defaultWorkspaceId: 'workspace-agent-home',
     });
     const existingTask = {
       id: 'task-owning-session-terminal-update',
       name: 'Owning session task',
       status: 'active',
-      workspaceId: 'workspace-agent-home',
       chatSessionId: 'task-owning-session',
       trigger: [],
     };
     const taskService = {
       getTaskForExecution: jest.fn().mockResolvedValue(existingTask),
       getTask: jest.fn().mockResolvedValue(existingTask),
-      updateTask: jest.fn(),
+      updateTask: jest.fn().mockResolvedValue({ ...existingTask, status: 'completed' }),
     };
     const tool = new TaskTool(taskService as any, {} as any);
 
@@ -446,17 +696,15 @@ describe('TaskTool', () => {
         status: 'completed',
         _contextSessionId: existingTask.chatSessionId,
       } as any,
-      { agentId: 'root-agent', workspaceId: 'workspace-agent-home' } as any
+      { agentId: 'root-agent',  } as any
     );
 
-    expect(result.isError).toBe(true);
-    expect(JSON.stringify(result)).toContain('respond_to_user');
-    expect(taskService.updateTask).not.toHaveBeenCalled();
+    expect(result.isError).toBe(false);
+    expect(taskService.updateTask).toHaveBeenCalled();
   });
 
   it('fails get when the resolved task data is empty instead of returning a successful empty object', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: undefined,
       defaultWorkspaceId: undefined,
     });
     mockContainerResolve.mockImplementation((token: { name?: string }) => {
@@ -492,7 +740,6 @@ describe('TaskTool', () => {
 
   it('creates tasks in the current agent workspace when no explicit workspace is provided', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
     });
 
@@ -500,7 +747,6 @@ describe('TaskTool', () => {
       getAgent: jest.fn().mockResolvedValue({
         id: 'workspace-agent',
         managedSource: {
-          workspaceId: 'workspace-agent-home',
         },
       }),
     };
@@ -521,6 +767,7 @@ describe('TaskTool', () => {
         id: 'task-123',
         status: payload.status || 'draft',
         ...payload,
+        chatSessionId: 'new-task-session',
       })),
     };
 
@@ -558,8 +805,6 @@ describe('TaskTool', () => {
         name: 'Agent-created task',
         description: 'Continue the mobile QA work.',
         requestedByEmail: 'owner@aglit.ai',
-        workspaceId: 'workspace-agent-home',
-        chatSessionId: 'creating-session',
         source: 'workspace:workspace-agent-home',
         sequence: expect.objectContaining({
           tool: expect.objectContaining({
@@ -580,16 +825,17 @@ describe('TaskTool', () => {
             }),
           }),
         }),
-      })
+      }),
+      undefined
     );
+    expect(taskService.createTask.mock.calls[0]?.[0]).not.toHaveProperty('chatSessionId');
     expect(sendTaskCreatedPushNotification).toHaveBeenCalledWith(
       'workspace-agent',
       'Aglit AI',
       'task-123',
       'Agent-created task',
       expect.objectContaining({
-        workspaceId: 'workspace-agent-home',
-        sessionId: 'creating-session',
+        sessionId: 'new-task-session',
         toolReason: 'Track the requested mobile QA follow-up.',
         allowedNotificationRecipientEmails: ['owner@aglit.ai'],
         accessToken: 'create-request-token',
@@ -605,7 +851,6 @@ describe('TaskTool', () => {
     ['   ', 'Audit proof\n\nConfirm the employee handoff.'],
   ])('delivers the delegated first message for handoff %j', async (delegationMessage, expected) => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: 'managed-workspace',
       defaultWorkspaceId: 'managed-workspace',
       workspaceIdSource: 'explicit',
     });
@@ -620,7 +865,6 @@ describe('TaskTool', () => {
     const delegation = {
       managerEmployeeId: 'manager',
       employeeId: 'employee',
-      workspaceId: 'managed-workspace',
       employeeTaskId: 'delegated-task',
       agentId: 'employee-agent',
     };
@@ -657,7 +901,6 @@ describe('TaskTool', () => {
 
   it('repairs legacy root-agent placeholder chat sequences when updating task objectives', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: 'workspace-agent-home',
       defaultWorkspaceId: 'workspace-agent-home',
     });
 
@@ -666,7 +909,6 @@ describe('TaskTool', () => {
       name: 'Old placeholder task',
       description: '',
       status: 'active',
-      workspaceId: 'workspace-agent-home',
       sequence: {
         tool: {
           id: 'legacy-node',
@@ -739,7 +981,6 @@ describe('TaskTool', () => {
 
   it('keeps generated chat execution prompts aligned with updated task objectives', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: 'workspace-agent-home',
       defaultWorkspaceId: 'workspace-agent-home',
     });
     const existingTask = {
@@ -747,7 +988,6 @@ describe('TaskTool', () => {
       name: 'Validate notifications',
       description: 'Use the old deployment state.',
       status: 'active',
-      workspaceId: 'workspace-agent-home',
       sequence: {
         tool: {
           id: 'task-chat-node',
@@ -807,7 +1047,6 @@ describe('TaskTool', () => {
 
   it('keeps task status changes silent so respond_to_user owns completion notifications', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: 'workspace-agent-home',
       defaultWorkspaceId: 'workspace-agent-home',
     });
     const existingTask = {
@@ -815,7 +1054,6 @@ describe('TaskTool', () => {
       name: 'Finish standalone work',
       description: 'Complete the requested work.',
       status: 'active',
-      workspaceId: 'workspace-agent-home',
       sequence: {
         tool: {
           id: 'run-work',
@@ -858,7 +1096,6 @@ describe('TaskTool', () => {
 
   it('prefers the current agent workspace over the default workspace fallback', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: 'default-workspace',
       defaultWorkspaceId: 'default-workspace',
       workspaceIdSource: 'default',
     });
@@ -867,7 +1104,6 @@ describe('TaskTool', () => {
       getAgent: jest.fn().mockResolvedValue({
         id: 'workspace-agent',
         managedSource: {
-          workspaceId: 'agent-workspace',
         },
       }),
     };
@@ -910,7 +1146,6 @@ describe('TaskTool', () => {
     });
     expect(taskService.createTask).toHaveBeenCalledWith(
       expect.objectContaining({
-        workspaceId: 'agent-workspace',
         source: 'workspace:agent-workspace',
       })
     );
@@ -918,7 +1153,6 @@ describe('TaskTool', () => {
 
   it('keeps an explicit workspace override when provided', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: 'explicit-workspace',
       defaultWorkspaceId: 'explicit-workspace',
       workspaceIdSource: 'explicit',
     });
@@ -950,7 +1184,6 @@ describe('TaskTool', () => {
     const result = await tool.execute(
       {
         action: 'create',
-        workspaceId: 'explicit-workspace',
         name: 'Explicit workspace task',
         status: 'draft',
         trigger: [],
@@ -964,7 +1197,6 @@ describe('TaskTool', () => {
     expect(agentManagementService.getAgent).not.toHaveBeenCalled();
     expect(taskService.createTask).toHaveBeenCalledWith(
       expect.objectContaining({
-        workspaceId: 'explicit-workspace',
         source: 'workspace:explicit-workspace',
       })
     );
@@ -972,7 +1204,6 @@ describe('TaskTool', () => {
 
   it('passes normalized notification recipient settings into created tasks', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: 'explicit-workspace',
       defaultWorkspaceId: 'explicit-workspace',
       workspaceIdSource: 'explicit',
     });
@@ -1000,7 +1231,6 @@ describe('TaskTool', () => {
     const result = await tool.execute(
       {
         action: 'create',
-        workspaceId: 'explicit-workspace',
         name: 'Recipient-aware task',
         status: 'draft',
         trigger: [],
@@ -1031,7 +1261,6 @@ describe('TaskTool', () => {
     'inherits task requester from trusted caller %j',
     async (config, taskEmail, explicitEmail, expected) => {
       mockResolveWorkspaceScope.mockResolvedValue({
-        workspaceId: 'workspace',
         defaultWorkspaceId: 'workspace',
         workspaceIdSource: 'explicit',
       });
@@ -1069,7 +1298,6 @@ describe('TaskTool', () => {
 
   it('resolves task ticket ids for task lookups inside workspace scope', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: 'aglit',
       defaultWorkspaceId: 'aglit',
       workspaceIdSource: 'explicit',
     });
@@ -1086,7 +1314,6 @@ describe('TaskTool', () => {
       resolveTaskByTicketId: jest.fn().mockResolvedValue({
         id: 'task-agle-501',
         ticketId: 'AGLE-501',
-        workspaceId: 'aglit',
         name: 'Fix mobile fullscreen desktop stream landscape',
         description: 'Finish physical iPhone validation.',
         categories: [],
@@ -1103,7 +1330,6 @@ describe('TaskTool', () => {
     const result = await tool.execute(
       {
         action: 'get',
-        workspaceId: 'aglit',
         taskId: 'AGLE-501',
       },
       { agentId: 'aglit-agle-agent' } as any
@@ -1122,7 +1348,6 @@ describe('TaskTool', () => {
 
   it('defaults task runs to normal approval mode when autoApproveTools is omitted', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
     });
 
@@ -1184,7 +1409,6 @@ describe('TaskTool', () => {
 
   it('honors focus=false for OS focus without adding a task chat opt-out flag', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
     });
 
@@ -1238,7 +1462,6 @@ describe('TaskTool', () => {
 
   it('does not turn stored notification recipients into email reply context for a manual run', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
     });
 
@@ -1267,7 +1490,6 @@ describe('TaskTool', () => {
         id: 'task-recipient-run',
         name: 'Run recipient-aware task',
         status: 'active',
-        workspaceId: 'default-workspace',
         requestedByEmail: 'stored-requester@example.com',
         allowedNotificationRecipientEmails: ['stored-member@example.com'],
         sequence: {
@@ -1304,7 +1526,6 @@ describe('TaskTool', () => {
 
   it('preserves explicit task autopilot metadata', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
     });
 
@@ -1374,7 +1595,6 @@ describe('TaskTool', () => {
 
   it('does not inherit top-level sessionId for explicit create-chat task runs', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
     });
 
@@ -1441,7 +1661,6 @@ describe('TaskTool', () => {
 
   it('never reuses the caller session for a task run and returns structured recovery state', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
     });
     const scheduler = {
@@ -1498,7 +1717,6 @@ describe('TaskTool', () => {
 
   it('returns compact run status without internal execution graphs or logs', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
     });
     const run = {
@@ -1558,7 +1776,6 @@ describe('TaskTool', () => {
 
   it('returns the task sequence agent for task runs', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
     });
 
@@ -1618,7 +1835,6 @@ describe('TaskTool', () => {
 
   it('prefers an explicit current task id even when objective text is weak', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
     });
 
@@ -1635,7 +1851,6 @@ describe('TaskTool', () => {
         id: 'task-current',
         ticketId: 'DEF-7',
         chatSessionId: 'session-current',
-        workspaceId: 'default-workspace',
         name: 'Repair canary rollout validation',
         description: 'Continue managed device validation.',
         categories: ['Deploy'],
@@ -1650,7 +1865,6 @@ describe('TaskTool', () => {
           id: 'task-current',
           ticketId: 'DEF-7',
           chatSessionId: 'session-current',
-          workspaceId: 'default-workspace',
           name: 'Repair canary rollout validation',
           description: 'Continue managed device validation.',
           categories: ['Deploy'],
@@ -1686,7 +1900,6 @@ describe('TaskTool', () => {
 
   it('continues the latest non-cancelled historical session and repairs the task binding', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
     });
     const continueTaskRun = jest.fn().mockResolvedValue({
@@ -1704,7 +1917,6 @@ describe('TaskTool', () => {
       id: 'task-interrupted',
       ticketId: 'DEF-8',
       chatSessionId: 'cancelled-fresh-session',
-      workspaceId: 'default-workspace',
       name: 'Finish interrupted validation',
       status: 'active',
       trigger: [],
@@ -1774,7 +1986,6 @@ describe('TaskTool', () => {
 
   it('queues employee_instructions while showing only user_summary', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
     });
     const continueTaskRun = jest.fn().mockResolvedValue({
@@ -1794,7 +2005,6 @@ describe('TaskTool', () => {
       id: 'task-interrupted',
       ticketId: 'DEF-8',
       chatSessionId: 'original-task-session',
-      workspaceId: 'default-workspace',
       name: 'Finish interrupted validation',
       status: 'active',
       trigger: [],
@@ -1852,7 +2062,6 @@ describe('TaskTool', () => {
 
   it('returns create_new when no unfinished task matches', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
     });
 
@@ -1867,7 +2076,6 @@ describe('TaskTool', () => {
       listTasks: jest.fn().mockResolvedValue([
         {
           id: 'task-old',
-          workspaceId: 'default-workspace',
           name: 'Fix unrelated billing export',
           description: 'Completed old accounting export task.',
           categories: ['Billing'],
@@ -1900,7 +2108,6 @@ describe('TaskTool', () => {
 
   it('refuses to create a replacement when an explicit continuation id does not match', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
     });
     mockContainerResolve.mockImplementation((token: { name?: string }) => {
@@ -1936,7 +2143,6 @@ describe('TaskTool', () => {
 
   it('uses the bounded fast task list path by default for list actions', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
     });
     mockContainerResolve.mockImplementation((token: { name?: string }) => {
@@ -1949,7 +2155,6 @@ describe('TaskTool', () => {
       listTasks: jest.fn().mockResolvedValue([
         {
           id: 'task-fast-list',
-          workspaceId: 'default-workspace',
           name: 'Bounded list validation',
           description: 'Ensure task listing avoids deep run hydration.',
           categories: ['Validation'],
@@ -1994,7 +2199,6 @@ describe('TaskTool', () => {
 
   it('paginates task lists before materializing output', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
     });
     mockContainerResolve.mockImplementation((token: { name?: string }) => {
@@ -2005,7 +2209,6 @@ describe('TaskTool', () => {
       listTasks: jest.fn().mockResolvedValue(
         Array.from({ length: 75 }, (_, index) => ({
           id: `task-${index}`,
-          workspaceId: 'default-workspace',
           name: `Task ${index}`,
           status: 'active',
           trigger: [],

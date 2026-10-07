@@ -12,9 +12,13 @@ $defs:
       agent_id:
         type: string
         description: Agent ID.
+      task_id:
+        type: string
+        minLength: 1
+        description: Existing task UUID or full public ticket ID. Resolves its bound chat in the caller workspace; never creates or runs a task.
       session_id:
         type: string
-        description: Session ID.
+        description: Existing session ID or task UUID/full public ticket ID.
   P1ChatRefreshOutput:
     type: object
     additionalProperties: false

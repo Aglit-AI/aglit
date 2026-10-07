@@ -30,6 +30,8 @@ const readDevLauncherOwner = () => {
     return {
       pid: Number(parsed.pid),
       watcherId: typeof parsed.watcherId === 'string' ? parsed.watcherId : '',
+      startedAt: parsed.startedAt,
+      controllerPath: parsed.controllerPath,
     };
   } catch {
     return null;
@@ -50,6 +52,22 @@ const releaseDevLauncherLock = () => {
   ownsDevLauncherLock = false;
 };
 
+const retainDevLauncherController = controllerPath => {
+  const owner = readDevLauncherOwner();
+  if (!ownsDevLauncherLock || owner?.pid !== process.pid) {
+    throw new Error('Development controller owner lease is unavailable');
+  }
+  const nextPath = path.join(devLauncherLockDir, `owner-${process.pid}.next.json`);
+  try {
+    fs.writeFileSync(nextPath, JSON.stringify({ ...owner, controllerPath }));
+    fs.renameSync(nextPath, devLauncherOwnerPath);
+  } finally {
+    try {
+      fs.unlinkSync(nextPath);
+    } catch {}
+  }
+};
+
 const acquireDevLauncherLock = () => {
   const watcherId = String(process.env.AGLIT_DEV_ELECTRON_WATCHER_ID || '').trim();
   for (let attempt = 0; attempt < 80; attempt += 1) {
@@ -57,7 +75,12 @@ const acquireDevLauncherLock = () => {
       fs.mkdirSync(devLauncherLockDir);
       fs.writeFileSync(
         devLauncherOwnerPath,
-        JSON.stringify({ pid: process.pid, watcherId, startedAt: new Date().toISOString() })
+        JSON.stringify({
+          pid: process.pid,
+          watcherId,
+          startedAt: new Date().toISOString(),
+          controllerPath: args[0],
+        })
       );
       ownsDevLauncherLock = true;
       return true;
@@ -313,26 +336,66 @@ const handleControllerMessage = async (child, message) => {
   }
   if (
     message?.type === 'development-controller-result' &&
-    message.id === pendingControllerReady?.result.id
+    message.id === pendingControllerReady?.request.id
   ) {
     const completed = pendingControllerReady;
     pendingControllerReady = null;
-    if (message.success === true) loadedControllerFingerprint = completed.fingerprint;
-    sendToWatcher(
-      message.success === true
-        ? completed.result
-        : {
-            ...completed.result,
-            success: false,
-            error: message.error || 'Controller handoff failed',
-          }
-    );
+    if (message.success !== true) {
+      pendingGeneration = null;
+      try {
+        retainDevLauncherController(completed.priorControllerPath);
+      } catch (error) {
+        console.warn(`[launch-electron] Could not restore controller retention: ${error.message}`);
+      }
+      sendToWatcher({
+        type: 'development-generation-result',
+        id: completed.request.id,
+        success: false,
+        error: message.error || 'Controller handoff failed',
+      });
+      return;
+    }
+    loadedControllerFingerprint = completed.fingerprint;
+    args[0] = completed.controllerPath;
+    env.AGLIT_ELECTRON_DIST_DIR = path.resolve(path.dirname(args[0]), '../..');
+    if (!child.connected) {
+      pendingGeneration = null;
+      sendToWatcher({
+        type: 'development-generation-result',
+        id: completed.request.id,
+        success: false,
+        error: 'Controller disconnected before runtime replacement',
+      });
+      return;
+    }
+    try {
+      child.send(completed.request, error => {
+        if (!error || pendingGeneration?.id !== completed.request.id) return;
+        pendingGeneration = null;
+        sendToWatcher({
+          type: 'development-generation-result',
+          id: completed.request.id,
+          success: false,
+          error: error.message,
+        });
+      });
+    } catch (error) {
+      pendingGeneration = null;
+      sendToWatcher({
+        type: 'development-generation-result',
+        id: completed.request.id,
+        success: false,
+        error: error.message,
+      });
+    }
     return;
   }
+  if (message?.type === 'development-controller-result') return;
   if (message?.type !== 'development-generation-result' || message.id !== pendingGeneration?.id) {
     sendToWatcher(message);
     return;
   }
+  if (pendingControllerReady) return;
   const replacement = pendingGeneration;
   pendingGeneration = null;
   if (message.success === false) {
@@ -342,37 +405,7 @@ const handleControllerMessage = async (child, message) => {
   // Never relaunch the old controller after its build becomes retirement-eligible.
   args[0] = replacement.controllerPath;
   env.AGLIT_ELECTRON_DIST_DIR = path.resolve(path.dirname(args[0]), '../..');
-  if (!replacement.changed) {
-    sendToWatcher(message);
-    return;
-  }
-  pendingControllerReady = { result: message, fingerprint: replacement.fingerprint };
-  try {
-    // Preserve the live-publisher restart guard: there is no process-restart
-    // branch, including for legacy controllers. The exact IPC child keeps its
-    // Electron owner while preflighting and adopting the replacement service.
-    if (controllerHandoffVersion < 1 || !child.connected) {
-      throw new Error('Controller does not support publisher-preserving standby handoff');
-    }
-    child.send(
-      {
-        type: 'replace-development-controller',
-        id: message.id,
-        entryPath: replacement.controllerPath,
-      },
-      error => {
-        if (error && pendingControllerReady?.result.id === message.id) {
-          pendingControllerReady = null;
-          sendToWatcher({ ...message, success: false, error: error.message });
-        }
-      }
-    );
-  } catch (error) {
-    // Keep the selected entry even on transport uncertainty; never silently
-    // substitute old controller bytes after a successful runtime selection.
-    pendingControllerReady = null;
-    sendToWatcher({ ...message, success: false, error: error.message });
-  }
+  sendToWatcher(message);
 };
 
 function resetRelaunchWindowIfNeeded(nowMs) {
@@ -420,14 +453,7 @@ function spawnElectron() {
   console.log(`[launch-electron] Spawned Electron pid=${currentChild.pid ?? 'unknown'}`);
   currentChild.on('exit', (code, signal) => {
     controllerHandoffVersion = 0;
-    if (pendingControllerReady) {
-      sendToWatcher({
-        ...pendingControllerReady.result,
-        success: false,
-        error: 'Controller owner exited before handoff readiness',
-      });
-      pendingControllerReady = null;
-    }
+    pendingControllerReady = null;
     if (pendingGeneration) {
       sendToWatcher({
         type: 'development-generation-result',
@@ -466,8 +492,43 @@ process.on('message', message => {
   if (message?.type === 'replace-development-generation') {
     try {
       if (!currentChild?.connected) throw new Error('Development controller is disconnected');
-      pendingGeneration = prepareControllerReplacement(message);
+      const replacement = prepareControllerReplacement(message);
+      pendingGeneration = replacement;
+      if (replacement.changed) {
+        if (controllerHandoffVersion < 1) {
+          throw new Error('Controller does not support publisher-preserving standby handoff');
+        }
+        pendingControllerReady = {
+          request: message,
+          controllerPath: replacement.controllerPath,
+          fingerprint: replacement.fingerprint,
+          priorControllerPath: args[0],
+        };
+        retainDevLauncherController(replacement.controllerPath);
+        currentChild.send(
+          {
+            type: 'replace-development-controller',
+            id: message.id,
+            entryPath: replacement.controllerPath,
+          },
+          error => {
+            if (error && pendingControllerReady?.request.id === message.id) {
+              pendingControllerReady = null;
+              pendingGeneration = null;
+              sendToWatcher({
+                type: 'development-generation-result',
+                id: message.id,
+                success: false,
+                error: error.message,
+              });
+            }
+          }
+        );
+        return;
+      }
     } catch (error) {
+      pendingControllerReady = null;
+      pendingGeneration = null;
       sendToWatcher({
         type: 'development-generation-result',
         id: message.id,

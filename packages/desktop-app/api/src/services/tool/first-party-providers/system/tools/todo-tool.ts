@@ -16,21 +16,20 @@ import path from 'node:path';
 import { deliverAssistantTimelineMessage } from '../../../../chat/assistant-message-delivery';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { SessionTodoService } from '../../../../chat/session-todo-service';
+import { TODO_COMPLETION_GUIDANCE } from '../../../../chat/todo-completion-guidance';
 import { PathManager } from '../../../../../utils/path-manager';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 import { normalizeProofBoundingBox } from '../../../proof-image-quality';
-import { readTerminalProofQualityWarnings } from '../../../terminal-proof-quality';
 import { resolveProofMedia } from '../../../proof-media-service';
 import { captureToolPreviewImage } from '../../../../agent/approval-notification-preview';
 import { resolveAuditedToolPreviewResult } from '../../../../chat/tool-execution-projection';
-import type { CompletionProofVerdict } from '../../../../task/completion-proof-verifier';
 
 // All valid actions for p1_todo
 type TodoAction = 'add' | 'mark_done' | 'view';
 
 type ProofResolutionResult =
-  | { proof: SessionTodoProof & { assetUri: string }; error?: undefined }
+  | { proof: SessionTodoProof; error?: undefined }
   | { proof: null; error?: string };
 
 type TodoCompletionDetails = {
@@ -43,6 +42,8 @@ type TodoCompletionDetails = {
   mimeType?: string;
   thumbnailAssetUri?: string;
   imageUrl?: string;
+  toolExecutionId?: string;
+  toolName?: string;
 };
 
 type TodoCompletedNotifier = (
@@ -75,53 +76,6 @@ const AGENT_RESOLUTION_BLOCKER_PATTERN =
 
 const VAGUE_CANCELLATION_REASON_PATTERN =
   /^(?:because\s+)?(?:placeholder|reason placeholder|cancelled|canceled|cancelled reason|canceled reason|n\/a|na|none|unknown|not applicable|no reason|todo cancelled|todo canceled|other|error)$/i;
-
-const VISUAL_PRODUCT_OUTCOME_PATTERN =
-  /\b(full[ -]?screen|ui|user interface|visual|screen|screenshot|mobile|iphone|android|desktop|browser|web|page|route|dialog|modal|form|layout|styling|stream|window|widget|thumbnail|image|frame|flicker)\b/i;
-
-const TIME_VARYING_OUTCOME_PATTERN =
-  /\b(flicker|flickering|jump|jumps|reorder|re-?mount|reconnect|animation|streaming)\b/i;
-
-const TERMINAL_PROOF_ASSET_PATTERN =
-  /(?:^|\/)(?:terminals?|terminal-assets?)(?:\/|$)|(?:^|\/)terminal-(?:snapshot|capture|proof)[^/]*\.(?:png|jpe?g|webp)$/i;
-
-const FOCUSED_PREVIEW_OUTCOME_PATTERN = /\b(metadata|preview|thumbnail)\b/i;
-const MAX_FOCUSED_PREVIEW_CROP_AREA = 0.7;
-
-// A coordination milestone proves ownership, not the employee's eventual UI result.
-const COORDINATION_OUTCOME_PATTERN =
-  /^(?:delegate|assign|reassign|dispatch|schedule|reschedule|prioritize|reprioritize|pause|resume|cancel|coordinate)\b/i;
-const OPERATIONAL_OUTCOME_PATTERN =
-  /\b(tool|extension|api|endpoint|transport|workload|capacity|socket|provider)\b/i;
-const EXPLICIT_RENDERED_OUTCOME_PATTERN =
-  /\b(full[ -]?screen|ui|user interface|visual|screen|screenshot|stream|page|form|window|layout|styling|dialog|modal|widget|thumbnail|preview|image|frame|flicker)\b/i;
-
-export const requiresRenderedProductProof = (todoContent: string): boolean => {
-  const outcome = todoContent.trim();
-  if (COORDINATION_OUTCOME_PATTERN.test(outcome)) return false;
-  // Naming a device/browser does not turn its operational response into a visual outcome.
-  if (OPERATIONAL_OUTCOME_PATTERN.test(outcome) && !EXPLICIT_RENDERED_OUTCOME_PATTERN.test(outcome))
-    return false;
-  return VISUAL_PRODUCT_OUTCOME_PATTERN.test(outcome);
-};
-
-export const requiresTimeVaryingVideoProof = (todoContent: string): boolean =>
-  TIME_VARYING_OUTCOME_PATTERN.test(todoContent.trim());
-
-export const isTerminalProofAsset = (imageAssetUri: string, localImagePath: string): boolean =>
-  TERMINAL_PROOF_ASSET_PATTERN.test(imageAssetUri) ||
-  TERMINAL_PROOF_ASSET_PATTERN.test(localImagePath.split(path.sep).join('/'));
-
-export const requiresFocusedPreviewCrop = (todoContent: string): boolean =>
-  FOCUSED_PREVIEW_OUTCOME_PATTERN.test(todoContent.trim());
-
-export const isFocusedPreviewCrop = (boundingBox?: {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}): boolean =>
-  Boolean(boundingBox && boundingBox.width * boundingBox.height <= MAX_FOCUSED_PREVIEW_CROP_AREA);
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined => {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -161,7 +115,6 @@ export class TodoTool extends BaseTool {
   constructor(
     private todoService: SessionTodoService,
     private chatHistoryService: ChatHistoryService,
-    _legacyProofReviewer?: unknown,
     private notifyTodoCancelled?: TodoCancelledNotifier,
     private notifyTodoCompleted?: TodoCompletedNotifier
   ) {
@@ -208,7 +161,13 @@ export class TodoTool extends BaseTool {
       case 'add':
         return this.addTodos(agentId, sessionId, (args as TodoAddInput).items);
       case 'mark_done':
-        return this.markDone(agentId, sessionId, args as TodoMarkDoneInput);
+        return this.markDone(
+          agentId,
+          sessionId,
+          args as TodoMarkDoneInput,
+          context?.id,
+          Date.now()
+        );
       case 'view': {
         const viewArgs = args as TodoViewInput;
         return this.viewTodos(agentId, sessionId, viewArgs.statusFilter);
@@ -248,7 +207,10 @@ export class TodoTool extends BaseTool {
       );
 
       const addedList = addedItems
-        .map((item, idx) => `${idx + 1}. ${item.content} (id: ${item.id})`)
+        .map(
+          (item, idx) =>
+            `${idx + 1}. ${item.content} (id: ${item.id})\n   ${TODO_COMPLETION_GUIDANCE}`
+        )
         .join('\n');
 
       const summary = {
@@ -264,7 +226,11 @@ export class TodoTool extends BaseTool {
       return this.createSuccessResult(
         {
           addedCount: addedItems.length,
-          addedItems: addedItems.map(i => ({ id: i.id, content: i.content })),
+          addedItems: addedItems.map(i => ({
+            id: i.id,
+            content: i.content,
+            completionGuidance: TODO_COMPLETION_GUIDANCE,
+          })),
           summary,
         },
         'system',
@@ -272,14 +238,18 @@ export class TodoTool extends BaseTool {
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Failed to add todos: ${errorMessage}`, { windowId: 'system' });
+      return this.createErrorResult(`Failed to add todos: ${errorMessage}`, {
+        windowId: 'system',
+      });
     }
   }
 
   private async markDone(
     agentId: string,
     sessionId: string,
-    args: TodoMarkDoneInput
+    args: TodoMarkDoneInput,
+    completionExecutionId: string | undefined,
+    completionStartedAt: number
   ): Promise<CallToolResult> {
     const {
       todoId,
@@ -292,7 +262,9 @@ export class TodoTool extends BaseTool {
     } = args;
 
     if (typeof todoId !== 'string' || !todoId.trim()) {
-      return this.createErrorResult('todoId is required', { windowId: 'system' });
+      return this.createErrorResult('todoId is required', {
+        windowId: 'system',
+      });
     }
 
     const explicitProof = asRecord(explicitProofInput);
@@ -311,6 +283,16 @@ export class TodoTool extends BaseTool {
     const hasCancellation = typeof cancelledType === 'string' && cancelledType.trim().length > 0;
     const trimmedCancellationReason = cancelledReason?.trim();
     const trimmedCompletionSummary = completionSummary?.trim();
+
+    if (proofToolExecutionId && proofToolExecutionId === completionExecutionId) {
+      return this.createErrorResult(
+        'Cannot use this todo completion execution as proof. Use an earlier successful source tool execution ID or an inspected image.',
+        { windowId: 'system' }
+      );
+    }
+    if (explicitProof?.assetUri && explicitProof?.imageAssetUri) {
+      return this.createErrorResult('Supply only one proof asset URI.', { windowId: 'system' });
+    }
 
     if (explicitProof && explicitProof.boundingBox !== undefined && !proofBoundingBox) {
       return this.createErrorResult(
@@ -376,6 +358,15 @@ export class TodoTool extends BaseTool {
       );
     }
 
+    if (!hasCancellation && !hasMediaProof) {
+      return this.createErrorResult(
+        `Completion requires a notification image. ${TODO_COMPLETION_GUIDANCE}`,
+        {
+          windowId: 'system',
+        }
+      );
+    }
+
     if (hasCancellation && (!trimmedCancellationReason || trimmedCancellationReason.length === 0)) {
       return this.createErrorResult('cancelledReason is required when cancelledType is provided', {
         windowId: 'system',
@@ -407,23 +398,14 @@ export class TodoTool extends BaseTool {
     try {
       const existingTodo = await this.todoService.getItem(agentId, sessionId, todoId);
       if (!existingTodo) {
-        return this.createErrorResult(`Todo with id '${todoId}' not found`, { windowId: 'system' });
+        return this.createErrorResult(`Todo with id '${todoId}' not found`, {
+          windowId: 'system',
+        });
       }
 
       if (existingTodo.status === 'completed' || existingTodo.status === 'cancelled') {
         return this.createErrorResult(
           `Todo '${todoId}' is already ${existingTodo.status}. Cannot update resolved todos.`,
-          { windowId: 'system' }
-        );
-      }
-
-      if (!hasCancellation && !hasMediaProof) {
-        return this.createErrorResult(
-          requiresRenderedProductProof(existingTodo.content)
-            ? requiresTimeVaryingVideoProof(existingTodo.content)
-              ? 'This visual todo needs a fresh screen recording attached as proof before completion.'
-              : 'This visual todo needs a fresh rendered screenshot or video attached as proof before completion.'
-            : 'Attach concrete proof before completion: an inspected image/video/file or a successful source proof.toolExecutionId. The source tool preview is rendered automatically. Todo completion and task-status receipts are not evidence.',
           { windowId: 'system' }
         );
       }
@@ -505,7 +487,8 @@ export class TodoTool extends BaseTool {
             existingTodo.content,
             new Date(existingTodo.createdAt).getTime(),
             proofBoundingBox,
-            proofCaption
+            proofCaption,
+            completionStartedAt
           )
         : hasMediaProof
           ? await this.resolveProof(
@@ -532,13 +515,13 @@ export class TodoTool extends BaseTool {
         proof.proof?.thumbnailAssetUri ||
         proof.proof?.framePath ||
         (proof.proof?.mimeType?.startsWith('image/') ? proof.proof?.assetUri : undefined);
+
       if (!proofImagePath) {
         return this.createErrorResult(
-          'Completion proof needs a notification image. Attach an inspected image/video or reference the successful source tool execution so its actual preview can be rendered. Do not use a completion receipt.',
+          'Completion requires a notification image. Attach an inspected image/file or reference a successful source proof.toolExecutionId so its actual result preview can be rendered.',
           { windowId: 'system' }
         );
       }
-
       // Validate ownership, freshness and proof provenance above, then persist.
       // Manager review observes completed todos; it must not gate each mark_done
       // behind a separate hidden model invocation.
@@ -557,7 +540,7 @@ export class TodoTool extends BaseTool {
 
       await this.emitTodosUpdated(agentId, sessionId);
 
-      const proofSummary = proof.proof?.description || 'Visual proof';
+      const proofSummary = proof.proof?.description || trimmedCompletionSummary!;
 
       const completedTodoProofItem = {
         id: updatedItem.id,
@@ -582,7 +565,7 @@ export class TodoTool extends BaseTool {
             completionSummary: trimmedCompletionSummary!,
             ...(proof.proof ? { completedTodoProofItems: [completedTodoProofItem] } : {}),
           },
-          proof: proof.proof
+          proof: proof.proof?.assetUri
             ? {
                 assetUri: proof.proof?.assetUri,
                 mimeType: proof.proof?.mimeType,
@@ -613,10 +596,16 @@ export class TodoTool extends BaseTool {
           todoId: updatedItem.id,
           todoContent: updatedItem.content,
           completionSummary: trimmedCompletionSummary!,
+          toolExecutionId: proofToolExecutionId,
+          toolName: proofToolExecutionId ? proof.proof?.toolName : undefined,
           assetUri: proof.proof?.assetUri,
           mimeType: proof.proof?.mimeType,
           thumbnailAssetUri: proof.proof?.thumbnailAssetUri,
-          imageUrl: proofImagePath,
+          // Native image attachments need the original inspected artifact; the
+          // completion card may retain its cropped thumbnail independently.
+          imageUrl: proof.proof?.mimeType?.startsWith('image/')
+            ? proof.proof.assetUri || proofImagePath
+            : proofImagePath,
         });
       } catch (notificationError) {
         console.warn(
@@ -854,6 +843,9 @@ export class TodoTool extends BaseTool {
                 const typeLabel = item.type === 'message' ? '[msg]' : '[todo]';
                 let line = `${idx + 1}. ${symbol} ${typeLabel} [${item.status}] ${item.content}`;
                 line += ` (id: ${item.id})`;
+                if (item.status !== 'completed' && item.status !== 'cancelled') {
+                  line += `\n   ${TODO_COMPLETION_GUIDANCE}`;
+                }
 
                 if (item.proof) {
                   const isManualUserCompletion =
@@ -882,24 +874,14 @@ export class TodoTool extends BaseTool {
 
       const summaryText = `\nSummary: ${summary.total} total | ${summary.pending} pending | ${summary.inProgress} in progress | ${summary.completed} completed | ${summary.cancelled} cancelled`;
 
-      const todoItems = items.filter(i => i.type === 'todo');
-      const unresolvedTodos = todoItems.filter(
-        i => i.status === 'pending' || i.status === 'in_progress'
-      );
-      const canFinalizeText =
-        unresolvedTodos.length === 0
-          ? '\n✓ All todos resolved - session can be finalized'
-          : `\n⚠ ${unresolvedTodos.length} unresolved todo(s) - must complete before finalizing`;
-
       const viewResult = {
         items: formattedItems,
         summary,
-        canFinalize: unresolvedTodos.length === 0,
       };
       const result = this.createSuccessResult(
         viewResult,
         'system',
-        `Todo List:\n${todoListText}${summaryText}${canFinalizeText}`
+        `Todo List:\n${todoListText}${summaryText}`
       );
       return {
         ...result,
@@ -1091,55 +1073,6 @@ export class TodoTool extends BaseTool {
         };
       }
       const media = resolved.proof;
-      // File inspection proves the artifact even when its title mentions UI.
-      if (!filePath) {
-        if (requiresTimeVaryingVideoProof(todoContent) && media.kind !== 'video') {
-          return {
-            proof: null,
-            error:
-              'This todo describes a time-varying visual issue, so its primary proof must be a screen recording. Capture a video of the issue and identify the exact frame that shows it. A still image is not sufficient.',
-          };
-        }
-        if (
-          requiresRenderedProductProof(todoContent) &&
-          media.kind !== 'image' &&
-          media.kind !== 'video'
-        ) {
-          return {
-            proof: null,
-            error:
-              'This todo describes a visual product outcome, so its primary proof must be an image or video. Audio and generic file proof may be used for matching non-visual outcomes.',
-          };
-        }
-        if (
-          requiresRenderedProductProof(todoContent) &&
-          isTerminalProofAsset(assetUri, media.assetPath)
-        ) {
-          return {
-            proof: null,
-            error:
-              'This todo describes a visual product outcome, so terminal output or test results cannot be its completion proof. Capture the actual finished UI, screen, page, dialog, form, or app state and use that rendered screenshot instead. Terminal results may remain supporting evidence.',
-          };
-        }
-        if (isTerminalProofAsset(assetUri, media.assetPath)) {
-          const qualityWarnings = await readTerminalProofQualityWarnings(media.assetPath);
-          if (qualityWarnings.length > 0) {
-            return {
-              proof: null,
-              error:
-                'The terminal proof contains an interrupted command, shell continuation prompt, or command error. Produce a clean successful terminal result and capture a fresh compact snapshot before completing this todo.',
-            };
-          }
-        }
-        if (requiresFocusedPreviewCrop(todoContent) && !isFocusedPreviewCrop(boundingBox)) {
-          return {
-            proof: null,
-            error:
-              'This todo is about metadata, preview, or thumbnail presentation, so a whole-screen frame is not focused enough. Inspect the image and provide proof.boundingBox that crops to the finished preview/thumbnail itself (no more than 70% of the source image area).',
-          };
-        }
-      }
-
       return {
         proof: {
           id: auditedExecution?.id ?? media.assetUri,
@@ -1181,7 +1114,8 @@ export class TodoTool extends BaseTool {
     todoContent: string,
     todoCreatedAt: number,
     boundingBox?: { x: number; y: number; width: number; height: number },
-    caption?: string
+    caption?: string,
+    completionStartedAt = Date.now()
   ): Promise<ProofResolutionResult> {
     let offset = 0;
     let execution: ToolExecutionRecord | undefined;
@@ -1212,7 +1146,14 @@ export class TodoTool extends BaseTool {
         error: 'proof.toolExecutionId must name a successful completed tool in this session.',
       };
     }
-    if (new Date(execution.timestamp).getTime() <= todoCreatedAt) {
+    const executionTimestamp = new Date(execution.timestamp).getTime();
+    if (!Number.isFinite(executionTimestamp) || executionTimestamp > completionStartedAt) {
+      return {
+        proof: null,
+        error: 'Source tool execution must be earlier than this todo completion call.',
+      };
+    }
+    if (executionTimestamp <= todoCreatedAt) {
       return { proof: null, error: 'Tool execution predates this todo.' };
     }
     if (asRecord(execution.arguments)?.sensitive_text === true) {
@@ -1230,7 +1171,10 @@ export class TodoTool extends BaseTool {
         (action === 'complete' ||
           (action === 'update' && asRecord(execution.arguments)?.status === 'completed')))
     ) {
-      return { proof: null, error: 'Completion receipts and task status are not source evidence.' };
+      return {
+        proof: null,
+        error: 'Completion receipts and task status are not source evidence.',
+      };
     }
 
     const sessionPath = this.todoService.getSessionPath(agentId, sessionId);
@@ -1260,23 +1204,8 @@ export class TodoTool extends BaseTool {
     collect(execution.metadata?.latestFrame);
     const fullToolData = asRecord((execution as unknown as Record<string, unknown>).fullToolData);
     collect(fullToolData?.response);
-    const isVideo = (uri: string) => /\.(?:mp4|mov|webm|m4v)(?:[?#]|$)/i.test(uri);
     const isImage = (uri: string) => /\.(?:png|jpe?g|webp|gif)(?:[?#]|$)/i.test(uri);
-    const ordered = [...candidates].sort((a, b) => {
-      const priority = (uri: string) =>
-        requiresTimeVaryingVideoProof(todoContent)
-          ? isVideo(uri)
-            ? 0
-            : isImage(uri)
-              ? 1
-              : 2
-          : isImage(uri)
-            ? 0
-            : isVideo(uri)
-              ? 1
-              : 2;
-      return priority(a) - priority(b);
-    });
+    const ordered = [...candidates].sort((a, b) => Number(isImage(b)) - Number(isImage(a)));
     for (const assetUri of ordered) {
       const resolved = await this.resolveProof(
         agentId,
@@ -1290,14 +1219,13 @@ export class TodoTool extends BaseTool {
         undefined,
         execution
       );
-      if (resolved.proof) return resolved;
-    }
-    if (requiresRenderedProductProof(todoContent)) {
-      return {
-        proof: null,
-        error:
-          'This visual todo needs an image or video from the referenced execution. Capture the finished product and attach it, or reference that proof-producing tool execution.',
-      };
+      if (
+        resolved.proof &&
+        (resolved.proof.mimeType?.startsWith('image/') ||
+          resolved.proof.thumbnailAssetUri ||
+          resolved.proof.framePath)
+      )
+        return resolved;
     }
     const result = resolveAuditedToolPreviewResult(execution);
     if (result === undefined) {
@@ -1306,6 +1234,8 @@ export class TodoTool extends BaseTool {
         error: 'The referenced execution has no result to preview as evidence.',
       };
     }
+    // Mobile attachments need concrete image bytes, even for text tool results.
+    // Render the audited result rather than manufacturing a completion receipt.
     const name = `todo-${todoId.replace(/[^a-zA-Z0-9_-]/g, '-')}-${executionId.replace(/[^a-zA-Z0-9_-]/g, '-')}.png`;
     const relative = path.join('proofs', 'tool-executions', name);
     const imagePath = path.join(sessionPath, relative);
@@ -1315,7 +1245,10 @@ export class TodoTool extends BaseTool {
         imagePath
       ))
     ) {
-      return { proof: null, error: 'Could not render the referenced tool execution as proof.' };
+      return {
+        proof: null,
+        error: 'Could not render the source tool result as a notification image.',
+      };
     }
     return this.resolveProof(
       agentId,
@@ -1396,6 +1329,7 @@ export class TodoTool extends BaseTool {
     const formatted: Record<string, unknown> = {
       id: item.id,
       content: item.content,
+      completionGuidance: TODO_COMPLETION_GUIDANCE,
       status: item.status,
       type: item.type || 'message',
       order: item.order,

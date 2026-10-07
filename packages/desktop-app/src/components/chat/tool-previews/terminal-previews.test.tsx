@@ -41,7 +41,7 @@ describe('TerminalSessionListPreview', () => {
             { id: 'terminal-1', name: 'Build watcher' },
             { id: 'terminal-2', name: 'Test runner' },
           ]}
-        />
+        />,
       );
     });
 
@@ -55,6 +55,32 @@ describe('TerminalSessionListPreview', () => {
 });
 
 describe('TerminalActionTimelinePreview', () => {
+  it('labels the previous read when no new output arrives, then removes the label for fresh output', () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    flushSync(() =>
+      root.render(
+        <TerminalActionTimelinePreview
+          action="view"
+          output="Build started"
+          outputUnchanged
+          isResponse
+        />,
+      ),
+    );
+    expect(host.textContent).toContain('No new output · Showing previous read');
+    expect(host.querySelector('pre')?.textContent).toBe('Build started');
+    expect(host.querySelector('[data-terminal-empty-state]')).toBeNull();
+    flushSync(() =>
+      root.render(
+        <TerminalActionTimelinePreview action="view" output="Build finished" isResponse />,
+      ),
+    );
+    expect(host.textContent).not.toContain('Showing previous read');
+    expect(host.querySelector('pre')?.textContent).toBe('Build finished');
+    root.unmount();
+  });
+
   it('uses a compact terminal surface without mounting a terminal or frame renderer', () => {
     const host = document.createElement('div');
     const root = createRoot(host);
@@ -65,7 +91,7 @@ describe('TerminalActionTimelinePreview', () => {
           command="pnpm test"
           output="17 tests passed"
           isResponse
-        />
+        />,
       );
     });
 
@@ -87,7 +113,7 @@ describe('TerminalActionTimelinePreview', () => {
           output="ls: /missing: No such file or directory"
           isError
           isResponse
-        />
+        />,
       );
     });
 
@@ -98,7 +124,7 @@ describe('TerminalActionTimelinePreview', () => {
     root.unmount();
   });
 
-  it.each(['$', '>'])('removes a %s echoed command while preserving later prompts', prompt => {
+  it.each(['$', '>'])('removes a %s echoed command while preserving later prompts', (prompt) => {
     const host = document.createElement('div');
     const root = createRoot(host);
     flushSync(() => {
@@ -108,7 +134,7 @@ describe('TerminalActionTimelinePreview', () => {
           command="pnpm test"
           output={`${prompt} pnpm test\n17 tests passed\n> next command`}
           isResponse
-        />
+        />,
       );
     });
 
@@ -120,7 +146,7 @@ describe('TerminalActionTimelinePreview', () => {
     root.unmount();
   });
 
-  it('does not invent transcript content when structured output is empty', () => {
+  it('shows an explicit empty state without inventing transcript content', () => {
     const host = document.createElement('div');
     const root = createRoot(host);
     flushSync(() => {
@@ -130,7 +156,7 @@ describe('TerminalActionTimelinePreview', () => {
           status="idle"
           terminalLabel="Build terminal"
           isResponse
-        />
+        />,
       );
     });
 
@@ -139,7 +165,8 @@ describe('TerminalActionTimelinePreview', () => {
     expect(host.textContent).not.toContain('Complete');
     expect(host.textContent).not.toContain('terminal-1');
     expect(host.textContent).not.toContain('idle');
-    expect(host.querySelector('.bg-neutral-950')).toBeNull();
+    expect(host.querySelector('.bg-neutral-950')).not.toBeNull();
+    expect(host.textContent).toContain('No terminal output was captured for this action.');
     root.unmount();
   });
 
@@ -148,7 +175,7 @@ describe('TerminalActionTimelinePreview', () => {
     const root = createRoot(host);
     flushSync(() => {
       root.render(
-        <TerminalActionTimelinePreview action="view" output="promotion completed" isResponse />
+        <TerminalActionTimelinePreview action="view" output="promotion completed" isResponse />,
       );
     });
 

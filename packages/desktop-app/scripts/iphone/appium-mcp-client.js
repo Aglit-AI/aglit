@@ -13,6 +13,8 @@ class AppiumMcpClient {
     this.packageName = options.packageName || DEFAULT_PACKAGE;
     this.requestTimeoutMs = options.requestTimeoutMs || DEFAULT_REQUEST_TIMEOUT_MS;
     this.child = null;
+    this.initialized = false;
+    this.spawn = options.spawn || spawn;
     this.nextId = 1;
     this.pending = new Map();
     this.stderrTail = [];
@@ -20,11 +22,14 @@ class AppiumMcpClient {
   }
 
   async start() {
-    if (this.child && !this.child.killed) return;
     if (this.startPromise) return await this.startPromise;
+    if (this.child && !this.child.killed && this.initialized) return;
     this.startPromise = this.startInternal();
     try {
       await this.startPromise;
+    } catch (error) {
+      await this.close();
+      throw error;
     } finally {
       this.startPromise = null;
     }
@@ -36,7 +41,7 @@ class AppiumMcpClient {
       ? installedBinary
       : process.env.AGLIT_IOS_APPIUM_NPX || '/opt/homebrew/bin/npx';
     const args = fs.existsSync(installedBinary) ? [] : ['-y', this.packageName];
-    this.child = spawn(command, args, {
+    const child = this.spawn(command, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
         ...process.env,
@@ -45,6 +50,7 @@ class AppiumMcpClient {
         APPIUM_MCP_DOCS_ENABLED: 'false',
       },
     });
+    this.child = child;
 
     const stdout = readline.createInterface({ input: this.child.stdout });
     stdout.on('line', line => this.handleLine(line));
@@ -57,12 +63,17 @@ class AppiumMcpClient {
       if (this.stderrTail.length > 80) this.stderrTail.splice(0, this.stderrTail.length - 80);
     });
     this.child.once('exit', (code, signal) => {
+      if (this.child !== child) return;
       const error = new Error(
         `Appium MCP exited (${signal || code || 0}): ${this.stderrTail.slice(-8).join(' | ')}`
       );
-      for (const request of this.pending.values()) request.reject(error);
+      for (const request of this.pending.values()) {
+        clearTimeout(request.timeout);
+        request.reject(error);
+      }
       this.pending.clear();
       this.child = null;
+      this.initialized = false;
     });
 
     await this.request('initialize', {
@@ -70,6 +81,7 @@ class AppiumMcpClient {
       capabilities: {},
       clientInfo: { name: 'aglit-ios-bridge', version: '1.0.0' },
     });
+    this.initialized = true;
     this.notify('notifications/initialized', {});
   }
 
@@ -128,9 +140,16 @@ class AppiumMcpClient {
 
   async close() {
     if (!this.child) return;
-    this.child.stdin.end();
-    this.child.kill('SIGTERM');
+    const child = this.child;
     this.child = null;
+    this.initialized = false;
+    for (const request of this.pending.values()) {
+      clearTimeout(request.timeout);
+      request.reject(new Error('Appium MCP client closed'));
+    }
+    this.pending.clear();
+    child.stdin.end();
+    child.kill('SIGTERM');
   }
 }
 

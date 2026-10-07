@@ -2,6 +2,34 @@ import { resolveTaskContinuationSender } from './task-continuation-sender';
 import { withTaskContinuationAuthor } from './task-continuation-author';
 
 describe('task continuation caller provenance', () => {
+  it('preserves the caller origin through a continuation and ignores caller-supplied origin metadata', async () => {
+    const origin = {
+      kind: 'task' as const,
+      title: 'Source task',
+      agentId: 'agle',
+      sessionId: 'source-chat',
+      deviceId: 'device',
+    };
+    const context = {
+      id: 'call',
+      agentId: 'agle',
+      sessionId: 'source-chat',
+      metadata: { origin: { ...origin, sessionId: 'forged' } },
+    };
+    const sender = await resolveTaskContinuationSender(
+      context,
+      async () => ({ name: 'Agle' }),
+      async () => origin
+    );
+    expect(sender.author?.origin).toEqual(origin);
+    const receiving = withTaskContinuationAuthor(
+      { id: 'dispatch', agentId: 'miki', sessionId: 'destination' },
+      sender.author
+    );
+    expect((await resolveTaskContinuationSender(receiving, jest.fn())).author?.origin).toEqual(
+      origin
+    );
+  });
   it('retains the agent sender even when it owns both source and destination chats', async () => {
     const getAgent = jest.fn(async () => ({ name: 'Mike' }));
     expect(

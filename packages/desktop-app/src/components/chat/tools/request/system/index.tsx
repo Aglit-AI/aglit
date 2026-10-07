@@ -1825,18 +1825,24 @@ export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
           ? t('toolRequest.updateTask')
           : t('toolRequest.createTask');
   return (
-    <div className="space-y-3 rounded-lg border border-border/70 bg-muted/25 p-3 text-foreground">
+    <div className="min-w-0 space-y-3 rounded-lg border border-border/70 bg-muted/25 p-3 break-words text-[10px] leading-[14px] text-foreground">
       <div className="flex flex-wrap items-center gap-2 text-foreground">
         {action === 'continue' ? (
           <RefreshCw size={14} className="animate-spin" />
         ) : (
           <Plus size={14} />
         )}
-        <span className="font-medium text-sm">{title}</span>
-        {name && <span className="font-mono text-[11px] text-muted-foreground">{name}</span>}
+        <span className="font-medium text-[11px] leading-[14px]">{title}</span>
+        {name && (
+          <span className="min-w-0 break-words font-mono text-[10px] text-muted-foreground">
+            {name}
+          </span>
+        )}
       </div>
-      {reason && <div className="text-xs italic text-muted-foreground">{reason}</div>}
-      {description && <div className="text-xs text-foreground">{description}</div>}
+      {reason && <div className="text-[10px] italic text-muted-foreground">{reason}</div>}
+      {description && (
+        <div className="min-w-0 break-words text-[10px] text-foreground">{description}</div>
+      )}
       {action === 'continue' && (objective || (categories && categories.length > 0)) ? (
         <div className="space-y-1.5 rounded border border-border/70 bg-background/60 px-2 py-1.5">
           <div className="text-[11px] font-medium text-muted-foreground">Search terms</div>
@@ -1861,7 +1867,7 @@ export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
         <KeyValueRow label="Follow-up message" value={followUp} />
       ) : null}
       {action !== 'continue' && categories && categories.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-[11px]">
+        <div className="flex flex-wrap gap-2 text-[10px] leading-[14px]">
           {categories.map(category => (
             <span
               key={category as string}
@@ -1898,13 +1904,17 @@ export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
       />
       {triggerJson && (
         <div className="space-y-1">
-          <div className="text-xs text-slate-500">{t('toolRequest.labels.trigger')}</div>
+          <div className="text-[11px] leading-[14px] text-slate-500">
+            {t('toolRequest.labels.trigger')}
+          </div>
           <CodeBlock code={triggerJson} />
         </div>
       )}
       {sequenceJson && (
         <div className="space-y-1">
-          <div className="text-xs text-slate-500">{t('toolRequest.labels.sequence')}</div>
+          <div className="text-[11px] leading-[14px] text-slate-500">
+            {t('toolRequest.labels.sequence')}
+          </div>
           <CodeBlock code={sequenceJson} />
         </div>
       )}
@@ -1963,19 +1973,19 @@ export const ListTasksRequest = memo(({ args }: ToolRequestProps) => {
   const nextRunAt = args.nextRunAt as string | undefined;
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
-    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+    <div className="min-w-0 space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3 break-words text-[10px] leading-[14px]">
       <div className="flex items-center gap-2 text-slate-200">
         <List size={14} className="text-blue-400" />
-        <span className="font-medium text-sm">{t('toolRequest.listTasks')}</span>
+        <span className="font-medium text-[11px] leading-[14px]">{t('toolRequest.listTasks')}</span>
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[10px] leading-[14px] text-slate-500 italic">{reason}</div>}
       {search && (
-        <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
+        <div className="min-w-0 rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-[10px] leading-[14px] text-slate-300 font-mono break-words">
           {search}
         </div>
       )}
       {categories && categories.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-[11px]">
+        <div className="flex flex-wrap gap-2 text-[10px] leading-[14px]">
           {categories.map(category => (
             <span
               key={category as string}

@@ -31,7 +31,6 @@ interface ViewTodosToolOutput {
     completed: number;
     cancelled: number;
   };
-  canFinalize: boolean;
 }
 
 const normalizeTodoStatus = (status: string | undefined): TodoItem['status'] => {

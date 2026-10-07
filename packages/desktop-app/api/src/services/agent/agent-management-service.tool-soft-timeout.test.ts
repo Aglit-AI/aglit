@@ -108,6 +108,14 @@ describe('AgentManagementService tool response soft-timeouts', () => {
     ).toBe(45_000);
   });
 
+  it('allows agent-paced browser typing without a fixed deferred deadline while honoring explicit hard limits', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    expect(service.resolveDeferredToolRecoveryTimeoutMillis('p1_browser', { action: 'type_text', typingDelayMs: 100 }, null, 10_000)).toBeNull();
+    expect(service.resolveDeferredToolRecoveryTimeoutMillis('p1_browser', { action: 'type_text' }, 60_000, 10_000)).toBe(50_000);
+    expect(service.resolveDeferredToolRecoveryTimeoutMillis('p1_browser', { action: 'view' }, null, 10_000)).toBe(45_000);
+  });
+
   it('gives proof-backed todo completion a longer but still bounded recovery budget', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;

@@ -26,6 +26,11 @@ const DEMO_ACCOUNT_KEY_PREFIX = 'demo-account:';
 const DEVICE_KEY_PREFIX = 'device:';
 const DRY_RUN = process.argv.includes('--dry-run');
 const LOCAL = process.argv.includes('--local');
+const deviceFilterIndex = process.argv.indexOf('--device-id');
+const DEVICE_ID_FILTER = deviceFilterIndex < 0 ? '' : process.argv[deviceFilterIndex + 1]?.trim();
+if (deviceFilterIndex >= 0 && (!DEVICE_ID_FILTER || DEVICE_ID_FILTER.startsWith('--'))) {
+  throw new Error('--device-id requires an explicit device ID');
+}
 const LOCAL_PERSIST_PATH = '.wrangler/state/dev';
 
 const shellQuote = value => `'${String(value).replace(/'/g, `'\\''`)}'`;
@@ -436,9 +441,29 @@ const buildRecords = generated => {
   return records;
 };
 
+export const selectDeviceRecords = (records, registry, deviceId) => {
+  const device = registry.find(entry => entry.deviceId === deviceId);
+  if (!device || device.rolloutEnabled !== true) {
+    throw new Error(`Unknown or disabled managed device: ${deviceId}`);
+  }
+  // Model company configuration follows workspaces. Tunnel routing metadata is
+  // independent; neither record grants device access (team permissions do).
+  const keys = [
+    ...[...collectWorkspaceCompanies(device).keys()].sort().map(id => `${COMPANY_KEY_PREFIX}${id}`),
+    `${DEVICE_KEY_PREFIX}${deviceId}`,
+  ];
+  if (keys.some(key => !records.has(key))) {
+    throw new Error(`Missing allowlist records for device: ${deviceId}`);
+  }
+  return new Map(keys.map(key => [key, records.get(key)]));
+};
+
 const main = () => {
   const generated = readGeneratedWorkspaces();
-  const desiredRecords = buildRecords(generated);
+  const allRecords = buildRecords(generated);
+  const desiredRecords = DEVICE_ID_FILTER
+    ? selectDeviceRecords(allRecords, readManagedDeviceRegistry(), DEVICE_ID_FILTER)
+    : allRecords;
 
   if (DRY_RUN) {
     console.log(
@@ -450,6 +475,13 @@ const main = () => {
     for (const [key, record] of desiredRecords) {
       kvPut(key, JSON.stringify(record));
     }
+    return;
+  }
+
+  // Exact-device sync never inventories or deletes unrelated/stale keys, including local KV.
+  if (DEVICE_ID_FILTER) {
+    for (const [key, record] of desiredRecords) kvPut(key, JSON.stringify(record));
+    console.log(`synced ${desiredRecords.size} ${KV_BINDING} scoped record(s)`);
     return;
   }
 
@@ -474,4 +506,4 @@ const main = () => {
   console.log(`synced ${desiredRecords.size} ${KV_BINDING} record(s)`);
 };
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) main();

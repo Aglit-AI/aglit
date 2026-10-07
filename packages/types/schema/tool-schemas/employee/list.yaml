@@ -8,22 +8,11 @@ $defs:
       action:
         type: string
         const: list
-        description:
-          Discover your code-owned manager, teammates who share that manager, and direct reports, with last-known
-          delegated task status. Does not poll remote employees unless include_capacity is explicitly true. Teammates
-          can continue existing work; they cannot create tasks for each other.
+        description: Discover your code-owned manager, other authenticated workspace employees, and direct reports, with last-known delegated task status. Does not poll remote employees unless include_capacity is explicitly true. Teammates can continue existing work; they cannot create tasks for each other.
       include_capacity:
         type: boolean
         default: false
-        description:
-          Fetch a bounded fresh task queue, available provider slots, and CPU/memory/disk snapshot from each
-          code-owned direct report or teammate before allocating or coordinating work. Unreachable or stale capacity is
-          unknown, never idle. UI roster reads should omit this.
-      workspace_id:
-        type: string
-        description:
-          Explicit authenticated workspace scope for roster reads outside a chat session. Omitting it requires the
-          existing session workspace; it does not grant workspace access.
+        description: Fetch a bounded fresh task queue, available provider slots, and CPU/memory/disk snapshot from each code-owned workspace employee before allocating or coordinating work. Unreachable or stale capacity is unknown, never idle. UI roster reads should omit this.
   TaskEmployeeDirectoryEntry:
     type: object
     additionalProperties: false
@@ -47,9 +36,7 @@ $defs:
         description: Code-owned primary laptop routing identity; does not grant access.
       registered_devices:
         type: array
-        description:
-          Explicit code-assigned hardware in this workspace. Availability is last observed or unknown, never proof of
-          current connection or functioning video/input. Private connection details are excluded.
+        description: Explicit code-assigned hardware in this workspace. Availability is last observed or unknown, never proof of current connection or functioning video/input. Private connection details are excluded.
         items:
           $ref: ../../runtime-api.openapi.yaml#/components/schemas/RegisteredDeviceDescriptor
       manager_employee_id:
@@ -57,9 +44,7 @@ $defs:
         description: Code-owned direct manager identity. Omitted for employees without a manager.
       capacity:
         $ref: ./computer_load.yaml#/$defs/P1EmployeeCapacitySnapshot
-        description:
-          Opt-in signed read-only snapshot. Missing, stale or unavailable measurements mean unknown, never idle. Does
-          not reserve capacity.
+        description: Opt-in signed read-only snapshot, including self. Snapshot and device timestamps must be fresh (30 seconds, at most 5 seconds in the future). Missing, stale or unavailable measurements mean unknown, never idle. Does not reserve capacity.
       delegated_tasks:
         type: array
         items:
@@ -94,8 +79,6 @@ $defs:
           $ref: '#/$defs/TaskEmployeeDirectoryEntry'
       teammates:
         type: array
-        description:
-          Code-owned siblings who share your manager. Use p1_employee continue with employee_id and task_id to follow
-          up on their existing task chat. Does not authorize creating, running, or accepting their tasks.
+        description: Other employees assigned to the authenticated workspace, excluding self, manager and direct reports. Use continue with employee_id and an exact task_id for follow-up. Lifecycle control and acceptance remain manager-only.
         items:
           $ref: '#/$defs/TaskEmployeeDirectoryEntry'

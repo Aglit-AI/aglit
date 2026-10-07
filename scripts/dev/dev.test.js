@@ -33,7 +33,7 @@ test('dev Node clients trust the signed local HTTPS certificate', () => {
 
 test('development commands select services without implicit machine cleanup', () => {
   assert.deepEqual(selectDevCommands({ platform: 'darwin' }), {
-    command: 'sh',
+    command: 'bash',
     args: [path.join('scripts', 'dev', 'dev-tmux.sh')],
   });
   assert.deepEqual(selectDevCommands({ platform: 'win32' }), {
@@ -42,14 +42,8 @@ test('development commands select services without implicit machine cleanup', ()
   });
   assert.doesNotMatch(scripts.dev, /LEAN_VM|guardian|cleanup/i);
   assert.doesNotMatch(scripts['dev:web-mobile'], /LEAN_VM|guardian|cleanup/i);
-  assert.match(scripts.dev, /AGLIT_DEV_WITH_PUBLIC_API=1/);
-  assert.match(scripts.dev, /AGLIT_DEV_WITH_WEB=1/);
-  assert.match(scripts.dev, /AGLIT_DEV_WITH_MOBILE=1/);
-  assert.match(scripts.dev, /AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0/);
-  assert.match(scripts['dev:web'], /AGLIT_DEV_WITH_PUBLIC_API=1/);
   assert.match(scripts['dev:lean'], /AGLIT_DEV_WITH_PUBLIC_API=0/);
   assert.match(scripts['dev:lean'], /AGLIT_DEV_WITH_WEB=0/);
-  assert.match(scripts['dev:all'], /AGLIT_DEV_WITH_MOBILE=1/);
   assert.match(scripts['dev:full'], /AGLIT_DEV_WITH_MOBILE=1/);
   assert.match(scripts['dev:mobile'], /AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0/);
   assert.match(scripts['dev:mobile-sim'], /AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0/);

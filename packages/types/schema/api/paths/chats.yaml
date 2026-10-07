@@ -7,9 +7,15 @@
       operationId: streamActiveSessions
       summary: Subscribe to active sessions updates (SSE)
       tags: [Chats]
+      parameters:
+        - name: tasksOnly
+          in: query
+          description: Subscribe to metadata-free task catalogue invalidations only. Each connection starts with an invalidation so missed changes are reconciled through an authorized list read.
+          schema:
+            type: boolean
       responses:
         '200':
-          description: SSE event stream
+          description: SSE event stream. tasksOnly emits data objects with type tasks_changed, without task IDs or content. Other streams retain session events.
           content:
             text/event-stream:
               schema:

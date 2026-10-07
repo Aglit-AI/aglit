@@ -1,10 +1,31 @@
 import fs from 'node:fs';
+
+import { maybeResolveGoogleAuthUx } from '../../../shared/google-auth-ux';
+import { resolveGoogleAccessTokenWithRecovery } from '../../../shared/google-workspace-oauth-recovery';
+import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
+import {
+  markdownToAglitEmailText,
+  renderAglitTaskEmail,
+} from '../../shared/email-presentation/task-email-template.js';
+import {
+  buildStringEmailTemplate,
+  readNativeEmailTemplateFile,
+  resolveFileEmailTemplate,
+} from '../email-template-input';
+import {
+  gmailOpenUniqueThreadScript,
+  gmailSearchEvidenceScript,
+  gmailThreadEvidenceScript,
+  isStableGmailSearchEvidence,
+} from '../history-evidence';
 import {
   accountChooserUrl,
   browserCall,
   buildFailureResult,
   buildSuccessResult,
+  captureRenderedResult,
   clickElementByText,
+  executeScript,
   normalizeAccountIndex,
   parseWaitMs,
   readPageInfo,
@@ -13,13 +34,9 @@ import {
   resolveNavigationOverrides,
   resolveTargetFromInput,
   runSimpleNavigation,
-  executeScript,
   toNonEmptyString,
   typeIntoSelectors,
 } from './runtime';
-import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
-import { maybeResolveGoogleAuthUx } from '../../../shared/google-auth-ux';
-import { resolveGoogleAccessToken } from '../../../shared/google-workspace-api';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const APP_ID = 'gmail';
@@ -558,11 +575,120 @@ const setComposeBodyHtml = async (
   }
 };
 
-export const runToolAction = async (
+export function buildGmailTemplateBodies(
+  input: Record<string, unknown>,
+  subject?: string
+): { html: string; text: string } | null {
+  if (input.email_template === undefined) return null;
+  const value = input.email_template;
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('email_template must be an object.');
+  const t = value as Record<string, unknown>;
+  if (t.id === undefined) return buildStringEmailTemplate(input);
+  const allowed = new Set([
+    'id',
+    'body_markdown',
+    'agent_name',
+    'headline',
+    'audit_url',
+    'workspace_url',
+    'reply_to_email',
+    'follow_up_suggestions',
+    'shared_demo_account',
+  ]);
+  for (const key of Object.keys(t))
+    if (!allowed.has(key)) throw new Error(`Unknown email_template field: ${key}`);
+  if (input.action !== 'send_email')
+    throw new Error('email_template is supported only for send_email.');
+  if (['body', 'bodyText', 'bodyHtml', 'bodyRuns'].some(key => input[key] !== undefined))
+    throw new Error('email_template cannot be combined with other body inputs.');
+  if (
+    t.id !== 'aglit_task_update' ||
+    typeof t.body_markdown !== 'string' ||
+    !t.body_markdown.trim()
+  )
+    throw new Error('email_template requires id aglit_task_update and nonempty body_markdown.');
+  const limits: Record<string, number> = { agent_name: 120, headline: 160, reply_to_email: 320 };
+  for (const [key, max] of Object.entries(limits))
+    if (t[key] !== undefined && (typeof t[key] !== 'string' || (t[key] as string).length > max))
+      throw new Error(`Invalid email_template ${key}.`);
+  for (const key of ['audit_url', 'workspace_url']) {
+    if (t[key] === undefined) continue;
+    if (typeof t[key] !== 'string') throw new Error(`Invalid email_template ${key}.`);
+    let url: URL;
+    try {
+      url = new URL(t[key] as string);
+    } catch {
+      throw new Error(`Invalid email_template ${key}.`);
+    }
+    if (url.protocol !== 'https:' || url.username || url.password)
+      throw new Error(`email_template ${key} must be an HTTPS URL without credentials.`);
+  }
+  if (
+    t.reply_to_email !== undefined &&
+    !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(t.reply_to_email as string)
+  )
+    throw new Error('Invalid email_template reply_to_email.');
+  if (t.shared_demo_account !== undefined && typeof t.shared_demo_account !== 'boolean')
+    throw new Error('Invalid email_template shared_demo_account.');
+  if (
+    t.follow_up_suggestions !== undefined &&
+    (!Array.isArray(t.follow_up_suggestions) ||
+      t.follow_up_suggestions.length > 4 ||
+      t.follow_up_suggestions.some(p => typeof p !== 'string' || !p.trim() || p.length > 500))
+  )
+    throw new Error('Invalid email_template follow_up_suggestions.');
+  const suggestions = t.follow_up_suggestions as string[] | undefined;
+  const text = [
+    markdownToAglitEmailText(t.body_markdown),
+    t.audit_url && `View progress: ${t.audit_url}`,
+    t.workspace_url && `View workspace: ${t.workspace_url}`,
+    suggestions?.length && `Try asking next:\n${suggestions.join('\n')}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  return {
+    text,
+    html: renderAglitTaskEmail(t.body_markdown, {
+      subject,
+      agentName: t.agent_name as string | undefined,
+      headline: t.headline as string | undefined,
+      auditUrl: t.audit_url as string | undefined,
+      auditLabel: 'View progress',
+      workspaceUrl: t.workspace_url as string | undefined,
+      replyToEmail: t.reply_to_email as string | undefined,
+      followUpSuggestions: suggestions,
+      sharedDemoAccount: t.shared_demo_account as boolean | undefined,
+    }),
+  };
+}
+
+const runToolActionWithoutProof = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
   const runtime = { runTool, sleep, unwrapToolResult };
   let target = resolveTargetFromInput(context.input);
+  let templateBody: { html: string; text: string } | null;
+  try {
+    const requestedTemplate = context.input.email_template;
+    templateBody =
+      requestedTemplate &&
+      typeof requestedTemplate === 'object' &&
+      !Array.isArray(requestedTemplate) &&
+      (requestedTemplate as Record<string, unknown>).file_path !== undefined
+        ? await resolveFileEmailTemplate(context.input, filePath =>
+            readNativeEmailTemplateFile(filePath, { runTool, unwrapToolResult })
+          )
+        : buildGmailTemplateBodies(context.input, readString(context.input, ['subject']));
+  } catch (error) {
+    return buildFailureResult(
+      context,
+      APP_ID,
+      target,
+      error instanceof Error ? error.message : 'Invalid email template.',
+      { reason: 'invalid_email_template' }
+    );
+  }
   const reasonPrefix = `${context.toolId}:${context.action}`;
   const waitMs = parseWaitMs(context.input, 1_000, 10_000);
   const navOverrides = resolveNavigationOverrides(context.input);
@@ -674,8 +800,12 @@ export const runToolAction = async (
   ) {
     let composeBodyHtml = '';
     let composeBodyText = '';
-    let bodyInputMode: 'body_html' | 'body_runs' | 'body_text' | 'none' = 'none';
-    if (bodyHtmlInput) {
+    let bodyInputMode: 'email_template' | 'body_html' | 'body_runs' | 'body_text' | 'none' = 'none';
+    if (templateBody) {
+      composeBodyHtml = templateBody.html;
+      composeBodyText = templateBody.text;
+      bodyInputMode = 'email_template';
+    } else if (bodyHtmlInput) {
       composeBodyHtml = bodyHtmlInput;
       composeBodyText = bodyTextInput || htmlToPlainText(bodyHtmlInput);
       bodyInputMode = 'body_html';
@@ -691,64 +821,28 @@ export const runToolAction = async (
 
     const allFiles = Array.from(new Set(attachmentFiles));
 
-    if (context.action === 'send_email') {
-      const autoSend = context.input.autoSend === true || context.input.sendNow === true;
-      if (!autoSend) {
-        const url = buildComposeUrl(accountIndex, to, subject, undefined);
-        const result = await navigate(url, {
-          accountIndex,
-          to,
-          subject,
-          bodyPresent: Boolean(composeBodyHtml || composeBodyText),
-          attachmentCount: allFiles.length,
-        });
-        const authIntervention = await maybeAuthIntervention(
-          result,
-          toNonEmptyString(result.url) || url
-        );
-        if (authIntervention) return authIntervention;
-
-        let uploadedFiles: string[] = [];
-        let failedFiles: string[] = [];
-        if (allFiles.length > 0) {
-          const attachmentResult = await attachFilesWithVerification(
-            runtime,
-            target,
-            allFiles,
-            reasonPrefix
-          );
-          uploadedFiles = attachmentResult.uploadedFiles;
-          failedFiles = attachmentResult.failedFiles;
-        }
-
-        return buildSuccessResult(context, APP_ID, target, {
-          ...result,
-          needsUserAction: true,
-          reason: 'confirm_send',
-          debugHint:
-            'Draft prepared in Gmail UI. Review it there and send manually when you are ready.',
-          data: {
-            ...(result.data || {}),
-            executionMode: 'gmail_ui_draft',
-            draftPrepared: true,
-            bodyInputMode,
-            attachmentCount: allFiles.length,
-            uploadedFiles,
-            failedFiles,
-            autoSend: false,
-          },
-        });
-      }
-
-      const token = await resolveGoogleAccessToken({
+    if (
+      context.action === 'send_email' &&
+      (context.input.autoSend === true || context.input.sendNow === true)
+    ) {
+      const { token, failure } = await resolveGoogleAccessTokenWithRecovery({
         input: context.input,
         requiredScopes: [GMAIL_SEND_SCOPE],
+        runtime,
+        target,
+        navOverrides,
+        reasonPrefix,
+        appId: APP_ID,
+        action: context.action,
       });
       if (!token.ok) {
         return buildFailureResult(context, APP_ID, target, token.message, {
-          reason: token.reason,
-          needsUserAction: token.needsUserAction,
-          data: token.details,
+          reason: failure?.reason ?? token.reason,
+          needsUserAction: failure?.needsUserAction ?? token.needsUserAction,
+          data:
+            failure?.data && typeof failure.data === 'object' && !Array.isArray(failure.data)
+              ? failure.data
+              : token.details,
         });
       }
 
@@ -879,6 +973,11 @@ export const runToolAction = async (
 
       return buildSuccessResult(context, APP_ID, target, {
         ...proofStep.result,
+        // The API accepted this message. Recovery must inspect that delivery, never send again.
+        continuationHint:
+          'The email has already been sent. Verify its Gmail message/thread IDs in Sent; do not resend.',
+        browserFallbackHint:
+          'Read the existing Sent search or message only. Do not click Send, create another draft, or repeat send_email.',
         ...(proofAuth
           ? {
               needsUserAction: true,
@@ -898,6 +997,7 @@ export const runToolAction = async (
         data: {
           ...(proofStep.result.data || {}),
           executionMode: 'gmail_api',
+          ...(templateBody ? { emailTemplate: 'aglit_task_update' } : {}),
           to,
           subject: subject || '',
           bodyPresent: Boolean(textBody || htmlBody),
@@ -977,6 +1077,19 @@ export const runToolAction = async (
       }
     }
 
+    if (templateBody && !richBodyApplied) {
+      return buildFailureResult(
+        context,
+        APP_ID,
+        target,
+        'The templated body could not be verified in the Gmail draft.',
+        {
+          reason: 'gmail_draft_body_not_applied',
+          needsUserAction: true,
+        }
+      );
+    }
+
     let uploadedFiles: string[] = [];
     let failedFiles: string[] = [];
     if (allFiles.length > 0) {
@@ -994,6 +1107,7 @@ export const runToolAction = async (
       ...result,
       data: {
         ...(result.data || {}),
+        ...(templateBody ? { emailTemplate: 'aglit_task_update' } : {}),
         richBodyApplied,
         bodySelector,
         bodyMode,
@@ -1004,6 +1118,13 @@ export const runToolAction = async (
         autoSend: false,
         sendClicked: false,
       },
+      ...(context.action === 'send_email'
+        ? {
+            needsUserAction: true,
+            reason: 'confirm_send',
+            debugHint: 'Review the prepared Gmail draft and send when ready.',
+          }
+        : {}),
       ...(failedFiles.length > 0
         ? {
             needsUserAction: true,
@@ -1094,6 +1215,99 @@ export const runToolAction = async (
     );
     if (authIntervention) return authIntervention;
 
+    if (context.action !== 'draft_reply') {
+      let evidence: any = { verified: false, empty: false, hasMore: false, messages: [] };
+      let previousEvidence: any;
+      let stableEvidence = false;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const observed = await executeScript(
+          runtime,
+          target,
+          gmailSearchEvidenceScript(query, accountIndex),
+          `${reasonPrefix}: read search evidence`,
+          10000
+        ).catch(() => undefined);
+        if (
+          observed &&
+          Array.isArray(observed.messages) &&
+          typeof observed.verified === 'boolean'
+        ) {
+          evidence = observed;
+          stableEvidence = isStableGmailSearchEvidence(previousEvidence, evidence);
+          previousEvidence = evidence;
+        } else {
+          previousEvidence = undefined;
+          stableEvidence = false;
+        }
+        if (stableEvidence) break;
+        if (attempt < 3) await runtime.sleep(400);
+      }
+      if (!stableEvidence) {
+        evidence = { ...evidence, verified: false, empty: false, messages: [] };
+        return buildSuccessResult(context, APP_ID, target, {
+          ...result,
+          needsUserAction: true,
+          reason: 'history_unverified',
+          debugHint:
+            'Search navigation is not mailbox evidence. Read the loaded Gmail surface or retry after it loads; do not infer no prior email.',
+          data: { ...(result.data || {}), searchEvidence: evidence },
+        });
+      }
+      if (context.action === 'read_thread' && evidence.messages.length === 1 && !evidence.hasMore) {
+        const selected = evidence.messages[0];
+        const opened = await executeScript(
+          runtime,
+          target,
+          gmailOpenUniqueThreadScript(selected.subject),
+          `${reasonPrefix}: open unique conversation`,
+          10000
+        ).catch(() => ({ clicked: false }));
+        let threadEvidence: any = { verified: false, hasMore: false, messages: [] };
+        if (opened?.clicked) {
+          for (let attempt = 0; attempt < 4; attempt += 1) {
+            const observed = await executeScript(
+              runtime,
+              target,
+              gmailThreadEvidenceScript(
+                selected.subject,
+                selected.threadId || '',
+                query,
+                accountIndex
+              ),
+              `${reasonPrefix}: read conversation evidence`,
+              10000
+            ).catch(() => threadEvidence);
+            if (
+              observed &&
+              Array.isArray(observed.messages) &&
+              typeof observed.verified === 'boolean'
+            )
+              threadEvidence = observed;
+            if (threadEvidence?.verified) break;
+            if (attempt < 3) await runtime.sleep(400);
+          }
+        }
+        return buildSuccessResult(context, APP_ID, target, {
+          ...result,
+          ...(threadEvidence.verified
+            ? {}
+            : { needsUserAction: true, reason: 'thread_unverified' }),
+          data: { ...(result.data || {}), searchEvidence: evidence, threadEvidence },
+        });
+      }
+      return buildSuccessResult(context, APP_ID, target, {
+        ...result,
+        ...(context.action === 'read_thread'
+          ? {
+              needsUserAction: true,
+              reason: evidence.empty ? 'thread_not_found' : 'thread_selection_required',
+              debugHint: 'Refine the query to one conversation; no arbitrary thread was opened.',
+            }
+          : {}),
+        data: { ...(result.data || {}), searchEvidence: evidence },
+      });
+    }
+
     if (context.action === 'draft_reply' && fallbackBodyTextForTyping) {
       const clicked = await typeIntoSelectors(
         runtime,
@@ -1140,4 +1354,15 @@ export const runToolAction = async (
   }
 
   return buildFailureResult(context, APP_ID, target, `Unsupported action "${context.action}".`);
+};
+
+export const runToolAction = async (
+  context: GeneratedActionContext
+): Promise<GeneratedActionResult> => {
+  const result = await runToolActionWithoutProof(context);
+  return captureRenderedResult(
+    { runTool, sleep, unwrapToolResult },
+    resolveTargetFromInput({ tabId: result.tabId }),
+    result as Parameters<typeof captureRenderedResult>[2]
+  );
 };

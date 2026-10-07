@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server.node';
 
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
+import { CreateOrUpdateTaskRequest, ListTasksRequest } from '../../request/system';
 import {
   CreateOrUpdateTaskResponse,
   ExecuteToolsResponse,
@@ -13,6 +14,10 @@ import {
 
 jest.mock('./CustomToolResponse', () => ({ CustomToolResponse: () => null }));
 jest.mock('@xterm/xterm', () => ({ Terminal: jest.fn() }));
+// SSR exercises the real task link without loading browser navigation/runtime state.
+jest.mock('@/components/employeeChatLinkNavigation', () => ({
+  navigateEmployeeChatLink: jest.fn(),
+}));
 
 const mockBuildExecuteToolsChildren = jest.fn<() => unknown[]>(() => []);
 
@@ -41,6 +46,40 @@ jest.mock('@/i18n', () => ({
 
 const renderResponse = (element: ReactElement) => renderToStaticMarkup(element);
 
+it.each(['create', 'update'])('preserves full %s request text in the compact preview', action => {
+  const description = `${'Task details. '.repeat(100)}Final requested detail.`;
+  const markup = renderResponse(
+    <CreateOrUpdateTaskRequest
+      args={{
+        action,
+        taskId: action === 'update' ? 'existing-task' : undefined,
+        name: 'Task title',
+        description,
+        status: 'active',
+      }}
+    />
+  );
+  expect(markup).toContain(description);
+  expect(markup).toContain('Task title');
+  expect(markup).toContain('active');
+});
+
+it('preserves list search and category filters in the compact request', () => {
+  const markup = renderResponse(
+    <ListTasksRequest
+      args={{
+        action: 'list',
+        search: 'Requested task search',
+        categories: ['Preview'],
+        status: 'active',
+      }}
+    />
+  );
+  expect(markup).toContain('Requested task search');
+  expect(markup).toContain('Preview');
+  expect(markup).toContain('active');
+});
+
 describe('Task response previews', () => {
   beforeEach(() => {
     mockBuildExecuteToolsChildren.mockReset();
@@ -61,15 +100,40 @@ describe('Task response previews', () => {
             name: 'Fix task preview',
             status: 'active',
             ticketId: 'AGLE-8',
-            chatTarget: { deviceId: 'device', sessionId: 'session', workspaceId: 'workspace' },
+            chatTarget: { deviceId: 'device', sessionId: 'session',  },
           },
         }}
       />
     );
 
     expect(markup).toContain('AGLE-8');
-    expect(markup).toContain('href="/employees/device/chats/session?workspaceId=workspace"');
+    expect(markup).toContain("href=\"/employees/device/chats/session");
     expect(markup).not.toContain('>807a5191-ac2e-401f-b813-274cc98c298b</span>');
+  });
+
+  it('keeps the complete continuation and task description in one keyboard-accessible body', () => {
+    const description = `${'Update details. '.repeat(100)}Final task detail.`;
+    const container = document.createElement('div');
+    container.innerHTML = renderResponse(
+      <CreateOrUpdateTaskResponse
+        args={{ action: 'continue', message: 'Follow-up instructions.' }}
+        result={{
+          success: true,
+          action: 'continue',
+          decision: 'continued',
+          rationale: 'Continue the existing work.',
+          task: { name: 'Existing work', description, status: 'active' },
+        }}
+      />
+    );
+
+    const body = container.querySelector('[role="region"]');
+    expect(body?.getAttribute('aria-label')).toBe('Continued Existing Task');
+    expect(body?.getAttribute('tabindex')).toBe('0');
+    expect(body?.textContent).toContain('Follow-up instructions.');
+    expect(body?.textContent).toContain('Continue the existing work.');
+    expect(body?.textContent).toContain(description);
+    expect(body?.textContent).not.toContain('Continued Existing Task');
   });
 
   it('renders execute-tools children as preview cards', () => {

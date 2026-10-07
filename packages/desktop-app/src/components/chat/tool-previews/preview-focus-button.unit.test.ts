@@ -57,7 +57,6 @@ describe('tool preview focus', () => {
         sessionId: 'session-1',
         source: 'user',
         userInitiated: true,
-        hiddenFromConversation: true,
         userHidden: true,
       }
     );
@@ -77,7 +76,6 @@ describe('tool preview focus', () => {
         sessionId: undefined,
         source: 'user',
         userInitiated: true,
-        hiddenFromConversation: true,
         userHidden: true,
       }
     );
@@ -95,7 +93,6 @@ describe('tool preview focus', () => {
           sessionId: 'session-1',
           agentId: 'agent-1',
         } as any,
-        workspaceId: 'workspace-1',
       })
     ).resolves.toBe(true);
 
@@ -105,10 +102,8 @@ describe('tool preview focus', () => {
       {
         agentId: 'agent-1',
         sessionId: 'session-1',
-        workspaceId: 'workspace-1',
         source: 'user',
         userInitiated: true,
-        hiddenFromConversation: true,
         userHidden: true,
       }
     );
@@ -157,7 +152,6 @@ describe('tool preview focus', () => {
           sessionId: 'session-1',
           agentId: 'agent-1',
         } as any,
-        workspaceId: 'workspace-1',
       })
     ).resolves.toBe(true);
 
@@ -171,10 +165,8 @@ describe('tool preview focus', () => {
       {
         agentId: 'agent-1',
         sessionId: 'session-1',
-        workspaceId: 'workspace-1',
         source: 'user',
         userInitiated: true,
-        hiddenFromConversation: true,
         userHidden: true,
       }
     );
@@ -212,7 +204,6 @@ describe('tool preview focus', () => {
           sessionId: 'session-1',
           agentId: 'agent-1',
         } as any,
-        workspaceId: 'workspace-1',
       })
     ).resolves.toBe(true);
 
@@ -222,10 +213,8 @@ describe('tool preview focus', () => {
       {
         agentId: 'agent-1',
         sessionId: 'session-1',
-        workspaceId: 'workspace-1',
         source: 'user',
         userInitiated: true,
-        hiddenFromConversation: true,
         userHidden: true,
       }
     );
@@ -243,7 +232,6 @@ describe('tool preview focus', () => {
           sessionId: 'session-1',
           agentId: 'agent-1',
         } as any,
-        workspaceId: 'workspace-1',
       })
     ).resolves.toBe(true);
 
@@ -257,10 +245,8 @@ describe('tool preview focus', () => {
       {
         agentId: 'agent-1',
         sessionId: 'session-1',
-        workspaceId: 'workspace-1',
         source: 'user',
         userInitiated: true,
-        hiddenFromConversation: true,
         userHidden: true,
       }
     );
@@ -272,7 +258,6 @@ it('routes participant focus through the source device and workspace', async () 
     target: { kind: 'browser-tab', tabId: 123 },
     agentId: 'employee',
     sessionId: 'employee-session',
-    workspaceId: 'workspace',
     deviceId: 'employee-device',
   });
   expect(p1_browserTools.browser).toHaveBeenLastCalledWith(
@@ -281,7 +266,6 @@ it('routes participant focus through the source device and workspace', async () 
     expect.objectContaining({
       agentId: 'employee',
       sessionId: 'employee-session',
-      workspaceId: 'workspace',
       deviceId: 'employee-device',
     })
   );

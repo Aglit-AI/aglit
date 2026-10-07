@@ -7,69 +7,146 @@ type Props = {
   summary: P1ChatConversationSummary;
   conversation?: { sessionContext?: unknown };
   loading?: boolean;
+  compact?: boolean;
 };
 
-function getChecklistSummary({ summary, conversation }: Props): Record<string, unknown> | null {
-  const record = (value: unknown): Record<string, unknown> | null =>
-    value && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null;
-  const context = record(summary.sessionContext);
-  const task = record(context?.task);
-  return (
-    record(record(conversation?.sessionContext)?.todoSummary) ??
-    record(context?.todoSummary) ??
-    record(task?.todoSummary)
-  );
+const record = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+const validPercentage = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
+
+const REASONS: Record<string, string> = {
+  original_acceptance_scope_unavailable: 'Original acceptance scope unavailable',
+  original_delivery_scope_unavailable: 'Original delivery scope unavailable',
+  empty_original_scope: 'Original scope is empty',
+};
+
+function describeMeasure(name: string, measure: Record<string, unknown> | null): string {
+  const percentage = validPercentage(measure?.percentageComplete);
+  return `${name}: ${percentage === null ? 'unavailable' : `${percentage}%`}`;
 }
 
-// A running task has no measurable progress until its persisted checklist is available.
+// Acceptance progress comes from the bounded task list, never mutable checklist counts or status.
 export function TaskChecklistProgress(props: Props) {
-  const { summary, conversation, loading = false } = props;
-  const progress = getTaskTodoProgress(summary, conversation);
-  if (!progress) {
-    const checklist = getChecklistSummary(props);
-    const label = loading
-      ? 'Loading progress'
-      : checklist?.total === 0
-        ? 'No checklist'
-        : 'Progress unavailable';
+  const { summary, conversation, loading = false, compact = false } = props;
+  const checklist = getTaskTodoProgress(summary, conversation);
+  const checklistMetadata = checklist ? (
+    <span className="block text-[10px] text-neutral-500">
+      Checklist: {checklist.completed}/{checklist.total} resolved
+    </span>
+  ) : null;
+  const task = record(record(summary.sessionContext)?.task);
+  const progress = record(task?.progress);
+  const percentage = validPercentage(task?.percentageComplete);
+  if (compact) {
+    if (percentage === null) return null;
     return (
-      <span className="inline-flex items-center gap-1.5 text-[10px] text-neutral-500">
-        {loading ? (
-          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-        ) : (
-          <ListChecks className="h-3 w-3" aria-hidden="true" />
-        )}
-        <span>{label}</span>
+      <span
+        role="progressbar"
+        aria-label="Acceptance progress"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percentage}
+        aria-valuetext={`${percentage}% complete`}
+        className="shrink-0 tabular-nums text-neutral-600"
+      >
+        {percentage}%
       </span>
     );
   }
-  // The canonical resolver includes cancelled todos as resolved. Keep the label truthful.
-  const label = `${progress.completed} of ${progress.total} todos resolved`;
+  const isLoading =
+    loading && !Object.prototype.hasOwnProperty.call(task ?? {}, 'percentageComplete');
+  const stageLabels = progress
+    ? [
+        describeMeasure('Implementation', record(progress.implementation)),
+        describeMeasure('Review', record(progress.review)),
+        describeMeasure('Deployment', record(progress.deployment)),
+      ]
+    : [];
+  const details = [
+    typeof progress?.reason === 'string'
+      ? (REASONS[progress.reason] ?? 'Canonical evidence unavailable')
+      : null,
+    ...stageLabels,
+    typeof progress?.asOf === 'string' ? `Observed: ${progress.asOf}` : null,
+    typeof progress?.sourceAsOf === 'string' ? `Evidence: ${progress.sourceAsOf}` : null,
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const stages = stageLabels.length ? (
+    <span className="block text-[10px] text-neutral-500" title={details}>
+      {stageLabels.join(' · ')}
+    </span>
+  ) : null;
+  if (percentage === null) {
+    const label = isLoading ? 'Loading progress' : 'Progress unavailable';
+    return (
+      <span title={details || undefined}>
+        <span className="inline-flex items-center gap-1.5 text-[10px] text-neutral-500">
+          {isLoading ? (
+            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+          ) : (
+            <ListChecks className="h-3 w-3" aria-hidden="true" />
+          )}
+          <span>{label}</span>
+        </span>
+        {typeof progress?.reason === 'string' ? (
+          <span className="block text-[10px] text-neutral-500">
+            {REASONS[progress.reason] ?? 'Canonical evidence unavailable'}
+          </span>
+        ) : null}
+        {checklistMetadata}
+        {stages}
+      </span>
+    );
+  }
+  const outcome =
+    progress?.basis === 'accepted_canonical_deliverables'
+      ? 'delivered'
+      : progress?.basis === 'original_acceptance_todos'
+        ? 'implemented'
+        : 'complete';
+  const completed = progress?.completed;
+  const total = progress?.total;
+  const counts =
+    typeof completed === 'number' &&
+    Number.isInteger(completed) &&
+    completed >= 0 &&
+    typeof total === 'number' &&
+    Number.isInteger(total) &&
+    total > 0 &&
+    completed <= total
+      ? `${completed}/${total} · `
+      : '';
+  const label = `${counts}${percentage}% ${outcome}`;
   return (
-    <span
-      className="inline-flex min-w-0 items-center gap-1.5 text-[10px] text-neutral-500"
-      title={label}
-    >
-      <ListChecks className="h-3 w-3 shrink-0" aria-hidden="true" />
+    <span>
       <span
-        role="progressbar"
-        aria-label="Checklist progress"
-        aria-valuemin={0}
-        aria-valuemax={progress.total}
-        aria-valuenow={progress.completed}
-        aria-valuetext={label}
-        className="h-1.5 w-14 shrink-0 overflow-hidden rounded-full bg-neutral-200"
+        className="inline-flex min-w-0 items-center gap-1.5 text-[10px] text-neutral-500"
+        title={[label, details].filter(Boolean).join('\n')}
       >
+        <ListChecks className="h-3 w-3 shrink-0" aria-hidden="true" />
         <span
-          className={`block h-full rounded-full ${progress.completed === progress.total ? 'bg-emerald-600' : 'bg-neutral-900'}`}
-          style={{ width: `${progress.percent}%` }}
-        />
+          role="progressbar"
+          aria-label="Acceptance progress"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percentage}
+          aria-valuetext={label}
+          className="h-1.5 w-14 shrink-0 overflow-hidden rounded-full bg-neutral-200"
+        >
+          <span
+            className={`block h-full rounded-full ${percentage === 100 ? 'bg-emerald-600' : 'bg-neutral-900'}`}
+            style={{ width: `${percentage}%` }}
+          />
+        </span>
+        <span className="tabular-nums">{label}</span>
       </span>
-      <span className="tabular-nums">
-        {progress.completed}/{progress.total} resolved
-      </span>
+      {checklistMetadata}
+      {stages}
     </span>
   );
 }

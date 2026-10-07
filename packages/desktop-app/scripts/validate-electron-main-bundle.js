@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 
 /**
- * Validates that the Electron main bundle is syntactically valid.
+ * Validates Electron main syntax and its required runtime resources.
  * Helps catch truncated/corrupted builds before we ship a broken app.asar.
  */
 
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { rootSkillRuntimeResources } = require('./utils/root-skill-runtime-resources.cjs');
 
 function loadAsarModule() {
   const candidates = ['@electron/asar', 'asar'];
@@ -87,6 +88,21 @@ function parseSource(source, label) {
   }
 }
 
+function validateMainRuntimeResources(mainPath) {
+  for (const relativePath of rootSkillRuntimeResources) {
+    const resourcePath = path.join(path.dirname(mainPath), relativePath);
+    let resource;
+    try {
+      resource = fs.readFileSync(resourcePath);
+    } catch (error) {
+      throw new Error(
+        `Electron main runtime resource unavailable at ${resourcePath}: ${error.message}`
+      );
+    }
+    assertNonEmpty(resource, `Electron main runtime resource ${resourcePath}`);
+  }
+}
+
 function validateMainFile(mainPath) {
   const resolvedPath = path.resolve(mainPath);
   if (!fs.existsSync(resolvedPath)) {
@@ -96,6 +112,7 @@ function validateMainFile(mainPath) {
   const source = fs.readFileSync(resolvedPath);
   assertNonEmpty(source, 'Electron main bundle');
   parseSource(source, resolvedPath);
+  validateMainRuntimeResources(resolvedPath);
 }
 
 function getAsarEntryCandidates(asarEntryPath) {
@@ -147,6 +164,13 @@ function validateMainFromAsar(
   if (!fs.existsSync(resolvedAsar)) {
     throw new Error(`app.asar not found at ${resolvedAsar}`);
   }
+
+  // Electron output is unpacked by electron-builder. Check the physical runtime
+  // path as well as archive syntax; a dependency copy elsewhere cannot satisfy
+  // the inlined module's __dirname-relative read.
+  validateMainRuntimeResources(
+    path.join(`${resolvedAsar}.unpacked`, asarEntryPath.replace(/\\/g, '/').replace(/^\/+/, ''))
+  );
 
   // Lazy-require to avoid adding a hard dependency; fall back to app-builder-lib copy
   const asar = loadAsarModule();

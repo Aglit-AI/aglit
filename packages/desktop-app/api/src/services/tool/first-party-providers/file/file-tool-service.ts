@@ -152,6 +152,16 @@ export function normalizeInputPath(filePath: string): string {
         return finalizePath(path.join(basePath, 'sessions', decodedSession, ...decodedRest));
       }
     }
+    if (parts.length >= 4 && parts[1] !== 'sessions') {
+      const [, agentSegment, sessionSegment, ...rest] = parts;
+      // Proof attachments use the agent-owned route. Resolve it through the existing
+      // session URI loader; file tools still enforce their read allowlist afterward.
+      return finalizePath(
+        resolveSessionUri(
+          `${SESSION_ASSET_SCHEME}agents/${agentSegment}/sessions/${sessionSegment}/${rest.join('/')}`
+        )
+      );
+    }
   }
 
   // If path points directly into ~/.aglit-ai but user data dir is relocated, rebase it

@@ -40,11 +40,17 @@ test('the module service worker loads its profile before initializing browser st
     (async () => {
       const entry = new vm.SourceTextModule(${JSON.stringify(prefix)}, { context });
       await entry.link(specifier => {
-        if (specifier !== './native-host-profile.js') throw Error('Unexpected dependency');
-        return new vm.SourceTextModule('globalThis.AGLIT_NATIVE_HOST_PROFILE = "prod";', { context });
+        if (specifier === './native-host-profile.js') {
+          return new vm.SourceTextModule('globalThis.AGLIT_NATIVE_HOST_PROFILE = "prod";', { context });
+        }
+        if (specifier === './credential-autofill.js') {
+          return new vm.SourceTextModule('globalThis.credentialModuleLoaded = true;', { context });
+        }
+        throw Error('Unexpected dependency');
       });
       await entry.evaluate();
       if (context.AGLIT_NATIVE_HOST_PROFILE !== 'prod') throw Error('Profile not loaded');
+      if (context.credentialModuleLoaded !== true) throw Error('Credential module not loaded');
     })().catch(error => { console.error(error.message); process.exitCode = 1; });
   `;
   const result = spawnSync(process.execPath, ['--experimental-vm-modules', '-e', program], {

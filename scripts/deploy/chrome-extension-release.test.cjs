@@ -82,6 +82,23 @@ test('package has a root manifest and excludes documentation, secrets, tests, an
   assert.throws(() => preparePackage(root), /missing from release allowlist/);
 });
 
+test('packaged service worker resolves every local module dependency', t => {
+  const root = temp(t);
+  const source = path.join(root, 'packages/chrome-extension');
+  const realSource = path.join(__dirname, '../../packages/chrome-extension');
+  for (const file of FILES) {
+    const destination = path.join(source, file);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(path.join(realSource, file), destination);
+  }
+  const bundle = preparePackage(root);
+  const zip = new (require('adm-zip'))(bundle.zipPath);
+  const worker = zip.readAsText('background.js');
+  for (const dependency of worker.matchAll(/import\s+['"]\.\/([^'"]+)['"]/g)) {
+    assert.ok(zip.getEntry(dependency[1]), `Unresolved worker module ${dependency[1]}`);
+  }
+});
+
 test('version ordering follows Chrome numeric components and rejects invalid versions', () => {
   assert.equal(compareVersions('1.2.66', '1.2.9'), 1);
   assert.equal(compareVersions('1.2', '1.2.0.0'), 0);

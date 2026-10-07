@@ -1,4 +1,9 @@
 import type { EventEmitter } from 'events';
+import { NATIVE_MAILBOX_RECOVERY_PROMPT } from './native-mailbox-continuation';
+import {
+  findOrphanedProviderReplacements,
+  isBoundOrphanGrokProcess,
+} from './orphan-provider-replacement';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -10,6 +15,7 @@ import { PendingUserMessageService } from './pending-user-message-service';
 import {
   clearSessionTerminalState,
   isSessionPersistentlyTerminal,
+  persistSessionTerminalState,
   readSessionTerminalReason,
 } from './session-lifecycle-state-service';
 
@@ -157,6 +163,7 @@ import {
   type SessionTimelineLogEntry,
 } from './session-timeline-log';
 import { SessionTodoService } from './session-todo-service';
+import { canQueuePendingTodoFollowUp, queuePendingTodoFollowUp } from './pending-todo-follow-up';
 import { ProviderDispatchResourceGuard } from './provider-dispatch-resource-guard';
 type AutomaticProviderOwnership = {
   sessionIds?: readonly string[];
@@ -428,7 +435,7 @@ const getCurrentProcessAppPath = (): string | null => {
   return path.resolve(process.execPath.slice(0, markerIndex));
 };
 
-const isCurrentManagedGenerationProcess = async (): Promise<boolean> => {
+export const isCurrentManagedGenerationProcess = async (): Promise<boolean> => {
   if (process.env.AGLIT_TEST_BYPASS_CURRENT_GENERATION_GUARD === '1') {
     return true;
   }
@@ -1680,6 +1687,20 @@ export const isSessionProviderExplicitlyReleased = (sessionId: string): boolean 
 export const clearReleasedProviderInvocationsForSession = async (
   sessionId: string
 ): Promise<void> => {
+  // A released provider may still be shutting down when the next explicit turn arrives.
+  // Give that same process a short chance to exit; never clear a live provider record.
+  const exitingPids = readPersistedInvocationRecords()
+    .filter(
+      record =>
+        record.sessionId === sessionId &&
+        (record.status === 'released' || record.status === 'releasing') &&
+        record.pid &&
+        isProviderProcessTreeAlive(record.pid)
+    )
+    .map(record => record.pid as number);
+  if (exitingPids.length > 0) {
+    await waitForProviderTreesToExit(exitingPids, 2_000);
+  }
   for (const record of readPersistedInvocationRecords()) {
     if (
       record.sessionId === sessionId &&
@@ -1713,16 +1734,32 @@ const resolvePersistedInvocationSessionPath = (record: PersistedInvocationEntry)
 
 const terminatePersistedInvocationPid = (
   pid?: number,
-  signal: NodeJS.Signals = 'SIGTERM'
-): void => {
+  signal: NodeJS.Signals = 'SIGTERM',
+  allowExactPidFallback = false
+): boolean => {
   if (!pid || pid <= 0) {
-    return;
+    return false;
   }
   const target = process.platform !== 'win32' ? -pid : pid;
   try {
     process.kill(target, signal);
-  } catch {
-    // Already gone or not killable.
+    return true;
+  } catch (error) {
+    // Legacy providers may not have their own process group. Release the exact
+    // validated PID when the group is absent, never when signalling was denied.
+    if (
+      allowExactPidFallback &&
+      target !== pid &&
+      (error as NodeJS.ErrnoException).code === 'ESRCH'
+    ) {
+      try {
+        process.kill(pid, signal);
+        return true;
+      } catch {
+        return !isProcessAlive(pid);
+      }
+    }
+    return !isProcessAlive(pid);
   }
 };
 
@@ -2535,8 +2572,6 @@ const getTimelineToolAction = (entry: SessionTimelineLogEntry): string => {
 const isVisibleUserRequestEntry = (entry: SessionTimelineLogEntry): boolean =>
   entry.role === 'user' &&
   entry.hidden !== true &&
-  entry.hidden_from_conversation !== true &&
-  entry.hiddenFromConversation !== true &&
   typeof entry.content === 'string' &&
   entry.content.trim().length > 0;
 
@@ -3199,6 +3234,8 @@ const runInactiveCodexRecoverySweep = async (): Promise<void> => {
     ) {
       return;
     }
+    const { reconcilePendingFollowUps } = await import('./follow-up-dispatch-runtime');
+    await reconcilePendingFollowUps();
     const result = await recoverStaleCodexProviderInvocations();
     if (result.attempted > 0) {
       console.log('[ProviderInvocationRegistry] Periodic Codex recovery result:', result);
@@ -3252,6 +3289,48 @@ export function registerProviderInvocation(
     targetSessionId && sessionAutoApproveOverrides.has(targetSessionId)
       ? sessionAutoApproveOverrides.get(targetSessionId)
       : undefined;
+
+  if (options.persist !== false && targetSessionId && entry.agentId) {
+    // A dead app can leave its detached CLI alive across restart. The directory
+    // cache can lag the exact record, and a startup placeholder must not erase
+    // that PID before the replacement has a chance to release it.
+    const exact = readJsonObjectFile(
+      getInvocationPath(streamId)
+    ) as PersistedInvocationEntry | null;
+    const records = readPersistedInvocationRecords();
+    if (exact) records.push(exact);
+    const releasedPids = new Set<number>();
+    for (const orphan of findOrphanedProviderReplacements({
+      records,
+      agentId: entry.agentId,
+      sessionId: targetSessionId,
+      provider: entry.provider ?? existing?.provider,
+      replacementPid: entry.pid ?? existing?.pid,
+      ownerPid: process.pid,
+      isAlive: pid => isProcessAlive(pid),
+    })) {
+      if (!releasedPids.has(orphan.pid!)) {
+        if (!isBoundOrphanGrokProcess(orphan)) {
+          throw new Error(
+            'The prior Grok process identity could not be verified; replacement was not admitted.'
+          );
+        }
+        if (!terminatePersistedInvocationPid(orphan.pid, 'SIGTERM', true)) {
+          throw new Error(
+            'The prior provider owner could not be released; replacement was not admitted.'
+          );
+        }
+        if (isProcessAlive(orphan.pid!)) {
+          throw new Error('The prior Grok process is still exiting; replacement was not admitted.');
+        }
+        releasedPids.add(orphan.pid!);
+      }
+      inheritedCodexSessionId ??= orphan.codexSessionId;
+      inheritedGrokSessionId ??= orphan.grokSessionId;
+      inheritedPendingApproval ||= orphan.hasPendingApproval === true;
+      removePersistedInvocationRecord(orphan.streamId);
+    }
+  }
 
   // Deduplicate: ensure only one resident process tree per sessionId. Unregistering alone
   // orphaned the old tree, so cold-reap it while carrying native Codex resume ownership forward.
@@ -3328,6 +3407,7 @@ export function unregisterProviderInvocation(
     return;
   }
 
+  const releasedSessionId = activeProviderInvocations.get(streamId)?.sessionId;
   activeProviderInvocations.delete(streamId);
   lastToolEventSignature.delete(streamId);
   lastPersistedActivityByStreamId.delete(streamId);
@@ -3336,6 +3416,13 @@ export function unregisterProviderInvocation(
   }
   // Notify subscribers that active sessions changed
   notifyActiveSessionsChanged('session-end');
+  // Lifecycle release closes the reply/exit/arrival race; the existing recovery sweep
+  // reconciles durable intents after crashes and cross-generation handoff.
+  if (releasedSessionId && process.env.NODE_ENV !== 'test') {
+    void import('./follow-up-dispatch-runtime')
+      .then(({ reconcilePendingFollowUps }) => reconcilePendingFollowUps(releasedSessionId))
+      .catch(error => console.warn('[FollowUpDispatcher] Release reconciliation failed', error));
+  }
 }
 
 export function getGrokSessionIdForChatSession(sessionId: string): string | null {
@@ -3659,7 +3746,8 @@ export function resumePausedSession(sessionId: string, message?: string): { resu
 
 export function killProviderInvocation(
   streamId: string,
-  signal: NodeJS.Signals = 'SIGTERM'
+  signal: NodeJS.Signals = 'SIGTERM',
+  allowExactPidFallback = false
 ): boolean {
   const entry = activeProviderInvocations.get(streamId);
   if (!entry) {
@@ -4015,7 +4103,10 @@ export function getActiveProviderInvocations(
       agentName: entry.agentName,
       title: entry.title,
       provider: entry.provider,
-      providerProcessAlive: isProcessAlive(entry.pid),
+      // A finalized invocation no longer owns an active turn while its OS process drains.
+      // Keep physical process accounting in getResidentProviderInvocations.
+      providerProcessAlive:
+        !terminalReason && entry.status !== 'released' && isProcessAlive(entry.pid),
       prewarm: entry.prewarm,
       awaitingUserMessage: entry.awaitingUserMessage ?? false,
       hasPendingApproval: entry.hasPendingApproval ?? false,
@@ -4071,7 +4162,7 @@ export function getActiveProviderInvocations(
       status: terminalReason ? 'ended' : 'active',
       lastActivity: record.lastActivity,
       provider: record.provider,
-      providerProcessAlive: true,
+      providerProcessAlive: !terminalReason,
       prewarm: record.prewarm,
       awaitingUserMessage: record.awaitingUserMessage ?? false,
       hasPendingApproval: record.hasPendingApproval ?? false,
@@ -4657,12 +4748,20 @@ export function broadcastToSubscribers(streamId: string, event: Record<string, u
     lastToolEventSignature.delete(streamId);
   }
 
-  if (!entry?.subscribers || entry.subscribers.size === 0) {
+  if (!entry) {
     return false;
   }
 
+  // A mounted chat owns a session subscription across provider turns. An idle
+  // connection may not have attached to this replacement invocation's stream yet.
+  // Deliver to both sets once, using the registered owner rather than event claims.
+  const subscribers = new Set([
+    ...(entry.subscribers ?? []),
+    ...(entry.sessionId ? (sessionEventSubscribers.get(entry.sessionId) ?? []) : []),
+  ]);
+  subscribers.delete(entry.writeEvent as SessionEventSubscriber);
   let emitted = false;
-  for (const subscriber of entry.subscribers) {
+  for (const subscriber of subscribers) {
     try {
       subscriber(event);
       emitted = true;
@@ -5662,7 +5761,7 @@ export function shouldRestartProviderExitForFinalization(input: {
   hasUnresolvedTodos: boolean;
 }): boolean {
   return (
-    (input.code === 0 || input.isUnexpectedSigtermTermination) &&
+    input.isUnexpectedSigtermTermination &&
     !input.hasSafeHandoff &&
     !input.userCancelled &&
     shouldRestartForFinalization(input.sessionId, {
@@ -6922,6 +7021,7 @@ export class ChatOrchestratorService {
     const endSpawnInvocation = timeStart(`providerProcessManager.spawnInvocation (${provider})`);
     appendProviderStartupStage(sessionPath, 'spawn_invocation_started', { provider });
     if (commandSpec.codexNativeInput) {
+      commandSpec.codexNativeInput.developerInstructions = request.developerInstructions ?? '';
       container.resolve(PendingUserMessageService).setNativeUserInput(sessionId, true);
     }
     const handle = this.providerProcessManager.spawnInvocation({
@@ -6939,6 +7039,39 @@ export class ChatOrchestratorService {
               sessionId,
               input: commandSpec.codexNativeInput,
               mailbox: container.resolve(PendingUserMessageService),
+              onTurnCompleted: async () => {
+                const initialConfig = readSessionConfig(sessionPath);
+                const runId = typeof initialConfig?.taskRunId === 'string' ? initialConfig.taskRunId : null;
+                const run = runId ? await container.resolve(DurableTaskRuntimeStore).get(runId) : null;
+                const { PausedToolService } = await import('../agent/paused-tool-service');
+                // Re-read stop/pause state after asynchronous inspection, immediately before queueing.
+                const config = readSessionConfig(sessionPath);
+                const entry = Array.from(activeProviderInvocations.values()).find(value =>
+                  value.agentId === agentId && value.sessionId === sessionId && value.pid === handle.pid);
+                // Inspect approvals directly: inspection failures must fail closed. The recovery
+                // sweep's best-effort helper is deliberately not sufficient for a new input turn.
+                const pendingApproval = container.resolve(PausedToolService)
+                  .listPendingApprovalSessionIds().includes(sessionId);
+                if (!canQueuePendingTodoFollowUp({
+                  userStopped: wasSessionUserCancelled(sessionId) ||
+                    isSessionPersistentlyTerminal(sessionId, agentId, sessionPath),
+                  released: !entry || isSessionProviderExplicitlyReleased(sessionId),
+                  paused: config?.pausedByUser === true || entry?.pausedByUser === true ||
+                    (runId !== null && (!run || run.sessionId !== sessionId || run.state !== 'running' ||
+                      (run.providerPid !== null && run.providerPid !== handle.pid) ||
+                      (run.leaseExpiresAt !== null && run.leaseExpiresAt <= Date.now()))) ||
+                    config?.taskRunId !== initialConfig?.taskRunId,
+                  awaitingInput: entry?.awaitingUserMessage === true ||
+                    wasSessionClarificationRequested(sessionId),
+                  pendingApproval: pendingApproval || entry?.hasPendingApproval === true,
+                  pendingTool: (activeToolCounts.get(sessionId) ?? 0) > 0,
+                  subInvocation: request.isSubInvocation === true || entry?.prewarm === true,
+                })) return;
+                queuePendingTodoFollowUp({ agentId, sessionId, sessionPath,
+                  mailbox: container.resolve(PendingUserMessageService),
+                  emit: event => emitEventToSession(sessionId, event),
+                });
+              },
             },
           }
         : {}),
@@ -7302,32 +7435,14 @@ export class ChatOrchestratorService {
         // Restart with a continuation prompt that includes conversation history
         // This is critical for Gemini which doesn't have a --resume flag like Claude
         const continuationMessage = hasQueuedFollowUps
-          ? 'Continue this existing native conversation. Follow-ups arrived before the previous process exited. Call p1_system wait with seconds=1 to receive the durable mailbox before taking further action. Handle every queued message in arrival order, distinguishing reviewer feedback from human direction.'
-          : hasUnresolvedTodos
-            ? (isErrorRetry
-                ? `CRITICAL: The previous run exited with an error before the unfinished task work was completed. `
-                : `CRITICAL: The previous run stopped before the unfinished task work was completed. `) +
-              `This is attempt ${attemptNumber} of ${maxAttempts} to resume the task. ` +
-              `There are unresolved todos that must be resolved before you finalize. ` +
-              `Resume the real task work now at the first unresolved todo; do not repeat completed todos or re-verify work already marked done. ` +
-              `Your next meaningful action must advance an unresolved todo with actual tools. ` +
-              `Do not emit status-only acknowledgements, do not just say you are continuing, and do not call p1_system action=speak merely to narrate progress. ` +
-              `If the task already names the required tools or actions, use them directly instead of inspecting tool schemas, reading local source files, or running terminal searches. ` +
-              `If a workbook, document, browser tab, or other output artifact already exists, keep filling that real artifact instead of researching how to do it. ` +
-              `If you need terminal inspection, prefer p1_terminal open + type + view so the terminal stream stays visible. ` +
-              `Do not call p1_system respond_to_user until every todo is resolved or explicitly cancelled with a concrete blocker. ` +
-              `Only call p1_system request_clarification if you truly need new user input that cannot be derived from the existing session context.` +
-              latestUserRequestReminder +
-              todoReminder
-            : (isErrorRetry
-                ? `CRITICAL: The previous run exited with an error before a proper handoff to the user. `
-                : `CRITICAL: The previous run ended before a proper handoff to the user. `) +
-              `This is attempt ${attemptNumber} of ${maxAttempts} to complete properly. ` +
-              `Before ending this run you MUST call either p1_system respond_to_user ` +
-              `(with finalMessage, summary, feedback, overallScore) OR p1_system request_clarification ` +
-              `if you need more information. Do not exit early; keep the session waiting for the next user message.` +
-              latestUserRequestReminder +
-              deferredToolReminder;
+          ? NATIVE_MAILBOX_RECOVERY_PROMPT
+          : `The previous provider process was interrupted. Recovery attempt ${attemptNumber} of ${maxAttempts}. ` +
+            `Continue the existing request from its latest checkpoint and preserve completed work. ` +
+            `Use tools to advance the next useful outcome, or report a concrete blocker. ` +
+            `Keep intermediate audit steps current; they do not prevent a reply.` +
+            latestUserRequestReminder +
+            todoReminder +
+            deferredToolReminder;
 
         // Restart the invocation asynchronously
         // Avoid a tight provider-exit loop while keeping a natively resumable
@@ -7487,32 +7602,18 @@ export class ChatOrchestratorService {
           nativeCodexSessionId ? 2000 : 0
         );
       } else if (code === 0 && !hasSafeHandoff && !wasSessionUserCancelled(sessionId)) {
-        const reason = hasUnresolvedTodos
-          ? 'Exited with unresolved todos (max restart attempts reached)'
-          : 'Exited without respond_to_user or request_clarification (max restart attempts reached)';
-        if (hasUnresolvedTodos) {
-          console.warn(
-            `⚠️ [ChatOrchestratorService] Session ${sessionId} exiting with unresolved todos after recovery attempts; requesting UI auto-continue if connected`,
-            { unresolvedMessage: unresolvedMessage ?? null }
-          );
-        }
-        console.warn(`⚠️ [ChatOrchestratorService] Session ${sessionId} ${reason}`);
-        // Emit session_stop BEFORE unregistering so global broadcast works. Do not ask the UI to
-        // auto-continue here: this branch is reached only after the provider lifecycle exhausted
-        // its bounded recovery attempts. UI auto-continue would create a new invocation whose
-        // in-memory attempt counter starts over, turning the bounded retry into an unbounded loop.
-        // Durable task scheduling (or an explicit user continuation) owns any later retry.
+        // A clean provider yield is a checkpoint, not a failed checklist gate.
+        // The manager standup or explicit follow-up owns further progression.
+        await persistSessionTerminalState(sessionId, 'completed', { agentId });
         emitEventToSession(sessionId, {
           type: 'session_stop',
-          success: false,
-          reason,
+          success: true,
+          reason: 'Provider turn ended',
           sessionId,
           agentId,
           ...stopContext,
         });
-        if (hasUnresolvedTodos) {
-          clearFinalizationState(sessionId);
-        }
+        clearFinalizationState(sessionId);
         doUnregister();
       } else if (code === 0 && hasSafeHandoff) {
         // Session properly finalized - emit session_stop to close the UI.

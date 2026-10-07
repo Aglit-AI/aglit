@@ -3,6 +3,7 @@ import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction 
 import type { ChatAttachmentPayload } from './types';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
+import { resolveChatSendText } from './chatInputSessionActivity';
 import {
   clearChatDraftAfterProgrammaticSend,
   deriveChatInputRuntimeState,
@@ -30,6 +31,7 @@ export type UseChatInputActionsParams = {
   currentSessionId: string | null | undefined;
   showError: (message: string) => void;
   handleStream: (payload: HandleStreamPayload) => Promise<void>;
+  onQueuedUserMessage?: () => void;
   queueMessageToSession: (
     text: string,
     options: {
@@ -129,6 +131,7 @@ export const useChatInputActions = ({
   showError,
   handleStream,
   queueMessageToSession,
+  onQueuedUserMessage,
 }: UseChatInputActionsParams) => {
   const handleSendMessage = useCallback(
     async (options?: {
@@ -138,13 +141,14 @@ export const useChatInputActions = ({
       onDeliveryFailure?: () => void;
     }) => {
       const trimmed = (options?.message ?? message).trim();
-      if (!trimmed) return;
 
       const attachments =
         Array.isArray(options?.attachments) && options.attachments.length > 0
           ? options.attachments
           : undefined;
       const clientMessageId = options?.clientMessageId?.trim() || undefined;
+      const sendText = resolveChatSendText(trimmed, Boolean(attachments?.length));
+      if (!sendText) return;
       let deliveryFailureReported = false;
       const restoreDraft = () => {
         if (deliveryFailureReported) return;
@@ -153,10 +157,10 @@ export const useChatInputActions = ({
         options?.onDeliveryFailure?.();
       };
 
-      setMessage('');
+      setMessage(current => clearChatDraftAfterProgrammaticSend(current, trimmed));
       try {
         await handleStream({
-          message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
+          message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, sendText),
           attachments,
           ...(clientMessageId ? { clientMessageId } : {}),
           onDeliveryFailure: restoreDraft,
@@ -237,13 +241,22 @@ export const useChatInputActions = ({
           ? options.attachments
           : undefined;
 
-      await handleStream({
-        message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
-        voiceMode: true,
-        attachments,
-      });
+      const restoreSpokenDraft = () => {
+        setMessage(current => restoreChatDraftAfterFailedSend(current, trimmed));
+      };
+      try {
+        await handleStream({
+          message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
+          voiceMode: true,
+          attachments,
+          onDeliveryFailure: restoreSpokenDraft,
+        });
+      } catch (error) {
+        restoreSpokenDraft();
+        throw error;
+      }
     },
-    [resolvedAgentName, agentId, handleStream]
+    [resolvedAgentName, agentId, handleStream, setMessage]
   );
 
   const handleQueueMessage = useCallback(
@@ -260,6 +273,7 @@ export const useChatInputActions = ({
       }
 
       const storeState = useSessionStreamingStore.getState();
+      onQueuedUserMessage?.();
       const isSessionActive = storeState.isActive(activeSessionId);
 
       if (!isSessionActive) {
@@ -286,6 +300,7 @@ export const useChatInputActions = ({
       handleStream,
       message,
       queueMessageToSession,
+      onQueuedUserMessage,
       resolvedAgentName,
       sessionId,
       sessionIdRef,
@@ -308,6 +323,7 @@ export const useChatInputActions = ({
       }
 
       const storeState = useSessionStreamingStore.getState();
+      onQueuedUserMessage?.();
       const isSessionActive = storeState.isActive(activeSessionId);
 
       if (!isSessionActive) {
@@ -334,6 +350,7 @@ export const useChatInputActions = ({
       handleStream,
       message,
       queueMessageToSession,
+      onQueuedUserMessage,
       resolvedAgentName,
       sessionId,
       sessionIdRef,

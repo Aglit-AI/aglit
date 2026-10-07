@@ -433,8 +433,8 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
         tone={hasError ? 'error' : 'default'}
       />
       {subject || displaySearchPath ? (
-        <div className="truncate text-[10px] text-black/55">
-          {subject ? `“${subject}”` : ''}
+        <div className="break-words text-[10px] leading-[14px] text-black/55">
+          {subject ? `“${redactSessionPathsInText(subject)}”` : ''}
           {subject && displaySearchPath ? ' in ' : ''}
           {displaySearchPath}
         </div>

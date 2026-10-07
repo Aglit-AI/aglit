@@ -80,6 +80,11 @@ x-aglit-browser-routes:
     page: chat
 components:
   securitySchemes:
+    invitationWorkerSignature:
+      type: apiKey
+      in: header
+      name: x-aglit-worker-identity-signature
+      description: Private public-worker signature binding the authenticated approver, method, path, nonce, timestamp and complete approved reservation body. Generic user proxy signing is prohibited for this route.
     employeeDeviceSignature:
       type: apiKey
       in: header
@@ -140,13 +145,6 @@ components:
         schema:
           type: string
         description: Canonical remote device identifier for machine-scoped remote access routes.
-      RemoteWorkspaceIdQuery:
-        name: workspaceId
-        in: query
-        required: false
-        schema:
-          type: string
-        description: Workspace reference identifier used to scope remote workspace session history.
   schemas:
     EmployeeFileTransferReceipt:
       $ref: runtime-api.openapi.yaml#/components/schemas/EmployeeFileTransferReceipt
@@ -515,6 +513,75 @@ components:
         - success
         - sessions
 paths:
+  /invitation-conversations:
+    post:
+      operationId: prepareInvitationConversation
+      summary: Private approved invitation conversation bootstrap and persisted readback
+      security:
+        - invitationWorkerSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                [
+                  action,
+                  companyId,
+                  teamId,
+                  recipientEmail,
+                  deviceId,
+                  agentId,
+                  sessionId,
+                  invitationId,
+                  inviterEmail,
+                  inviterName,
+                  welcome,
+                ]
+              properties:
+                action: { type: string, enum: [read, prepare] }
+                companyId: { type: string }
+                teamId: { type: string }
+                recipientEmail: { type: string, format: email }
+                deviceId: { type: string }
+                agentId: { type: string }
+                sessionId: { type: string, format: uuid }
+                invitationId: { type: string, format: uuid }
+                inviterEmail: { type: string, format: email }
+                inviterName: { type: string, maxLength: 120 }
+                welcome: { type: string, minLength: 1, maxLength: 10000 }
+      responses:
+        '200':
+          description: Persisted canonical conversation readback, or null before preparation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conversation]
+                properties:
+                  conversation:
+                    type: [object, 'null']
+                    properties:
+                      companyId: { type: string }
+                      teamId: { type: string }
+                      recipientEmail: { type: string }
+                      deviceId: { type: string }
+                      agentId: { type: string }
+                      sessionId: { type: string }
+                      taskId: { type: string }
+                      ticketId: { type: string }
+                      welcomeClientMessageId: { type: string }
+                      welcomeReady: { type: boolean }
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Authentication required }
+        '403': { description: Approved private worker signature or canonical target required }
+        '409': { description: Conflicting persisted conversation }
+        '503': { description: Runtime persistence unavailable }
+  /assets/read:
+    $ref: runtime-api.openapi.yaml#/paths/~1assets~1read
+
   /session-assets/{agentId}/{sessionId}/{assetPath}:
     $ref: runtime-api.openapi.yaml#/paths/~1session-assets~1{agentId}~1{sessionId}~1{assetPath}
   /notification-assets/{assetId}:
@@ -540,7 +607,6 @@ paths:
           schema:
             type: string
         - $ref: '#/components/parameters/RemoteDeviceIdQuery'
-        - $ref: '#/components/parameters/RemoteWorkspaceIdQuery'
       responses:
         '200':
           description: Device-encrypted notification attachment envelope
@@ -1771,7 +1837,6 @@ paths:
         - Streaming
       parameters:
         - $ref: '#/components/parameters/RemoteDeviceIdQuery'
-        - $ref: '#/components/parameters/RemoteWorkspaceIdQuery'
       responses:
         '200':
           description: SSE stream
@@ -1789,7 +1854,6 @@ paths:
         - Management
       parameters:
         - $ref: '#/components/parameters/RemoteDeviceIdQuery'
-        - $ref: '#/components/parameters/RemoteWorkspaceIdQuery'
         - name: agentId
           in: query
           schema:
@@ -1866,14 +1930,6 @@ paths:
       summary: List available agents
       tags:
         - Agents
-      parameters:
-        - name: workspaceId
-          in: query
-          required: true
-          description: Workspace scope to list agents for. Use a concrete workspace ID, or reserved scopes `personal` and `all`.
-          schema:
-            type: string
-            minLength: 1
       responses:
         '200':
           description: List of agents

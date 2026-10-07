@@ -19,7 +19,6 @@ import { doesExecutionMatchPendingApproval } from './shared/toolPresentationMode
 import {
   compareToolsByTimelineAsc,
   dedupeTimelineTools as dedupeFallbackTools,
-  isToolHiddenFromConversation,
   resolveToolTimelineTimestamp,
   toTimelineTimestampValue as toTimestampMs,
 } from './timelineModel';
@@ -192,31 +191,6 @@ const getMessageText = (message: ReasoningMessage): string => {
   return stripPastedTags(resolveContentText(message.content));
 };
 
-const buildMessageSignature = (message: ReasoningMessage, index: number): string => {
-  const id = typeof message.id === 'string' ? message.id : '';
-  const timestamp =
-    message.timestamp instanceof Date
-      ? message.timestamp.getTime()
-      : typeof message.timestamp === 'number'
-        ? message.timestamp
-        : typeof message.timestamp === 'string'
-          ? message.timestamp
-          : '';
-  const messageType = (message as any)?.messageType ?? '';
-  const toolCount = Array.isArray(message.tools) ? message.tools.length : 0;
-  const contentSignature = (() => {
-    if (typeof message.content === 'string') {
-      return message.content;
-    }
-    try {
-      return JSON.stringify(message.content ?? '');
-    } catch {
-      return String(message.content ?? '');
-    }
-  })();
-  return `${index}-${id}-${timestamp}-${messageType}-${toolCount}-${contentSignature}`;
-};
-
 export const AssistantReasoningTimeline = memo(
   ({
     messages,
@@ -233,7 +207,7 @@ export const AssistantReasoningTimeline = memo(
   }: AssistantReasoningTimelineProps) => {
     const containerRef = useRef<HTMLDivElement | null>(null);
     const shouldFollowTailRef = useRef(true);
-    const userScrollIntentRef = useRef(false);
+    const lastScrollTopRef = useRef(0);
     const didInitialScrollRef = useRef(false);
     const storeSessionStreams = useLiveStreamStore(state =>
       sessionId ? (state.streams[sessionId] ?? null) : null
@@ -287,31 +261,45 @@ export const AssistantReasoningTimeline = memo(
         return;
       }
 
-      let intentTimeoutId: number | null = null;
-      const markUserScrollIntent = () => {
-        userScrollIntentRef.current = true;
-        if (intentTimeoutId != null) {
-          window.clearTimeout(intentTimeoutId);
+      const markUserScrollIntent = (event: Event) => {
+        if (event.type === 'pointerdown' && event.target !== node) {
+          return; // Clicking a tool or selecting text is not scrollbar input.
         }
-        intentTimeoutId = window.setTimeout(() => {
-          userScrollIntentRef.current = false;
-        }, 180);
+        if (
+          event.type === 'keydown' &&
+          !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(
+            (event as KeyboardEvent).key
+          )
+        ) {
+          return;
+        }
+        if (
+          event.type === 'wheel' &&
+          ((event as WheelEvent).deltaY === 0 ||
+            ((event as WheelEvent).deltaY > 0 &&
+              node.scrollHeight - node.scrollTop - node.clientHeight <= 2))
+        ) {
+          return;
+        }
+        // Stop following before a lazy preview resize can queue another tail jump.
+        shouldFollowTailRef.current = false;
       };
       const handleScroll = () => {
-        const threshold = 120;
         const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
-        if (distanceFromBottom <= threshold) {
+        // A small upward scroll must not immediately re-enable following.
+        if (distanceFromBottom <= 2) {
           shouldFollowTailRef.current = true;
-        } else if (userScrollIntentRef.current) {
+        } else if (node.scrollTop < lastScrollTopRef.current) {
           shouldFollowTailRef.current = false;
         }
+        lastScrollTopRef.current = node.scrollTop;
       };
 
       node.addEventListener('scroll', handleScroll, { passive: true } as EventListenerOptions);
       node.addEventListener('wheel', markUserScrollIntent, {
         passive: true,
       } as EventListenerOptions);
-      node.addEventListener('touchstart', markUserScrollIntent, {
+      node.addEventListener('touchmove', markUserScrollIntent, {
         passive: true,
       } as EventListenerOptions);
       node.addEventListener('pointerdown', markUserScrollIntent, {
@@ -322,18 +310,16 @@ export const AssistantReasoningTimeline = memo(
       return () => {
         node.removeEventListener('scroll', handleScroll);
         node.removeEventListener('wheel', markUserScrollIntent);
-        node.removeEventListener('touchstart', markUserScrollIntent);
+        node.removeEventListener('touchmove', markUserScrollIntent);
         node.removeEventListener('pointerdown', markUserScrollIntent);
         node.removeEventListener('keydown', markUserScrollIntent);
-        if (intentTimeoutId != null) {
-          window.clearTimeout(intentTimeoutId);
-        }
       };
     }, []);
 
     const scrollToBottom = useCallback((behavior: 'auto' | 'smooth' = 'auto') => {
       const node = containerRef.current;
-      if (!node) {
+      // Recheck inside the animation frame: user input may arrive after scheduling.
+      if (!node || !shouldFollowTailRef.current) {
         return;
       }
       const targetTop = node.scrollHeight - node.clientHeight;
@@ -342,6 +328,7 @@ export const AssistantReasoningTimeline = memo(
       } else {
         node.scrollTop = Math.max(targetTop, 0);
       }
+      lastScrollTopRef.current = node.scrollTop;
       shouldFollowTailRef.current = true;
     }, []);
 
@@ -375,10 +362,6 @@ export const AssistantReasoningTimeline = memo(
       };
     }, [scrollToBottom]);
 
-    const messagesSignature = useMemo(
-      () => messages.map((message, index) => buildMessageSignature(message, index)).join('|'),
-      [messages]
-    );
     const liveStreamsSignature = useMemo(
       () =>
         effectiveLiveStreams
@@ -447,7 +430,6 @@ export const AssistantReasoningTimeline = memo(
         fallbackCandidates.filter(
           (tool): tool is ToolExecutionRecord =>
             Boolean(tool) &&
-            !isToolHiddenFromConversation(tool) &&
             !isDedicatedOutputSystemTool(tool)
         )
       );
@@ -480,7 +462,7 @@ export const AssistantReasoningTimeline = memo(
       });
 
       return byIndex;
-    }, [messagesSignature, fallbackToolExecutions, maxRows]);
+    }, [messages, fallbackToolExecutions, maxRows]);
 
     const resolveStreamCandidate = useCallback(
       (candidate: unknown): LiveStream | null => {
@@ -542,7 +524,6 @@ export const AssistantReasoningTimeline = memo(
               fallbackToolExecutions.filter(
                 (tool): tool is ToolExecutionRecord =>
                   Boolean(tool) &&
-                  !isToolHiddenFromConversation(tool) &&
                   !isDedicatedOutputSystemTool(tool)
               )
             )
@@ -592,7 +573,6 @@ export const AssistantReasoningTimeline = memo(
           [...explicitTools, ...fallbackTools].filter(
             (tool): tool is ToolExecutionRecord =>
               Boolean(tool) &&
-              !isToolHiddenFromConversation(tool) &&
               !isDedicatedOutputSystemTool(tool)
           )
         );
@@ -783,7 +763,7 @@ export const AssistantReasoningTimeline = memo(
         return a.key.localeCompare(b.key);
       });
     }, [
-      messagesSignature,
+      messages,
       fallbackToolExecutions,
       liveStreamsSignature,
       fallbackToolsByMessageIndex,

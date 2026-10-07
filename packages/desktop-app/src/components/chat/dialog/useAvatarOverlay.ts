@@ -68,7 +68,6 @@ export interface UseAvatarOverlayOptions {
   /** Resolved wake words for overlay agent config */
   resolvedWakeWords?: string[];
   /** Tag filter for example phrases */
-  examplePhraseTagFilter?: string | string[] | null;
   /** Initial session data (used to determine skipMinimize behavior) */
   initialSession?: SessionConversation | null;
   /** Optional callback when overlay requests opening a live stream */
@@ -109,7 +108,6 @@ interface ElectronAvatarModeAPI {
       agentName?: string;
       introductionPhrases?: string[];
       examplePhrases?: string[];
-      examplePhraseTagFilter?: string | string[];
       agentConfig?: AgentConfig;
       skipMinimize?: boolean;
     }
@@ -169,7 +167,6 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
     examplePhrases,
     resolvedAgentName,
     resolvedWakeWords,
-    examplePhraseTagFilter,
     initialSession,
     onOpenStream,
     onToolAction,
@@ -218,7 +215,6 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
             ? [suggestedPhrases.introductionPhrase, ...(agent?.introductionPhrases ?? [])]
             : agent?.introductionPhrases,
           examplePhrases,
-          examplePhraseTagFilter: examplePhraseTagFilter ?? undefined,
           agentConfig: overlayAgentConfig ?? undefined,
           skipMinimize: options?.skipMinimize,
         })
@@ -239,7 +235,6 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
       agent,
       agentConfig,
       agentId,
-      examplePhraseTagFilter,
       examplePhrases,
       mode,
       sessionId,
@@ -292,7 +287,6 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
             ? [suggestedPhrases.introductionPhrase, ...(agent?.introductionPhrases ?? [])]
             : agent?.introductionPhrases,
           examplePhrases: examplePhrases,
-          examplePhraseTagFilter: examplePhraseTagFilter ?? undefined,
           agentConfig: overlayAgentConfig ?? undefined,
           // Skip minimize when opening existing sessions (has messages)
           skipMinimize: initialSession?.messages && initialSession.messages.length > 0,
@@ -325,7 +319,6 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
     agentConfig,
     suggestedPhrases,
     examplePhrases,
-    examplePhraseTagFilter,
     initialSession,
     skipAutoOverlay,
   ]);

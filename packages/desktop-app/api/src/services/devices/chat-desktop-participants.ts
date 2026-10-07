@@ -12,6 +12,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { readEmployeeTaskReference } from './employee-task-dispatch';
 import {
   resolveEmployeeDeviceInventory,
+  selectEmployeeInventoryAssignments,
   type RegisteredDeviceScope,
 } from './registered-device-service';
 import { getManagedWorkspaceAgent } from '../workspace/workspace-service';
@@ -34,7 +35,11 @@ export async function listChatDesktopParticipants(
 ): Promise<RuntimeApi.ChatDesktopParticipant[]> {
   if (!safeId(scope.agentId) || !safeId(scope.sessionId))
     throw new Error('Invalid chat participant scope');
-  const own = resolveEmployeeDeviceInventory(registry, assignments, scope);
+  const own = resolveEmployeeDeviceInventory(
+    registry,
+    selectEmployeeInventoryAssignments(assignments, scope),
+    scope
+  );
   const participant = async (
     assignment: EmployeeDeviceAssignment,
     device: RegisteredDeviceDescriptor,
@@ -77,11 +82,16 @@ export async function listChatDesktopParticipants(
     const author = await getDelegatedTaskAuthor(sessionTask, storage);
     const manager = assignments.find(entry => entry.agentId === author?.id);
     if (manager) {
-      const inventory = resolveEmployeeDeviceInventory(registry, assignments, {
+      const managerScope = {
         workspaceId: scope.workspaceId,
         agentId: manager.agentId,
         primaryLaptopDeviceId: manager.primaryLaptopDeviceId,
-      });
+      };
+      const inventory = resolveEmployeeDeviceInventory(
+        registry,
+        selectEmployeeInventoryAssignments(assignments, managerScope),
+        managerScope
+      );
       const device = inventory.devices.find(
         entry => entry.deviceId === manager.primaryLaptopDeviceId
       )!;
@@ -124,7 +134,6 @@ export async function listChatDesktopParticipants(
     const delegation = parseEmployeeTaskDelegation(reference.delegation);
     if (
       delegation.originSessionId !== scope.sessionId ||
-      delegation.workspaceId !== scope.workspaceId ||
       delegation.sourceDeviceId !== scope.primaryLaptopDeviceId ||
       delegation.managerEmployeeId !== own.assignment.employeeId
     )
@@ -149,11 +158,16 @@ export async function listChatDesktopParticipants(
       run?.chatSessionId ??
       record(result?.task)?.chatSessionId;
     if (!safeId(sessionId)) continue;
-    const employee = resolveEmployeeDeviceInventory(registry, assignments, {
+    const employeeScope = {
       workspaceId: scope.workspaceId,
       agentId: assignment.agentId,
       primaryLaptopDeviceId: assignment.primaryLaptopDeviceId,
-    });
+    };
+    const employee = resolveEmployeeDeviceInventory(
+      registry,
+      selectEmployeeInventoryAssignments(assignments, employeeScope),
+      employeeScope
+    );
     const device = employee.devices.find(
       entry => entry.deviceId === assignment.primaryLaptopDeviceId
     )!;

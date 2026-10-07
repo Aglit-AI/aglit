@@ -11,6 +11,10 @@ interface VoiceWaveButtonProps {
   audioLevel: number; // 0-1 normalized audio level
   size?: number;
   label?: string;
+  /** Keep the label accessible while rendering only the waveform icon. */
+  iconOnly?: boolean;
+  /** When supplied, active styling reflects confirmed microphone capture only. */
+  captureConfirmed?: boolean;
   className?: string;
   /** When true, button stays in active (red) state even if not recording - for voice mode mute */
   isVoiceMode?: boolean;
@@ -84,6 +88,8 @@ export function VoiceWaveButton({
   audioLevel,
   size = 32,
   label,
+  iconOnly = false,
+  captureConfirmed,
   className = '',
   isVoiceMode = false,
 }: VoiceWaveButtonProps) {
@@ -91,8 +97,8 @@ export function VoiceWaveButton({
   const isConnecting = recordingState === 'connecting' || recordingState === 'starting';
   const isProcessing = recordingState === 'processing';
   const isIdle = recordingState === 'idle';
-  // Show active state when recording OR connecting OR in voice mode (even if muted)
-  const isActive = isRecording || isConnecting || isVoiceMode;
+  // Explicit capture confirmation keeps startup neutral; other callers retain their active mode.
+  const isActive = captureConfirmed ?? (isRecording || isConnecting || isVoiceMode);
   // Detect when user is actually speaking (audio above threshold)
   const isDetectingAudio = isRecording && audioLevel > AUDIO_DETECTION_THRESHOLD;
 
@@ -149,7 +155,7 @@ export function VoiceWaveButton({
   }, [isActive]);
 
   const buttonSize = size;
-  const hasLabel = typeof label === 'string' && label.trim().length > 0;
+  const hasLabel = !iconOnly && typeof label === 'string' && label.trim().length > 0;
   const barWidth = size * 0.08;
   const barGap = size * 0.06;
   const maxBarHeight = size * 0.5;
@@ -158,21 +164,14 @@ export function VoiceWaveButton({
 
   // Determine button color based on state:
   // - Red: recording/active (always red, regardless of audio detection)
-  // - Blue primary: labeled idle "Speak" action
-  // - Gray: compact icon-only idle or processing
+  // - Blue primary: idle or processing "Speak" action, with or without a label
   const getButtonClasses = () => {
     if (isActive) {
       // Red when active (recording/listening) - stays red regardless of audio level
       return 'bg-gradient-to-br from-red-500 to-red-600 shadow-lg shadow-red-500/30 focus:ring-red-500';
     }
-    if (isProcessing) {
-      return 'bg-slate-700 focus:ring-slate-500';
-    }
-    if (hasLabel) {
-      return 'border border-white/10 bg-[linear-gradient(135deg,#0b0b0d_0%,#242429_52%,#050506_100%)] text-white shadow-[0_14px_30px_-18px_rgba(0,0,0,0.88),inset_0_1px_0_rgba(255,255,255,0.16)] hover:from-neutral-900 hover:to-black focus:ring-neutral-800';
-    }
     // Idle state
-    return 'bg-slate-800/80 hover:bg-slate-700 border border-slate-600/60 focus:ring-slate-500';
+    return 'bg-blue-600 hover:bg-blue-500 border border-blue-500 text-white shadow-sm focus:ring-blue-500';
   };
 
   // Glow color - always red when active
@@ -195,10 +194,8 @@ export function VoiceWaveButton({
 
   return (
     <button
-      onPointerDown={event => {
-        // Tapping Speak should not move mobile focus from the composer to the button.
-        if ('ReactNativeWebView' in window) event.preventDefault();
-      }}
+      data-voice-control="true"
+      data-icon-only={iconOnly ? 'true' : undefined}
       onClick={handleClick}
       disabled={disabled}
       className={`
@@ -252,15 +249,15 @@ export function VoiceWaveButton({
           {barHeights.map((height, index) => {
             // Always use varied heights - in idle, use base multipliers for waveform shape
             const idleHeight = BASE_MULTIPLIERS[index] * minBarHeight * 1.5;
-            const activeHeight = Math.max(
-              minBarHeight,
-              Math.min(maxBarHeight, height * maxBarHeight)
-            );
+            // Map the entire audio range above the visible baseline; clamping the
+            // scaled height to that baseline made quieter outer bars appear frozen.
+            const activeHeight =
+              minBarHeight + Math.max(0, Math.min(1, height)) * (maxBarHeight - minBarHeight);
 
             return (
               <div
                 key={index}
-                className={`rounded-full ${isActive || hasLabel ? 'bg-white' : 'bg-slate-400'}`}
+                className="rounded-full bg-white"
                 style={{
                   width: barWidth,
                   height: isIdle ? idleHeight : activeHeight,

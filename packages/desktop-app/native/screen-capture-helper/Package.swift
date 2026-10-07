@@ -15,7 +15,13 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "ScreenCaptureHelper",
-            path: "Sources"
+            path: "Sources",
+            swiftSettings: [.unsafeFlags(["-parse-as-library"])]
+        ),
+        .testTarget(
+            name: "InputValidationTests",
+            dependencies: ["ScreenCaptureHelper"],
+            path: "Tests"
         )
     ]
 )

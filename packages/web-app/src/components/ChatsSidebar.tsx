@@ -484,7 +484,6 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
       const builderPath = buildUserChatPath(ROOT_AGENT_ID, {
         sessionId: conversation.id,
         context: contextPayload.sessionContext,
-        examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
         mode: 'text',
       });
       window.location.assign(builderPath);
@@ -505,7 +504,6 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
         const builderPath = buildUserChatPath(ROOT_AGENT_ID, {
           sessionId: result.sessionId,
           context: contextPayload.sessionContext,
-          examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
           mode: 'text',
         });
         window.location.assign(builderPath);

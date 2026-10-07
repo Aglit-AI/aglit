@@ -12,9 +12,9 @@ const clients: GoogleLoginClientConfig = {
   loginWebClientId: 'login-web.apps.googleusercontent.com',
   loginIosClientId: 'login-ios.apps.googleusercontent.com',
   loginAndroidClientId: 'login-android.apps.googleusercontent.com',
-  workspaceWebClientId: 'workspace-web.apps.googleusercontent.com',
-  workspaceIosClientId: 'workspace-ios.apps.googleusercontent.com',
-  workspaceAndroidClientId: 'workspace-android.apps.googleusercontent.com',
+  toolsWebClientId: 'tools-web.apps.googleusercontent.com',
+  toolsIosClientId: 'tools-ios.apps.googleusercontent.com',
+  toolsAndroidClientId: 'tools-android.apps.googleusercontent.com',
 };
 
 test('native mobile Google login requests no additional Google API scopes', () => {
@@ -49,14 +49,14 @@ test('mobile Google login fails closed when dedicated clients are absent', () =>
   );
 });
 
-test('mobile Google login rejects Workspace OAuth clients', () => {
+test('mobile Google login rejects Tools OAuth clients', () => {
   assert.throws(
     () =>
       resolveGoogleLoginPolicy('ios', {
         ...clients,
-        loginIosClientId: clients.workspaceIosClientId,
+        loginIosClientId: clients.toolsIosClientId,
       }),
-    /dedicated login-only OAuth client ID, not a Workspace tools client/
+    /dedicated login-only OAuth client ID, not a Google tools client/
   );
 });
 

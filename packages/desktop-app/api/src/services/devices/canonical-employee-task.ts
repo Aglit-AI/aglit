@@ -100,7 +100,6 @@ export async function ensureCanonicalManagerTask(
     : reference.projectTaskId ?? undefined;
   const key = JSON.stringify([
     scope.sourceDeviceId,
-    scope.workspaceId,
     scope.employeeTaskId,
     parentTaskId,
     managerAgentId,
@@ -122,16 +121,16 @@ export async function ensureCanonicalManagerTask(
     return task;
   }
   const operation = (async () => {
-    if (parentTaskId) {
-      const parent = await tasks.getTaskForExecution(parentTaskId);
+    const validateManagerParent = async (id: string | undefined) => {
+      if (!id) return;
+      const parent = await tasks.getTaskForExecution(id);
       if (
         !parent ||
-        parent.workspaceId !== scope.workspaceId ||
         (parent.sequence.tool.config as { agentId?: string }).agentId !== managerAgentId
       ) {
         throw new Error('Canonical delegation parent does not belong to the manager');
       }
-    }
+    };
     const execution = {
       ...delegatedTaskExecution(scope, managerAgentId, 'manager'),
       ...employeeOutcomeRunScope(scope.employeeTaskId, reference.latestResult ?? {}),
@@ -139,8 +138,6 @@ export async function ensureCanonicalManagerTask(
     let task = await tasks.getTaskForExecution(scope.employeeTaskId);
     if (task) {
       if (
-        task.workspaceId !== scope.workspaceId ||
-        (task.parentTaskId ?? undefined) !== parentTaskId ||
         !task.delegatedExecution ||
         Object.entries(delegatedTaskExecution(scope, managerAgentId, 'manager')).some(
           ([field, value]) =>
@@ -150,6 +147,9 @@ export async function ensureCanonicalManagerTask(
       ) {
         throw new Error('Canonical delegated task collides with an unrelated task');
       }
+      // Project membership is editable planning state, not delegation identity. A historical
+      // handoff must not reject or overwrite an authorized reassignment on the canonical task.
+      await validateManagerParent(task.parentTaskId ?? undefined);
       assertCanonicalTicketReceipt(task, scope);
       task = await tasks.linkDelegatedTaskExecution(task.id, {
         ...execution,
@@ -160,13 +160,13 @@ export async function ensureCanonicalManagerTask(
         task = await tasks.updateTask(task.id, { status: 'active' });
       }
     } else {
+      await validateManagerParent(parentTaskId);
       const snapshot = reference.latestResult?.task as Partial<Task> | undefined;
       const payload: CreateTaskRequest = {
         name: String(
           input.name ?? snapshot?.name ?? reference.handoff?.task_name ?? 'Delegated task'
         ),
         description: String(input.description ?? snapshot?.description ?? ''),
-        workspaceId: scope.workspaceId,
         ...(parentTaskId ? { parentTaskId } : {}),
         requestedByEmail: scope.requestedByEmail,
         categories: Array.isArray(input.categories)
@@ -276,8 +276,7 @@ export async function syncCanonicalManagerTaskResult(
   // dispatch or replace the original creation receipt.
   if (
     outcome.success === true &&
-    snapshot?.id === task.id &&
-    snapshot.workspaceId === task.workspaceId
+    snapshot?.id === task.id
   ) {
     task = await tasks.updateTask(task.id, {
       ...(typeof snapshot.name === 'string' ? { name: snapshot.name } : {}),
@@ -288,7 +287,6 @@ export async function syncCanonicalManagerTaskResult(
   }
   if (
     snapshot?.id === task.id &&
-    snapshot.workspaceId === task.workspaceId &&
     ['draft', 'active', 'paused'].includes(String(snapshot.status)) &&
     task.status !== 'completed'
   ) {
@@ -306,13 +304,11 @@ export async function migrateCanonicalManagerTaskReceipts(
   workspaceId: string
 ): Promise<void> {
   const { getManagedWorkspaceDeviceAssignments } = await import('../workspace/workspace-service');
-  const { getDeviceId } = await import('../remote/remote-access-service');
+  const { container } = await import('tsyringe');
+  const { RemoteAccessService } = await import('../remote/remote-access-service');
   const { readEmployeeTaskReference, saveEmployeeTaskReference } =
     await import('./employee-task-dispatch');
-  const deviceId =
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-    getDeviceId();
+  const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspaceId);
   for (const manager of assignments.filter(entry => entry.primaryLaptopDeviceId === deviceId)) {
     const reports = assignments.filter(entry => entry.managerEmployeeId === manager.employeeId);
@@ -339,7 +335,6 @@ export async function migrateCanonicalManagerTaskReceipts(
         );
         const scope = reference.delegation;
         if (
-          scope.workspaceId !== workspaceId ||
           scope.managerEmployeeId !== manager.employeeId ||
           scope.sourceDeviceId !== deviceId ||
           !reports.some(

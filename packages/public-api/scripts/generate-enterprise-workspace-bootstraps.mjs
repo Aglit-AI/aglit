@@ -3,11 +3,16 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { enrollEmployeePublicKeys } from '../../../scripts/workspaces/enroll-employee-public-keys.mjs';
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PUBLIC_API_ROOT = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(PUBLIC_API_ROOT, '..', '..');
+const employeeKeyRegistry = JSON.parse(
+  await fs.readFile(path.join(PUBLIC_API_ROOT, 'src/worker/managed-device-registry.json'), 'utf8')
+);
 const ENTERPRISE_WORKSPACES_ROOT = path.join(
   REPO_ROOT,
   'packages',
@@ -348,7 +353,12 @@ const buildWorkspaceEntry = async workspaceDirName => {
     workspaceKey: workspaceDirName,
     workspaceId,
     ...(Array.isArray(metadata.deviceAssignments)
-      ? { deviceAssignments: metadata.deviceAssignments }
+      ? {
+          deviceAssignments: enrollEmployeePublicKeys(
+            metadata.deviceAssignments,
+            employeeKeyRegistry
+          ),
+        }
       : {}),
     ...(Array.isArray(metadata.employeeTeams) ? { employeeTeams: metadata.employeeTeams } : {}),
     ...(Array.isArray(metadata.employeeProfiles)
@@ -376,7 +386,9 @@ const buildWorkspaceEntry = async workspaceDirName => {
       : {}),
     ...(typeof metadata.primaryAssistantShortDescription === 'string' &&
     metadata.primaryAssistantShortDescription.trim().length > 0
-      ? { primaryAssistantShortDescription: metadata.primaryAssistantShortDescription.trim() }
+      ? {
+          primaryAssistantShortDescription: metadata.primaryAssistantShortDescription.trim(),
+        }
       : {}),
     ...(Array.isArray(metadata.primaryAssistantExamplePhrases) &&
     metadata.primaryAssistantExamplePhrases.length > 0
@@ -390,10 +402,14 @@ const buildWorkspaceEntry = async workspaceDirName => {
       : {}),
     ...(Array.isArray(override.remoteAccessAllowedEmailPatterns) &&
     override.remoteAccessAllowedEmailPatterns.length > 0
-      ? { remoteAccessAllowedEmailPatterns: override.remoteAccessAllowedEmailPatterns }
+      ? {
+          remoteAccessAllowedEmailPatterns: override.remoteAccessAllowedEmailPatterns,
+        }
       : Array.isArray(metadata.remoteAccessAllowedEmailPatterns) &&
           metadata.remoteAccessAllowedEmailPatterns.length > 0
-        ? { remoteAccessAllowedEmailPatterns: metadata.remoteAccessAllowedEmailPatterns }
+        ? {
+            remoteAccessAllowedEmailPatterns: metadata.remoteAccessAllowedEmailPatterns,
+          }
         : {}),
     ...(override.isDemoComputer === true ? { isDemoComputer: true } : {}),
     ...(bootstrapResources ? { bootstrapResources } : {}),
@@ -449,7 +465,12 @@ const buildStandaloneWorkspaceEntry = async config => {
       workspaceKey: config.packageDirName,
       workspaceId,
       ...(Array.isArray(metadata.deviceAssignments)
-        ? { deviceAssignments: metadata.deviceAssignments }
+        ? {
+            deviceAssignments: enrollEmployeePublicKeys(
+              metadata.deviceAssignments,
+              employeeKeyRegistry
+            ),
+          }
         : {}),
       ...(Array.isArray(metadata.employeeTeams) ? { employeeTeams: metadata.employeeTeams } : {}),
       ...(Array.isArray(metadata.employeeProfiles)
@@ -477,11 +498,15 @@ const buildStandaloneWorkspaceEntry = async config => {
         : {}),
       ...(typeof metadata.primaryAssistantShortDescription === 'string' &&
       metadata.primaryAssistantShortDescription.trim().length > 0
-        ? { primaryAssistantShortDescription: metadata.primaryAssistantShortDescription.trim() }
+        ? {
+            primaryAssistantShortDescription: metadata.primaryAssistantShortDescription.trim(),
+          }
         : {}),
       ...(Array.isArray(metadata.primaryAssistantExamplePhrases) &&
       metadata.primaryAssistantExamplePhrases.length > 0
-        ? { primaryAssistantExamplePhrases: uniqueStrings(metadata.primaryAssistantExamplePhrases) }
+        ? {
+            primaryAssistantExamplePhrases: uniqueStrings(metadata.primaryAssistantExamplePhrases),
+          }
         : {}),
       ...(metadata.runtime && typeof metadata.runtime === 'object'
         ? { runtimeConfig: metadata.runtime }

@@ -1,79 +1,112 @@
 import { useEffect } from 'react';
+import type { PushNotificationAuditRecord } from '@aglit-ai/types';
 
 import { createDesktopPublicApiClient } from '../lib/publicApiClient';
+import { readNotificationEvents } from '../utils/notificationEventStream';
 
-const POLL_INTERVAL_MS = 5_000;
 const MAX_EVENT_AGE_MS = 10 * 60 * 1_000;
-
 const publicApiClient = createDesktopPublicApiClient();
 
-/**
- * User-global delivery for teammate attention. The selected employee's session
- * stream cannot see another device's events, and OS push may be unavailable or
- * denied. The authenticated public notification audit is the shared fallback.
- */
+/** User-global attention over authenticated SSE, including cross-device events. */
 export function useUserNotificationAttention(enabled: boolean): void {
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') return;
     let cancelled = false;
-    let fetching = false;
-    let lastTopId: string | null = null;
+    let lastEventId: string | undefined;
+    let connection: AbortController | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryDelay = 3_000;
     const seenIds = new Set<string>();
 
-    const poll = async () => {
-      if (cancelled || fetching) return;
-      fetching = true;
-      try {
-        const newest = await publicApiClient.invoke('/users/me/push/notifications', { limit: 1 });
-        const topId = newest?.notifications?.[0]?.id;
-        if (!topId || topId === lastTopId) return;
-        const response = await publicApiClient.invoke('/users/me/push/notifications', { limit: 100 });
-        if (cancelled) return;
-        const notifications = Array.isArray(response?.notifications)
-          ? [...response.notifications].reverse()
-          : [];
-        const cutoff = Date.now() - MAX_EVENT_AGE_MS;
-        for (const record of notifications) {
-          if (!record || seenIds.has(record.id)) continue;
-          seenIds.add(record.id);
-          if (seenIds.size > 256) seenIds.delete(seenIds.values().next().value as string);
-          if (Date.parse(record.createdAt) < cutoff || !record.attention) continue;
-          const attention = record.attention;
-          if (
-            !attention.agentId ||
-            !attention.sessionId ||
-            !attention.deviceId ||
-            !attention.workspaceId
-          ) continue;
-          window.dispatchEvent(new CustomEvent('aglit:task-notification', {
-            detail: {
-              type: record.type,
-              title: record.title,
-              body: record.body,
+    const receive = (record: PushNotificationAuditRecord) => {
+      if (cancelled) return;
+      lastEventId = record.id;
+      if (seenIds.has(record.id)) return;
+      seenIds.add(record.id);
+      if (seenIds.size > 256) seenIds.delete(seenIds.values().next().value as string);
+      const createdAt = Date.parse(record.createdAt);
+      if (
+        !Number.isFinite(createdAt) ||
+        createdAt < Date.now() - MAX_EVENT_AGE_MS ||
+        !record.attention
+      )
+        return;
+      const attention = record.attention;
+      if (
+        !attention.agentId ||
+        !attention.sessionId ||
+        !attention.deviceId
+      )
+        return;
+      window.dispatchEvent(
+        new CustomEvent('aglit:task-notification', {
+          detail: {
+            type: record.type,
+            title: record.title,
+            body: record.body,
+            createdAt: record.createdAt,
+            data: {
+              ...attention,
+              eventId: attention.eventId || record.id,
               createdAt: record.createdAt,
-              data: {
-                ...attention,
-                eventId: attention.eventId || record.id,
-                createdAt: record.createdAt,
-              },
             },
-          }));
-        }
-        lastTopId = topId;
-      } catch (error) {
-        console.warn('[UserNotificationAttention] Could not read authenticated notifications', error);
-      } finally {
-        fetching = false;
-      }
+          },
+        })
+      );
     };
 
-    void poll();
-    const interval = window.setInterval(() => void poll(), POLL_INTERVAL_MS);
-    window.addEventListener('focus', poll);
+    const connect = async () => {
+      if (cancelled || connection || document.hidden) return;
+      const controller = new AbortController();
+      connection = controller;
+      // Also bound a stalled network connection; server connections expire at four minutes.
+      const startedAt = Date.now();
+      const expiry = setTimeout(() => controller.abort(), 5 * 60_000);
+      try {
+        const response = await publicApiClient.request(
+          '/users/me/push/notifications/stream',
+          lastEventId ? { after: lastEventId } : {},
+          { signal: controller.signal, headers: { Accept: 'text/event-stream' } }
+        );
+        // Authentication errors wait for focus/auth recovery instead of hammering the API.
+        if (response.status === 401 || response.status === 403) return;
+        await readNotificationEvents(response, receive);
+      } catch (error) {
+        if (!controller.signal.aborted)
+          console.warn('[UserNotificationAttention] Stream disconnected', error);
+      } finally {
+        clearTimeout(expiry);
+        if (connection === controller) connection = null;
+      }
+      if (Date.now() - startedAt > 30_000) retryDelay = 3_000;
+      if (!cancelled && !document.hidden) {
+        retryTimer = setTimeout(
+          () => {
+            retryTimer = undefined;
+            void connect();
+          },
+          retryDelay + Math.floor(Math.random() * 1_000)
+        );
+        retryDelay = Math.min(retryDelay * 2, 60_000);
+      }
+    };
+    const resume = () => {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+      if (document.hidden) connection?.abort();
+      else void connect();
+    };
+    void connect();
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('focus', resume);
+    window.addEventListener('online', resume);
     return () => {
       cancelled = true;
-      window.clearInterval(interval);
-      window.removeEventListener('focus', poll);
+      clearTimeout(retryTimer);
+      connection?.abort();
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('focus', resume);
+      window.removeEventListener('online', resume);
     };
   }, [enabled]);
 }

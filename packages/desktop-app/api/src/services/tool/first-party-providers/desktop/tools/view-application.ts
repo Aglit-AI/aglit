@@ -902,7 +902,10 @@ export class DesktopViewTool extends BaseDesktopTool {
     }
 
     const reuseStart = performance.now();
-    const reusedFrames = await this.collectLiveStreamFrames(context);
+    const reusedFrames = args.fast === true
+      ? (await this.collectLiveStreamFrames(context)).filter(frame =>
+          args.display === undefined || String(frame.displayId) === String(args.display))
+      : [];
     const reuseMs = performance.now() - reuseStart;
     if (reuseMs > 200) {
       perfLog(`[Perf] collectLiveStreamFrames took ${reuseMs.toFixed(0)}ms`);
@@ -981,9 +984,17 @@ export class DesktopViewTool extends BaseDesktopTool {
         reusedFromLiveStream: true,
       });
 
-      const content: NonNullable<CallToolResult['content']> = Array.isArray(baseResult.content)
+      const content: Array<Record<string, unknown>> = Array.isArray(baseResult.content)
         ? [...baseResult.content]
         : [];
+
+      for (const frame of reusedFrames) {
+        const screenshotPath = frame.screenshotPath ?? frame.localPath;
+        const uri = frame.sessionAssetUri ?? (screenshotPath ? this.toSessionAssetUri(screenshotPath) : null);
+        if (uri) {
+          content.push(this.desktopScreenshotResource(uri, screenshotPath, frame.displayId ?? undefined, frame.bounds ?? undefined));
+        }
+      }
 
       const finalMeta: Record<string, unknown> = {
         ...(baseResult._meta ?? {}),
@@ -1179,9 +1190,17 @@ export class DesktopViewTool extends BaseDesktopTool {
       desktopAppleBundleId: 'desktop',
     });
 
-    const content: NonNullable<CallToolResult['content']> = Array.isArray(baseResult.content)
+    const content: Array<Record<string, unknown>> = Array.isArray(baseResult.content)
       ? [...baseResult.content]
       : [];
+
+    for (const capture of captures) {
+      const screenshotPath = capture.screenshot.screenshotPath;
+      const uri = capture.screenshot.screenshotSessionAssetUri ?? this.toSessionAssetUri(screenshotPath);
+      if (uri) {
+        content.push(this.desktopScreenshotResource(uri, screenshotPath, capture.displayId, capture.bounds));
+      }
+    }
 
     const finalMeta: Record<string, unknown> = {
       ...(baseResult._meta ?? {}),
@@ -1224,6 +1243,28 @@ export class DesktopViewTool extends BaseDesktopTool {
     }
 
     return finalResult;
+  }
+
+  private desktopScreenshotResource(
+    uri: string,
+    screenshotPath: string | undefined,
+    displayId: string | number | undefined,
+    bounds?: { x: number; y: number; width: number; height: number }
+  ) {
+    return {
+      type: 'resource_link' as const,
+      name: `Desktop display ${displayId ?? ''}`.trim(),
+      uri,
+      description: 'Whole-display screenshot, including native permission dialogs. Inspect before screen input and capture again to verify dismissal.',
+      _meta: {
+        'x-type-subtype': 'image',
+        sessionAssetUri: uri,
+        screenshotPath,
+        appId: 'desktop',
+        displayId,
+        displayBounds: bounds,
+      },
+    };
   }
 
   private async tryReuseLiveStreamWindowCapture(params: {

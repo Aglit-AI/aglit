@@ -20,9 +20,14 @@ const outputPath = path.join(distDesktopDir, 'build-info.json');
 const supervisorRuntimeFiles = [
   'electron/runtime-supervisor.js',
   'electron/runtime-generation-supervisor.js',
+  // Inlined root-workspace modules load these resources before the supervisor starts.
+  'electron/skills/agent-configuration/SKILL.md',
+  'electron/skills/employee-email-setup/SKILL.md',
   // FileStorageManager starts this worker separately from the bundled controller.
   'api/src/services/core/sqlite-storage-worker.cjs',
   'api/src/services/core/sqlite-task-list-index.cjs',
+  'api/src/services/core/sqlite-task-discovery-index.cjs',
+  'api/src/services/core/sqlite-storage-revisions.cjs',
 ];
 const publisherRuntimeFiles = [
   'electron/persistent-desktop-publisher.html',

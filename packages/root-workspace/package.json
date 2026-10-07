@@ -1,0 +1,26 @@
+{
+  "name": "@aglit-ai/root-workspace",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Shared general coding, manager and device guidance source base",
+  "main": "./index.cjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.cjs",
+      "require": "./index.cjs"
+    }
+  },
+  "files": [
+    "index.cjs",
+    "index.d.ts",
+    "guidance.cjs",
+    "roles.cjs",
+    "skills.cjs",
+    "agent-configuration.cjs",
+    "skills/agent-configuration/SKILL.md",
+    "employee-email-setup.cjs",
+    "skills/employee-email-setup/SKILL.md"
+  ]
+}

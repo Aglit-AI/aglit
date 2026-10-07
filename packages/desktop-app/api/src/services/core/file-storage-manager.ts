@@ -332,6 +332,19 @@ export class FileStorageManager implements StorageInterface {
     return this.getSqliteBackend().queryTaskList(tasks, query);
   }
 
+  async queryTaskDiscovery(query: import('./task-discovery-query').AuthorizedTaskDiscoveryQuery) {
+    return this.getSqliteBackend().queryTaskDiscovery(query);
+  }
+
+  /** Subscribe to committed changes, including other processes sharing the WAL database.
+   * This is internal invalidation only; callers must authorize every subsequent data read.
+   */
+  async subscribeNamespace(database: string, listener: () => void): Promise<() => void> {
+    const namespace = this.normalizeDatabaseName(database);
+    if (!this.usesSqlite(namespace)) throw new Error('Subscriptions require SQLite storage');
+    return this.getSqliteBackend().subscribe(namespace, listener);
+  }
+
   async entries<T>(database: string, prefix?: string): Promise<Array<[string, T]>> {
     try {
       const normalizedDatabase = this.normalizeDatabaseName(database);
@@ -627,6 +640,11 @@ export class FileStorageManager implements StorageInterface {
       console.error('[FileStorageManager] Health check failed:', error);
       return false;
     }
+  }
+
+  /** Indexed email/session routing, sharing the approval namespace's committed SQL records. */
+  async emailRouting<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+    return this.getSqliteBackend().emailRouting<T>(action, payload);
   }
 
   /** Run an atomic durable-task transaction in the shared SQLite worker. */

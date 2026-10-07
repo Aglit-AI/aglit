@@ -1,7 +1,10 @@
 import './native-host-profile.js';
+import './credential-autofill.js';
+import './generated-app-password.js';
 
 const state = {
   attachedTabIds: new Set(), // Per-tab debugger tracking (replaces single attachedTabId)
+  debuggerReadyTabIds: new Set(), // Attachment is not proof that domain initialization succeeded.
   lastAttachedTabId: null,
   indicatorTabIds: new Set(), // Tabs currently showing the browser-action indicator
   recordingIndicatorTabIds: new Set(), // Tabs with persistent recording indicators
@@ -841,8 +844,26 @@ async function executeScriptViaDebuggerWithResult(tabId, expression) {
         error: describeDebuggerException(result.exceptionDetails),
       };
     }
-    const value = result?.result?.value ?? result?.result?.unserializableValue ?? null;
-    return { ok: true, result: value };
+    const remote = result?.result;
+    if (!remote || typeof remote.type !== 'string') {
+      return {
+        ok: false,
+        error: 'Runtime.evaluate returned no remote object; script outcome is unknown.',
+      };
+    }
+    if (remote.type === 'undefined') {
+      return { ok: true, result: undefined };
+    }
+    if (Object.prototype.hasOwnProperty.call(remote, 'value')) {
+      return { ok: true, result: remote.value };
+    }
+    if (Object.prototype.hasOwnProperty.call(remote, 'unserializableValue')) {
+      return { ok: true, result: remote.unserializableValue };
+    }
+    return {
+      ok: false,
+      error: 'Runtime.evaluate returned no value by value; script outcome is unknown.',
+    };
   } catch (error) {
     return { ok: false, error: error?.message || String(error) };
   }
@@ -867,7 +888,16 @@ async function executeScriptWithFallback(tabId, code, deadlineAt) {
   try {
     const results = await executeScriptInTab(tabId, code, { deadlineAt });
     const first = Array.isArray(results) ? results[0] : null;
-    const payload = first ? first.result : null;
+    if (!first || typeof first !== 'object') {
+      // No completion evidence: the script may already have produced side effects.
+      // Do not replay it through another execution API.
+      return {
+        ok: false,
+        error: 'Chrome scripting returned no frame evaluation result; script outcome is unknown.',
+      };
+    }
+    // Chrome permits an absent result property for an evaluated undefined value.
+    const payload = first.result;
     if (payload && payload.__aglit_error) {
       const message = payload.message || 'Script execution failed';
       if (!shouldRetryWithDebugger(message)) {
@@ -2746,6 +2776,7 @@ function runDebuggerConnection(tabId, operation, timeoutMs) {
           // Chrome callbacks can arrive after our deadline. Reflect completed
           // native state, but never settle an obsolete request a second time.
           if (!err) {
+            state.debuggerReadyTabIds?.delete(tabId);
             if (operation === 'attach') {
               state.attachedTabIds.add(tabId);
               scheduleDebuggerDetach(tabId);
@@ -2766,6 +2797,7 @@ function runDebuggerConnection(tabId, operation, timeoutMs) {
             // without adopting or detaching a different debugger's connection.
             void sendDebuggerCommandOnce(tabId, 'Runtime.getIsolateId', {}, timeoutMs).then(
               () => {
+                state.debuggerReadyTabIds?.delete(tabId);
                 state.attachedTabIds.add(tabId);
                 finish();
               },
@@ -2776,6 +2808,7 @@ function runDebuggerConnection(tabId, operation, timeoutMs) {
           finish(attachmentError);
           return;
         }
+        state.debuggerReadyTabIds?.delete(tabId);
         if (operation === 'attach') state.attachedTabIds.add(tabId);
         else state.attachedTabIds.delete(tabId);
         finish();
@@ -2837,6 +2870,7 @@ async function sendDebuggerCommand(tabId, method, params, timeoutMs = DEBUGGER_C
     // Chrome rejects the command before dispatch when its attachment disappeared.
     // Recover that exact failure once; never replay ambiguous timeouts/navigation errors.
     if (!/Debugger is not attached to the tab/i.test(error?.message || '')) throw error;
+    state.debuggerReadyTabIds?.delete(tabId);
     state.attachedTabIds.delete(tabId);
     if (method === 'Runtime.enable' || method === 'Network.enable') throw error;
     await ensureDebugger(tabId, started + timeoutMs);
@@ -2941,6 +2975,7 @@ function scheduleDebuggerDetach(tabId, delayMs = DEBUGGER_IDLE_MS) {
       } catch {
         // Ignore detach errors if Chrome already removed the debugger.
       } finally {
+        state.debuggerReadyTabIds?.delete(tabId);
         state.attachedTabIds.delete(tabId);
         debuggerDetachTimers.delete(tabId);
       }
@@ -3241,6 +3276,14 @@ function executeScriptInTab(tabId, code, options = {}) {
 }
 
 async function ensureDebugger(tabId, deadlineAt) {
+  const readyTabIds = state.debuggerReadyTabIds ||= new Set();
+  const initializationFailed = error => {
+    readyTabIds.delete(tabId);
+    if (/Debugger is not attached to the tab/i.test(error?.message || '')) {
+      state.attachedTabIds.delete(tabId);
+    }
+    throw error;
+  };
   const budget = fallback => {
     if (!Number.isFinite(deadlineAt)) return fallback;
     const remaining = deadlineAt - Date.now();
@@ -3259,39 +3302,45 @@ async function ensureDebugger(tabId, deadlineAt) {
           'Debugger connection is still settling'
         );
       }
-      if (state.attachedTabIds.has(tabId)) {
+      if (state.attachedTabIds.has(tabId) && readyTabIds.has(tabId)) {
         return;
       }
       // Attach to this tab independently — Chrome allows multiple tabs to have debuggers
       // attached simultaneously, enabling concurrent automation across different tabs.
-      await attachDebugger(tabId, budget(DEBUGGER_CONNECTION_TIMEOUT_MS));
-      state.attachedTabIds.add(tabId);
-      state.lastAttachedTabId = tabId;
+      readyTabIds.delete(tabId);
+      if (!state.attachedTabIds.has(tabId)) {
+        await attachDebugger(tabId, budget(DEBUGGER_CONNECTION_TIMEOUT_MS));
+        state.attachedTabIds.add(tabId);
+        state.lastAttachedTabId = tabId;
+      }
       // Wake the background renderer before enabling event domains. Runtime.enable
       // can otherwise stall for seconds on a freshly attached hidden page.
-      await sendDebuggerCommand(tabId, 'Emulation.setFocusEmulationEnabled', {
+      // Initialization owns the tab lock. The recovery wrapper would call this
+      // function again on a lost attachment and wait on its own lock.
+      await sendDebuggerCommandOnce(tabId, 'Emulation.setFocusEmulationEnabled', {
         enabled: true,
-      }, budget(DEBUGGER_COMMAND_TIMEOUT_MS));
-      await sendDebuggerCommand(
+      }, budget(DEBUGGER_COMMAND_TIMEOUT_MS)).catch(initializationFailed);
+      await sendDebuggerCommandOnce(
         tabId,
         'Runtime.enable',
         undefined,
         budget(DEBUGGER_COMMAND_TIMEOUT_MS)
       ).catch(error => {
-        throw new Error(
+        initializationFailed(new Error(
           `Debugger initialization failed (${debuggerDetachReasons.get(tabId)?.reason || 'no detach event'}): ${error.message}`
-        );
+        ));
       });
-      await sendDebuggerCommand(
+      await sendDebuggerCommandOnce(
         tabId,
         'Network.enable',
         undefined,
         budget(DEBUGGER_COMMAND_TIMEOUT_MS)
       ).catch(error => {
-        throw new Error(
+        initializationFailed(new Error(
           `Debugger initialization failed (${debuggerDetachReasons.get(tabId)?.reason || 'no detach event'}): ${error.message}`
-        );
+        ));
       });
+      readyTabIds.add(tabId);
     },
     Number.isFinite(deadlineAt) ? budget(DEBUGGER_CONNECTION_TIMEOUT_MS) : undefined
   );
@@ -3316,6 +3365,7 @@ async function handleDetach(message) {
     return { ok: false, error: 'No debugger attached.' };
   }
   await detachDebugger(tabId);
+  state.debuggerReadyTabIds?.delete(tabId);
   state.attachedTabIds.delete(tabId);
   clearDebuggerDetachTimer(tabId);
   debuggerOperationLocks.delete(tabId);
@@ -3323,6 +3373,23 @@ async function handleDetach(message) {
   debuggerActiveOperationCounts.delete(tabId);
   fileInputOperationLocks.delete(tabId);
   return { ok: true, tabId };
+}
+
+async function captureCreatedClickPopups(parentTabId, click) {
+  const createdTabs = [];
+  const onCreated = tab => {
+    if (tab.openerTabId === parentTabId &&
+        Number.isSafeInteger(tab.id) && Number.isSafeInteger(tab.windowId)) {
+      createdTabs.push({ id: tab.id, windowId: tab.windowId, openerTabId: parentTabId });
+    }
+  };
+  chrome.tabs.onCreated.addListener(onCreated);
+  try {
+    const inputTiming = await click();
+    return { inputTiming, createdTabs };
+  } finally {
+    chrome.tabs.onCreated.removeListener(onCreated);
+  }
 }
 
 async function handleExecuteScript(message) {
@@ -3353,15 +3420,30 @@ async function handleExecuteScript(message) {
     // A hidden renderer can leave animation-driven loading overlays pending.
     // Establish its browser-native active context before reading actionability,
     // not only after a hit test has already refused input behind that overlay.
-    return withDebugger(tab.id, async () => {
-      await sendDebuggerCommand(tab.id, 'Emulation.setFocusEmulationEnabled', {
-        enabled: true,
-      }, Math.max(1, deadlineAt - Date.now()));
-      return executeScriptWithFallback(tab.id, message.code, deadlineAt);
-    }, deadlineAt);
+    // Focus emulation helps hidden renderers, but its missing Chrome callback must
+    // not consume the script's entire budget. Scripting is an independent channel;
+    // only a pre-script timeout may continue there, never replay an injected script.
+    const focusDeadlineAt = Math.min(deadlineAt, Date.now() + 1000);
+    let focusWarning;
+    try {
+      await withDebugger(tab.id, () =>
+        sendDebuggerCommand(tab.id, 'Emulation.setFocusEmulationEnabled', {
+          enabled: true,
+        }, Math.max(1, focusDeadlineAt - Date.now())),
+        focusDeadlineAt
+      );
+    } catch (error) {
+      if (!/timed out|still settling/i.test(error?.message || '')) throw error;
+      focusWarning = error.message;
+    }
+    if (Date.now() >= deadlineAt) {
+      return { ok: false, error: 'Script expired before execution; no action was started.' };
+    }
+    const scriptResult = await executeScriptWithFallback(tab.id, message.code, deadlineAt);
+    return focusWarning ? { ...scriptResult, focusWarning } : scriptResult;
   });
   if (result.ok) {
-    return { ok: true, tabId: tab.id, result: result.result };
+    return { ok: true, tabId: tab.id, result: result.result, ...(result.focusWarning ? { focusWarning: result.focusWarning } : {}) };
   }
   return { ok: false, error: result.error || 'Script execution failed' };
 }
@@ -3786,6 +3868,7 @@ async function handleResetDebugger(message) {
   debuggerActionLocks.delete(tabId);
   fileInputOperationLocks.delete(tabId);
   clearDebuggerDetachTimer(tabId);
+  state.debuggerReadyTabIds?.delete(tabId);
   state.attachedTabIds.delete(tabId);
   await detachDebugger(tabId).catch(() => undefined);
   return { ok: true, tabId };
@@ -3897,6 +3980,7 @@ async function handleCaptureScreenshot(message) {
           // A live-frame retry must not detach another action while it initializes.
           if ((debuggerActiveOperationCounts.get(tab.id) || 0) > 0) return;
           clearDebuggerDetachTimer(tab.id);
+          state.debuggerReadyTabIds?.delete(tab.id);
           state.attachedTabIds.delete(tab.id);
           await detachDebugger(tab.id).catch(() => undefined);
         },
@@ -3962,6 +4046,8 @@ async function handleStatus() {
       'attach',
       'sendDebuggerCommand',
       'executeScript',
+      'credentialAutofill',
+      'googleAppPasswordTransfer',
       'captureScreenshot',
       'reloadExtension',
     ],
@@ -4457,6 +4543,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 
 chrome.debugger.onDetach.addListener((source, reason) => {
   if (source?.tabId) {
+    state.debuggerReadyTabIds?.delete(source.tabId);
     state.attachedTabIds.delete(source.tabId);
     clearDebuggerDetachTimer(source.tabId);
     debuggerDetachReasons.set(source.tabId, { reason, at: Date.now() });
@@ -5063,6 +5150,10 @@ async function handleNativeExtensionReload(message) {
 async function handleNativeMessageCore(message) {
   return await withBrowserActionIndicator(message, async () => {
     switch (message?.type) {
+      case 'credentialAutofill':
+        return handleCredentialAutofill(message);
+      case 'googleAppPasswordTransfer':
+        return handleGoogleAppPasswordTransfer(message);
       case 'attach':
         return handleAttach(message);
       case 'detach':
@@ -5137,8 +5228,10 @@ async function handleNativeMessageCore(message) {
           return { ok: false, error: 'Target tab not found.' };
         }
         try {
-          const inputTiming = await dispatchMouseClick(tab.id, message);
-          return { ok: true, tabId: tab.id, inputTiming };
+          const { inputTiming, createdTabs } = await captureCreatedClickPopups(
+            tab.id, () => dispatchMouseClick(tab.id, message)
+          );
+          return { ok: true, tabId: tab.id, inputTiming, createdTabs };
         } catch (error) {
           return { ok: false, error: error?.message || 'Failed to dispatch mouse click' };
         }
@@ -5250,6 +5343,58 @@ async function handleNativeMessageCore(message) {
         return { ok: false, error: 'Unknown native message type.' };
     }
   });
+}
+
+async function handleCredentialAutofill(message) {
+  // This action is deliberately absent from runtime.onMessage: only the
+  // authenticated native bridge can deliver credential-bearing payloads.
+  try {
+    if (!Number.isSafeInteger(message.tabId) || message.tabId < 1 ||
+        typeof message.origin !== 'string' || typeof message.username !== 'string' ||
+        typeof message.password !== 'string' || typeof message.submit !== 'boolean') return { ok: false };
+    const origin = new URL(message.origin);
+    if (origin.protocol !== 'https:' || origin.origin !== message.origin || origin.username || origin.password) return { ok: false };
+    if (state.actionRecording || state.recordingIndicatorTabIds.has(message.tabId)) return { ok: false };
+    const tab = await chrome.tabs.get(message.tabId);
+    if (!tab?.url || new URL(tab.url).origin !== origin.origin) return { ok: false };
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: message.tabId, frameIds: [0] }, world: 'ISOLATED',
+      func: globalThis.AGLIT_FILL_MANAGED_LOGIN,
+      args: [{ origin: message.origin, username: message.username, password: message.password, submit: message.submit }],
+    });
+    const result = results?.length === 1 && results[0].frameId === 0 ? results[0].result : null;
+    return { ok: result?.ok === true, filledUsername: result?.filledUsername === true,
+      filledPassword: result?.filledPassword === true, submitted: result?.submitted === true };
+  } catch { return { ok: false }; }
+}
+
+async function handleGoogleAppPasswordTransfer(message) {
+  // Only authenticated native messages reach this handler. No debugger fallback,
+  // snapshots, persistence, raw-result forwarding, replay or submission.
+  let value;
+  try {
+    if (!Number.isSafeInteger(message.sourceTabId) || message.sourceTabId < 1 ||
+        !Number.isSafeInteger(message.tabId) || message.tabId < 1 || message.sourceTabId === message.tabId ||
+        typeof message.username !== 'string' || typeof message.senderEmail !== 'string' ||
+        state.actionRecording || [message.sourceTabId, message.tabId].some(id => state.recordingIndicatorTabIds.has(id))) return { ok: false };
+    const source = await chrome.tabs.get(message.sourceTabId);
+    const destination = await chrome.tabs.get(message.tabId);
+    const sourceUrl = new URL(source.url);
+    const accountIndex = /^\/u\/(\d+)\/apppasswords$/.exec(sourceUrl.pathname)?.[1];
+    if (sourceUrl.origin !== 'https://myaccount.google.com' || !accountIndex ||
+        new URL(destination.url).origin !== 'https://mail.google.com') return { ok: false };
+    const payload = { username: message.username, senderEmail: message.senderEmail, accountIndex };
+    const run = async (tabId, func, args) => {
+      const results = await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, world: 'ISOLATED', func, args: [args] });
+      return results?.length === 1 && results[0].frameId === 0 ? results[0].result : null;
+    };
+    if ((await run(message.tabId, globalThis.AGLIT_FILL_GOOGLE_SEND_AS, { ...payload, validateOnly: true }))?.ok !== true) return { ok: false };
+    value = await run(message.sourceTabId, globalThis.AGLIT_READ_GOOGLE_APP_PASSWORD, { username: message.username });
+    if (typeof value !== 'string' || !/^[a-z]{16}$/.test(value)) return { ok: false };
+    const result = await run(message.tabId, globalThis.AGLIT_FILL_GOOGLE_SEND_AS, { ...payload, value });
+    return { ok: result?.ok === true, filledPassword: result?.ok === true, submitted: false };
+  } catch { return { ok: false }; }
+  finally { value = undefined; }
 }
 
 // Auto-connect on startup

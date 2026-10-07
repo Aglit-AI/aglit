@@ -84,6 +84,37 @@ for extension_id in extension_ids:
     settings[extension_id] = record
 
 payload["ExtensionSettings"] = settings
+# Default Store install; deliberately separate from Aglit file URL grants.
+# Official identity/permission review: docs/managed-default-chrome-extensions.md.
+nopecha_id = "dknlfmjaanfblgfdfebhijalfmhmjjjo"
+force_list = payload.get("ExtensionInstallForcelist", [])
+if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
+    raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
+if not any(entry.split(";", 1)[0] == nopecha_id for entry in force_list):
+    force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
+payload["ExtensionInstallForcelist"] = force_list
+
+# Force installation must be mandatory on macOS. Ordinary /Library/Preferences
+# values are recommended and Chrome rejects recommended force-install policies.
+managed_policy_path = "/Library/Managed Preferences/com.google.Chrome.plist"
+managed_payload = {}
+if os.path.exists(managed_policy_path):
+    with open(managed_policy_path, "rb") as handle:
+        managed_payload = plistlib.load(handle)
+    if not isinstance(managed_payload, dict):
+        raise ValueError("Existing managed Chrome preferences must be an object")
+managed_force_list = managed_payload.setdefault("ExtensionInstallForcelist", [])
+if not isinstance(managed_force_list, list) or not all(isinstance(entry, str) for entry in managed_force_list):
+    raise ValueError("Existing managed ExtensionInstallForcelist must be a list of strings")
+if not any(entry.split(";", 1)[0] == nopecha_id for entry in managed_force_list):
+    managed_force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
+managed_tmp_path = "/tmp/com.google.Chrome.aglit-nopecha-policy.plist"
+with open(managed_tmp_path, "wb") as handle:
+    plistlib.dump(managed_payload, handle, sort_keys=True)
+subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(managed_policy_path)], check=True)
+subprocess.run(["sudo", "-n", "cp", managed_tmp_path, managed_policy_path], check=True)
+subprocess.run(["sudo", "-n", "chmod", "644", managed_policy_path], check=True)
+subprocess.run(["sudo", "-n", "chown", "root:wheel", managed_policy_path], check=False)
 
 tmp_path = "/tmp/com.google.Chrome.aglit-file-url-policy.plist"
 with open(tmp_path, "wb") as handle:
@@ -153,13 +184,6 @@ extension_ids = sorted({*known_ids, *discover_ids()})
 if not extension_ids:
     raise SystemExit("No Aglit Chrome extension ids resolved for policy install")
 
-policy = {
-    "ExtensionSettings": {
-        extension_id: {"file_url_navigation_allowed": True}
-        for extension_id in extension_ids
-    }
-}
-policy_json = json.dumps(policy, indent=2, sort_keys=True) + "\n"
 for directory in (
     "/etc/opt/chrome/policies/managed",
     "/etc/chromium/policies/managed",
@@ -168,6 +192,29 @@ for directory in (
 ):
     os.makedirs(directory, exist_ok=True)
     path = os.path.join(directory, "aglit-extension-file-url-policy.json")
+    # Merge each existing policy file independently; preserve other installs/settings.
+    policy = {}
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as handle:
+            policy = json.load(handle)
+        if not isinstance(policy, dict):
+            raise ValueError("Existing managed Chrome policy must be an object")
+    settings = policy.setdefault("ExtensionSettings", {})
+    if not isinstance(settings, dict):
+        raise ValueError("Existing ExtensionSettings must be an object")
+    for extension_id in extension_ids:
+        record = settings.setdefault(extension_id, {})
+        if not isinstance(record, dict):
+            raise ValueError("Existing extension settings must be an object")
+        record["file_url_navigation_allowed"] = True
+    # Default Store install stays outside Aglit's file URL permission set.
+    nopecha_id = "dknlfmjaanfblgfdfebhijalfmhmjjjo"
+    force_list = policy.setdefault("ExtensionInstallForcelist", [])
+    if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
+        raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
+    if not any(entry.split(";", 1)[0] == nopecha_id for entry in force_list):
+        force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
+    policy_json = json.dumps(policy, indent=2, sort_keys=True) + "\n"
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(policy_json)
     os.chmod(path, 0o644)

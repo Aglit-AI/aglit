@@ -44,11 +44,7 @@ import {
   type SystemDeepLinkBuildResult,
 } from '../../../../utils/system-deep-link-registry';
 import { PathManager } from '../../../../utils/path-manager';
-import {
-  buildDeferredToolExecutionRecoveryHint,
-  findDeferredToolExecutionHints,
-  stampDeferredToolResultViewed,
-} from '../../deferred-tool-execution-hints';
+import { stampDeferredToolResultViewed } from '../../deferred-tool-execution-hints';
 import {
   buildDeferredActionAudit,
   buildDeferredActionResult,
@@ -61,6 +57,7 @@ import {
   type NormalizedProofBoundingBox,
 } from '../../proof-image-quality';
 import { resolveProofMedia } from '../../proof-media-service';
+import { formatReplyMarkupError, validateReplyMarkup } from '../../reply-markup-validation';
 import type { AgentLearningService } from '../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import {
@@ -79,7 +76,6 @@ import {
 } from '../../../agent/paused-tool-service';
 import {
   ChatHistoryService,
-  isContinuationSessionTitle,
   readSessionConfig,
   type SessionConfigPayload,
   updateSessionAgentMode,
@@ -185,7 +181,6 @@ import { requireBiometricToolApproval } from './tools/biometric-approval';
 import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
 import { WaitTool } from './tools/wait-tool';
-import { getAgentWorkspaceId, resolveWorkspaceScope } from './tools/workspace-scope';
 // Debug tools
 import { CameraCaptureService } from '../../../core/camera/camera-capture-service';
 import { RemoteCameraService } from '../../../core/camera/remote-camera-service';
@@ -459,8 +454,7 @@ export class SystemToolsProvider {
     this.codeTool = new CodeTool();
     this.todoTool = new TodoTool(
       this.sessionTodoService,
-      this.chatHistoryService,
-      undefined, // Completed todos remain subject to the existing manager review.
+      this.chatHistoryService, // Completed todos remain subject to the existing manager review.
       async ({ agentId, sessionId, todoId, todoContent, cancelledReason, cancelledType }) => {
         const agent = await this.agentService.getAgent(agentId).catch(() => null);
         await this.agentService.sendTodoCancelledPushNotification(
@@ -473,7 +467,16 @@ export class SystemToolsProvider {
           cancelledType
         );
       },
-      async ({ agentId, sessionId, todoId, todoContent, completionSummary, imageUrl }) => {
+      async ({
+        agentId,
+        sessionId,
+        todoId,
+        todoContent,
+        completionSummary,
+        imageUrl,
+        toolExecutionId,
+        toolName,
+      }) => {
         const agent = await this.agentService.getAgent(agentId).catch(() => null);
         await this.agentService.sendTodoCompletedPushNotification(
           agentId,
@@ -482,7 +485,8 @@ export class SystemToolsProvider {
           todoId,
           todoContent,
           completionSummary,
-          imageUrl
+          imageUrl,
+          { toolExecutionId, toolName }
         );
       }
     );
@@ -803,6 +807,20 @@ export class SystemToolsProvider {
             )
             .catch(error => {
               console.warn('[SystemTools] Failed to reactivate task after adding todos:', error);
+            });
+        }
+        if (
+          context?.sessionId &&
+          context.agentId &&
+          action === 'mark_done' &&
+          result.isError !== true
+        ) {
+          // Reconcile only after proof and the completion card have persisted.
+          // Updating the task does not stop its provider or replace its final reply.
+          await this.taskService
+            .reconcileChatSessionTaskTodos(context.sessionId, context.agentId)
+            .catch(error => {
+              console.warn('[SystemTools] Failed to reconcile task after completing a todo:', error);
             });
         }
         return result;
@@ -1973,6 +1991,12 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
+      // Validate intent before consuming messages or performing any side effect.
+      const responseIntent = args.response_intent === undefined ? 'reply' : args.response_intent;
+      if (responseIntent !== 'reply' && responseIntent !== 'complete_task') {
+        return this.createErrorResult('response_intent must be reply or complete_task.');
+      }
+      const completesTask = responseIntent === 'complete_task';
       const targetAgentId = (context?.agentId || 'unknown').toString();
       const sessionId = context?.sessionId?.toString();
       const explicitProof =
@@ -2126,91 +2150,16 @@ export class SystemToolsProvider {
           ? (subscores as Record<string, unknown>)
           : null;
 
-      // A persistent coordination chat can reply with an unfinished backlog. Only
-      // task-linked sessions finalize a task; those retain their completion gate.
-      const responseTask = context?.sessionId
-        ? await this.taskService.resolveTaskBySessionId(context.sessionId)
-        : null;
-      if (responseTask && context?.agentId && context?.sessionId) {
-        const todoCheck = await this.sessionTodoService.checkCanFinalize(
-          context.agentId,
-          context.sessionId
-        );
-
-        if (!todoCheck.canFinalize) {
-          const unresolvedItems = Array.isArray(todoCheck.summary?.unresolvedItems)
-            ? todoCheck.summary.unresolvedItems
-            : [];
-          const hasStaleAllPendingState =
-            unresolvedItems.length > 0 && unresolvedItems.every(item => item.status === 'pending');
-          const clarificationHint = hasStaleAllPendingState
-            ? 'Todo state is stale: every unresolved item is still pending. Call p1_todo view and complete each evidence-backed item with completionSummary and its exact imageAssetUri before respond_to_user; leave unfinished items pending. If an unfinished item is blocked on genuinely unavailable user input, call p1_system action="request_clarification" instead of cancelling it.'
-            : 'Hint: complete or cancel the remaining todos first. If blocked on genuinely unavailable user input, call p1_system action="request_clarification" instead of respond_to_user.';
-          let deferredToolHint: string | null = null;
-          try {
-            const { sessionPath } = this.ensureSessionPaths(context.agentId, context.sessionId);
-            deferredToolHint = buildDeferredToolExecutionRecoveryHint(
-              await findDeferredToolExecutionHints(sessionPath)
-            );
-          } catch (error) {
-            console.warn(
-              '⚠️ [SystemTools] Failed to inspect deferred tool executions before respond_to_user:',
-              error
-            );
-          }
-          return {
-            content: [
-              {
-                type: 'text',
-                text: [
-                  todoCheck.unresolvedMessage ||
-                    todoCheck.error ||
-                    'Cannot respond: unresolved todos remain.',
-                  deferredToolHint,
-                  clarificationHint,
-                ]
-                  .filter(Boolean)
-                  .join('\n\n'),
-              },
-            ],
-            isError: true,
-          };
-        }
-      }
-
-      // A manager reply completes its task. Local todos alone cannot establish
-      // completion while a delegated child is still working in another session.
-      if (context?.sessionId) {
-        const parent = responseTask;
-        if (parent) {
-          const tasks = await this.taskService.listTasks({ workspaceId: parent.workspaceId });
-          const unfinished = tasks.filter(
-            task =>
-              task.parentTaskId === parent.id &&
-              task.delegatedExecution?.role === 'manager' &&
-              task.delegatedExecution.originSessionId === context.sessionId &&
-              task.status !== 'completed' &&
-              task.delegatedExecution.reportedStatus !== 'completed'
-          );
-          if (unfinished.length > 0) {
-            return {
-              content: [
-                {
-                  type: 'text',
-                  text:
-                    `Cannot complete this task while delegated work remains unfinished: ${unfinished.map(task => task.name).join(', ')}. ` +
-                    'Use speak for a progress update. Continue coordination or use the existing wait action, choosing when to check again. Review the employee result before responding with completion.',
-                },
-              ],
-              isError: true,
-            };
-          }
-        }
-      }
-
+      // Replies and explicit completion claims are audited records, not verifier gates.
+      // The hourly standup reconciles task status against the original execution evidence.
       let resolvedFinalMessage =
         typeof finalMessage === 'string' ? finalMessage.trim() : String(finalMessage ?? '').trim();
-      if (context?.agentId && context?.sessionId && resolvedFinalMessage.length > 0) {
+      if (
+        completesTask &&
+        context?.agentId &&
+        context?.sessionId &&
+        resolvedFinalMessage.length > 0
+      ) {
         const promotedFinalMessage = this.maybePromoteThoughtToFinalMessage(
           context.agentId,
           context.sessionId,
@@ -2232,6 +2181,11 @@ export class SystemToolsProvider {
           ],
           isError: true,
         };
+      }
+
+      const markupError = await validateReplyMarkup(resolvedFinalMessage);
+      if (markupError) {
+        return this.createErrorResult(formatReplyMarkupError(markupError));
       }
 
       const normalizedAttachments = this.normalizeRespondToUserAttachments(
@@ -2410,7 +2364,7 @@ export class SystemToolsProvider {
       // invocation as releasing before returning success, so the current one-shot tool call can
       // still record its result and exit normally without becoming eligible for recovery.
       const release = await releaseProviderInvocationsForSession(context.sessionId, {
-        reason: 'respond_to_user completed',
+        reason: completesTask ? 'respond_to_user completed' : 'respond_to_user replied',
         disposition: 'completed',
       });
       if (!release.success) {
@@ -2445,10 +2399,6 @@ export class SystemToolsProvider {
                 entry.role === 'assistant' &&
                 typeof entry.content === 'string' &&
                 entry.hidden !== true &&
-                entry.hidden_from_conversation !== true &&
-                entry.hiddenFromConversation !== true &&
-                entryMetadata.hiddenFromConversation !== true &&
-                entryMetadata.hidden_from_conversation !== true &&
                 entryMetadata.messageType === 'message';
               const previousProof =
                 entryMetadata.proof && typeof entryMetadata.proof === 'object'
@@ -2496,12 +2446,12 @@ export class SystemToolsProvider {
               role: 'assistant',
               content: resolvedFinalMessage.trim(),
               timestamp: new Date().toISOString(),
-              hiddenFromConversation: hideFinalMessageInConversation ? true : undefined,
               metadata: {
                 messageType: 'message', // Final answer from respond_to_user tool (not a 'thought')
                 source: 'respond_to_user',
                 fromRespondToUserTool: true,
-                completionKind: resolvedProofMedia ? 'task' : undefined,
+                responseIntent,
+                completionKind: completesTask && resolvedProofMedia ? 'task' : undefined,
                 proof: proofImageForRelays.url
                   ? {
                       assetUri: resolvedProofMedia?.assetUri,
@@ -2527,7 +2477,6 @@ export class SystemToolsProvider {
                     ? normalizedAttachments.uiAttachments
                     : undefined,
                 bugs,
-                ...(hideFinalMessageInConversation ? { hiddenFromConversation: true } : {}),
               },
             };
             try {
@@ -2555,7 +2504,8 @@ export class SystemToolsProvider {
                 messageType: 'message',
                 source: 'respond_to_user',
                 fromRespondToUserTool: true,
-                completionKind: resolvedProofMedia ? 'task' : undefined,
+                responseIntent,
+                completionKind: completesTask && resolvedProofMedia ? 'task' : undefined,
                 proof: proofImageForRelays.url
                   ? {
                       assetUri: resolvedProofMedia?.assetUri,
@@ -2613,16 +2563,18 @@ export class SystemToolsProvider {
       }
 
       if (context?.sessionId) {
-        const completedLinkedTask = await this.taskService
-          .applyChatSessionTaskLifecycleEvent(
-            context.sessionId,
-            'respond_to_user',
-            resolvedFinalMessage.trim()
-          )
-          .catch(error => {
-            console.warn('[SystemTools] Failed to complete linked chat task:', error);
-            return null;
-          });
+        const completedLinkedTask = completesTask
+          ? await this.taskService
+              .applyChatSessionTaskLifecycleEvent(
+                context.sessionId,
+                'respond_to_user',
+                resolvedFinalMessage.trim()
+              )
+              .catch(error => {
+                console.warn('[SystemTools] Failed to complete linked chat task:', error);
+                return null;
+              })
+          : null;
         await persistSessionTerminalState(context.sessionId, 'completed', {
           agentId: targetAgentId,
         });
@@ -2684,7 +2636,12 @@ export class SystemToolsProvider {
       }
 
       // Send push notification for session completion with the final message
-      if (context?.sessionId && targetAgentId !== 'unknown' && !shouldSkipNotifications) {
+      if (
+        completesTask &&
+        context?.sessionId &&
+        targetAgentId !== 'unknown' &&
+        !shouldSkipNotifications
+      ) {
         const agentName = targetAgent?.name || targetAgentId;
         // Look up the first user message for the notification title
         let initialUserMessage: string | undefined;
@@ -2864,6 +2821,7 @@ export class SystemToolsProvider {
 
       const responseResultMetadata = {
         toolName: 'p1_system',
+        responseIntent,
         finalMessage: resolvedFinalMessage.trim(),
         proof: {
           assetUri: resolvedProofMedia?.assetUri,
@@ -4628,8 +4586,7 @@ export class SystemToolsProvider {
     const executionMetadata = context?.metadata ?? {};
     const isBackgroundTaskExecution =
       typeof executionMetadata.taskId === 'string' ||
-      typeof executionMetadata.taskRunId === 'string' ||
-      executionMetadata.hiddenFromConversation === true;
+      typeof executionMetadata.taskRunId === 'string';
     if (isBackgroundTaskExecution) {
       return {
         content: [
@@ -5361,34 +5318,12 @@ export class SystemToolsProvider {
     let linkedTicketId: string | undefined;
     let linkedTicketNumber: number | undefined;
     const sessionConfig = readSessionConfig(sessionPath);
-    const sessionWorkspaceId =
-      typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim()
-        ? sessionConfig.workspaceId.trim()
-        : undefined;
-    let workspaceId = sessionWorkspaceId;
-    if (!workspaceId) {
-      const workspaceScope = await resolveWorkspaceScope(
-        container.resolve(FileStorageManager),
-        {},
-        context
-      );
-      const contextAgent = await this.agentService.getAgent(agentId).catch(() => null);
-      const agentWorkspaceId =
-        workspaceScope.workspaceIdSource === 'default'
-          ? getAgentWorkspaceId(contextAgent, workspaceScope.defaultWorkspaceId)
-          : undefined;
-      workspaceId =
-        agentWorkspaceId &&
-        (!workspaceScope.workspaceId || agentWorkspaceId !== workspaceScope.defaultWorkspaceId)
-          ? agentWorkspaceId
-          : workspaceScope.workspaceId;
-    }
+    const appliedTitle = (await updateSessionTitle(sessionPath, title)) ?? title;
     if (createTask) {
       const taskMetadata = await this.taskService.ensureTaskForChatSession({
         sessionId,
         agentId,
-        title,
-        workspaceId,
+        title: appliedTitle,
         requestedByEmail:
           typeof sessionConfig?.remoteAuth?.userEmail === 'string'
             ? sessionConfig.remoteAuth.userEmail
@@ -5397,40 +5332,22 @@ export class SystemToolsProvider {
       linkedTaskId = taskMetadata?.taskId;
       linkedTicketId = taskMetadata?.ticketId;
       linkedTicketNumber = taskMetadata?.ticketNumber;
-      workspaceId = taskMetadata?.workspaceId ?? workspaceId;
     } else {
       const linkedTask = await this.taskService.resolveTaskBySessionId(sessionId);
       linkedTaskId = linkedTask?.id;
       linkedTicketId = linkedTask?.ticketId;
       linkedTicketNumber = linkedTask?.ticketNumber;
-      workspaceId = linkedTask?.workspaceId ?? workspaceId;
     }
 
     const configPath = path.join(sessionPath, 'session-config.json');
     await writeSessionConfigFile(configPath, {
       ...(sessionConfig ?? {}),
-      ...(workspaceId ? { workspaceId } : {}),
       ...(linkedTaskId ? { taskId: linkedTaskId } : {}),
       ...(linkedTicketId ? { ticketId: linkedTicketId } : {}),
       ...(linkedTicketNumber ? { ticketNumber: linkedTicketNumber } : {}),
       updatedAt: new Date().toISOString(),
     });
 
-    const existingTitle =
-      typeof sessionConfig?.title === 'string' ? sessionConfig.title.trim() : '';
-    const alreadyLinked = Boolean(
-      linkedTaskId ||
-      (typeof sessionConfig?.taskId === 'string' && sessionConfig.taskId.trim()) ||
-      (typeof sessionConfig?.ticketId === 'string' && sessionConfig.ticketId.trim())
-    );
-    const keepExistingTitle =
-      Boolean(existingTitle) &&
-      (sessionConfig?.titleSource === 'user' ||
-        (isContinuationSessionTitle(title) && !isContinuationSessionTitle(existingTitle)) ||
-        (!createTask && alreadyLinked && !isContinuationSessionTitle(existingTitle)));
-    const appliedTitle = keepExistingTitle
-      ? existingTitle
-      : ((await updateSessionTitle(sessionPath, title)) ?? title);
     setSessionTitle(sessionId, appliedTitle);
     await this.taskService
       .syncChatSessionTaskMetadata(sessionId, { title: appliedTitle })

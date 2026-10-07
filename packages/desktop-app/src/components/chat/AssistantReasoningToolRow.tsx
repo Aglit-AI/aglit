@@ -14,9 +14,8 @@ import {
 } from './FormattedToolRequestAndResponse';
 import { ToolExecutionPill, isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { buildToolPillExecutions } from './shared/executeToolsModel';
-import { resolveToolPillStreamIcon } from './shared/toolPreviewStreamIcon';
+import { TimelinePreviewViewport } from './tool-previews/TimelinePreviewViewport';
 import {
-  TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS,
   TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX,
   TimelineToolPreviewProvider,
 } from './tool-previews/TimelineToolPreviewContext';
@@ -97,97 +96,50 @@ type AssistantReasoningToolRowProps = {
   isApproving?: boolean;
 };
 
-export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps> = ({
-  row,
-  timestampLabel,
-  sessionId,
-  onToolClick,
-  onStreamPreviewClick,
-  pendingToolApproval,
-  isApproving,
-}) => {
-  const summaryRef = useRef<HTMLDivElement | null>(null);
-  const reasoningRef = useRef<HTMLParagraphElement | null>(null);
-  const pillRef = useRef<HTMLDivElement | null>(null);
-  const timestampRef = useRef<HTMLSpanElement | null>(null);
-  const [stackSummary, setStackSummary] = useState(false);
-  const toolPillEntries = useMemo(
-    () =>
-      buildToolPillExecutions([row.tool], row.timestamp, {
-        hideFromPill: isToolExecutionHiddenFromPill,
+export const AssistantReasoningToolRow = React.memo(
+  function AssistantReasoningToolRow({
+    row,
+    timestampLabel,
+    sessionId,
+    onToolClick,
+    onStreamPreviewClick,
+    pendingToolApproval,
+    isApproving,
+  }: AssistantReasoningToolRowProps) {
+    const toolPillEntries = useMemo(
+      () =>
+        buildToolPillExecutions([row.tool], row.timestamp, {
+          hideFromPill: isToolExecutionHiddenFromPill,
+        }),
+      [row.timestamp, row.tool]
+    );
+
+    const canOpenStream = Boolean(row.streamId && onStreamPreviewClick);
+    const hasFormatted = hasFormattedView(row.tool);
+    const previewMinHeight = TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX;
+    const timelinePreviewValue = useMemo(
+      () => ({
+        frameSrc: row.frameSrc,
+        frameTimestamp: row.frameTimestamp,
+        streamId: row.streamId,
+        streamSessionId: row.stream?.sessionId ?? sessionId ?? null,
       }),
-    [row.timestamp, row.tool]
-  );
+      [row.frameSrc, row.frameTimestamp, row.stream?.sessionId, row.streamId, sessionId]
+    );
+    const cleanedTimestampLabel = timestampLabel.replace(/,/g, '');
 
-  const canOpenStream = Boolean(row.streamId && onStreamPreviewClick);
-  const hasFormatted = hasFormattedView(row.tool);
-  const previewMinHeight = TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX;
-  const timelinePreviewValue = useMemo(
-    () => ({
-      frameSrc: row.frameSrc,
-      frameTimestamp: row.frameTimestamp,
-      streamId: row.streamId,
-      streamSessionId: row.stream?.sessionId ?? sessionId ?? null,
-    }),
-    [row.frameSrc, row.frameTimestamp, row.stream?.sessionId, row.streamId, sessionId]
-  );
-  const cleanedTimestampLabel = timestampLabel.replace(/,/g, '');
-
-  useEffect(() => {
-    const measure = () => {
-      const containerWidth = summaryRef.current?.clientWidth ?? 0;
-      const pillWidth = pillRef.current?.offsetWidth ?? 0;
-      const timestampWidth = timestampRef.current?.offsetWidth ?? 0;
-      if (!containerWidth) {
-        return;
-      }
-
-      const hasPill = toolPillEntries.length > 0;
-      const horizontalGapCount = (hasPill ? 1 : 0) + 1;
-      const gapWidth = horizontalGapCount * 8;
-      const minInlineReasoningWidth = 200;
-      const availableReasoningWidth = containerWidth - pillWidth - timestampWidth - gapWidth;
-      const shouldStack = availableReasoningWidth < minInlineReasoningWidth;
-      setStackSummary(current => (current === shouldStack ? current : shouldStack));
-    };
-
-    measure();
-
-    if (typeof ResizeObserver === 'undefined') {
-      return;
-    }
-
-    const observer = new ResizeObserver(() => {
-      measure();
-    });
-
-    if (summaryRef.current) {
-      observer.observe(summaryRef.current);
-    }
-    if (reasoningRef.current) {
-      observer.observe(reasoningRef.current);
-    }
-    if (pillRef.current) {
-      observer.observe(pillRef.current);
-    }
-    if (timestampRef.current) {
-      observer.observe(timestampRef.current);
-    }
-
-    return () => observer.disconnect();
-  }, [cleanedTimestampLabel, row.text, toolPillEntries.length]);
-
-  const previewNode = hasFormatted ? (
-    <LazyPreview minHeight={previewMinHeight}>
-      <div className={`w-full overflow-hidden ${TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_CLASS}`}>
-        <TimelineToolPreviewProvider value={timelinePreviewValue}>
-          <FormattedToolRequestAndResponse
-            execution={row.tool}
-            showRequest={true}
-            showResponse={true}
-            sessionId={sessionId}
-          />
-        </TimelineToolPreviewProvider>
+    const previewNode = hasFormatted ? (
+      <LazyPreview minHeight={previewMinHeight}>
+        <TimelinePreviewViewport execution={row.tool} sessionId={sessionId} onOpen={onToolClick}>
+          <TimelineToolPreviewProvider value={timelinePreviewValue}>
+            <FormattedToolRequestAndResponse
+              execution={row.tool}
+              showRequest={true}
+              showResponse={true}
+              sessionId={sessionId}
+            />
+          </TimelineToolPreviewProvider>
+        </TimelinePreviewViewport>
         {canOpenStream && (
           <div className="mt-2 border-t border-neutral-200 pt-2">
             <button
@@ -203,12 +155,12 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
             </button>
           </div>
         )}
-      </div>
-    </LazyPreview>
-  ) : canOpenStream ? (
-    <LazyPreview minHeight={previewMinHeight}>
-      <div className="w-full border border-neutral-200 bg-white p-3 shadow-sm">
-        <div className="py-2 text-center text-xs text-neutral-600">{row.toolDisplayName}</div>
+      </LazyPreview>
+    ) : canOpenStream ? (
+      <LazyPreview minHeight={previewMinHeight}>
+        <TimelinePreviewViewport execution={row.tool} sessionId={sessionId} onOpen={onToolClick}>
+          <div className="py-2 text-center text-xs text-neutral-600">{row.toolDisplayName}</div>
+        </TimelinePreviewViewport>
         <div className="mt-2 border-t border-neutral-200 pt-2">
           <button
             type="button"
@@ -222,102 +174,77 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
             View live stream
           </button>
         </div>
-      </div>
-    </LazyPreview>
-  ) : null;
+      </LazyPreview>
+    ) : null;
 
-  const dotColorClass = row.isError
-    ? 'border-red-500 bg-red-500/20'
-    : row.timedOut
-      ? 'border-amber-500 bg-amber-500/20'
-      : 'border-neutral-400 bg-white';
+    const dotColorClass = row.isError
+      ? 'border-red-500 bg-red-500/20'
+      : row.timedOut
+        ? 'border-amber-500 bg-amber-500/20'
+        : 'border-neutral-400 bg-white';
 
-  return (
-    <div className="relative pb-6 pl-6 last:pb-2">
-      <span className="pointer-events-none absolute left-2 top-3 inline-flex h-4 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center">
-        <span className={`h-2.5 w-2.5 rounded-full border-2 ${dotColorClass}`} />
-      </span>
-      <div className="border border-neutral-200 bg-white px-3 py-2.5 text-[11px] text-neutral-800 shadow-sm sm:text-xs">
-        <div
-          ref={summaryRef}
-          className={
-            stackSummary
-              ? 'flex flex-col items-start gap-1.5'
-              : 'flex items-center gap-2 overflow-hidden'
-          }
-        >
-          <p
-            ref={reasoningRef}
-            className={
-              stackSummary
-                ? 'w-full text-[11px] italic leading-relaxed text-neutral-600 sm:text-xs'
-                : 'min-w-0 flex-1 text-[11px] italic leading-relaxed text-neutral-600 sm:text-xs'
-            }
-          >
-            {row.text}
-          </p>
-          {toolPillEntries.length > 0 && (
-            <div
-              ref={pillRef}
-              className={
-                stackSummary
-                  ? 'w-full flex flex-wrap items-start gap-1.5'
-                  : 'flex shrink-0 items-center gap-1.5 self-center'
-              }
-            >
-              {toolPillEntries.map((entry, index) => {
-                const metadata =
-                  entry.pillTool.metadata && typeof entry.pillTool.metadata === 'object'
-                    ? (entry.pillTool.metadata as Record<string, unknown>)
-                    : null;
-                const isChildApproving =
-                  Boolean(isApproving) ||
-                  (typeof metadata?.executeToolsParentExecutionId === 'string' &&
-                    row.tool.id === metadata.executeToolsParentExecutionId) ||
-                  (typeof metadata?.parentExecutionId === 'string' &&
-                    row.tool.id === metadata.parentExecutionId);
-                const nestedExecutionId =
-                  typeof metadata?.nestedExecutionId === 'string' ? metadata.nestedExecutionId : '';
-                const previewPresentation =
-                  toolPillEntries.length === 1 && row.streamLabel
-                    ? {
-                        label: row.streamLabel.replace(/\s*\n\s*/g, ' · '),
-                        icon: resolveToolPillStreamIcon(row.stream, row.streamIcon),
-                        secondaryLabel:
-                          row.streamLabel.replace(/\s*\n\s*/g, ' · ') === row.toolDisplayName
-                            ? null
-                            : row.toolDisplayName,
-                      }
-                    : undefined;
-                return (
-                  <ToolExecutionPill
-                    key={`${row.tool.id || row.tool.toolUseId || row.tool.toolName || 'tool-row'}-${nestedExecutionId || entry.pillTool.id || entry.pillTool.toolUseId || entry.pillTool.toolName || index}-${index}`}
-                    tool={entry.pillTool}
-                    toolIndex={entry.sourceToolIndex}
-                    pendingToolApproval={pendingToolApproval}
-                    isApproving={isChildApproving}
-                    executeToolsChildren={entry.executeToolsChildren}
-                    onToolClick={onToolClick}
-                    visualState={{ isError: row.isError, timedOut: row.timedOut }}
-                    presentationOverride={previewPresentation}
-                  />
-                );
-              })}
-            </div>
-          )}
-          <span
-            ref={timestampRef}
-            className={
-              stackSummary
-                ? 'w-full text-[8px] leading-tight text-neutral-400'
-                : 'shrink-0 self-center whitespace-nowrap text-right text-[8px] leading-tight text-neutral-400'
-            }
-          >
-            {cleanedTimestampLabel}
-          </span>
+    return (
+      <div className="relative pb-6 pl-6 last:pb-2">
+        <span className="pointer-events-none absolute left-2 top-3 inline-flex h-4 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center">
+          <span className={`h-2.5 w-2.5 rounded-full border-2 ${dotColorClass}`} />
+        </span>
+        <div className="bg-white px-3 py-2.5 text-[11px] text-neutral-800 sm:text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            {toolPillEntries.length > 0 && (
+              <div className="flex max-w-full flex-wrap items-center gap-1.5">
+                {toolPillEntries.map((entry, index) => {
+                  const metadata =
+                    entry.pillTool.metadata && typeof entry.pillTool.metadata === 'object'
+                      ? (entry.pillTool.metadata as Record<string, unknown>)
+                      : null;
+                  const isChildApproving =
+                    Boolean(isApproving) ||
+                    (typeof metadata?.executeToolsParentExecutionId === 'string' &&
+                      row.tool.id === metadata.executeToolsParentExecutionId) ||
+                    (typeof metadata?.parentExecutionId === 'string' &&
+                      row.tool.id === metadata.parentExecutionId);
+                  const nestedExecutionId =
+                    typeof metadata?.nestedExecutionId === 'string'
+                      ? metadata.nestedExecutionId
+                      : '';
+                  return (
+                    <ToolExecutionPill
+                      key={`${row.tool.id || row.tool.toolUseId || row.tool.toolName || 'tool-row'}-${nestedExecutionId || entry.pillTool.id || entry.pillTool.toolUseId || entry.pillTool.toolName || index}-${index}`}
+                      tool={entry.pillTool}
+                      toolIndex={entry.sourceToolIndex}
+                      pendingToolApproval={pendingToolApproval}
+                      isApproving={isChildApproving}
+                      executeToolsChildren={entry.executeToolsChildren}
+                      onToolClick={onToolClick}
+                      visualState={{ isError: row.isError, timedOut: row.timedOut }}
+                    />
+                  );
+                })}
+              </div>
+            )}
+            <span className="shrink-0 whitespace-nowrap text-right text-[8px] leading-tight text-neutral-400">
+              {cleanedTimestampLabel}
+            </span>
+          </div>
+          {previewNode ? <div className="mt-2">{previewNode}</div> : null}
         </div>
-        {previewNode ? <div className="mt-2">{previewNode}</div> : null}
       </div>
-    </div>
-  );
-};
+    );
+  },
+  (previous, next) => {
+    // Timeline segment objects may be rebuilt by unrelated stream updates.
+    // Compare their fields, including the execution/result reference, rather than
+    // remounting or discarding an updated historical preview.
+    const keys = Object.keys(previous.row) as (keyof ToolSegment)[];
+    return (
+      keys.length === Object.keys(next.row).length &&
+      keys.every(key => previous.row[key] === next.row[key]) &&
+      previous.timestampLabel === next.timestampLabel &&
+      previous.sessionId === next.sessionId &&
+      previous.onToolClick === next.onToolClick &&
+      previous.onStreamPreviewClick === next.onStreamPreviewClick &&
+      previous.pendingToolApproval === next.pendingToolApproval &&
+      previous.isApproving === next.isApproving
+    );
+  }
+);

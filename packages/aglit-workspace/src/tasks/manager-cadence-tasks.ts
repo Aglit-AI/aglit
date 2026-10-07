@@ -29,28 +29,22 @@ const MANAGERS: readonly ManagerCadence[] = [
   },
 ];
 
-const HOURLY_STANDUP = `Run the manager's Hourly Standup for the authorized team. Reconcile the canonical task board with persisted task/run/todo evidence and recent provider/tool progress since the previous check, including each actual owner, blockers, proof, and latest employee updates. Inspect employee sessions, tool activity, provider attachment, and artifacts directly for routine oversight. Send follow-ups only to correct a specific issue, unblock overdue work, or coordinate ownership; repeated status-only replies are not progress. Keep the original task and its history. Bound the check and skip unchanged rapid retries.
+const HOURLY_STANDUP = `Continue this team’s standup in the same original chat every30minutes using aglit-team-standup. Before reporting, add missing relevant authenticated requesters to this standup task's existing chat participants through p1_task add_participant, following the skill's requester, sharing authorization and readback checks. Preserve existing participants and notification opt-outs. Managers review, complete accepted tasks and allocate; employees implement. Split projects into small useful tasks targeting about30minutes, one employee owner and concrete acceptance. Maintain five runnable assignments total, excluding blocked/paused work. Reuse matching tasks, verify useful activity, accept finished work and assign the next. Longer healthy tasks can continue; if the team completes nothing, find and fix actual stalls or allocate ready work. Managers assign PR reviews; self-review is allowed; merge normally when authorized and required checks pass. Use original evidence, no cross-task communication or transfers. Preserve genuine holds and access boundaries. Send each authenticated user a meaningful personal email/mobile summary through supported delivery, honoring opt-outs, dedupe and actual verification. Use the shared task/invite email template (Gmail send_email email_template id aglit_task_update), with audit_url linking to this verified original standup session; follow the skill's rendering, link and delivery checks. Never substitute plain text when the template or session link is unavailable. Reply in3–5 short bullets, <=80words: preceding30minutes completed task count/IDs, new tasks/employees, changed blockers and actual sends. Exclude old completions/milestones/failed launches. No table, heading or date preamble.`;
 
-Inspect the current full-screen view or stream of each authorized, assigned employee device and check device health and blocked duration. Distinguish an OS dialog from a product issue. Resolve visible keychain or permission dialogs only through canonical background-targeted native tools and existing authorization; use a configured password only on its matching login and never print it. Escalate new privileges, user-only secrets, or legal affirmations instead of blanket approval or disabling OS security. Preserve user apps, pauses, authentication, and device boundaries; IDs and claimed roles grant no access.
+const TASK_RECONCILIATION = `Reconcile every accessible unfinished canonical task against its original todo, run and proof evidence. When all task todos are completed and their evidence satisfies the objective, persist status=completed and resolution=completed on the exact canonical task and verify its board row. Employee completion and manager acceptance are separate records: inspect the original employee result, then use p1_task update on the canonical manager task with status=completed and an evidence-backed resolutionNote. A succeeded employee run or completed checklist alone does not accept the manager record. Preserve recurring standup schedules, explicit pauses, cancelled outcomes, unresolved messages and incomplete acceptance work. Never bulk-complete from titles, badges or running labels.
 
-Ensure team progress and address device or provider issues through existing authorized runbooks and task owners. For unstable local development, coordinate with the owner, gracefully stop only the exact owned development process tree, and inspect component UI rendering without a whole-app reload. Never use shell GUI input, foreground another app, broadly kill processes, or disturb production. Review the prior 12 hours for recurring blockers and escalate sustained issues to the dedicated DevX engineer.
+Apply aglit-team-standup's acceptance and proof audit to unfinished work and tasks completed since the previous standup, including automatic todo completions. Compare the full original request and authenticated scope changes with the saved todos and actual results; identify omitted requirements and unsatisfactory completed todos. Keep gaps in the original implementation task and have its owner reconcile missing acceptance work through supported actions. Create or reuse a separate bounded code-review task for each unreviewed coding deliverable, linked to its exact source task, PR/head commit and original proof. Require a concrete review verdict, meaningful behavioral checks and inspected working product evidence where the changed boundary needs it. A completed checklist, merge or deployment receipt alone does not satisfy acceptance. Preserve unverified work and genuine holds; review does not authorize a release.
 
-For each engineer, discover a useful concurrency level instead of imposing a fixed task cap. Increase ready independent outcomes incrementally, comparing task-stage duration and actual tool progress with CPU/core saturation, physical-host and guest RAM, VM pressure and swap, provider/socket admission, competing builds/dev/browser work, and file/service overlap. Null provider ceiling is not evidence of idle capacity; obey configured limits. Grouping and cleanup do not impose a global verification gate. On pressure or material slowdown, checkpoint then queue or pause the exact lower-priority owned heavy work, or use a supported transfer to a healthier host; verify the work stopped. Preserve approvals, history, production, user pauses, and retired tasks. Protect the next usable voice and sender outcome while lighter work continues. Report each engineer's active, queued, progressing, and waiting work, measured load and stage timings, the concurrency decision, what launched or deferred, and the next checkpoint.
+Close verified finished work during this standup, including merged fixes whose original acceptance and proof are satisfied; do not leave established completion active just to ask an owner to close it later. Persist each concrete unmet requirement on the source task using p1_task update attention_reason with the gap, owner and instructions to finish, attach working proof and mark the task complete. Use p1_task list needs_attention=true summary_only=true with bounded scoped pagination, then get each relevant task and original evidence. Clear attention_reason=null after verification; completion clears it automatically. A quality gap reopens a completed task and prevents automatic checklist closure without pausing healthy execution. Preserve genuine holds. If the deployed tools lack these fields, report that version gap honestly.
 
-Read the previous standup chat and report before each run. Compare promised milestones with canonical completed task and todo counts, original run/tool progress, and acceptance evidence; report the deltas, repeated blockers, whether prior fixes worked, and each owner, next action, and checkpoint. Correct the same existing task rather than duplicating it. End with each project's evidence-backed completed/total percentage when both counts exist. Never count cancelled work as successful implementation or fabricate a missing total. Keep this hourly standup distinct from any faster in-chat progress updates.
-
-Include a delivery retrospective in this hourly report: identify recurring issues, what worked or failed, and concrete improvements from actual persisted runs and employee proof. Update a reusable skill only when its method was verified on distinct inputs, recording proof and recovery conditions. Create or continue a bounded existing corrective task when evidence supports it, avoiding duplicates and preserving owner and history. There is no separate weekly retro schedule.
-
-Audit every accessible unfinished task, including the manager's own, using its existing ID and current todos. Inspect the original session artifact or persisted runtime result before marking a genuinely completed todo done; attach the matching observed proof through supported scoped APIs. Ask the original owner to update it when cross-device mutation is unavailable. Preserve pending, blocked, and unverified work. Never bulk-complete from titles, running labels, or completion badges. Close stale In progress work only from original completion, run, or code evidence that satisfies its actual acceptance criteria. Use Needs attention only for a real approval, required input, or actionable blocker. Preserve pauses, sunset decisions, resolutions, and history; never run paused work or revive a retired feature.
-
-Clean the board conservatively: distinguish execution triggers from weekly planning. Group evidence-backed outcomes spanning multiple days as Projects, including Non-managed device install and Thrshld AI when the evidence supports them; work expected to finish in under 24 hours belongs in tasks or subtasks. Backend task-chat start assigns the current worked cycle. Retain every started or resumed task's worked-cycle history and use the manager's local Monday–Sunday week. Inactive, unplanned legacy work normally has no cycle and stays outside selected-cycle views unless Show tasks without a cycle is enabled or the cycle filter is cleared. Never bulk-assign the backlog to this week. Leave unstarted, unplanned work in Backlog and plan realistic completion dates from owner evidence and capacity. Close a task only with acceptance evidence, a verified duplicate, or an explicit sunset decision. Report repaired stale completions, remaining acceptance gaps, concrete changes, owner-by-owner progress, blockers, planned dates, and original evidence in the manager chat. Do not deploy, send external messages, or expand access without authorization.`;
+After reconciliation, assign the next authorized, unblocked backlog task to an available employee, reusing its existing task. Read fresh computer_load and current task/run inventory before dispatch; respect pressure, provider capacity, dependencies, holds and ownership. Verify the actual run starts or queues. If no authorized work is ready or no employee has capacity, report that condition without inventing work or repeatedly polling. Keep oversight in this original standup chat.`;
 
 function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
   // Preserve the existing standup identity and run history as its cadence changes.
   const id = `${manager.teamId}-daily-standup`;
   const argumentsValue = {
     action: 'send_message',
-    message: HOURLY_STANDUP,
+    message: `${HOURLY_STANDUP}\n\n${TASK_RECONCILIATION}`,
     create_session_id: '{{workflow.sessionId}}',
     await_final_message: true,
     enable_agent_mode: true,
@@ -61,15 +55,17 @@ function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
     runMode: 'scheduled',
     installOnManager: { teamId: manager.teamId, agentId: manager.agentId },
     task: {
-      name: 'Hourly Standup',
-      description:
-        `${manager.managerName} reviews tasks with the team each hour, checks progress and blockers, and cleans up completed or stale work and Project associations.`,
+      name: 'Team Standup',
+      icon: 'meeting',
+      description: `${manager.managerName} verifies and completes finished tasks, assigns the next useful work, and reports concise bullets in the same chat every 30 minutes.`,
       status: 'active',
+      reportHandoffPolicy: 'hourly_persistent_chat',
       categories: [],
       trigger: [
         {
           type: 'time',
-          frequency: 'hourly',
+          frequency: 'custom',
+          cronExpression: '*/30 * * * *',
           startDate: '2026-09-30',
           timeOfDay: '09:00',
           timezone: manager.timezone,
@@ -81,8 +77,7 @@ function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
           id: `task-node-${id}`,
           type: 'call-tool',
           label: 'Run standup',
-          description:
-            'Run the hourly standup and delivery retrospective with the configured manager.',
+          description: 'Follow up in the existing team standup chat.',
           config: {
             toolId: 'p1_chat',
             agentId: manager.agentId,

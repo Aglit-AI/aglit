@@ -40,6 +40,7 @@ export interface CommandSpec {
   codexNativeInput?: {
     prompt: string;
     resumeSessionId?: string | null;
+    developerInstructions?: string;
     imagePath?: string;
   };
 }

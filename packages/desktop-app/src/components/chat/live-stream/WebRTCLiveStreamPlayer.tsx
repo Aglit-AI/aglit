@@ -1,5 +1,4 @@
 import { SecureImage, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
-import { getRemoteWorkspaceIdFromLocation } from '@/config/api';
 import { useTypedTranslation } from '@/i18n';
 
 import {
@@ -1590,7 +1589,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     }
     const debugState = {
       component: 'WebRTCLiveStreamPlayer',
-      workspaceId: getRemoteWorkspaceIdFromLocation(),
       sessionId: stream.sessionId ?? null,
       streamId: stream.streamId ?? null,
       hideWindowChrome,
@@ -2130,6 +2128,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             ) : null}
             <video
               ref={setPrimaryVideoRef}
+              data-aglit-voice-preview={streamType === 'desktop' ? 'desktop' : undefined}
+              data-aglit-voice-session={stream.sessionId}
+              data-aglit-voice-agent={stream.agentId}
               data-testid={
                 mobileClient ? 'webrtc-live-stream-video-mobile' : 'webrtc-live-stream-video'
               }

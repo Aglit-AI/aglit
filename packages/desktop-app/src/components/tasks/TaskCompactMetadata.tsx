@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react';
 
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
-import { CircleDot, FolderKanban, ListChecks, Tag } from 'lucide-react';
+import { CircleDot, FolderKanban, ListChecks } from 'lucide-react';
 
 import { ChatParticipantAvatar } from '../chat/shared/ChatParticipantAvatar';
 import { TaskChecklistProgress } from './TaskChecklistProgress';
 import { getTaskDisplayCategories } from './taskDisplayCategories';
+import { getTaskPriority } from './taskMetadata';
+import { getTaskExecutionLabel } from './taskStatus';
 
 type ProjectLabel = { name: string; color: string };
 export type ParentTaskLabel = { name: string; color?: string };
@@ -79,7 +81,6 @@ export function TaskParentCard({
     </button>
   );
 }
-const CATEGORY_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#f43f5e'];
 
 export function getTaskAssigneeName(
   summary: P1ChatConversationSummary,
@@ -125,6 +126,7 @@ export function TaskCompactMetadata({
       ? (context.task as Record<string, unknown>)
       : null;
   const categories = getTaskDisplayCategories(task?.categories);
+  const priority = getTaskPriority(summary)?.toUpperCase();
   const reference = task?.projectReference as Record<string, unknown> | undefined;
   const parentId =
     typeof reference?.parentId === 'string'
@@ -144,8 +146,14 @@ export function TaskCompactMetadata({
               : '#6366f1',
           }
         : reference?.status === 'unavailable'
-          ? { name: 'Project unavailable', color: '#9ca3af' }
+          ? undefined
           : fallbackProject;
+  const visibleProject =
+    project &&
+    (reference?.status === 'project' ||
+      !['Project loading', 'Project unavailable', 'No Project'].includes(project.name))
+      ? project
+      : undefined;
   const projectTargetId =
     reference?.status === 'project'
       ? projectId
@@ -155,18 +163,7 @@ export function TaskCompactMetadata({
   const requester =
     requesterEmail ??
     (typeof task?.requestedByEmail === 'string' ? task.requestedByEmail.trim() : '');
-  const taskStatus = typeof task?.status === 'string' ? task.status : '';
-  const runStatus = typeof task?.latestRunStatus === 'string' ? task.latestRunStatus : '';
-  const status =
-    taskStatus === 'paused'
-      ? 'Paused'
-      : taskStatus === 'completed'
-        ? 'Completed'
-        : runStatus === 'running'
-          ? 'In Progress'
-          : runStatus === 'pending'
-            ? 'Queued'
-            : 'Not Started';
+  const status = getTaskExecutionLabel(summary);
 
   return (
     <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5 text-[10px] font-medium text-neutral-500">
@@ -176,65 +173,61 @@ export function TaskCompactMetadata({
           <span className="break-words">{issueKey}</span>
         </TaskMetadataPill>
       ) : null}
-      {showStatus && status ? (
-        <span className="inline-flex shrink-0 items-center gap-1 capitalize" title={status}>
+      {showStatus && status && status !== 'Execution unavailable' ? (
+        <span className="inline-flex shrink-0 items-center gap-1" title={status}>
           <CircleDot className="h-3 w-3" aria-hidden="true" />
           {status}
         </span>
       ) : null}
-      {categories.map(category => {
-        const color =
-          CATEGORY_COLORS[
-            Array.from(category).reduce((hash, character) => hash + character.charCodeAt(0), 0) %
-              CATEGORY_COLORS.length
-          ];
-        return (
-          <TaskMetadataPill key={category} title={category}>
-            <Tag className="h-3 w-3 shrink-0" style={{ color }} aria-hidden="true" />
-            <span className="break-words">{category}</span>
-          </TaskMetadataPill>
-        );
-      })}
+      {priority ? (
+        <TaskMetadataPill title={`Priority ${priority}`}>{priority}</TaskMetadataPill>
+      ) : null}
+      {categories.slice(0, 2).map(category => (
+        <TaskMetadataPill key={category} title={category}>
+          <span className="break-words">{category}</span>
+        </TaskMetadataPill>
+      ))}
+      {categories.length > 2 ? (
+        <span title={categories.slice(2).join(', ')}>+{categories.length - 2}</span>
+      ) : null}
       {parentId &&
       (reference?.parentKind === 'task' || (!reference && !project)) &&
-      onOpenParentTask ? (
+      onOpenParentTask &&
+      parentTaskLabels?.get(parentId)?.name.trim() ? (
         <TaskParentCard
           parentId={parentId}
           parent={parentTaskLabels?.get(parentId)}
           onOpenParentTask={onOpenParentTask}
         />
       ) : null}
-      {project ? (
+      {visibleProject ? (
         <TaskMetadataPill
-          title={project.name}
+          title={visibleProject.name}
           onActivate={
             projectTargetId && onOpenParentTask
               ? () => onOpenParentTask(projectTargetId)
               : undefined
           }
         >
-          <FolderKanban
-            className="h-3 w-3 shrink-0"
-            style={{ color: project.color }}
-            aria-hidden="true"
-          />
-          <span className="break-words">{project.name}</span>
+          <FolderKanban className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 truncate">{visibleProject.name}</span>
         </TaskMetadataPill>
       ) : null}
       {requester ? (
         <span
-          className="w-full min-w-0 break-words text-[10px] font-normal leading-4 text-neutral-500"
+          className="min-w-0 truncate text-[10px] font-normal leading-4 text-neutral-500"
           title={`Requested by ${requester}`}
           aria-label={`Requested by ${requester}`}
         >
           {requester}
         </span>
       ) : null}
-      <span className="w-full min-w-0">
+      <span className="min-w-0">
         <TaskChecklistProgress
           summary={summary}
           conversation={conversation}
           loading={progressLoading}
+          compact
         />
       </span>
     </div>

@@ -1,29 +1,7 @@
 import {
-  buildTaskProgressHint,
   buildTaskProgressContentEventKey,
   resolveTaskProgressCheckpoint,
 } from './task-progress-update-contract';
-
-describe('task progress agent hint', () => {
-  it('asks for inspected session-scoped visual proof when it improves the update', () => {
-    const hint = buildTaskProgressHint({
-      taskId: 'task-1',
-      runId: 'run-1',
-      interval: 1,
-      intervalMs: 15 * 60 * 1000,
-      startedAt: 1,
-      dueAt: 2,
-      eventKey: 'task-progress:task-1:run-1:1',
-    });
-
-    expect(hint).toContain('p1_system action="speak"');
-    expect(hint).toContain('MUST call');
-    expect(hint).toContain('commentary text does not satisfy it');
-    expect(hint).toContain('proof.imageAssetUri');
-    expect(hint).toContain('chat message and mobile notification');
-    expect(hint).toContain('uninspected images');
-  });
-});
 
 describe('task progress content fingerprint', () => {
   it('deduplicates cosmetic variations of the same update within one interval', () => {
@@ -163,5 +141,37 @@ describe('task progress run resolution', () => {
       )
     ).resolves.toBeNull();
     expect(runtime.getEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe('first task speak notification', () => {
+  const makeRuntime = (delivered = false) => ({
+    get: jest
+      .fn()
+      .mockResolvedValue({ id: 'run-1', taskId: 'task-1', state: 'running', startedAt: 1000 }),
+    getEvent: jest.fn(async (key: string) =>
+      delivered && key.endsWith(':0') ? { type: 'delivered' } : null
+    ),
+  });
+  const context = { metadata: { taskId: 'task-1', taskRunId: 'run-1' } };
+  it('notifies on first speak before the progress interval', async () => {
+    await expect(
+      resolveTaskProgressCheckpoint(makeRuntime() as never, context as never, 1100, true)
+    ).resolves.toMatchObject({ interval: 0, eventKey: 'task-progress:task-1:run-1:0' });
+  });
+  it('does not require early speech through the progress hint path', async () => {
+    await expect(
+      resolveTaskProgressCheckpoint(makeRuntime() as never, context as never, 1100)
+    ).resolves.toBeNull();
+  });
+  it('does not announce a delivered start again after restart', async () => {
+    await expect(
+      resolveTaskProgressCheckpoint(makeRuntime(true) as never, context as never, 1100, true)
+    ).resolves.toBeNull();
+  });
+  it('still announces the first speak when work started over an interval ago', async () => {
+    await expect(
+      resolveTaskProgressCheckpoint(makeRuntime() as never, context as never, 1000000, true)
+    ).resolves.toMatchObject({ interval: 0 });
   });
 });

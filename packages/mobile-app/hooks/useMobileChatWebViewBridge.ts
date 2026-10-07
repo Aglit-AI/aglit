@@ -104,6 +104,8 @@ export function useMobileChatWebViewBridge(props: any) {
     requestCameraPermission,
     requestMicrophonePermission,
     syncRemoteSessionMapForActiveDevice,
+    acceptWebSessionSnapshot,
+    onWebSessionRepairResult,
     closeChatModal,
     toAbsoluteUrl,
     setRemoteSessionCookieResetKey,
@@ -127,9 +129,11 @@ export function useMobileChatWebViewBridge(props: any) {
     onMobileSessionReplyResult,
     onMobileRemoteRouteChanged,
     clearAuthState,
+    onNativeRealtimeVoiceMessage,
   } = props;
   const activeWebViewRef = webViewRef ?? chatWebViewRef;
   const runtimeErrorRecoveryKeyRef = useRef<string | null>(null);
+  const runtimeHasHydratedRef = useRef(false);
   const mobileDesktopStreamFullscreenRef = useRef<boolean | null>(null);
   const closeActiveView =
     typeof closeCurrentView === 'function' ? closeCurrentView : closeChatModal;
@@ -143,15 +147,9 @@ export function useMobileChatWebViewBridge(props: any) {
         mountedChatTarget,
         runtime.activeRemoteDeviceIdRef?.current
       );
-      const workspaceId =
-        typeof mountedChatTarget?.workspaceId === 'string' &&
-        mountedChatTarget.workspaceId.trim().length > 0
-          ? mountedChatTarget.workspaceId.trim()
-          : null;
       setNotificationChatTarget((previous: any) =>
         reconcileNotificationChatTargetForSession(previous, {
           deviceId,
-          workspaceId,
           sessionId,
           agentId,
         })
@@ -237,6 +235,7 @@ export function useMobileChatWebViewBridge(props: any) {
 
   useEffect(() => {
     runtimeErrorRecoveryKeyRef.current = null;
+    runtimeHasHydratedRef.current = false;
   }, [renderedChatTargetKey]);
 
   const recoverFromWebViewRuntimeFailure = useCallback(
@@ -247,12 +246,10 @@ export function useMobileChatWebViewBridge(props: any) {
         kind,
         detail,
         previousRecoveryKey: runtimeErrorRecoveryKeyRef.current,
-        markReady: () => {
-          if (typeof setLoadedChatTargetKey === 'function') {
-            setLoadedChatTargetKey(renderedChatTargetKey);
-          }
+        hasHydrated: runtimeHasHydratedRef.current,
+        markNotReady: () => {
           if (typeof setChatReady === 'function') {
-            setChatReady(true);
+            setChatReady(false);
           }
         },
         notifyWebView: () => {
@@ -349,7 +346,11 @@ export function useMobileChatWebViewBridge(props: any) {
         console.warn('[WebViewUnhandledRejection]', {
           reason: parsed.reason,
         });
-        recoverFromWebViewRuntimeFailure('unhandled-rejection', parsed.reason);
+        recoverFromWebViewRuntimeFailure(
+          'unhandled-rejection',
+          parsed.reason,
+          messageIsRemoteSurface
+        );
         return;
       }
 
@@ -369,7 +370,6 @@ export function useMobileChatWebViewBridge(props: any) {
           hasRemoteSessionToken: parsed.hasRemoteSessionToken,
           hasSigningBridge: parsed.hasSigningBridge,
           hasEncryptionKeys: parsed.hasEncryptionKeys,
-          workspaceId: parsed.workspaceId ?? null,
         });
         return;
       }
@@ -401,12 +401,14 @@ export function useMobileChatWebViewBridge(props: any) {
 
       if (parsed.type === 'webViewDocumentState') {
         if (parsed.hasMainDebug === true) {
+          if (!messageIsRemoteSurface) runtimeHasHydratedRef.current = true;
           if (typeof setChatReady === 'function') {
             setChatReady(true, mountedChatTarget);
           }
         } else if (
           shouldRecoverMobileWebViewHydration({
             hasMainDebug: parsed.hasMainDebug,
+            hasEmployeeSelector: parsed.hasEmployeeSelector,
             bridgeElapsedMs: parsed.bridgeElapsedMs,
           })
         ) {
@@ -444,11 +446,7 @@ export function useMobileChatWebViewBridge(props: any) {
             parsed.mainDebug && typeof parsed.mainDebug === 'object'
               ? (parsed.mainDebug as {
                   sourceMarker?: unknown;
-                  selectedWorkspaceId?: unknown;
-                  workspaceReferenceAgentCount?: unknown;
                   remoteScopedAgentReady?: unknown;
-                  isResolvingRoutedWorkspace?: unknown;
-                  shouldShowWorkspaceLoading?: unknown;
                 })
               : null;
           const streamDebug =
@@ -499,15 +497,8 @@ export function useMobileChatWebViewBridge(props: any) {
                 streamDebug.primaryStreamId ?? 'none'
               } cfg=${visibleConfiguredStreamIds.join(',') || 'none'}`
             : 'streams=none';
-          const workspaceSummary = mainDebug
-            ? `workspace=${mainDebug.selectedWorkspaceId ?? 'n/a'} refs=${
-                mainDebug.workspaceReferenceAgentCount ?? 'n/a'
-              } ready=${mainDebug.remoteScopedAgentReady ? 1 : 0} resolving=${
-                mainDebug.isResolvingRoutedWorkspace ? 1 : 0
-              } loading=${mainDebug.shouldShowWorkspaceLoading ? 1 : 0}`
-            : 'workspace=none';
           setWebViewDebugLabel(
-            `Loaded ${route}\n${videoSummary}\n${playerSummary}\n${stepSummary}\n${streamSummary}\n${workspaceSummary}`
+            `Loaded ${route}\n${videoSummary}\n${playerSummary}\n${stepSummary}\n${streamSummary}`
           );
         }
         console.log('[webViewDocumentState]', {
@@ -694,7 +685,7 @@ export function useMobileChatWebViewBridge(props: any) {
           !hasCompleteDeviceRemoteSession &&
           typeof repairRemoteSessionAuth === 'function'
         ) {
-          const repaired = await repairRemoteSessionAuth('missing_session', targetRemoteDeviceId);
+          const repaired = await repairRemoteSessionAuth('native_material', targetRemoteDeviceId);
           deviceRemoteSession =
             runtime.remoteSessionByDeviceRef?.current?.[targetRemoteDeviceId] ?? null;
           hasCompleteDeviceRemoteSession = Boolean(
@@ -823,6 +814,17 @@ export function useMobileChatWebViewBridge(props: any) {
             true;
           `
         );
+        return;
+      }
+
+      if (
+        parsed.type === 'nativeRealtimeVoiceStart' ||
+        parsed.type === 'nativeRealtimeVoiceStop' ||
+        parsed.type === 'nativeRealtimeVoicePreview'
+      ) {
+        if (!messageIsRemoteSurface && typeof onNativeRealtimeVoiceMessage === 'function') {
+          await onNativeRealtimeVoiceMessage(parsed);
+        }
         return;
       }
 
@@ -974,6 +976,7 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'REMOTE_CHAT_READY') {
+        if (!messageIsRemoteSurface) runtimeHasHydratedRef.current = true;
         console.log('[chat] REMOTE_CHAT_READY received', {
           targetKey: renderedChatTargetKey,
           isRemoteSurface: messageIsRemoteSurface,
@@ -1138,6 +1141,24 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
 
+      if (parsed.type === 'remoteSessionCommitted') {
+        acceptWebSessionSnapshot?.(parsed);
+        return;
+      }
+      if (parsed.type === 'remoteSessionRepairResult') {
+        onWebSessionRepairResult?.(parsed);
+        return;
+      }
+      if (
+        acceptWebSessionSnapshot &&
+        (parsed.type === 'remoteSessionToken' ||
+          parsed.type === 'remoteSessionId' ||
+          parsed.type === 'serverEncryptionPublicKey')
+      ) {
+        // The shared manager sends one authenticated commit after these legacy
+        // notifications. Never publish a mixed token/session/key to native Voice.
+        return;
+      }
       if (parsed.type === 'remoteSessionToken') {
         const token = typeof parsed.token === 'string' ? parsed.token.trim() : null;
         if (token && token.length > 0) {
@@ -1383,7 +1404,6 @@ export function useMobileChatWebViewBridge(props: any) {
               reason,
               hasMountedChatTarget: Boolean(mountedChatTarget),
               surface: mountedChatTarget?.surface ?? 'chat',
-              workspaceId: mountedChatTarget?.workspaceId ?? null,
               sessionId: mountedChatTarget?.sessionId ?? null,
             });
           }
@@ -1441,12 +1461,14 @@ export function useMobileChatWebViewBridge(props: any) {
         if (canRepairSilently) {
           const repaired =
             typeof repairRemoteSessionAuth === 'function'
-              ? await Promise.race([
-                  repairRemoteSessionAuth(reason),
-                  new Promise<boolean>(resolve => {
-                    setTimeout(() => resolve(false), 3500);
-                  }),
-                ])
+              ? acceptWebSessionSnapshot
+                ? await repairRemoteSessionAuth(reason).catch(() => false)
+                : await Promise.race([
+                    repairRemoteSessionAuth(reason),
+                    new Promise<boolean>(resolve => {
+                      setTimeout(() => resolve(false), 3500);
+                    }),
+                  ])
               : false;
           console.log('[2FA] Remote session silent repair result', {
             reason,
@@ -1472,6 +1494,14 @@ export function useMobileChatWebViewBridge(props: any) {
                 `
               );
             }
+            authRepairInProgressRef.current = false;
+            return;
+          }
+
+          if (acceptWebSessionSnapshot) {
+            // A shared repair can fail transiently or finish after the bridge
+            // deadline. Keep the vault intact; server authorization remains the
+            // authority, and the next request may retry the complete binding.
             authRepairInProgressRef.current = false;
             return;
           }
@@ -1610,13 +1640,6 @@ export function useMobileChatWebViewBridge(props: any) {
           typeof payload.deviceId === 'string' && payload.deviceId.trim().length > 0
             ? payload.deviceId.trim()
             : resolveTargetDeviceId(mountedChatTarget, runtime.activeRemoteDeviceIdRef?.current);
-        const notificationWorkspaceId =
-          typeof payload.workspaceId === 'string' && payload.workspaceId.trim().length > 0
-            ? payload.workspaceId.trim()
-            : typeof mountedChatTarget?.workspaceId === 'string' &&
-                mountedChatTarget.workspaceId.trim().length > 0
-              ? mountedChatTarget.workspaceId.trim()
-              : null;
         const notificationDeepLink =
           typeof payload.deepLink === 'string' && payload.deepLink.trim().length > 0
             ? payload.deepLink.trim()
@@ -1632,7 +1655,6 @@ export function useMobileChatWebViewBridge(props: any) {
               status: payload.status,
               thumbnailUrl: absoluteThumbnailUrl ?? null,
               deviceId: notificationDeviceId,
-              workspaceId: notificationWorkspaceId,
               deepLink: notificationDeepLink,
             },
             attachments,
@@ -1647,6 +1669,8 @@ export function useMobileChatWebViewBridge(props: any) {
       allowAnyDeviceForTwoFactorRef,
       authRepairInProgressRef,
       activeWebViewRef,
+      acceptWebSessionSnapshot,
+      onWebSessionRepairResult,
       closeChatModal,
       closeActiveView,
       closeForFatalAuthFailure,
@@ -1665,6 +1689,7 @@ export function useMobileChatWebViewBridge(props: any) {
       onMobileDesktopStreamStateChange,
       onMobileRemoteRouteChanged,
       onMobileSessionReplyResult,
+      onNativeRealtimeVoiceMessage,
       pendingSilentTwoFactorRequestRef,
       reconnectAttemptRef,
       reconnectTimeoutRef,

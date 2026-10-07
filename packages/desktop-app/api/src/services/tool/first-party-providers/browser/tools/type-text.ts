@@ -310,6 +310,9 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
     if (typeof args?.text !== 'string') {
       throw new Error('text is required and must be a string');
     }
+    if (args?.typingDelayMs !== undefined && (typeof args.typingDelayMs !== 'number' || !Number.isFinite(args.typingDelayMs) || args.typingDelayMs < 0 || args.typingDelayMs > 1000)) {
+      throw new Error('typingDelayMs must be a number between 0 and 1000');
+    }
     const selector = typeof args?.selector === 'string' ? args.selector.trim() : '';
     if (args?.sensitive_text !== undefined && typeof args.sensitive_text !== 'boolean') {
       throw new Error('sensitive_text must be a boolean');
@@ -461,6 +464,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
         clearBehavior,
         tabId: resolvedTabId,
         abortSignal: context?.abortSignal,
+        typingDelayMs: args.typingDelayMs,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

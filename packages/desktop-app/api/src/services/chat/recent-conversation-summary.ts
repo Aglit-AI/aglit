@@ -13,21 +13,20 @@ type ActiveSessionState = {
   status?: 'starting' | 'active' | 'paused' | 'stopped' | 'ended';
   hasPendingApproval?: boolean;
   awaitingUserMessage?: boolean;
-  executionStatus?: Exclude<ConversationExecutionStatus, 'completed'>;
+  executionStatus?: ConversationExecutionStatus;
 };
 
 type SerializedActiveSessionState = {
   status: 'active' | 'paused' | 'stopped' | 'ended';
   hasPendingApproval: boolean;
   awaitingUserMessage: boolean;
-  executionStatus: Exclude<ConversationExecutionStatus, 'completed'>;
+  executionStatus: ConversationExecutionStatus;
 };
 
 export interface RecentConversationSummaryPayload {
   id: string;
   agentId: string;
   agentName: string;
-  workspaceId?: string;
   title: string;
   lastActivity: string | Date;
   lastMessageActivity?: string;
@@ -73,7 +72,9 @@ export const buildActiveSessionStateMap = (
       executionStatus:
         session.hasPendingApproval === true || session.awaitingUserMessage === true
           ? 'blocked'
-          : 'running',
+          : session.status === 'stopped' || session.status === 'ended'
+            ? 'completed'
+            : 'running',
     });
   }
 
@@ -90,7 +91,12 @@ export const buildActiveSessionStateMap = (
 
   for (const [sessionId, run] of latestDurableRunBySession) {
     const liveEntry = activeSessionMap.get(sessionId);
-    if (liveEntry && (run.state === 'starting' || run.state === 'running')) continue;
+    if (
+      liveEntry &&
+      liveEntry.executionStatus !== 'completed' &&
+      (run.state === 'starting' || run.state === 'running')
+    )
+      continue;
     const executionStatus = durableExecutionStatus(run);
     activeSessionMap.set(sessionId, {
       status: executionStatus === 'blocked' ? 'paused' : 'active',
@@ -125,14 +131,6 @@ export const serializeRecentConversationSummary = (
     typeof fullConversation.sessionContext === 'object' && fullConversation.sessionContext !== null
       ? (fullConversation.sessionContext as Record<string, unknown>)
       : undefined;
-  const workspaceId =
-    typeof fullConversation.workspaceId === 'string' &&
-    fullConversation.workspaceId.trim().length > 0
-      ? fullConversation.workspaceId.trim()
-      : typeof sessionContext?.workspaceId === 'string' &&
-          sessionContext.workspaceId.trim().length > 0
-        ? sessionContext.workspaceId.trim()
-        : undefined;
   const lastMessageActivityRaw =
     fullConversation.lastMessageActivity ?? sessionContext?.lastMessageActivity;
   const lastMessageActivity =
@@ -152,17 +150,19 @@ export const serializeRecentConversationSummary = (
   } else if (activeEntry?.status === 'paused') {
     status = 'paused';
   }
+  if (activeEntry?.status === 'stopped' && activeEntry.awaitingUserMessage === true) {
+    status = 'paused';
+  }
   const executionStatus = activeEntry?.executionStatus ?? 'completed';
   const awaitingUserMessage = activeEntry?.awaitingUserMessage === true;
   const serializedSessionContext = sessionContext
-    ? { ...sessionContext, executionStatus, awaitingUserMessage }
+    ? { ...Object.fromEntries(Object.entries(sessionContext).filter(([key]) => key !== 'workspaceId')), executionStatus, awaitingUserMessage }
     : { executionStatus, awaitingUserMessage };
 
   return {
     id: conversation.id,
     agentId: conversation.agentId,
     agentName: conversation.agentName,
-    ...(workspaceId ? { workspaceId } : {}),
     title: conversation.title,
     lastActivity: toIsoIfDate(conversation.lastActivity),
     ...(lastMessageActivity && !Number.isNaN(lastMessageActivity.getTime())

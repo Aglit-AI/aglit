@@ -1,15 +1,14 @@
 import type { ReactNode } from 'react';
 
-import { create } from 'zustand';
-
 import {
-  createToolPresentation,
-  getToolActionInputSchema,
-  getToolSchema,
   type SessionPausedAction,
   type ToolExecutionRecord,
   type ToolPresentation,
+  createToolPresentation,
+  getToolActionInputSchema,
+  getToolSchema,
 } from '@aglit-ai/types';
+import { create } from 'zustand';
 
 import { doesExecutionMatchPendingApproval } from '../components/chat/shared/toolPresentationModel';
 import {
@@ -196,7 +195,9 @@ export const resolveToolPresentationModel = ({
   const displayName = legacyCompatiblePresentation.displayName;
   const persistedActionLabel = legacyCompatiblePresentation.actionLabel;
   const icon = normalizeOptionalString(presentation.appIcon);
-  const approvalRequest = pendingApproval ? resolvePendingApprovalRequest(pendingApproval) : null;
+  const approvalRequest = pendingApproval
+    ? resolvePendingApprovalRequest(pendingApproval)
+    : normalizeOptionalString(normalizedExecution.arguments?.x_aglit_ai_approval_request);
   const reason = pendingApproval
     ? resolvePendingToolReason(pendingApproval)
     : resolveToolReason(normalizedExecution);
@@ -207,10 +208,9 @@ export const resolveToolPresentationModel = ({
   const operationLabel =
     persistedActionLabel &&
     reason &&
-    persistedActionLabel.toLowerCase() === reason.trim().toLowerCase() &&
-    canonicalSchemaActionLabel
+    persistedActionLabel.toLowerCase() === reason.trim().toLowerCase()
       ? canonicalSchemaActionLabel
-      : persistedActionLabel;
+      : (persistedActionLabel ?? canonicalSchemaActionLabel);
   const actionTitle = operationLabel ?? displayName;
 
   return {

@@ -1,24 +1,22 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process';
-import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import process from 'node:process';
 
-const repoRoot = path.resolve(import.meta.dirname, '..', '..');
-// `pnpm <script> -- ...` forwards the separator to Node for this script. Never pass that
-// separator through to Jest: it would turn every later safety option into a positional pattern.
-const inputArgs = process.argv.slice(2).filter(value => value !== '--');
-const isTestFileArgument = value => {
-  if (value.startsWith('-')) return false;
-  const resolved = path.resolve(repoRoot, value);
-  return /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(value) || fs.existsSync(resolved);
-};
-const testFiles = inputArgs.filter(isTestFileArgument);
+import { parseFocusedJestArgs } from './focused-jest-args.mjs';
 
-if (testFiles.length === 0) {
-  console.error('Usage: pnpm test:focused -- <test-file> [jest options]');
+const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+let absoluteTestFiles;
+let passthroughOptions;
+try {
+  ({ testFiles: absoluteTestFiles, passthroughOptions } = parseFocusedJestArgs(
+    process.argv.slice(2),
+    repoRoot
+  ));
+} catch (error) {
+  console.error(error.message);
   process.exit(2);
 }
 
@@ -50,7 +48,6 @@ const projects = [
   },
 ];
 
-const absoluteTestFiles = testFiles.map(value => path.resolve(repoRoot, value));
 const selectedProjects = new Set(
   absoluteTestFiles.map(
     file => projects.find(project => file.startsWith(project.prefix))?.name ?? 'root'
@@ -67,28 +64,6 @@ if (selectedProjects.size !== 1) {
 const selectedName = Array.from(selectedProjects)[0];
 const selectedProject = projects.find(project => project.name === selectedName);
 const config = selectedProject?.config ?? path.join(repoRoot, 'jest.config.js');
-const rawPassthroughOptions = inputArgs.filter(value => !isTestFileArgument(value));
-const passthroughOptions = [];
-for (let index = 0; index < rawPassthroughOptions.length; index += 1) {
-  const value = rawPassthroughOptions[index];
-  if (value === '-t') {
-    const pattern = rawPassthroughOptions[index + 1];
-    if (!pattern || pattern.startsWith('-')) {
-      console.error('Focused Jest -t requires a test name pattern.');
-      process.exit(2);
-    }
-    passthroughOptions.push(`--testNamePattern=${pattern}`);
-    index += 1;
-    continue;
-  }
-  if (value.startsWith('-') && !value.startsWith('--')) {
-    console.error(
-      `Unsupported short Jest option ${value}; use its long form so pnpm cannot reinterpret it.`
-    );
-    process.exit(2);
-  }
-  passthroughOptions.push(value);
-}
 const require = createRequire(import.meta.url);
 const jestBin = require.resolve('jest/bin/jest');
 const hasExplicitWorkerChoice = passthroughOptions.some(
@@ -126,3 +101,4 @@ if (result.error) {
   process.exit(1);
 }
 process.exit(result.status ?? 1);
+

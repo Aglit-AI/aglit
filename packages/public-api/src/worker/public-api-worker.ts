@@ -26,7 +26,10 @@ import userManagementApp, {
   createPushNotificationManagementWorkerDependencies,
   ensureUserManagementAuthServices,
   requireAuth,
+  authorizeChatStarScope,
 } from './user-management-worker';
+import { createChatStarWorker } from './chat-star-worker';
+import { createOpenedChatWorker } from './opened-chat-worker';
 import companyManagementApp from './company-management-worker';
 import subscriptionManagementApp from './subscription-management-worker';
 import { publicSubdomainManagementApp } from './subdomain-management-worker';
@@ -38,6 +41,7 @@ import {
 } from './push-notification-management-worker';
 import { createDesktopReleaseWorker } from './desktop-release-worker';
 import { createModelsWorker } from './models-worker';
+import { readAuthenticatedModelBody } from './model-request-body';
 import {
   PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG,
   validatePublicApiRouteSpecCoverage,
@@ -65,12 +69,19 @@ import {
   createDefaultDenyAuthMiddleware,
 } from './middleware/default-deny-auth-policy';
 import { verifyThirdPartyDeviceRequest } from './third-party-api/device-signature-auth';
+import { handleDeviceHeartbeat } from './device-heartbeat-handler';
 import { matchManagedDeviceRealtimeAuthRoute } from './remote-access/realtime-handlers';
-import { isManagedDeviceViewerAuthorized } from './remote-access/worker-app';
+import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './remote-access/worker-app';
 import { canonicalizeRemoteAccessPath } from './remote-access/shell-path-rewrite';
 import { authenticateEmployeeRequest } from './remote-access/employee-task-delegation-auth';
+import { authenticateVmRestartRequest } from './vm-restart-auth';
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
+  VM_RESTART_STATE?: DurableObjectNamespace;
+  USER_OPENED_CHATS?: KVNamespace;
+  USER_CHAT_STARS?: DurableObjectNamespace;
+  USER_NOTIFICATION_EVENTS?: DurableObjectNamespace;
+  TEAM_ACCESS_STATE?: DurableObjectNamespace;
   USER_REGISTRY: KVNamespace;
   USER_SESSIONS: KVNamespace;
   REALTIME_SESSION_STATE?: DurableObjectNamespace;
@@ -135,6 +146,8 @@ const desktopReleaseApp = createDesktopReleaseWorker(
   createAuthenticatedPublicApiWorkerDependencies()
 );
 const modelsApp = createModelsWorker(createAuthenticatedPublicApiWorkerDependencies());
+const openedChatApp = createOpenedChatWorker(requireAuth);
+const chatStarApp = createChatStarWorker({ requireAuth, authorizeScope: authorizeChatStarScope });
 const userManagementRootRoutes = userManagementApp.routes;
 const userManagementApiRoutes = userManagementApp.routes;
 
@@ -236,20 +249,31 @@ const authenticateManagedDeviceRealtimeRequest = async (
     (method === 'POST' && (pathname === '/me/push/send' || pathname === '/api/users/me/push/send'));
   const isDeviceConnectorRegistration =
     method === 'POST' && pathname === '/api/subdomains/register-device';
+  const isDeviceHeartbeat = method === 'POST' && pathname === '/api/devices/heartbeat';
+  const isManagedEmployeeEmailAccess =
+    method === 'POST' && pathname === '/api/companies/email-access';
   const isManagedModelRequest =
     (method === 'GET' || method === 'POST') && pathname.startsWith('/api/models/');
   if (
     (!routeMatch &&
       !isDeviceConnectorRegistration &&
+      !isDeviceHeartbeat &&
       !isManagedNotificationDelivery &&
-      !isManagedModelRequest) ||
+      !isManagedModelRequest &&
+      !isManagedEmployeeEmailAccess) ||
     !c.req.header('x-aglit-request-signature')?.trim()
   ) {
     return false;
   }
 
-  const rawBody = method === 'GET' || method === 'HEAD' ? '' : await c.req.raw.clone().text();
-  c.set('managedDeviceRawBody', rawBody);
+  // Authenticate model bytes once without a cloned stream or UTF-16 history.
+  const modelBody =
+    isManagedModelRequest && method !== 'GET' ? await readAuthenticatedModelBody(c.req.raw) : null;
+  const rawBody =
+    isManagedModelRequest || method === 'GET' || method === 'HEAD'
+      ? ''
+      : await c.req.raw.clone().text();
+  if (!isManagedModelRequest) c.set('managedDeviceRawBody', rawBody);
   let expectedDeviceId = routeMatch?.deviceId ?? null;
   if (isDeviceConnectorRegistration) {
     try {
@@ -267,7 +291,9 @@ const authenticateManagedDeviceRealtimeRequest = async (
   }
   const deviceAuth = await verifyThirdPartyDeviceRequest({
     request: c.req.raw,
-    bodySha256: createHash('sha256').update(rawBody).digest('hex'),
+    bodySha256: createHash('sha256')
+      .update(modelBody ? new Uint8Array(modelBody) : rawBody)
+      .digest('hex'),
     expectedPath:
       isManagedNotificationDelivery || isManagedModelRequest
         ? `${pathname}${new URL(c.req.url).search}`
@@ -302,7 +328,7 @@ const authenticateManagedDeviceRealtimeRequest = async (
   }
 
   c.set('managedDeviceAuth', deviceAuth);
-  if (isManagedNotificationDelivery || isManagedModelRequest) {
+  if (isManagedNotificationDelivery || isManagedModelRequest || isManagedEmployeeEmailAccess) {
     if (!deviceAuth.ownerUserId || !deviceAuth.ownerEmail) {
       return c.json(
         {
@@ -327,6 +353,23 @@ const authenticateManagedDeviceRealtimeRequest = async (
 const requireApiAuth = createDefaultDenyAuthMiddleware(
   PARENT_PUBLIC_API_ROUTES,
   async (c, next) => {
+    const recovery = await authenticateVmRestartRequest(c.req.raw);
+    if (recovery instanceof Response) return recovery;
+    if (recovery) {
+      if (!c.env.VM_RESTART_STATE) return c.json({ error: 'Recovery queue unavailable' }, 503);
+      // Exact signed operations terminate at the control plane, before guest proxying.
+      const response = await c.env.VM_RESTART_STATE
+        .get(c.env.VM_RESTART_STATE.idFromName(recovery.deviceId))
+        .fetch('https://vm-recovery.internal/' + recovery.operation, {
+          method: 'POST',
+          body: JSON.stringify({ ...recovery.body, device_id: recovery.deviceId, source_device_id: recovery.sourceDeviceId,
+            nonce: recovery.nonce, nonceExpiresAt: recovery.nonceExpiresAt }),
+          signal: AbortSignal.timeout(5000) as unknown as import('@cloudflare/workers-types').AbortSignal,
+        });
+      return new Response(response.body as unknown as BodyInit, {
+        status: response.status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+      });
+    }
     const hasManagedDeviceSignature =
       Boolean(c.req.header('x-aglit-device-id')?.trim()) &&
       Boolean(c.req.header('x-aglit-request-signature')?.trim());
@@ -564,7 +607,13 @@ app.use('*', async (c, next) => {
       }
       const viewer = (c as Context).get('authenticatedUser') as { email?: string } | undefined;
       if (
-        scopedDeviceIds.some(deviceId => !isManagedDeviceViewerAuthorized(deviceId, viewer?.email))
+        (
+          await Promise.all(
+            scopedDeviceIds.map(deviceId =>
+              isManagedDeviceViewerAuthorizedWithTeamAccess(c.env, deviceId, viewer?.email)
+            )
+          )
+        ).some(authorized => !authorized)
       ) {
         deviceAuthorizationDenial = c.json(
           { error: 'device_forbidden' },
@@ -722,9 +771,15 @@ app.on('HEAD', '/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
 app.get('/oauth/callback', c => serveRemoteDeviceSurfaceAsset(c, '/'));
 app.on('HEAD', '/oauth/callback', c => serveRemoteDeviceSurfaceAsset(c, '/'));
 app.post('/api/demo-requests', handleDemoRequest);
+// Recovery is executed by the consolidated signed boundary; handlers fail closed
+// if that boundary ever stops recognizing the route.
+app.post('/api/device-recovery/restarts', c => c.json({ error: 'Device signature required' }, 401));
+app.post('/api/device-recovery/poll', c => c.json({ error: 'Device signature required' }, 401));
+app.post('/api/device-recovery/result', c => c.json({ error: 'Device signature required' }, 401));
 
 // Mount service-specific workers with their path prefixes.
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
+app.post('/api/devices/heartbeat', handleDeviceHeartbeat);
 app.route('/api/subdomains', publicSubdomainManagementApp);
 app.route('/', userManagementApp);
 app.route('/', pushNotificationManagementApp);
@@ -732,6 +787,8 @@ app.route('/', desktopReleaseApp);
 app.route('/api/users', userManagementApp);
 app.route('/api/users', pushNotificationManagementApp);
 app.route('/api/users', desktopReleaseApp);
+app.route('/api/users', chatStarApp);
+app.route('/api/users', openedChatApp);
 app.route('/api/companies', companyManagementApp);
 app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/api/push', pushNotificationApp);
@@ -751,6 +808,8 @@ validatePublicApiRouteSpecCoverage({
     {
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[1],
       routes: [
+        ...chatStarApp.routes,
+        ...openedChatApp.routes,
         ...userManagementApiRoutes,
         ...pushNotificationManagementApp.routes,
         ...desktopReleaseApp.routes,
@@ -1186,6 +1245,9 @@ app.onError((err, c) => {
 });
 
 export default app;
+export { VmRestartState } from './vm-restart-state';
+export { UserChatStarState } from './chat-star-state';
+export { TeamAccessDurableObject as TeamAccessState } from './team-access-durable-object';
 
 // Cloudflare still has this Durable Object class on the live worker.
 // Keep the export so script uploads are not rejected with code 10064.
@@ -1197,3 +1259,5 @@ export class DevicePresenceDurableObject {
 
 // Private consistent state for cross-colo Realtime session authorization and handshakes.
 export { RealtimeSessionState } from './realtime-session-state';
+
+export { UserNotificationEventState } from './notification-event-state';

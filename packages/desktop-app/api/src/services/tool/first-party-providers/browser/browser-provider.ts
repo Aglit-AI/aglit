@@ -895,14 +895,17 @@ export class BrowserProvider {
       return this.callToolInternal(toolName, args, context);
     const scope = JSON.stringify([context.agentId, context.sessionId]);
     if (this.isBrowserActionTool(toolName) && args.action === 'diagnostics') {
-      const status = await container.resolve(ChromeExtensionService).getExtensionStatus();
+      const status = await container
+        .resolve(ChromeExtensionService)
+        .getExtensionStatus({ readOnly: true });
       const data = {
         action: 'diagnostics',
-        success: Boolean(status.extensionVersion),
+        success: status.connected === true,
         extension: status,
         performance: getBrowserPerformance(scope),
-        guidance:
-          'For login, inspect the existing destination tab once. Native-host/debugger errors require browser recovery, not repeated credential retrieval. Never replay a timed-out submission without checking the page.',
+        guidance: status.connected
+          ? 'Inspect the exact destination tab. Capture and inspect the finished result before attaching its original image or video to todo proof. Never replay an uncertain submission.'
+          : 'Browser connection is unavailable. Inspect scoped desktop windows and the latest screenshot/accessibility controls. If opening Chrome returns a crash dialog, handle its observed reopen or dismiss control on that exact dialog through supported desktop tools when authorized; an app-open receipt is not recovery. Preserve profiles, user tabs and focus. Background tools cannot foreground or bootstrap a replacement window. Verify a real Chrome window, get_state and a screenshot after recovery, and record any user intervention. Keep visual acceptance unfinished until that succeeds; do not repeatedly fetch credentials or claim a diagnostic image as completed UI proof.',
       };
       return {
         content: [{ type: 'text', text: JSON.stringify(data) }],
@@ -1048,6 +1051,13 @@ export class BrowserProvider {
         if (!toolArgs.windowId && target.windowId) {
           toolArgs.windowId = target.windowId;
         }
+      }
+      if (normalizedRequestedAction === 'discover_capabilities') {
+        if (!Number.isSafeInteger(toolArgs.tab_id) || toolArgs.tab_id < 0 ||
+            Object.keys(toolArgs).some(key => !['action', 'tab_id', 'reason', 'x_aglit_ai_tool_reason', 'x_aglit_ai_tool_approval_image'].includes(key))) {
+          throw new Error('discover_capabilities accepts only action and tab_id');
+        }
+        toolArgs.tabId = toolArgs.tab_id;
       }
       const suppliedTabIdRaw = toolArgs.tabId;
       const suppliedTabIdText =

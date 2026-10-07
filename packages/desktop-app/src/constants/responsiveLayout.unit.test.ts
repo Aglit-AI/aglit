@@ -7,9 +7,8 @@ import {
 } from './responsiveLayout';
 
 describe('responsive layout breakpoints', () => {
-  it('keeps floating mini chats outside both mobile width and height thresholds', () => {
+  it('keeps floating mini chats on short desktop windows after employee switches', () => {
     expect(MIN_FLOATING_CHAT_VIEWPORT_WIDTH).toBe(MOBILE_LAYOUT_MAX_VIEWPORT_WIDTH + 1);
-    expect(MIN_FLOATING_CHAT_VIEWPORT_HEIGHT).toBe(MOBILE_LAYOUT_MAX_VIEWPORT_HEIGHT + 1);
 
     expect(
       isFloatingChatViewport({
@@ -28,6 +27,8 @@ describe('responsive layout breakpoints', () => {
         innerWidth: MIN_FLOATING_CHAT_VIEWPORT_WIDTH,
         innerHeight: MOBILE_LAYOUT_MAX_VIEWPORT_HEIGHT,
       })
-    ).toBe(false);
+    ).toBe(true);
+    expect(isFloatingChatViewport({ innerWidth: 1024, innerHeight: 464 })).toBe(true);
+    expect(isFloatingChatViewport({ innerWidth: 1024, innerHeight: 319 })).toBe(false);
   });
 });

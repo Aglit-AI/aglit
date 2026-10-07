@@ -3,6 +3,12 @@
  * Unit tests for session conversation store merge behavior.
  */
 import type { SessionConversation, SessionMessage } from '@aglit-ai/types';
+jest.mock('./webChatDockStore', () => ({
+  useWebChatDockStore: {
+    getState: () => ({ chats: [], accountScopeKey: 'email:cache-test@aglit.ai' }),
+    subscribe: jest.fn(),
+  },
+}));
 
 let useSessionConversationStore: typeof import('./sessionConversationStore').useSessionConversationStore;
 
@@ -39,6 +45,7 @@ describe('sessionConversationStore', () => {
   });
 
   beforeEach(() => {
+    window.dispatchEvent(new Event('pagehide'));
     window.sessionStorage.clear();
     useSessionConversationStore.setState({ conversations: {}, hydratedAtBySessionId: {} });
   });
@@ -243,7 +250,9 @@ describe('sessionConversationStore', () => {
     jest.advanceTimersByTime(251);
 
     const cached = JSON.parse(
-      window.sessionStorage.getItem('aglit:session-conversation-cache:v3') || '{}'
+      window.sessionStorage.getItem(
+        'aglit:session-conversation-cache:v4:email:cache-test@aglit.ai'
+      ) || '{}'
     ) as { conversations?: Record<string, SessionConversation> };
     expect(cached.conversations?.[sessionId]?.messages?.[0]?.content).toBe(
       'Fresh streamed response'
@@ -272,7 +281,9 @@ describe('sessionConversationStore', () => {
     jest.advanceTimersByTime(251);
 
     const cached = JSON.parse(
-      window.sessionStorage.getItem('aglit:session-conversation-cache:v3') || '{}'
+      window.sessionStorage.getItem(
+        'aglit:session-conversation-cache:v4:email:cache-test@aglit.ai'
+      ) || '{}'
     ) as { conversations?: Record<string, SessionConversation> };
     expect(cached.conversations?.[sessionId]?.messages?.[0]?.content).toBe(
       'Partial response completed'

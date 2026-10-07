@@ -3,6 +3,18 @@
  * Shared TypeScript types for Aglit AI
  */
 export type { WorkspaceToolHint, WorkspaceEmployeeTeam } from './workspace-tool-hints';
+export { buildTaskChatRouteLink } from './task-chat-route-link';
+export {
+  selectEmployeeRealtimeVoice,
+  OPENAI_CODEX_REALTIME_VOICES,
+  OPENAI_CODEX_REALTIME_VOICE_CATALOG,
+} from './realtime-voice-selection';
+export type {
+  EmployeeVoiceGender,
+  RealtimeVoiceCatalog,
+  EmployeeRealtimeVoiceSelection,
+  OpenAiCodexRealtimeVoice,
+} from './realtime-voice-selection';
 
 // Provider types and helpers (Provider & ProviderModelSettings types come from tool-schemas)
 export {
@@ -133,6 +145,7 @@ export type {
   GetSessionAssetInput,
   // Endpoint type
   RuntimeApiEndpointType,
+  MessageOrigin,
 } from './generated/runtime-api-types';
 // Endpoint constants and route lists (runtime values)
 export {
@@ -381,6 +394,7 @@ export * from './docs/docs-examples';
 export * from './root-agent-contexts';
 export * from './example-phrase-filterer';
 export * from './runtime-api-client';
+export * from './session-asset-reference';
 
 // Worker-safe exports (no Node.js dependencies)
 export type {
@@ -424,3 +438,24 @@ export type {
 export { isTextProofPath } from './proof-path-policy';
 
 export { normalizePrimaryDesktopStreamId } from './remote-desktop-stream-identity';
+
+export {
+  RealtimeVoiceSession,
+  RealtimeVoiceTurnDispatcher,
+  voiceUtf8Length,
+} from './realtime-voice-session';
+export type {
+  RealtimeVoiceEvent,
+  RealtimeVoiceEnvironment,
+  RealtimeVoiceOutput,
+  RealtimeVoicePeer,
+  RealtimeVoiceStream,
+  RealtimeVoiceTrackEvent,
+  RealtimeVoiceTrack,
+  RealtimeVoiceChannel,
+  RealtimeVoiceDescription,
+} from './realtime-voice-session';
+
+export { getVoiceSpeechEntries, type VoiceSpeechEntry } from './realtime-voice-speech';
+
+export * from './task-email-template';

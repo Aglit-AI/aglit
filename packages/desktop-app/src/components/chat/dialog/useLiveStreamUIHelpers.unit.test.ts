@@ -1,3 +1,5 @@
+import type { LiveStream } from '@aglit-ai/types';
+
 import {
   collapseTerminalStreamsToLatest,
   compareStreamThumbnailOrder,
@@ -5,12 +7,41 @@ import {
   getSessionFileActivityCollapsedStreams,
   getVisibleCollapsedStreams,
   resolveCollapsedPreviewClickAction,
+  shouldOpenCollapsedPreviewHistory,
+  resolveCollapsedPreviewExpansionTarget,
   resolveStreamCreationTimestamp,
   shouldMountCollapsedPreviewActivityDialog,
 } from './useLiveStreamUIHelpers';
 import { buildSessionFileActivityStream } from '../live-stream/sessionFileActivityStream';
 
 describe('stream thumbnail creation ordering', () => {
+  it('keeps a live iPhone beside the laptop before any saved frame exists', () => {
+    const phone = {
+      streamId: 'device:phone',
+      registeredDeviceId: 'phone',
+      appId: 'desktop',
+      status: 'running',
+      frames: [],
+      createdAt: 300,
+    } as any;
+    const laptop = {
+      streamId: 'desktop',
+      appId: 'desktop',
+      status: 'running',
+      frames: [],
+      createdAt: 100,
+    } as any;
+    expect(getCompactPublicCollapsedStreams([phone, laptop], [])).toEqual([phone, laptop]);
+    expect(
+      getCompactPublicCollapsedStreams([phone, laptop], [], {
+        includeDesktop: false,
+      })
+    ).toEqual([phone]);
+    expect(resolveCollapsedPreviewClickAction(phone)).toBe('open-desktop-fullscreen');
+    expect(getCompactPublicCollapsedStreams([{ ...phone, status: 'stopped' }, laptop], [])).toEqual(
+      [laptop]
+    );
+  });
   it('ignores later tool updates when resolving creation time', () => {
     expect(
       resolveStreamCreationTimestamp({
@@ -103,6 +134,32 @@ describe('collapseTerminalStreamsToLatest', () => {
 });
 
 describe('resolveCollapsedPreviewClickAction', () => {
+  it.each(['ended', 'error'] as const)(
+    'activates a completed browser target with status %s',
+    status => {
+      expect(
+        shouldOpenCollapsedPreviewHistory({
+          type: 'browser',
+          appId: 'browser',
+          status,
+        } as LiveStream)
+      ).toBe(false);
+      expect(
+        shouldOpenCollapsedPreviewHistory({
+          type: 'app',
+          appId: 'com.google.Chrome',
+          status,
+        } as LiveStream)
+      ).toBe(false);
+      expect(
+        shouldOpenCollapsedPreviewHistory({
+          type: 'terminal',
+          appId: 'terminal',
+          status,
+        } as LiveStream)
+      ).toBe(true);
+    }
+  );
   it('opens a terminal dialog, file preview, or focuses the live target', () => {
     expect(
       resolveCollapsedPreviewClickAction({
@@ -208,16 +265,30 @@ describe('getCompactPublicCollapsedStreams', () => {
     status: 'running',
   } as any;
 
-  it('prepends one desktop takeover target to the files thumbnail', () => {
+  it('retains browser navigation alongside one desktop takeover target and Files', () => {
     expect(
       getCompactPublicCollapsedStreams([browserStream, filesStream, desktopStream], [filesStream])
-    ).toEqual([desktopStream, filesStream]);
+    ).toEqual([browserStream, filesStream, desktopStream]);
   });
 
-  it('keeps files only when no desktop stream is present', () => {
+  it('keeps browser and files navigation when no desktop stream is present', () => {
     expect(getCompactPublicCollapsedStreams([browserStream, filesStream], [filesStream])).toEqual([
+      browserStream,
       filesStream,
     ]);
+  });
+
+  it('retains app and newest terminal navigation without duplicating an external desktop preview', () => {
+    const app = { streamId: 'app-1', appId: 'com.apple.TextEdit', createdAt: 500 } as any;
+    const terminal = { streamId: 'terminal-new', appId: 'terminal', createdAt: 400 } as any;
+    const olderTerminal = { streamId: 'terminal-old', appId: 'terminal', createdAt: 100 } as any;
+    expect(
+      getCompactPublicCollapsedStreams(
+        [app, terminal, olderTerminal, desktopStream, browserStream],
+        [],
+        { includeDesktop: false }
+      )
+    ).toEqual([app, terminal, browserStream]);
   });
 
   it('orders compact desktop and files thumbnails by creation time', () => {
@@ -226,6 +297,132 @@ describe('getCompactPublicCollapsedStreams', () => {
 
     expect(
       getCompactPublicCollapsedStreams([newerFiles, olderDesktop, browserStream], [newerFiles])
-    ).toEqual([newerFiles, olderDesktop]);
+    ).toEqual([browserStream, newerFiles, olderDesktop]);
+  });
+});
+
+describe('resolveCollapsedPreviewExpansionTarget', () => {
+  const browser = {
+    streamId: 'browser-1',
+    appId: 'com.google.Chrome',
+    tabId: '42',
+    sessionId: 'chat-1',
+    status: 'running',
+  } as any;
+  const desktop = {
+    streamId: 'desktop-1',
+    appId: 'desktop',
+    sessionId: 'chat-1',
+    status: 'running',
+  } as any;
+
+  it('selects the actual desktop on compact screens and keeps browser selection on wide screens', () => {
+    expect(
+      resolveCollapsedPreviewExpansionTarget({
+        stream: browser,
+        desktopStream: desktop,
+        isCompactViewport: true,
+      })
+    ).toBe(desktop);
+    expect(
+      resolveCollapsedPreviewExpansionTarget({
+        stream: browser,
+        desktopStream: desktop,
+        isCompactViewport: false,
+      })
+    ).toBe(browser);
+    expect(browser.tabId).toBe('42');
+  });
+
+  it.each([
+    null,
+    { ...desktop, status: 'ended' },
+    { ...desktop, sessionId: 'other-chat' },
+    browser,
+  ])(
+    'requests a fresh desktop instead of substituting an unavailable or unrelated capture',
+    desktopStream => {
+      expect(
+        resolveCollapsedPreviewExpansionTarget({
+          stream: browser,
+          desktopStream,
+          isCompactViewport: true,
+        })
+      ).toBeNull();
+    }
+  );
+
+  it.each(['terminal', 'file', 'desktop'])('preserves the %s action on compact screens', appId => {
+    const stream = { ...browser, appId };
+    expect(
+      resolveCollapsedPreviewExpansionTarget({
+        stream,
+        desktopStream: desktop,
+        isCompactViewport: true,
+      })
+    ).toBe(stream);
+  });
+});
+
+describe('resolveCollapsedPreviewExpansionTarget', () => {
+  const browser = {
+    streamId: 'browser-1',
+    appId: 'com.google.Chrome',
+    tabId: '42',
+    sessionId: 'chat-1',
+    status: 'running',
+  } as any;
+  const desktop = {
+    streamId: 'desktop-1',
+    appId: 'desktop',
+    sessionId: 'chat-1',
+    status: 'running',
+  } as any;
+
+  it('selects the actual desktop on compact screens and keeps browser selection on wide screens', () => {
+    expect(
+      resolveCollapsedPreviewExpansionTarget({
+        stream: browser,
+        desktopStream: desktop,
+        isCompactViewport: true,
+      })
+    ).toBe(desktop);
+    expect(
+      resolveCollapsedPreviewExpansionTarget({
+        stream: browser,
+        desktopStream: desktop,
+        isCompactViewport: false,
+      })
+    ).toBe(browser);
+    expect(browser.tabId).toBe('42');
+  });
+
+  it.each([
+    null,
+    { ...desktop, status: 'ended' },
+    { ...desktop, sessionId: 'other-chat' },
+    browser,
+  ])(
+    'requests a fresh desktop instead of substituting an unavailable or unrelated capture',
+    desktopStream => {
+      expect(
+        resolveCollapsedPreviewExpansionTarget({
+          stream: browser,
+          desktopStream,
+          isCompactViewport: true,
+        })
+      ).toBeNull();
+    }
+  );
+
+  it.each(['terminal', 'file', 'desktop'])('preserves the %s action on compact screens', appId => {
+    const stream = { ...browser, appId };
+    expect(
+      resolveCollapsedPreviewExpansionTarget({
+        stream,
+        desktopStream: desktop,
+        isCompactViewport: true,
+      })
+    ).toBe(stream);
   });
 });

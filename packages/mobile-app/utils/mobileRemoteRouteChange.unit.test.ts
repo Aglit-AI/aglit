@@ -4,6 +4,7 @@ import {
   deliverMobileEmployeeRouteTarget,
   isMobileEmployeeRouteTargetChange,
   parseMobileEmployeeRouteTarget,
+  resolveMobileEmployeeRouteAgentId,
 } from './mobileRemoteRouteChange';
 
 describe('parseMobileEmployeeRouteTarget', () => {
@@ -23,7 +24,6 @@ describe('parseMobileEmployeeRouteTarget', () => {
       })
     ).toEqual({
       deviceId: 'device-new',
-      workspaceId: 'workspace-new',
       view: 'new-chat',
       sessionId: null,
       mode: 'text',
@@ -37,7 +37,7 @@ describe('parseMobileEmployeeRouteTarget', () => {
     {
       type: 'mobileRemoteRouteChanged',
       route: {
-        deviceId: 'device-new',
+        deviceId: '',
         workspaceId: '',
         view: 'new-chat',
         sessionId: null,
@@ -95,7 +95,7 @@ describe('parseMobileEmployeeRouteTarget', () => {
     expect(delivered).toBe(true);
     expect(onRouteChanged).toHaveBeenCalledTimes(1);
     expect(onRouteChanged).toHaveBeenCalledWith(
-      expect.objectContaining({ deviceId: 'device-new', workspaceId: 'workspace-new' })
+      expect.objectContaining({ deviceId: 'device-new' })
     );
   });
 
@@ -116,14 +116,50 @@ describe('parseMobileEmployeeRouteTarget', () => {
     expect(
       isMobileEmployeeRouteTargetChange(route!, {
         deviceId: 'device-old',
-        workspaceId: 'workspace-old',
       })
     ).toBe(true);
     expect(
       isMobileEmployeeRouteTargetChange(route!, {
         deviceId: 'device-new',
-        workspaceId: 'workspace-new',
       })
     ).toBe(false);
+  });
+});
+
+describe("mobile route agent ownership", () => {
+  const route = {
+    deviceId: "mike-device",
+    workspaceId: "team",
+    view: "new-chat" as const,
+    sessionId: null,
+    mode: "text" as const,
+    agentId: "mike",
+    sessionInitAgentId: "eglit",
+  };
+  const previous = {
+    deviceId: "eglit-device",
+    workspaceId: "team",
+    agentId: "eglit",
+  };
+  it("uses the routed owner over an old initialization hint", () => {
+    expect(resolveMobileEmployeeRouteAgentId(route, previous)).toBe("mike");
+  });
+  it("does not carry an employee into another device", () => {
+    const unbound = { ...route, agentId: null, sessionInitAgentId: null };
+    expect(resolveMobileEmployeeRouteAgentId(unbound, previous)).toBe("");
+    expect(
+      resolveMobileEmployeeRouteAgentId(unbound, {
+        ...previous,
+        deviceId: "another-device",
+      }),
+    ).toBe("");
+  });
+  it("retains the existing agent only within the same employee scope", () => {
+    expect(
+      resolveMobileEmployeeRouteAgentId(
+        { ...route, agentId: null, sessionInitAgentId: null },
+        { ...previous, deviceId: route.deviceId, agentId: "mike" },
+      ),
+    ).toBe("mike");
   });
 });

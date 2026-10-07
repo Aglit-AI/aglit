@@ -3,10 +3,17 @@ import { defineConfig } from 'vite';
 import type { Plugin, ProxyOptions } from 'vite';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveViteWorktreeConfig } from '../../scripts/dev/vite-worktree-config.cjs';
 import { LOCAL_WEB_VITE_PORT } from '@aglit-ai/types';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+const worktreeViteConfig = resolveViteWorktreeConfig(
+  __dirname,
+  'web',
+  process.env,
+  Number(LOCAL_WEB_VITE_PORT)
+);
 const micromarkUtilSymbolEntry = resolve(
   __dirname,
   '../../node_modules/micromark-util-symbol/lib/default.js'
@@ -65,14 +72,13 @@ function micromarkUtilSymbolAlias(): Plugin {
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode, command }) => ({
+  ...worktreeViteConfig,
   logLevel: 'warn', // Only show warnings and errors, hide transformation logs
   plugins: [micromarkUtilSymbolAlias(), react()],
   base: '/',
   server: {
     host: process.env.VITE_WEB_HOST || '127.0.0.1',
-    port: parseInt(
-      process.env.VITE_WEB_APP_PORT || process.env.AGLIT_LOCAL_WEB_VITE_PORT || LOCAL_WEB_VITE_PORT
-    ),
+    port: worktreeViteConfig.server.port,
     strictPort: true,
     allowedHosts: true,
     proxy: {
@@ -114,7 +120,13 @@ export default defineConfig(({ mode, command }) => ({
   },
   resolve: {
     extensions: ['.ts', '.tsx', '.mjs', '.js', '.mts', '.jsx', '.json'],
-    dedupe: ['micromark-util-symbol', 'micromark-util-character', 'micromark-factory-title'],
+    dedupe: [
+      'react',
+      'react-dom',
+      'micromark-util-symbol',
+      'micromark-util-character',
+      'micromark-factory-title',
+    ],
     alias: [
       {
         find: /^micromark-factory-title$/,
@@ -180,6 +192,4 @@ export default defineConfig(({ mode, command }) => ({
       },
     },
   },
-
-  cacheDir: 'node_modules/.vite-web',
 }));

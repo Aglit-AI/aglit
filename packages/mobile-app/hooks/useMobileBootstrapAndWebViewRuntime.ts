@@ -128,7 +128,6 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     setUserEmail,
     setRemoteSessionByDevice,
     setActiveRemoteDeviceId,
-    setSelectedWorkspaceId,
     setHasSession,
     setIsPublicLoginRequired,
     setAuthError,
@@ -147,7 +146,6 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     remoteSessionIdStorageKey,
     remoteSessionMapStorageKey,
     activeRemoteDeviceStorageKey,
-    activeRemoteWorkspaceStorageKey,
     clientInstanceStorageKey,
     signingKeysStorageKey,
     encryptionKeysStorageKey,
@@ -518,7 +516,6 @@ true;
           storedRemoteSessionId,
           storedSessionMap,
           storedActiveDeviceId,
-          storedActiveWorkspaceId,
           storedClientInstanceId,
           storedSigningKeys,
           storedEncryptionKeys,
@@ -532,7 +529,6 @@ true;
             remoteSessionId: remoteSessionIdStorageKey,
             remoteSessionMap: remoteSessionMapStorageKey,
             activeRemoteDevice: activeRemoteDeviceStorageKey,
-            activeRemoteWorkspace: activeRemoteWorkspaceStorageKey,
             clientInstance: clientInstanceStorageKey,
             signingKeys: signingKeysStorageKey,
             encryptionKeys: encryptionKeysStorageKey,
@@ -593,14 +589,6 @@ true;
           activeRemoteDeviceIdRef.current = normalizedStoredActiveDeviceId;
           setActiveRemoteDeviceId(activeRemoteDeviceIdRef.current);
         }
-        const normalizedStoredWorkspaceId =
-          storedActiveWorkspaceId && storedActiveWorkspaceId.trim().length > 0
-            ? storedActiveWorkspaceId.trim()
-            : null;
-        if (normalizedStoredWorkspaceId && typeof setSelectedWorkspaceId === 'function') {
-          setSelectedWorkspaceId(normalizedStoredWorkspaceId);
-        }
-
         const activeSession =
           activeRemoteDeviceIdRef.current &&
           remoteSessionByDeviceRef.current[activeRemoteDeviceIdRef.current]
@@ -690,13 +678,7 @@ true;
                   JSON.stringify(normalizedEncryptionKeys)
                 ).catch(() => {});
               }
-              if (sharedKeychainModule) {
-                await sharedKeychainModule
-                  .storeEncryptionKey(normalizedEncryptionKeys.privateKeyBase64)
-                  .catch((err: unknown) =>
-                    console.warn('[auth] Failed to sync encryption key to shared keychain:', err)
-                  );
-              }
+
               if (!syncMountedWebViewBridgeStateRef.current('bootstrap-restore-encryption-keys')) {
                 injectMobileWebViewBridgeRepair(
                   chatWebViewRef,
@@ -1049,7 +1031,6 @@ true;
     setHasSession,
     setIsRestoringSession,
     setChatReady,
-    setSelectedWorkspaceId,
     setRemoteAuthBootstrapReady,
     setAccessTokenVersion,
     setRemoteSessionByDevice,
@@ -1058,7 +1039,6 @@ true;
     signingKeysRef,
     signingKeysStorageKey,
     activeRemoteDeviceStorageKey,
-    activeRemoteWorkspaceStorageKey,
     apiBaseUrl,
     userEmailStorageKey,
   ]);

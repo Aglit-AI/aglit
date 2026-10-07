@@ -40,7 +40,6 @@ import { typedApi } from '../api/desktop-api';
 import {
   buildCanonicalRemoteDevicePath,
   buildCanonicalRemoteDeviceViewPath,
-  buildRemoteAccessViewPath,
   buildRemoteChatPath,
 } from '../config/api';
 import { resolveLocalViewPath } from '../config/app-startup-paths';
@@ -60,6 +59,7 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSettingsStore } from '../stores/settingsStore';
+import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { findManagedAgentByIdentity } from '../utils/aglitWorkspace';
 import { openExternalUrl } from '../utils/externalLinks';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
@@ -75,7 +75,10 @@ import { stripPastedTags } from './chat/PastedContentInput';
 import { SettingsDialog } from './settings/SettingsDialog';
 import { SettingsLoginDialog } from './settings/SettingsLoginDialog';
 import { type SidebarIcon, SidebarNavButton } from './sidebar/SidebarNavButton';
-import { resolveRecentChatSourceScope } from './sidebar/remoteSidebarRouting';
+import {
+  buildRecentChatSourceHref,
+  resolveRecentChatSourceScope,
+} from './sidebar/remoteSidebarRouting';
 import { resolveRemoteSidebarDeviceId } from './sidebar/remoteSidebarRouting';
 
 interface SidebarProps {
@@ -118,7 +121,6 @@ export const Sidebar = memo(function Sidebar({
     state => state.activeContext?.resolvedAgentId ?? null
   );
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
-  const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const remoteRouteAgentId = useRemoteRouteStore(state => state.agentId);
   const remoteHeaderSelectedDeviceId = useRemoteBootstrapStore(
     state => state.remoteHeaderSelectedDeviceId
@@ -332,36 +334,6 @@ export const Sidebar = memo(function Sidebar({
         return undefined;
       }
 
-      if (remoteRouteWorkspaceId) {
-        if (view === 'chat' && sessionId?.trim()) {
-          return buildRemoteAccessViewPath(remoteSidebarDeviceId, remoteRouteWorkspaceId, {
-            page: 'chat',
-            sessionId: sessionId.trim(),
-          });
-        }
-        if (view === 'home') {
-          return buildRemoteAccessViewPath(remoteSidebarDeviceId, remoteRouteWorkspaceId, {
-            page: 'home',
-          });
-        }
-        if (view === 'computer') {
-          return buildRemoteAccessViewPath(remoteSidebarDeviceId, remoteRouteWorkspaceId, {
-            page: 'computer',
-          });
-        }
-        if (view === 'terminal' || view === 'container') {
-          return buildRemoteAccessViewPath(remoteSidebarDeviceId, remoteRouteWorkspaceId, {
-            page: 'terminal',
-          });
-        }
-        if (view === 'new-chat') {
-          return buildRemoteAccessViewPath(remoteSidebarDeviceId, remoteRouteWorkspaceId, {
-            page: 'new-chat',
-          });
-        }
-        return undefined;
-      }
-
       if (view === 'home') {
         return buildCanonicalRemoteDevicePath(remoteSidebarDeviceId);
       }
@@ -382,7 +354,7 @@ export const Sidebar = memo(function Sidebar({
       }
       return undefined;
     },
-    [remoteRouteWorkspaceId, remoteScoped, remoteSidebarDeviceId]
+    [remoteScoped, remoteSidebarDeviceId]
   );
   const buildPrimaryItemHref = React.useCallback(
     (item: { key: string; view: View }): string | undefined => {
@@ -402,19 +374,10 @@ export const Sidebar = memo(function Sidebar({
   );
   const getRecentConversationHref = React.useCallback(
     (summary: P1ChatConversationSummary) => {
-      const { deviceId, workspaceId } = resolveRecentChatSourceScope(summary.sessionContext);
-      if (deviceId && summary.id?.trim()) {
-        return workspaceId
-          ? buildRemoteAccessViewPath(deviceId, workspaceId, {
-              page: 'chat',
-              sessionId: summary.id.trim(),
-            })
-          : buildRemoteBrowserRoutePath('deviceChatSession', {
-              employeeId: deviceId,
-              sessionId: summary.id.trim(),
-            });
-      }
-      return buildRemoteSidebarHref('chat', summary.id?.trim() || null);
+      return (
+        buildRecentChatSourceHref(summary) ??
+        buildRemoteSidebarHref('chat', summary.id?.trim() || null)
+      );
     },
     [buildRemoteSidebarHref]
   );
@@ -482,6 +445,17 @@ export const Sidebar = memo(function Sidebar({
 
       if (remoteScoped) {
         const sourceScope = resolveRecentChatSourceScope(summary.sessionContext);
+        const route = useRemoteRouteStore.getState();
+        const deviceId = sourceScope.deviceId || route.deviceId;
+        if (deviceId) {
+          useWebChatDockStore.getState().openChat({
+            sessionId,
+            agentId,
+            deviceId,
+            title: summary.title || t('common.sidebar.activeSession'),
+            participants: [{ id: agentId, name: resolvedAgentName }],
+          });
+        }
         navigateToRemoteScopedChatSession(sessionId, {
           mode: 'text',
           agentId,

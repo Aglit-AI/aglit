@@ -156,7 +156,7 @@ function getRemoteMediaRouting(): RemoteMediaRouting {
       pagePrefix:
         runtime.pageBasePath ??
         (runtime.apiBasePath ? runtime.apiBasePath.replace(/\/api$/, '') : null),
-      isWorkspace: Boolean(remoteScope.workspaceId),
+      isWorkspace: Boolean(remoteScope.deviceId),
       isShared: !remoteScope.authReady,
     };
   }
@@ -381,7 +381,7 @@ async function ensurePublicOwnerTokenForSession(sessionId: string | null): Promi
   if (
     !normalizedSessionId ||
     !getRemoteMediaRouting().isShared ||
-    Boolean(useRemoteScopeStore.getState().workspaceId)
+    Boolean(useRemoteScopeStore.getState().deviceId)
   ) {
     return null;
   }
@@ -760,6 +760,8 @@ function urlNeedsSecureFetch(url: string): boolean {
   if (normalizedUrl.includes('/remote-access/assets/company-assets/')) {
     return false;
   }
+  // Local and remote session assets both require the private POST transport.
+  if (normalizedUrl.includes('/session-assets/')) return true;
 
   // Check if this is a session asset or API URL that might need signing
   const isSecurePath =
@@ -842,9 +844,14 @@ const fetchRemoteMediaResponse = async (
       return requestScopedRemoteRaw({ deviceId }, runtimePath, { headers, signal });
     }
     return runtimeAPI.fetchRaw('GET', runtimePath, undefined, {
+      signal,
       headers: getRuntimeMediaRequestHeaders(headers, targetUrl),
       remoteTunnelRetryLimit: 1,
     });
+  }
+  if (targetUrl.includes('/session-assets/')) {
+    const target = new URL(targetUrl, typeof window !== 'undefined' ? window.location.origin : URL_FALLBACK_BASE);
+    return runtimeAPI.fetchRaw('GET', `${target.pathname}${target.search}`, undefined, { headers, signal });
   }
   return fetch(targetUrl, {
     method: 'GET',
@@ -900,11 +907,7 @@ function getUnscopedAssetCacheKey(
         const previewVersion =
           parsed.searchParams.get('devicePreviewVersion')?.trim() ||
           parsed.searchParams.get('devicePreviewTs')?.trim();
-        const workspaceId = parsed.searchParams.get('workspaceId')?.trim();
         const keyParams = new URLSearchParams({ deviceId });
-        if (workspaceId) {
-          keyParams.set('workspaceId', workspaceId);
-        }
         if (previewVersion) {
           keyParams.set('devicePreviewVersion', previewVersion);
         }
@@ -1955,7 +1958,6 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
 ) {
   const isDocumentVisible = useDocumentVisibility();
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
-  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const remoteScopeApiBasePath = useRemoteScopeStore(state => state.apiBasePath);
   const workspaceMediaAuthReady = isWorkspaceMediaRequestReady();
@@ -2055,6 +2057,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         getRemoteMediaRouting().isWorkspace
       );
       if (
+        !resolvedSrc.includes('/session-assets/') &&
         !useAuthenticatedSessionAssetFetch &&
         !isDeviceLatestFrameRequest(resolvedSrc) &&
         !signedUrlFailedSourcesRef.current.has(signedUrlRetryKey)
@@ -2157,7 +2160,6 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     assetId,
     retryNonce,
     remoteScopeAuthReady,
-    remoteScopeWorkspaceId,
     remoteScopeDeviceId,
     remoteScopeApiBasePath,
     workspaceMediaAuthReady,
@@ -2286,7 +2288,6 @@ export const SecureVideo = memo(function SecureVideo({
 }: SecureVideoProps) {
   const isDocumentVisible = useDocumentVisibility();
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
-  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const remoteScopeApiBasePath = useRemoteScopeStore(state => state.apiBasePath);
   const workspaceMediaAuthReady = isWorkspaceMediaRequestReady();
@@ -2459,7 +2460,6 @@ export const SecureVideo = memo(function SecureVideo({
     loadRequested,
     isDocumentVisible,
     remoteScopeAuthReady,
-    remoteScopeWorkspaceId,
     remoteScopeDeviceId,
     remoteScopeApiBasePath,
     workspaceMediaAuthReady,
@@ -2554,7 +2554,6 @@ export const SecureAudio = memo(
   ) {
     const isDocumentVisible = useDocumentVisibility();
     const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
-    const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
     const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
     const remoteScopeApiBasePath = useRemoteScopeStore(state => state.apiBasePath);
     const workspaceMediaAuthReady = isWorkspaceMediaRequestReady();
@@ -2627,7 +2626,6 @@ export const SecureAudio = memo(
       src,
       isDocumentVisible,
       remoteScopeAuthReady,
-      remoteScopeWorkspaceId,
       remoteScopeDeviceId,
       remoteScopeApiBasePath,
       workspaceMediaAuthReady,
@@ -2866,7 +2864,7 @@ export function useSignedUrl(url: string | undefined): {
         console.warn('[useSignedUrl] fetch failed:', error);
         if (mountedRef.current && currentUrlRef.current === processingUrl) {
           // Keep last good URL on error
-          setSignedUrl(lastResolvedUrlRef.current ?? url);
+          setSignedUrl(lastResolvedUrlRef.current ?? (url.includes('/session-assets/') ? undefined : url));
           setIsLoading(false);
         }
       });

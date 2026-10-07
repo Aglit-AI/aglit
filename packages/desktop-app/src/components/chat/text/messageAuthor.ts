@@ -1,9 +1,9 @@
 const LOCAL_OPTIMISTIC_USER_SOURCES = new Set([
   'local_optimistic_text_send',
+  'local_optimistic_user_send',
   'remote_new_chat_handoff',
   'remote_scoped_launch',
 ]);
-const LOCAL_OPTIMISTIC_ID_PREFIX = 'local-optimistic-';
 
 type PersistedSpeaker = {
   kind: 'agent' | 'user';
@@ -41,12 +41,30 @@ const readPersistedSpeaker = (
 export const getMessageAuthor = (message: { metadata?: Record<string, unknown> }) => {
   const speaker = readPersistedSpeaker(message, new Set(['agent']));
   if (!speaker) return null;
-  return { id: speaker.id, displayName: speaker.displayName, role: speaker.role };
+  return {
+    id: speaker.id,
+    displayName: speaker.displayName,
+    role: speaker.role,
+  };
 };
 
 /** Read persisted agent or human speaker metadata without inferring from prose or routes. */
 export const getPersistedMessageSpeaker = (message: { metadata?: Record<string, unknown> }) =>
   readPersistedSpeaker(message, new Set(['agent', 'user']));
+
+/** A generated preview has no sender. A projected message keeps its own provenance. */
+export const resolveFallbackRequestMetadata = (
+  hiddenMessage: { metadata?: Record<string, unknown> } | undefined,
+  isTaskPreview: boolean
+): Record<string, unknown> => {
+  if (!hiddenMessage) return { source: isTaskPreview ? 'task_preview' : 'chat_preview' };
+  const metadata = hiddenMessage.metadata;
+  return {
+    ...(metadata?.author ? { author: metadata.author } : {}),
+    ...(typeof metadata?.source === 'string' ? { source: metadata.source } : {}),
+    ...(typeof metadata?.sourceDetail === 'string' ? { sourceDetail: metadata.sourceDetail } : {}),
+  };
+};
 
 export const resolveMessageSenderLabel = ({
   message,
@@ -71,13 +89,17 @@ export const resolveMessageSenderLabel = ({
     return name || 'Assistant';
   }
   const source = typeof message.metadata?.source === 'string' ? message.metadata.source : '';
-  const isLocalOptimisticEcho = [message.id, message.clientMessageId].some(
-    value => typeof value === 'string' && value.startsWith(LOCAL_OPTIMISTIC_ID_PREFIX)
-  );
-  if (LOCAL_OPTIMISTIC_USER_SOURCES.has(source) || isLocalOptimisticEcho) {
+  if (source === 'task_preview') return 'Task preview';
+  if (source === 'chat_preview') return 'Chat preview';
+  // The backend marks scheduler dispatches separately from authenticated authors.
+  // Present their origin without inventing a person or changing persisted identity.
+  if (source === 'p1_chat' && message.metadata?.sourceDetail === 'background_task_execution') {
+    return 'Task automation';
+  }
+  if (LOCAL_OPTIMISTIC_USER_SOURCES.has(source)) {
     return 'You';
   }
   // A task requester is the audience, not evidence of who sent this message.
-  // Legacy coordination without persisted provenance must not impersonate them.
+  // Legacy coordination and client IDs without provenance must not impersonate them.
   return 'Unknown sender';
 };

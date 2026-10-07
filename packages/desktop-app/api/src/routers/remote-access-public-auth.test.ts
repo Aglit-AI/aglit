@@ -235,7 +235,7 @@ import { createRemoteAccessRouter } from './remote-access-router';
 describe('remote active chat routing', () => {
   it('preserves authorized event scope and resolves active before the session route', async () => {
     const app = express();
-    const scope = { userEmail: 'owner@example.com', workspaceId: 'workspace-1' };
+    const scope = { userEmail: 'owner@example.com',  };
     app.use((req: any, _res, next) => {
       req.authorizedSessionEventScope = scope;
       next();
@@ -386,7 +386,6 @@ describe('remote-access-public-auth email login (e2e)', () => {
       fullAgentConfig: null,
     });
     mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue({
-      workspaceId: 'ws_workspace_1',
       slug: 'anthropic',
       companyId: 'anthropic.com',
       remoteAccessAllowedEmailPatterns: ['*@anthropic.com'],
@@ -398,7 +397,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     app.use('/api', apiRouter);
 
     const authCheckResponse = await request(app)
-      .get('/api/auth?workspaceId=ws_workspace_1')
+      .get("/api/auth")
       .set('Host', 'console.aglit.ai');
 
     expect(authCheckResponse.status).toBe(401);
@@ -413,7 +412,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     );
 
     const requestCodeResponse = await request(app)
-      .post('/api/auth?workspaceId=ws_workspace_1')
+      .post("/api/auth")
       .set('Host', 'console.aglit.ai')
       .send({
         email: 'person@anthropic.com',
@@ -443,7 +442,6 @@ describe('remote-access-public-auth email login (e2e)', () => {
       fullAgentConfig: null,
     });
     mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue({
-      workspaceId: 'ws_workspace_1',
       slug: 'openai',
       companyId: 'openai.com',
       remoteAccessAllowedEmailPatterns: ['*@openai.com'],
@@ -455,7 +453,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     app.use('/api', apiRouter);
 
     const requestCodeResponse = await request(app)
-      .post('/api/auth?workspaceId=ws_workspace_1')
+      .post("/api/auth")
       .set('Host', 'openai.aglit.ai')
       .send({
         email: 'allen@aglit.ai',
@@ -472,7 +470,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     );
 
     const verifyCodeResponse = await request(app)
-      .post('/api/auth?workspaceId=ws_workspace_1')
+      .post("/api/auth")
       .set('Host', 'openai.aglit.ai')
       .send({
         email: 'allen@aglit.ai',
@@ -508,7 +506,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     app.use('/remote-access/api', apiRouter);
 
     const response = await request(app)
-      .post('/remote-access/api/auth?workspaceId=ws_workspace_1&deviceId=device-managed-1')
+      .post("/remote-access/api/auth?deviceId=device-managed-1")
       .set('Host', 'device-managed-1-api.aglit.ai')
       .set('X-Aglit-User-Email', 'allen@aglit.ai')
       .set('X-Aglit-Client-Instance', 'client-instance-1')
@@ -578,7 +576,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     app.use('/remote-access/api', apiRouter);
 
     const response = await request(app)
-      .get('/remote-access/api/auth?workspaceId=ws_workspace_1&deviceId=device-managed-1')
+      .get("/remote-access/api/auth?deviceId=device-managed-1")
       .set('Host', 'device-managed-1-api.aglit.ai')
       .set('X-Aglit-User-Email', 'allen@aglit.ai')
       .set('X-Aglit-Client-Instance', 'client-instance-1');
@@ -606,7 +604,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     app.use('/remote-access/api', apiRouter);
 
     const response = await request(app)
-      .post('/remote-access/api/auth?workspaceId=ws_workspace_1&deviceId=device-managed-1')
+      .post("/remote-access/api/auth?deviceId=device-managed-1")
       .set('Host', 'device-managed-1-api.aglit.ai')
       .set('X-Aglit-User-Email', 'allen@aglit.ai')
       .send({
@@ -636,7 +634,6 @@ describe('remote-access-public-auth email login (e2e)', () => {
       fullAgentConfig: null,
     });
     mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue({
-      workspaceId: 'ws_workspace_1',
       slug: 'aglit',
       companyId: 'aglit.ai',
       remoteAccessAllowedEmailPatterns: [],
@@ -648,7 +645,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     app.use('/api', apiRouter);
 
     const authCheckResponse = await request(app)
-      .get('/api/auth?workspaceId=ws_workspace_1')
+      .get("/api/auth")
       .set('Host', 'console.aglit.ai');
 
     expect(authCheckResponse.status).toBe(401);
@@ -672,7 +669,6 @@ describe('remote-access-public-auth email login (e2e)', () => {
       fullAgentConfig: null,
     });
     mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue({
-      workspaceId: 'ws_workspace_1',
       slug: 'aglit',
       companyId: 'aglit.ai',
       remoteAccessAllowedEmailPatterns: ['*@aglit.ai'],
@@ -683,7 +679,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     app.use('/api', apiRouter);
 
     const response = await request(app)
-      .post('/api/auth?workspaceId=ws_workspace_1')
+      .post("/api/auth")
       .set('Host', 'console.aglit.ai')
       .send({
         apiKey: 'sk_invalid_workspace_key',
@@ -743,7 +739,6 @@ describe('remote-access-public-auth email login (e2e)', () => {
     'restores selected chat identity without borrowing the manager profile (profile available: %s)',
     async profileAvailable => {
       mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue({
-        workspaceId: 'workspace_1',
         slug: 'aglit',
         companyId: 'aglit.ai',
         remoteAccessAllowedEmailPatterns: ['*@aglit.ai'],
@@ -771,7 +766,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
       app.use(express.json());
       app.use('/api', createRemoteAccessRouter().apiRouter);
       const response = await request(app)
-        .get('/api/auth?workspaceId=workspace_1&sessionId=session-123&loginToken=valid-token')
+        .get("/api/auth?sessionId=session-123&loginToken=valid-token")
         .set('Host', 'console.aglit.ai');
 
       expect(response.status).toBe(200);
@@ -793,7 +788,6 @@ describe('remote-access-public-auth email login (e2e)', () => {
 
   it('restores workspace email auth from a valid one-time login token when the in-memory session is gone', async () => {
     mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue({
-      workspaceId: 'workspace_1',
       slug: 'aglit',
       companyId: 'aglit.ai',
       remoteAccessAllowedEmailPatterns: ['*@aglit.ai'],
@@ -810,7 +804,7 @@ describe('remote-access-public-auth email login (e2e)', () => {
     app.use('/api', apiRouter);
 
     const response = await request(app)
-      .get('/api/auth?workspaceId=workspace_1&sessionId=session-123&loginToken=valid-token')
+      .get("/api/auth?sessionId=session-123&loginToken=valid-token")
       .set('Host', 'console.aglit.ai');
 
     expect(response.status).toBe(200);
@@ -846,7 +840,6 @@ describe('remote-access-public-auth email login (e2e)', () => {
       fullAgentConfig: null,
     });
     mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue({
-      workspaceId: 'workspace_1',
       slug: 'aglit-workspace',
       companyId: 'aglit.ai',
       companyName: 'Aglit AI',
@@ -855,7 +848,6 @@ describe('remote-access-public-auth email login (e2e)', () => {
     mockValidateAgentOrAglitApiKey.mockResolvedValue({
       valid: true,
       aglitAccess: {
-        workspaceId: 'workspace_1',
         slug: 'aglit-workspace',
         companyId: 'aglit.ai',
         companyName: 'Aglit AI',

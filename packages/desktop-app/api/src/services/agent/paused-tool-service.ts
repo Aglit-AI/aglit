@@ -9,6 +9,19 @@ import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
 import { FileStorageManager } from '../core/file-storage-manager';
 
 export type PausedActionType = 'tool' | 'manual';
+export type ApprovalDecisionActor = {
+  manager_employee_id: string;
+  source_device_id: string;
+  origin_session_id: string;
+  request_id: string;
+  original_requester_email: string;
+  task_id: string;
+  employee_id: string;
+  target_device_id: string;
+  target_agent_id: string;
+  target_session_id: string;
+  reason: string;
+};
 
 export interface ManualActionChoice {
   id: string;
@@ -28,6 +41,7 @@ export interface PendingApprovalEntry {
   sessionPath?: string;
   requestedAt: string;
   status: 'pending' | 'approved' | 'rejected';
+  decisionActor?: ApprovalDecisionActor;
   resolvedAt?: string;
   message?: string;
   /** LLM-generated user-facing approval prompt aligned with the tool reason */
@@ -456,6 +470,7 @@ export class PausedToolService {
       resolvedAt?: string;
       message?: string;
       chosenActionId?: string;
+      decisionActor?: ApprovalDecisionActor;
     }
   ): void {
     const entry = this.pendingApprovals.get(toolExecutionId);
@@ -471,15 +486,19 @@ export class PausedToolService {
       status: resolution.status,
       resolvedAt: resolution.resolvedAt ?? new Date().toISOString(),
       message: resolution.message,
+      ...(resolution.decisionActor ? { decisionActor: resolution.decisionActor } : {}),
       ...(resolution.chosenActionId ? { chosenActionId: resolution.chosenActionId } : {}),
     };
+    // Manager decisions must be attributable on the original durable execution before
+    // any resolver/poller can observe the terminal transition. Fail closed if unavailable.
+    if (resolution.decisionActor) this.persistToolUseApprovalResolution(resolvedEntry, true);
     this.pendingApprovals.set(toolExecutionId, resolvedEntry);
     this.saveToStorage(resolvedEntry);
     // The tool-use record is also a rehydration source. Persist the terminal decision there
     // immediately; otherwise a later list/read after the in-memory tombstone expires can revive
     // the old pending_approval record and block every subsequent tool in the session again.
     try {
-      this.persistToolUseApprovalResolution(resolvedEntry);
+      if (!resolution.decisionActor) this.persistToolUseApprovalResolution(resolvedEntry);
     } catch (error) {
       console.warn('[PausedToolService] Failed to persist approval resolution to tool-use state', {
         toolExecutionId,
@@ -503,9 +522,14 @@ export class PausedToolService {
     }
   }
 
-  private persistToolUseApprovalResolution(entry: PendingApprovalEntry): void {
+  private persistToolUseApprovalResolution(
+    entry: PendingApprovalEntry,
+    requireRecord = false
+  ): void {
     const sessionPath = this.resolveSessionPath(entry);
     if (!sessionPath) {
+      if (requireRecord)
+        throw new Error('Manager decision requires the original approval execution record.');
       return;
     }
     const toolUseDir = path.join(sessionPath, 'tool-use');
@@ -513,20 +537,36 @@ export class PausedToolService {
     try {
       matchingFileName = fs
         .readdirSync(toolUseDir)
-        .find(fileName => fileName.endsWith('.json') && fileName.includes(`_${entry.id}`));
+        .find(fileName => fileName.endsWith(`_${entry.id}.json`));
     } catch (error: any) {
       if (error?.code === 'ENOENT') {
+        if (requireRecord)
+          throw new Error('Manager decision requires the original approval execution record.');
         return;
       }
       throw error;
     }
     if (!matchingFileName) {
+      if (requireRecord)
+        throw new Error('Manager decision requires the original approval execution record.');
       return;
     }
     const toolUseFilePath = path.join(toolUseDir, matchingFileName);
 
     const raw = fs.readFileSync(toolUseFilePath, 'utf8');
     const parsed = JSON.parse(raw) as Record<string, any>;
+    if (
+      requireRecord &&
+      (parsed.metadata?.id !== entry.id ||
+        parsed.metadata?.agentId !== entry.agentId ||
+        parsed.metadata?.sessionId !== entry.sessionId ||
+        parsed.metadata?.status !== 'pending' ||
+        (parsed.metadata?.approvalStatus != null && parsed.metadata.approvalStatus !== 'pending') ||
+        (parsed.response?.status != null && parsed.response.status !== 'pending_approval') ||
+        parsed.metadata?.completedAt != null ||
+        parsed.request?.toolName !== entry.toolName)
+    )
+      throw new Error('The original approval execution is resolved or has mismatched ownership.');
     const resolvedAt = entry.resolvedAt ?? new Date().toISOString();
     const metadata =
       parsed.metadata && typeof parsed.metadata === 'object'
@@ -536,6 +576,7 @@ export class PausedToolService {
       ...metadata,
       status: entry.status,
       approvalStatus: entry.status,
+      ...(entry.decisionActor ? { approvalDecisionActor: entry.decisionActor } : {}),
       ...(entry.chosenActionId ? { chosenActionId: entry.chosenActionId } : {}),
       isExecuting: entry.status === 'approved' && this.hasExecutionOwnerPoller(entry.id),
       resolvedAt,
@@ -1437,7 +1478,9 @@ export class PausedToolService {
     if (!userDataPath) {
       return [];
     }
-    const toolUseDirs = [path.join(userDataPath, 'sessions', sessionId, 'tool-use')];
+    const toolUseDirs = [
+      path.join(resolveSessionPath(this.storageManager, { sessionId }), 'tool-use'),
+    ];
     const restored: PendingApprovalEntry[] = [];
     try {
       for (const toolUseDir of toolUseDirs) {
@@ -1501,6 +1544,7 @@ export class PausedToolService {
       resolvedAt?: string;
       message?: string;
       chosenActionId?: string;
+      decisionActor?: ApprovalDecisionActor;
     }
   ): PendingApprovalEntry | undefined {
     const entry = this.pendingApprovals.get(toolExecutionId);
@@ -1560,6 +1604,13 @@ export class PausedToolService {
       });
     }
     return filtered;
+  }
+
+  getSessionPendingApprovals(sessionId: string | undefined): SessionPausedAction[] {
+    return this.listPendingApprovalsForSession(sessionId)
+      .filter(entry => entry.pausedType !== 'manual')
+      .sort((left, right) => Date.parse(left.requestedAt) - Date.parse(right.requestedAt))
+      .map(entry => this.toSessionPausedAction(entry));
   }
 
   getSessionPausedAction(sessionId: string | undefined): SessionPausedAction | null {
@@ -1818,7 +1869,7 @@ export class PausedToolService {
     try {
       const matches: string[] = [];
       const toolUseDirs = sessionId
-        ? [path.join(userDataPath, 'sessions', sessionId, 'tool-use')]
+        ? [path.join(resolveSessionPath(this.storageManager, { sessionId }), 'tool-use')]
         : [];
       for (const toolUseDir of toolUseDirs) {
         if (!fs.existsSync(toolUseDir)) {

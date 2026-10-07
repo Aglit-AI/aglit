@@ -18,6 +18,55 @@ test('derives stable per-device proxy ports', () => {
   assert.ok(first >= 18100 && first < 18600);
 });
 
+test('a different app hint preserves the live native session and does not bootstrap', async () => {
+  const backend = new AppiumIphoneBackend({ client: {} });
+  const existing = { sessionId: 'live-session', bundleId: 'com.apple.Preferences' };
+  backend.sessions.set('phone', existing);
+  backend.startSession = async () => { throw new Error('must not replace the live session'); };
+  assert.equal(await backend.ensureSession('phone', 'ai.aglit.mobile'), existing);
+  assert.equal(await backend.ensureSession('phone', 'com.apple.springboard'), existing);
+  clearInterval(backend.keepAliveTimer);
+});
+
+test('selector lookup and tap consume one action deadline', async () => {
+  let now = 0;
+  const calls = [];
+  const backend = new AppiumIphoneBackend({ now: () => now, client: {
+    callTool: async (name, _args, timeoutMs) => {
+      calls.push({ name, timeoutMs });
+      now += 8;
+      return { content: [{ type: 'text', text: name === 'appium_find_element'
+        ? 'Element UUID: found' : 'NATIVE_APP' }] };
+    },
+  } });
+  backend.ensureSession = async () => ({ sessionId: 'session' });
+  assert.equal((await backend.execute('phone', {
+    action: 'tap', selector: 'Tasks', timeoutMs: 25,
+  })).ok, true);
+  assert.deepEqual(calls.map(call => call.timeoutMs), [25, 17, 9]);
+  clearInterval(backend.keepAliveTimer);
+});
+
+test('an expired lookup never sends its delayed tap or recovery input', async () => {
+  let now = 0;
+  const calls = [];
+  const backend = new AppiumIphoneBackend({ now: () => now, client: {
+    callTool: async name => {
+      calls.push(name);
+      if (name === 'appium_find_element') now = 26;
+      return { content: [{ type: 'text', text: name === 'appium_find_element'
+        ? 'Element UUID: found' : 'NATIVE_APP' }] };
+    },
+  } });
+  backend.ensureSession = async () => ({ sessionId: 'session' });
+  await assert.rejects(backend.execute('phone', {
+    action: 'tap', selector: 'Tasks', timeoutMs: 25,
+  }), /deadline expired/);
+  assert.deepEqual(calls, ['appium_context', 'appium_find_element']);
+  assert.equal(backend.lastRecoveries.size, 0);
+  clearInterval(backend.keepAliveTimer);
+});
+
 test('retries only session transport failures', () => {
   assert.equal(isRecoverableSessionError(new Error('read ECONNRESET')), true);
   assert.equal(isRecoverableSessionError(new Error('fetch failed')), true);
@@ -448,7 +497,10 @@ test('repairs an explicitly rejected Appium session once on the same device', as
   assert.equal(result.ok, true);
   assert.equal(result.sessionId, 'session-2');
   assert.equal(tapCalls, 2);
-  assert.deepEqual(invalidations, [{ udid: 'phone-1', options: { resetProxy: true } }]);
+  assert.equal(invalidations.length, 1);
+  assert.equal(invalidations[0].udid, 'phone-1');
+  assert.equal(invalidations[0].options.resetProxy, true);
+  assert.ok(invalidations[0].options.timeoutMs > 0 && invalidations[0].options.timeoutMs <= 25_000);
   assert.match(backend.lastRecoveries.get('phone-1').error, /invalid session/);
 });
 
@@ -603,6 +655,17 @@ test('session recovery releases the stuck transport before deleting the Appium s
   backend.stopProxy = async () => { calls.push('stopProxy'); };
   await backend.invalidate('phone', { resetProxy: true });
   assert.deepEqual(calls, ['stopProxy', 'delete']);
+  assert.equal(backend.sessions.has('phone'), false);
+});
+
+test('session invalidation uses the caller cleanup timeout', async () => {
+  let timeout;
+  const backend = new AppiumIphoneBackend({ client: {
+    callTool: async (_name, _args, timeoutMs) => { timeout = timeoutMs; },
+  } });
+  backend.sessions.set('phone', { sessionId: 'old-session' });
+  await backend.invalidate('phone', { timeoutMs: 5000 });
+  assert.equal(timeout, 5000);
   assert.equal(backend.sessions.has('phone'), false);
 });
 

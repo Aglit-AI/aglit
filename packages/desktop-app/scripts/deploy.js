@@ -13,11 +13,18 @@ const asar = require('@electron/asar');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { resolveDesktopReleaseStorage, stageR2DesktopRelease } = require('../../../scripts/deploy/desktop-release-storage.cjs');
+const { hasReleaseArtifacts } = require('../../../scripts/deploy/release-artifact-retention.cjs');
+const {
+  assertGeneratedOutputsExcludedFromGit,
+  knownDeployDeveloperCaches,
+} = require('./utils/generated-output-git-guard.cjs');
 const {
   extensionRevisionCount,
   stageManagedExtension,
 } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
 const { validateMainFile } = require('./validate-electron-main-bundle');
+const { resolveManagedHostConcurrency } = require('./utils/managed-host-concurrency.cjs');
 const {
   prepareManagedMacSigningKeychain,
   runSecurityTool,
@@ -415,10 +422,13 @@ const MANAGED_MAC_CODEX_NATIVE_BINARY_CANDIDATE_FILES = [
 const MANAGED_MAC_UNPACKED_ROOT_ENTRY_PACKAGES = [
   '@openai/codex',
   MANAGED_MAC_CODEX_NATIVE_PACKAGE,
+  'undici',
 ];
 const MANAGED_MAC_REQUIRED_UNPACKED_ROOT_FILES = [
   path.join('@openai', 'codex', 'package.json'),
   path.join('@openai', `codex-darwin-${MANAGED_MAC_CODEX_NATIVE_ARCH}`, 'package.json'),
+  path.join('undici', 'package.json'),
+  path.join('undici', 'index.js'),
 ];
 const MANAGED_LINUX_TARGET_ARCH = (process.env.AGLIT_MANAGED_LINUX_ARCH || 'arm64').trim();
 const MANAGED_LINUX_CODEX_NATIVE_PACKAGE = `@openai/codex-linux-${MANAGED_LINUX_TARGET_ARCH}`;
@@ -619,7 +629,24 @@ function markNeverIndex(dir, { create = true } = {}) {
   }
 }
 
+function checkGeneratedOutputGitSafety() {
+  const generatedRoots = [REPO_ROOT, DESKTOP_APP_DIR].includes(DEPLOY_WORKSPACE_DIR)
+    ? [DEPLOY_STATE_DIR, DEPLOY_LOG_DIR, DEPLOY_LOCK_DIR, getReleaseDir()]
+    : [DEPLOY_WORKSPACE_DIR];
+  const snapshotChecks = [
+    ...assertGeneratedOutputsExcludedFromGit(generatedRoots),
+    ...assertGeneratedOutputsExcludedFromGit(knownDeployDeveloperCaches(os.homedir()), {
+      category: 'developer-cache',
+    }),
+  ];
+  for (const { output, gitRoot } of snapshotChecks) {
+    log(`Generated deploy output is excluded from Git snapshots: ${output} (Git root ${gitRoot}).`);
+  }
+  return snapshotChecks;
+}
+
 function prepareDeployWorkspaceDirs() {
+  checkGeneratedOutputGitSafety();
   markNeverIndex(DEPLOY_WORKSPACE_DIR);
   markNeverIndex(DEPLOY_LOCK_DIR);
   markNeverIndex(DEPLOY_STATE_DIR);
@@ -637,7 +664,10 @@ const DEPLOY_LOCK_DIR = path.join(DEPLOY_WORKSPACE_DIR, '.deploy-locks');
 const DEPLOY_LOCK_FAMILY = process.argv.includes('--managed-public-api-only')
   ? 'public-api'
   : 'desktop-app';
-const DEPLOY_LOCK_PATH = path.join(DEPLOY_LOCK_DIR, `${DEPLOY_LOCK_FAMILY}-deploy-${process.platform}.lock`);
+const DEPLOY_LOCK_PATH = path.join(
+  DEPLOY_LOCK_DIR,
+  `${DEPLOY_LOCK_FAMILY}-deploy-${process.platform}.lock`
+);
 const DEPLOY_STATE_DIR = path.join(DEPLOY_WORKSPACE_DIR, '.deploy-state');
 const SKIP_POSTDEPLOY_MARKER_PATH = path.join(DEPLOY_STATE_DIR, 'skip-postdeploy.json');
 const NX_DESKTOP_PROJECT = '@aglit-ai/desktop-app';
@@ -1600,6 +1630,28 @@ function signManagedMacBundleForTcc(appPath) {
     ].join(' '),
     { cwd: DESKTOP_APP_DIR, stdio: 'inherit' }
   );
+  // Deep signing can change native helper bytes. Bind their final hashes before
+  // sealing the outer resource closure again, without re-signing nested helpers.
+  if (refreshManagedMacNativeArtifactManifest(appPath)) {
+    run(
+      [
+        'codesign',
+        '--force',
+        '--options',
+        'runtime',
+        '--timestamp=none',
+        '--entitlements',
+        quote(entitlementsPath),
+        ...(codesignKeychain && fs.existsSync(codesignKeychain)
+          ? ['--keychain', quote(codesignKeychain)]
+          : []),
+        '--sign',
+        quote(identity),
+        quote(appPath),
+      ].join(' '),
+      { cwd: DESKTOP_APP_DIR, stdio: 'inherit' }
+    );
+  }
   run(`codesign --verify --deep --strict --verbose=2 ${quote(appPath)}`, {
     cwd: DESKTOP_APP_DIR,
     stdio: 'inherit',
@@ -1609,6 +1661,56 @@ function signManagedMacBundleForTcc(appPath) {
   if (/Signature=adhoc/i.test(signature) || !/TeamIdentifier=8DVJD3J343/.test(signature)) {
     throw new Error(`Managed macOS bundle did not retain Developer ID signing:\n${signature}`);
   }
+  return true;
+}
+
+function refreshManagedMacNativeArtifactManifest(appPath) {
+  // Deep signing may change helpers. Refresh an existing compatibility copy before
+  // the final outer seal so guest reconstruction copies the exact signed bytes.
+  const compatibilityBin = path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked', 'bin');
+  const compatibilityUpdated = fs.existsSync(compatibilityBin)
+    ? synchronizeManagedMacCompatibilityBin(appPath)
+    : false;
+  const nativeRoot = path.join(
+    appPath,
+    'Contents',
+    'Resources',
+    'app.asar.unpacked',
+    'dist-electron',
+    'desktop-app'
+  );
+  const buildInfoPath = path.join(nativeRoot, 'build-info.json');
+  if (!fs.existsSync(buildInfoPath)) return compatibilityUpdated;
+  const buildInfo = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
+  const requiredPaths = [
+    'bin/screen-capture-helper',
+    'bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper',
+  ];
+  const files = Array.isArray(buildInfo.files) ? buildInfo.files : [];
+  const nativeFiles = requiredPaths.map(relativePath => {
+    const artifact = path.join(nativeRoot, relativePath);
+    return {
+      path: relativePath,
+      sha256: computeFileSha256(artifact),
+      bytes: fs.statSync(artifact).size,
+    };
+  });
+  if (
+    nativeFiles.every(actual => {
+      const matching = files.filter(entry => entry.path === actual.path);
+      return (
+        matching.length === 1 &&
+        matching[0].sha256 === actual.sha256 &&
+        matching[0].bytes === actual.bytes
+      );
+    })
+  )
+    return compatibilityUpdated;
+  buildInfo.files = [
+    ...files.filter(entry => !requiredPaths.includes(entry.path)),
+    ...nativeFiles,
+  ].sort((left, right) => left.path.localeCompare(right.path));
+  fs.writeFileSync(buildInfoPath, `${JSON.stringify(buildInfo, null, 2)}\n`, 'utf8');
   return true;
 }
 
@@ -4452,6 +4554,29 @@ async function validateManagedMacBundle({ releaseDir }) {
   await assertNoPersonalIdentifiers({ releaseDir });
   assertManagedMacBundlePtySpawns(getManagedMacAppPath(releaseDir));
   assertManagedMacBundleStorageWorkerStarts(getManagedMacAppPath(releaseDir));
+  assertManagedMacBundleSdkLoads(getManagedMacAppPath(releaseDir));
+}
+
+function assertManagedMacBundleSdkLoads(appPath) {
+  const runtime = resolveManagedMacPtyRuntime(appPath);
+  if (!runtime) throw new Error('Managed macOS bundle has no standalone Node runtime');
+  const sdkPath = path.resolve(
+    path.dirname(runtime.nodePath), '../../node_modules/@aglit-ai/sdk/dist/index.js'
+  );
+  const result = spawnSync(runtime.nodePath, [
+    '-e',
+    "const sdk = require(process.argv[1]); if (typeof sdk.executeTool !== 'function') throw new Error('Chat SDK executeTool is unavailable');",
+    sdkPath,
+  ], {
+    encoding: 'utf8',
+    timeout: 10000,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, NODE_PATH: '' },
+  });
+  if (result.status !== 0) {
+    throw new Error(`Managed macOS packaged Chat SDK failed: ${String(result.stderr || result.error || result.status).trim()}`);
+  }
+  success('Managed macOS packaged Chat SDK load check passed');
 }
 
 function resolveManagedMacPtyRuntime(appPath) {
@@ -4610,6 +4735,26 @@ function buildManagedFastPathArtifacts({
   // needs to discard the changed-file graph.
   const targetChangedFiles =
     !hasStampedBuildBaseline && !useUnpackedRuntimeOnly ? null : changedFiles;
+
+  // Warm committed-source trees can reuse types/dist while ignored generated source
+  // imports are absent. Electron bundles the source entry, so materialize those imports
+  // from canonical schemas even when the workspace package build graph is unchanged.
+  const generatedTypeSources = [
+    'desktop-api-types.ts',
+    'public-api-types.ts',
+    'runtime-api-types.ts',
+    'tool-builder-input.ts',
+    'tool-ids.ts',
+    'tool-schemas.ts',
+    'docs-examples.ts',
+  ];
+  if (
+    generatedTypeSources.some(
+      filename => !fs.existsSync(path.join(REPO_ROOT, 'packages/types/src/generated', filename))
+    )
+  ) {
+    run('pnpm --filter @aglit-ai/types run generate:interfaces', { env, cwd: REPO_ROOT });
+  }
 
   if (
     !shouldRunManagedWorkspacePackageBuilds(targetChangedFiles, {
@@ -5747,16 +5892,53 @@ function rewriteExternalResourceSymlinks(appPath) {
 function overlayManagedMacRuntimeResources(deltaApp, sealedApp) {
   const sourceResources = path.join(deltaApp, 'Contents', 'Resources');
   const targetResources = path.join(sealedApp, 'Contents', 'Resources');
-  // Replace each supplied subtree, preserving only resources absent from the delta.
-  // Workspace permissions/prompts and extension versions must travel with the new runtime.
-  for (const entry of fs.readdirSync(sourceResources)) {
-    const target = path.join(targetResources, entry);
+  const replace = (source, target) => {
     fs.rmSync(target, { recursive: true, force: true });
-    fs.cpSync(path.join(sourceResources, entry), target, {
-      recursive: true,
-      verbatimSymlinks: true,
-    });
+    fs.cpSync(source, target, { recursive: true, verbatimSymlinks: true });
+  };
+  // A runtime delta supplies selected dependencies, not the complete ASAR-unpacked closure.
+  // Replace supplied packages atomically while retaining the baseline's other dependencies.
+  const overlayNodeModules = (source, target) => {
+    fs.mkdirSync(target, { recursive: true });
+    for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+      const sourceEntry = path.join(source, entry.name);
+      const targetEntry = path.join(target, entry.name);
+      if (entry.name.startsWith('@') && entry.isDirectory()) {
+        overlayNodeModules(sourceEntry, targetEntry);
+      } else {
+        replace(sourceEntry, targetEntry);
+      }
+    }
+  };
+  // Workspace permissions/prompts and extension versions still replace their complete subtree.
+  for (const entry of fs.readdirSync(sourceResources)) {
+    const source = path.join(sourceResources, entry);
+    const target = path.join(targetResources, entry);
+    if (entry === 'app.asar.unpacked') {
+      fs.mkdirSync(target, { recursive: true });
+      for (const runtimeEntry of fs.readdirSync(source)) {
+        const sourceRuntime = path.join(source, runtimeEntry);
+        const targetRuntime = path.join(target, runtimeEntry);
+        if (runtimeEntry === 'node_modules') {
+          overlayNodeModules(sourceRuntime, targetRuntime);
+        } else {
+          replace(sourceRuntime, targetRuntime);
+        }
+      }
+    } else {
+      replace(source, target);
+    }
   }
+}
+
+function synchronizeManagedMacCompatibilityBin(appPath) {
+  const unpacked = path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked');
+  const canonical = path.join(unpacked, 'dist-electron', 'desktop-app', 'bin');
+  if (!fs.existsSync(canonical)) return false;
+  const compatibility = path.join(unpacked, 'bin');
+  fs.rmSync(compatibility, { recursive: true, force: true });
+  fs.cpSync(canonical, compatibility, { recursive: true, verbatimSymlinks: true });
+  return true;
 }
 
 function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
@@ -5786,6 +5968,9 @@ function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
   }
   overlayManagedMacRuntimeResources(unpackedDeltaAppPath, sealedApp);
   rewriteExternalResourceSymlinks(sealedApp);
+  // Older controllers attest helpers at this root. Include it before signing;
+  // adding it only in the guest invalidates the deployer-sealed resource closure.
+  synchronizeManagedMacCompatibilityBin(sealedApp);
   if (!signManagedMacBundleForTcc(sealedApp)) {
     fs.rmSync(sealedApp, { recursive: true, force: true });
     return null;
@@ -5837,7 +6022,13 @@ async function prepareManagedMacFastPayload({
       'dist-electron',
       sqliteRuntimeRelativeDir
     );
-    const sqliteRuntimeFiles = ['sqlite-storage-worker.cjs', 'sqlite-task-list-index.cjs'];
+    const sqliteRuntimeFiles = [
+      'sqlite-storage-worker.cjs',
+      'sqlite-task-list-index.cjs',
+      'sqlite-task-discovery-index.cjs',
+      'sqlite-storage-revisions.cjs',
+      'sqlite-email-routing-index.cjs',
+    ];
     const hasSqliteRuntime = () =>
       sqliteRuntimeFiles.every(filename =>
         fs.existsSync(path.join(stagedSqliteRuntimeDir, filename))
@@ -5891,13 +6082,11 @@ async function prepareManagedMacFastPayload({
     // SDK transport is part of every runtime candidate, even when the changed-file set
     // contains only Electron/API/UI code or comes from cached build outputs.
     stageManagedMacSdkRuntime(unpackedDir);
+    stageManagedMacTypesRuntime(unpackedDir);
     // A runtime candidate must be self-describing at the native boundary. Carry unchanged signed
     // helpers from the packaged baseline instead of relying on guest-side inference/merging, then
     // bind build-info.json to the exact bytes in this payload.
-    if (
-      !forceRebuild &&
-      !shouldRunManagedDesktopTarget('build-screen-capture-helper', changedFiles)
-    ) {
+    if (!shouldRunManagedDesktopTarget('build-screen-capture-helper', changedFiles)) {
       const payloadBinDir = path.join(unpackedDir, 'dist-electron', 'desktop-app', 'bin');
       const reusableBundle = tryReuseManagedMacBundle({ allowDirtyWorkingTree: true });
       const findSignedNativeHelperRuntimeRoot = appPath =>
@@ -6945,6 +7134,49 @@ function validatePreparedManagedMacSdkRuntime(
   }
 }
 
+function fingerprintManagedMacTypesPackage(packageDir) {
+  for (const relative of ['package.json', 'dist/index.js', 'dist/employee-task-delegation.js', 'schema/runtime-api.openapi.yaml']) {
+    if (!fs.existsSync(path.join(packageDir, relative))) {
+      throw new Error(`Managed macOS types package is incomplete: ${path.join(packageDir, relative)}`);
+    }
+  }
+  const hash = crypto.createHash('sha256');
+  const visit = relative => {
+    const absolute = path.join(packageDir, relative);
+    if (fs.statSync(absolute).isDirectory()) {
+      for (const name of fs.readdirSync(absolute).sort()) visit(path.join(relative, name));
+    } else {
+      hash.update(relative);
+      hash.update('\0');
+      hash.update(fs.readFileSync(absolute));
+      hash.update('\0');
+    }
+  };
+  for (const relative of ['package.json', 'dist', 'schema']) visit(relative);
+  return hash.digest('hex');
+}
+
+function stageManagedMacTypesRuntime(unpackedRootDir, sourceDir = path.join(REPO_ROOT, 'packages', 'types')) {
+  const sourceFingerprint = fingerprintManagedMacTypesPackage(sourceDir);
+  const target = path.join(unpackedRootDir, 'node_modules', '@aglit-ai', 'types');
+  fs.rmSync(target, { recursive: true, force: true });
+  fs.mkdirSync(target, { recursive: true });
+  fs.copyFileSync(path.join(sourceDir, 'package.json'), path.join(target, 'package.json'));
+  for (const relative of ['dist', 'schema']) {
+    fs.cpSync(path.join(sourceDir, relative), path.join(target, relative), { recursive: true });
+  }
+  if (fingerprintManagedMacTypesPackage(target) !== sourceFingerprint) {
+    throw new Error('Managed macOS staged types changed during packaging; prepare a fresh runtime delta.');
+  }
+}
+
+function validatePreparedManagedMacTypesRuntime(unpackedRootDir, sourceDir = path.join(REPO_ROOT, 'packages', 'types')) {
+  const target = path.join(unpackedRootDir, 'node_modules', '@aglit-ai', 'types');
+  if (fingerprintManagedMacTypesPackage(target) !== fingerprintManagedMacTypesPackage(sourceDir)) {
+    throw new Error('Prepared managed macOS runtime delta contains stale types. Prepare a fresh runtime delta before retrying.');
+  }
+}
+
 function copyManagedMacUnpackedRootNodeModules(unpackedRootDir) {
   const nodeModulesRoot = path.join(unpackedRootDir, 'node_modules');
   const searchRoots = [DESKTOP_APP_DIR, REPO_ROOT];
@@ -7408,6 +7640,9 @@ function reusePreparedManagedFastPayloads({ hosts, preferUnpackedRuntimeOnly = f
       );
     }
     validatePreparedManagedMacSdkRuntime(
+      path.join(MANAGED_FAST_MAC_RUNTIME_APP_PATH, 'Contents', 'Resources', 'app.asar.unpacked')
+    );
+    validatePreparedManagedMacTypesRuntime(
       path.join(MANAGED_FAST_MAC_RUNTIME_APP_PATH, 'Contents', 'Resources', 'app.asar.unpacked')
     );
     log(
@@ -8067,6 +8302,7 @@ async function packageManagedMacBundle({
     throw new Error(`Managed rollout bundle missing: ${appPath}`);
   }
 
+  syncManagedChromeExtensionResources(path.join(appPath, 'Contents', 'Resources'));
   verifyManagedBundleIsolation(appPath, { stripSource: true });
   await validateManagedMacBundle({ releaseDir });
   writeManagedMacBundleMetadata({
@@ -8947,9 +9183,12 @@ async function deployManagedHosts({
     hostQueuesByKey.set(hostKey, queue);
   });
   const hostQueues = [...hostQueuesByKey.values()];
-  const concurrency = Math.max(1, hostQueues.length);
+  const concurrency = resolveManagedHostConcurrency(
+    hostQueues.length,
+    process.env.AGLIT_MANAGED_HOST_CONCURRENCY
+  );
   log(
-    `Deploying ${hosts.length} managed target(s) across ${hostQueues.length} host(s) in parallel (host-level concurrency=${concurrency})`
+    `Deploying ${hosts.length} managed target(s) across ${hostQueues.length} host(s) with bounded parallelism (host-level concurrency=${concurrency})`
   );
   let cursor = 0;
   const failures = [];
@@ -8995,44 +9234,47 @@ async function deployManagedHosts({
   return results;
 }
 
-function syncManagedDeviceRegistryToKv({ isDryRun = false } = {}) {
+function managedDeviceKvSyncArgs(script, { isDryRun = false, deviceId = null } = {}) {
+  return [
+    'pnpm',
+    '--filter',
+    '@aglit-ai/public-api',
+    'exec',
+    'node',
+    script,
+    ...(deviceId ? ['--device-id', deviceId] : []),
+    ...(isDryRun ? ['--dry-run'] : []),
+  ];
+}
+
+function syncManagedDeviceRegistryToKv({ isDryRun = false, deviceId = null } = {}) {
   if (!isDryRun) process.env.CLOUDFLARE_API_TOKEN = resolveCloudflareApiToken();
   if (!fs.existsSync(MANAGED_DEVICE_REGISTRY_SYNC_SCRIPT_PATH)) {
     throw new Error(
       `Managed device registry sync script not found: ${MANAGED_DEVICE_REGISTRY_SYNC_SCRIPT_PATH}`
     );
   }
-  const command = [
-    'pnpm',
-    '--filter',
-    '@aglit-ai/public-api',
-    'exec',
-    'node',
-    'scripts/sync-managed-device-registry-to-kv.mjs',
-    ...(isDryRun ? ['--dry-run'] : []),
-  ]
+  const command = managedDeviceKvSyncArgs('scripts/sync-managed-device-registry-to-kv.mjs', {
+    isDryRun,
+    deviceId,
+  })
     .map(quote)
     .join(' ');
   log(`Syncing managed device registry to KV${isDryRun ? ' (dry run)' : ''}...`);
   run(command, { stdio: 'inherit', cwd: REPO_ROOT });
 }
 
-function syncModelCompanyAllowlistToKv({ isDryRun = false } = {}) {
+function syncModelCompanyAllowlistToKv({ isDryRun = false, deviceId = null } = {}) {
   if (!isDryRun) process.env.CLOUDFLARE_API_TOKEN = resolveCloudflareApiToken();
   if (!fs.existsSync(MODEL_COMPANY_ALLOWLIST_SYNC_SCRIPT_PATH)) {
     throw new Error(
       `Model company allowlist sync script not found: ${MODEL_COMPANY_ALLOWLIST_SYNC_SCRIPT_PATH}`
     );
   }
-  const command = [
-    'pnpm',
-    '--filter',
-    '@aglit-ai/public-api',
-    'exec',
-    'node',
-    'scripts/sync-model-company-allowlist-to-kv.mjs',
-    ...(isDryRun ? ['--dry-run'] : []),
-  ]
+  const command = managedDeviceKvSyncArgs('scripts/sync-model-company-allowlist-to-kv.mjs', {
+    isDryRun,
+    deviceId,
+  })
     .map(quote)
     .join(' ');
   log(`Syncing model proxy allowlist to KV${isDryRun ? ' (dry run)' : ''}...`);
@@ -9892,6 +10134,7 @@ This command will:
 2. Either:
    - legacy mode: bump version, package installers, publish GitHub releases, push git tags
    - managed mode: do the same release publish flow, then deploy that packaged mac app to managed guest VMs
+Set AGLIT_DESKTOP_RELEASE_STORAGE=github (default) or r2 for full app installer uploads.
 3. Validate packaged artifacts for leaked credentials and personal identifiers
 
 	Requirements:
@@ -10164,6 +10407,7 @@ function findLatestCompletedCommittedSourceCommit(committedSourceRoot, sourceCom
     .filter(
       manifest =>
         manifest?.status === 'completed' &&
+        manifest.runtimeBuildCompleted === true &&
         typeof manifest.sourceCommit === 'string' &&
         manifest.sourceCommit.trim().length > 0
     )
@@ -10262,7 +10506,10 @@ function isCommittedSourceCacheResumable({
   if (
     !manifest ||
     manifest.schemaVersion !== COMMITTED_SOURCE_CACHE_SCHEMA_VERSION ||
-    manifest.status !== 'preparing' ||
+    !(
+      manifest.status === 'preparing' ||
+      (manifest.status === 'failed' && manifest.dependenciesStatus === 'completed')
+    ) ||
     manifest.cacheProvenanceHash !== provenanceHash ||
     manifest.sourceCommit !== sourceCommit ||
     manifest.sourceTree !== sourceTree ||
@@ -10348,6 +10595,21 @@ async function acquireCommittedSourceCacheLock(lockPath) {
   }
 }
 
+function isCommittedSourceCacheInUse(stageRoot) {
+  const lockPath = `${stageRoot}.lock`;
+  if (!fs.existsSync(lockPath)) return false;
+  try {
+    const owner = JSON.parse(fs.readFileSync(path.join(lockPath, 'owner.json'), 'utf8'));
+    const pid = Number(owner?.pid);
+    // Preserve initializing or unrecognized locks and every live process.
+    if (!isPositiveInteger(pid) || processExists(pid)) return true;
+    fs.rmSync(lockPath, { recursive: true, force: true });
+    return false;
+  } catch {
+    return fs.existsSync(lockPath);
+  }
+}
+
 function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
   if (!fs.existsSync(committedSourceRoot)) {
     return;
@@ -10367,11 +10629,10 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
       };
     })
     .sort((left, right) => right.mtimeMs - left.mtimeMs);
-  const retainedSources = new Set([activeStageId]);
+  const retainedSources = new Set();
   const reusableStages = stages
     .filter(
       ({ entry, stageRoot, manifest }) =>
-        entry.name !== activeStageId &&
         entry.name.startsWith('cache-') &&
         (manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed') &&
         fs.existsSync(path.join(stageRoot, 'source', 'node_modules'))
@@ -10379,71 +10640,57 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
     .sort(
       (left, right) =>
         Number(right.manifest?.status === 'completed') -
-          Number(left.manifest?.status === 'completed') || right.mtimeMs - left.mtimeMs
+          Number(left.manifest?.status === 'completed') ||
+        Number(right.entry.name === activeStageId) - Number(left.entry.name === activeStageId) ||
+        right.mtimeMs - left.mtimeMs
     );
   for (const { entry } of reusableStages.slice(0, COMMITTED_SOURCE_CACHE_ENTRIES_TO_KEEP)) {
     retainedSources.add(entry.name);
   }
-  const detachedRemovalPaths = [];
+  let removed = 0;
   for (const { entry, stageRoot } of stages) {
-    // Public and desktop rollouts can build concurrently. The per-stage lock stays
-    // held throughout install/build/deploy, so never detach another active source.
-    if (fs.existsSync(`${stageRoot}.lock`)) {
-      continue;
+    // Claim the same lock as installers before touching payloads. A check alone
+    // races another deploy acquiring the stage between the check and deletion.
+    if (isCommittedSourceCacheInUse(stageRoot)) continue;
+    const lockPath = `${stageRoot}.lock`;
+    try {
+      fs.mkdirSync(lockPath);
+      fs.writeFileSync(
+        path.join(lockPath, 'owner.json'),
+        JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() })
+      );
+    } catch (error) {
+      if (error.code === 'EEXIST') continue;
+      throw error;
     }
-    if (!retainedSources.has(entry.name)) {
-      const sourceRoot = path.join(stageRoot, 'source');
-      if (fs.existsSync(sourceRoot)) {
-        const detachedSourceRoot = path.join(
-          stageRoot,
-          `.source-prune-${process.pid}-${Date.now()}`
-        );
-        try {
-          fs.renameSync(sourceRoot, detachedSourceRoot);
-          detachedRemovalPaths.push(detachedSourceRoot);
-        } catch (error) {
-          warn(`Unable to detach stale committed-source payload ${sourceRoot}: ${error.message}`);
-        }
+    try {
+      if (hasReleaseArtifacts(stageRoot)) continue;
+      const removalPaths = [
+        path.join(stageRoot, 'source.tar'),
+        path.join(stageRoot, '.pnpm-install-store'),
+        // Cache hits predate the archive exclusions; strip their unused assets too.
+        path.join(stageRoot, 'source', 'docs'),
+        path.join(stageRoot, 'source', 'test-coverage-reports'),
+      ];
+      if (!retainedSources.has(entry.name)) removalPaths.push(path.join(stageRoot, 'source'));
+      for (const child of fs.readdirSync(stageRoot)) {
+        if (child.startsWith('.source-prune-')) removalPaths.push(path.join(stageRoot, child));
       }
-    }
-    for (const child of fs.readdirSync(stageRoot, { withFileTypes: true })) {
-      if (child.name.startsWith('.source-prune-')) {
-        detachedRemovalPaths.push(path.join(stageRoot, child.name));
+      for (const target of removalPaths) {
+        if (!fs.existsSync(target)) continue;
+        fs.rmSync(target, { recursive: true, force: true });
+        removed += 1;
       }
-    }
-    const sourceTarPath = path.join(stageRoot, 'source.tar');
-    if (fs.existsSync(sourceTarPath)) {
-      detachedRemovalPaths.push(sourceTarPath);
+    } finally {
+      fs.rmSync(lockPath, { recursive: true, force: true });
     }
   }
-  if (detachedRemovalPaths.length === 0) {
-    return;
-  }
-  const uniqueRemovalPaths = [...new Set(detachedRemovalPaths)];
-  const removalScript = `
-const fs = require('node:fs');
-const paths = JSON.parse(process.argv[1]);
-Promise.all(paths.map(target => fs.promises.rm(target, { recursive: true, force: true })))
-  .then(() => process.exit(0))
-  .catch(() => process.exit(1));
-`;
-  const removalArgs = [process.execPath, '-e', removalScript, JSON.stringify(uniqueRemovalPaths)];
-  const command = process.platform === 'win32' ? removalArgs.shift() : 'nice';
-  const args = process.platform === 'win32' ? removalArgs : ['-n', '20', ...removalArgs];
-  const cleanup = spawn(command, args, {
-    detached: true,
-    stdio: 'ignore',
-    env: deployCommandEnv(process.env),
-  });
-  cleanup.unref();
-  log(
-    `Detached ${uniqueRemovalPaths.length} stale committed-source payload(s) for low-priority cleanup.`
-  );
+  if (removed) log(`Removed ${removed} stale committed-source payload(s) before continuing.`);
 }
 
 function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completedEntriesToKeep = 1) {
   if (!fs.existsSync(committedSourceRoot)) {
-    return { removed: 0, retained: 0, skippedLocked: 0 };
+    return { removed: 0, retained: 0, skippedLocked: 0, retainedArtifacts: 0 };
   }
   const keepCount = Math.max(0, Number.parseInt(String(completedEntriesToKeep), 10) || 0);
   const stages = fs
@@ -10459,36 +10706,71 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
         mtimeMs: fs.statSync(stageRoot).mtimeMs,
       };
     })
-    .sort((left, right) => right.mtimeMs - left.mtimeMs);
+    .sort(
+      (left, right) =>
+        Number(right.manifest?.status === 'completed') -
+          Number(left.manifest?.status === 'completed') || right.mtimeMs - left.mtimeMs
+    );
   let retained = 0;
   let removed = 0;
   let skippedLocked = 0;
+  let retainedArtifacts = 0;
   for (const { stageRoot, manifest } of stages) {
-    if (fs.existsSync(`${stageRoot}.lock`)) {
+    if (isCommittedSourceCacheInUse(stageRoot)) {
       skippedLocked += 1;
       continue;
     }
-    const retainCompleted = manifest?.status === 'completed' && retained < keepCount;
-    if (retainCompleted) {
-      retained += 1;
+    const lockPath = `${stageRoot}.lock`;
+    try {
+      fs.mkdirSync(lockPath);
+      fs.writeFileSync(
+        path.join(lockPath, 'owner.json'),
+        JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() })
+      );
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      skippedLocked += 1;
       continue;
     }
-    const sourceRoot = path.join(stageRoot, 'source');
-    if (fs.existsSync(sourceRoot)) {
-      fs.rmSync(sourceRoot, { recursive: true, force: true });
-      removed += 1;
+    try {
+      if (hasReleaseArtifacts(stageRoot)) { retainedArtifacts += 1; continue; }
+      for (const unused of [
+        '.pnpm-install-store',
+        'source.tar',
+        'source/docs',
+        'source/test-coverage-reports',
+      ]) {
+        fs.rmSync(path.join(stageRoot, unused), { recursive: true, force: true });
+      }
+      const sourceRoot = path.join(stageRoot, 'source');
+      const retainCompleted =
+        (manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed') &&
+        fs.existsSync(path.join(sourceRoot, 'node_modules')) &&
+        retained < keepCount;
+      if (retainCompleted) {
+        retained += 1;
+        continue;
+      }
+      if (fs.existsSync(sourceRoot)) {
+        fs.rmSync(sourceRoot, { recursive: true, force: true });
+        removed += 1;
+      }
+      fs.rmSync(path.join(stageRoot, 'source.tar'), { force: true });
+    } finally {
+      fs.rmSync(lockPath, { recursive: true, force: true });
     }
-    fs.rmSync(path.join(stageRoot, 'source.tar'), { force: true });
   }
-  return { removed, retained, skippedLocked };
+  return { removed, retained, skippedLocked, retainedArtifacts };
 }
 
 // Mac capture and retention helpers must match the overlaid shell driver tooling revision.
 // Refresh these on cache hits too, so a removed/stale helper cannot survive validation.
 function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
   return [
+    'packages/desktop-app/scripts/utils/generated-output-git-guard.cjs',
     'scripts/deploy/managed-macos-tcc.py',
     'scripts/deploy/managed-chrome-extension-version.cjs',
+    'scripts/deploy/release-artifact-retention.cjs',
     'scripts/deploy/managed-macos-deploy-retention.py',
     'scripts/deploy/managed-production-access.cjs',
     'scripts/deploy/cloudflare-deploy-auth.cjs',
@@ -10506,8 +10788,23 @@ function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
   });
 }
 
+function readCommittedDeployTooling({ repoRoot, sourceCommit }) {
+  const revision = execFileSync('git', ['rev-parse', '--verify', sourceCommit + '^{commit}'], {
+    cwd: repoRoot, encoding: 'utf8',
+  }).trim();
+  const read = repoPath => execFileSync('git', ['show', revision + ':' + repoPath], {
+    cwd: repoRoot, maxBuffer: 64 * 1024 * 1024,
+  });
+  return {
+    revision,
+    deployScript: read('packages/desktop-app/scripts/deploy.js'),
+    buildInfoScript: read('packages/desktop-app/scripts/write-build-info.js'),
+    remoteMacDeployScript: read('scripts/deploy/deploy-remote-mac-app.sh'),
+  };
+}
+
 async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadata }) {
-  const orchestratorCommit = runGit('git rev-parse HEAD');
+  const launcherCommit = runGit('git rev-parse HEAD');
   const requestedSourceCommit =
     normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION) || getCurrentCommitSha();
   const sourceCommit = execFileSync(
@@ -10517,6 +10814,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
   ).trim();
   const sourceBranch = getCurrentBranch();
   const committedSourceRoot = path.join(DEPLOY_STATE_DIR, 'committed-source');
+  pruneCommittedSourcePayloads(committedSourceRoot, null);
   const requestedBaseCommit = normalizeOptionalString(process.env.AGLIT_DEPLOY_BASE_REVISION);
   const latestCompletedSourceCommit = findLatestCompletedCommittedSourceCommit(
     committedSourceRoot,
@@ -10558,21 +10856,13 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
   const deployScriptRepoPath = 'packages/desktop-app/scripts/deploy.js';
   const buildInfoScriptRepoPath = 'packages/desktop-app/scripts/write-build-info.js';
   const remoteMacDeployScriptRepoPath = 'scripts/deploy/deploy-remote-mac-app.sh';
-  const orchestratorDeployScript = execFileSync(
-    'git',
-    ['show', `${orchestratorCommit}:${deployScriptRepoPath}`],
-    { cwd: REPO_ROOT, maxBuffer: 64 * 1024 * 1024 }
-  );
-  const orchestratorBuildInfoScript = execFileSync(
-    'git',
-    ['show', `${orchestratorCommit}:${buildInfoScriptRepoPath}`],
-    { cwd: REPO_ROOT, maxBuffer: 64 * 1024 * 1024 }
-  );
-  const orchestratorRemoteMacDeployScript = execFileSync(
-    'git',
-    ['show', `${orchestratorCommit}:${remoteMacDeployScriptRepoPath}`],
-    { cwd: REPO_ROOT, maxBuffer: 64 * 1024 * 1024 }
-  );
+  // Caller, adapters, and support helpers must share the release's contracts.
+  // The launcher's checkout can be older than an explicitly requested release.
+  const tooling = readCommittedDeployTooling({ repoRoot: REPO_ROOT, sourceCommit });
+  const orchestratorCommit = tooling.revision;
+  const orchestratorDeployScript = tooling.deployScript;
+  const orchestratorBuildInfoScript = tooling.buildInfoScript;
+  const orchestratorRemoteMacDeployScript = tooling.remoteMacDeployScript;
   const orchestratorDeployScriptSha256 = crypto
     .createHash('sha256')
     .update(orchestratorDeployScript)
@@ -10732,6 +11022,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       baseCommit,
       changedFiles,
       sourceRoot,
+      launcherCommit,
       orchestratorCommit,
       toolingOverlay: {
         remoteMacSupportScripts,
@@ -10794,6 +11085,12 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
             '@aglit-ai/desktop-app...',
             '--filter',
             '@aglit-ai/public-api...',
+            // These default exporters are build prerequisites rather than desktop runtime
+            // dependencies, so include their workspace dependency closures explicitly.
+            '--filter',
+            '@aglit-ai/aglit-workspace...',
+            '--filter',
+            '@aglit-ai/enterprise-workspace...',
             ...installPlatformArgs,
             '--store-dir',
             disposableStoreRoot,
@@ -10829,6 +11126,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       AGLIT_MANAGED_EXTENSION_REVISION_COUNT: extensionRevisionCount(REPO_ROOT, sourceCommit),
       AGLIT_DEPLOY_SOURCE_BRANCH: sourceBranch,
       AGLIT_DEPLOY_SOURCE_MANIFEST: manifestPath,
+      AGLIT_DEPLOY_SOURCE_GIT_ROOT: REPO_ROOT,
       AGLIT_MANAGED_FAST_REUSE_BUILD: '0',
       ...(Array.isArray(changedFiles)
         ? { AGLIT_MANAGED_ROLLOUT_CHANGED_FILES: JSON.stringify(changedFiles) }
@@ -10850,6 +11148,22 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     });
     manifest.completedAt = new Date().toISOString();
     manifest.status = child.status === 0 ? 'completed' : 'failed';
+    // Publishing web assets proves no API/Electron build provenance. Retain a prior runtime
+    // proof for this exact cache, but never promote a public-only or dry-run cache into one.
+    manifest.runtimeBuildCompleted =
+      child.status === 0 &&
+      (manifest.runtimeBuildCompleted === true ||
+        !args.some(arg =>
+          [
+            '--managed-public-api-only',
+            '--dry-run',
+            '-n',
+            '--scan-only',
+            '--runtime-assets-only',
+            '--models-only',
+            '--runtime-tools-only',
+          ].includes(arg)
+        ));
     manifest.exitCode = child.status;
     fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
     if (child.error) {
@@ -10867,6 +11181,12 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
 async function main() {
   const args = process.argv.slice(2);
 
+  if (args.includes('--check-generated-output-git-safety')) {
+    checkGeneratedOutputGitSafety();
+    success('Generated deploy output Git snapshot safety check passed.');
+    return;
+  }
+
   if (args.includes('--prune-committed-source-cache')) {
     const keepIndex = args.indexOf('--keep-completed-committed-source-cache');
     const keepCount = keepIndex >= 0 ? args[keepIndex + 1] : 1;
@@ -10875,7 +11195,7 @@ async function main() {
       keepCount
     );
     success(
-      `Pruned ${result.removed} committed-source payload(s); retained ${result.retained} completed payload(s); skipped ${result.skippedLocked} locked payload(s).`
+      `Pruned ${result.removed} committed-source payload(s); retained ${result.retained} completed payload(s); skipped ${result.skippedLocked} locked payload(s); protected ${result.retainedArtifacts} release artifact stage(s).`
     );
     return;
   }
@@ -10901,7 +11221,10 @@ async function main() {
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] !== '--managed-device') continue;
     const deviceId = normalizeOptionalString(args[i + 1]);
-    if (deviceId) managedDeviceIds.push(deviceId);
+    if (!deviceId || deviceId.startsWith('--')) {
+      throw new Error('--managed-device requires an explicit device ID');
+    }
+    managedDeviceIds.push(deviceId);
   }
   const managedDeviceId = managedDeviceIds[0] || null;
   const managedTagsIndex = args.indexOf('--tags');
@@ -11093,6 +11416,9 @@ async function main() {
   }
   prepareDeployWorkspaceDirs();
 
+  const desktopReleaseStorage = resolveDesktopReleaseStorage();
+  log(`Full desktop release storage: ${desktopReleaseStorage}`);
+
   const requiresGitHubCliAuth =
     !isDryRun &&
     !managedRollout &&
@@ -11146,13 +11472,9 @@ async function main() {
     let precomputedReusableManagedBundle = null;
     if (managedRollout) {
       managedBundleMetadata = readManagedMacBundleMetadata(getReleaseDir());
-      const committedSourceRequested = Boolean(
-        normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION)
-      );
       if (
         process.env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1' &&
-        !reuseManagedFastPayload &&
-        committedSourceRequested
+        !reuseManagedFastPayload
       ) {
         await runManagedRolloutFromCommittedSource({ args, managedBundleMetadata });
         return;
@@ -11244,6 +11566,12 @@ async function main() {
                 : ['--host-id', host.hostId || host.dns]),
               '--no-install',
               '--require-signing',
+              ...(managedUnpackedRuntimeOnly &&
+              (reuseManagedFastPayload ||
+                (Array.isArray(managedRolloutChangedFiles) &&
+                  isManagedUnpackedRuntimeOnlyEligible(managedRolloutChangedFiles)))
+                ? ['--runtime-delta']
+                : []),
               ...(managedFullBundle ? ['--require-pnpm12'] : []),
             ],
             {
@@ -11450,6 +11778,9 @@ async function main() {
         ensurePublicApiRemoteAccessBuildDependencies({ env: process.env });
       }
 
+      // The desktop deploy lock still protects the shared signed payload through promotion.
+      // Network transfer and guest health waits do not consume the local build CPU budget.
+      releaseLocalHeavyDeployLease();
       const rolloutResults = await deployManagedHosts({
         hosts: rolloutHosts,
         payloadsByPlatform,
@@ -11475,7 +11806,9 @@ async function main() {
             'Running managed device registry KV sync because managed-device-registry.json changed.'
           );
         }
-        syncManagedDeviceRegistryToKv({ isDryRun: false });
+        for (const deviceId of managedDeviceIds.length ? managedDeviceIds : [null]) {
+          syncManagedDeviceRegistryToKv({ isDryRun: false, deviceId });
+        }
       } else {
         log('Skipping managed device registry KV sync; registry input did not change.');
       }
@@ -11483,7 +11816,9 @@ async function main() {
         if (skipChecks && (managedRegistryChanged || generatedWorkspacesChanged)) {
           log('Running model proxy allowlist KV sync because allowlist inputs changed.');
         }
-        syncModelCompanyAllowlistToKv({ isDryRun: false });
+        for (const deviceId of managedDeviceIds.length ? managedDeviceIds : [null]) {
+          syncModelCompanyAllowlistToKv({ isDryRun: false, deviceId });
+        }
       } else {
         log('Skipping model proxy allowlist KV sync; allowlist inputs did not change.');
       }
@@ -11632,7 +11967,14 @@ async function main() {
     // Final publish is gated on both succeeding.
     log('Running packaged smoke tests and release asset uploads in parallel...');
     const smokePromise = runPackagedSmokeTests({ version: newVersion });
-    const releaseUploadPromise = createGitHubRelease(newVersion, notesPath, { publish: false });
+    const releaseUploadPromise = desktopReleaseStorage === 'github'
+      ? createGitHubRelease(newVersion, notesPath, { publish: false })
+      : (async () => {
+          const release = await stageR2DesktopRelease({ releaseDir: getReleaseDir(), version: newVersion });
+          const runtime = await uploadRuntimeAssetsRelease({ version: newVersion, publish: false });
+          release.deferredPublishes = [runtime];
+          return release;
+        })();
 
     const [smokeResult, releaseUploadResult] = await Promise.allSettled([
       smokePromise,
@@ -11656,7 +11998,12 @@ async function main() {
       throw new Error(parallelErrors.join(' | '));
     }
 
-    publishGitHubRelease(releaseUploadResult.value.tagName, releaseUploadResult.value.repo);
+    if (desktopReleaseStorage === 'r2') {
+      assertMacReleasePublishReady(RELEASE_REPO);
+      await releaseUploadResult.value.publish();
+    } else {
+      publishGitHubRelease(releaseUploadResult.value.tagName, releaseUploadResult.value.repo);
+    }
     for (const deferred of releaseUploadResult.value.deferredPublishes || []) {
       if (!deferred || !deferred.tagName || !deferred.repo) {
         continue;
@@ -11680,7 +12027,7 @@ async function main() {
     }
 
     success(`Deployment complete! Version ${newVersion} released.`);
-    success(`View release: https://github.com/${RELEASE_REPO}/releases`);
+    success(`View release: ${releaseUploadResult.value.url}`);
   } catch (err) {
     error(`Deployment failed: ${err.message}`);
     process.exit(1);
@@ -11693,9 +12040,22 @@ if (require.main === module) {
   main();
 }
 
+function releaseLocalHeavyDeployLease(env = process.env) {
+  const signalPath = String(env.AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH || '').trim();
+  if (!signalPath) return false;
+  fs.writeFileSync(signalPath, 'desktop-local-build-complete\n');
+  log('Released local heavy-deploy CPU lease before managed host uploads.');
+  return true;
+}
+
 module.exports = {
+  findLatestCompletedCommittedSourceCommit,
+  managedDeviceKvSyncArgs,
+  releaseLocalHeavyDeployLease,
   stageManagedWindowsCodexRuntime,
   overlayManagedMacRuntimeResources,
+  synchronizeManagedMacCompatibilityBin,
+  signManagedMacBundleForTcc,
   verifyManagedBundleIsolation,
   main,
   runChecks,
@@ -11710,11 +12070,16 @@ module.exports = {
   computeManagedFastBuildSignature,
   canDeployOnlyPublicApiMainWorker,
   materializeCommittedDeploySupport,
+  readCommittedDeployTooling,
   pruneCommittedSourcePayloads,
+  isCommittedSourceCacheResumable,
+  pruneCommittedSourceCacheForDiskPressure,
   copyManagedMacUnpackedRootNodeModules,
   validateManagedMacUnpackedRootNodeModules,
   stageManagedMacSdkRuntime,
   validatePreparedManagedMacSdkRuntime,
+  stageManagedMacTypesRuntime,
+  validatePreparedManagedMacTypesRuntime,
   shouldRunManagedDesktopTarget,
   shouldIncludeManagedRendererDelta,
   startManagedDeviceHealthSampler,

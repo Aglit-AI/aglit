@@ -5,7 +5,6 @@ const chat: MiniChatDescriptor = {
   sessionId: 'chat-a',
   agentId: 'agent-a',
   deviceId: 'device-a',
-  workspaceId: 'workspace-a',
   title: 'Open chat',
   participants: [{ id: 'agent-a', name: 'A' }],
 };
@@ -19,7 +18,6 @@ describe('retainChatOnEmployeeSwitch', () => {
     expect(openChat).toHaveBeenCalledWith(chat);
     expect(openChat.mock.calls[0][0]).toMatchObject({
       deviceId: 'device-a',
-      workspaceId: 'workspace-a',
     });
   });
 
@@ -27,7 +25,7 @@ describe('retainChatOnEmployeeSwitch', () => {
     ['the same employee', chat, 'chat-a', 'device-a'],
     ['another active chat', chat, 'chat-b', 'device-b'],
     ['no active chat', chat, null, 'device-b'],
-    ['an unscoped chat', { ...chat, workspaceId: null }, 'chat-a', 'device-b'],
+    ['an unscoped chat', { ...chat, deviceId: undefined }, 'chat-a', 'device-b'],
   ])('does not register %s', (_description, descriptor, sessionId, deviceId) => {
     const openChat = jest.fn();
 
@@ -35,4 +33,10 @@ describe('retainChatOnEmployeeSwitch', () => {
 
     expect(openChat).not.toHaveBeenCalled();
   });
+});
+
+it('ignores employee selections with no device identity', () => {
+  const openChat = jest.fn();
+  retainChatOnEmployeeSwitch(chat, chat.sessionId, null, openChat);
+  expect(openChat).not.toHaveBeenCalled();
 });

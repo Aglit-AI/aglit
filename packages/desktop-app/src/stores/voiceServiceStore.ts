@@ -421,6 +421,8 @@ interface VoiceServiceState {
   _overlayCapturePending: boolean;
   _overlayCaptureUnsubscribe: (() => void) | null;
   _nativeVoiceTransportActive: boolean;
+  _nativeVoiceTransportStarting: boolean;
+  _transportGeneration: number;
   _nativeVoiceTransportUnsubscribe: (() => void) | null;
 }
 
@@ -826,12 +828,17 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     _overlayCapturePending: false,
     _overlayCaptureUnsubscribe: null,
     _nativeVoiceTransportActive: false,
+    _nativeVoiceTransportStarting: false,
+    _transportGeneration: 0,
     _nativeVoiceTransportUnsubscribe: null,
 
     // ─── Actions ──────────────────────────────────────────────────────────────
 
     connect: async () => {
       const state = get();
+      if (state._nativeVoiceTransportStarting || state._nativeVoiceTransportActive) {
+        return;
+      }
 
       // ─── IPC Bridge Mode (Overlay Window) ───────────────────────────────────
       // In overlay window, skip WebSocket creation and set up IPC listener instead.
@@ -931,6 +938,8 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       }
 
       // Mark connection as in progress BEFORE any async operations
+      const generation = state._transportGeneration;
+      const isCurrentConnection = () => get()._transportGeneration === generation;
       set({ connectionState: 'connecting', error: null, _connectionInProgress: true });
 
       try {
@@ -940,6 +949,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           const encryptionStatus = await runtimeAPI.ensureRemoteSessionEncryptionReady({
             source: 'voice-service',
           });
+          if (!isCurrentConnection()) return;
           if (!encryptionStatus.ready) {
             set({
               error:
@@ -955,10 +965,13 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         }
 
         const wsUrl = await getWebSocketUrl({ e2eEnabled });
+        if (!isCurrentConnection()) return;
         console.log('🎤 [VoiceService] Connecting to:', wsUrl);
 
         const ws = new WebSocket(wsUrl);
         ws.binaryType = 'arraybuffer';
+        // Publish pending ownership so native handoff/End can retire it before open.
+        set({ _ws: ws });
 
         await new Promise<void>((resolve, reject) => {
           const timeout = setTimeout(() => {
@@ -975,7 +988,15 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             clearTimeout(timeout);
             reject(new Error('Connection failed'));
           };
+          ws.onclose = () => {
+            clearTimeout(timeout);
+            reject(new Error('Connection failed'));
+          };
         });
+        if (!isCurrentConnection()) {
+          ws.close();
+          return;
+        }
 
         // Don't send initial config here - wait for subscribe() to send it
         // This ensures config is sent with proper wake words from subscriptions
@@ -1203,6 +1224,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
         console.log('🎤 [VoiceService] Connected');
       } catch (err: any) {
+        if (!isCurrentConnection()) return;
         const message = err?.message || 'Connection failed';
         console.error('❌ [VoiceService] Connection failed:', err);
         const state = get();
@@ -1241,7 +1263,13 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       const state = get();
       console.log('🎤 [VoiceService] Disconnecting');
 
-      set({ _shouldReconnect: false });
+      set({
+        _shouldReconnect: false,
+        _transportGeneration: state._transportGeneration + 1,
+        _ws: null,
+        _connectionInProgress: false,
+        _reconnectTimeout: null,
+      });
 
       if (state._reconnectTimeout) {
         clearTimeout(state._reconnectTimeout);
@@ -1260,13 +1288,15 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         return;
       }
 
-      if (state._nativeVoiceTransportActive) {
+      if (state._nativeVoiceTransportActive || state._nativeVoiceTransportStarting) {
         void getMobileNativeVoiceTransport()?.stop().catch(error => {
           console.warn('🎤 [VoiceService] Native voice transport stop failed:', error);
         });
         state._nativeVoiceTransportUnsubscribe?.();
         set({
           _nativeVoiceTransportActive: false,
+          _nativeVoiceTransportStarting: false,
+          _captureInProgress: false,
           _nativeVoiceTransportUnsubscribe: null,
           connectionState: 'disconnected',
           isCapturing: false,
@@ -1376,6 +1406,23 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
       const nativeTransport = getMobileNativeVoiceTransport();
       if (nativeTransport) {
+        // Native owns capture, playback and reconnects while the WebView is suspended.
+        // Retire browser ownership before awaiting auth or starting the native socket.
+        const generation = state._transportGeneration + 1;
+        if (state._reconnectTimeout) clearTimeout(state._reconnectTimeout);
+        set({
+          _transportGeneration: generation,
+          _nativeVoiceTransportStarting: true,
+          _ws: null,
+          _shouldReconnect: false,
+          _reconnectTimeout: null,
+          _closedAt4000Timestamp: null,
+          _connectionInProgress: false,
+          _lastSentConfigPayload: null,
+          _hasConfigAck: false,
+        });
+        state._ws?.close();
+        const isCurrentTransport = () => get()._transportGeneration === generation;
         try {
           console.log('🎤 [VoiceService] Starting native mobile voice transport');
           set({ error: null, connectionState: 'connecting' });
@@ -1387,6 +1434,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             const encryptionStatus = await runtimeAPI.ensureRemoteSessionEncryptionReady({
               source: 'voice-service-native',
             });
+            if (!isCurrentTransport()) return;
             if (!encryptionStatus.ready) {
               set({
                 error:
@@ -1435,6 +1483,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             buildConfigPayload(latestState, prepared.subscription, uniqueWakeWords)
           );
           const wsUrl = await getWebSocketUrl({ e2eEnabled });
+          if (!isCurrentTransport()) return;
           if (e2eEnabled && !aesKeyBase64) {
             set({
               error: 'Native voice encryption key is unavailable.',
@@ -1446,6 +1495,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
           latestState._nativeVoiceTransportUnsubscribe?.();
           const onNativeVoiceEvent = (event: Event) => {
+            if (!isCurrentTransport()) return;
             const detail = (event as CustomEvent).detail as
               | {
                   type?: string;
@@ -1488,6 +1538,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           const unsubscribeNativeVoice = () => {
             window.removeEventListener('aglit-native-voice-transport-event', onNativeVoiceEvent);
           };
+          set({ _nativeVoiceTransportUnsubscribe: unsubscribeNativeVoice });
 
           await nativeTransport.start({
             wsUrl,
@@ -1497,6 +1548,17 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             sessionId: prepared.sessionId,
             title: prepared.subscription.agentName ?? null,
           });
+          if (!isCurrentTransport()) {
+            // Native startup may finish after End's first stop request. Stop it
+            // again unless a newer native session now owns the bridge.
+            const current = get();
+            if (!current._nativeVoiceTransportStarting && !current._nativeVoiceTransportActive) {
+              await nativeTransport.stop().catch(error => {
+                console.warn('🎤 [VoiceService] Cancelled native startup cleanup failed:', error);
+              });
+            }
+            return;
+          }
 
           set({
             connectionState: 'connected',
@@ -1512,14 +1574,23 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           console.log('🎤 [VoiceService] Native mobile voice transport started');
           return;
         } catch (err: any) {
+          if (!isCurrentTransport()) return;
+          get()._nativeVoiceTransportUnsubscribe?.();
+          await nativeTransport.stop().catch(error => {
+            console.warn('🎤 [VoiceService] Native voice failure cleanup failed:', error);
+          });
+          if (!isCurrentTransport()) return;
           console.error('❌ [VoiceService] Native voice transport failed:', err);
           set({
+            _nativeVoiceTransportUnsubscribe: null,
             error: err?.message || 'Native voice transport failed',
             connectionState: 'error',
             _captureInProgress: false,
             isCapturing: false,
           });
           return;
+        } finally {
+          if (isCurrentTransport()) set({ _nativeVoiceTransportStarting: false });
         }
       }
 
@@ -1826,13 +1897,15 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         return;
       }
 
-      if (state._nativeVoiceTransportActive) {
+      if (state._nativeVoiceTransportActive || state._nativeVoiceTransportStarting) {
+        set({ _transportGeneration: state._transportGeneration + 1 });
         void getMobileNativeVoiceTransport()?.stop().catch(error => {
           console.warn('🎤 [VoiceService] Native voice transport stop failed:', error);
         });
         state._nativeVoiceTransportUnsubscribe?.();
         set({
           _nativeVoiceTransportActive: false,
+          _nativeVoiceTransportStarting: false,
           _nativeVoiceTransportUnsubscribe: null,
           connectionState: 'disconnected',
           isCapturing: false,

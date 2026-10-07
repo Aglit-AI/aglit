@@ -10,14 +10,25 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import java.text.DateFormat
+import java.util.Date
 import androidx.core.app.NotificationCompat
 
 class MobileVoiceForegroundService : Service() {
+  private var preview: Bitmap? = null
+  private var previewAt: Long = 0
+  private var previewSessionId: String? = null
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (intent?.action == ACTION_STOP) {
-      MobileVoiceSessionModule.stopActiveSessionFromNotification()
+    if (intent?.action == ACTION_STOP || intent?.action == ACTION_REMOVE) {
+      if (intent.action == ACTION_STOP) MobileVoiceSessionModule.stopActiveSessionFromNotification()
+      preview = null
+      previewSessionId = null
+      previewAt = 0
       stopForeground(STOP_FOREGROUND_REMOVE)
       stopSelf()
       return START_NOT_STICKY
@@ -25,7 +36,29 @@ class MobileVoiceForegroundService : Service() {
 
     val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "Aglit voice"
     val sessionId = intent?.getStringExtra(EXTRA_SESSION_ID)
-    val notification = buildNotification(title, sessionId)
+    if (previewSessionId != sessionId) {
+      preview = null
+      previewAt = 0
+      previewSessionId = sessionId
+    }
+    val microphoneActive = intent?.getBooleanExtra(EXTRA_MICROPHONE_ACTIVE, false) ?: false
+    val speaking = intent?.getBooleanExtra(EXTRA_SPEAKING, false) ?: false
+    intent?.getStringExtra(EXTRA_PREVIEW_JPEG)?.takeIf { it.length <= 150000 }?.let { jpeg ->
+      try {
+        val bytes = Base64.decode(jpeg, Base64.DEFAULT)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth in 1..640 && bounds.outHeight in 1..640) {
+          BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let {
+            preview = it
+            previewAt = System.currentTimeMillis()
+          }
+        }
+      } catch (_: Exception) {
+        // Display failures do not affect microphone ownership.
+      }
+    }
+    val notification = buildNotification(title, sessionId, microphoneActive, speaking)
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       startForeground(
@@ -41,7 +74,7 @@ class MobileVoiceForegroundService : Service() {
     return START_STICKY
   }
 
-  private fun buildNotification(title: String, sessionId: String?): Notification {
+  private fun buildNotification(title: String, sessionId: String?, microphoneActive: Boolean, speaking: Boolean): Notification {
     ensureChannel()
 
     val openIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
@@ -60,10 +93,22 @@ class MobileVoiceForegroundService : Service() {
       PendingIntent.FLAG_UPDATE_CURRENT or immutableFlag()
     )
 
+    val status = when {
+      speaking && microphoneActive -> "Speaking · Microphone on"
+      speaking -> "Speaking · Microphone off"
+      microphoneActive -> "Listening · Microphone on"
+      else -> "Connecting · Microphone preparing"
+    }
+    val style = preview?.let {
+      NotificationCompat.BigPictureStyle().bigPicture(it)
+        .setBigContentTitle("$title · Desktop")
+        .setSummaryText("$status · Preview ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(previewAt))}")
+    } ?: NotificationCompat.BigTextStyle().bigText("$title · Desktop\n$status\nVoice session active until you tap End.")
     return NotificationCompat.Builder(this, CHANNEL_ID)
-      .setSmallIcon(applicationInfo.icon)
+      .setSmallIcon(R.drawable.ic_voice_desktop)
       .setContentTitle(title)
-      .setContentText(if (sessionId.isNullOrBlank()) "Voice session is active" else "Voice session is active")
+      .setContentText(status)
+      .setStyle(style)
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -98,9 +143,13 @@ class MobileVoiceForegroundService : Service() {
 
   companion object {
     const val ACTION_STOP = "ai.aglit.mobile.voice.STOP"
+    const val ACTION_REMOVE = "ai.aglit.mobile.voice.REMOVE"
     const val EXTRA_AGENT_ID = "agentId"
     const val EXTRA_SESSION_ID = "sessionId"
     const val EXTRA_TITLE = "title"
+    const val EXTRA_MICROPHONE_ACTIVE = "microphoneActive"
+    const val EXTRA_SPEAKING = "speaking"
+    const val EXTRA_PREVIEW_JPEG = "previewJpeg"
     private const val CHANNEL_ID = "aglit_voice_sessions"
     private const val NOTIFICATION_ID = 49118
   }

@@ -16,6 +16,7 @@ if (!(globalThis as any).MessageChannel) {
 
 import 'reflect-metadata';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
@@ -836,6 +837,48 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     ).toBe(false);
   });
 
+  it('scopes read admission to the authenticated agent when session IDs overlap', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const sessionId = `session-shared-${Date.now().toString(36)}`;
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-shared-session-'));
+    const originalStorageManager = service.storageManager;
+    service.storageManager = {
+      ...originalStorageManager,
+      getFullFilePath: (segments: string[]) => path.join(root, ...segments),
+    };
+
+    try {
+      for (const agentId of ['root-agent', 'other-agent']) {
+        const sessionPath = path.join(root, 'agents', agentId, 'sessions', sessionId);
+        fs.mkdirSync(sessionPath, { recursive: true });
+        fs.writeFileSync(
+          path.join(sessionPath, 'session-config.json'),
+          JSON.stringify({ agentId })
+        );
+        fs.writeFileSync(path.join(sessionPath, 'notes.txt'), 'session note');
+      }
+
+      const readFile = (agentId: string) =>
+        service.shouldAutoApproveSessionScopedFileRead({
+          requestedToolName: 'p1_file',
+          args: {
+            action: 'view',
+            file_path: path.join(root, 'agents', agentId, 'sessions', sessionId, 'notes.txt'),
+          },
+          agentId: 'root-agent',
+          requestSessionId: sessionId,
+        });
+
+      expect(readFile('root-agent')).toBe(true);
+      expect(readFile('other-agent')).toBe(false);
+    } finally {
+      service.backgroundManager.shutdown();
+      service.storageManager = originalStorageManager;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('does not auto-approve p1_file read/search actions outside the current session folder', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
@@ -906,7 +949,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     ).toBe(false);
   });
 
-  it('infers session id from file_path and auto-approves session-scoped reads for execute_tools children', async () => {
+  it('infers session id from file_path without approving another agent’s read', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
     const inferredSessionId = `session-infer-${Date.now().toString(36)}`;
@@ -918,6 +961,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     fs.writeFileSync(inferredFilePath, 'hello inferred session', 'utf8');
 
     service.storageManager = {
+      userDataPath: inferredSessionRoot,
       getFullFilePath: () =>
         path.join('/tmp', 'agents', 'root-agent', 'sessions', inferredSessionId),
     };
@@ -941,7 +985,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
         agentId: 'root-agent',
         requestSessionId: undefined,
       })
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('requires approval for non-safe p1_system actions in all mode', async () => {

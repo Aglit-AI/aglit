@@ -7,7 +7,7 @@ $defs:
       action:
         type: string
         const: update
-        description: Managers can update name, description, priority, complexity, or pause a delegated employee task.
+        description: Update an existing employee task in the authenticated team. Reporting lines do not restrict task updates. Record completion only after inspecting the original acceptance evidence.
       employee_id:
         type: string
         minLength: 1
@@ -20,7 +20,7 @@ $defs:
       parentTaskId:
         type: string
         nullable: true
-        description: Canonical project ID; null removes the association. The manager must own an existing project in the same workspace.
+        description: Canonical project ID in the same workspace; null removes the association.
       complexity:
         type: string
         enum: [low, medium, high]
@@ -29,6 +29,6 @@ $defs:
         enum: [p0, p1, p2]
       status:
         type: string
-        enum: [paused]
+        enum: [draft, active, paused, completed]
   P1EmployeeUpdateOutput:
     $ref: ../task/update.yaml#/$defs/P1TaskUpdateOutput

@@ -100,6 +100,7 @@ it('blocks stale tool side effects without consuming or embedding native user in
     mockStreamingInterceptor,
     undefined,
     pendingService as any,
+    undefined,
     mockSemanticService
   );
   const result = await service.executeTool('p1_file', { action: 'delete' }, {
@@ -138,6 +139,7 @@ it('skips a stale tool when user messages were pending before execution', async 
     mockStreamingInterceptor,
     undefined,
     pendingService as any,
+    undefined,
     mockSemanticService
   );
 
@@ -177,6 +179,7 @@ describe('local pause routing', () => {
       mockThirdParty,
       mockAgentManagement,
       mockStreamingInterceptor,
+      undefined,
       undefined,
       undefined,
       mockSemanticService

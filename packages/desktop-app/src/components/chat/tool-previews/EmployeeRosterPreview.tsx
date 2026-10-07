@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 
 const record = (value: unknown): Record<string, unknown> | null =>
@@ -12,6 +14,13 @@ const records = (value: unknown) =>
   Array.isArray(value)
     ? value.map(record).filter((entry): entry is Record<string, unknown> => entry !== null)
     : [];
+
+const isFresh = (value: unknown, now = Date.now()): boolean => {
+  const timestamp = typeof value === 'string' ? Date.parse(value) : NaN;
+  return Number.isFinite(timestamp) && now - timestamp <= 30_000 && timestamp - now <= 5000;
+};
+const hasCurrentCapacity = (capacity: Record<string, unknown> | null): boolean =>
+  capacity?.status === 'available' && isFresh(capacity.observed_at);
 export type EmployeeWorkloadSummary = {
   active: number | null;
   queued: number | null;
@@ -23,8 +32,8 @@ export function readEmployeeWorkloadSummary(
   employee: Record<string, unknown>
 ): EmployeeWorkloadSummary {
   const capacity = record(employee.capacity);
-  const available = capacity?.status === 'available' && capacity.incomplete !== true;
-  if (!available) return { active: null, queued: null, paused: null, total: null };
+  const available = hasCurrentCapacity(capacity) && capacity?.incomplete !== true;
+  if (!capacity || !available) return { active: null, queued: null, paused: null, total: null };
 
   const active = count(capacity.active_count);
   const queued = count(capacity.queued_count);
@@ -93,10 +102,26 @@ function EmployeeCard({
   employee: Record<string, unknown>;
   relationship: string;
 }) {
+  const [lastExpiry, setLastExpiry] = useState(0);
+  const now = Date.now();
   const capacity = record(employee.capacity);
-  const available = capacity?.status === 'available' && capacity.incomplete !== true;
+  const observed = text(capacity?.observed_at);
+  const captured = text(record(capacity?.device)?.metrics_captured_at);
+  useEffect(() => {
+    // Expire the displayed snapshot locally; never fetch or poll the employee catalogue.
+    const nextExpiry = [observed, captured]
+      .filter(value => isFresh(value))
+      .map(value => Date.parse(value ?? '') + 30_001)
+      .filter(expiry => Number.isFinite(expiry) && expiry > Date.now())
+      .sort((a, b) => a - b)[0];
+    if (nextExpiry === undefined) return;
+    const timer = setTimeout(() => setLastExpiry(Date.now()), nextExpiry - Date.now());
+    return () => clearTimeout(timer);
+  }, [observed, captured, lastExpiry]);
+  const available = capacity?.status === 'available' && isFresh(capacity.observed_at, now);
   const workload = readEmployeeWorkloadSummary(employee);
   const device = record(capacity?.device);
+  const measured = available && isFresh(device?.metrics_captured_at, now);
   const name = text(employee.name) ?? 'Employee name unavailable';
   const devices = [
     ...new Set(
@@ -116,19 +141,40 @@ function EmployeeCard({
       ? `${devices.slice(0, -1).join(', ')} and ${devices[devices.length - 1]}`
       : devices[0];
   const percent = (value: unknown) =>
-    available && typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
+    measured && typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
       ? `${Math.round(value)}%`
       : 'unknown';
+  const measuredCount = (value: unknown) => (measured ? count(value) : null);
+  const formatCount = (value: unknown) => measuredCount(value)?.toString() ?? 'unknown';
+  const formatPair = (used: unknown, maximum: unknown) =>
+    `${formatCount(used)}/${formatCount(maximum)}`;
+  const freeBytes =
+    measured &&
+    typeof device?.disk_free_bytes === 'number' &&
+    Number.isFinite(device.disk_free_bytes) &&
+    device.disk_free_bytes >= 0
+      ? `${(device.disk_free_bytes / 1024 ** 3).toFixed(1)} GB free`
+      : 'free space unknown';
   const summary = [
     relationship === 'Direct report' ? 'IC' : relationship,
     workload.active !== null
       ? `${workload.active} running ${workload.active === 1 ? 'task' : 'tasks'}`
       : 'workload unknown',
-    ...(workload.queued ? [`${workload.queued} queued`] : []),
+    `${workload.queued ?? 'unknown'} queued`,
+    `${workload.paused ?? 'unknown'} paused`,
     deviceList ? `has ${deviceList}` : 'devices unknown',
     `CPU ${percent(device?.cpu_percent)}`,
     `memory ${percent(device?.memory_percent)}`,
   ].join(', ');
+  const resourceSummary = [
+    `disk ${percent(device?.disk_percent)} (${freeBytes})`,
+    `providers ${formatPair(device?.active_provider_count, device?.max_concurrent_providers)}`,
+    `slots ${formatCount(device?.available_provider_slots)}`,
+    `sockets ${formatPair(device?.sockets_open, device?.sockets_max)}`,
+    `proxy sockets ${formatPair(device?.proxy_sockets_open, device?.proxy_sockets_max)}`,
+  ].join(' · ');
+  const observedAt = text(capacity?.observed_at);
+  const measuredAt = text(device?.metrics_captured_at);
   return (
     <article className="min-w-0 py-1.5 text-[10px] leading-[14px]">
       <div className="flex min-w-0 items-center gap-1.5">
@@ -136,6 +182,11 @@ function EmployeeCard({
         <h4 className="min-w-0 break-words text-[11px] font-semibold text-foreground">{name}</h4>
       </div>
       <p className="mt-1 break-words text-muted-foreground">{summary}.</p>
+      <p className="break-words text-muted-foreground">{resourceSummary}.</p>
+      <p className="break-words text-muted-foreground">
+        {available ? 'Snapshot' : 'Snapshot unavailable or stale'}: {observedAt ?? 'unknown'}.{' '}
+        Measured: {measuredAt ?? 'unknown'}.
+      </p>
     </article>
   );
 }

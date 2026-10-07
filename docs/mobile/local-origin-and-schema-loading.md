@@ -47,6 +47,21 @@ bridge address. Use the same port on the bridge and Metro because Expo's manifes
 uses Metro's port for the bundle URL. Verify the manifest's `launchAsset.url` from
 each phone-facing host before retrying the development client.
 
+When Device Farm Wi-Fi cannot reach the Mac's IPv4 PAC listener, use the existing
+device ingress through the exact USB tunnel IPv6 host and phone addresses. Configure
+the phone's Wi-Fi proxy manually; CFNetwork cannot parse an IPv6 proxy authority
+inside a PAC. The ingress still forwards `console.aglit.app:443` to the existing local
+HTTPS stack without terminating TLS. The phone must trust that stack's development
+CA through normal iOS certificate provisioning.
+
+For a normal Google login through this manual USB proxy, the optional
+`--google-oauth-direct --metro-port=8081` argument allows only the fixed Google OAuth, token, and
+login-resource HTTPS authorities declared in the ingress script. Those connections
+go directly to Google with TLS unchanged. The option requires IPv6 ingress and
+defaults off; other destinations, ports, and peers remain rejected. Application
+authorization and session checks remain in force. Stop the owned ingress and restore
+the phone's original Wi-Fi proxy settings after validation.
+
 The generated tool registry stores full definitions only in `TOOL_SCHEMAS`.
 `TOOL_SCHEMAS_BY_PROVIDER` indexes those same definitions by reference. Consumers
 must treat generated definitions as shared schema data. Regenerate only this artifact
@@ -191,3 +206,5 @@ The canonical iPhone `set_orientation` action adds `LANDSCAPE_RIGHT`; its bridge
 maps that value to the existing WDA opposite-landscape token. Generated runtime
 schema artifacts must be loaded before the SDK accepts the new enum. An older
 runtime must reject it rather than silently choosing another orientation.
+
+For a manual USB proxy, `--metro-port=8081` permits HTTP requests and WebSocket upgrades only to the proxy host’s exact IPv6 Metro origin. This lets the development client load its bundle and Metro updates while all other HTTP destinations remain denied. Restore the original iOS proxy settings after QA.

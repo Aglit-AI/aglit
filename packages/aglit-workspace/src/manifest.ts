@@ -1,4 +1,7 @@
+import { ROOT_AGENT_CONFIGURATION_SKILL, ROOT_MANAGER_SKILL } from '@aglit-ai/root-workspace';
 import { FOCUSED_CODING_SKILL } from './skills/focused-coding';
+import { ENGINEERING_DELIVERY_SKILLS } from './skills/engineering-delivery';
+import { BACKFILL_SKILL } from './skills/backfill';
 import { EMPLOYEE_DEVICE_RECOVERY_SKILL } from './skills/employee-device-recovery';
 import { AGLIT_MODEL_CONFIG } from './model-config';
 import { DEMO_REQUEST_TOOL } from './tools/demo-request-tool';
@@ -13,6 +16,8 @@ import {
 import { DEMO_TEAM_ACCOUNTING_TASKS } from './tasks/demo-team-accounting-tasks';
 import { MANAGER_CADENCE_TASKS } from './tasks/manager-cadence-tasks';
 import { SPREADSHEET_REPORT_SKILL } from './skills/spreadsheet-report';
+import { PROACTIVE_EMAIL_SKILL } from './skills/proactive-email';
+import { BROWSING_DISCOVERY_SKILL } from './skills/browsing-discovery';
 import { STATE_TAX_EVIDENCE_SKILL } from './skills/state-tax-evidence';
 import { COLORADO_REVENUE_ONLINE_SKILL } from './skills/colorado-revenue-online';
 import { ARIZONA_LICENSE_LOOKUP_SKILL } from './skills/arizona-license-lookup';
@@ -43,14 +48,14 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
         audience: 'manager',
         toolId: 'p1_employee',
         actions: ['list', 'get', 'get_run', 'list_runs', 'computer_load'],
-        text: 'At this checkpoint, if employee progress is slow, check fresh computer_load and exact task activity before assigning more work. Identify competing builds, tests, local dev, browser or capture processes through the shared employee_device_recovery skill. Pause lower-priority conflicts within your authority; stop verified blocking dev/browser resources, preserve work and production, and use focused serial tests while heavy dev is stopped. Keep one critical-path owner, verify actual progress after recovery, and ask the user to choose only when priorities genuinely conflict. Do not repeatedly poll unchanged load or interrupt healthy work.',
+        text: 'When work stalls or heavy work is planned, use employee_device_recovery to inspect the affected device, fix recoverable resource blockers within existing authority, and verify progress. Preserve active work and avoid repeated unchanged checks.',
       },
       {
         id: 'engineering-checkpoint',
         teamId: 'aglit-squad',
         toolId: 'p1_terminal',
         actions: ['type', 'view'],
-        text: 'At this progress checkpoint, commit and push coherent owned changes to the task branch after relevant code checks. A blocked E2E gate does not prevent publishing a code checkpoint; keep acceptance open and report the unfinished gate. Include the branch and commit in your normal progress update. Managers must verify the remote commit and actual product evidence before accepting employee work. Preserve concurrent edits; do not stash or stage unrelated files.',
+        text: 'Commit and push coherent owned changes after focused checks. Record the branch, commit, results and genuine remaining gates in the existing task. Preserve concurrent edits and inspect relevant evidence before acceptance.',
       },
     ],
     retiredEmployeeDeviceIds: ['fc9035e43a728bf5'],
@@ -141,9 +146,15 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
     ],
     // Unassigned workspace skills are inherited by every employee in the workspace.
     skills: [
+      ROOT_AGENT_CONFIGURATION_SKILL,
+      ...ENGINEERING_DELIVERY_SKILLS,
+      BACKFILL_SKILL,
       FOCUSED_CODING_SKILL,
+      ROOT_MANAGER_SKILL,
       EMPLOYEE_DEVICE_RECOVERY_SKILL,
       SPREADSHEET_REPORT_SKILL,
+      PROACTIVE_EMAIL_SKILL,
+      BROWSING_DISCOVERY_SKILL,
       STATE_TAX_EVIDENCE_SKILL,
       COLORADO_REVENUE_ONLINE_SKILL,
       ARIZONA_LICENSE_LOOKUP_SKILL,

@@ -20,13 +20,32 @@ export const shouldShowConversationTextOnly = ({
   hasStreamStageSurface,
   isRemoteLaunchedDesktopView,
   isAuditChatRoute = false,
+  isCompactChat = false,
 }: {
   hasActiveChat: boolean;
   participantDesktopOpen: boolean;
   hasStreamStageSurface: boolean;
   isRemoteLaunchedDesktopView: boolean;
   isAuditChatRoute?: boolean;
+  isCompactChat?: boolean;
 }): boolean =>
   hasActiveChat &&
   (isAuditChatRoute ||
-    (!participantDesktopOpen && !hasStreamStageSurface && !isRemoteLaunchedDesktopView));
+    (!participantDesktopOpen &&
+      (isCompactChat || !hasStreamStageSurface) &&
+      !isRemoteLaunchedDesktopView));
+
+/** A scoped desktop placeholder is a valid fullscreen selection before its first stream event. */
+export const isSelectedStreamExpanded = ({
+  selectedStreamId,
+  liveStreamId,
+  placeholderStreamId,
+}: {
+  selectedStreamId: string | null;
+  liveStreamId?: string | null;
+  placeholderStreamId?: string | null;
+}): boolean =>
+  Boolean(
+    selectedStreamId &&
+    (selectedStreamId === liveStreamId || selectedStreamId === placeholderStreamId)
+  );

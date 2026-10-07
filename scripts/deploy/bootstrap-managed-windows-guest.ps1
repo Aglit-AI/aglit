@@ -792,6 +792,28 @@ $credCandidates = Get-GuestCredentialCandidates -PreferredUser $GuestUser -Passw
 $guestAccess = Resolve-WorkingGuestCredential -VmName $VmName -Candidates $credCandidates
 $cred = $guestAccess.Credential
 Write-Output ("[windows-bootstrap] using guest credential candidate {0}" -f $guestAccess.User)
+# A clean OS does not contain Chrome. Install the signed enterprise MSI only
+# when Chrome is absent; preserve an existing browser and its profile.
+Write-Output "[windows-bootstrap] ensuring Google Chrome is installed"
+Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
+  $chromePaths = @(
+    (Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'),
+    (Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe'),
+    (Join-Path $env:LOCALAPPDATA 'Google\Chrome\Application\chrome.exe')
+  )
+  if ($chromePaths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }) { return }
+  $installer = Join-Path $env:TEMP ("aglit-chrome-" + [guid]::NewGuid().ToString('N') + '.msi')
+  try {
+    Invoke-WebRequest -Uri 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi' -OutFile $installer -UseBasicParsing
+    $signature = Get-AuthenticodeSignature -LiteralPath $installer
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Google (LLC|Inc\.)') {
+      throw 'Chrome installer signature is invalid; installation refused'
+    }
+    $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', ('"' + $installer + '"'), '/qn', '/norestart') -Wait -PassThru
+    if ($process.ExitCode -notin @(0, 3010)) { throw "Chrome installation failed: $($process.ExitCode)" }
+    if (-not ($chromePaths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })) { throw 'Chrome installation produced no executable' }
+  } finally { Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue }
+}
 Write-Output "[windows-bootstrap] configuring guest power policy and expanding C: partition"
 Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   powercfg /change standby-timeout-ac 0 | Out-Null

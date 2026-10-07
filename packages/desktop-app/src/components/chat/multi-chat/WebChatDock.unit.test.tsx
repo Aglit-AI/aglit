@@ -13,6 +13,126 @@ import {
 describe('WebChatDock presentation handoff', () => {
   beforeEach(resetWebChatDockTestState);
 
+  it('reveals the requested source window after it mounts, even while a composer is focused', () => {
+    const originalScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
+    const scrollTo = jest.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+      configurable: true,
+      value: scrollTo,
+    });
+    const geometry = jest
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const left = this.dataset.chatSessionId === 'session-source' ? -500 : 0;
+        return {
+          left,
+          right: left + 400,
+          top: 0,
+          bottom: 500,
+          width: 400,
+          height: 500,
+          x: left,
+          y: 0,
+          toJSON: () => ({}),
+        };
+      });
+    const composer = document.createElement('div');
+    composer.className = 'pasted-content-input';
+    composer.tabIndex = 0;
+    document.body.appendChild(composer);
+    const source = { ...chat, sessionId: 'session-source' };
+    const identityKey = JSON.stringify([source.deviceId, source.agentId, source.sessionId]);
+    mockDock.mockChatRevealRequest = { identityKey };
+    try {
+      composer.focus();
+      const props = { onClose: jest.fn(), onExpand: jest.fn() };
+      const view = render(<WebChatDock {...props} chats={[chat]} />);
+      expect(mockDock.mockAcknowledgeChatReveal).not.toHaveBeenCalled();
+      view.rerender(<WebChatDock {...props} chats={[chat, source]} />);
+      expect(scrollTo).toHaveBeenCalledWith({ left: -500, behavior: 'smooth' });
+      expect(mockDock.mockAcknowledgeChatReveal).toHaveBeenCalledWith({
+        identityKey,
+      });
+      expect(document.activeElement).toBe(composer);
+    } finally {
+      composer.remove();
+      geometry.mockRestore();
+      if (originalScroll) Object.defineProperty(HTMLElement.prototype, 'scrollTo', originalScroll);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo');
+    }
+  });
+
+  it('preserves the focused composer position across passive chat arrivals', () => {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
+    const scrollTo = jest.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+      configurable: true,
+      value: scrollTo,
+    });
+    const composer = document.createElement('div');
+    composer.className = 'pasted-content-input';
+    composer.setAttribute('contenteditable', 'true');
+    composer.tabIndex = 0;
+    document.body.appendChild(composer);
+    try {
+      const props = { onClose: jest.fn(), onExpand: jest.fn() };
+      const view = render(<WebChatDock {...props} chats={[chat]} />);
+      composer.focus();
+      view.rerender(<WebChatDock {...props} chats={[chat, { ...chat, sessionId: 'session-2' }]} />);
+      expect(document.activeElement).toBe(composer);
+      expect(scrollTo).not.toHaveBeenCalled();
+      composer.blur();
+      view.rerender(
+        <WebChatDock
+          {...props}
+          chats={[chat, { ...chat, sessionId: 'session-2' }, { ...chat, sessionId: 'session-3' }]}
+        />
+      );
+      expect(scrollTo).toHaveBeenCalled();
+    } finally {
+      composer.remove();
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollTo', original);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo');
+    }
+  });
+
+  it('keeps saved chats from different employees visible in a short desktop window', () => {
+    const originalWidth = window.innerWidth;
+    const originalHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      value: 1024,
+    });
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      value: 464,
+    });
+    try {
+      const otherEmployeeChat = {
+        ...chat,
+        sessionId: 'other-session',
+        agentId: 'other-agent',
+        deviceId: 'other-device',
+      };
+      const view = render(
+        <WebChatDock chats={[chat, otherEmployeeChat]} onClose={jest.fn()} onExpand={jest.fn()} />
+      );
+      expect(view.getByLabelText('Open chats')).toBeTruthy();
+      expect(view.container.querySelector('[data-chat-session-id="session-1"]')).toBeTruthy();
+      expect(view.container.querySelector('[data-chat-session-id="other-session"]')).toBeTruthy();
+      view.unmount();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        value: originalWidth,
+      });
+      Object.defineProperty(window, 'innerHeight', {
+        configurable: true,
+        value: originalHeight,
+      });
+    }
+  });
+
   it('selects the employee desktop without expanding the mini chat', () => {
     mockDock.mockConversation = { messages: [{}] };
     mockDock.mockChatParticipants = [
@@ -49,7 +169,6 @@ describe('WebChatDock presentation handoff', () => {
       expect.objectContaining({
         deviceId: 'device-2',
         agentId: 'agent-2',
-        workspaceId: chat.workspaceId,
       })
     );
   });
@@ -62,7 +181,9 @@ describe('WebChatDock presentation handoff', () => {
       const { getByRole } = render(
         <WebChatDock chats={[chat]} onClose={onClose} onExpand={jest.fn()} />
       );
-      const button = getByRole('button', { name: 'Close Persistent stream chat' });
+      const button = getByRole('button', {
+        name: 'Close Persistent stream chat',
+      });
       expect(button).not.toBeDisabled();
       fireEvent.click(button);
       expect(onClose).toHaveBeenCalledWith(expect.objectContaining({ sessionId: chat.sessionId }));
@@ -73,10 +194,9 @@ describe('WebChatDock presentation handoff', () => {
     render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
 
     expect(mockDock.mockGetChat).toHaveBeenCalledWith(
-      'session-1',
+      chat.sessionId,
       'agent-1',
       expect.objectContaining({ includeMessages: true }),
-      'workspace-1',
       'device-1'
     );
   });
@@ -99,7 +219,7 @@ describe('WebChatDock presentation handoff', () => {
       },
     ];
     render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
-    expect(mockDock.mockUpdateChat).toHaveBeenCalledWith('session-1', {
+    expect(mockDock.mockUpdateChat).toHaveBeenCalledWith(chat, {
       participants: [
         { id: 'agent-1', name: 'Mike', imageUrl: null },
         { id: 'employee-1', name: 'Agle', imageUrl: null },
@@ -118,7 +238,10 @@ describe('WebChatDock presentation handoff', () => {
       agentName: 'Agent',
       messages: [{ id: 'stale-message' }],
     };
-    mockDock.mockGetChat.mockResolvedValueOnce({ success: true, conversation: hydrated });
+    mockDock.mockGetChat.mockResolvedValueOnce({
+      success: true,
+      conversation: hydrated,
+    });
 
     render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
 
@@ -127,11 +250,17 @@ describe('WebChatDock presentation handoff', () => {
         'session-1',
         'agent-1',
         expect.objectContaining({ includeMessages: true }),
-        'workspace-1',
         'device-1'
       );
-      expect(mockDock.mockUpdateConversation).toHaveBeenCalledWith('session-1', hydrated);
-      expect(mockDock.mockMarkConversationHydrated).toHaveBeenCalledWith('session-1');
+      expect(mockDock.mockUpdateConversation).toHaveBeenCalledWith('session-1', {
+        ...hydrated,
+        sessionContext: {
+          deviceId: chat.deviceId,
+        },
+      });
+      expect(mockDock.mockMarkConversationHydrated).toHaveBeenCalledWith(
+        JSON.stringify([chat.deviceId, chat.agentId, chat.sessionId])
+      );
     });
   });
 
@@ -160,7 +289,6 @@ describe('WebChatDock presentation handoff', () => {
     useRemoteNewChatLaunchStore.getState().setPendingLaunch({
       sessionId: 'session-1',
       agentId: 'agent-1',
-      workspaceId: 'workspace-1',
       message: 'Start this chat',
       clientMessageId: 'client-message-1',
       dispatchState: 'retryable',
@@ -227,7 +355,9 @@ describe('WebChatDock presentation handoff', () => {
     });
     fireEvent.click(view.getByRole('button', { name: 'Retry loading chat' }));
     await waitFor(() =>
-      expect(mockDock.mockMarkConversationHydrated).toHaveBeenCalledWith(chat.sessionId)
+      expect(mockDock.mockMarkConversationHydrated).toHaveBeenCalledWith(
+        JSON.stringify([chat.deviceId, chat.agentId, chat.sessionId])
+      )
     );
   });
 
@@ -240,7 +370,6 @@ describe('WebChatDock presentation handoff', () => {
     useRemoteNewChatLaunchStore.getState().setPendingLaunch({
       sessionId: chat.sessionId,
       agentId: chat.agentId,
-      workspaceId: chat.workspaceId ?? null,
       message: '',
       attachments: null,
       clientMessageId: null,
@@ -264,7 +393,6 @@ describe('WebChatDock presentation handoff', () => {
     useRemoteNewChatLaunchStore.getState().setPendingLaunch({
       sessionId: chat.sessionId,
       agentId: chat.agentId,
-      workspaceId: chat.workspaceId ?? null,
       message: '',
       attachments: null,
       clientMessageId: null,
@@ -292,7 +420,11 @@ describe('WebChatDock presentation handoff', () => {
     render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
 
     expect(mockDock.mockUpdateChat).toHaveBeenCalledWith(
-      'session-1',
+      expect.objectContaining({
+        sessionId: chat.sessionId,
+        deviceId: chat.deviceId,
+        agentId: chat.agentId,
+      }),
       expect.objectContaining({
         participants: expect.arrayContaining([
           expect.objectContaining({ id: 'agent-1', name: 'Agent' }),
@@ -315,7 +447,11 @@ describe('WebChatDock presentation handoff', () => {
     render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
 
     expect(mockDock.mockUpdateChat).toHaveBeenCalledWith(
-      'session-1',
+      expect.objectContaining({
+        sessionId: chat.sessionId,
+        deviceId: chat.deviceId,
+        agentId: chat.agentId,
+      }),
       expect.objectContaining({
         participants: expect.arrayContaining([
           expect.objectContaining({ id: 'agent-1', name: 'Milly' }),
@@ -348,7 +484,11 @@ describe('WebChatDock presentation handoff', () => {
     expect(getAllByText('Milly').length).toBeGreaterThan(0);
     expect(getByLabelText('Chat participants').textContent).toBe('M');
     expect(mockDock.mockUpdateChat).toHaveBeenCalledWith(
-      'session-1',
+      expect.objectContaining({
+        sessionId: chat.sessionId,
+        deviceId: chat.deviceId,
+        agentId: chat.agentId,
+      }),
       expect.objectContaining({
         participants: expect.arrayContaining([
           expect.objectContaining({ id: 'agent-1', name: 'Milly' }),
@@ -384,7 +524,11 @@ describe('WebChatDock presentation handoff', () => {
     expect(queryByText('Egllt')).toBeNull();
     expect(getByLabelText('Chat participants').textContent).toBe('A');
     expect(mockDock.mockUpdateChat).toHaveBeenCalledWith(
-      'session-1',
+      expect.objectContaining({
+        sessionId: chat.sessionId,
+        deviceId: agleChat.deviceId,
+        agentId: agleChat.agentId,
+      }),
       expect.objectContaining({
         agentId: 'agle-agent',
         participants: expect.arrayContaining([
@@ -398,7 +542,12 @@ describe('WebChatDock presentation handoff', () => {
     const onExpand = jest.fn();
     mockDock.mockGetChat.mockResolvedValueOnce({
       success: true,
-      conversation: { id: 'session-1', agentId: 'agent-1', agentName: 'Agent', messages: [] },
+      conversation: {
+        id: 'session-1',
+        agentId: 'agent-1',
+        agentName: 'Agent',
+        messages: [],
+      },
     });
     const { getByTestId, getByRole } = render(
       <WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={onExpand} />
@@ -418,7 +567,12 @@ describe('WebChatDock presentation handoff', () => {
   it('does not retain a full dialog for a header-only minimized chat', async () => {
     mockDock.mockGetChat.mockResolvedValue({
       success: true,
-      conversation: { id: 'session-1', agentId: 'agent-1', agentName: 'Agent', messages: [] },
+      conversation: {
+        id: 'session-1',
+        agentId: 'agent-1',
+        agentName: 'Agent',
+        messages: [],
+      },
     });
     const { queryByTestId, rerender } = render(
       <WebChatDock
@@ -436,4 +590,56 @@ describe('WebChatDock presentation handoff', () => {
     await waitFor(() => expect(queryByTestId('chat-dialog-probe')).not.toBeNull());
     expect(mockDock.mockDialogMountCount).toBe(1);
   });
+});
+
+it('hydrates colliding session IDs independently and drops a removed owner’s late response', async () => {
+  resetWebChatDockTestState();
+  mockDock.mockCachedConversation = { messages: [] };
+  const second = {
+    ...chat,
+    deviceId: 'device-2',
+    title: 'Second owner',
+  };
+  let resolveFirst!: (value: unknown) => void;
+  let resolveSecond!: (value: unknown) => void;
+  mockDock.mockGetChat.mockImplementation(
+    (_id, _agent, _options, deviceId) =>
+      new Promise(resolve => {
+        if (deviceId === chat.deviceId) resolveFirst = resolve;
+        else resolveSecond = resolve;
+      })
+  );
+  const view = render(
+    <WebChatDock chats={[chat, second]} onClose={jest.fn()} onExpand={jest.fn()} />
+  );
+  await waitFor(() => expect(mockDock.mockGetChat).toHaveBeenCalledTimes(2));
+  expect(view.container.querySelectorAll('[data-chat-identity]')).toHaveLength(2);
+  view.rerender(<WebChatDock chats={[second]} onClose={jest.fn()} onExpand={jest.fn()} />);
+  resolveSecond({
+    success: true,
+    conversation: {
+      id: chat.sessionId,
+      agentId: chat.agentId,
+      messages: [{ content: 'Second transcript' }],
+    },
+  });
+  await waitFor(() => expect(mockDock.mockUpdateConversation).toHaveBeenCalledTimes(1));
+  resolveFirst({
+    success: true,
+    conversation: {
+      id: chat.sessionId,
+      agentId: chat.agentId,
+      messages: [{ content: 'Late first transcript' }],
+    },
+  });
+  await waitFor(() => expect(mockDock.mockDialogMountCount).toBe(1));
+  expect(mockDock.mockUpdateConversation).toHaveBeenCalledWith(
+    chat.sessionId,
+    expect.objectContaining({
+      sessionContext: { deviceId: second.deviceId },
+      messages: [{ content: 'Second transcript' }],
+    })
+  );
+  expect(mockDock.mockUpdateConversation).toHaveBeenCalledTimes(1);
+  view.unmount();
 });

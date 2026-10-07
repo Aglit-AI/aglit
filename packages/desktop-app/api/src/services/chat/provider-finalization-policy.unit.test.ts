@@ -180,7 +180,7 @@ describe('provider finalization recovery policy', () => {
     ).toBe(false);
   });
 
-  it('accepts only completed audited replies or explicit clarification', () => {
+  it('accepts audited replies with unfinished steps without requesting another provider turn', () => {
     expect(
       hasAuditedSessionHandoff({
         hasStructuredTerminalCompletion: true,
@@ -201,7 +201,7 @@ describe('provider finalization recovery policy', () => {
         clarificationRequested: false,
         hasUnresolvedTodos: true,
       })
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it('requires a visible durable assistant message after the latest user turn', () => {
@@ -238,10 +238,10 @@ describe('provider finalization recovery policy', () => {
     expect(
       isVisibleAssistantReplyEntry({
         role: 'assistant',
-        content: 'Hidden recovery text',
-        hiddenFromConversation: true,
+        content: 'Recovery text',
+        metadata: { hiddenFromConversation: true },
       })
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it('treats a successful respond_to_user tool as the durable handoff', () => {

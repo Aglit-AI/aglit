@@ -9,7 +9,8 @@ const pick = (value: unknown, keys: string[]) => {
   return Object.fromEntries(
     keys.flatMap(key => {
       const item = source[key];
-      return (typeof item === 'string' && item.length <= 8000) ||
+      return item === null ||
+        (typeof item === 'string' && item.length <= 8000) ||
         typeof item === 'boolean' ||
         (typeof item === 'number' && Number.isFinite(item))
         ? [[key, item]]
@@ -43,10 +44,17 @@ const employee = (value: unknown) => {
               'paused_count',
             ]),
             device: pick(capacity.device, [
+              'active_provider_count',
               'available_provider_slots',
               'max_concurrent_providers',
               'cpu_percent',
               'memory_percent',
+              'disk_percent',
+              'disk_free_bytes',
+              'sockets_open',
+              'sockets_max',
+              'proxy_sockets_open',
+              'proxy_sockets_max',
               'metrics_captured_at',
             ]),
             ...(Array.isArray(capacity.tasks) ? { tasks: tasks(capacity.tasks) } : {}),

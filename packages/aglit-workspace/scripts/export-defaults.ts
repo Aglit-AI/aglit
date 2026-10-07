@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGLIT_AGLIT_PACKAGE } from '@aglit-ai/aglit-workspace';
 import { assertExportSanity } from '../../../scripts/workspaces/export-sanity-checks.mjs';
+import { enrollEmployeePublicKeys } from '../../../scripts/workspaces/enroll-employee-public-keys.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -46,6 +47,16 @@ async function run(): Promise<void> {
     : path.resolve(__dirname, '../dist/defaults');
 
   const resources = await buildExportResources();
+  const registry = JSON.parse(
+    await fs.readFile(
+      path.resolve(__dirname, '../../public-api/src/worker/managed-device-registry.json'),
+      'utf8'
+    )
+  );
+  resources.deviceAssignments = enrollEmployeePublicKeys(
+    resources.deviceAssignments ?? [],
+    registry
+  );
   const primaryAssistant = resources.agents.find(
     agent => agent.id === AGLIT_AGLIT_PACKAGE.primaryAssistantAgentId
   );
@@ -79,7 +90,7 @@ async function run(): Promise<void> {
     workspaceMemories: AGLIT_AGLIT_PACKAGE.resources.workspaceMemories ?? [],
     employeeIds: AGLIT_AGLIT_PACKAGE.resources.employeeIds ?? [],
     retiredTaskIds: AGLIT_AGLIT_PACKAGE.resources.retiredTaskIds ?? [],
-    deviceAssignments: AGLIT_AGLIT_PACKAGE.resources.deviceAssignments ?? [],
+    deviceAssignments: resources.deviceAssignments ?? [],
     primaryAssistantAgentId: AGLIT_AGLIT_PACKAGE.primaryAssistantAgentId,
     primaryAssistantName: AGLIT_AGLIT_PACKAGE.primaryAssistantName,
     ...(typeof AGLIT_AGLIT_PACKAGE.primaryAssistantShortDescription === 'string' &&
@@ -90,14 +101,20 @@ async function run(): Promise<void> {
         }
       : typeof primaryAssistant?.shortDescription === 'string' &&
           primaryAssistant.shortDescription.trim().length > 0
-        ? { primaryAssistantShortDescription: primaryAssistant.shortDescription.trim() }
+        ? {
+            primaryAssistantShortDescription: primaryAssistant.shortDescription.trim(),
+          }
         : typeof primaryAssistant?.description === 'string' &&
             primaryAssistant.description.trim().length > 0
-          ? { primaryAssistantShortDescription: primaryAssistant.description.trim() }
+          ? {
+              primaryAssistantShortDescription: primaryAssistant.description.trim(),
+            }
           : {}),
     ...(Array.isArray(AGLIT_AGLIT_PACKAGE.primaryAssistantExamplePhrases) &&
     AGLIT_AGLIT_PACKAGE.primaryAssistantExamplePhrases.length > 0
-      ? { primaryAssistantExamplePhrases: AGLIT_AGLIT_PACKAGE.primaryAssistantExamplePhrases }
+      ? {
+          primaryAssistantExamplePhrases: AGLIT_AGLIT_PACKAGE.primaryAssistantExamplePhrases,
+        }
       : Array.isArray(primaryAssistant?.examplePhrases) &&
           primaryAssistant.examplePhrases.length > 0
         ? {

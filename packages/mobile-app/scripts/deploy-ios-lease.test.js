@@ -12,6 +12,7 @@ const {
   requestHeavyDeployLeaseRelease,
   resolveSubmitForReview,
   shouldCleanIosBuild,
+  isRecoverableArchiveSigningFailure,
 } = require('./deploy-ios');
 
 test('direct iOS deploys re-enter through the shared heavy-deploy lease', () => {
@@ -90,4 +91,38 @@ test('release env exposes the login-only iOS audience to the Expo bundle', t => 
 
   assert.equal(process.env[shortKey], 'login-only-ios-audience');
   assert.equal(process.env[publicKey], 'login-only-ios-audience');
+});
+
+test('successful extension signing does not retry an unrelated Metro failure unsigned', () => {
+  const log = [
+    'CodeSign /build/AglitAI.app/PlugIns/NotificationService.appex',
+    'error: Unable to resolve module @react-native/virtualized-lists',
+    '** ARCHIVE FAILED **',
+    'The following build commands failed:',
+    '  PhaseScriptExecution Bundle React Native code and images',
+    '(1 failure)',
+  ].join('\n');
+  assert.equal(isRecoverableArchiveSigningFailure(log), false);
+});
+
+test('stale automatic profiles retry only with complete distribution profiles', () => {
+  const log = [
+    'project: error: No Accounts: Add a new account in Accounts settings.',
+    'project: error: Provisioning profile "iOS Team Provisioning Profile" doesn\'t include the App Groups capability.',
+    '** ARCHIVE FAILED **',
+  ].join('\n');
+  assert.equal(isRecoverableArchiveSigningFailure(log), false);
+  assert.equal(isRecoverableArchiveSigningFailure(log, true), true);
+  assert.equal(isRecoverableArchiveSigningFailure(`${log}\nerror: Unable to resolve module example`, true), false);
+});
+
+test('actual failed signing remains eligible for export-time signing fallback', () => {
+  assert.equal(isRecoverableArchiveSigningFailure('Command CodeSign failed with a nonzero exit code'), true);
+  assert.equal(isRecoverableArchiveSigningFailure('codesign: errSecInternalComponent'), true);
+  assert.equal(isRecoverableArchiveSigningFailure([
+    '** ARCHIVE FAILED **',
+    'The following build commands failed:',
+    '  CodeSign /build/AglitAI.app (in target AglitAI)',
+    '(1 failure)',
+  ].join('\n')), true);
 });

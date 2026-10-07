@@ -2,7 +2,10 @@ import { container } from 'tsyringe';
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { getManagedWorkspaceDeviceAssignments } from '../../../../workspace/workspace-service';
-import { resolveEmployeeDeviceInventory } from '../../../../devices/registered-device-service';
+import {
+  resolveEmployeeDeviceInventory,
+  selectEmployeeInventoryAssignments,
+} from '../../../../devices/registered-device-service';
 import { resolveWorkspaceScope } from './workspace-scope';
 import registeredDeviceCatalog from '../../../../../../../../public-api/src/worker/registered-device-catalog.json';
 import * as fs from 'fs';
@@ -12,11 +15,32 @@ import * as path from 'path';
 
 import type { CallToolResult } from '@aglit-ai/types';
 
-import { PathManager } from '../../../../../utils/path-manager';
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
 const DEFAULT_IPHONE_USERNAME = 'iphone';
+
+/** Keep policy diagnostics in audited metadata, with an actionable visible result. */
+const passwordResultText = (result: Record<string, unknown>): string => {
+  if (result.success === true) return JSON.stringify(result);
+  switch (result.reason) {
+    case 'credential_not_configured':
+      return 'No saved credential is configured for this account. Save a credential for this account or sign in manually.';
+    case 'credential_policy_denied':
+      return 'No usable saved credential is available for this account in this workspace. Sign in manually to continue.';
+    case 'authenticated_credential_scope_required':
+      return 'Sign in to Aglit and select the account’s workspace before using saved credentials.';
+    case 'credential_transfer_policy_denied':
+      return 'App-password transfer is not configured for this account and these browser tabs. Configure the account’s transfer access before retrying.';
+    case 'execution_cancelled':
+      return 'Password action cancelled. No credential was used.';
+    case 'invalid_login_target':
+    case 'invalid_transfer_target':
+      return 'Choose the account’s HTTPS sign-in page and its exact browser tab before retrying.';
+    default:
+      return 'The password action could not finish. Check the sign-in page and retry, or sign in manually.';
+  }
+};
 
 type CredentialRecord = {
   email?: unknown;
@@ -182,14 +206,19 @@ const readManagedIosPasscode = async (
   const storage = container.resolve(FileStorageManager);
   const scope = await resolveWorkspaceScope(storage, {}, context);
   // Default workspace selection is presentation convenience, not secret scope.
-  if (scope.workspaceIdSource !== 'session' || !scope.workspaceId) return null;
+  if (scope.workspaceIdSource !== 'device' || !scope.workspaceId) return null;
   const hostDeviceId = resolveDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
-  const inventory = resolveEmployeeDeviceInventory(registeredDeviceCatalog, assignments, {
+  const deviceScope = {
     workspaceId: scope.workspaceId,
     agentId: context.agentId,
     primaryLaptopDeviceId: hostDeviceId,
-  });
+  };
+  const inventory = resolveEmployeeDeviceInventory(
+    registeredDeviceCatalog,
+    selectEmployeeInventoryAssignments(assignments, deviceScope),
+    deviceScope
+  );
   const catalog = normalizeRegisteredDeviceCatalog(registeredDeviceCatalog);
   const requested = requestedUsername.toLowerCase();
   const candidates = inventory.devices.flatMap(device => {
@@ -320,6 +349,44 @@ const readManagedCredential = (
   return null;
 };
 
+/** System credentials belong only to the executing employee's local VM. */
+const readManagedSystemCredential = async (
+  requestedUsername: string | null,
+  context?: ToolExecutionContext
+): Promise<{ username: string; password: string; source: string } | null> => {
+  if (!context?.agentId || !context.sessionId) return null;
+  const storage = container.resolve(FileStorageManager);
+  const scope = await resolveWorkspaceScope(storage, {}, context);
+  if (scope.workspaceIdSource !== 'device' || !scope.workspaceId) return null;
+  const deviceId = resolveDeviceId();
+  const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
+  if (!assignments.some(assignment =>
+    assignment.agentId === context.agentId && assignment.primaryLaptopDeviceId === deviceId
+  )) return null;
+  const catalog = normalizeRegisteredDeviceCatalog(registeredDeviceCatalog);
+  if (!catalog.devices.some(device => device.descriptor.deviceId === deviceId &&
+    device.workspaceIds.includes(scope.workspaceId!) &&
+    ['mac', 'win', 'linux'].includes(device.descriptor.platform ?? ''))) return null;
+  const username = os.userInfo().username;
+  if (requestedUsername && requestedUsername !== username) return null;
+  const accountsPath = resolveAccountsPath(deviceId);
+  if (!accountsPath || !fs.existsSync(accountsPath)) return null;
+  const payload = JSON.parse(fs.readFileSync(accountsPath, 'utf8'));
+  if (payload?.deviceId !== deviceId) return null;
+  const records = [payload.accounts, payload.providerAccounts].flatMap(value =>
+    Array.isArray(value) ? value : value && typeof value === 'object' ? Object.values(value) : []
+  );
+  const matches = records.flatMap(record => {
+    const provider = record?.providers?.system;
+    if (!provider || typeof provider !== 'object' || Array.isArray(provider)) return [];
+    const configuredUsername = credentialUsername(provider) ?? credentialUsername(record);
+    const password = toNonEmptyString(provider.password);
+    return configuredUsername === username && password ? [{ username, password }] : [];
+  });
+  if (matches.length !== 1) return null;
+  return { ...matches[0], source: `managed-device-system:${deviceId}` };
+};
+
 const readEnvCredential = (
   website: string,
   requestedUsername: string
@@ -354,15 +421,35 @@ export class PasswordsTool extends BaseTool {
     return 'p1_passwords';
   }
 
-  get isReadOnly(): boolean {
-    return true;
+  get isReadOnly(): string[] {
+    return ['get'];
   }
 
   async execute(
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    const permittedKeys = new Set(['action', 'website', 'username',
+      'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request',
+      'x_aglit_ai_final_response', 'x_aglit_ai_tool_approval_image']);
+    if (!args || typeof args !== 'object' || Array.isArray(args) ||
+        Object.keys(args).some(key => !permittedKeys.has(key)) ||
+        (args.action !== undefined && args.action !== 'get') ||
+        (args.website !== undefined && typeof args.website !== 'string') ||
+        (args.username !== undefined && typeof args.username !== 'string')) {
+      return this.createErrorResult('Invalid password tool input');
+    }
     const website = normalizeWebsite(args.website);
+    if (website === 'system') {
+      const credential = await readManagedSystemCredential(toNonEmptyString(args.username), context);
+      const result = credential
+        ? { success: true, website, ...credential }
+        : { success: false, website, username: toNonEmptyString(args.username) ?? '', reason: 'credential_not_configured' };
+      return {
+        content: [{ type: 'text', text: passwordResultText(result) }], isError: false,
+        _meta: { toolName: this.name, ...(credential ? { sensitive: true } : {}), result },
+      };
+    }
     if (!website) {
       const username = toNonEmptyString(args.username) ?? DEFAULT_IPHONE_USERNAME;
       const credential = await readManagedIosPasscode(username, context);
@@ -381,7 +468,7 @@ export class PasswordsTool extends BaseTool {
             reason: 'credential_not_configured',
           };
       return {
-        content: [{ type: 'text', text: JSON.stringify(result) }],
+        content: [{ type: 'text', text: passwordResultText(result) }],
         isError: false,
         _meta: {
           toolName: this.name,
@@ -408,7 +495,7 @@ export class PasswordsTool extends BaseTool {
         reason: 'credential_not_configured',
       };
       return {
-        content: [{ type: 'text', text: JSON.stringify(result) }],
+        content: [{ type: 'text', text: passwordResultText(result) }],
         isError: false,
         _meta: { toolName: this.name, result },
       };

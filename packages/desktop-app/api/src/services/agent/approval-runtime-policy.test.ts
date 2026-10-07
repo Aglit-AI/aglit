@@ -18,6 +18,50 @@ describe('runtime approval policy', () => {
     expect(shouldRequireRuntimeToolApproval(approvalRequest)).toBe(true);
   });
 
+  it('requires native credential approval despite all legacy bypasses', () => {
+    expect(
+      shouldRequireRuntimeToolApproval({
+        ...approvalRequest,
+        credentialConsumption: true,
+        requiresApproval: false,
+        enableDesktopApprovals: false,
+        sessionAutoApprove: true,
+        userInitiated: true,
+        hiddenToolCallRequested: true,
+        executeToolsChildCall: true,
+      })
+    ).toBe(true);
+  });
+
+  it.each(['intelligent', 'read_only', 'all'] as const)(
+    'honors explicit %s despite legacy automatic and hidden settings',
+    consumerApprovalMode => {
+      expect(
+        shouldRequireRuntimeToolApproval({
+          ...approvalRequest,
+          consumerApprovalMode,
+          sessionAutoApprove: true,
+          hiddenToolCallRequested: true,
+          enableDesktopApprovals: false,
+        })
+      ).toBe(true);
+      expect(
+        shouldRequireRuntimeToolApproval({
+          ...approvalRequest,
+          consumerApprovalMode,
+          requiresApproval: false,
+        })
+      ).toBe(false);
+      expect(
+        shouldRequireRuntimeToolApproval({
+          ...approvalRequest,
+          consumerApprovalMode,
+          userInitiated: true,
+        })
+      ).toBe(false);
+    }
+  );
+
   it.each([
     ['session auto-approval', { sessionAutoApprove: true }],
     ['user initiation', { userInitiated: true }],

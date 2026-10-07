@@ -20,7 +20,6 @@ const renderCard = () =>
       sessionId="session-1"
       agentId="agent-1"
       deviceId="device-1"
-      workspaceId="workspace-1"
     />
   );
 
@@ -54,6 +53,12 @@ describe('TaskProjectSettingsCard', () => {
         updates: { parentTaskId: 'project-1' },
       })
     );
+  });
+
+  it('saves a custom header icon through the scoped task update', async () => {
+    renderCard();
+    fireEvent.change(screen.getByRole('combobox',{name:'Header icon'}),{target:{value:'meeting'}});
+    await waitFor(()=>expect(mutateAsync).toHaveBeenCalledWith({taskId:'task-1',updates:{icon:'meeting'}}));
   });
 
   it('keeps delegated task association read-only', () => {
@@ -123,7 +128,6 @@ describe('TaskProjectSettingsCard', () => {
   it('reads from the shared scoped task query', () => {
     renderCard();
     expect(useTasks).toHaveBeenCalledWith({
-      workspaceId: 'workspace-1',
       deviceId: 'device-1',
       agentId: 'agent-1',
       enabled: true,
@@ -136,7 +140,6 @@ describe('TaskProjectSettingsCard', () => {
         taskId="task-1"
         sessionId="session-1"
         agentId="agent-1"
-        workspaceId="workspace-1"
       />
     );
     expect(screen.queryByRole('combobox', { name: 'Task Project' })).not.toBeInTheDocument();

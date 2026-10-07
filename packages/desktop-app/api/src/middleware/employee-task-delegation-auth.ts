@@ -5,30 +5,20 @@ import path from 'node:path';
 import { container } from 'tsyringe';
 import {
   parseEmployeeTaskRequest,
+  employeeTeamPublicKeys,
   parseEmployeeCapacityRequest,
+  parseEmployeeTaskDiscoveryRequest,
+  isEmployeeTaskDiscoveryAuthorized,
   parseEmployeeTaskContinuationRequest,
-  parseEmployeeTaskDelegation,
-  employeeTaskCreationRequestId,
   decodeEmployeeFileTransferManifestHeader,
   isEmployeeTaskDelegationAuthorized,
   isEmployeePeerCoordinationAuthorized,
+  isEmployeePeerCoordinationAction,
   resolveEmployeeDelegationAssignments,
   resolveEmployeePeerAssignments,
   type EmployeeTaskDelegation,
   type EmployeeFileTransferManifest,
 } from '@aglit-ai/types/employee-task-delegation';
-import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
-import managed from '../../../../public-api/src/worker/managed-device-registry.json';
-import catalog from '../../../../public-api/src/worker/registered-device-catalog.json';
-type EmployeeRegistryEntry = {
-  deviceId: string;
-  deviceIdentity?: { publicKey?: string };
-  remoteAccess?: { enabled?: boolean; ownerUserId?: string; registeredByUserId?: string };
-};
-const { normalizeManagedDeviceRegistry } =
-  require('../../../../public-api/src/worker/managed-device-registry-types') as {
-    normalizeManagedDeviceRegistry: (value: unknown) => EmployeeRegistryEntry[];
-  };
 const { verifyThirdPartyDeviceRequest } =
   require('../../../../public-api/src/worker/third-party-api/device-signature-auth') as {
     verifyThirdPartyDeviceRequest: (input: Record<string, unknown>) => Promise<any>;
@@ -36,13 +26,11 @@ const { verifyThirdPartyDeviceRequest } =
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TaskService } from '../services/task/task-service';
 import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
-import {
-  assertEmployeeTaskBinding,
-  isEmployeeContinuationRecoveryMatch,
-} from '../services/devices/employee-task-binding';
+import { assertEmployeeTaskBinding } from '../services/devices/employee-task-binding';
 import { authorizeEmployeeFileTransfer } from '../services/asset/employee-file-transfer-scope';
 import { validateGeneratedToolInput } from '../services/tool/tool-input-schema-validation';
-import { verifyRemoteWorkerIdentity } from '../utils/remote-worker-identity';
+import { resolveWorkspaceScope } from '../services/tool/first-party-providers/system/tools/workspace-scope';
+import { patchSessionConfigFile } from '../services/chat/session-config-utils';
 
 import {
   authenticatedEmployeeRequests as authenticated,
@@ -94,9 +82,15 @@ export async function authenticateEmployeeTaskDelegation(
       !file && req.body?.method === 'employee/capacity'
         ? parseEmployeeCapacityRequest(req.body)
         : null;
-    const parsed = file || capacity || continuation ? null : parseEmployeeTaskRequest(req.body);
+    const discovery =
+      !file && req.body?.method === 'employee/tasks'
+        ? parseEmployeeTaskDiscoveryRequest(req.body)
+        : null;
+    const parsed =
+      file || capacity || continuation || discovery ? null : parseEmployeeTaskRequest(req.body);
     const authScope =
       continuation?.continuation ??
+      discovery?.delegation ??
       capacity?.delegation ??
       decoded?.manifest.delegation ??
       parsed!.delegation;
@@ -113,28 +107,29 @@ export async function authenticateEmployeeTaskDelegation(
       if (!validateGeneratedToolInput('p1_task', canonicalTaskArgs).ok)
         return deny(400, 'Invalid canonical task input');
     }
-    const proofRequest = Object.create(req) as Request & { rawBody: string };
-    proofRequest.rawBody = rawBody;
-    if (
-      !verifyRemoteWorkerIdentity(proofRequest, {
-        email: '',
-        userId: null,
-        authMode: 'employee-delegation',
-      }).ok
-    ) {
-      return deny(401, 'Employee worker identity denied');
-    }
+    const storage = container.resolve(FileStorageManager);
+    // The installed, owner-controlled workspace is the device's trusted team roster.
+    // Authenticate the caller's signature directly, regardless of its transport.
+    const configuredTeam = await resolveWorkspaceScope(storage, {});
+    if (!configuredTeam.workspaceId) return deny(403, 'Employee team is not configured');
+    const assignments = await getManagedWorkspaceDeviceAssignments(
+      storage,
+      configuredTeam.workspaceId,
+      authScope.sourceDeviceId
+    );
+    const trustedPublicKeys = employeeTeamPublicKeys(assignments);
     const headers = new Headers();
     for (const [key, value] of Object.entries(req.headers))
       if (typeof value === 'string') headers.set(key, value);
     const signed = await verifyThirdPartyDeviceRequest({
-      request: new globalThis.Request(`https://employee.invalid${routePath}`, {
+      request: new globalThis.Request(new URL(routePath, 'https://employee.invalid'), {
         method: req.method,
         headers,
       }),
       expectedPath: routePath,
       bodySha256: hash(rawBody),
       expectedSignatureVersion: file ? 'asset-v1' : 'v1',
+      trustedPublicKeys,
       env: {},
     });
     if (!signed.ok) return deny(signed.status, signed.code);
@@ -142,64 +137,62 @@ export async function authenticateEmployeeTaskDelegation(
     const targetId = reverse ? authScope.sourceDeviceId : authScope.targetDeviceId;
     if (signed.deviceId !== (reverse ? authScope.targetDeviceId : authScope.sourceDeviceId))
       return deny(403, 'Employee signing source mismatch');
-    const registry = normalizeManagedDeviceRegistry(managed);
-    const source = registry.find(entry => entry.deviceId === signed.deviceId);
-    const target = registry.find(entry => entry.deviceId === targetId);
-    const owner = target?.remoteAccess?.ownerUserId || target?.remoteAccess?.registeredByUserId;
-    if (
-      !target?.deviceIdentity?.publicKey ||
-      source?.remoteAccess?.enabled === false ||
-      target.remoteAccess?.enabled === false ||
-      owner !== 'google_100000000000000000001' ||
-      signed.ownerUserId !== owner
-    )
-      return deny(403, 'Employee ownership denied');
-    const storage = container.resolve(FileStorageManager);
+    const targetKey = trustedPublicKeys.get(targetId);
+    if (!targetKey) return deny(403, 'Employee destination key is not enrolled');
     const localDer = createPublicKey(
       await fs.readFile(path.join(storage.userDataPath, 'app-rsa-key.pem'))
     ).export({ format: 'der', type: 'spki' });
-    const targetDer = createPublicKey(target.deviceIdentity.publicKey).export({
+    const targetDer = createPublicKey(targetKey).export({
       format: 'der',
       type: 'spki',
     });
     if (!localDer.equals(targetDer)) return deny(403, 'Employee destination identity mismatch');
-    const assignments = await getManagedWorkspaceDeviceAssignments(storage, authScope.workspaceId);
-    const deviceCatalog = normalizeRegisteredDeviceCatalog(catalog);
     const relationship = resolveEmployeeDelegationAssignments(authScope, assignments);
     const peer = continuation ? null : resolveEmployeePeerAssignments(authScope, assignments);
     const managerAuthorized =
       Boolean(relationship) &&
-      isEmployeeTaskDelegationAuthorized(authScope, assignments, deviceCatalog) &&
+      isEmployeeTaskDelegationAuthorized(authScope, assignments, undefined) &&
       route[1] === (reverse ? relationship!.manager.agentId : relationship!.employee.agentId);
     const peerAuthorized =
+      !managerAuthorized &&
       !reverse &&
       Boolean(peer) &&
       isEmployeePeerCoordinationAuthorized(
         authScope,
         assignments,
-        deviceCatalog,
+        undefined,
         file
           ? 'get'
-          : file
-            ? 'get'
-            : capacity
-              ? 'capacity'
-              : typeof args?.action === 'string'
-                ? args.action
-                : undefined
+          : capacity
+            ? 'capacity'
+            : typeof args?.action === 'string'
+              ? args.action
+              : undefined
       ) &&
       route[1] === peer!.recipient.agentId;
-    if (!managerAuthorized && !peerAuthorized) return deny(403, 'Employee relationship denied');
+    const discoveryAuthorized =
+      Boolean(discovery) &&
+      isEmployeeTaskDiscoveryAuthorized(authScope, assignments, undefined) &&
+      route[1] === authScope.agentId;
+    if (discovery ? !discoveryAuthorized : !managerAuthorized && !peerAuthorized)
+      return deny(403, 'Employee relationship denied');
     if (continuation) {
       const continuationScope = continuation.continuation;
       const tasks = container.resolve(TaskService);
-      const task = await tasks.getDelegatedTaskForExecution(continuationScope.employeeTaskId);
+      const task = await tasks.getTaskForLifecycle(continuationScope.employeeTaskId);
       const metadata = task?.sequence?.tool?.config?.metadata as
         | Record<string, unknown>
         | undefined;
-      const persisted = parseEmployeeTaskDelegation(metadata?.employeeTaskDelegation);
+      const persisted = metadata?.employeeTaskDelegation;
       const runs = await tasks.listTaskRuns(continuationScope.employeeTaskId);
-      if (!task || !isEmployeeContinuationRecoveryMatch(persisted, continuationScope, runs))
+      assertEmployeeTaskBinding(task, continuationScope, 'get');
+      if (
+        !runs.some(
+          run =>
+            run.id === continuationScope.employeeRunId &&
+            (run.chatSessionId ?? run.sessionId) === continuationScope.employeeSessionId
+        )
+      )
         return deny(403, 'Employee continuation task or run mismatch');
       const claimsRoot = path.join(storage.userDataPath, 'employee-delegation', 'requests');
       await fs.mkdir(claimsRoot, { recursive: true });
@@ -220,14 +213,15 @@ export async function authenticateEmployeeTaskDelegation(
       res.json({ result: { delegation: persisted } });
       return true;
     }
-    if (capacity) {
+    if (capacity || discovery) {
       // Relationship/owner/signature/destination proof above is the full read-only boundary.
       // Claim the request before exposing metadata; never create a synthetic control session.
       const claimsRoot = path.join(storage.userDataPath, 'employee-delegation', 'requests');
       await fs.mkdir(claimsRoot, { recursive: true });
       const claimPath = path.join(
         claimsRoot,
-        hash(JSON.stringify([signed.deviceId, 'capacity', authScope])) + '.json'
+        hash(JSON.stringify([signed.deviceId, discovery ? 'discovery' : 'capacity', authScope])) +
+          '.json'
       );
       try {
         await fs.writeFile(claimPath, JSON.stringify({ receivedAt: new Date().toISOString() }), {
@@ -239,7 +233,8 @@ export async function authenticateEmployeeTaskDelegation(
           return deny(409, 'Employee request already consumed');
         throw error;
       }
-      (req as EmployeeAuthenticatedRequest).employeeCapacity = capacity.delegation;
+      if (discovery) (req as EmployeeAuthenticatedRequest).employeeTaskDiscovery = discovery;
+      else (req as EmployeeAuthenticatedRequest).employeeCapacity = capacity!.delegation;
       authenticated.add(req);
       return true;
     }
@@ -257,42 +252,25 @@ export async function authenticateEmployeeTaskDelegation(
         return deny(403, 'Employee file scope mismatch');
       await authorizeEmployeeFileTransfer(storage, manifest);
     } else {
-      if (
-        args!.action === 'create' &&
-        scope.employeeTaskId !==
-          'et-' +
-            hash(
-              JSON.stringify([
-                scope.workspaceId,
-                scope.managerEmployeeId,
-                scope.employeeId,
-                scope.sourceDeviceId,
-                scope.targetDeviceId,
-                scope.agentId,
-                scope.originSessionId,
-                employeeTaskCreationRequestId(scope),
-              ])
-            ).slice(0, 40)
-      )
-        return deny(403, 'Employee task creation scope mismatch');
-      // A create request uses a deterministic, signed task id and is claimed below before the
+      // A create request uses a signed task id and is claimed below before the
       // tool can mutate state. Hydrating the task catalog here is unnecessary for a task that
       // must not exist yet and can make admission depend on unrelated managed-task state.
-      // Every operation on an existing task still proves its persisted employee binding.
+      // Resource ownership applies to ordinary and historical tasks alike. The current
+      // roster above decides manager permissions; task IDs and receipts grant no access.
       if (args!.action !== 'create') {
         const tasks = container.resolve(TaskService);
-        assertEmployeeTaskBinding(
-          await tasks.getDelegatedTaskForExecution(scope.employeeTaskId),
-          scope,
-          String(args!.action)
-        );
+        const action = String(args!.action);
+        const task = await tasks.getTaskForLifecycle(scope.employeeTaskId);
+        assertEmployeeTaskBinding(task, scope, action);
         const runId = args!.runId ?? args!.run_id;
         const sessionId = args!.session_id;
         if (runId || sessionId) {
           const runs = await tasks.listTaskRuns(scope.employeeTaskId);
           if (
             !runs.some(
-              run => (!runId || run.id === runId) && (!sessionId || run.chatSessionId === sessionId)
+              run =>
+                (!runId || run.id === runId) &&
+                (!sessionId || (run.chatSessionId ?? run.sessionId) === sessionId)
             )
           )
             return deny(403, 'Employee task run scope mismatch');
@@ -308,7 +286,10 @@ export async function authenticateEmployeeTaskDelegation(
     try {
       await fs.writeFile(
         claimPath,
-        JSON.stringify({ delegation: scope, receivedAt: new Date().toISOString() }),
+        JSON.stringify({
+          delegation: scope,
+          receivedAt: new Date().toISOString(),
+        }),
         { flag: 'wx', mode: 0o600 }
       );
     } catch (error) {
@@ -317,7 +298,10 @@ export async function authenticateEmployeeTaskDelegation(
       throw error;
     }
     if (manifest) {
-      (req as EmployeeAuthenticatedRequest).employeeFileTransfer = { manifest, claimPath };
+      (req as EmployeeAuthenticatedRequest).employeeFileTransfer = {
+        manifest,
+        claimPath,
+      };
     } else {
       const binding = { ...scope };
       delete (binding as Partial<EmployeeTaskDelegation>).requestId;
@@ -325,13 +309,12 @@ export async function authenticateEmployeeTaskDelegation(
       delete binding.canonicalTicketId;
       delete binding.canonicalTicketNumber;
       delete (binding as Record<string, unknown>).projectParentTaskId;
-      // The task owner keeps the legacy control session so existing delegated tasks remain
-      // resumable. Authorized teammates have a different signed source device and delegation
-      // origin, so they must not be forced into that immutable owner session. Give each peer
-      // delegation origin its own deterministic session instead of weakening the stored scope.
-      const sessionId = peerAuthorized
-        ? `${scope.employeeTaskId}-peer-${hash(JSON.stringify(binding)).slice(0, 16)}`
-        : `${scope.employeeTaskId}-control`;
+      // Communication uses a caller-scoped audit session, including messages from managers.
+      // It must not depend on a previous delegation origin or receipt.
+      const sessionId =
+        args!.action !== 'create' && isEmployeePeerCoordinationAction(String(args!.action))
+          ? `${scope.employeeTaskId}-peer-${hash(JSON.stringify(binding)).slice(0, 16)}`
+          : `${scope.employeeTaskId}-control`;
       const targetAgentId = scope.agentId;
       const sessionPath = path.join(
         storage.userDataPath,
@@ -345,11 +328,13 @@ export async function authenticateEmployeeTaskDelegation(
       const config = {
         agentId: targetAgentId,
         sessionId,
-        workspaceId: scope.workspaceId,
         employeeControlScope: binding,
       };
       try {
-        await fs.writeFile(configPath, JSON.stringify(config), { flag: 'wx', mode: 0o600 });
+        await fs.writeFile(configPath, JSON.stringify(config), {
+          flag: 'wx',
+          mode: 0o600,
+        });
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
         const existing = JSON.parse(await fs.readFile(configPath, 'utf8'));
@@ -357,18 +342,23 @@ export async function authenticateEmployeeTaskDelegation(
         if (existing.employeeControlScope) {
           delete existing.employeeControlScope.canonicalTicketId;
           delete existing.employeeControlScope.canonicalTicketNumber;
+          delete existing.employeeControlScope.workspaceId;
         }
         if (
           existing.agentId !== config.agentId ||
-          existing.workspaceId !== config.workspaceId ||
           JSON.stringify(existing.employeeControlScope) !== JSON.stringify(binding)
         )
           return deny(403, 'Employee control session mismatch');
+        await patchSessionConfigFile(configPath, () => ({ employeeControlScope: binding }));
       }
       (req as EmployeeAuthenticatedRequest).employeeTaskDelegation = scope;
       req.body = {
         ...parsed,
-        _meta: { sessionId, sessionPath, requestedToolExecutionId: scope.requestId },
+        _meta: {
+          sessionId,
+          sessionPath,
+          requestedToolExecutionId: scope.requestId,
+        },
       };
     }
     authenticated.add(req);

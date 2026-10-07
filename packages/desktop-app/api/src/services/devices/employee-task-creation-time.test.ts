@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 jest.mock('../core/file-storage-manager', () => ({ FileStorageManager: class {} }));
-jest.mock('../remote/remote-access-service', () => ({ getDeviceId: jest.fn() }));
+jest.mock('../remote/remote-access-service', () => ({ RemoteAccessService: class {} }));
 jest.mock('../task/task-service', () => ({ TaskService: class {} }));
 jest.mock('../workspace/workspace-service', () => ({ getManagedWorkspaceDeviceAssignments: jest.fn(), getManagedWorkspaceAgent: jest.fn() }));
 jest.mock('../tool/first-party-providers/system/tools/workspace-scope', () => ({ resolveWorkspaceScope: jest.fn() }));
@@ -14,7 +14,7 @@ import { readEmployeeTaskReference, saveEmployeeTaskReference, type EmployeeTask
 const taskId = `et-${'a'.repeat(40)}`;
 const initial: EmployeeTaskReference = {
   delegation: { version: 1, managerEmployeeId: 'agle', employeeId: 'miki', sourceDeviceId: 'agle-device',
-    targetDeviceId: 'miki-device', workspaceId: 'workspace', agentId: 'miki-agent', originSessionId: 'manager-session',
+    targetDeviceId: 'miki-device',  agentId: 'miki-agent', originSessionId: 'manager-session',
     employeeTaskId: taskId, requestId: 'creation-request' },
   parentTaskId: 'manager-task', employeeDisplayName: 'Miki', updatedAt: '2026-09-09T00:00:00Z',
   handoff: { employee_id: 'miki', employee_name: 'Miki', task_id: taskId, task_name: 'Keep identity visible', admission_status: 'created' },

@@ -27,7 +27,6 @@ test('local deploy gate rejects raw workspace source until staged stripping pres
   }
 });
 
-
 test('cache pruning preserves a concurrent rollout source and archive until its stage unlocks', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'managed-active-source-'));
   try {
@@ -48,5 +47,33 @@ test('cache pruning preserves a concurrent rollout source and archive until its 
     assert.equal(fs.existsSync(path.join(active, 'source')), false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('cache pruning surfaces deletion failure and releases its claim instead of silently detaching', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'managed-source-delete-error-'));
+  const stage = path.join(root, 'cache-unused');
+  const source = path.join(stage, 'source');
+  fs.mkdirSync(source, { recursive: true });
+  fs.writeFileSync(path.join(source, 'payload'), 'preserve until cleanup succeeds');
+  const remove = fs.rmSync;
+  const failure = Object.assign(new Error(`EACCES: cleanup denied for ${source}`), {
+    code: 'EACCES',
+    path: source,
+  });
+  try {
+    fs.rmSync = (target, options) => {
+      if (target === source) throw failure;
+      return remove(target, options);
+    };
+    assert.throws(
+      () => pruneCommittedSourcePayloads(root, 'cache-current'),
+      error => error === failure
+    );
+    assert.equal(fs.existsSync(path.join(source, 'payload')), true);
+    assert.equal(fs.existsSync(`${stage}.lock`), false);
+  } finally {
+    fs.rmSync = remove;
+    remove(root, { recursive: true, force: true });
   }
 });

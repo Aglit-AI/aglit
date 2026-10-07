@@ -61,7 +61,6 @@ const summarizeHydratedLiveStream = (entry: LiveStream | null | undefined) => {
 
 type UseLiveStreamsParams = {
   agentId: string | null | undefined;
-  workspaceId?: string | null | undefined;
   deviceId?: string | null | undefined;
   currentSessionId: string | null | undefined;
   currentSessionAgentId: string | null | undefined;
@@ -75,7 +74,6 @@ type UseLiveStreamsParams = {
 
 export const useLiveStreams = ({
   agentId,
-  workspaceId,
   deviceId,
   currentSessionId,
   currentSessionAgentId,
@@ -259,7 +257,6 @@ export const useLiveStreams = ({
                 tail: liveStreamHydrationTail,
                 includeSnapshots: true,
               },
-              workspaceId ?? undefined,
               deviceId ?? undefined
             );
             return { candidateAgentId, response };
@@ -348,7 +345,6 @@ export const useLiveStreams = ({
             const state = await runtimeAPI.getLiveStreamState(
               targetSessionId,
               candidateAgentId,
-              workspaceId ?? undefined,
               deviceId ?? undefined
             );
             return { candidateAgentId, state };

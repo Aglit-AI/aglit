@@ -6,7 +6,6 @@ import {
 
 export type MobileEmployeeRouteTarget = MobileRemoteRouteChangedMessage['route'] & {
   deviceId: string;
-  workspaceId: string;
 };
 
 const REMOTE_ROUTE_VIEWS = new Set<RemoteRouteView>([
@@ -39,10 +38,8 @@ export const parseMobileEmployeeRouteTarget = (
   }
   const route = message.route as Record<string, unknown>;
   const deviceId = typeof route.deviceId === 'string' ? route.deviceId.trim() : '';
-  const workspaceId = typeof route.workspaceId === 'string' ? route.workspaceId.trim() : '';
   if (
     !deviceId ||
-    !workspaceId ||
     !REMOTE_ROUTE_VIEWS.has(route.view as RemoteRouteView) ||
     (route.mode !== 'text' && route.mode !== 'voice') ||
     !nullableString(route.sessionId) ||
@@ -53,7 +50,6 @@ export const parseMobileEmployeeRouteTarget = (
   }
   return {
     deviceId,
-    workspaceId,
     view: route.view as RemoteRouteView,
     sessionId: route.sessionId?.trim() || null,
     mode: route.mode,
@@ -76,6 +72,22 @@ export const deliverMobileEmployeeRouteTarget = (
 
 export const isMobileEmployeeRouteTargetChange = (
   route: MobileEmployeeRouteTarget,
-  current: { deviceId: string | null | undefined; workspaceId: string | null | undefined }
+  current: { deviceId?: string | null }
 ): boolean =>
-  current.deviceId?.trim() !== route.deviceId || current.workspaceId?.trim() !== route.workspaceId;
+  current.deviceId?.trim() !== route.deviceId;
+
+/** A stale initialization hint or previous employee must not replace the route owner. */
+export function resolveMobileEmployeeRouteAgentId(
+  route: MobileEmployeeRouteTarget,
+  previous: {
+    agentId?: string | null;
+    deviceId?: string | null;
+  } | null,
+): string {
+  const explicitAgentId =
+    route.agentId?.trim() || route.sessionInitAgentId?.trim();
+  if (explicitAgentId) return explicitAgentId;
+  return previous && !isMobileEmployeeRouteTargetChange(route, previous)
+    ? previous.agentId?.trim() || ""
+    : "";
+}

@@ -605,7 +605,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
         agentName?: string;
         introductionPhrases?: string[];
         examplePhrases?: string[];
-        examplePhraseTagFilter?: string | string[];
         sessionContext?: string | null;
         skipMinimize?: boolean;
         skipIntroPhrase?: boolean;
@@ -622,7 +621,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
         agentName: initialData?.agentName,
         introductionPhrases: initialData?.introductionPhrases,
         examplePhrases: initialData?.examplePhrases,
-        examplePhraseTagFilter: initialData?.examplePhraseTagFilter,
         sessionContext: initialData?.sessionContext,
         skipMinimize: initialData?.skipMinimize,
         skipIntroPhrase: initialData?.skipIntroPhrase,
