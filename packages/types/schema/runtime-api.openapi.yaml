@@ -49,6 +49,9 @@ tags:
 # =============================================================================
 
 components:
+  # Scoped projection contract for the shared approval/clarification dialog.
+  # These records never grant authority; decisions still use individual native approval paths.
+  # Routing adapters must populate links and eligibility only after consolidated authorization.
   securitySchemes:
     oauth:
       type: http
@@ -85,6 +88,60 @@ components:
       description: Private localhost SDK credential. Routing identifiers and loopback headers do not grant access.
 
   schemas:
+    ApprovalOversightContext:
+      type: object
+      description: Authorized original request ownership. IDs and links are routing context, never authorization.
+      required: [agentId, sessionId, deviceId, workspaceId, chatPath]
+      properties:
+        agentId: { type: string, minLength: 1 }
+        sessionId: { type: string, minLength: 1 }
+        deviceId: { type: string, minLength: 1 }
+        workspaceId: { type: string, minLength: 1 }
+        taskId: { type: string }
+        ticketId: { type: string, description: Canonical public task ticket; never inferred from an internal ID. }
+        taskName: { type: string }
+        chatPath: { type: string, minLength: 1, pattern: '^/(?!/)', description: Backend-authorized in-product path to the original chat. }
+
+    ApprovalOversightApproval:
+      allOf:
+        - $ref: '#/components/schemas/ApprovalOversightContext'
+        - type: object
+          required: [kind, id, toolName, reason, requestedAt, canApprove]
+          properties:
+            kind: { type: string, const: approval }
+            id: { type: string, minLength: 1, description: Exact original pending execution. }
+            toolName: { type: string }
+            reason: { type: string, description: Backend-sanitized original tool reason; excludes raw arguments. }
+            requestedAt: { type: string, format: date-time }
+            canApprove: { type: boolean, description: Eligibility for the authenticated actor; every decision still rechecks native authorization and holds. }
+            denialReason: { type: string }
+
+    ApprovalOversightClarification:
+      allOf:
+        - $ref: '#/components/schemas/ApprovalOversightContext'
+        - type: object
+          required: [kind, id, question, requestedAt]
+          properties:
+            kind: { type: string, const: clarification }
+            id: { type: string, minLength: 1 }
+            question: { type: string, description: Original unanswered question, without summarizing or answering it. }
+            requestedAt: { type: string, format: date-time }
+
+    ApprovalOversightItem:
+      oneOf:
+        - $ref: '#/components/schemas/ApprovalOversightApproval'
+        - $ref: '#/components/schemas/ApprovalOversightClarification'
+
+    ApprovalOversightDecisionResult:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string }
+        status:
+          type: string
+          enum: [approved, rejected, already_resolved, denied, failed]
+        message: { type: string, description: Sanitized per-request outcome; success is never inferred from transport completion. }
+
     LocalHostShellMetadata:
       type: object
       additionalProperties: false
