@@ -199,6 +199,49 @@ const renderDialog = async (element: ReactElement) => {
 };
 
 describe('ToolDetailDialog', () => {
+  it('keeps the tool action in the title and the reason below it', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={
+          {
+            toolName: 'p1_desktop',
+            displayName: 'Desktop',
+            arguments: {
+              action: 'list',
+              x_aglit_ai_tool_reason: 'Inspecting Chrome availability',
+            },
+            result: { success: true },
+          } as any
+        }
+        onClose={jest.fn()}
+      />
+    );
+    const title = host.querySelector('[data-testid="anchored-dialog-title"]');
+    expect(title?.textContent).toBe('Desktop (List)');
+    expect(host.textContent).toContain('Inspecting Chrome availability');
+    expect(title?.textContent).not.toContain('Inspecting Chrome availability');
+    await cleanup();
+  });
+
+  it('retains a tool reason below the title even when it equals the action', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={
+          {
+            toolName: 'p1_desktop',
+            displayName: 'Desktop',
+            arguments: { action: 'list', x_aglit_ai_tool_reason: 'List' },
+            result: { success: true },
+          } as any
+        }
+        onClose={jest.fn()}
+      />
+    );
+    const title = host.querySelector('[data-testid="anchored-dialog-title"]');
+    expect(title?.textContent).toBe('Desktop (List)');
+    expect(title?.nextSibling?.textContent).toBe('List');
+    await cleanup();
+  });
   it('shows saved todo details when the timeline only retained the reason', async () => {
     const execution = {
       id: 'persisted-todo',
@@ -216,7 +259,12 @@ describe('ToolDetailDialog', () => {
           },
         },
         response: {
-          content: [{ type: 'text', text: 'Completed diagnosis: idle sessions exhausted PTYs.' }],
+          content: [
+            {
+              type: 'text',
+              text: 'Completed diagnosis: idle sessions exhausted PTYs.',
+            },
+          ],
           isError: false,
         },
       },
@@ -373,7 +421,11 @@ describe('ToolDetailDialog', () => {
             id: 'pending-1',
             type: 'tool',
             status: 'pending',
-            tool: { name: 'p1_system_wait', displayName: 'Wait', arguments: {} },
+            tool: {
+              name: 'p1_system_wait',
+              displayName: 'Wait',
+              arguments: {},
+            },
           } as any
         }
         onClose={onClose}
@@ -585,10 +637,16 @@ describe('ToolDetailDialog', () => {
               action: 'execute_tools',
               tools: [
                 { toolName: 'p1_terminal', action: 'type', text: 'echo first' },
-                { toolName: 'p1_terminal', action: 'type', text: 'echo second' },
+                {
+                  toolName: 'p1_terminal',
+                  action: 'type',
+                  text: 'echo second',
+                },
               ],
             },
-            result: { content: [{ type: 'text', text: 'Batch wrapper result' }] },
+            result: {
+              content: [{ type: 'text', text: 'Batch wrapper result' }],
+            },
           } as any
         }
         onClose={jest.fn()}
@@ -719,7 +777,9 @@ describe('ToolDetailDialog', () => {
             arguments: { action: 'type' },
             metadata: {
               isExecuting: false,
-              afterFrame: { path: '/session-assets/source/terminal.ansi?deviceId=mike' },
+              afterFrame: {
+                path: '/session-assets/source/terminal.ansi?deviceId=mike',
+              },
             },
             result: { content: [{ type: 'text', text: 'PID PPID COMM' }] },
           } as any

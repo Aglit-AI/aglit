@@ -206,8 +206,7 @@ export const resolveToolPresentationModel = ({
   const operationLabel =
     persistedActionLabel &&
     reason &&
-    persistedActionLabel.toLowerCase() === reason.trim().toLowerCase() &&
-    canonicalSchemaActionLabel
+    persistedActionLabel.toLowerCase() === reason.trim().toLowerCase()
       ? canonicalSchemaActionLabel
       : (persistedActionLabel ?? canonicalSchemaActionLabel);
   const actionTitle = operationLabel ?? displayName;

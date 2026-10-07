@@ -149,6 +149,24 @@ describe('resolveToolPresentationModel', () => {
     expect(model.reason).toBe('Canonical reason');
   });
 
+  it('recovers the desktop list action separately from its reason', () => {
+    const model = resolveToolPresentationModel({
+      execution: execution({
+        toolName: 'p1_desktop',
+        arguments: { action: 'list' },
+        presentation: {
+          resolvedToolId: 'p1_desktop',
+          displayName: 'Desktop',
+          actionLabel: 'Canonical reason',
+          appIcon: 'chrome-icon',
+        },
+      }),
+    });
+    expect(model.operationLabel).toBe('List Apps');
+    expect(model.reason).toBe('Canonical reason');
+    expect(model.icon).toBe('chrome-icon');
+  });
+
   it('uses the employee run action metadata when a persisted label repeated the reason', () => {
     const model = resolveToolPresentationModel({
       execution: execution({
