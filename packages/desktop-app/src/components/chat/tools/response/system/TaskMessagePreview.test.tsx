@@ -48,7 +48,6 @@ it('renders a message bubble with sender, public ticket, body, and scoped naviga
   ).toHaveBeenCalledWith('review', {
     agentId: 'agle',
     deviceId: 'device',
-    workspaceId: 'workspace',
     mode: 'text',
   });
 });
