@@ -78,6 +78,7 @@ export function expandMiniChat(chat: MiniChatDescriptor): void {
   requestDesktopStreamHandoff(chat, desktopStream?.streamId);
   runChatPresentationTransition(() => {
     navigateToRemoteScopedChatSession(chat.sessionId, {
+      fullScreen: true,
       mode: 'text',
       agentId: chat.agentId,
       deviceId: chat.deviceId,

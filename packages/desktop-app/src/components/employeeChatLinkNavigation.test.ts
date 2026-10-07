@@ -48,7 +48,7 @@ jest.mock('../config/api', () => ({
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useToastStore } from '../hooks/useToast';
 import { miniChatIdentityKey, useWebChatDockStore } from '../stores/webChatDockStore';
-import { navigateEmployeeChatLink } from './employeeChatLinkNavigation';
+import { installEmployeeChatLinkInterceptor, navigateEmployeeChatLink } from './employeeChatLinkNavigation';
 
 describe('employee chat Markdown link click', () => {
   const chatPath = '/employees/device-new/chats/session-new';
@@ -251,6 +251,7 @@ describe('employee chat Markdown link click', () => {
       { href: chatPath, target: '_blank' },
       { href: 'https://other.example/employees/device-new/chats/session-new' },
       { href: `${chatPath}?unknown=1` },
+      { href: `${chatPath}?fullScreen=true` },
       { href: `${chatPath}?workspaceId=legacy-workspace` },
       { href: `${chatPath}?workspace_id=legacy-workspace` },
       { href: `${chatPath}#message` },
@@ -262,5 +263,28 @@ describe('employee chat Markdown link click', () => {
       expect(click.defaultPrevented).toBe(false);
     }
     expect(window.location.pathname).toBe('/employees/device-old/chats/session-old');
+  });
+
+  it('intercepts nested card links before their full-screen handlers and reveals the existing window', () => {
+    const chat = { sessionId: 'session-new', deviceId: 'device-new', agentId: 'employee-agent', participants: [], minimized: true };
+    useWebChatDockStore.setState({ chats: [chat] });
+    document.body.innerHTML = `<a href="${chatPath}" target="_self"><span>Mike says to Miki</span></a>`;
+    const legacyNavigate = jest.fn();
+    document.querySelector('a')!.addEventListener('click', legacyNavigate);
+    const uninstall = installEmployeeChatLinkInterceptor();
+    try {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+      document.querySelector('span')!.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+      expect(legacyNavigate).not.toHaveBeenCalled();
+      expect(useWebChatDockStore.getState().chats[0].minimized).toBe(false);
+      expect(useWebChatDockStore.getState().chatRevealRequest).toEqual({ identityKey: miniChatIdentityKey(chat) });
+      expect(window.location.pathname).toBe('/employees/device-old/chats/session-old');
+    } finally {
+      uninstall();
+    }
+    const modified = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
+    document.querySelector('span')!.dispatchEvent(modified);
+    expect(legacyNavigate).toHaveBeenCalledTimes(1);
   });
 });
