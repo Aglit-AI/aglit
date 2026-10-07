@@ -1098,10 +1098,14 @@ export class AgentTool extends BaseAgentBuilderTool {
 
   /** Collect explicit prompts and all configured examples, regardless of legacy tags. */
   private collectPrompts(explicit: string[], agent: AgentConfig): string[] {
-    return Array.from(new Set([
-      ...explicit.filter(value => typeof value === 'string').map(value => value.trim()),
-      ...examplePhrasesToStrings(normalizeExamplePhraseList(agent.examplePhrases)),
-    ].filter(Boolean)));
+    return Array.from(
+      new Set(
+        [
+          ...explicit.filter(value => typeof value === 'string').map(value => value.trim()),
+          ...examplePhrasesToStrings(normalizeExamplePhraseList(agent.examplePhrases)),
+        ].filter(Boolean)
+      )
+    );
   }
 
   private async ensureHiddenAgent(

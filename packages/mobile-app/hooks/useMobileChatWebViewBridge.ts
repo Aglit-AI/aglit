@@ -104,6 +104,8 @@ export function useMobileChatWebViewBridge(props: any) {
     requestCameraPermission,
     requestMicrophonePermission,
     syncRemoteSessionMapForActiveDevice,
+    acceptWebSessionSnapshot,
+    onWebSessionRepairResult,
     closeChatModal,
     toAbsoluteUrl,
     setRemoteSessionCookieResetKey,
@@ -683,7 +685,7 @@ export function useMobileChatWebViewBridge(props: any) {
           !hasCompleteDeviceRemoteSession &&
           typeof repairRemoteSessionAuth === 'function'
         ) {
-          const repaired = await repairRemoteSessionAuth('missing_session', targetRemoteDeviceId);
+          const repaired = await repairRemoteSessionAuth('native_material', targetRemoteDeviceId);
           deviceRemoteSession =
             runtime.remoteSessionByDeviceRef?.current?.[targetRemoteDeviceId] ?? null;
           hasCompleteDeviceRemoteSession = Boolean(
@@ -815,7 +817,11 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
 
-      if (parsed.type === 'nativeRealtimeVoiceStart' || parsed.type === 'nativeRealtimeVoiceStop' || parsed.type === 'nativeRealtimeVoicePreview') {
+      if (
+        parsed.type === 'nativeRealtimeVoiceStart' ||
+        parsed.type === 'nativeRealtimeVoiceStop' ||
+        parsed.type === 'nativeRealtimeVoicePreview'
+      ) {
         if (!messageIsRemoteSurface && typeof onNativeRealtimeVoiceMessage === 'function') {
           await onNativeRealtimeVoiceMessage(parsed);
         }
@@ -1135,6 +1141,24 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
 
+      if (parsed.type === 'remoteSessionCommitted') {
+        acceptWebSessionSnapshot?.(parsed);
+        return;
+      }
+      if (parsed.type === 'remoteSessionRepairResult') {
+        onWebSessionRepairResult?.(parsed);
+        return;
+      }
+      if (
+        acceptWebSessionSnapshot &&
+        (parsed.type === 'remoteSessionToken' ||
+          parsed.type === 'remoteSessionId' ||
+          parsed.type === 'serverEncryptionPublicKey')
+      ) {
+        // The shared manager sends one authenticated commit after these legacy
+        // notifications. Never publish a mixed token/session/key to native Voice.
+        return;
+      }
       if (parsed.type === 'remoteSessionToken') {
         const token = typeof parsed.token === 'string' ? parsed.token.trim() : null;
         if (token && token.length > 0) {
@@ -1437,12 +1461,14 @@ export function useMobileChatWebViewBridge(props: any) {
         if (canRepairSilently) {
           const repaired =
             typeof repairRemoteSessionAuth === 'function'
-              ? await Promise.race([
-                  repairRemoteSessionAuth(reason),
-                  new Promise<boolean>(resolve => {
-                    setTimeout(() => resolve(false), 3500);
-                  }),
-                ])
+              ? acceptWebSessionSnapshot
+                ? await repairRemoteSessionAuth(reason).catch(() => false)
+                : await Promise.race([
+                    repairRemoteSessionAuth(reason),
+                    new Promise<boolean>(resolve => {
+                      setTimeout(() => resolve(false), 3500);
+                    }),
+                  ])
               : false;
           console.log('[2FA] Remote session silent repair result', {
             reason,
@@ -1468,6 +1494,14 @@ export function useMobileChatWebViewBridge(props: any) {
                 `
               );
             }
+            authRepairInProgressRef.current = false;
+            return;
+          }
+
+          if (acceptWebSessionSnapshot) {
+            // A shared repair can fail transiently or finish after the bridge
+            // deadline. Keep the vault intact; server authorization remains the
+            // authority, and the next request may retry the complete binding.
             authRepairInProgressRef.current = false;
             return;
           }
@@ -1635,6 +1669,8 @@ export function useMobileChatWebViewBridge(props: any) {
       allowAnyDeviceForTwoFactorRef,
       authRepairInProgressRef,
       activeWebViewRef,
+      acceptWebSessionSnapshot,
+      onWebSessionRepairResult,
       closeChatModal,
       closeActiveView,
       closeForFatalAuthFailure,

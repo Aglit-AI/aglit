@@ -29,6 +29,40 @@ afterEach(() => {
 });
 
 describe('participant desktop selection', () => {
+  it('starts on the tool-resolved phone, allows switching, and resets on a new stream target', async () => {
+    const requestEndpoint = jest.fn(async () => ({
+      devices: [
+        { deviceId: 'mike', kind: 'laptop', capabilities: ['screen_view'] },
+        { deviceId: 'phone', kind: 'phone', capabilities: ['screen_view'] },
+        { deviceId: 'second-phone', kind: 'phone', capabilities: ['screen_view'] },
+      ],
+      participants: [participant('mike')],
+    }));
+    jest
+      .mocked(getRuntimeAPI)
+      .mockReturnValue({ requestEndpoint } as unknown as ReturnType<typeof getRuntimeAPI>);
+    const { result, rerender, unmount } = renderHook(
+      ({ initialDeviceId }) => useAssignedStreamDevices({ ...scope, initialDeviceId }),
+      { initialProps: { initialDeviceId: 'phone' } }
+    );
+    try {
+      expect(result.current.selectedId).toBe('phone');
+      await waitFor(() => expect(result.current.selected?.deviceId).toBe('phone'));
+      act(() => result.current.setSelectedId('mike'));
+      expect(result.current.selected?.deviceId).toBe('mike');
+      act(() => result.current.setSelectedId('phone'));
+      act(() => result.current.selectParticipant('mike'));
+      expect(result.current.selectedId).toBeNull();
+      expect(result.current.selected?.deviceId).toBe('mike');
+      rerender({ initialDeviceId: 'second-phone' });
+      expect(result.current.selectedId).toBe('second-phone');
+      expect(result.current.selected).toBeNull();
+      await waitFor(() => expect(result.current.selected?.deviceId).toBe('second-phone'));
+    } finally {
+      unmount();
+    }
+  });
+
   it('defaults to the chat owner and preserves an explicit employee selection', async () => {
     const requestEndpoint = jest.fn(async () => ({
       devices: [],

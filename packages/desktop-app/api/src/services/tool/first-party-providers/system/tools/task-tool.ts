@@ -1,3 +1,4 @@
+import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 /**
  * Unified Task Tool - Consolidated automation task management
  * Combines: create_or_update_task, delete_task, list_tasks, view_task
@@ -753,9 +754,7 @@ export class TaskTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    args = Object.fromEntries(Object.entries(args).filter(([key]) =>
-      !['workspaceId', 'workspace_id', 'defaultWorkspaceId', 'default_workspace_id', 'strict_workspace_scope'].includes(key)
-    ));
+    args = omitRetiredWorkspaceSelectors(args);
     const inputArgs = args as TaskToolArgs;
     const { action } = inputArgs;
 
@@ -3453,9 +3452,7 @@ export class TaskTool extends BaseTool {
           );
         }
         if (!isTeamTaskDependency(task, blockingTask)) {
-          return this.createErrorResult(
-            'Pause dependencies must belong to the authenticated team'
-          );
+          return this.createErrorResult('Pause dependencies must belong to the authenticated team');
         }
       }
       if (pauseCondition.type === 'task_completed') {

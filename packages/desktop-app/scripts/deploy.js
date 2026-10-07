@@ -1665,6 +1665,12 @@ function signManagedMacBundleForTcc(appPath) {
 }
 
 function refreshManagedMacNativeArtifactManifest(appPath) {
+  // Deep signing may change helpers. Refresh an existing compatibility copy before
+  // the final outer seal so guest reconstruction copies the exact signed bytes.
+  const compatibilityBin = path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked', 'bin');
+  const compatibilityUpdated = fs.existsSync(compatibilityBin)
+    ? synchronizeManagedMacCompatibilityBin(appPath)
+    : false;
   const nativeRoot = path.join(
     appPath,
     'Contents',
@@ -1674,7 +1680,7 @@ function refreshManagedMacNativeArtifactManifest(appPath) {
     'desktop-app'
   );
   const buildInfoPath = path.join(nativeRoot, 'build-info.json');
-  if (!fs.existsSync(buildInfoPath)) return false;
+  if (!fs.existsSync(buildInfoPath)) return compatibilityUpdated;
   const buildInfo = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
   const requiredPaths = [
     'bin/screen-capture-helper',
@@ -1699,7 +1705,7 @@ function refreshManagedMacNativeArtifactManifest(appPath) {
       );
     })
   )
-    return false;
+    return compatibilityUpdated;
   buildInfo.files = [
     ...files.filter(entry => !requiredPaths.includes(entry.path)),
     ...nativeFiles,
@@ -5925,6 +5931,16 @@ function overlayManagedMacRuntimeResources(deltaApp, sealedApp) {
   }
 }
 
+function synchronizeManagedMacCompatibilityBin(appPath) {
+  const unpacked = path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked');
+  const canonical = path.join(unpacked, 'dist-electron', 'desktop-app', 'bin');
+  if (!fs.existsSync(canonical)) return false;
+  const compatibility = path.join(unpacked, 'bin');
+  fs.rmSync(compatibility, { recursive: true, force: true });
+  fs.cpSync(canonical, compatibility, { recursive: true, verbatimSymlinks: true });
+  return true;
+}
+
 function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
   const baselineApp = resolveSignedManagedMacBaselineApp();
   if (!baselineApp || !fs.existsSync(unpackedDeltaAppPath)) {
@@ -5952,6 +5968,9 @@ function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
   }
   overlayManagedMacRuntimeResources(unpackedDeltaAppPath, sealedApp);
   rewriteExternalResourceSymlinks(sealedApp);
+  // Older controllers attest helpers at this root. Include it before signing;
+  // adding it only in the guest invalidates the deployer-sealed resource closure.
+  synchronizeManagedMacCompatibilityBin(sealedApp);
   if (!signManagedMacBundleForTcc(sealedApp)) {
     fs.rmSync(sealedApp, { recursive: true, force: true });
     return null;
@@ -12035,6 +12054,8 @@ module.exports = {
   releaseLocalHeavyDeployLease,
   stageManagedWindowsCodexRuntime,
   overlayManagedMacRuntimeResources,
+  synchronizeManagedMacCompatibilityBin,
+  signManagedMacBundleForTcc,
   verifyManagedBundleIsolation,
   main,
   runChecks,

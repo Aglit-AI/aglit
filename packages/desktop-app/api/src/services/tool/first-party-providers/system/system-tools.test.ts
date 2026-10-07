@@ -3566,7 +3566,7 @@ describe('SystemToolsProvider approval gating', () => {
       fs.writeFileSync(
         path.join(topLevelSessionDir, 'session-config.json'),
         JSON.stringify(
-          { createdAt: new Date().toISOString(), title: 'Old top-level title' },
+          { createdAt: new Date().toISOString(), title: 'New chat' },
           null,
           2
         ),
@@ -3615,6 +3615,68 @@ describe('SystemToolsProvider approval gating', () => {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it.each([false, true])(
+    'preserves an unlinked resumed title and task metadata (createTask=%s)',
+    async createTask => {
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'preserve-resume-title-'));
+      const sessionId = 'session-resumed-title';
+      const sessionDir = path.join(tmpRoot, 'sessions', sessionId);
+      const title = 'Investigate stopped sessions';
+      const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+      const ensureTaskForChatSession = jest
+        .fn()
+        .mockResolvedValue({ taskId: 'task-existing', workspaceId: 'workspace-current' });
+      const syncChatSessionTaskMetadata = jest.fn().mockResolvedValue(null);
+      try {
+        fs.mkdirSync(sessionDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(sessionDir, 'session-config.json'),
+          JSON.stringify({
+            title,
+            titleSource: 'agent',
+            workspaceId: 'workspace-current',
+          })
+        );
+        const provider = createProviderWithStubs({
+          taskService: {
+            ensureTaskForChatSession,
+            syncChatSessionTaskMetadata,
+            resolveTaskBySessionId: jest.fn().mockResolvedValue(null),
+          },
+        });
+        const result = await provider.executeTool(
+          'p1_system',
+          {
+            action: 'set_chat_title',
+            title: 'Rejected by user',
+            createTask,
+          },
+          {
+            id: 'exec-resume-title',
+            sessionId,
+            agentId: 'root-agent',
+            metadata: {
+              sessionPath: sessionDir,
+              conversationSessionPath: sessionDir,
+            },
+          } as any
+        );
+        expect(result.isError).toBe(false);
+        expect(parseToolJson<any>(result)).toMatchObject({ title, createTask });
+        expect(
+          JSON.parse(fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf-8')).title
+        ).toBe(title);
+        expect(syncChatSessionTaskMetadata).toHaveBeenCalledWith(sessionId, { title });
+        if (createTask)
+          expect(ensureTaskForChatSession).toHaveBeenCalledWith(expect.objectContaining({ title }));
+        else expect(ensureTaskForChatSession).not.toHaveBeenCalled();
+      } finally {
+        userDataSpy.mockRestore();
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      }
+    }
+  );
 
   it('preserves a linked task title when a later invocation sets Continue...', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `preserve-linked-title-${Date.now()}-`));

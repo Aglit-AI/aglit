@@ -93,15 +93,22 @@ function roster(
     process: { env: {} },
     path,
     console,
-    container: { resolve: (token: string) => token === 'remote' ? {
-      getRegisteredDeviceId: async () => deviceId,
-    } : {} },
+    container: {
+      resolve: (token: string) =>
+        token === 'remote'
+          ? {
+              getRegisteredDeviceId: async () => deviceId,
+            }
+          : {},
+    },
     FileStorageManager: 'storage',
     RemoteAccessService: 'remote',
     resolveWorkspaceScope: async (_storage: unknown, input: any) => ({
       workspaceIdSource,
     }),
-    getDeviceId: () => { throw new Error('Hardware identity must not resolve roster routing'); },
+    getDeviceId: () => {
+      throw new Error('Hardware identity must not resolve roster routing');
+    },
     getManagedWorkspaceDeviceAssignments: async () => assignments,
     getManagedWorkspaceAgent: async (_storage: unknown, _workspace: string, agentId: string) => ({
       name: agentId,
@@ -122,18 +129,29 @@ function roster(
 const normalize = (value: unknown) => JSON.parse(JSON.stringify(value));
 
 test('saved registered identity wins over hardware and raw environment overrides', async () => {
-  const result = normalize(await roster('worker-laptop', 'session', {
-    process: { env: { AGLIT_REMOTE_ACCESS_DEVICE_ID: 'foreign', AGLIT_MANAGED_DEVICE_ID: 'unassigned' } },
-  })({ agentId: 'worker-agent', sessionId: 'existing' }));
+  const result = normalize(
+    await roster('worker-laptop', 'session', {
+      process: {
+        env: { AGLIT_REMOTE_ACCESS_DEVICE_ID: 'foreign', AGLIT_MANAGED_DEVICE_ID: 'unassigned' },
+      },
+    })({ agentId: 'worker-agent', sessionId: 'existing' })
+  );
   assert.equal(result.self.employee_id, 'worker');
 });
 
 test('registered identity failure rejects roster access without hardware fallback', async () => {
-  await assert.rejects(roster('worker-laptop', 'session', {
-    container: { resolve: () => ({
-      getRegisteredDeviceId: async () => { throw new Error('Identity unavailable'); },
-    }) },
-  })({ agentId: 'worker-agent', sessionId: 'existing' }), /Identity unavailable/);
+  await assert.rejects(
+    roster('worker-laptop', 'session', {
+      container: {
+        resolve: () => ({
+          getRegisteredDeviceId: async () => {
+            throw new Error('Identity unavailable');
+          },
+        }),
+      },
+    })({ agentId: 'worker-agent', sessionId: 'existing' }),
+    /Identity unavailable/
+  );
 });
 
 test('manager roster exposes only explicit assigned hardware without private transports', async () => {
@@ -172,7 +190,7 @@ test('manager persona on a direct-report laptop retains the actual device author
   assert.deepEqual(result.employees, []);
   assert.deepEqual(
     result.teammates.map((employee: any) => employee.employee_id),
-    ['peer']
+    ['manager', 'peer']
   );
 });
 
@@ -184,10 +202,12 @@ test('employee sees self, manager, and teammate hardware without report inventor
   assert.equal(result.manager.employee_id, 'manager');
   assert.deepEqual(
     result.teammates.map((e: any) => e.employee_id),
-    ['peer']
+    ['manager', 'peer']
   );
   assert.deepEqual(
-    result.teammates[0].registered_devices.map((d: any) => d.deviceId),
+    result.teammates
+      .find((e: any) => e.employee_id === 'peer')
+      .registered_devices.map((d: any) => d.deviceId),
     ['peer-laptop']
   );
   assert.deepEqual(
@@ -199,10 +219,7 @@ test('employee sees self, manager, and teammate hardware without report inventor
 test('sessionless directory resolves the team but still requires a registered roster actor', async () => {
   const result = normalize(await roster('worker-laptop', 'default')({ agentId: 'worker-agent' }));
   assert.equal(result.self.employee_id, 'worker');
-  await assert.rejects(
-    roster('foreign', 'default')({ agentId: 'worker-agent' }),
-    /not assigned/
-  );
+  await assert.rejects(roster('foreign', 'default')({ agentId: 'worker-agent' }), /not assigned/);
 });
 
 test('missing agents and devices outside the team fail closed', async () => {

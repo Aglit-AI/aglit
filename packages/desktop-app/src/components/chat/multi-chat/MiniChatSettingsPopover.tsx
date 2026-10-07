@@ -290,9 +290,20 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
         : await executeTool({
             ...requestContext,
             toolName: 'p1_chat',
-            args: action === 'add_participant'
-              ? { action: 'add_participant', session_id: chat.sessionId, agent_id: chat.agentId, email: value }
-              : { action: 'remove_participant', session_id: chat.sessionId, agent_id: chat.agentId, email: value },
+            args:
+              action === 'add_participant'
+                ? {
+                    action: 'add_participant',
+                    session_id: chat.sessionId,
+                    agent_id: chat.agentId,
+                    email: value,
+                  }
+                : {
+                    action: 'remove_participant',
+                    session_id: chat.sessionId,
+                    agent_id: chat.agentId,
+                    email: value,
+                  },
           });
       if (!result.success) throw new Error(result.error || 'Participant update failed');
       const fallback =

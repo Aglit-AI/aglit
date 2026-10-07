@@ -59,10 +59,11 @@ export function useAssignedStreamDevices(scope: {
   sessionId?: string | null;
   agentId?: string | null;
   deviceId?: string | null;
+  initialDeviceId?: string | null;
 }) {
-  const { enabled, sessionId, agentId, deviceId } = scope;
+  const { enabled, sessionId, agentId, deviceId, initialDeviceId } = scope;
   const isVisible = useDocumentVisibility();
-  const scopeKey = JSON.stringify([sessionId, agentId, deviceId]);
+  const scopeKey = JSON.stringify([sessionId, agentId, deviceId, initialDeviceId]);
   const [inventory, setInventory] = useState<{
     scopeKey: string;
     devices: RegisteredDeviceDescriptor[];
@@ -87,9 +88,10 @@ export function useAssignedStreamDevices(scope: {
   };
   const [selection, setSelection] = useState<{ scopeKey: string; deviceId: string | null }>({
     scopeKey,
-    deviceId: null,
+    deviceId: initialDeviceId ?? null,
   });
-  const selectedId = selection.scopeKey === scopeKey ? selection.deviceId : null;
+  const selectedId =
+    selection.scopeKey === scopeKey ? selection.deviceId : (initialDeviceId ?? null);
   const setSelectedId = (deviceId: string | null) => setSelection({ scopeKey, deviceId });
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -97,7 +99,7 @@ export function useAssignedStreamDevices(scope: {
       current.scopeKey === scopeKey ? current : { scopeKey, devices: [], participants: [] }
     );
     setSelection(current =>
-      current.scopeKey === scopeKey ? current : { scopeKey, deviceId: null }
+      current.scopeKey === scopeKey ? current : { scopeKey, deviceId: initialDeviceId ?? null }
     );
     setError(null);
     if (!isVisible || !enabled || !sessionId || !agentId || !deviceId) return;
@@ -144,7 +146,7 @@ export function useAssignedStreamDevices(scope: {
       controller.abort();
       if (refreshTimer !== undefined) clearTimeout(refreshTimer);
     };
-  }, [isVisible, enabled, sessionId, agentId, deviceId, scopeKey]);
+  }, [isVisible, enabled, sessionId, agentId, deviceId, initialDeviceId, scopeKey]);
 
   const selected = devices.find(device => device.deviceId === (selectedId ?? deviceId)) ?? null;
   return {

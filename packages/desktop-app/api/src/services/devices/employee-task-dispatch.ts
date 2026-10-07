@@ -286,7 +286,7 @@ export async function executeEmployeeTaskOperation(
         : 'The employee is not assigned to the authenticated workspace'
     );
   const employee = reports.length === 1 ? reports[0] : peerReports[0];
-  if (!employee.primaryLaptopPublicKey || employee.primaryLaptopDeviceId === sourceDeviceId)
+  if (!employee.primaryLaptopPublicKey)
     throw new Error('Employee laptop assignment is unavailable');
   const employeeProfile = await getManagedWorkspaceAgent(
     storage,

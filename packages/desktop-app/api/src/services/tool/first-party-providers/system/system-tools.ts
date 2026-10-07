@@ -75,7 +75,6 @@ import {
 } from '../../../agent/paused-tool-service';
 import {
   ChatHistoryService,
-  isContinuationSessionTitle,
   readSessionConfig,
   type SessionConfigPayload,
   updateSessionAgentMode,
@@ -5321,6 +5320,7 @@ export class SystemToolsProvider {
     let linkedTicketId: string | undefined;
     let linkedTicketNumber: number | undefined;
     const sessionConfig = readSessionConfig(sessionPath);
+    const appliedTitle = (await updateSessionTitle(sessionPath, title)) ?? title;
     const sessionWorkspaceId =
       typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim()
         ? sessionConfig.workspaceId.trim()
@@ -5347,7 +5347,7 @@ export class SystemToolsProvider {
       const taskMetadata = await this.taskService.ensureTaskForChatSession({
         sessionId,
         agentId,
-        title,
+        title: appliedTitle,
         workspaceId,
         requestedByEmail:
           typeof sessionConfig?.remoteAuth?.userEmail === 'string'
@@ -5376,21 +5376,6 @@ export class SystemToolsProvider {
       updatedAt: new Date().toISOString(),
     });
 
-    const existingTitle =
-      typeof sessionConfig?.title === 'string' ? sessionConfig.title.trim() : '';
-    const alreadyLinked = Boolean(
-      linkedTaskId ||
-      (typeof sessionConfig?.taskId === 'string' && sessionConfig.taskId.trim()) ||
-      (typeof sessionConfig?.ticketId === 'string' && sessionConfig.ticketId.trim())
-    );
-    const keepExistingTitle =
-      Boolean(existingTitle) &&
-      (sessionConfig?.titleSource === 'user' ||
-        (isContinuationSessionTitle(title) && !isContinuationSessionTitle(existingTitle)) ||
-        (!createTask && alreadyLinked && !isContinuationSessionTitle(existingTitle)));
-    const appliedTitle = keepExistingTitle
-      ? existingTitle
-      : ((await updateSessionTitle(sessionPath, title)) ?? title);
     setSessionTitle(sessionId, appliedTitle);
     await this.taskService
       .syncChatSessionTaskMetadata(sessionId, { title: appliedTitle })

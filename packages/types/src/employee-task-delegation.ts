@@ -569,8 +569,7 @@ export function resolveEmployeeDelegationAssignments(
     employee = employees[0];
   return manager.primaryLaptopDeviceId === scope.sourceDeviceId &&
     employee.primaryLaptopDeviceId === scope.targetDeviceId &&
-    employee.agentId === scope.agentId &&
-    scope.sourceDeviceId !== scope.targetDeviceId
+    employee.agentId === scope.agentId
     ? { manager, employee }
     : null;
 }
@@ -620,8 +619,6 @@ export function resolveEmployeePeerAssignments(
   if (
     !sender ||
     !recipient ||
-    sender.employeeId === recipient.employeeId ||
-    sender.primaryLaptopDeviceId === recipient.primaryLaptopDeviceId ||
     scope.targetDeviceId !== recipient.primaryLaptopDeviceId ||
     scope.agentId !== recipient.agentId
   ) {

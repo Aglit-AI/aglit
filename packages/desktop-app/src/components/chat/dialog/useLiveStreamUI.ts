@@ -193,6 +193,12 @@ export function useLiveStreamUI({
           : 'ended';
       return {
         streamId,
+        registeredDeviceId:
+          typeof snapshot.registeredDeviceId === 'string' && snapshot.registeredDeviceId.trim()
+            ? snapshot.registeredDeviceId.trim()
+            : undefined,
+        desktopPlatform:
+          typeof snapshot.desktopPlatform === 'string' ? snapshot.desktopPlatform : undefined,
         appId,
         appName,
         appIcon: typeof snapshot.appIcon === 'string' ? snapshot.appIcon : null,
@@ -616,7 +622,10 @@ export function useLiveStreamUI({
       if (isTerminalStream(stream) || isFileStream(stream)) {
         return false;
       }
-      if (getVisualFrames(stream).length === 0) {
+      if (
+        getVisualFrames(stream).length === 0 &&
+        !(stream.registeredDeviceId && isStreamRunning(stream))
+      ) {
         return false;
       }
       if (localSessionId && stream.sessionId && stream.sessionId !== localSessionId) {

@@ -14,11 +14,23 @@ import type { ToolExecutionContext } from '../../../tool-provider-types';
 
 const WORKSPACE_TASK_SOURCE_PREFIX = 'workspace:';
 
-/** Retired routing hints have no effect; all other inputs retain normal validation. */
-export const omitRetiredWorkspaceSelectors = (args: Record<string, unknown>): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(args).filter(([key]) =>
-    !['workspaceId', 'workspace_id', 'defaultWorkspaceId', 'default_workspace_id', '_defaultWorkspaceId', 'strict_workspace_scope'].includes(key)
-  ));
+/** Retired caller hints have no effect on server-resolved team configuration. */
+export const omitRetiredWorkspaceSelectors = (
+  args: Record<string, unknown>
+): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(args).filter(
+      ([key]) =>
+        ![
+          'workspaceId',
+          'workspace_id',
+          'defaultWorkspaceId',
+          'default_workspace_id',
+          '_defaultWorkspaceId',
+          'strict_workspace_scope',
+        ].includes(key)
+    )
+  );
 
 const trimToUndefined = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -61,16 +73,19 @@ export const resolveWorkspaceScope = async (
   args: WorkspaceScopedArgs,
   context?: ToolExecutionContext
 ): Promise<ResolvedWorkspaceScope> => {
-  // Callers do not choose configuration scope. Resolve the runtime's assigned team.
+  // Configuration comes from the local runtime assignment, never session or caller hints.
   void args;
-
   void context;
   const references = await listPackageReferences(storageManager);
   const deviceId = getLocalSessionDeviceId();
   const matches: string[] = [];
   for (const reference of references.filter(reference => reference.enabled !== false)) {
     const assignments = await getManagedWorkspaceDeviceAssignments(storageManager, reference.id);
-    if (assignments.some(assignment => assignment.primaryLaptopDeviceId === deviceId)) matches.push(reference.id);
+    if (assignments.some(assignment => assignment.primaryLaptopDeviceId === deviceId))
+      matches.push(reference.id);
+  }
+  if (matches.length > 1) {
+    throw new Error('Team workspace is ambiguous. Complete team setup before using tools.');
   }
   const deviceWorkspaceId = matches.length === 1 ? matches[0] : undefined;
   const defaultWorkspaceId = deviceWorkspaceId || resolveDefaultWorkspaceIdFromReferences(references);
