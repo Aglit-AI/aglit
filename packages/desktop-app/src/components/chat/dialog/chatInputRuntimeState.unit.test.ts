@@ -5,6 +5,66 @@ import {
   prepareChatSend,
 } from './chatInputRuntimeState';
 import type { SetStateAction } from 'react';
+import type { SessionActivityEntry } from '../../../stores/sessionActivityState';
+
+describe('Stop during dispatch and provider execution', () => {
+  const input = {
+    loading: false,
+    awaitingUserMessage: false,
+    isChatActive: false,
+    wasManuallyStoppedSession: false,
+    effectivePendingApprovalPending: false,
+    isVoiceMode: false,
+    message: '',
+    isVisiblePendingApprovalPending: false,
+    canSend: true,
+    hasPendingApprovalForMessage: false,
+  };
+
+  it('keeps Stop through the optimistic-to-live handoff with stale input-wait state', () => {
+    const waiting: SessionActivityEntry = {
+      status: 'active',
+      executionStatus: 'blocked',
+      awaitingUserMessage: true,
+    };
+    expect(deriveChatInputRuntimeState({ ...input, activeSessionEntry: waiting }).stopAvailable)
+      .toBe(false);
+    expect(deriveChatInputRuntimeState({
+      ...input, localSendPending: true, activeSessionEntry: waiting,
+    }).stopAvailable).toBe(true);
+    expect(deriveChatInputRuntimeState({
+      ...input,
+      awaitingUserMessage: true,
+      activeSessionEntry: { ...waiting, executionStatus: 'running', providerProcessAlive: true },
+    }).stopAvailable).toBe(true);
+  });
+
+  it('keeps a pending native approval stoppable despite an input-wait flag', () => {
+    expect(deriveChatInputRuntimeState({
+      ...input,
+      activeSessionEntry: {
+        status: 'active', executionStatus: 'running',
+        awaitingUserMessage: true, hasPendingApproval: true,
+      },
+    }).stopAvailable).toBe(true);
+  });
+
+  it('hides Stop when the turn ends even if the provider remains resident', () => {
+    expect(deriveChatInputRuntimeState({
+      ...input,
+      activeSessionEntry: {
+        status: 'active', executionStatus: 'running',
+        awaitingUserMessage: true, providerProcessAlive: true, turnEnded: true,
+      },
+    }).stopAvailable).toBe(false);
+  });
+
+  it.each(['queued', 'resuming', 'running'])('shows Stop for %s before output arrives', executionStatus => {
+    expect(deriveChatInputRuntimeState({
+      ...input, activeSessionEntry: { status: 'active', executionStatus },
+    }).stopAvailable).toBe(true);
+  });
+});
 
 describe('attachment preparation draft lifecycle', () => {
   it('clears immediately while file preparation is pending and preserves a newer draft', async () => {
