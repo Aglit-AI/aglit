@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import WebView, { type WebViewProps } from 'react-native-webview';
+import { buildMobileWebViewDocumentBridge } from '../../utils/mobileWebViewDocumentBridge';
 
 import { createMobileWebViewLivenessRecovery } from '../../utils/mobileWebViewLivenessRecovery';
 import {
@@ -80,6 +81,24 @@ export function MobileAuthenticatedWebViewPage({
     source && 'uri' in source ? source.uri : undefined
   );
   const documentBridgeInjectionPendingRef = useRef(true);
+  const bridgeRevisionRef = useRef({
+    script: bridgeScript,
+    revision: 0,
+    instance: `${Date.now()}-${Math.random()}`,
+  });
+  if (bridgeRevisionRef.current.script !== bridgeScript) {
+    bridgeRevisionRef.current.script = bridgeScript;
+    bridgeRevisionRef.current.revision += 1;
+  }
+  const documentBridgeScript = buildMobileWebViewDocumentBridge(
+    bridgeScript,
+    `${bridgeRevisionRef.current.instance}-${bridgeRevisionRef.current.revision}`
+  );
+  useEffect(() => {
+    // Commit new employee/auth state without reloading the WebView or waiting
+    // for another navigation callback. Duplicate document installs are inert.
+    webViewRef.current?.injectJavaScript(documentBridgeScript);
+  }, [documentBridgeScript, webViewRef]);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
   // Shell presentation is independent of selected-employee authentication.
   // An offline employee must not hide the shared employee selector.
@@ -355,10 +374,10 @@ export function MobileAuthenticatedWebViewPage({
         pointerEvents="auto"
         style={styles.mobileWebShellWebView}
         containerStyle={styles.mobileWebShellWebView}
-        injectedJavaScriptBeforeContentLoaded={`${bridgeScript}\n${safeAreaScript}`}
+        injectedJavaScriptBeforeContentLoaded={`${documentBridgeScript}\n${safeAreaScript}`}
         // Document-start injection can run before the DOM root or an auth redirect.
         // Reapply the idempotent native bridge in the final loaded document.
-        injectedJavaScript={`${bridgeScript}\n${safeAreaScript}`}
+        injectedJavaScript={`${documentBridgeScript}\n${safeAreaScript}`}
         javaScriptEnabled
         webviewDebuggingEnabled={__DEV__}
         domStorageEnabled
@@ -412,7 +431,7 @@ export function MobileAuthenticatedWebViewPage({
           const installDocumentBridge = documentBridgeInjectionPendingRef.current;
           documentBridgeInjectionPendingRef.current = false;
           if (installDocumentBridge && (Platform.OS === 'android' || Platform.OS === 'ios')) {
-            webViewRef.current?.injectJavaScript(`${bridgeScript}\n${safeAreaScript}`);
+            webViewRef.current?.injectJavaScript(`${documentBridgeScript}\n${safeAreaScript}`);
           }
           onLoadEnd?.(event);
         }}
