@@ -194,8 +194,6 @@ export function CompactChatHeader({
               </MiniChatSettingsPopover>
             )}
           </div>
-          {!isMinimizedBar ? <ChatHeaderStar title={title}
-            deviceId={chat.deviceId} agentId={chat.agentId} sessionId={chat.sessionId} /> : null}
         </div>
         {hasMetaLabel && !isMinimizedBar ? (
           <span
@@ -227,6 +225,14 @@ export function CompactChatHeader({
         ) : null}
       </div>
       {showActivity ? <ActiveChatIndicator label={`${title} is active`} /> : null}
+      {!isMinimizedBar ? (
+        <ChatHeaderStar
+          title={title}
+          deviceId={chat.deviceId}
+          agentId={chat.agentId}
+          sessionId={chat.sessionId}
+        />
+      ) : null}
       {onExpand ? (
         <button
           type="button"
