@@ -1354,6 +1354,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   // Repairs must use the most recent employee/auth closure, including when
   // the native bridge is updated without replacing the current document.
   window.__aglitMobileBridgeApply = apply;
+  var applyCurrentBridge = function () { window.__aglitMobileBridgeApply(); };
   if (window.__aglitMobileBridgeInitialized) {
     apply();
     return true;
@@ -1362,17 +1363,17 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   apply();
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', apply);
+    document.addEventListener('DOMContentLoaded', applyCurrentBridge);
   } else {
-    setTimeout(apply, 0);
+    setTimeout(applyCurrentBridge, 0);
   }
 
   if (!window.__aglitMobileBridgeLoadListenerInstalled) {
     window.__aglitMobileBridgeLoadListenerInstalled = true;
     window.addEventListener('load', function () {
-      setTimeout(apply, 0);
-      setTimeout(apply, 250);
-      setTimeout(apply, 1000);
+      setTimeout(applyCurrentBridge, 0);
+      setTimeout(applyCurrentBridge, 250);
+      setTimeout(applyCurrentBridge, 1000);
     });
   }
 

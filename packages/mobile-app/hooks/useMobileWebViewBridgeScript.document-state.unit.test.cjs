@@ -5,7 +5,7 @@ const test = require('node:test');
 const ts = require('typescript');
 const path = require('node:path');
 
-function report({ selector = true, mainDebug = null, diagnostics = null, route = null, repairDevices = null, sessions = null } = {}) {
+function report({ selector = true, mainDebug = null, diagnostics = null, route = null, repairDevices = null, sessions = null, initial = {}, fireLoad = false } = {}) {
   const module = { exports: {} };
   const source = fs.readFileSync(path.join(__dirname, 'useMobileWebViewBridgeScript.ts'), 'utf8');
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, {
@@ -35,7 +35,7 @@ function report({ selector = true, mainDebug = null, diagnostics = null, route =
     __AGLIT_MAIN_DEBUG__: mainDebug,
     __AGLIT_REMOTE_DESKTOP_WEBRTC_DEBUG__: diagnostics,
   };
-  const script = module.exports.buildMobileWebViewBridgeScript({ surfaceMode: 'chat', parseCompositeAgentId: agentId => ({ agentId }) });
+  const script = module.exports.buildMobileWebViewBridgeScript({ surfaceMode: 'chat', parseCompositeAgentId: agentId => ({ agentId }), ...initial });
   const context = {
     window, document, console: { warn() {}, log() {}, error() {} },
     setTimeout: schedule, setInterval: () => 1, clearTimeout() {}, clearInterval() {},
@@ -48,6 +48,11 @@ function report({ selector = true, mainDebug = null, diagnostics = null, route =
       vm.runInNewContext(module.exports.buildMobileWebViewBridgeScript({
         surfaceMode: 'chat', parseCompositeAgentId: agentId => ({ agentId }), ...session,
       }), context);
+    }
+    if (fireLoad) {
+      timers.length = 0;
+      listeners.load();
+      timers.splice(0).forEach(timer => timer.fn());
     }
     return { window, cookies };
   }
@@ -120,4 +125,15 @@ test('cookie reset is consumed once before restoring fresh employee credentials'
   assert.equal(window.__AGLIT_REMOTE_SESSION_TOKEN__, 'token-B');
   assert.equal(cookies.filter(value => value.includes('Max-Age=0')).length, 2);
   assert.ok(cookies.findLastIndex(value => value.startsWith('aglit_remote_session=token-B')) > cookies.findLastIndex(value => value.includes('Max-Age=0')));
+});
+
+test('late startup timers after a rapid employee switch cannot restore the initial employee', () => {
+  const { window } = report({
+    initial: { remoteDeviceId: 'A', remoteSessionIdToRestore: 'session-A', remoteSessionTokenToRestore: 'token-A' },
+    sessions: [{ remoteDeviceId: 'B', remoteSessionIdToRestore: 'session-B', remoteSessionTokenToRestore: 'token-B' }],
+    fireLoad: true,
+  });
+  assert.equal(window.__AGLIT_REMOTE_DEVICE_ID__, 'B');
+  assert.equal(window.__AGLIT_REMOTE_SESSION_ID__, 'session-B');
+  assert.equal(window.__AGLIT_REMOTE_SESSION_TOKEN__, 'token-B');
 });
