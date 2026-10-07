@@ -200,6 +200,90 @@ class ControllerPayloadTest(unittest.TestCase):
             self.assertTrue(new.exists())
             self.assertTrue(self.source.exists())
 
+    def test_paused_legacy_launcher_preserves_selected_generation_and_backup_until_handoff(self):
+        import contextlib
+        import io
+        import plistlib
+        new = self.root / 'generations/deploy-20261007-082000-test/Aglit AI.app'
+        shutil.copytree(self.source, new)
+        marker = self.root / 'current/test.app-path'
+        marker.parent.mkdir()
+        marker.write_text(str(new))
+        backup = self.root / 'backups/Aglit AI-deploy-20261007-031840-test.app'
+        shutil.copytree(self.source, backup)
+        os.utime(self.source.parent, (1, 1))
+        os.utime(new.parent, (2, 2))
+        os.utime(backup, (1, 1))
+        home = self.root.parent / 'paused-home'
+        plist = home / 'Library/LaunchAgents/ai.aglit.desktop.managed.plist'
+        plist.parent.mkdir(parents=True)
+        options = dict(apply=True, keep=1, min_age_seconds=60, homes=[], now=10000,
+                       include_retired_artifacts=True, get_references=lambda: '')
+        with mock.patch.object(Path, 'home', return_value=home), contextlib.redirect_stdout(io.StringIO()):
+            for selected in (self.source, backup):
+                plist.write_bytes(plistlib.dumps(dict(
+                    ProgramArguments=[str(selected / 'Contents/MacOS/Aglit AI')],
+                    EnvironmentVariables=dict(AGLIT_DISABLE_TASK_RESUMPTION='1'))))
+                retention.prune(self.root, **options)
+                self.assertTrue(selected.exists())
+                self.assertTrue(retention.references_path(retention.current_references(self.root), selected))
+                # Recreate the other old candidate if a prior pass collected it.
+                other = backup if selected == self.source else self.source
+                if not other.exists():
+                    shutil.copytree(new, other)
+                    os.utime(other if other == backup else other.parent, (1, 1))
+            plist.write_bytes(plistlib.dumps(dict(ProgramArguments=[str(new / 'Contents/MacOS/Aglit AI')],
+                EnvironmentVariables=dict(AGLIT_DISABLE_TASK_RESUMPTION='1'))))
+            retention.prune(self.root, **options)
+            self.assertFalse(self.source.parent.exists())
+            self.assertFalse(backup.exists())
+            self.assertTrue(new.exists())
+            self.assertEqual(marker.read_text(), str(new))
+
+    def test_malformed_or_symlink_selected_launcher_fails_before_any_pruning(self):
+        import plistlib
+        new = self.root / 'generations/deploy-20261007-082000-test/Aglit AI.app'
+        shutil.copytree(self.source, new)
+        marker = self.root / 'current/test.app-path'
+        marker.parent.mkdir()
+        marker.write_text(str(new))
+        home = self.root.parent / 'paused-home'
+        plist = home / 'Library/LaunchAgents/ai.aglit.desktop.managed.plist'
+        plist.parent.mkdir(parents=True)
+        selected = self.source / 'Contents/MacOS/Aglit AI'
+        alias = self.root / 'generations/deploy-20261007-090000-alias'
+        alias.symlink_to(self.source.parent, target_is_directory=True)
+        unknown = self.root / 'unknown/Aglit AI.app'
+        shutil.copytree(self.source, unknown)
+        cases = ([], 'not-an-argument-array', [1], ['relative/Contents/MacOS/Aglit AI'],
+                 [str(self.root)], [str(self.source / 'Contents/MacOS/missing')],
+                 [str(alias / 'Aglit AI.app/Contents/MacOS/Aglit AI')],
+                 [str(unknown / 'Contents/MacOS/Aglit AI')])
+        with mock.patch.object(Path, 'home', return_value=home):
+            for arguments in cases:
+                with self.subTest(arguments=arguments):
+                    plist.write_bytes(plistlib.dumps(dict(ProgramArguments=arguments)))
+                    with self.assertRaises(RuntimeError):
+                        retention.prune(self.root, apply=True, keep=1, homes=[], now=10000,
+                                        include_retired_artifacts=True, get_references=lambda: '')
+                    self.assertTrue(self.source.exists())
+            plist.write_bytes(plistlib.dumps(dict(ProgramArguments=[str(selected)])))
+            archive = self.source / 'Contents/Resources/app.asar'
+            archive.write_bytes(b'')
+            with self.assertRaises(RuntimeError):
+                retention.current_references(self.root)
+            archive.unlink()
+            archive.symlink_to(new / 'Contents/Resources/app.asar')
+            with self.assertRaises(RuntimeError):
+                retention.current_references(self.root)
+            archive.unlink()
+            archive.write_bytes(b'restored fixture archive')
+            selected.unlink()
+            selected.symlink_to(new / 'Contents/MacOS/Aglit AI')
+            with self.assertRaises(RuntimeError):
+                retention.current_references(self.root)
+            self.assertEqual(marker.read_text(), str(new))
+
     def test_both_actual_owner_writers_select_controller_copy_and_preserve_pause_environment(self):
         destination = self.prepare()
         home = self.root.parent / 'home'

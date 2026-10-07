@@ -584,14 +584,43 @@ def current_references(root):
         values.extend((value, str(Path(value).resolve())))
     # A deliberately paused controller still needs its selected restart payload.
     launcher = Path.home() / 'Library/LaunchAgents/ai.aglit.desktop.managed.plist'
-    if launcher.exists():
+    if launcher.exists() or launcher.is_symlink():
         if launcher.is_symlink() or launcher.resolve() != launcher:
             raise RuntimeError('Controller launcher must not contain symlink ancestors')
-        selected = (plistlib.loads(launcher.read_bytes()).get('ProgramArguments') or [None])[0]
-        if not isinstance(selected, str):
+        configuration = plistlib.loads(launcher.read_bytes())
+        arguments = configuration.get('ProgramArguments') if isinstance(configuration, dict) else None
+        if (not isinstance(arguments, list) or not arguments
+                or not isinstance(arguments[0], str)):
             raise RuntimeError('Controller launcher has no selected executable')
-        if selected.startswith(str(root / 'controllers') + '/'):
-            values.append(selected)
+        selected = Path(arguments[0])
+        if (not selected.is_absolute() or selected.parts[-3:] != ('Contents', 'MacOS', 'Aglit AI')
+                or selected.resolve() != selected or not selected.is_file()):
+            raise RuntimeError('Controller launcher selected executable is invalid or symlinked')
+        app = selected.parents[2]
+        if app.is_relative_to(root):
+            relative = app.relative_to(root).parts
+            known = (
+                len(relative) == 3 and relative[2] == 'Aglit AI.app'
+                and ((relative[0] == 'generations' and GENERATION.fullmatch(relative[1]))
+                     or (relative[0] == 'controllers' and re.fullmatch(r'[0-9a-f]{64}', relative[1])))
+            ) or (
+                len(relative) == 2 and relative[0] == 'backups'
+                and relative[1].startswith('Aglit AI-') and relative[1].endswith('.app')
+                and GENERATION.fullmatch(relative[1][len('Aglit AI-'):-len('.app')])
+            ) or (
+                len(relative) == 2 and relative[1] == 'Aglit AI.app'
+                and relative[0].endswith('.stage') and GENERATION.fullmatch(relative[0][:-len('.stage')])
+            )
+            if not known:
+                raise RuntimeError('Controller launcher selects an unknown managed bundle')
+        elif app.name != 'Aglit AI.app':
+            raise RuntimeError('Controller launcher selects an invalid canonical bundle')
+        archive = app / 'Contents/Resources/app.asar'
+        if (archive.resolve() != archive or not archive.is_file() or archive.stat().st_size == 0):
+            raise RuntimeError('Controller launcher selected archive is missing, empty or symlinked')
+        # Protect exactly the restart bundle, including legacy generations/backups
+        # when a genuine pause leaves no process inventory. Never protect the root.
+        values.append(str(selected))
     return "\n".join(values)
 
 
