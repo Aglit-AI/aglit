@@ -17,23 +17,21 @@ describe('resolveRemoteSidebarDeviceId', () => {
 });
 
 import { resolveRecentChatSourceScope } from './remoteSidebarRouting';
-it('opens global recents using persisted source device and workspace', () => {
-  expect(resolveRecentChatSourceScope({ deviceId: ' mike ', workspaceId: ' squad ' })).toEqual({
+it('opens global recents using persisted source device', () => {
+  expect(resolveRecentChatSourceScope({ deviceId: ' mike ',  })).toEqual({
     deviceId: 'mike',
-    workspaceId: 'squad',
   });
   expect(resolveRecentChatSourceScope(undefined)).toEqual({});
 });
 
 import { buildRecentChatSourceHref } from './remoteSidebarRouting';
-it('keeps the source team on recent chat links opened in another tab', () => {
+it('keeps the source device on recent chat links opened in another tab', () => {
   const href = buildRecentChatSourceHref({
     id: ' saved ',
-    sessionContext: { deviceId: 'mike', workspaceId: 'other team' },
+    sessionContext: { deviceId: 'mike',  },
   });
   const url = new URL(href!, 'https://console.aglit.ai');
   expect(url.pathname).toBe('/employees/mike/chats/saved');
-  expect(url.searchParams.get('workspaceId')).toBe('other team');
-  expect(url.searchParams.has('agentId')).toBe(false);
+  expect(url.search).toBe('');
   expect(buildRecentChatSourceHref({ id: 'saved' })).toBeUndefined();
 });

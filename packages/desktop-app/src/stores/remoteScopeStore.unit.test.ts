@@ -6,7 +6,6 @@ describe('useRemoteScopeStore', () => {
   beforeEach(() => {
     useRemoteScopeStore.setState({
       cacheEpoch: 0,
-      workspaceId: null,
       deviceId: null,
       enabled: false,
       apiBasePath: null,
@@ -18,7 +17,6 @@ describe('useRemoteScopeStore', () => {
 
   it('does not assign manager presentation metadata to another resolved employee', () => {
     const context = useRemoteScopeStore.getState().applyContext({
-      workspaceId: 'workspace-1',
       deviceId: 'agle-device',
       resolvedAgentId: 'agle',
       aglitAccess: {
@@ -34,44 +32,38 @@ describe('useRemoteScopeStore', () => {
     expect(context?.resolvedAgentExamplePhrases).toBeUndefined();
   });
 
-  it('clears stale resolved context when route scope changes to a different workspace', () => {
+  it('ignores browser workspace selectors for the same authenticated employee', () => {
     useRemoteScopeStore.setState({
-      workspaceId: 'workspace-old',
       deviceId: 'device-1',
       activeContext: {
-        workspaceId: 'workspace-old',
         deviceId: 'device-1',
         resolvedAgentId: 'agent-old',
       },
     });
 
     useRemoteScopeStore.getState().setRouteScope({
-      workspaceId: 'workspace-new',
       deviceId: 'device-1',
     });
 
-    expect(useRemoteScopeStore.getState().activeContext).toBeNull();
+    expect(useRemoteScopeStore.getState().activeContext?.resolvedAgentId).toBe('agent-old');
+    expect(useRemoteScopeStore.getState().deviceId).toBe('device-1');
   });
 
   it('backfills missing route scope from resolved auth context', () => {
     useRemoteScopeStore.setState({
-      workspaceId: null,
       deviceId: 'device-1',
       activeContext: null,
     });
 
     const context = useRemoteScopeStore.getState().applyContext({
-      workspaceId: 'workspace-1',
       deviceId: 'device-1',
       primaryAssistantAgentId: 'agent-1',
     });
 
-    expect(context?.workspaceId).toBe('workspace-1');
+    expect(context?.deviceId).toBe('device-1');
     expect(useRemoteScopeStore.getState()).toMatchObject({
-      workspaceId: 'workspace-1',
       deviceId: 'device-1',
       activeContext: {
-        workspaceId: 'workspace-1',
         deviceId: 'device-1',
         resolvedAgentId: 'agent-1',
       },
@@ -80,29 +72,26 @@ describe('useRemoteScopeStore', () => {
 
   it('retains authenticated employee context when its workspace-free URL is rehydrated', () => {
     useRemoteScopeStore.getState().applyContext({
-      workspaceId: 'workspace-1',
       deviceId: 'agle-device',
       resolvedAgentId: 'aglit-agle-agent',
     });
     const context = useRemoteScopeStore.getState().activeContext;
     useRemoteScopeStore.getState().setRouteScope({ deviceId: 'agle-device' });
     expect(useRemoteScopeStore.getState().activeContext).toBe(context);
-    expect(useRemoteScopeStore.getState().workspaceId).toBe('workspace-1');
+    expect(useRemoteScopeStore.getState().deviceId).toBe('agle-device');
 
     useRemoteScopeStore.getState().setRouteScope({ deviceId: 'mike-device' });
     expect(useRemoteScopeStore.getState().activeContext).toBeNull();
-    expect(useRemoteScopeStore.getState().workspaceId).toBeNull();
+    expect(useRemoteScopeStore.getState().deviceId).toBe('mike-device');
   });
 
   it('clears an unscoped employee identity when switching devices in one workspace', () => {
     useRemoteScopeStore.setState({
-      workspaceId: 'workspace-1',
       deviceId: 'mike-device',
-      activeContext: { workspaceId: 'workspace-1', resolvedAgentId: 'aglit-mike-agent' },
+      activeContext: {  resolvedAgentId: 'aglit-mike-agent' },
     });
 
     useRemoteScopeStore.getState().setRouteScope({
-      workspaceId: 'workspace-1',
       deviceId: 'agle-device',
     });
 
@@ -110,23 +99,21 @@ describe('useRemoteScopeStore', () => {
   });
 
   it('retains context for the same device and workspace', () => {
-    const activeContext = { workspaceId: 'workspace-1', resolvedAgentId: 'aglit-agle-agent' };
+    const activeContext = {  resolvedAgentId: 'aglit-agle-agent' };
     useRemoteScopeStore.setState({
-      workspaceId: 'workspace-1',
       deviceId: 'agle-device',
       activeContext,
     });
 
     useRemoteScopeStore
       .getState()
-      .setRouteScope({ workspaceId: 'workspace-1', deviceId: 'agle-device' });
+      .setRouteScope({  deviceId: 'agle-device' });
 
     expect(useRemoteScopeStore.getState().activeContext).toBe(activeContext);
   });
 
   it('binds the employee context to the selected device returned by auth', () => {
     const context = useRemoteScopeStore.getState().applyContext({
-      workspaceId: 'workspace-1',
       selectedDeviceId: 'agle-device',
       primaryAssistantAgentId: 'aglit-agle-agent',
     });
@@ -136,10 +123,9 @@ describe('useRemoteScopeStore', () => {
   });
 
   it('rejects a previous device auth response after switching employees', () => {
-    useRemoteScopeStore.setState({ workspaceId: 'workspace-1', deviceId: 'agle-device' });
+    useRemoteScopeStore.setState({  deviceId: 'agle-device' });
 
     const context = useRemoteScopeStore.getState().applyContext({
-      workspaceId: 'workspace-1',
       selectedDeviceId: 'mike-device',
       primaryAssistantAgentId: 'aglit-mike-agent',
     });
@@ -151,19 +137,16 @@ describe('useRemoteScopeStore', () => {
 
   it('preserves selected employee context when a participant device authenticates', () => {
     const activeContext = {
-      workspaceId: 'workspace-1',
       deviceId: 'agle-device',
       resolvedAgentId: 'aglit-agle-agent',
       resolvedAgentName: 'Agle',
     };
     useRemoteScopeStore.setState({
-      workspaceId: 'workspace-1',
       deviceId: 'agle-device',
       activeContext,
     });
 
     const result = useRemoteScopeStore.getState().applyContext({
-      workspaceId: 'workspace-1',
       deviceId: 'mike-device',
       resolvedAgentId: 'aglit-mike-agent',
       resolvedAgentName: 'Mike',
@@ -179,7 +162,6 @@ describe('useRemoteScopeStore', () => {
       cacheEpoch: 7,
       authReady: true,
       activeContext: {
-        workspaceId: 'workspace-1',
         deviceId: 'device-1',
         authenticatedEmail: 'user@example.com',
       },

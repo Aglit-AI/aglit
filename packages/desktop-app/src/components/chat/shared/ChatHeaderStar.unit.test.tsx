@@ -7,7 +7,7 @@ let mockReady = true;
 let mockPending: string[] = [];
 jest.mock('../../../hooks/useChatStars', () => ({
   chatStarIdentity: (ref: Record<string, unknown>) =>
-    JSON.stringify([ref.workspaceId, ref.deviceId, ref.agentId, ref.sessionId]),
+    JSON.stringify([ref.deviceId, ref.agentId, ref.sessionId]),
   useChatStars: () => ({
     choices: mockChoices,
     ready: mockReady,
@@ -18,7 +18,7 @@ jest.mock('../../../hooks/useChatStars', () => ({
 jest.mock('../../../api/runtime-api', () => ({
   getRuntimeAPI: () => ({ getChat: () => Promise.resolve({}) }),
 }));
-const ref = { workspaceId: 'workspace', deviceId: 'device', agentId: 'agle', sessionId: 'chat' };
+const ref = { deviceId: 'device', agentId: 'agle', sessionId: 'chat' };
 beforeEach(() => {
   mockSetStarred.mockClear();
   mockChoices = [];

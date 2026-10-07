@@ -15,12 +15,10 @@ export function resolveTaskChatTarget(
   const deviceId = nonEmpty(delegation?.employeeDeviceId) ?? nonEmpty(localDeviceId);
   const agentId = nonEmpty(delegation?.employeeAgentId) ?? nonEmpty(configuredAgentId);
   if (!sessionId || !deviceId || !agentId) return undefined;
-  const workspaceId = nonEmpty(task.workspaceId);
   return {
     sessionId,
     deviceId,
     agentId,
-    ...(workspaceId ? { workspaceId } : {}),
   };
 }
 
@@ -30,7 +28,7 @@ export function withResolvedTaskChatTarget(
   localDeviceId: string,
   configuredAgentId: string | undefined
 ): Task {
-  const { chatTarget: _storedChatTarget, ...persistedTask } = task;
+  const { chatTarget: _storedChatTarget, workspaceId: _retiredWorkspaceId, ...persistedTask } = task;
   const chatTarget = resolveTaskChatTarget(task, localDeviceId, configuredAgentId);
   return {
     ...persistedTask,

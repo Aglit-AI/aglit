@@ -14,7 +14,6 @@ jest.mock('../../../../public-api/src/worker/team-access-bootstrap', () => ({
     recipientEmail: 'recipient@example.net',
     deviceId: 'local',
     agentId: 'milly',
-    workspaceId: 'workspace',
   }),
 }));
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -34,7 +33,6 @@ const body = () => ({
   recipientEmail: 'recipient@example.net',
   deviceId: 'local',
   agentId: 'milly',
-  workspaceId: 'workspace',
   sessionId: randomUUID(),
   invitationId: randomUUID(),
   action: 'read',

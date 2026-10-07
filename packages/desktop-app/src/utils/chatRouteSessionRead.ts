@@ -12,7 +12,6 @@ export async function readChatRouteSession(
       sessionId,
       null,
       { includeMessages: false, includeToolExecutions: false },
-      scope.workspaceId,
       scope.deviceId,
       { revalidateAuthorization: true }
     );

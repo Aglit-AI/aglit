@@ -29,7 +29,6 @@ const snapshot = {
 const makeParams = () => ({
   agentId: 'agent',
   deviceId: 'other-employee',
-  workspaceId: 'workspace',
   sessionId: 'chat',
   currentSession: null,
   followUpReceivedAtRef: { current: {} },
@@ -70,7 +69,6 @@ describe('per-chat activity restoration', () => {
     );
     expect(reconcileSessionSnapshot).toHaveBeenCalledWith(snapshot, {
       deviceId: 'other-employee',
-      workspaceId: 'workspace',
     });
     expect(params.sessionEndedRef.current).toBe(false);
     expect(params.markSessionActive).not.toHaveBeenCalled();

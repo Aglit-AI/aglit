@@ -8,9 +8,9 @@ jest.mock('../employeeChatLinkNavigation', () => ({ navigateEmployeeChatLink: je
 it('uses only an explicit existing chat target and preserves workspace identity', () => {
   expect(
     resolveTaskChatHref({
-      chatTarget: { deviceId: 'device', sessionId: 'chat', workspaceId: 'workspace' },
+      chatTarget: { deviceId: 'device', sessionId: 'chat',  },
     })
-  ).toBe('/employees/device/chats/chat?workspaceId=workspace');
+  ).toBe("/employees/device/chats/chat");
   expect(resolveTaskChatHref({ id: 'task', chatSessionId: 'chat', agentId: 'agent' })).toBeNull();
   expect(resolveTaskChatHref({ chatTarget: { sessionId: 'chat' } })).toBeNull();
 });

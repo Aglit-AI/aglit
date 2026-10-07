@@ -42,7 +42,6 @@ describe('AglitTool', () => {
     const tool = new AglitTool();
     const result = await tool.execute({
       action: 'get_source_zip_url',
-      workspaceId: 'ref-123',
     });
 
     expect(result.isError).toBe(false);
@@ -58,7 +57,7 @@ describe('AglitTool', () => {
     });
 
     const tool = new AglitTool();
-    const result = await tool.execute({ action: 'get_diff', workspaceId: 'ref-123' });
+    const result = await tool.execute({ action: 'get_diff',  });
 
     expect(result.isError).toBe(false);
     expect(callLocalSdkIpcMock).toHaveBeenCalledWith({
@@ -78,7 +77,6 @@ describe('AglitTool', () => {
     const tool = new AglitTool();
     const result = await tool.execute({
       action: 'clone_repo',
-      workspaceId: 'ref-123',
       clonePath: '/tmp/example',
     });
 

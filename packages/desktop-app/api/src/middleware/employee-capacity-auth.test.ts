@@ -17,7 +17,6 @@ const scope = {
   employeeId: 'employee',
   sourceDeviceId: 'source',
   targetDeviceId: 'target',
-  workspaceId: 'workspace',
   agentId: 'ic-agent',
   requestId: 'request',
 };
@@ -123,7 +122,6 @@ test('team coordination admits normal tasks and cross-team work without receipt 
   };
   const task = {
     id: signedScope.employeeTaskId,
-    workspaceId: scope.workspaceId,
     sequence: { tool: { config: { agentId: scope.agentId } } },
   };
   const delegatedTask = {
@@ -149,7 +147,7 @@ test('team coordination admits normal tasks and cross-team work without receipt 
       binding.assertEmployeeTaskBinding(delegatedTask, signedScope, action)
     );
     for (const invalid of [
-      { ...task, workspaceId: 'other' },
+      { ...task, id: undefined },
       { ...task, id: 'other' },
       { ...task, sequence: { tool: { config: { agentId: 'other-agent' } } } },
     ]) {
@@ -181,7 +179,7 @@ test('capacity contract rejects task/tool injection, unknown aliases and indirec
       ...body,
       delegation: { ...scope, employeeTaskId: 'et-' + 'a'.repeat(40) },
     },
-    { ...body, delegation: { ...scope, workspace_id: 'workspace' } },
+    { ...body, delegation: { ...scope, unsupported_argument: true } },
   ]) {
     assert.throws(() => contract.parseEmployeeCapacityRequest(invalid));
   }
@@ -266,7 +264,6 @@ test('public boundary permits only signed direct-report snapshot and claims repl
     '../generated-enterprise-workspaces.json': {
       workspaces: [
         {
-          workspaceId: 'workspace',
           deviceAssignments: enrolledAssignments(assignments),
         },
       ],

@@ -87,13 +87,11 @@ describe('enrichTasksWithRecentPreviews', () => {
 
     const [task] = await enrichTasksWithRecentPreviews([createTask('task-1')], {
       chatHistoryService: { getRecentConversations },
-      workspaceId: 'workspace-1',
       agentId: 'agent-1',
     });
 
     expect(getRecentConversations).toHaveBeenCalledWith(
       expect.objectContaining({
-        workspaceId: 'workspace-1',
         agentId: 'agent-1',
         includeMessages: false,
         includeToolExecutions: false,
@@ -131,7 +129,6 @@ describe('enrichTasksWithRecentPreviews', () => {
       [createTask('task-1', { chatSessionId: 'known-session' })],
       {
         chatHistoryService: { getRecentConversations },
-        workspaceId: 'workspace-1',
       }
     );
 

@@ -126,7 +126,6 @@ test('legacy allocation adopts the first signed manager number only for its pers
   };
   const creation = {
     version: 1,
-    workspaceId: 'workspace',
     employeeTaskId: execution.taskId,
     managerEmployeeId: 'manager',
     employeeId: 'employee',
@@ -137,7 +136,6 @@ test('legacy allocation adopts the first signed manager number only for its pers
   };
   const task = {
     id: execution.taskId,
-    workspaceId: 'workspace',
     ticketId: 'DEMO-14',
     ticketNumber: 14,
     delegatedExecution: execution,

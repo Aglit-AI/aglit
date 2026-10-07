@@ -23,11 +23,9 @@ describe('remote employee selection', () => {
     const storage = createStorage();
     const agleScope = buildRemoteEmployeeSelectionScopeKey({
       deviceId: 'device-1',
-      workspaceId: 'agle-workspace',
     });
     const myraScope = buildRemoteEmployeeSelectionScopeKey({
       deviceId: 'device-1',
-      workspaceId: 'myra-workspace',
     });
 
     persistRemoteEmployeeSelection(agleScope, 'aglit-agle-agent', storage);

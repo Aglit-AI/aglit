@@ -18,9 +18,6 @@ describe('scoped remote chat dock', () => {
     expect(appSource).toContain(
       'locationDockRoute?.deviceId?.trim() ||\n    remoteRouteDeviceId?.trim()'
     );
-    expect(appSource).toContain(
-      'locationDockRoute?.workspaceId?.trim() ||\n    remoteRouteWorkspaceId?.trim()'
-    );
   });
 
   it('keeps opened chats visible across employee switches', () => {

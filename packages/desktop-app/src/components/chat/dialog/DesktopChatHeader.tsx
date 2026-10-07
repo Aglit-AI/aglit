@@ -713,7 +713,6 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
 type DesktopChatHeaderProps = Omit<DesktopChatHeaderBarProps, 'showDeveloperControls'> & {
   agentId: string;
   sessionId?: string | null;
-  workspaceId?: string | null;
   deviceId?: string | null;
   isVoiceMode?: boolean;
   onAutopilotToggle?: (enabled: boolean) => void;
@@ -748,7 +747,6 @@ export function DesktopChatHeader({
   onExpand,
   onAgentClick,
   sessionId,
-  workspaceId,
   deviceId,
   isVoiceMode = false,
   onOpenSettings: externalOpenSettings,
@@ -958,7 +956,7 @@ export function DesktopChatHeader({
     <>
       <DesktopChatHeaderBar
         headerStar={variant === 'windowed' ? <ChatHeaderStar title={chatTitle || 'chat'}
-          workspaceId={workspaceId} deviceId={deviceId} agentId={agentId} sessionId={sessionId}
+          deviceId={deviceId} agentId={agentId} sessionId={sessionId}
           defaultStarred={(currentSession?.sessionContext ?? initialSession?.sessionContext)?.defaultStarred === true} /> : undefined}
         agent={agent}
         resolvedAgentName={resolvedAgentName ?? agent?.name ?? agentId}

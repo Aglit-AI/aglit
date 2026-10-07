@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { generateKeyPairSync } = require('node:crypto');
 const ts = require('typescript');
 const contract = require('../../../../types/src/employee-task-delegation.ts');
 const { managedDeviceErrorMessage } = require('../../../../crypto/src/managed-device-request.ts');
@@ -34,18 +35,10 @@ function harness() {
       primaryLaptopDeviceId: 'outsider-device',
     },
   ];
-  const ownerUserId = 'google_100000000000000000001';
-  const registry = assignments.map(owner => ({
-    deviceId: owner.primaryLaptopDeviceId,
-    deviceIdentity: { publicKey: 'test-public-key' },
-    remoteAccess: { ownerUserId },
-  }));
-  const catalog = {
-    devices: assignments.map(owner => ({
-      descriptor: { deviceId: owner.primaryLaptopDeviceId, kind: 'laptop' },
-      workspaceIds: ['squad'],
-    })),
-  };
+  for (const assignment of assignments)
+    assignment.primaryLaptopPublicKey = generateKeyPairSync('ed25519')
+      .publicKey.export({ type: 'spki', format: 'pem' })
+      .toString();
   const state = {
     verified: 0,
     claimed: 0,
@@ -54,23 +47,22 @@ function harness() {
   };
   const dependencies = {
     '@aglit-ai/types/employee-task-delegation': contract,
-    '@aglit-ai/types/device-registration': {
-      normalizeRegisteredDeviceCatalog: () => catalog,
-    },
     '../generated-enterprise-workspaces.json': {
-      workspaces: [{ workspaceId: 'squad', deviceAssignments: assignments }],
-    },
-    '../registered-device-catalog.json': {},
-    '../managed-device-registry.json': {},
-    '../managed-device-registry-types': {
-      normalizeManagedDeviceRegistry: () => registry,
+      workspaces: [
+        {
+          deviceAssignments: assignments,
+          employeeTeams: [
+            { managerDeviceId: 'manager-device', icDeviceIds: ['agle-device', 'peer-device'] },
+          ],
+        },
+      ],
     },
     '../third-party-api/device-signature-auth': {
       verifyThirdPartyDeviceRequest: async options => {
         state.verified++;
         assert.equal(options.expectedPath, new URL(options.request.url).pathname);
-        return state.validSignature
-          ? { ok: true, deviceId: state.signedDeviceId, ownerUserId }
+        return state.validSignature && options.trustedPublicKeys.has(state.signedDeviceId)
+          ? { ok: true, deviceId: state.signedDeviceId }
           : { ok: false, status: 401, code: 'invalid-signature' };
       },
     },
@@ -101,7 +93,6 @@ function harness() {
     employeeId: 'peer',
     sourceDeviceId: 'agle-device',
     targetDeviceId: 'peer-device',
-    workspaceId: 'squad',
     agentId: 'peer-agent',
     requestId: 'request1',
   };
@@ -131,7 +122,6 @@ function harness() {
   return {
     auth: exports.authenticateEmployeeRequest,
     assignments,
-    registry,
     state,
     body,
     request,
@@ -141,12 +131,21 @@ function harness() {
 
 test('signed team creation accepts an ordinary UUID without an et receipt', async () => {
   const { auth, state, body, request, env } = harness();
-  const result = await auth(request({
-    method: 'tools/call',
-    params: { name: 'p1_task', arguments: { action: 'create', name: 'Team communication check' } },
-    delegation: { ...body.delegation, originSessionId: 'source-chat',
-      employeeTaskId: '04d5773e-972c-4d0c-af4a-b749a3669815' },
-  }), env);
+  const result = await auth(
+    request({
+      method: 'tools/call',
+      params: {
+        name: 'p1_task',
+        arguments: { action: 'create', name: 'Team communication check' },
+      },
+      delegation: {
+        ...body.delegation,
+        originSessionId: 'source-chat',
+        employeeTaskId: '04d5773e-972c-4d0c-af4a-b749a3669815',
+      },
+    }),
+    env
+  );
   assert.equal(result.kind, 'task');
   assert.equal(result.targetDeviceId, 'peer-device');
   assert.equal(state.verified, 1);
@@ -177,17 +176,9 @@ test('unknown query or scope fields fail before signature verification or nonce 
   assert.equal(state.claimed, 0);
 });
 
-test('invalid signature, claimed signer, wrong route, cross-team, revoked and outside-workspace scopes deny before dispatch', async () => {
-  for (const scenario of [
-    'signature',
-    'signer',
-    'route',
-    'team',
-    'revoked',
-    'workspace',
-    'owner',
-  ]) {
-    const { auth, state, body, assignments, registry, request, env } = harness();
+test('invalid signature, claimed signer, wrong route, cross-team, revoked and unenrolled destinations deny before dispatch', async () => {
+  for (const scenario of ['signature', 'signer', 'route', 'team', 'revoked', 'unenrolled']) {
+    const { auth, state, body, assignments, request, env } = harness();
     let payload = body,
       route;
     if (scenario === 'signature') state.validSignature = false;
@@ -205,12 +196,7 @@ test('invalid signature, claimed signer, wrong route, cross-team, revoked and ou
       };
     if (scenario === 'team') assignments.splice(3, 1);
     if (scenario === 'revoked') assignments.splice(2, 1);
-    if (scenario === 'workspace')
-      payload = {
-        ...body,
-        delegation: { ...body.delegation, workspaceId: 'outside' },
-      };
-    if (scenario === 'owner') registry[2].remoteAccess.ownerUserId = 'different-owner';
+    if (scenario === 'unenrolled') delete assignments[2].primaryLaptopPublicKey;
     const result = await auth(request(payload, route ?? payload.delegation.agentId), env);
     assert.ok(result instanceof Response, scenario);
     assert.ok([401, 403].includes(result.status), scenario);
@@ -231,7 +217,6 @@ function continuationBody(body) {
         agentId: 'agle-agent',
         sessionId: 'origin-session',
         deviceId: 'agle-device',
-        workspaceId: 'squad',
       },
     },
     params: {
@@ -310,13 +295,6 @@ test('Continue rejection keeps safe field/kind/version through the original mana
       },
     ],
     [
-      'scope_mismatch',
-      '$.params.arguments.workspace_id',
-      payload => {
-        payload.params.arguments.workspace_id = secret;
-      },
-    ],
-    [
       'unsupported_operation',
       '$.params.arguments.action',
       payload => {
@@ -374,17 +352,13 @@ test('malformed JSON and unexpected reader errors never expose body/header/excep
   assert.equal(state.claimed, 0);
 });
 
-test('valid Continue diagnostics never relax signature, owner or workspace relationship denials', async () => {
-  for (const scenario of ['signature', 'signer', 'owner', 'workspace', 'revoked']) {
-    const { auth, body, state, request, env, registry, assignments } = harness();
+test('valid Continue diagnostics never relax signature, enrollment or device relationship denials', async () => {
+  for (const scenario of ['signature', 'signer', 'unenrolled', 'revoked']) {
+    const { auth, body, state, request, env, assignments } = harness();
     const payload = continuationBody(body);
     if (scenario === 'signature') state.validSignature = false;
     if (scenario === 'signer') state.signedDeviceId = 'manager-device';
-    if (scenario === 'owner') registry[2].remoteAccess.ownerUserId = 'different-owner';
-    if (scenario === 'workspace') {
-      payload.delegation.workspaceId = 'outside';
-      payload.delegation.senderOrigin.workspaceId = 'outside';
-    }
+    if (scenario === 'unenrolled') delete assignments[2].primaryLaptopPublicKey;
     if (scenario === 'revoked') assignments.splice(2, 1);
     const result = await auth(request(payload), env);
     assert.ok([401, 403].includes(result.status), scenario);

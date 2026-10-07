@@ -96,7 +96,6 @@ const mockTaskService = {
   ensureTaskForChatSession: jest.fn(async (params: any) => ({
     taskId: params.taskId || `task-${params.sessionId}`,
     taskSequenceId: 'AGLE-TEST',
-    workspaceId: params.workspaceId || null,
   })),
 };
 const mockTaskSchedulerService = {
@@ -180,6 +179,8 @@ jest.mock('../../../../task/task-service', () => ({
 jest.mock('../../../../agent/system/root-agent', () => ({ ROOT_AGENT_ID: 'root-agent' }));
 jest.mock('../../../../workspace/workspace-service', () => ({
   WorkspaceService: class WorkspaceService {},
+  listPackageReferences: jest.fn().mockResolvedValue([]),
+  getManagedWorkspaceDeviceAssignments: jest.fn().mockResolvedValue([]),
 }));
 jest.mock('../../../../voice/voice-stt-service', () => ({
   writeWavFile: jest.fn(),
@@ -541,10 +542,10 @@ describe('ChatTool', () => {
   describe('task chat selectors', () => {
     beforeEach(() => {
       jest.spyOn(chatTool, 'resolveExistingSession').mockReturnValue(null);
-      jest.spyOn(chatTool, 'resolveNewChatWorkspaceId').mockResolvedValue('workspace');
+      jest.spyOn(require('./workspace-scope'), 'getConfiguredTeamId').mockResolvedValue('configured-team');
       jest.spyOn(chatTool, 'resolveTaskService').mockReturnValue({
         getTaskForLifecycle: jest.fn(async (id: string) => id === 'task' ? {
-          id: 'task', workspaceId: 'workspace', chatSessionId: 'original-session',
+          id: 'task',  chatSessionId: 'original-session',
           sequence: { tool: { config: { agentId: 'test-agent' } } },
         } : null),
         resolveTaskByTicketId: jest.fn(async () => null),
@@ -690,7 +691,7 @@ describe('ChatTool', () => {
       { sessionId: 'hidden', metadata: { taskId: 'original-task', taskRunId: 'run' } },
       {
         id: 'original-task', name: 'Diagnose Chrome native host disconnection',
-        ticketId: 'AGLI-2717', workspaceId: 'workspace', kind: 'task',
+        ticketId: 'AGLI-2717', kind: 'task',
       } as any,
       'test-agent',
       'scheduled-task-session'
@@ -700,7 +701,7 @@ describe('ChatTool', () => {
         kind: 'agent', id: 'test-agent', displayName: 'Agle',
         origin: {
           agentId: 'test-agent', sessionId: 'scheduled-task-session', deviceId: 'registered-device',
-          workspaceId: 'workspace', kind: 'task', title: 'Diagnose Chrome native host disconnection',
+          kind: 'task', title: 'Diagnose Chrome native host disconnection',
           taskId: 'original-task', ticketId: 'AGLI-2717',
         },
       } });
@@ -1244,7 +1245,7 @@ describe('ChatTool', () => {
           } as any,
           withScheduledTaskDispatch(
             { sessionId: 'hidden', metadata: { taskId: 'original-task', taskRunId: 'original-run' } },
-            { id: 'original-task', name: 'Preserve active chats', ticketId: 'AGLI-2717', workspaceId: 'workspace' } as any,
+            { id: 'original-task', name: 'Preserve active chats', ticketId: 'AGLI-2717' } as any,
             'test-agent',
             'scheduled-task-session'
           )
@@ -1579,7 +1580,6 @@ describe('ChatTool', () => {
           message: 'Debug the mobile app login flow on the connected iPhone',
           create_session_id: 'aglit-mobile-qa-session',
           agent_id: 'test-agent',
-          workspace_id: '5c380cb04542b8c3a1d56ae108cd7c7d',
           await_response: false,
         } as any,
         { agentId: 'root-agent', sessionId: 'root-session-without-workspace' }
@@ -1590,12 +1590,10 @@ describe('ChatTool', () => {
         expect.objectContaining({
           sessionId: 'aglit-mobile-qa-session',
           agentId: 'test-agent',
-          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
         })
       );
       expect(result._meta?.task).toEqual(
         expect.objectContaining({
-          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
         })
       );
 
@@ -1638,7 +1636,6 @@ describe('ChatTool', () => {
         ...mockAgentConfig,
         managedSource: {
           type: 'workspace',
-          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
         },
       } as AgentConfig);
       const scheduleSpy = jest
@@ -1661,12 +1658,10 @@ describe('ChatTool', () => {
         expect.objectContaining({
           sessionId: 'aglit-managed-agent-session',
           agentId: 'test-agent',
-          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
         })
       );
       expect(result._meta?.task).toEqual(
         expect.objectContaining({
-          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
         })
       );
 
@@ -3115,7 +3110,6 @@ describe('ChatTool', () => {
       async (_name, parentEmail, sessionEmail, childEmail, expected) => {
         mockTaskService.resolveTaskBySessionId.mockResolvedValueOnce({
           id: 'parent-task',
-          workspaceId: 'workspace',
           requestedByEmail: parentEmail,
         });
         jest
@@ -3536,7 +3530,6 @@ describe('ChatTool', () => {
         mockHasSessionTimelineEntries.mockReturnValue(true);
         mockTaskService.getTaskForExecution.mockResolvedValueOnce({
           id: 'employee-task',
-          workspaceId: 'workspace',
           status,
           resolution: status === 'completed' ? 'completed' : undefined,
           delegatedExecution: {
@@ -3563,7 +3556,6 @@ describe('ChatTool', () => {
               author: { kind: 'agent', id: 'employee', displayName: 'Employee' },
               report: {
                 taskId: 'employee-task',
-                workspaceId: 'workspace',
                 sourceSessionId: 'employee-chat',
                 status: 'completed',
               },

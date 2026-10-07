@@ -21,7 +21,6 @@ describe('canonical stand-up pre-initialization', () => {
   });
   const input = () => ({
     taskId: 'standup-task',
-    workspaceId: 'workspace-a',
     deviceId: 'device-a',
     agentId: 'manager-a',
     title: 'Team Stand-up',
@@ -42,10 +41,10 @@ describe('canonical stand-up pre-initialization', () => {
     expect(await readCanonicalStandupSessionNames(root)).toEqual([results[0].sessionId]);
     expect(config(results[0].sessionPath)).toMatchObject({
       taskId: 'standup-task',
-      workspaceId: 'workspace-a',
       defaultStarred: true,
     });
     expect(readRecentSessionTimelineEntries(results[0].sessionPath, {})).toEqual([]);
+    expect(Object.keys(config(results[0].sessionPath)).sort()).toEqual(['agentId', 'defaultStarred', 'deviceId', 'sessionId', 'taskId', 'title', 'titleSource']);
     expect(fs.readdirSync(results[0].sessionPath).sort()).toEqual([
       'session-config.json',
       'timeline',
@@ -60,7 +59,6 @@ describe('canonical stand-up pre-initialization', () => {
         agentId: 'manager-a',
         sessionId: 'delivered-chat',
         taskId: 'standup-task',
-        workspaceId: 'workspace-a',
         title: 'My stand-up',
         titleSource: 'user',
         defaultStarred: false,
@@ -89,14 +87,36 @@ describe('canonical stand-up pre-initialization', () => {
     expect(await readCanonicalStandupSessionNames(root)).toEqual([]);
     expect((await ensureCanonicalStandupChat(input())).sessionId).toBe('delivered-chat');
   });
+  it('adopts an existing index binding without duplicating the delivered chat', async () => {
+    const identity = { taskId: 'standup-task', deviceId: 'device-a', agentId: 'manager-a', sessionId: 'old-delivered' };
+    const sessionPath = path.join(root, identity.sessionId);
+    fs.mkdirSync(sessionPath);
+    fs.writeFileSync(path.join(sessionPath, 'session-config.json'), JSON.stringify({
+      ...identity, title: 'My conversation', titleSource: 'user', defaultStarred: true,
+    }));
+    fs.writeFileSync(path.join(root, '.canonical-standups.json'), JSON.stringify({
+      bindings: { 'previous-index-key': identity },
+    }));
+    appendSessionTimelineEntry(sessionPath, { role: 'user', timestamp: '2026-10-01T00:00:00.000Z', content: 'Keep this history' });
+    const before = readRecentSessionTimelineEntries(sessionPath, {});
+    const result = await ensureCanonicalStandupChat(input());
+    expect(result).toMatchObject({ sessionId: identity.sessionId, created: false });
+    expect(Object.keys(config(sessionPath)).sort()).toEqual(['agentId', 'defaultStarred', 'deviceId', 'sessionId', 'taskId', 'title', 'titleSource']);
+    expect(config(sessionPath).title).toBe('My conversation');
+    expect(readRecentSessionTimelineEntries(sessionPath, {})).toEqual(before);
+    const index = JSON.parse(fs.readFileSync(path.join(root, '.canonical-standups.json'), 'utf8'));
+    for (const binding of Object.values(index.bindings)) expect(binding).toEqual(identity);
+    expect(await readCanonicalStandupSessionNames(root)).toEqual([identity.sessionId]);
+    expect(fs.readdirSync(root).filter(name => !name.startsWith('.'))).toEqual([identity.sessionId]);
+  });
   it('rejects persisted scope conflicts without changing the existing config', async () => {
     const sessionPath = path.join(root, 'delivered-chat');
     fs.mkdirSync(sessionPath);
-    const original = JSON.stringify({ workspaceId: 'workspace-b', sessionId: 'delivered-chat' });
+    const original = JSON.stringify({ deviceId: 'device-b', sessionId: 'delivered-chat' });
     fs.writeFileSync(path.join(sessionPath, 'session-config.json'), original);
     await expect(
       ensureCanonicalStandupChat({ ...input(), canonicalSessionId: 'delivered-chat' })
-    ).rejects.toThrow('workspaceId conflicts');
+    ).rejects.toThrow('deviceId conflicts');
     expect(fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8')).toBe(original);
     expect(fs.existsSync(path.join(sessionPath, 'timeline'))).toBe(false);
   });
@@ -107,9 +127,9 @@ describe('canonical stand-up pre-initialization', () => {
     ).rejects.toThrow('Invalid');
     expect(resolveSessionPath).not.toHaveBeenCalled();
   });
-  it('uses different deterministic identities for different workspaces', async () => {
+  it('uses different deterministic identities for different owning devices', async () => {
     const first = await ensureCanonicalStandupChat(input());
-    const second = await ensureCanonicalStandupChat({ ...input(), workspaceId: 'workspace-b' });
+    const second = await ensureCanonicalStandupChat({ ...input(), deviceId: 'device-b' });
     expect(first.sessionId).not.toBe(second.sessionId);
   });
   it('discovers the old canonical before inference and rejects stale scope references', async () => {
@@ -120,7 +140,7 @@ describe('canonical stand-up pre-initialization', () => {
     const saved = config(result.sessionPath);
     fs.writeFileSync(
       path.join(result.sessionPath, 'session-config.json'),
-      JSON.stringify({ ...saved, workspaceId: 'other-workspace' })
+      JSON.stringify({ ...saved, agentId: 'other-agent' })
     );
     expect(await readCanonicalStandupSessionNames(root)).toEqual([]);
     expect(readRecentSessionTimelineEntries(result.sessionPath, {})).toEqual([]);
@@ -136,7 +156,7 @@ it('removes an old timestamp while keeping the same canonical chat', async () =>
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-standup-title-'));
   try {
     const resolveSessionPath = (id: string) => path.join(root, id);
-    const input = {taskId:'task', workspaceId:'workspace', deviceId:'device', agentId:'manager', title:"Mike's Team Standup", canonicalSessionId:'existing', resolveSessionPath};
+    const input = {taskId:'task', deviceId:'device', agentId:'manager', title:"Mike's Team Standup", canonicalSessionId:'existing', resolveSessionPath};
     fs.mkdirSync(resolveSessionPath('existing'));
     fs.writeFileSync(path.join(resolveSessionPath('existing'),'session-config.json'), JSON.stringify({title:"Mike's Team Stand-up — Oct 1, 2026, 11:00 AM PDT",titleSource:'user'}));
     const result = await ensureCanonicalStandupChat(input);

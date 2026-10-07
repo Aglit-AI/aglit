@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import { waitForSharedPublisherPresence } from './publisherPresenceSocket';
 
-const scope = { deviceId: 'agle', streamId: 'display-1', workspaceId: 'workspace' };
+const scope = { deviceId: 'agle', streamId: 'display-1',  };
 const record = {
   ...scope,
   realtimeSessionId: 'publisher',
@@ -50,7 +50,9 @@ it('sends public authentication and explicit scope, accepts only live device/str
     videoTrackName: 'video',
   });
   const [url, options] = jest.mocked(fetch).mock.calls[0];
-  expect(new URL(String(url)).searchParams.get('workspaceId')).toBe('workspace');
+  expect(Object.fromEntries(new URL(String(url)).searchParams)).toEqual({
+    deviceId: scope.deviceId, streamId: scope.streamId,
+  });
   expect(options?.headers).toMatchObject({
     Accept: 'text/event-stream',
     'X-Aglit-Public-Chat-Session': 'verified-session',

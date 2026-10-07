@@ -11,27 +11,22 @@ type ChatTargetInput = {
 /** Resolve selectors only. The caller retains its existing chat authorization/dispatch boundary. */
 export async function resolveChatTaskInput<T extends ChatTargetInput>(
   input: T,
-  scope: { workspaceId: string | null; deviceId: string },
-  readTask: (identifier: string, workspaceId: string) => Promise<Task | null>
+  scope: { deviceId: string },
+  readTask: (identifier: string) => Promise<Task | null>
 ): Promise<T> {
   const explicitTask = input.task_id?.trim();
   if (input.task_id !== undefined && !explicitTask) throw new Error('task_id must not be empty.');
   const identifier = explicitTask || input.session_id?.trim();
   if (!identifier) return input;
-  // Never fall back to another workspace when a selector is unknown.
-  if (!scope.workspaceId) {
-    if (explicitTask) throw new Error('A caller workspace is required to resolve a task chat.');
-    return input;
-  }
-  const task = await readTask(identifier, scope.workspaceId);
+  // The caller supplies its authenticated device's task reader.
+  if (!scope.deviceId.trim()) throw new Error('An authenticated device is required to resolve a task chat.');
+  const task = await readTask(identifier);
   if (!task) {
     if (explicitTask) throw new Error('Task chat unavailable in the current workspace.');
     return input;
   }
-  if (task.workspaceId !== scope.workspaceId)
-    throw new Error('Task chat unavailable in the current workspace.');
   const target = resolveTaskChatTarget(task, scope.deviceId, task.sequence?.tool?.config?.agentId);
-  if (!target || target.workspaceId !== scope.workspaceId || target.deviceId !== scope.deviceId)
+  if (!target || target.deviceId !== scope.deviceId)
     throw new Error('No existing task chat is available on this device.');
   if (input.create_session_id)
     throw new Error('A task chat target cannot be combined with create_session_id.');

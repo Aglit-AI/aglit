@@ -1,18 +1,16 @@
 import type { MiniChatDescriptor } from '../stores/webChatDockStore';
 
-type ChatIdentity = Pick<MiniChatDescriptor, 'sessionId' | 'agentId' | 'deviceId' | 'workspaceId'>;
+type ChatIdentity = Pick<MiniChatDescriptor, 'sessionId' | 'agentId' | 'deviceId'>;
 
 const matchesIdentity = (candidate: ChatIdentity, chat: ChatIdentity): boolean =>
   candidate.sessionId === chat.sessionId &&
   candidate.agentId === chat.agentId &&
-  candidate.deviceId === chat.deviceId &&
-  candidate.workspaceId === chat.workspaceId;
+  candidate.deviceId === chat.deviceId;
 
 export const resolveAuthenticatedSwitchChat = ({
   chat,
   activeSessionId,
   routeDeviceId,
-  workspaceId,
   authenticatedAgentId,
   isAuthenticated,
   hasCompletedInitialAuthValidation,
@@ -22,7 +20,6 @@ export const resolveAuthenticatedSwitchChat = ({
   chat: MiniChatDescriptor | null;
   activeSessionId: string | null;
   routeDeviceId: string | null;
-  workspaceId: string | null;
   authenticatedAgentId: string | null;
   isAuthenticated: boolean;
   hasCompletedInitialAuthValidation: boolean;
@@ -36,8 +33,6 @@ export const resolveAuthenticatedSwitchChat = ({
     chat.sessionId !== activeSessionId ||
     !chat.deviceId ||
     chat.deviceId !== routeDeviceId ||
-    !chat.workspaceId ||
-    chat.workspaceId !== workspaceId ||
     !chat.agentId ||
     chat.agentId !== authenticatedAgentId
   ) {
@@ -55,16 +50,14 @@ export const retainChatOnEmployeeSwitch = (
   chat: MiniChatDescriptor | null,
   activeSessionId: string | null,
   nextDeviceId: string | null,
-  openChat: (chat: MiniChatDescriptor) => void,
-  nextWorkspaceId?: string | null
+  openChat: (chat: MiniChatDescriptor) => void
 ): void => {
   if (
     !chat?.deviceId?.trim() ||
-    !chat.workspaceId?.trim() ||
     !activeSessionId ||
     chat.sessionId !== activeSessionId ||
     !nextDeviceId?.trim() ||
-    (chat.deviceId === nextDeviceId && (!nextWorkspaceId || chat.workspaceId === nextWorkspaceId))
+    chat.deviceId === nextDeviceId
   ) {
     return;
   }

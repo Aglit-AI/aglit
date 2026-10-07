@@ -3,13 +3,13 @@
 const { createHash } = require('node:crypto');
 
 // A relational read projection of canonical storage_entries, not another JSON store.
-// Persistent triggers also cover writes by an overlapping older runtime generation.
+// Keep this generation's projection separate so overlapping older readers retain
+// their own table and triggers. Both observe the same canonical storage_entries.
 module.exports = function createTaskDiscoveryIndex(database) {
   const columns =
-    'id, workspace_id, agent_id, ticket, name, title, status, parent_id, kind, updated_at, chat_session_id';
+    'id, agent_id, ticket, name, title, status, parent_id, kind, updated_at, chat_session_id';
   const source = ref => `
     json_extract(${ref}.value, '$.id'),
-    COALESCE(json_extract(${ref}.value, '$.workspaceId'), ''),
     COALESCE(json_extract(${ref}.value, '$.sequence.tool.config.agentId'), ''),
     lower(COALESCE(json_extract(${ref}.value, '$.ticketId'), '')),
     COALESCE(json_extract(${ref}.value, '$.name'), ''),
@@ -23,72 +23,74 @@ module.exports = function createTaskDiscoveryIndex(database) {
     AND ${ref}.deleted = 0 AND json_valid(${ref}.value)
     AND COALESCE(json_extract(${ref}.value, '$.delegatedExecution.role'), '') <> 'manager'
     AND json_extract(${ref}.value, '$.id') = substr(${ref}.key, 6)`;
-  database.exec('SAVEPOINT task_discovery_install');
+  database.exec('SAVEPOINT task_discovery_install_v2');
   try {
     database.exec(
-      'CREATE TABLE IF NOT EXISTS task_discovery_schema (id INTEGER PRIMARY KEY CHECK(id = 1), version INTEGER NOT NULL)'
+      'CREATE TABLE IF NOT EXISTS task_discovery_schema_v2 (id INTEGER PRIMARY KEY CHECK(id = 1), version INTEGER NOT NULL)'
     );
     const installed = database
-      .prepare('SELECT version FROM task_discovery_schema WHERE id = 1')
+      .prepare('SELECT version FROM task_discovery_schema_v2 WHERE id = 1')
       .get();
-    if (installed && installed.version !== 1)
+    if (installed && ![1, 2].includes(installed.version))
       throw new Error('Unsupported task discovery projection version');
     // Bump the version and migrate here when projection fields or triggers change.
     // Unversioned experimental projections are rebuilt atomically from canonical rows.
-    if (!installed)
+    const rebuild = !installed || installed.version === 1;
+    if (rebuild)
       database.exec(`
-      DROP TRIGGER IF EXISTS task_discovery_insert;
-      DROP TRIGGER IF EXISTS task_discovery_update;
-      DROP TRIGGER IF EXISTS task_discovery_delete;
-      DROP TABLE IF EXISTS task_discovery_index;
+      DROP TRIGGER IF EXISTS task_discovery_insert_v2;
+      DROP TRIGGER IF EXISTS task_discovery_update_v2;
+      DROP TRIGGER IF EXISTS task_discovery_delete_v2;
+      DROP TABLE IF EXISTS task_discovery_index_v2;
     `);
     database.exec(`
-      CREATE TABLE IF NOT EXISTS task_discovery_index (
-        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL,
+      CREATE TABLE IF NOT EXISTS task_discovery_index_v2 (
+        id TEXT PRIMARY KEY, agent_id TEXT NOT NULL,
         ticket TEXT NOT NULL, name TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
         parent_id TEXT NOT NULL, kind TEXT NOT NULL, updated_at INTEGER NOT NULL,
         chat_session_id TEXT NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS task_discovery_owner_cursor
-        ON task_discovery_index(workspace_id, agent_id, updated_at DESC, id DESC);
-      CREATE INDEX IF NOT EXISTS task_discovery_owner_status_cursor
-        ON task_discovery_index(workspace_id, agent_id, status, updated_at DESC, id DESC);
-      CREATE INDEX IF NOT EXISTS task_discovery_owner_ticket
-        ON task_discovery_index(workspace_id, agent_id, ticket, updated_at DESC, id DESC);
-      CREATE INDEX IF NOT EXISTS task_discovery_owner_title
-        ON task_discovery_index(workspace_id, agent_id, title, updated_at DESC, id DESC);
-      CREATE INDEX IF NOT EXISTS task_discovery_parent
-        ON task_discovery_index(workspace_id, parent_id);
-      CREATE TRIGGER IF NOT EXISTS task_discovery_insert AFTER INSERT ON storage_entries
+      CREATE INDEX IF NOT EXISTS task_discovery_owner_cursor_v2
+        ON task_discovery_index_v2(agent_id, updated_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS task_discovery_owner_status_cursor_v2
+        ON task_discovery_index_v2(agent_id, status, updated_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS task_discovery_owner_ticket_v2
+        ON task_discovery_index_v2(agent_id, ticket, updated_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS task_discovery_owner_title_v2
+        ON task_discovery_index_v2(agent_id, title, updated_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS task_discovery_parent_v2
+        ON task_discovery_index_v2(parent_id, agent_id);
+      CREATE TRIGGER IF NOT EXISTS task_discovery_insert_v2 AFTER INSERT ON storage_entries
         WHEN NEW.namespace = 'tasks' AND NEW.key LIKE 'task:%'
       BEGIN
-        DELETE FROM task_discovery_index WHERE id = substr(NEW.key, 6);
-        INSERT INTO task_discovery_index (${columns})
+        DELETE FROM task_discovery_index_v2 WHERE id = substr(NEW.key, 6);
+        INSERT INTO task_discovery_index_v2 (${columns})
           SELECT ${source('NEW')} WHERE ${valid('NEW')};
       END;
-      CREATE TRIGGER IF NOT EXISTS task_discovery_update AFTER UPDATE ON storage_entries
+      CREATE TRIGGER IF NOT EXISTS task_discovery_update_v2 AFTER UPDATE ON storage_entries
         WHEN OLD.namespace = 'tasks' OR NEW.namespace = 'tasks'
       BEGIN
-        DELETE FROM task_discovery_index WHERE id = substr(OLD.key, 6) AND OLD.key LIKE 'task:%';
-        DELETE FROM task_discovery_index WHERE id = substr(NEW.key, 6) AND NEW.key LIKE 'task:%';
-        INSERT INTO task_discovery_index (${columns})
+        DELETE FROM task_discovery_index_v2 WHERE id = substr(OLD.key, 6) AND OLD.key LIKE 'task:%';
+        DELETE FROM task_discovery_index_v2 WHERE id = substr(NEW.key, 6) AND NEW.key LIKE 'task:%';
+        INSERT INTO task_discovery_index_v2 (${columns})
           SELECT ${source('NEW')} WHERE ${valid('NEW')};
       END;
-      CREATE TRIGGER IF NOT EXISTS task_discovery_delete AFTER DELETE ON storage_entries
+      CREATE TRIGGER IF NOT EXISTS task_discovery_delete_v2 AFTER DELETE ON storage_entries
         WHEN OLD.namespace = 'tasks' AND OLD.key LIKE 'task:%'
-      BEGIN DELETE FROM task_discovery_index WHERE id = substr(OLD.key, 6); END;
+      BEGIN DELETE FROM task_discovery_index_v2 WHERE id = substr(OLD.key, 6); END;
     `);
     // One-time SQL backfill. Future reads and writes never rehydrate the catalogue.
-    if (!installed)
+    if (rebuild)
       database.exec(`
-      INSERT INTO task_discovery_index (${columns})
+      INSERT INTO task_discovery_index_v2 (${columns})
       SELECT ${source('entry')} FROM storage_entries entry WHERE ${valid('entry')};
-      INSERT INTO task_discovery_schema VALUES(1, 1);
+      INSERT INTO task_discovery_schema_v2 VALUES(1, 2)
+        ON CONFLICT(id) DO UPDATE SET version=excluded.version;
     `);
-    database.exec('RELEASE task_discovery_install');
+    database.exec('RELEASE task_discovery_install_v2');
   } catch (error) {
-    database.exec('ROLLBACK TO task_discovery_install');
-    database.exec('RELEASE task_discovery_install');
+    database.exec('ROLLBACK TO task_discovery_install_v2');
+    database.exec('RELEASE task_discovery_install_v2');
     throw error;
   }
 
@@ -118,9 +120,19 @@ module.exports = function createTaskDiscoveryIndex(database) {
       )
     : null;
 
-  function buildQuery({ workspaceId, agentId, authorizedAgentIds = [agentId], query = {} }) {
-    if (typeof workspaceId !== 'string' || !workspaceId || typeof agentId !== 'string' || !agentId)
-      throw new Error('Authorized workspace and owner are required');
+  function buildQuery({
+    teamConfigurationId,
+    agentId,
+    authorizedAgentIds = [agentId],
+    query = {},
+  }) {
+    if (
+      typeof teamConfigurationId !== 'string' ||
+      !teamConfigurationId ||
+      typeof agentId !== 'string' ||
+      !agentId
+    )
+      throw new Error('Authenticated configured team and owner are required');
     if (
       !Array.isArray(authorizedAgentIds) ||
       !authorizedAgentIds.length ||
@@ -175,7 +187,7 @@ module.exports = function createTaskDiscoveryIndex(database) {
     const signature = createHash('sha256')
       .update(
         JSON.stringify([
-          workspaceId,
+          teamConfigurationId,
           agentId,
           ancestryOwners,
           search,
@@ -186,8 +198,8 @@ module.exports = function createTaskDiscoveryIndex(database) {
         ])
       )
       .digest('hex');
-    const params = [workspaceId, agentId];
-    const where = ['task.workspace_id = ?', 'task.agent_id = ?'];
+    const params = [agentId];
+    const where = ['task.agent_id = ?'];
     if (query.current_only) where.push("task.status IN ('active', 'paused')");
     if (query.status) {
       where.push('task.status = ?');
@@ -202,10 +214,10 @@ module.exports = function createTaskDiscoveryIndex(database) {
         const exact = database
           .prepare(
             `
-          SELECT id FROM task_discovery_index
-          WHERE workspace_id = ? AND agent_id = ? AND id = ?`
+          SELECT id FROM task_discovery_index_v2
+          WHERE agent_id = ? AND id = ?`
           )
-          .get(workspaceId, agentId, query.search.trim());
+          .get(agentId, query.search.trim());
         if (query.details && !exact)
           throw new Error('Task details require an exact ticket or canonical task ID');
         where.push(exact ? 'task.id = ?' : 'task.title = ?');
@@ -217,14 +229,14 @@ module.exports = function createTaskDiscoveryIndex(database) {
       // terminate malformed cycles; inaccessible ancestors cannot supply a project.
       where.push(`task.id IN (
         WITH RECURSIVE descendants(id) AS (
-          SELECT id FROM task_discovery_index
-          WHERE workspace_id = ? AND id = ? AND kind = 'project' AND agent_id IN (${ancestryOwners.map(() => '?').join(',')})
+          SELECT id FROM task_discovery_index_v2
+          WHERE id = ? AND kind = 'project' AND agent_id IN (${ancestryOwners.map(() => '?').join(',')})
           UNION
-          SELECT child.id FROM task_discovery_index child JOIN descendants parent ON child.parent_id = parent.id
-          WHERE child.workspace_id = ? AND child.agent_id IN (${ancestryOwners.map(() => '?').join(',')})
+          SELECT child.id FROM task_discovery_index_v2 child JOIN descendants parent ON child.parent_id = parent.id
+          WHERE child.agent_id IN (${ancestryOwners.map(() => '?').join(',')})
         ) SELECT id FROM descendants
       )`);
-      params.push(workspaceId, query.project_id, ...ancestryOwners, workspaceId, ...ancestryOwners);
+      params.push(query.project_id, ...ancestryOwners, ...ancestryOwners);
     }
     if (query.cursor) {
       let cursor;
@@ -255,8 +267,8 @@ module.exports = function createTaskDiscoveryIndex(database) {
     }
     return {
       sql: `SELECT task.id AS task_id, upper(task.ticket) AS ticket_id, task.name, task.status,
-        task.workspace_id, task.agent_id, task.parent_id, task.kind, task.updated_at, task.chat_session_id
-        FROM task_discovery_index task WHERE ${where.join(' AND ')}
+        task.agent_id, task.parent_id, task.kind, task.updated_at, task.chat_session_id
+        FROM task_discovery_index_v2 task WHERE ${where.join(' AND ')}
         ORDER BY ${currentOrder}task.updated_at DESC, task.id DESC LIMIT ?`,
       params: [...params, limit + 1],
       limit,
@@ -287,22 +299,9 @@ module.exports = function createTaskDiscoveryIndex(database) {
             )
             .get('task:' + row.task_id);
           const task = source ? JSON.parse(source.value) : null;
-          if (
-            task &&
-            task.workspaceId === request.workspaceId &&
-            task.sequence?.tool?.config?.agentId === request.agentId
-          )
+          if (task && task.sequence?.tool?.config?.agentId === request.agentId)
             details = Object.fromEntries(
-              [
-                'id',
-                'ticketId',
-                'name',
-                'description',
-                'status',
-                'kind',
-                'parentTaskId',
-                'workspaceId',
-              ]
+              ['id', 'ticketId', 'name', 'description', 'status', 'kind', 'parentTaskId']
                 .filter(key => typeof task[key] === 'string')
                 .map(key => [key, task[key].slice(0, 20000)])
             );

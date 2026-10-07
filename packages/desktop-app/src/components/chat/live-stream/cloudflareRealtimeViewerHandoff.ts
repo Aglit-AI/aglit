@@ -6,7 +6,6 @@ type ViewerHandoffScope = {
   agentId: string;
   deviceId: string;
   streamId: string;
-  workspaceId: string;
 };
 
 type ViewerHandoffEntry = {
@@ -35,7 +34,7 @@ export const consumeCloudflareRealtimeViewerHandoffRequest = (key: string): bool
 };
 
 export const buildCloudflareRealtimeViewerHandoffKey = (scope: ViewerHandoffScope): string =>
-  [scope.workspaceId, scope.agentId, scope.deviceId, scope.streamId]
+  [scope.agentId, scope.deviceId, scope.streamId]
     .map(value => value.trim())
     .filter(Boolean)
     .join(':');

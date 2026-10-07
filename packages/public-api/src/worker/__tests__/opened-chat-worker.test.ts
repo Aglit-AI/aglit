@@ -1,10 +1,9 @@
-import { createPublicApiClient } from '../../../../public-api-client/dist';
+import { createPublicApiClient } from '../../../../public-api-client/src';
 import { createOpenedChatWorker } from '../opened-chat-worker';
 const chat = {
   sessionId: 'chat',
   agentId: 'agent',
   deviceId: 'device',
-  workspaceId: 'team',
   title: 'Saved chat',
   minimized: false,
 };
@@ -59,8 +58,10 @@ it.each([
   expect((await write(body)).status).toBe(400);
   expect(put).not.toHaveBeenCalled();
 });
-it('keeps device-only preferences without granting chat access', async () => {
-  expect((await write({ chats: [{ ...chat, workspaceId: null }] })).status).toBe(200);
+it('reads saved layouts privately and rejects unrelated fields', async () => {
+  expect((await write({ chats: [{ ...chat, unexpected: null }] })).status).toBe(400);
+  records.set('layout:v1:person-a', { chats: [chat] });
+  expect(await (await read()).json()).toEqual({ chats: [chat] });
   expect((await read()).headers.get('Cache-Control')).toBe('private, no-store');
 });
 it('fails explicitly on missing storage instead of acknowledging a lost layout', async () => {

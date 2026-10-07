@@ -78,7 +78,7 @@ const resolveWorkspaceBrandingAssetUrl = (
   }
   return shouldUseLocalWorkspaceBrandingAsset(pathname)
     ? getDesktopLocalPackageResourceUrl(path)
-    : getScopedPackageResourceUrl(path, workspaceId);
+    : getScopedPackageResourceUrl(path);
 };
 
 const resolveWorkspaceCompanyLogoUrl = (workspace: WorkspaceBrandingSource): string | undefined => {

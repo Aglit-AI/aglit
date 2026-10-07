@@ -37,7 +37,6 @@ jest.mock('./sessionStreamingStore', () => ({
 
 const fetchJsonMock = jest.fn<(method: string, path: string) => Promise<unknown>>();
 
-let mockedWorkspaceId: string | null = 'workspace-1';
 let mockedDeviceId: string | null = 'device-1';
 let mockedResolvedAgentId: string | null = 'agent-1';
 let mockedRemoteAccessAuthReady = true;
@@ -61,9 +60,6 @@ jest.mock('../config/remote-runtime', () => ({
   getRemoteRuntime: () => ({ enabled: true }),
 }));
 
-jest.mock('../utils/remoteScopedNavigation', () => ({
-  getRemoteScopedReferenceIdFromUrl: () => mockedWorkspaceId,
-}));
 
 jest.mock('./providerSettingsStore', () => ({
   useProviderSettingsStore: {
@@ -75,7 +71,6 @@ jest.mock('./remoteScopeStore', () => ({
   useRemoteScopeStore: {
     getState: () => ({
       enabled: true,
-      workspaceId: mockedWorkspaceId,
       deviceId: null,
       authReady: mockedRemoteScopeAuthReady,
       activeContext: mockedResolvedAgentId ? { resolvedAgentId: mockedResolvedAgentId } : null,
@@ -118,7 +113,6 @@ describe('sessionHistoryStore remote recents', () => {
     mockedAccountDevices = [];
     mockedAccountAuthenticated = false;
     AbortSignal.timeout ??= () => new AbortController().signal;
-    mockedWorkspaceId = 'workspace-1';
     mockedDeviceId = 'device-1';
     mockedResolvedAgentId = 'agent-1';
     mockedRemoteAccessAuthReady = true;
@@ -141,9 +135,9 @@ describe('sessionHistoryStore remote recents', () => {
   it('loads accessible devices independently and preserves each chat routing scope', async () => {
     mockedAccountAuthenticated = true;
     mockedAccountDevices = [
-      { deviceId: 'mike', managedWorkspaces: [{ workspaceId: 'team' }] },
-      { deviceId: 'agle', managedWorkspaces: [{ workspaceId: 'team' }] },
-      { deviceId: 'offline', managedWorkspaces: [{ workspaceId: 'team' }] },
+      { deviceId: 'mike', managedWorkspaces: [{  }] },
+      { deviceId: 'agle', managedWorkspaces: [{  }] },
+      { deviceId: 'offline', managedWorkspaces: [{  }] },
     ];
     requestRuntimeApiMock.mockImplementation(async options => {
       if (options.query.deviceId === 'offline') throw new Error('Offline');
@@ -162,17 +156,16 @@ describe('sessionHistoryStore remote recents', () => {
         .summaries.map(item => [
           item.id,
           item.sessionContext?.deviceId,
-          item.sessionContext?.workspaceId,
         ])
     ).toEqual([
-      ['mike-chat', 'mike', 'team'],
-      ['agle-chat', 'agle', 'team'],
+      ['mike-chat', 'mike'],
+      ['agle-chat', 'agle'],
     ]);
   });
 
   it('does not use device inventory before account authentication', async () => {
     mockedAccountDevices = [
-      { deviceId: 'unverified', managedWorkspaces: [{ workspaceId: 'team' }] },
+      { deviceId: 'unverified', managedWorkspaces: [{  }] },
     ];
     fetchJsonMock.mockResolvedValue(makeChatResponse('current-chat'));
     const { useSessionHistoryStore } = await import('./sessionHistoryStore');
@@ -185,9 +178,9 @@ describe('sessionHistoryStore remote recents', () => {
     mockedAccountDevices = [
       {
         deviceId: 'mike',
-        managedWorkspaces: [{ workspaceId: 'team' }, { workspaceId: 'private' }],
+        managedWorkspaces: [{  }, {  }],
       },
-      { deviceId: 'miki', managedWorkspaces: [{ workspaceId: 'team' }] },
+      { deviceId: 'miki', managedWorkspaces: [{  }] },
     ];
     requestRuntimeApiMock.mockImplementation(async options => ({
       ok: true,
@@ -195,15 +188,14 @@ describe('sessionHistoryStore remote recents', () => {
     }));
     const { useSessionHistoryStore } = await import('./sessionHistoryStore');
     await useSessionHistoryStore.getState().loadRecentConversations(10, undefined, 0, {
-      employeeScope: { deviceId: 'mike', workspaceId: 'team' },
+      employeeScope: { deviceId: 'mike',  },
     });
     expect(requestRuntimeApiMock).toHaveBeenCalledTimes(1);
     expect(requestRuntimeApiMock.mock.calls[0][0].query).toMatchObject({
       deviceId: 'mike',
-      workspaceId: 'team',
     });
     await useSessionHistoryStore.getState().loadRecentConversations(10, undefined, 0, {
-      employeeScope: { deviceId: 'inaccessible', workspaceId: 'team' },
+      employeeScope: { deviceId: 'inaccessible',  },
     });
     expect(requestRuntimeApiMock).toHaveBeenCalledTimes(1);
     expect(useSessionHistoryStore.getState().summaries).toEqual([]);
@@ -212,8 +204,8 @@ describe('sessionHistoryStore remote recents', () => {
   it('clears old employee rows and ignores a late previous-employee response', async () => {
     mockedAccountAuthenticated = true;
     mockedAccountDevices = [
-      { deviceId: 'mike', managedWorkspaces: [{ workspaceId: 'team' }] },
-      { deviceId: 'miki', managedWorkspaces: [{ workspaceId: 'team' }] },
+      { deviceId: 'mike', managedWorkspaces: [{  }] },
+      { deviceId: 'miki', managedWorkspaces: [{  }] },
     ];
     const old = createDeferred<any>();
     requestRuntimeApiMock.mockImplementation(async options => {
@@ -222,12 +214,12 @@ describe('sessionHistoryStore remote recents', () => {
     });
     const { useSessionHistoryStore } = await import('./sessionHistoryStore');
     const previous = useSessionHistoryStore.getState().loadRecentConversations(10, undefined, 0, {
-      employeeScope: { deviceId: 'mike', workspaceId: 'team' },
+      employeeScope: { deviceId: 'mike',  },
     });
     await Promise.resolve();
     await Promise.resolve();
     const current = useSessionHistoryStore.getState().loadRecentConversations(10, undefined, 0, {
-      employeeScope: { deviceId: 'miki', workspaceId: 'team' },
+      employeeScope: { deviceId: 'miki',  },
     });
     expect(useSessionHistoryStore.getState().summaries).toEqual([]);
     await current;
@@ -247,7 +239,7 @@ describe('sessionHistoryStore remote recents', () => {
       .loadRecentConversations(10, 'agent-1', 0, { force: true });
 
     expect(fetchJsonMock).toHaveBeenCalledTimes(1);
-    expect(fetchJsonMock.mock.calls[0]?.[1]).toContain('workspaceId=workspace-1');
+    expect(fetchJsonMock.mock.calls[0]?.[1]).toContain('agentId=agent-1');
     expect(fetchJsonMock.mock.calls[0]?.[1]).not.toContain('remoteAuthUserEmail=');
     expect(useSessionHistoryStore.getState().summaries.map(summary => summary.id)).toEqual([
       'workspace-scoped-chat',
@@ -269,7 +261,6 @@ describe('sessionHistoryStore remote recents', () => {
   });
 
   it('loads workspace recents when remote scope auth is ready before public auth', async () => {
-    mockedWorkspaceId = 'workspace-scope-auth';
     mockedRemoteAccessAuthReady = false;
     mockedRemoteScopeAuthReady = true;
     fetchJsonMock.mockResolvedValue(makeChatResponse('remote-scope-auth-chat'));
@@ -283,14 +274,13 @@ describe('sessionHistoryStore remote recents', () => {
 
     expect(result).toMatchObject({ success: true });
     expect(fetchJsonMock).toHaveBeenCalledTimes(1);
-    expect(fetchJsonMock.mock.calls[0]?.[1]).toContain('workspaceId=workspace-scope-auth');
+    expect(fetchJsonMock.mock.calls[0]?.[1]).toContain('agentId=agent-1');
     expect(useSessionHistoryStore.getState().summaries.map(summary => summary.id)).toEqual([
       'remote-scope-auth-chat',
     ]);
   });
 
   it('does not suppress device chat recents when workspace scope is available', async () => {
-    mockedWorkspaceId = 'workspace-device-chat';
     mockedDeviceId = 'device-chat';
     fetchJsonMock.mockResolvedValue(makeChatResponse('workspace-device-surface-chat'));
 
@@ -302,7 +292,7 @@ describe('sessionHistoryStore remote recents', () => {
       .loadRecentConversations(10, 'agent-1', 0, { force: true });
 
     expect(fetchJsonMock).toHaveBeenCalledTimes(1);
-    expect(fetchJsonMock.mock.calls[0]?.[1]).toContain('workspaceId=workspace-device-chat');
+    expect(fetchJsonMock.mock.calls[0]?.[1]).toContain('agentId=agent-1');
     expect(useSessionHistoryStore.getState().summaries.map(summary => summary.id)).toEqual([
       'workspace-device-surface-chat',
     ]);
@@ -310,7 +300,6 @@ describe('sessionHistoryStore remote recents', () => {
 
   it('loads recent chats on device-only chat routes without clearing existing recents', async () => {
     mockedDeviceId = 'device-only-chat';
-    mockedWorkspaceId = null;
     fetchJsonMock.mockResolvedValue(makeChatResponse('device-only-chat'));
 
     const { useSessionHistoryStore } = await import('./sessionHistoryStore');
@@ -333,7 +322,7 @@ describe('sessionHistoryStore remote recents', () => {
       .loadRecentConversations(10, 'agent-1', 0, { force: true });
 
     expect(fetchJsonMock).toHaveBeenCalledTimes(1);
-    expect(fetchJsonMock.mock.calls[0]?.[1]).not.toContain('workspaceId=');
+    expect(fetchJsonMock.mock.calls[0]?.[1]).toContain('agentId=agent-1');
     expect(useSessionHistoryStore.getState().summaries.map(summary => summary.id)).toEqual([
       'device-only-chat',
     ]);
@@ -379,7 +368,7 @@ describe('sessionHistoryStore remote recents', () => {
   });
 
   it('ignores stale recents responses after switching remote workspaces', async () => {
-    mockedWorkspaceId = 'workspace-old';
+    mockedDeviceId = 'device-old';
     const oldWorkspaceResponse = createDeferred<ReturnType<typeof makeChatResponse>>();
     fetchJsonMock
       .mockImplementationOnce(() => oldWorkspaceResponse.promise)
@@ -391,9 +380,9 @@ describe('sessionHistoryStore remote recents', () => {
       .getState()
       .loadRecentConversations(10, 'agent-1', 0, { force: true });
 
-    expect(fetchJsonMock.mock.calls[0]?.[1]).toContain('workspaceId=workspace-old');
+    expect(fetchJsonMock.mock.calls[0]?.[1]).toContain('agentId=agent-1');
 
-    mockedWorkspaceId = 'workspace-new';
+    mockedDeviceId = 'device-new';
     useSessionHistoryStore.setState({
       summaries: [],
       totalCount: 0,
@@ -405,7 +394,7 @@ describe('sessionHistoryStore remote recents', () => {
       .getState()
       .loadRecentConversations(10, 'agent-1', 0, { force: true });
 
-    expect(fetchJsonMock.mock.calls[1]?.[1]).toContain('workspaceId=workspace-new');
+    expect(fetchJsonMock.mock.calls[1]?.[1]).toContain('agentId=agent-1');
     expect(useSessionHistoryStore.getState().summaries.map(summary => summary.id)).toEqual([
       'new-workspace-chat',
     ]);

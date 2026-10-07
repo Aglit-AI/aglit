@@ -9,7 +9,6 @@ const scope = {
   deviceId: 'device-1',
   sessionId: 'chat-1',
   streamId: 'stream-1',
-  workspaceId: 'workspace-1',
 };
 
 describe('createCloudflareRealtimeSessionApi', () => {
@@ -35,7 +34,6 @@ describe('createCloudflareRealtimeSessionApi', () => {
         role: 'publisher',
         sessionId: 'chat-1',
         streamId: 'stream-1',
-        workspaceId: 'workspace-1',
       },
     ]);
     expect(requests[0]).not.toHaveProperty('body');
@@ -55,7 +53,6 @@ describe('createCloudflareRealtimeSessionApi', () => {
       role: 'publisher',
       sessionId: 'chat-1',
       streamId: 'stream-1',
-      workspaceId: 'workspace-1',
     });
 
     expect(transport).toHaveBeenCalledWith({
@@ -94,7 +91,6 @@ describe('createCloudflareRealtimeSessionApi', () => {
       sessionId: 'chat-1',
       streamId: 'stream-1',
       tracks: [{ location: 'local', mid: '0', trackName: 'desktop-video' }],
-      workspaceId: 'workspace-1',
     });
 
     expect(transport).toHaveBeenCalledWith(
@@ -120,7 +116,6 @@ describe('createCloudflareRealtimeSessionApi', () => {
         role: 'publisher',
         sessionId: 'chat-1',
         streamId: 'stream-1',
-        workspaceId: 'workspace-1',
       })
     ).rejects.toThrow('signer scope');
   });
@@ -156,7 +151,6 @@ describe('createCloudflareRealtimeSessionApi', () => {
       role: 'viewer',
       sessionId: 'chat-1',
       streamId: 'stream-1',
-      workspaceId: 'workspace-1',
     });
   });
 });

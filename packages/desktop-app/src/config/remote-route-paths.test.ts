@@ -14,7 +14,6 @@ describe('remote route paths', () => {
       page: 'tasks',
       sessionId: null,
       deviceId: null,
-      workspaceId: null,
     });
   });
 
@@ -25,7 +24,6 @@ describe('remote route paths', () => {
       page: 'new-chat',
       sessionId: null,
       deviceId: 'device_123',
-      workspaceId: null,
     });
   });
 
@@ -34,7 +32,6 @@ describe('remote route paths', () => {
     expect(extractRemoteDeviceRouteParams('/chats/session_789')).toBeNull();
     expect(extractRemoteDeviceRouteParams('/employees/device_123/chats')).toEqual({
       deviceId: 'device_123',
-      workspaceId: null,
     });
     expect(
       extractRemoteDeviceRouteParams('/employees/device_123/workspaces/workspace_456/chats')
@@ -72,7 +69,6 @@ describe('remote route paths', () => {
       sessionId: 'session_789',
       employeeId: 'device_123',
       deviceId: 'device_123',
-      workspaceId: null,
     });
     expect(matchRemoteRoute('/remote-access/workspaces').matched).toBe(false);
   });

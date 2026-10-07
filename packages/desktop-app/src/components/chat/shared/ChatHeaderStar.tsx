@@ -7,24 +7,22 @@ const NO_SUMMARIES: Parameters<typeof useChatStars>[1] = [];
 
 export function ChatHeaderStar({
   title,
-  workspaceId,
   deviceId,
   agentId,
   sessionId,
   defaultStarred,
 }: {
   title: string;
-  workspaceId?: string | null;
   deviceId?: string | null;
   agentId: string;
   sessionId?: string | null;
   defaultStarred?: boolean;
 }) {
   const ref =
-    workspaceId && deviceId && agentId && sessionId
-      ? { workspaceId, deviceId, agentId, sessionId }
+    deviceId && agentId && sessionId
+      ? { deviceId, agentId, sessionId }
       : null;
-  const stars = useChatStars(Boolean(ref), NO_SUMMARIES, { workspaceId, deviceId }, false);
+  const stars = useChatStars(Boolean(ref), NO_SUMMARIES, { deviceId }, false);
   const [sessionDefault, setSessionDefault] = useState<{ key: string; starred: boolean } | null>(
     null,
   );
@@ -34,7 +32,6 @@ export function ChatHeaderStar({
   useEffect(() => {
     if (
       !stars.ready ||
-      !workspaceId ||
       !deviceId ||
       !sessionId ||
       defaultStarred !== undefined ||
@@ -47,7 +44,6 @@ export function ChatHeaderStar({
         sessionId,
         agentId,
         { includeMessages: false, includeToolExecutions: false },
-        workspaceId,
         deviceId,
       )
       .then((response) => {
@@ -61,7 +57,7 @@ export function ChatHeaderStar({
     return () => {
       cancelled = true;
     };
-  }, [stars.ready, workspaceId, deviceId, sessionId, agentId, defaultStarred, hasChoice, key]);
+  }, [stars.ready, deviceId, sessionId, agentId, defaultStarred, hasChoice, key]);
   if (!ref) return null;
   const starred =
     choice?.starred ?? defaultStarred ?? (sessionDefault?.key === key && sessionDefault.starred);

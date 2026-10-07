@@ -31,7 +31,6 @@ type TerminalMirroringDialogProps = {
   targetSessionId: string | null;
   ensureSessionId?: () => Promise<string | null>;
   agentId: string | null;
-  workspaceId?: string | null;
   deviceId?: string | null;
   allowSessionActions: boolean;
   showInfo: (message: string) => void;
@@ -247,7 +246,6 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   targetSessionId,
   ensureSessionId,
   agentId,
-  workspaceId,
   deviceId,
   allowSessionActions,
   showInfo,
@@ -429,20 +427,13 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
       setResolvedSessionId(sessionId);
     }
 
-    const shouldResolveWorkspaceAgent =
-      typeof workspaceId === 'string' && workspaceId.trim().length > 0;
-
     const result = await executeTool({
       toolName: 'p1_terminal',
       args: {
         action: 'open',
         name: dialogTitle,
       },
-      agentId: deviceId
-        ? (agentId ?? undefined)
-        : shouldResolveWorkspaceAgent
-          ? undefined
-          : (agentId ?? undefined),
+      agentId: agentId ?? undefined,
       deviceId: deviceId ?? undefined,
       sessionId,
       x_aglit_ai_tool_reason: 'UI: Open terminal stream',
@@ -484,7 +475,6 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     handleTerminalSessionChange,
     resolvedSessionId,
     t,
-    workspaceId,
     deviceId,
   ]);
 
@@ -570,7 +560,6 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
             metadata={{
               surface: 'remote-device-terminal',
               deviceId,
-              workspaceId,
               userInitiated: true,
               agentId: agentId ?? undefined,
             }}
@@ -596,7 +585,6 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
             metadata={{
               surface: 'remote-device-terminal',
               deviceId,
-              workspaceId,
               userInitiated: true,
               agentId: agentId ?? undefined,
             }}

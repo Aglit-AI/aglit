@@ -27,7 +27,7 @@ jest.mock('../../../api/runtime-api', () => ({
     getChat: (...args: unknown[]) => mockGetChat(...args),
   }),
 }));
-const mockRoute = { deviceId: 'b', workspaceId: 'team' };
+const mockRoute = { deviceId: 'b', };
 jest.mock('../../../stores/remoteBootstrapStore', () => ({
   useRemoteBootstrapStore: (selector: (state: object) => unknown) =>
     selector({ remoteAccountLabel: 'allen@aglit.ai' }),
@@ -53,7 +53,6 @@ const a: MiniChatDescriptor = {
   sessionId: 'a',
   agentId: 'agent-a',
   deviceId: 'a',
-  workspaceId: 'team',
   title: 'First chat',
   participants: [],
 };
@@ -64,13 +63,13 @@ const b = {
   deviceId: 'b',
   title: 'Second chat',
 };
-const scope = [{ deviceId: b.deviceId!, workspaceId: b.workspaceId! }];
+const scope = [{ deviceId: b.deviceId!, }];
 const response = (chat: MiniChatDescriptor) => ({
   success: true,
   conversation: {
     id: chat.sessionId,
     agentId: chat.agentId,
-    sessionContext: { deviceId: chat.deviceId, workspaceId: chat.workspaceId },
+    sessionContext: { deviceId: chat.deviceId, },
   },
 });
 beforeEach(() => {

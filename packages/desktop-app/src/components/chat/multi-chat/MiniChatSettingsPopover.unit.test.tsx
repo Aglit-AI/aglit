@@ -60,7 +60,6 @@ const chat = {
   sessionId: 'session',
   agentId: 'owner',
   deviceId: 'device',
-  workspaceId: 'workspace',
   title: 'Chat',
   participants: [],
 };

@@ -79,7 +79,6 @@ export function CompactChatHeader({
     taskId: chat.taskId,
     sessionId: chat.sessionId,
     agentId: chat.agentId,
-    workspaceId: chat.workspaceId,
     deviceId: chat.deviceId,
   });
   const employeeName =
@@ -89,7 +88,6 @@ export function CompactChatHeader({
   const { openProject, pending: projectPending } = useTaskProjectChat({
     project,
     deviceId: chat.deviceId,
-    workspaceId: chat.workspaceId,
     agentId: chat.agentId,
   });
   const title =
@@ -196,7 +194,7 @@ export function CompactChatHeader({
               </MiniChatSettingsPopover>
             )}
           </div>
-          {!isMinimizedBar ? <ChatHeaderStar title={title} workspaceId={chat.workspaceId}
+          {!isMinimizedBar ? <ChatHeaderStar title={title}
             deviceId={chat.deviceId} agentId={chat.agentId} sessionId={chat.sessionId} /> : null}
         </div>
         {hasMetaLabel && !isMinimizedBar ? (

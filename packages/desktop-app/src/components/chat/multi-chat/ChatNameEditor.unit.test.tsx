@@ -26,7 +26,6 @@ const chat = {
   sessionId: 'same-session',
   agentId: 'owner',
   deviceId: 'device',
-  workspaceId: 'workspace',
   title: 'Original',
   participants: [],
 };

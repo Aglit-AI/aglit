@@ -1757,7 +1757,7 @@ paths:
                         attention:
                           type: object
                           description: Allowlisted chat target for authenticated in-app attention; excludes notification action credentials.
-                          required: [agentId, sessionId, deviceId, workspaceId]
+                          required: [agentId, sessionId, deviceId]
                           properties:
                             eventId:
                               type: string
@@ -1766,8 +1766,6 @@ paths:
                             sessionId:
                               type: string
                             deviceId:
-                              type: string
-                            workspaceId:
                               type: string
                             taskId:
                               type: string
@@ -2711,7 +2709,6 @@ components:
               recipientEmail,
               deviceId,
               agentId,
-              workspaceId,
               invitationId,
               sessionId,
               state,
@@ -2724,7 +2721,6 @@ components:
             recipientEmail: { type: string, format: email }
             deviceId: { type: string }
             agentId: { type: string }
-            workspaceId: { type: string }
             invitationId: { type: string }
             sessionId: { type: string }
             state: { type: string, const: ready }
@@ -2742,7 +2738,7 @@ components:
     PublicApiOpenedChat:
       type: object
       additionalProperties: false
-      required: [sessionId, agentId, deviceId, workspaceId, title, minimized]
+      required: [sessionId, agentId, deviceId, title, minimized]
       properties:
         sessionId:
           type: string
@@ -2756,9 +2752,6 @@ components:
           type: string
           minLength: 1
           maxLength: 256
-        workspaceId:
-          type: [string, 'null']
-          maxLength: 256
         title:
           type: string
           maxLength: 500
@@ -2767,12 +2760,8 @@ components:
     PublicApiChatStarChoice:
       type: object
       additionalProperties: false
-      required: [workspaceId, deviceId, agentId, sessionId, starred]
+      required: [deviceId, agentId, sessionId, starred]
       properties:
-        workspaceId:
-          type: string
-          minLength: 1
-          maxLength: 200
         deviceId:
           type: string
           minLength: 1
@@ -3110,14 +3099,11 @@ components:
       additionalProperties: false
       required:
         - deviceId
-        - workspaceId
         - sessionId
         - agentId
         - sessions
       properties:
         deviceId:
-          type: string
-        workspaceId:
           type: string
         sessionId:
           type: string

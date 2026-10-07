@@ -7,16 +7,13 @@ import { act } from 'react-dom/test-utils';
 import { describe, expect, it, jest } from '@jest/globals';
 
 import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
-import { RemoteWorkspaceDeviceSelector } from './RemoteWorkspaceDeviceSelector';
+import { RemoteEmployeeSelector } from './RemoteEmployeeSelector';
 
 jest.mock('@/config/api', () => ({
   buildRemoteAccessViewPath: jest.fn(
-    (deviceId: string, _workspaceId: string, options?: { page?: string }) =>
+    (deviceId: string, options?: { page?: string }) =>
       `/employees/${deviceId}/${options?.page === 'tasks' ? 'tasks' : 'chats'}`
   ),
-  resolveWorkspaceIconUrl: jest.fn((workspaceId: string, iconUrl?: string | null) => {
-    return iconUrl || `/workspace-icons/${workspaceId}.png`;
-  }),
 }));
 
 jest.mock('@/components/shared/SecureMedia', () => ({
@@ -128,44 +125,36 @@ const renderEmployeeSelector = async ({
   devices,
   workspaces,
   selectedDeviceId = devices[0]?.deviceId ?? '',
-  selectedWorkspaceId = workspaces[0]?.id ?? '',
   workspaceDeviceLabels,
   workspaceDeviceDescriptions,
   onRefreshDevices,
   onRefresh,
-  onSelectDeviceWorkspace,
   deferOpenUntilOptionsReady,
 }: {
   devices: RemoteHeaderDeviceOption[];
   workspaces: AglitWorkspace[];
   selectedDeviceId?: string;
-  selectedWorkspaceId?: string;
   workspaceDeviceLabels?: Record<string, string>;
   workspaceDeviceDescriptions?: Record<string, string>;
   onRefreshDevices?: () => Promise<void> | void;
   onRefresh?: () => Promise<void> | void;
-  onSelectDeviceWorkspace?: (deviceId: string, workspaceId: string) => void;
   deferOpenUntilOptionsReady?: boolean;
 }) =>
   renderSelector(
-    <RemoteWorkspaceDeviceSelector
+    <RemoteEmployeeSelector
       devices={devices}
       selectedDeviceId={selectedDeviceId}
       onRefreshDevices={onRefreshDevices}
       onSelectDevice={jest.fn()}
       workspaces={workspaces}
-      selectedWorkspaceId={selectedWorkspaceId}
-      onSelectWorkspace={jest.fn()}
-      onSelectDeviceWorkspace={onSelectDeviceWorkspace}
       onRefresh={onRefresh}
-      flattenWorkspaces={true}
       workspaceDeviceLabels={workspaceDeviceLabels}
       workspaceDeviceDescriptions={workspaceDeviceDescriptions}
       deferOpenUntilOptionsReady={deferOpenUntilOptionsReady}
     />
   );
 
-describe('RemoteWorkspaceDeviceSelector employee options', () => {
+describe('RemoteEmployeeSelector employee options', () => {
   it('keeps connection progress visible after the selected route updates until runtime is ready', async () => {
     const workspace = createWorkspace({ id: 'squad', label: 'Squad' });
     const devices = [
@@ -173,15 +162,12 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       createManagedDevice({ deviceId: 'agle', deviceName: 'Agle' }),
     ];
     const selector = (deviceId: string, selectionPending: boolean) => (
-      <RemoteWorkspaceDeviceSelector
+      <RemoteEmployeeSelector
         devices={devices}
         selectedDeviceId={deviceId}
         onSelectDevice={jest.fn()}
         workspaces={[workspace]}
-        selectedWorkspaceId={workspace.id}
-        onSelectWorkspace={jest.fn()}
-        flattenWorkspaces
-        selectionPending={selectionPending}
+          selectionPending={selectionPending}
       />
     );
     const { host, rerender, cleanup } = await renderSelector(selector('mike', false));
@@ -222,7 +208,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
                 { deviceId: 'android', displayName: 'Pixel XL', platform: 'android' },
               ]
             : undefined,
-        managedWorkspaces: [{ workspaceId: workspace.id, slug: workspace.slug }],
+        managedWorkspaces: [{ slug: workspace.slug }],
       })
     );
     const { host, cleanup } = await renderEmployeeSelector({ devices, workspaces: [workspace] });
@@ -253,24 +239,23 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     const zelda = createManagedDevice({
       deviceId: 'device-zelda',
       deviceName: 'Zelda',
-      managedWorkspaces: [{ workspaceId: workspace.id, slug: workspace.slug }],
+      managedWorkspaces: [{ slug: workspace.slug }],
     });
     const agle = createManagedDevice({
       deviceId: 'device-agle',
       deviceName: 'Agle',
-      managedWorkspaces: [{ workspaceId: workspace.id, slug: workspace.slug }],
+      managedWorkspaces: [{ slug: workspace.slug }],
     });
     const milly = createManagedDevice({
       deviceId: 'device-milly',
       deviceName: 'Milly',
-      managedWorkspaces: [{ workspaceId: workspace.id, slug: workspace.slug }],
+      managedWorkspaces: [{ slug: workspace.slug }],
     });
 
     const { host, cleanup } = await renderEmployeeSelector({
       devices: [zelda, agle, milly],
       workspaces: [workspace],
       selectedDeviceId: zelda.deviceId,
-      selectedWorkspaceId: workspace.id,
     });
 
     await act(async () => {
@@ -302,7 +287,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       lastDesktopFrameUpdatedAt: '2026-06-23T19:36:00.000Z',
       managedWorkspaces: [
         {
-          workspaceId: workspace.id,
           slug: workspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -314,7 +298,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       devices: [miki],
       workspaces: [workspace],
       selectedDeviceId: miki.deviceId,
-      selectedWorkspaceId: workspace.id,
     });
 
     await act(async () => {
@@ -329,7 +312,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     const url = new URL(preview?.getAttribute('src') ?? '', 'http://localhost');
     expect(url.searchParams.get('agentId')).toBe('root-agent');
     expect(url.searchParams.get('deviceId')).toBe(miki.deviceId);
-    expect(url.searchParams.get('workspaceId')).toBe(workspace.id);
     expect(url.searchParams.get('devicePreviewVersion')).toBe('2026-06-23T19:36:00.000Z');
 
     await cleanup();
@@ -352,7 +334,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       lastDesktopFrameUpdatedAt: undefined,
       managedWorkspaces: [
         {
-          workspaceId: workspace.id,
           slug: workspace.slug,
           companyId: 'thrshld.ai',
           companyName: 'Thrshld AI',
@@ -364,7 +345,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       devices: [iris],
       workspaces: [workspace],
       selectedDeviceId: iris.deviceId,
-      selectedWorkspaceId: workspace.id,
     });
 
     await act(async () => {
@@ -398,7 +378,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       lastDesktopFrameUpdatedAt: undefined,
       managedWorkspaces: [
         {
-          workspaceId: workspace.id,
           slug: workspace.slug,
           companyId: 'thrshld.ai',
           companyName: 'Thrshld AI',
@@ -410,7 +389,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       devices: [iris],
       workspaces: [workspace],
       selectedDeviceId: iris.deviceId,
-      selectedWorkspaceId: workspace.id,
     });
     const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]');
 
@@ -441,7 +419,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     expect(retriedPreview).not.toBeNull();
     const url = new URL(retriedPreview?.getAttribute('src') ?? '', 'http://localhost/');
     expect(url.searchParams.get('deviceId')).toBe(iris.deviceId);
-    expect(url.searchParams.get('workspaceId')).toBe(workspace.id);
 
     await cleanup();
   });
@@ -469,13 +446,11 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       tags: [],
       managedWorkspaces: [
         {
-          workspaceId: yelpWorkspace.id,
           slug: yelpWorkspace.slug,
           companyId: 'yelp.com',
           companyName: 'Yelp',
         },
         {
-          workspaceId: aglitWorkspace.id,
           slug: aglitWorkspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -486,7 +461,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     const { host, cleanup } = await renderEmployeeSelector({
       devices: [agle],
       workspaces: [yelpWorkspace, aglitWorkspace],
-      selectedWorkspaceId: yelpWorkspace.id,
       workspaceDeviceLabels: {
         [yelpWorkspace.id]: 'Yelly',
         [aglitWorkspace.id]: 'Agle',
@@ -527,7 +501,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       deviceName: 'Milly',
       managedWorkspaces: [
         {
-          workspaceId: salesWorkspace.id,
           slug: salesWorkspace.slug,
           companyId: 'demo-company',
           companyName: 'Demo',
@@ -538,7 +511,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     const { host, cleanup } = await renderEmployeeSelector({
       devices: [milly],
       workspaces: [salesWorkspace, supportWorkspace],
-      selectedWorkspaceId: salesWorkspace.id,
       workspaceDeviceLabels: {
         [salesWorkspace.id]: 'Sales Assistant',
         [supportWorkspace.id]: 'Support Assistant',
@@ -583,7 +555,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     const { host, cleanup } = await renderEmployeeSelector({
       devices: [milly],
       workspaces: [workspace],
-      selectedWorkspaceId: workspace.id,
     });
 
     await act(async () => {
@@ -614,7 +585,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       tags: ['dev-box'],
       managedWorkspaces: [
         {
-          workspaceId: aglitWorkspace.id,
           slug: aglitWorkspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -627,7 +597,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       tags: ['canary', 'iris'],
       managedWorkspaces: [
         {
-          workspaceId: aglitWorkspace.id,
           slug: aglitWorkspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -638,7 +607,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     const { host, cleanup } = await renderEmployeeSelector({
       devices: [agle, iris],
       workspaces: [aglitWorkspace],
-      selectedWorkspaceId: aglitWorkspace.id,
       workspaceDeviceLabels: {
         [aglitWorkspace.id]: 'Agle',
       },
@@ -670,7 +638,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       deviceName: 'Agle',
       managedWorkspaces: [
         {
-          workspaceId: aglitWorkspace.id,
           slug: aglitWorkspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -684,7 +651,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       deviceName: 'Iris',
       managedWorkspaces: [
         {
-          workspaceId: aglitWorkspace.id,
           slug: aglitWorkspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -697,7 +663,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     const { host, cleanup } = await renderEmployeeSelector({
       devices: [agle, iris],
       workspaces: [aglitWorkspace],
-      selectedWorkspaceId: aglitWorkspace.id,
       workspaceDeviceLabels: {
         [aglitWorkspace.id]: 'Agle',
       },
@@ -731,7 +696,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       deviceName: 'Agle',
       managedWorkspaces: [
         {
-          workspaceId: workspace.id,
           slug: workspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -744,7 +708,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       deviceName: 'Iris',
       managedWorkspaces: [
         {
-          workspaceId: workspace.id,
           slug: workspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -763,16 +726,13 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       });
     });
     const selector = (devices: RemoteHeaderDeviceOption[], workspaces: AglitWorkspace[]) => (
-      <RemoteWorkspaceDeviceSelector
+      <RemoteEmployeeSelector
         devices={devices}
         selectedDeviceId={agle.deviceId}
         onRefreshDevices={onRefreshDevices}
         onSelectDevice={jest.fn()}
         workspaces={workspaces}
-        selectedWorkspaceId={workspace.id}
-        onSelectWorkspace={jest.fn()}
-        flattenWorkspaces={true}
-        deferOpenUntilOptionsReady={true}
+            deferOpenUntilOptionsReady={true}
       />
     );
 
@@ -817,7 +777,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       deviceName: 'Agle',
       managedWorkspaces: [
         {
-          workspaceId: workspace.id,
           slug: workspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -829,7 +788,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       deviceName: 'Iris',
       managedWorkspaces: [
         {
-          workspaceId: workspace.id,
           slug: workspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -842,7 +800,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     const { host, cleanup } = await renderEmployeeSelector({
       devices: [agle, iris],
       workspaces: [workspace],
-      selectedWorkspaceId: workspace.id,
       onRefreshDevices,
       onRefresh,
     });
@@ -889,7 +846,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       deviceName: 'Agle',
       managedWorkspaces: [
         {
-          workspaceId: workspace.id,
           slug: workspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -901,7 +857,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       deviceName: 'Iris',
       managedWorkspaces: [
         {
-          workspaceId: workspace.id,
           slug: workspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -909,15 +864,12 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       ],
     });
     const selector = (devices: RemoteHeaderDeviceOption[]) => (
-      <RemoteWorkspaceDeviceSelector
+      <RemoteEmployeeSelector
         devices={devices}
         selectedDeviceId={agle.deviceId}
         onSelectDevice={jest.fn()}
         workspaces={[workspace]}
-        selectedWorkspaceId={workspace.id}
-        onSelectWorkspace={jest.fn()}
-        flattenWorkspaces={true}
-      />
+          />
     );
 
     const { host, rerender, cleanup } = await renderSelector(selector([agle]));
@@ -954,7 +906,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       deviceName: 'Agle',
       managedWorkspaces: [
         {
-          workspaceId: workspace.id,
           slug: workspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -966,7 +917,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       deviceName: 'Iris',
       managedWorkspaces: [
         {
-          workspaceId: workspace.id,
           slug: workspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -984,7 +934,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     const { host, cleanup } = await renderEmployeeSelector({
       devices: [agle, iris],
       workspaces: [workspace],
-      selectedWorkspaceId: workspace.id,
       onRefreshDevices,
       deferOpenUntilOptionsReady: true,
     });
@@ -1020,7 +969,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       deviceName: 'Agle',
       managedWorkspaces: [
         {
-          workspaceId: workspace.id,
           slug: workspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -1038,7 +986,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     const { host, cleanup } = await renderEmployeeSelector({
       devices: [agle],
       workspaces: [workspace],
-      selectedWorkspaceId: workspace.id,
     });
 
     await act(async () => {
@@ -1054,7 +1001,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
 
     await cleanup();
   });
-  it('selects flattened employee rows with one atomic device/workspace callback', async () => {
+  it('selects an employee by device without a workspace callback', async () => {
     const workspace = createWorkspace({
       id: '5c380cb04542b8c3a1d56ae108cd7c7d',
       label: 'Aglit',
@@ -1068,7 +1015,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       deviceName: 'Miki',
       managedWorkspaces: [
         {
-          workspaceId: workspace.id,
           slug: workspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -1080,7 +1026,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       deviceName: 'Agle',
       managedWorkspaces: [
         {
-          workspaceId: workspace.id,
           slug: workspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -1088,20 +1033,14 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       ],
     });
     const onSelectDevice = jest.fn<(deviceId: string) => void>();
-    const onSelectWorkspace = jest.fn<(workspaceId: string) => void>();
-    const onSelectDeviceWorkspace = jest.fn<(deviceId: string, workspaceId: string) => void>();
 
     const { host, cleanup } = await renderSelector(
-      <RemoteWorkspaceDeviceSelector
+      <RemoteEmployeeSelector
         devices={[firstDevice, secondDevice]}
         selectedDeviceId={firstDevice.deviceId}
         onSelectDevice={onSelectDevice}
         workspaces={[workspace]}
-        selectedWorkspaceId={workspace.id}
-        onSelectWorkspace={onSelectWorkspace}
-        onSelectDeviceWorkspace={onSelectDeviceWorkspace}
-        flattenWorkspaces={true}
-      />
+          />
     );
 
     await act(async () => {
@@ -1120,16 +1059,14 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       secondEmployeeLink?.click();
     });
 
-    expect(onSelectDeviceWorkspace).toHaveBeenCalledTimes(1);
-    expect(onSelectDeviceWorkspace).toHaveBeenCalledWith(secondDevice.deviceId, workspace.id);
-    expect(onSelectDevice).not.toHaveBeenCalled();
-    expect(onSelectWorkspace).not.toHaveBeenCalled();
+    expect(onSelectDevice).toHaveBeenCalledTimes(1);
+    expect(onSelectDevice).toHaveBeenCalledWith(secondDevice.deviceId);
     expect(host.textContent).toContain('Contacting Agle...');
 
     await cleanup();
   });
 
-  it('renders one employee row per canonical device while preserving workspace choices', async () => {
+  it('renders one employee row per canonical device without workspace choices', async () => {
     const aglitWorkspace = createWorkspace({
       id: '5c380cb04542b8c3a1d56ae108cd7c7d',
       label: 'Aglit AI',
@@ -1151,7 +1088,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       deviceName: 'Milly',
       managedWorkspaces: [
         {
-          workspaceId: aglitWorkspace.id,
           slug: aglitWorkspace.slug,
           companyId: 'aglit.ai',
           companyName: 'Aglit AI',
@@ -1163,20 +1099,16 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       deviceName: 'Milly',
       managedWorkspaces: [
         {
-          workspaceId: meridianWorkspace.id,
           slug: meridianWorkspace.slug,
           companyId: 'meridian.ai',
           companyName: 'Meridian AI',
         },
       ],
     });
-    const onSelectDeviceWorkspace = jest.fn<(deviceId: string, workspaceId: string) => void>();
     const { host, cleanup } = await renderEmployeeSelector({
       devices: [millyAglit, millyMeridian],
       workspaces: [aglitWorkspace, meridianWorkspace],
       selectedDeviceId: millyAglit.deviceId,
-      selectedWorkspaceId: aglitWorkspace.id,
-      onSelectDeviceWorkspace,
     });
 
     await act(async () => {
@@ -1191,14 +1123,8 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     expect(millyRows[0]?.textContent).not.toContain('Merdy');
     expect(millyRows[0]?.textContent).not.toContain('Aglit AI');
     expect(millyRows[0]?.textContent).not.toContain('Meridian AI');
-    expect(host.querySelector('[aria-label="Milly workspaces"]')).toBeTruthy();
-
-    await act(async () => {
-      Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
-        .find(button => button.textContent === 'Meridian AI')
-        ?.click();
-    });
-    expect(onSelectDeviceWorkspace).toHaveBeenCalledWith(millyAglit.deviceId, meridianWorkspace.id);
+    expect(host.querySelector('[aria-label="Milly workspaces"]')).toBeNull();
+    expect(millyRows[0]?.getAttribute('href')).toBe(`/employees/${millyAglit.deviceId}/chats`);
 
     await cleanup();
   });
@@ -1219,7 +1145,6 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       devices,
       workspaces: [workspace],
       selectedDeviceId: devices[0].deviceId,
-      selectedWorkspaceId: workspace.id,
     });
 
     await act(async () => {

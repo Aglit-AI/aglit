@@ -1344,13 +1344,10 @@ export class AgentManagementService {
   private async resolveNotificationAgentName(
     agentId: string,
     fallbackName: string | undefined,
-    options?: { sessionId?: string; workspaceId?: string }
+    options?: { sessionId?: string }
   ): Promise<string | undefined> {
-    const workspaceId =
-      options?.workspaceId?.trim() ||
-      (options?.sessionId
-        ? this.resolveNotificationSessionScope(agentId, options.sessionId).workspaceId?.trim()
-        : undefined);
+    const { resolveWorkspaceScope } = await import('../tool/first-party-providers/system/tools/workspace-scope');
+    const { workspaceId } = await resolveWorkspaceScope(this.storageManager, {});
     if (!workspaceId) {
       return (await this.getAgent(agentId))?.name?.trim() || fallbackName;
     }
@@ -1380,7 +1377,6 @@ export class AgentManagementService {
     taskId?: string;
     taskName?: string;
     taskTicketId?: string;
-    workspaceId?: string;
     assignedAgentId?: string;
     isRecurring?: boolean;
   }> {
@@ -1405,8 +1401,6 @@ export class AgentManagementService {
           typeof taskRecord.ticketId === 'string'
             ? taskRecord.ticketId.trim() || undefined
             : undefined,
-        workspaceId:
-          typeof task.workspaceId === 'string' ? task.workspaceId.trim() || undefined : undefined,
         assignedAgentId,
         isRecurring,
       };
@@ -10248,7 +10242,6 @@ export class AgentManagementService {
         fallbackNotificationAgentName,
         {
           sessionId,
-          workspaceId: taskContext.workspaceId,
         }
       );
       await this.pushNotificationService.sendTaskClarificationRequiredNotification(
@@ -10323,7 +10316,7 @@ export class AgentManagementService {
       const notificationAgentName = await this.resolveNotificationAgentName(
         notificationAgentId,
         fallbackNotificationAgentName,
-        { sessionId, workspaceId: taskContext.workspaceId }
+        { sessionId }
       );
       const notificationScope = this.resolveNotificationSessionScope(
         notificationAgentId,
@@ -10345,7 +10338,6 @@ export class AgentManagementService {
           taskName: taskContext.taskName,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
           ...notificationScope,
-          workspaceId: notificationScope.workspaceId || taskContext.workspaceId,
         }
       );
 
@@ -10390,7 +10382,6 @@ export class AgentManagementService {
           message,
           ticketId: task?.taskTicketId,
           deviceId: scope.deviceId,
-          workspaceId: scope.workspaceId,
           allowedNotificationRecipientEmails: await this.resolveNotificationRecipientEmails(
             agentId,
             sessionId
@@ -10409,8 +10400,7 @@ export class AgentManagementService {
     taskName: string,
     options?: {
       ticketId?: string;
-      workspaceId?: string;
-      sessionId?: string;
+        sessionId?: string;
       imageUrl?: string;
       toolReason?: string;
       assignedByName?: string;
@@ -10441,7 +10431,6 @@ export class AgentManagementService {
         : {};
       const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
         sessionId: options?.sessionId,
-        workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
       });
       const results = await this.pushNotificationService.sendTaskCreatedNotification(
         accessToken,
@@ -10452,8 +10441,7 @@ export class AgentManagementService {
           taskName,
           ticketId: options?.ticketId,
           deviceId: sessionScope.deviceId,
-          workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
-          sessionId: options?.sessionId,
+            sessionId: options?.sessionId,
           imageUrl: options?.imageUrl,
           toolReason: options?.toolReason,
           assignedByName: options?.assignedByName,
@@ -10483,8 +10471,7 @@ export class AgentManagementService {
     taskName: string,
     options?: {
       ticketId?: string;
-      workspaceId?: string;
-      sessionId?: string;
+        sessionId?: string;
       status?: string;
       imageUrl?: string;
       isRecurring?: boolean;
@@ -10507,7 +10494,6 @@ export class AgentManagementService {
         : {};
       const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
         sessionId: options?.sessionId,
-        workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
       });
       const results = await this.pushNotificationService.sendTaskUpdatedNotification(
         accessToken,
@@ -10525,8 +10511,7 @@ export class AgentManagementService {
           taskUpdateInterval: options?.taskUpdateInterval,
           attentionKind: options?.attentionKind,
           deviceId: sessionScope.deviceId,
-          workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
-          sessionId: options?.sessionId,
+            sessionId: options?.sessionId,
         }
       );
       return results.some(result => result.success && result.suppressed !== true);

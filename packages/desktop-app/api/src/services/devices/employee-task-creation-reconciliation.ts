@@ -46,7 +46,6 @@ export function reconcileCreationIdentity(
     !task ||
     task.id !== scope.employeeTaskId ||
     (outcome.taskId !== undefined && outcome.taskId !== scope.employeeTaskId) ||
-    task.workspaceId !== scope.workspaceId ||
     (task.parentTaskId ?? undefined) !== reference.parentTaskId ||
     !scope.canonicalTicketId ||
     !scope.canonicalTicketNumber ||

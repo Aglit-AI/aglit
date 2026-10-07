@@ -155,7 +155,6 @@ export async function resolveEmployeeTaskReceiptId(
     uniqueIds.length === 0 &&
     workspaceId &&
     resolved &&
-    resolved.workspaceId === workspaceId &&
     !resolved.delegatedExecution &&
     !isEmployeeTaskReceiptId(resolved.id) &&
     authorizeTaskAction({

@@ -31,7 +31,6 @@ const scope: InvitationConversationScope = {
   recipientEmail: 'new@example.net',
   deviceId: 'manager',
   agentId: 'manager-agent',
-  workspaceId: 'workspace-alpha',
 };
 const invited = () => {
   const policy = initialTeamPolicy(team);
@@ -130,7 +129,7 @@ describe('consistent accepted team access', () => {
       { ...reserve, invitationId: 'stale' },
       { ...reserve, attempt: 'other-attempt' },
       { ...reserve, scope: { ...scope, agentId: 'other-agent' } },
-      { ...reserve, scope: { ...scope, workspaceId: 'other-workspace' } },
+      { ...reserve, scope: { ...scope, unsupported_argument: true } },
       { ...reserve, scope: { ...scope, deviceId: 'ic' } },
       { ...reserve, scope: { ...scope, companyId: 'other-company' } },
       { ...reserve, scope: { ...scope, teamId: 'other-team' } },

@@ -10,8 +10,8 @@ let mockPersistedTaskMetadata: PersistedTaskPresentationMetadata | undefined;
 const mockOpenProject = jest.fn();
 const mockSetStarred = jest.fn();
 jest.mock('../../../hooks/useChatStars', () => ({
-  chatStarIdentity: (ref: Record<string, unknown>) => JSON.stringify([ref.workspaceId, ref.deviceId, ref.agentId, ref.sessionId]),
-  useChatStars: () => ({ choices: [{ workspaceId: 'workspace', deviceId: 'device', agentId: 'agle', sessionId: 'chat', starred: false }], ready: true, pending: [], setStarred: mockSetStarred }),
+  chatStarIdentity: (ref: Record<string, unknown>) => JSON.stringify([ref.deviceId, ref.agentId, ref.sessionId]),
+  useChatStars: () => ({ choices: [{ deviceId: 'device', agentId: 'agle', sessionId: 'chat', starred: false }], ready: true, pending: [], setStarred: mockSetStarred }),
 }));
 jest.mock('../../../api/runtime-api', () => ({ getRuntimeAPI: () => ({ getChat: () => Promise.resolve({}) }) }));
 
@@ -48,7 +48,7 @@ jest.mock('../../../hooks/usePersistedTaskTitle', () => ({
 
 describe('CompactChatHeader', () => {
   it('reveals an overflowing header title and favorites the current scoped chat', () => {
-    const chat: MiniChatDescriptor = { sessionId: 'chat', agentId: 'agle', workspaceId: 'workspace', deviceId: 'device', title: 'A longer chat title', participants: [] };
+    const chat: MiniChatDescriptor = { sessionId: 'chat', agentId: 'agle', deviceId: 'device', title: 'A longer chat title', participants: [] };
     const { getByText, getByRole } = render(<CompactChatHeader chat={chat} />);
     const text = getByText(chat.title);
     const viewport = text.parentElement!;
@@ -59,7 +59,7 @@ describe('CompactChatHeader', () => {
     fireEvent.mouseEnter(viewport);
     expect(animate).toHaveBeenCalled();
     fireEvent.click(getByRole('button', { name: `Star ${chat.title}` }));
-    expect(mockSetStarred).toHaveBeenCalledWith({ workspaceId: 'workspace', deviceId: 'device', agentId: 'agle', sessionId: 'chat' }, true);
+    expect(mockSetStarred).toHaveBeenCalledWith({ deviceId: 'device', agentId: 'agle', sessionId: 'chat' }, true);
   });
   it.each(['input', 'approval'] as const)(
     'shows an accessible %s exclamation beside an expanded title',

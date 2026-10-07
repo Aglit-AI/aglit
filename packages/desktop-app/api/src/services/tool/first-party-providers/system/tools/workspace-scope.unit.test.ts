@@ -1,11 +1,9 @@
-import { promises as fs } from 'fs';
 import {
   getManagedWorkspaceDeviceAssignments,
   listPackageReferences,
 } from '../../../../workspace/workspace-service';
-import { omitRetiredWorkspaceSelectors, resolveWorkspaceScope } from './workspace-scope';
+import { getConfiguredTeamId, requireConfiguredTeamId } from './workspace-scope';
 
-jest.mock('fs', () => ({ promises: { readFile: jest.fn() } }));
 jest.mock('../../../../workspace/workspace-service', () => ({
   listPackageReferences: jest.fn(),
   getManagedWorkspaceDeviceAssignments: jest.fn(),
@@ -13,84 +11,51 @@ jest.mock('../../../../workspace/workspace-service', () => ({
 jest.mock('../../../../chat/session-config-utils', () => ({
   getLocalSessionDeviceId: () => 'current-device',
 }));
-const storage = {
-  getFullFilePath: jest.fn(() => '/session-config.json'),
-} as any;
-const context = { agentId: 'source', sessionId: 'existing-chat' } as any;
+const storage = {} as any;
 const references = listPackageReferences as jest.Mock;
-const readFile = fs.readFile as jest.Mock;
+const assignments = getManagedWorkspaceDeviceAssignments as jest.Mock;
+
 beforeEach(() => {
   jest.clearAllMocks();
   references.mockResolvedValue([]);
-  (getManagedWorkspaceDeviceAssignments as jest.Mock).mockResolvedValue([]);
-  readFile.mockRejectedValue(new Error('absent'));
+  assignments.mockResolvedValue([]);
 });
 
-it('uses the existing session workspace even with other configured team references', async () => {
-  readFile.mockResolvedValue(JSON.stringify({ workspaceId: 'team-a' }));
-  references.mockResolvedValue([
-    { id: 'team-b', enabled: true },
-    { id: 'team-a', enabled: true },
+it('resolves the configured team assigned to the current device', async () => {
+  references.mockResolvedValue([{ id: 'team-b', enabled: true }, { id: 'team-a', enabled: true }]);
+  assignments.mockImplementation(async (_storage, id) => [
+    { primaryLaptopDeviceId: id === 'team-a' ? 'current-device' : 'another-device' },
   ]);
-  await expect(resolveWorkspaceScope(storage, {}, context)).resolves.toEqual({
-    workspaceId: 'team-a',
-    defaultWorkspaceId: undefined,
-    workspaceIdSource: 'session',
-  });
+  await expect(getConfiguredTeamId(storage)).resolves.toBe('team-a');
 });
-it('resolves one configured workspace without a caller selector', async () => {
+
+it('resolves one enabled team and excludes disabled references', async () => {
+  references.mockResolvedValue([{ id: 'team-a', enabled: true }, { id: 'retired', enabled: false }]);
+  await expect(getConfiguredTeamId(storage)).resolves.toBe('team-a');
+  expect(assignments).toHaveBeenCalledTimes(1);
+  expect(assignments).toHaveBeenCalledWith(storage, 'team-a');
+});
+
+it('denies ambiguous references rather than guessing from company or freshness', async () => {
   references.mockResolvedValue([
-    { id: 'team-a', enabled: true },
-    { id: 'retired', enabled: false },
-  ]);
-  await expect(resolveWorkspaceScope(storage, {}, context)).resolves.toEqual({
-    workspaceId: 'team-a',
-    defaultWorkspaceId: 'team-a',
-    workspaceIdSource: 'default',
-  });
-});
-it('routes sessionless settings to the single configured device team without a selector', async () => {
-  references.mockResolvedValue([{ id: 'team-a' }, { id: 'team-b' }]);
-  (getManagedWorkspaceDeviceAssignments as jest.Mock).mockImplementation(async (_storage, id) => [
-    {
-      primaryLaptopDeviceId: id === 'team-a' ? 'current-device' : 'another-device',
-    },
-  ]);
-  await expect(resolveWorkspaceScope(storage, {}, context)).resolves.toEqual({
-    workspaceId: 'team-a',
-    defaultWorkspaceId: 'team-a',
-    workspaceIdSource: 'default',
-  });
-});
-it('rejects ambiguous references instead of guessing by company or freshness', async () => {
-  references.mockResolvedValue([
-    { id: 'team-a', companyId: 'aglit.ai', slug: 'aglit-workspace' },
+    { id: 'team-a', companyId: 'aglit.ai', slug: 'aglit-team', updatedAt: '2099-01-01' },
     { id: 'team-b' },
   ]);
-  await expect(resolveWorkspaceScope(storage, {}, context)).rejects.toThrow('ambiguous');
+  await expect(getConfiguredTeamId(storage)).rejects.toThrow('ambiguous');
 });
-it.each([{ workspaceId: 'foreign' }, { _defaultWorkspaceId: 'foreign' }])(
-  'ignores caller overrides and resolves the configured team: %j',
-  async args => {
-    references.mockResolvedValue([{ id: 'team-a', enabled: true }]);
-    await expect(resolveWorkspaceScope(storage, args, context)).resolves.toMatchObject({
-      workspaceId: 'team-a',
-    });
-    expect(references).toHaveBeenCalled();
-  }
-);
 
-it('drops retired selectors while preserving action and other fields for normal validation', () => {
-  expect(
-    omitRetiredWorkspaceSelectors({
-      action: 'list',
-      workspaceId: null,
-      workspace_id: 'foreign',
-      defaultWorkspaceId: 'foreign',
-      default_workspace_id: 'foreign',
-      _defaultWorkspaceId: 'foreign',
-      strict_workspace_scope: true,
-      unknown_input: 'invalid',
-    })
-  ).toEqual({ action: 'list', unknown_input: 'invalid' });
+it('denies a device assigned to multiple teams', async () => {
+  references.mockResolvedValue([{ id: 'team-a' }, { id: 'team-b' }]);
+  assignments.mockResolvedValue([{ primaryLaptopDeviceId: 'current-device' }]);
+  await expect(getConfiguredTeamId(storage)).rejects.toThrow('ambiguous');
+});
+
+it('returns no configured team when configuration is absent', async () => {
+  await expect(getConfiguredTeamId(storage)).resolves.toBeUndefined();
+});
+
+it('requires configured team identity for team operations', async () => {
+  await expect(requireConfiguredTeamId(storage)).rejects.toThrow('not configured');
+  references.mockResolvedValue([{ id: 'team-a', enabled: true }]);
+  await expect(requireConfiguredTeamId(storage)).resolves.toBe('team-a');
 });

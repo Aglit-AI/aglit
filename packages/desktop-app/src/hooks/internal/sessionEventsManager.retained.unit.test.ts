@@ -7,7 +7,7 @@ import * as connectionDispatch from './sessionConnectionStateDispatch';
 import * as notificationThrottle from './sessionNotificationThrottle';
 
 type Manager = typeof import('./sessionEventsManager').sessionEventsManager;
-const scope = { deviceId: 'device-a', workspaceId: 'workspace-a' };
+const scope = { deviceId: 'device-a',  };
 
 // Compile only this Vite module, replacing its debug-only import.meta environment.
 // This keeps the real transport and lease implementation under test in CommonJS Jest.
@@ -190,7 +190,7 @@ describe('retained session event streams', () => {
   it.each([
     ['agent', 'agent-b', scope],
     ['device', 'agent', { ...scope, deviceId: 'device-b' }],
-    ['workspace', 'agent', { ...scope, workspaceId: 'workspace-b' }],
+    ['workspace', 'agent', { ...scope,  }],
   ])(
     'rebinds when the %s changes without retaining old events',
     async (_label, agent, nextScope) => {
