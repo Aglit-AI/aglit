@@ -3,14 +3,23 @@ import { useToastStore } from '../hooks/useToast';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { resolveChatRouteTarget } from '../utils/chatRouteTarget';
+import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
+import type { MiniChatDescriptor } from '../stores/webChatDockStore';
 import type { GetChatResponse } from '../api/runtime-api';
 
-const revealChat = (): void => {
-  window.requestAnimationFrame(() => {
-    document
-      .querySelector<HTMLElement>('.aglit-new-chat-drawer')
-      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  });
+const openWindowedChat = (chat: MiniChatDescriptor): void => {
+  useWebChatDockStore.getState().openChat(chat, { authenticatedOwner: true });
+  const current = useRemoteRouteStore.getState();
+  if (
+    current.deviceId === chat.deviceId &&
+    current.workspaceId === chat.workspaceId &&
+    current.sessionId === chat.sessionId
+  ) {
+    // The expanded route excludes this identity from the dock. Return it to
+    // the windowed layout before the dock consumes the reveal request.
+    current.pushRoute(buildRemoteChatReturnRoute(chat, chat.returnView ?? 'new-chat'));
+    current.setRemoteSurfaceChatOpen(false);
+  }
 };
 
 const openLinkedChat = async (
@@ -30,8 +39,7 @@ const openLinkedChat = async (
       (!expectedSessionId || chat.sessionId === expectedSessionId)
   );
   if (existing) {
-    dock.openChat(existing, { authenticatedOwner: true });
-    revealChat();
+    openWindowedChat(existing);
     return;
   }
   const resolvedWorkspaceId = workspaceId ?? useRemoteRouteStore.getState().workspaceId;
@@ -87,19 +95,15 @@ const openLinkedChat = async (
     useWebChatDockStore.getState().accountScopeKey !== accountScopeKey
   )
     throw new Error('This chat could not be opened with the current account.');
-  useWebChatDockStore.getState().openChat(
-    {
-      sessionId: target.sessionId,
-      deviceId: target.deviceId,
-      workspaceId: target.workspaceId,
-      agentId,
-      title: conversation.title,
-      participants: [{ id: agentId, name: 'Assistant' }],
-      returnView: useRemoteRouteStore.getState().view === 'tasks' ? 'tasks' : 'new-chat',
-    },
-    { authenticatedOwner: true }
-  );
-  revealChat();
+  openWindowedChat({
+    sessionId: target.sessionId,
+    deviceId: target.deviceId,
+    workspaceId: target.workspaceId,
+    agentId,
+    title: conversation.title,
+    participants: [{ id: agentId, name: 'Assistant' }],
+    returnView: useRemoteRouteStore.getState().view === 'tasks' ? 'tasks' : 'new-chat',
+  });
 };
 
 type LinkClick = Pick<
@@ -145,23 +149,18 @@ export const navigateEmployeeChatLink = (
 
   event.preventDefault();
   const taskId = url.searchParams.get('taskId')?.trim();
-  const current = useRemoteRouteStore.getState();
   const workspaceId = route.workspaceId ?? url.searchParams.get('workspaceId');
-  if (!taskId && current.deviceId === route.deviceId && current.sessionId === route.sessionId &&
-      (!workspaceId || current.workspaceId === workspaceId)) {
-    current.setRemoteSurfaceChatOpen(true);
-    revealChat();
-  } else {
-    void openLinkedChat(
-      route.deviceId,
-      taskId || route.sessionId,
-      workspaceId,
-      taskId && taskId !== route.sessionId ? route.sessionId : undefined
-    ).catch(error => {
-      useToastStore
-        .getState()
-        .addToast(error instanceof Error ? error.message : 'Unable to open this chat.', 'error');
-    });
-  }
+  // Every internal link uses the dock, including links to the current route.
+  // openChat queues an identity-scoped reveal which the dock consumes after mount.
+  void openLinkedChat(
+    route.deviceId,
+    taskId || route.sessionId,
+    workspaceId,
+    taskId && taskId !== route.sessionId ? route.sessionId : undefined
+  ).catch(error => {
+    useToastStore
+      .getState()
+      .addToast(error instanceof Error ? error.message : 'Unable to open this chat.', 'error');
+  });
   return true;
 };
