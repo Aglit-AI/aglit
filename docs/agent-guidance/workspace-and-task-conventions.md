@@ -82,6 +82,13 @@ verification, rather than just the presence of sparse configuration.
 
 ## Capture and generated-output storage
 
+Keep reusable executable helpers under the appropriate `scripts/` directory. Root
+files are reserved for repository configuration, manifests and required entrypoints.
+Use `bash scripts/dev/start-root.sh` or `scripts/dev/start-dev.bat` for the relocated
+development launchers; both resolve this checkout instead of a fixed device path.
+Historical one-off device scripts are retained under `scripts/vm/legacy-ops/` and
+must be reviewed before use. Never use broad process-name kills during dev startup.
+
 Keep screenshots, recordings, DOM snapshots and execution-result dumps in the owning
 task/session workspace or external artifact storage. Do not commit copies under
 `docs/remote-access/screenshots`, `.agents/proofs`, `proof` or ticket-named folders.
