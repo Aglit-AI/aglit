@@ -604,9 +604,11 @@ export class CodexAdapter implements ProviderAdapter {
       sanitizedProviderArgs.push(current);
     }
 
-    // Call audited MCP tools directly instead of exposing Codex's functions.exec wrapper.
-    // Append after inherited/profile arguments so resumed sessions use the same policy.
-    for (const feature of ['code_mode', 'code_mode_host', 'code_mode_only']) {
+    // The code-mode host carries Aglit MCP tools, including outstanding approval waits.
+    // Keep it available even when code-mode discovery/batching is disabled. Append after
+    // inherited/profile arguments so existing sessions cannot retain the broken host override.
+    sanitizedProviderArgs.push('-c', 'features.code_mode_host=true');
+    for (const feature of ['code_mode', 'code_mode_only']) {
       sanitizedProviderArgs.push('-c', `features.${feature}=false`);
     }
 
@@ -978,7 +980,7 @@ developer_instructions = ${JSON.stringify(developerInstructions)}
 
 [features]
 code_mode = false
-code_mode_host = false
+code_mode_host = true
 code_mode_only = false
 fast_mode = true
 apply_patch_freeform = false

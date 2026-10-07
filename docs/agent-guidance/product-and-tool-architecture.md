@@ -76,6 +76,14 @@ session links remain supported.
 
 ## Approval wait and recovery
 
+Keep Codex `code_mode_host=true`: the host transports Aglit MCP calls through
+`functions.exec` and retains cells waiting for approval. Disabling the host removes
+tool access; it is not an approval control. Aglit `p1_system action=execute_tools`
+remains disabled independently. The native approval gate and stop guard keep the
+original invocation outstanding and prevent premature finalization until a decision
+resolves. Restore tools by continuing the original chat, preserving its task and
+pending approvals.
+
 Tool-call approval keeps the original MCP request outstanding until the native
 decision resolves. Closing the popup only records a bounded, tab-scoped dismissal
 for that session and approval; refresh, reconnect, and dialog remount retain it.
