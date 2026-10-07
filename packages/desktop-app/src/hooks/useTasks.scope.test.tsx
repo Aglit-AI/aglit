@@ -404,6 +404,51 @@ describe('authenticated task cache boundaries', () => {
   });
 });
 
+describe('task List contract', () => {
+  it('loads every page using only canonical List schema fields with legacy client scope', async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const schema = require(
+      path.join(path.dirname(require.resolve('yaml/package.json')), 'dist/index.js')
+    ).parse(
+      fs.readFileSync(
+        path.resolve(__dirname, '../../../types/schema/tool-schemas/task/list.yaml'),
+        'utf8'
+      )
+    ).$defs.P1TaskListInput;
+    const validate = new (require('ajv'))({ strict: false, validateFormats: false }).compile(
+      schema
+    );
+    expect(validate({ action: 'list', strict_workspace_scope: true })).toBe(false);
+    mockExecute.mockImplementation(async request => {
+      if (!validate(request.args)) {
+        return { success: false, error: JSON.stringify(validate.errors) };
+      }
+      expect(request).toMatchObject({
+        deviceId: managerScope.deviceId,
+        agentId: managerScope.agentId,
+      });
+      const secondPage = request.args.cursor === 'next-page';
+      return {
+        success: true,
+        data: {
+          hasMore: !secondPage,
+          tasks: [
+            { id: secondPage ? 'second-task' : 'first-task', name: 'Task', status: 'active' },
+          ],
+          ...(secondPage ? {} : { nextCursor: 'next-page' }),
+        },
+      };
+    });
+    const { result } = renderHook(() => useTasks({ scopes: [managerScope], live: false }), {
+      wrapper: wrapper(),
+    });
+    await waitFor(() => expect(result.current.data).toHaveLength(2));
+    expect(mockExecute).toHaveBeenCalledTimes(2);
+    expect(mockExecute.mock.calls[1][0].args.cursor).toBe('next-page');
+  });
+});
+
 describe('task Run contract', () => {
   it('starts a scoped task using only fields admitted by the strict Run schema', async () => {
     const fs = require('node:fs');
@@ -624,7 +669,6 @@ describe('Tasks list request scope', () => {
       expect.objectContaining({
         action: 'list',
         kind: 'project',
-        strict_workspace_scope: true,
         limit: 100,
       })
     );
@@ -648,10 +692,10 @@ describe('Tasks list request scope', () => {
         workspaceId: 'workspace-a',
         args: expect.objectContaining({
           action: 'list',
-          strict_workspace_scope: true,
         }),
       })
     );
     expect(mockExecute.mock.calls[0]?.[0]?.args).not.toHaveProperty('workspaceId');
+    expect(mockExecute.mock.calls[0]?.[0]?.args).not.toHaveProperty('strict_workspace_scope');
   });
 });

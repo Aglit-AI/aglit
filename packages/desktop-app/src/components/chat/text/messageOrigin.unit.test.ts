@@ -1,4 +1,5 @@
 import { getMessageOriginLink } from './messageOrigin';
+import { resolveMessageSenderLabel } from './messageAuthor';
 
 const origin = {
   kind: 'task',
@@ -12,6 +13,23 @@ const origin = {
 };
 const message = (value: unknown = origin) => ({
   metadata: { author: { kind: 'agent', id: 'agle', origin: value } },
+});
+
+it('renders a scheduled launch with its persisted agent and public task subheader', () => {
+  const launch = {
+    metadata: {
+      source: 'p1_chat', sourceDetail: 'background_task_execution',
+      author: {
+        kind: 'agent', id: 'agle', displayName: 'Agle',
+        origin: { ...origin, taskId: 'scheduled-task', ticketId: 'AGLI-2717' },
+      },
+    },
+  };
+  expect(resolveMessageSenderLabel({ message: launch, isAssistantMessage: false })).toBe('Agle');
+  expect(getMessageOriginLink(launch)).toEqual({
+    label: 'Sent from task AGLI-2717',
+    href: '/employees/source-device/chats/source-chat?workspaceId=source-workspace',
+  });
 });
 
 it.each([
