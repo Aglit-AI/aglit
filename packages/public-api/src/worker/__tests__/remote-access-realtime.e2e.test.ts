@@ -117,7 +117,6 @@ const createApp = () => {
 const basePath =
   '/remote-access/api/employees/device-1/chats/chat-1/remote-desktop/realtime/sessions';
 const managedDeviceId = '6ff440cb793a8849';
-const managedWorkspaceId = '5c380cb04542b8c3a1d56ae108cd7c7d';
 
 const viewerRequest = (body: Record<string, unknown>, method = 'POST') => ({
   method,

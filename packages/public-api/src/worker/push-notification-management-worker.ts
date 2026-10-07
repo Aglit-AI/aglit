@@ -177,8 +177,7 @@ const projectNotificationAttention = (
   const agentId = readNonEmptyString(data.agentId);
   const sessionId = readNonEmptyString(data.sessionId);
   const deviceId = readNonEmptyString(data.deviceId);
-  const workspaceId = readNonEmptyString(data.workspaceId);
-  if (!agentId || !sessionId || !deviceId || !workspaceId) return undefined;
+  if (!agentId || !sessionId || !deviceId) return undefined;
   if (
     payload.type !== 'task_created' &&
     payload.type !== 'task_updated' &&
@@ -191,7 +190,6 @@ const projectNotificationAttention = (
     agentId,
     sessionId,
     deviceId,
-    workspaceId,
   };
   for (const key of [
     'eventId',
