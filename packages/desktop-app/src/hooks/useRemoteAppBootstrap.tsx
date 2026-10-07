@@ -1316,8 +1316,6 @@ export interface RemoteAppBootstrapState {
   onRefreshRemoteHeaderDevices: () => void | Promise<void>;
   onSelectRemoteHeaderDevice: (deviceId: string) => void;
   onDeleteRemoteHeaderDevice: (deviceId: string) => void | Promise<void>;
-  onSelectRemoteHeaderWorkspace: (workspaceId: string) => void;
-  onSelectRemoteHeaderDeviceWorkspace: (deviceId: string, workspaceId: string) => void;
   shouldShowMobileAppHint: boolean;
   onDownloadClick: (platform: 'ios' | 'android') => void;
   showLoginDialog: boolean;
@@ -3260,48 +3258,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     ]
   );
 
-  const handleRemoteHeaderWorkspaceSelect = useCallback((_workspaceId: string) => {}, []);
-
-  const handleRemoteHeaderDeviceWorkspaceSelect = useCallback(
-    (nextDeviceId: string, nextWorkspaceId: string) => {
-      const normalizedDeviceId = nextDeviceId.trim();
-      void nextWorkspaceId;
-      if (!normalizedDeviceId) {
-        return;
-      }
-      if (normalizedDeviceId === remoteHeaderSelectedDeviceId) {
-        return;
-      }
-      setError(null);
-      lastAuthenticatedScopeRef.current = null;
-      clearStaleRemoteWorkspaceSessionState();
-      setIsRemoteScopeSwitching(true);
-      setIsInitializing(true);
-      setIsAuthenticated(false);
-      setRemoteRuntimeAuthReady(false);
-      setShowLoginDialog(false);
-      setShowTwoFactorPage(false);
-      clearRemoteResolvedContext();
-      persistPinnedRemoteDeviceId(normalizedDeviceId);
-      setRemoteHeaderSelectedDeviceId(normalizedDeviceId);
-      const nextView = resolveRemoteEmployeeSelectionView(routeView);
-      pushRoute({
-        deviceId: normalizedDeviceId,
-        view: nextView,
-        sessionId: null,
-        agentId: null,
-        sessionInitAgentId: null,
-      });
-    },
-    [
-      clearRemoteResolvedContext,
-      remoteHeaderSelectedDeviceId,
-      pushRoute,
-      routeView,
-      workspaceReferenceId,
-    ]
-  );
-
   const handleDownloadClick = useCallback((platform: 'ios' | 'android') => {
     analyticsService.trackEvent('download_click', {
       platform,
@@ -3352,8 +3308,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       retryLabel,
       onSelectRemoteHeaderDevice: handleRemoteHeaderDeviceSelect,
       onDeleteRemoteHeaderDevice: handleRemoteHeaderDeviceDelete,
-      onSelectRemoteHeaderWorkspace: handleRemoteHeaderWorkspaceSelect,
-      onSelectRemoteHeaderDeviceWorkspace: handleRemoteHeaderDeviceWorkspaceSelect,
       shouldShowMobileAppHint,
       onDownloadClick: handleDownloadClick,
       showLoginDialog,
@@ -3414,8 +3368,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     onRefreshRemoteHeaderDevices: refreshRemoteHeaderDevices,
     onSelectRemoteHeaderDevice: handleRemoteHeaderDeviceSelect,
     onDeleteRemoteHeaderDevice: handleRemoteHeaderDeviceDelete,
-    onSelectRemoteHeaderWorkspace: handleRemoteHeaderWorkspaceSelect,
-    onSelectRemoteHeaderDeviceWorkspace: handleRemoteHeaderDeviceWorkspaceSelect,
     shouldShowMobileAppHint,
     onDownloadClick: handleDownloadClick,
     showLoginDialog,

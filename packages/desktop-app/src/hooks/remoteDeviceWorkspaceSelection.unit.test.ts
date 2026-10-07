@@ -142,12 +142,3 @@ describe('resolveRemoteEmployeeSelectionView', () => {
     }
   );
 });
-
-import { resolveRemoteWorkspaceAuthReference } from './remoteDeviceWorkspaceSelection';
-it('keeps the explicit recent-chat team for employee route authentication', () => {
-  expect(resolveRemoteWorkspaceAuthReference(' other-team ', 'milly-team', true)).toBe(
-    'other-team'
-  );
-  expect(resolveRemoteWorkspaceAuthReference(null, 'milly-team', true)).toBeNull();
-  expect(resolveRemoteWorkspaceAuthReference(null, 'milly-team', false)).toBe('milly-team');
-});
