@@ -86,6 +86,42 @@ sequenceDiagram
 Provider subprocess exit after a completed turn does not terminate the native conversation. The
 thread remains resumable until its provider state is removed or becomes unavailable.
 
+## Bounded native history loading
+
+The app-server transport resumes the same native thread with `excludeTurns: true`.
+Native model context compression does not remove the persisted audit transcript;
+hydrating that transcript on every resume can exceed an ordinary control-RPC deadline.
+Initialization and native resume have a finite 120-second deadline; other control
+requests retain their 30-second deadline.
+
+When the durable user outbox is nonempty, resume reconciles complete native user
+items through `thread/items/list` in descending pages of 100. Exact client identity
+and full content must match before acknowledgement. Scanning stops when all pending
+messages are confirmed or the history ends. Repeated/malformed cursors, invalid pages,
+or exhaustion of the 100-page/120-second scan budget fail closed and retain uncertain
+input instead of replaying it. An empty outbox requires no history scan.
+
+```mermaid
+sequenceDiagram
+    participant Aglit
+    participant Native as Codex app-server
+    participant Outbox as Durable user outbox
+    Aglit->>Native: thread/resume(threadId, excludeTurns=true)
+    Native-->>Aglit: Same thread metadata
+    alt Pending user messages
+        loop Bounded history pages until confirmed or end
+            Aglit->>Native: thread/items/list(limit=100, cursor)
+            Native-->>Aglit: Full items and next cursor
+            Aglit->>Outbox: Acknowledge exact persisted identity and content
+        end
+    end
+    Aglit->>Native: Start next turn; deliver remaining proven-absent input
+```
+
+A local `thread/resume` timeout is not an upstream quota error. Account rotation
+remains in the authenticated model gateway for actual account failures; resetting
+the native thread or changing accounts cannot repair local history hydration.
+
 ## Required model proxy
 
 Every generated Codex session config selects `model_provider = "aglit"`, including native
