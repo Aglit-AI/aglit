@@ -133,9 +133,6 @@ export function TaskAssignmentPreview({
           {title}
         </span>
       ) : null}
-      {meta.navigation && !isError ? (
-        <span className="ml-1.5 font-medium underline underline-offset-2">Open task chat</span>
-      ) : null}
     </TaskActivityCard>
   );
 }
