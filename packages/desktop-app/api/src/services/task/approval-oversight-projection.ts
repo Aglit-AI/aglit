@@ -1,7 +1,7 @@
 import type { RuntimeApi, SessionPausedAction } from '@aglit-ai/types';
 
 type Context = RuntimeApi.ApprovalOversightContext;
-type Eligibility = { canApprove: boolean; denialReason?: string };
+type Eligibility = { canApprove: boolean; canBatchApprove?: boolean; denialReason?: string };
 
 /** Serialization only. The caller must authorize inventory access through the consolidated
  * boundary and resolve canonical task/chat metadata before calling. This grants no authority.
@@ -63,6 +63,7 @@ export function projectApprovalOversight(
         toolName: action.tool?.presentation?.displayName ?? action.permission?.title ?? '',
         reason: policy.sanitizedReason(action),
         canApprove: eligibility.canApprove === true,
+        canBatchApprove: eligibility.canApprove === true && eligibility.canBatchApprove === true,
         ...(eligibility.denialReason ? { denialReason: eligibility.denialReason } : {}),
       });
     } else continue;

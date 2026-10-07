@@ -10744,7 +10744,8 @@ export class AgentManagementService {
       arguments: Record<string, any>;
       sessionId: string;
     },
-    manualActionId?: string
+    manualActionId?: string,
+    decisionGuard?: () => Promise<void>
   ): Promise<CallToolResult> {
     const toolApprovalService = this.getToolApprovalService();
     if (!toolApprovalService) {
@@ -10752,6 +10753,7 @@ export class AgentManagementService {
     }
     await toolApprovalService.ensureStorageLoaded();
 
+    if (decisionGuard) await decisionGuard();
     const pendingApproval = toolApprovalService.getPendingApproval(toolExecutionId);
     // Approval state is authoritative. Validate it before consuming so a stale or misrouted
     // request can neither execute caller-supplied fallback data nor remove another agent's entry.
@@ -11441,6 +11443,7 @@ export class AgentManagementService {
     reason?: string,
     options?: {
       hideReasonFromConversation?: boolean;
+      decisionGuard?: () => Promise<void>;
       fallbackToolInfo?: {
         toolName: string;
         arguments: Record<string, any>;
@@ -11458,6 +11461,11 @@ export class AgentManagementService {
     const fallbackToolInfo = options?.fallbackToolInfo;
     const rejectedAt = new Date().toISOString();
     const rejectionReason = reason?.trim();
+    if (options?.decisionGuard) await options.decisionGuard();
+    const authoritativeEntry = toolApprovalService.getPendingApproval(toolExecutionId);
+    if (authoritativeEntry && authoritativeEntry.agentId !== agentId) {
+      throw new Error('Pending approval agent mismatch');
+    }
     const entry = toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'rejected',
       resolvedAt: rejectedAt,

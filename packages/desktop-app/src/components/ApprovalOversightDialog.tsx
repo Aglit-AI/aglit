@@ -15,6 +15,7 @@ export interface ApprovalOversightDialogProps {
   isOpen: boolean;
   onClose: () => void;
   items: readonly OversightItem[];
+  notice?: string;
   // The caller uses the exact original device/session native approval flow, including
   // authentication, native prompts, hold checks and durable audit. This dialog grants none.
   onDecision: (row: OversightApproval, action: 'approve' | 'reject') => Promise<OversightResult>;
@@ -25,6 +26,7 @@ export function ApprovalOversightDialog({
   isOpen,
   onClose,
   items,
+  notice,
   onDecision,
   onRefresh,
 }: ApprovalOversightDialogProps) {
@@ -72,6 +74,7 @@ export function ApprovalOversightDialog({
       fullScreenOnCompact
     >
       <div className="space-y-3 text-neutral-900">
+        {notice && <p role="status">{notice}</p>}
         <div role="tablist" aria-label="Requests" className="flex gap-2">
           <button
             className={button}
@@ -187,6 +190,7 @@ export function ApprovalOversightDialog({
                   !rows.some(
                     row =>
                       row.canApprove &&
+                      row.canBatchApprove &&
                       !['approved', 'rejected', 'already_resolved'].includes(
                         results[oversightKey(row)]?.status || ''
                       )

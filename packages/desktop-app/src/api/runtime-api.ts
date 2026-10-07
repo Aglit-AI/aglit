@@ -63,6 +63,7 @@ import {
   isBrowserHostedAppHostname,
   isCloudflareTunnelTransportText,
   type GetAgentOutput,
+  type RuntimeApi,
   type ListAgentsOutput,
   type ProviderStreamPublicInput,
   type RuntimeApiEndpointType,
@@ -4162,6 +4163,38 @@ export class RuntimeAPI {
     return this.fetchJson<T>('POST', path, requestWithAgentContext, options);
   }
 
+  async listApprovalOversight(sessionId: string, agentId: string, scope: { deviceId: string; workspaceId: string }): Promise<RuntimeApi.ListApprovalOversightOutput> {
+    const path = this.getRoutePath(
+      RuntimeApiEndpoint.LIST_APPROVAL_OVERSIGHT, { sessionId }
+    );
+    const url = new URL(path, 'https://aglit.invalid');
+    url.searchParams.set('agentId', agentId);
+    url.searchParams.set('deviceId', scope.deviceId);
+    url.searchParams.set('workspaceId', scope.workspaceId);
+    return makeRequest(this.context, 'GET', url.pathname + url.search, undefined, { sessionId });
+  }
+
+  async decideApprovalOversight(row: RuntimeApi.ApprovalOversightApproval, action: 'approve' | 'reject'):
+    Promise<RuntimeApi.ApprovalOversightDecisionResult> {
+    const binding = readSessionRequestBinding(row.sessionId);
+    const selected = useRemoteScopeStore.getState();
+    const exactBinding = binding?.deviceId === row.deviceId && binding.workspaceId === row.workspaceId &&
+      (!binding.agentId || binding.agentId === row.agentId);
+    const exactSelected = selected.deviceId === row.deviceId && selected.workspaceId === row.workspaceId;
+    if (this.context !== 'remote' || (!exactBinding && !exactSelected)) {
+      return { id: row.id, status: 'denied', message: 'Reopen the original chat on its owning device.' };
+    }
+    const path = this.getRoutePath(
+      RuntimeApiEndpoint.DECIDE_APPROVAL_OVERSIGHT, { sessionId: row.sessionId }
+    );
+    const url = new URL(path, 'https://aglit.invalid');
+    url.searchParams.set('agentId', row.agentId);
+    url.searchParams.set('deviceId', row.deviceId);
+    url.searchParams.set('workspaceId', row.workspaceId);
+    return makeRequest(this.context, 'POST', url.pathname + url.search,
+      { id: row.id, action }, { sessionId: row.sessionId });
+  }
+
   async approvePendingTool(
     toolExecutionId: string,
     options?: {
@@ -4703,6 +4736,14 @@ export const runtimeAPI = {
   },
 
   // Session management methods
+  listApprovalOversight(sessionId: string, agentId: string, scope: { deviceId: string; workspaceId: string }) {
+    return getRuntimeAPI().listApprovalOversight(sessionId, agentId, scope);
+  },
+
+  decideApprovalOversight(row: RuntimeApi.ApprovalOversightApproval, action: 'approve' | 'reject') {
+    return getRuntimeAPI().decideApprovalOversight(row, action);
+  },
+
   initSession(params: InitSessionParams): Promise<InitSessionResponse> {
     return getRuntimeAPI().initSession(params);
   },

@@ -80,6 +80,14 @@ export type RemoteAccessSecurityMode = 'mcp' | 'remote';
  * Extended request with agent information
  */
 export interface RemoteAccessRequest extends SubdomainRequest {
+  /** Minted only after human authentication, canonical session and registered-device admission. */
+  authorizedApprovalOversight?: {
+    deviceId: string;
+    workspaceId: string;
+    agentId: string;
+    sessionId: string;
+    actorEmail: string;
+  };
   /** Minted only by this consolidated middleware for participant receipt routes. */
   authorizedViewedUpdate?: {
     deviceId: string;
@@ -2338,6 +2346,37 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
                 }
               },
             };
+          }
+          const oversightMatch = /^\/chats\/([^/]+)\/approval-oversight(?:\/decision)?$/.exec(
+            normalizedSecurityPath
+          );
+          if (oversightMatch) {
+            if (mode !== 'remote' || !req.remoteUser?.email ||
+                req.remoteUser.email === WORKER_API_KEY_IDENTITY_EMAIL || !requestedDeviceId ||
+                !requestedWorkspaceId || !agentId || !req.authorizedSessionEventScope) {
+              res.status(403).json({ error: 'Authenticated approval scope required' });
+              return;
+            }
+            let sessionId: string;
+            try {
+              sessionId = decodeURIComponent(oversightMatch[1]);
+              assertCanonicalChatScope({
+                userDataPath: attentionStorage.userDataPath,
+                sessionId,
+                authorizedAgentId: agentId,
+                authorizedWorkspaceIds: getWorkspaceReferenceIdAliases(requestedWorkspaceId),
+              });
+              if (!req.authorizedSessionEventScope.canAccessAttention?.({
+                agentId, sessionId, recipientEmails: [],
+              })) throw new Error('Denied');
+            } catch {
+              res.status(403).json({ error: 'Approval session access denied' });
+              return;
+            }
+            req.authorizedApprovalOversight = Object.freeze({
+              deviceId: requestedDeviceId, workspaceId: requestedWorkspaceId,
+              agentId, sessionId, actorEmail: req.remoteUser.email.toLowerCase(),
+            });
           }
           next();
         });

@@ -32,6 +32,7 @@ const row = (id, extra = {}) => ({
   deviceId: 'device',
   workspaceId: 'workspace',
   canApprove: true,
+  canBatchApprove: true,
   reason: 'Original reason',
   ...extra,
 });

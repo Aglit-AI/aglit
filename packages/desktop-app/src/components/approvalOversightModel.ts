@@ -26,7 +26,7 @@ export function snapshotEligiblePage(rows: readonly OversightApproval[]): Oversi
   return rows
     .filter(row => {
       const key = oversightKey(row);
-      if (row.canApprove !== true || seen.has(key)) return false;
+      if (row.canApprove !== true || row.canBatchApprove !== true || seen.has(key)) return false;
       seen.add(key);
       return true;
     })
