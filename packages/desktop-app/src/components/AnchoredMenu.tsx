@@ -3,7 +3,6 @@ import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import {
   type ReactNode,
   type RefObject,
-  createContext,
   useContext,
   useLayoutEffect,
   useRef,
@@ -18,12 +17,10 @@ import {
   ResponsiveOverlayHeader,
   ResponsiveOverlaySurface,
 } from './ResponsiveOverlay';
+import { OverlayLayerContext } from './overlayLayer';
 
 type AnchoredMenuSide = 'top' | 'bottom';
 type AnchoredMenuAlign = 'start' | 'end';
-
-// Portals retain React context even though nested menus render as body siblings.
-const AnchoredMenuLayerContext = createContext(0);
 
 interface AnchoredMenuProps {
   isOpen: boolean;
@@ -75,7 +72,7 @@ export function AnchoredMenu({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState<MenuPosition | null>(null);
   const [isMobileSheet, setIsMobileSheet] = useState(false);
-  const parentZIndex = useContext(AnchoredMenuLayerContext);
+  const parentZIndex = useContext(OverlayLayerContext);
   const resolvedZIndex = Math.max(zIndex, parentZIndex + 1);
   useEscapeToClose(isOpen, onClose, resolvedZIndex);
 
@@ -147,11 +144,16 @@ export function AnchoredMenu({
     };
 
     updatePosition();
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updatePosition);
+    if (anchorRef.current) observer?.observe(anchorRef.current);
+    if (panelRef.current) observer?.observe(panelRef.current);
     window.addEventListener('resize', updatePosition);
     window.addEventListener('scroll', updatePosition, true);
     window.visualViewport?.addEventListener('resize', updatePosition);
     window.visualViewport?.addEventListener('scroll', updatePosition);
     return () => {
+      observer?.disconnect();
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
       window.visualViewport?.removeEventListener('resize', updatePosition);
@@ -260,9 +262,9 @@ export function AnchoredMenu({
                 }
           }
         >
-          <AnchoredMenuLayerContext.Provider value={resolvedZIndex}>
+          <OverlayLayerContext.Provider value={resolvedZIndex}>
             {panel}
-          </AnchoredMenuLayerContext.Provider>
+          </OverlayLayerContext.Provider>
         </div>
       </div>
     </div>,

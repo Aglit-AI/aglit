@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle } from 'lucide-react';
 
 import { runtimeAPI } from '../api/runtime-api';
 import { ApprovalOversightDialog } from './ApprovalOversightDialog';
@@ -130,24 +131,18 @@ export function ApprovalOversightLauncher({
     <>
       <button
         type="button"
-        className="rounded border border-neutral-300 px-2 py-1 text-xs"
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-amber-600 hover:bg-amber-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
+        aria-label="Review pending requests"
+        title="Review pending requests"
+        aria-haspopup="dialog"
+        aria-expanded={open}
         onClick={() => {
           setOpen(true);
           void refresh();
         }}
       >
-        Review pending requests
+        <AlertTriangle size={16} aria-hidden="true" />
       </button>
-      {open && (
-        <div role="status" className="text-xs">
-          {loading ? 'Loading original requests…' : error}
-          {error && (
-            <button type="button" disabled={loading} onClick={() => void refresh()}>
-              Refresh
-            </button>
-          )}
-        </div>
-      )}
       <ApprovalOversightDialog
         isOpen={open}
         onClose={() => {

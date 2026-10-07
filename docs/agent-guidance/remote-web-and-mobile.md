@@ -143,3 +143,7 @@ in-memory transcripts. Legacy dock descriptors keep their recorded identity, inc
 scope. Unknown-account v3 transcripts are rehydrated from the authenticated owner rather than
 adopted into a new account. A matching session ID never authorizes retargeting an older descriptor
 or cache entry. Authorized-scope filtering and authenticated owner validation remain required.
+
+## Recent-chat request controls
+
+In remote recent chats, the yellow warning control beside Filters opens the shared pending-requests dialog, with Clarifications first and Tool approvals second. Request inventory uses the authorized original-chat API and remains independent of recent-chat filters. Keep nested dialogs above their parent menu through the shared overlay layer context. Filters remain an anchored popover on mobile and render above the island controls; track anchor and panel resizing as well as viewport movement.

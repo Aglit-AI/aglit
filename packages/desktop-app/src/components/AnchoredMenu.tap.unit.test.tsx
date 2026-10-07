@@ -1,6 +1,5 @@
-import { createRef, useRef, useState } from 'react';
+import { act, createRef, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { act } from 'react-dom/test-utils';
 
 import { describe, expect, it, jest } from '@jest/globals';
 
@@ -29,6 +28,7 @@ describe('AnchoredMenu touch dismissal', () => {
               onClose={() => setFiltersOpen(false)}
               anchorRef={filterRef}
               mobilePresentation="popover"
+              zIndex={100221}
             >
               <div role="dialog" aria-label="Chat filters">
                 <select
@@ -50,11 +50,21 @@ describe('AnchoredMenu touch dismissal', () => {
       const filterButton = Array.from(document.querySelectorAll('button')).find(
         button => button.textContent === 'Filter chats'
       )!;
+      let anchorTop = 50;
+      filterButton.getBoundingClientRect = () => ({
+        left: 300, right: 332, top: anchorTop, bottom: anchorTop + 32,
+        width: 32, height: 32, x: 300, y: anchorTop, toJSON: () => ({}),
+      });
       await act(async () => filterButton.click());
       const dialog = document.querySelector('[aria-label="Chat filters"]')!;
       const backdrop = dialog.closest('div.fixed') as HTMLDivElement;
-      expect(Number(backdrop.style.zIndex)).toBeGreaterThan(100140);
-      expect((dialog.closest('div.absolute') as HTMLDivElement).style.visibility).toBe('visible');
+      expect(Number(backdrop.style.zIndex)).toBeGreaterThan(100200);
+      const popover = dialog.closest('div.absolute') as HTMLDivElement;
+      expect(popover.style.visibility).toBe('visible');
+      expect(popover.style.top).toBe('90px');
+      anchorTop = 150;
+      await act(async () => window.dispatchEvent(new Event('scroll')));
+      expect(popover.style.top).toBe('190px');
       const select = dialog.querySelector('select')!;
       await act(async () => {
         select.value = 'active';
