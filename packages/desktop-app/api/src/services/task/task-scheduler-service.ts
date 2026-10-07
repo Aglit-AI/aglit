@@ -74,6 +74,7 @@ import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
 import { ensureDefaultDeviceTasks, isDeviceMaintenanceTask } from './default-device-tasks';
 import { resolveDeviceMaintenanceOwner } from './device-maintenance-owner';
+import { assertMaintenanceChatArguments } from './device-maintenance-chat-policy';
 import {
   DurableTaskRuntimeStore,
   type DurableTaskPriority,
@@ -6171,9 +6172,9 @@ export class TaskSchedulerService {
 
   private getExistingTaskSessionId(task: Task): string | null {
     const record = task as Record<string, unknown>;
-    // A migrated hourly report can already have a real, persisted task-prefixed chat.
-    // Preserve that explicit binding; other tasks still discard synthetic run placeholders.
-    if (task.reportHandoffPolicy === 'hourly_persistent_chat') {
+    // Persistent reports and maintenance can have a real task-prefixed chat.
+    // Preserve the explicit binding; admission separately checks the actual task config.
+    if (task.reportHandoffPolicy === 'hourly_persistent_chat' || isDeviceMaintenanceTask(task)) {
       const sessionId = coerceOptionalString(record.chatSessionId);
       return sessionId && sessionId !== 'hidden' ? sessionId : null;
     }
@@ -6497,6 +6498,14 @@ export class TaskSchedulerService {
         payload: { event: options?.triggerEvent ?? null },
       },
     });
+    // Older enqueued rows may contain a replaced/foreign chat. Check the durable
+    // identity before any reuse, schedule write, claim or run persistence.
+    if (
+      persistentChat &&
+      (durableRun.taskId !== task.id || durableRun.sessionId !== canonicalReportSessionId)
+    ) {
+      throw new Error(`Persistent task ${task.id} durable run does not own its canonical chat`);
+    }
     if (deduplicated) {
       // A repeated trigger is not readiness or explicit input. Paused rows must only be
       // reopened by continuation/resume or by a satisfied persisted wait condition.
@@ -8584,12 +8593,6 @@ export class TaskSchedulerService {
     this.appendLog(context, 'info', `Executing tool ${node.config.toolId}`, {
       [TASK_EXECUTION_METADATA_KEY]: taskExecution,
     });
-    await this.recordRunningTaskProgress(
-      task,
-      context,
-      `Task "${task.name || task.id}" is executing ${node.config.toolId}.`
-    );
-
     const resolvedArgs = resolveToolArguments(node.config.arguments ?? {}, context);
     const resolvedTaskArgs = isRecord(resolvedArgs) ? { ...resolvedArgs } : {};
     const toolArgs = { ...resolvedTaskArgs };
@@ -8602,6 +8605,54 @@ export class TaskSchedulerService {
     const isNativeOpenUrl = scheduledToolId === NATIVE_BROWSER_OPEN_URL_TOOL_ID;
     const action = typeof toolArgs.action === 'string' ? toolArgs.action.trim().toLowerCase() : '';
     const isChatSendMessage = scheduledToolId === TOOL_IDS.chat && action === 'send_message';
+    const maintenanceDispatch = isDeviceMaintenanceTask(task);
+    let maintenanceCanonicalTask: Task | null = null;
+    let maintenanceOwner: Awaited<ReturnType<typeof resolveDeviceMaintenanceOwner>> | null = null;
+    if (maintenanceDispatch) {
+      const deviceId =
+        resolveNotificationRemoteDeviceId() ??
+        coerceOptionalString(
+          await container.resolve(SystemSettingsService).getSetting<string>('remoteAccessDeviceId')
+        );
+      if (!deviceId || !isChatSendMessage)
+        throw new Error('Maintenance chat dispatch identity unavailable');
+      maintenanceOwner = await resolveDeviceMaintenanceOwner(
+        container.resolve(FileStorageManager),
+        deviceId
+      );
+      maintenanceCanonicalTask = await this.taskService.getTaskForExecution(task.id);
+      if (
+        !maintenanceCanonicalTask ||
+        maintenanceCanonicalTask.id !== task.id ||
+        node.config.agentId !== maintenanceOwner.agentId
+      ) {
+        throw new Error('Maintenance canonical task or node owner unavailable');
+      }
+      for (const argumentsSource of [resolvedTaskArgs, context.runtime?.toolArguments, toolArgs]) {
+        if (isRecord(argumentsSource))
+          assertMaintenanceChatArguments(
+            maintenanceCanonicalTask,
+            maintenanceOwner,
+            context.sessionId,
+            argumentsSource
+          );
+      }
+      const runtimeSessionId = context.runtime?.toolExecutionContext?.sessionId;
+      if (runtimeSessionId !== undefined && runtimeSessionId !== context.sessionId) {
+        throw new Error('Maintenance runtime target conflicts with its canonical chat');
+      }
+      const evidence = readPersistedChatDispatchEvidence(
+        maintenanceOwner.agentId,
+        context.sessionId
+      );
+      if (
+        !evidence.sessionPresent ||
+        evidence.taskId !== task.id ||
+        (await this.isTaskSessionShared(task.id, context.sessionId))
+      ) {
+        throw new Error('Maintenance canonical chat ownership unavailable');
+      }
+    }
     if (isChatSendMessage && task.complexity !== undefined) {
       // Only explicit task complexity overrides session or code-owned agent defaults.
       // Provider translation remains in the shared chat/provider path.
@@ -8775,6 +8826,26 @@ export class TaskSchedulerService {
           coerceOptionalString(toolArgs.create_session_id) ??
           implicitCreateSessionId)
         : null;
+    if (maintenanceCanonicalTask && maintenanceOwner) {
+      assertMaintenanceChatArguments(
+        maintenanceCanonicalTask,
+        maintenanceOwner,
+        context.sessionId,
+        toolArgs
+      );
+      const finalSessionId =
+        createChatSessionId ??
+        coerceOptionalString(toolArgs.session_id) ??
+        coerceOptionalString(toolArgs.sessionId);
+      if (finalSessionId !== maintenanceCanonicalTask.chatSessionId) {
+        throw new Error('Maintenance final dispatch target conflicts with its canonical chat');
+      }
+    }
+    await this.recordRunningTaskProgress(
+      task,
+      context,
+      `Task "${task.name || task.id}" is executing ${node.config.toolId}.`
+    );
     const executionAgentId = isChatSendMessage ? undefined : configuredTaskAgentId;
     const baseExecutionContext = {
       id: `task:${task.id}:${context.runId}:${node.id}`,

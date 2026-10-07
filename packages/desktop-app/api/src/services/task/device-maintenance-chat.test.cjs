@@ -6,23 +6,42 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { randomUUID, createHash } = require('node:crypto');
 const { stripTypeScriptTypes } = require('node:module');
-const definitions = import(
+const definitionsUrl = `data:text/javascript;base64,${Buffer.from(
+  stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, 'default-device-tasks.ts'), 'utf8'))
+).toString('base64')}`;
+const definitions = import(definitionsUrl);
+const policy = import(
   `data:text/javascript;base64,${Buffer.from(
-    stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, 'default-device-tasks.ts'), 'utf8'))
+    stripTypeScriptTypes(
+      fs.readFileSync(path.join(__dirname, 'device-maintenance-chat-policy.ts'), 'utf8')
+    ).replace(/(['"])\.\/default-device-tasks\1/g, JSON.stringify(definitionsUrl))
   ).toString('base64')}`
 );
 
-// Execute the actual scheduler admission path through enqueue, without loading native
+// Execute the actual scheduler admission and durable reconciliation path, without loading native
 // desktop services or starting a provider on a resource-constrained managed device.
 const source = fs.readFileSync(path.join(__dirname, 'task-scheduler-service.ts'), 'utf8');
 const start = source.indexOf('  private async startTaskExecution(');
-const end = source.indexOf('    if (deduplicated) {', start);
+const end = source.indexOf('    const durableLeaseMs =', start);
+const resolver = source.slice(
+  source.indexOf('  private getExistingTaskSessionId('),
+  source.indexOf('  private async isTaskSessionShared(')
+);
+const coercion = source.slice(
+  source.indexOf('function coerceOptionalString('),
+  source.indexOf('export function getConfiguredTaskAgentId(')
+);
+const dispatchStart = source.indexOf('  private async executeToolNode(');
+const dispatchEnd = source.indexOf('    const executionAgentId =', dispatchStart);
 assert.ok(start >= 0 && end > start);
-const admission = stripTypeScriptTypes(`class Admission {${source.slice(start, end)}
-return {runId: durableRun.id, sessionId: durableRun.sessionId, deduplicated};\n}}; Admission`);
+const admission =
+  stripTypeScriptTypes(`${coercion}\nclass Admission {${resolver}${source.slice(start, end)}
+return {runId, sessionId: taskSessionId, deduplicated};\n}\n${source.slice(dispatchStart, dispatchEnd)}
+return toolArgs;\n}}; Admission`);
 
 async function fixture() {
   const { isDeviceMaintenanceTask } = await definitions;
+  const { assertMaintenanceChatArguments } = await policy;
   const task = {
     id: 'maintenance',
     name: 'Owner Device Cleanup',
@@ -40,7 +59,7 @@ async function fixture() {
         config: {
           toolId: 'p1_chat',
           agentId: 'assigned-agent',
-          arguments: { create_session_id: '{{workflow.sessionId}}' },
+          arguments: { action: 'send_message', create_session_id: '{{workflow.sessionId}}' },
         },
       },
     },
@@ -50,6 +69,9 @@ async function fixture() {
     present: true,
     chatTask: 'maintenance',
     ownerAgent: 'assigned-agent',
+    writes: 0,
+    progress: 0,
+    history: false,
   };
   const runs = new Map();
   const globals = {
@@ -61,6 +83,7 @@ async function fixture() {
     getTaskPriority: () => 'p2',
     getConfiguredTaskAgentId: t => t.sequence.tool.config.agentId,
     isDeviceMaintenanceTask,
+    assertMaintenanceChatArguments,
     resolveNotificationRemoteDeviceId: () => 'device-a',
     resolveDeviceMaintenanceOwner: async () => ({
       deviceId: 'device-a',
@@ -70,25 +93,51 @@ async function fixture() {
     container: { resolve: () => ({}) },
     FileStorageManager: class {},
     SystemSettingsService: class {},
-    coerceOptionalString: v => (typeof v === 'string' ? v : null),
-    coerceNativeSessionId: v => (typeof v === 'string' ? v : null),
     isRecord: v => v !== null && typeof v === 'object',
     readPersistedChatDispatchEvidence: () => ({
       sessionPresent: state.present,
       taskId: state.chatTask,
       hasUserTurn: false,
       hasAgentTurn: false,
+      hasConversationHistory: state.history,
     }),
-    resolveToolArguments: (args, ctx) => ({ create_session_id: ctx.sessionId }),
+    resolveToolArguments: (args, ctx) =>
+      Object.fromEntries(
+        Object.entries(args).map(([key, value]) => [
+          key,
+          value === '{{workflow.sessionId}}' ? ctx.sessionId : value,
+        ])
+      ),
     getTimeTrigger: triggers => triggers.find(t => t.type === 'time'),
+    appendTaskSchedulerDebugLog: () => {},
+    isTaskSchedulingDisabled: () => false,
+    isTaskTerminalForAutomaticScheduling: () => false,
+    computeNextRunAt: () => new Date('2026-10-09T03:00:00Z'),
+    mergeTaskExecutionMetadata: (a, b) => ({ ...a, ...b }),
+    getTaskExecutionMetadata: () => ({ autoApproveTools: false }),
+    TASK_EXECUTION_METADATA_KEY: 'taskExecution',
+    NATIVE_BROWSER_OPEN_URL_TOOL_ID: 'native_browser',
+    buildScopedTaskSessionContext: () => 'scoped',
+    resolveTaskChatFocusRequest: () => ({ focus: false }),
   };
   const Admission = vm.runInNewContext(admission, globals);
   const service = new Admission();
   service.taskService = {
     getIncompleteDependencyIds: async () => [],
     getTaskForExecution: async () => task,
+    getTask: async () => task,
+    updateTask: async () => {
+      state.writes++;
+    },
+    advanceTaskNextRunIfCurrent: async () => {
+      state.writes++;
+    },
   };
-  service.getExistingTaskSessionId = t => t.chatSessionId;
+  service.ensureNotCancelled = () => {};
+  service.appendLog = () => {};
+  service.recordRunningTaskProgress = async () => {
+    state.progress++;
+  };
   service.isTaskSessionShared = async () => state.shared;
   service.isCreateChatTaskWithExplicitSession = () => true;
   service.getLatestTaskRun = async () => ({ id: 'unrelated-latest-run' });
@@ -98,7 +147,12 @@ async function fixture() {
     enqueue: async input => {
       const key = input.trigger.key;
       if (runs.has(key)) return { run: runs.get(key), deduplicated: true };
-      const run = { id: input.runId, sessionId: input.sessionId };
+      const run = {
+        id: input.runId,
+        taskId: input.taskId,
+        sessionId: input.sessionId,
+        state: 'waiting',
+      };
       runs.set(key, run);
       return { run, deduplicated: false };
     },
@@ -120,6 +174,128 @@ test('daily occurrences keep the original named chat, produce distinct runs and 
   assert.equal(runs.size, 2);
   assert.equal(task.name, 'Owner Device Cleanup');
   assert.equal(task.reportHandoffPolicy, undefined);
+});
+
+test('real resolver preserves a task-prefixed preallocated maintenance chat on both occurrences', async () => {
+  const f = await fixture();
+  f.task.chatSessionId = 'task-maintenance-retained';
+  const first = await f.service.startTaskExecution(f.task, { triggerSource: 'time' });
+  f.task.nextRunAt = '2026-10-08T03:00:00Z';
+  const second = await f.service.startTaskExecution(f.task, { triggerSource: 'time' });
+  assert.equal(first.sessionId, f.task.chatSessionId);
+  assert.equal(second.sessionId, f.task.chatSessionId);
+  assert.notEqual(first.runId, second.runId);
+});
+
+function dispatchContext(task, runtime) {
+  return {
+    taskId: task.id,
+    runId: 'run',
+    sessionId: task.chatSessionId,
+    triggerSource: 'time',
+    trigger: task.trigger,
+    runtime,
+    nodes: {},
+    results: {},
+    logs: [],
+  };
+}
+
+test('actual final dispatch rejects conflicting runtime and node targets before progress or native calls', async () => {
+  for (const history of [false, true]) {
+    for (const field of [
+      'create_session_id',
+      'createSessionId',
+      'session_id',
+      'sessionId',
+      'agent_id',
+      'agentId',
+    ]) {
+      for (const source of ['runtime', 'node']) {
+        const f = await fixture();
+        f.state.history = history;
+        const node = f.task.sequence.tool;
+        let runtime;
+        if (source === 'runtime') runtime = { toolArguments: { [field]: 'replacement' } };
+        else node.config.arguments[field] = 'replacement';
+        await assert.rejects(
+          f.service.executeToolNode(f.task, node, dispatchContext(f.task, runtime)),
+          /Maintenance/
+        );
+        assert.equal(f.state.progress, 0);
+        assert.equal(f.task.chatSessionId, 'original-chat');
+      }
+    }
+  }
+});
+
+test('actual final dispatch keeps interrupted and existing task-prefixed chats with same-target overrides', async () => {
+  for (const history of [false, true]) {
+    const f = await fixture();
+    f.state.history = history;
+    f.task.chatSessionId = 'task-maintenance-retained';
+    const args = await f.service.executeToolNode(
+      f.task,
+      f.task.sequence.tool,
+      dispatchContext(f.task, { toolArguments: { create_session_id: f.task.chatSessionId } })
+    );
+    assert.equal(args.session_id ?? args.create_session_id, f.task.chatSessionId);
+    assert.equal(args.agent_id, 'assigned-agent');
+    assert.equal(args.focus, false);
+    assert.equal(f.state.progress, 1);
+  }
+});
+
+test('foreign durable chat/task rows fail before reconciliation for waiting, running and terminal states', async () => {
+  for (const state of [
+    'waiting',
+    'starting',
+    'running',
+    'paused',
+    'succeeded',
+    'failed',
+    'cancelled',
+  ]) {
+    for (const change of [
+      { sessionId: 'foreign-chat' },
+      { sessionId: null },
+      { taskId: 'foreign-task' },
+    ]) {
+      const f = await fixture();
+      const row = {
+        id: 'legacy-run',
+        taskId: f.task.id,
+        sessionId: 'original-chat',
+        state,
+        ...change,
+      };
+      f.runs.set(`time:${f.task.nextRunAt}`, row);
+      await assert.rejects(
+        f.service.startTaskExecution(f.task, { triggerSource: 'time' }),
+        /durable run.*canonical chat/
+      );
+      assert.equal(f.state.writes, 0);
+      assert.equal(f.runs.size, 1);
+      assert.equal(f.runs.values().next().value, row);
+      assert.equal(f.task.chatSessionId, 'original-chat');
+    }
+  }
+});
+
+test('canonical durable waiting, running and paused recovery retains the exact run/chat without reviving a pause', async () => {
+  for (const state of ['waiting', 'running', 'paused']) {
+    const f = await fixture();
+    f.runs.set(`time:${f.task.nextRunAt}`, {
+      id: 'legacy-run',
+      taskId: f.task.id,
+      sessionId: 'original-chat',
+      state,
+    });
+    const result = await f.service.startTaskExecution(f.task, { triggerSource: 'time' });
+    assert.equal(result.runId, 'legacy-run');
+    assert.equal(result.sessionId, 'original-chat');
+    assert.equal(f.state.writes, 0);
+  }
 });
 
 test('missing/shared/foreign chat and changed device owner fail before enqueue without a replacement chat', async () => {
