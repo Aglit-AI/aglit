@@ -6,7 +6,7 @@ jest.mock('cloudflare:workers', () => ({ DurableObject: class {} }), { virtual: 
 jest.mock('../managed-device-registry.json', () => {
   const registry = jest.requireActual('../managed-device-registry.json') as any[];
   const keys = jest
-    .requireActual('node:crypto')
+    .requireActual<typeof import('node:crypto')>('node:crypto')
     .generateKeyPairSync('rsa', { modulusLength: 2048 });
   (globalThis as any).__deviceTelemetryTestKeys = keys;
   return registry.map(device =>
