@@ -28,6 +28,7 @@ export type DeviceRegistration = {
     cpuCores?: number;
     memoryGb?: number;
     storageGb?: number;
+    storageFreeGb?: number;
     battery?: {
       available?: boolean;
       status?: 'unknown' | 'not_supported';
@@ -88,6 +89,7 @@ export type PublicRemoteBootstrapPayload = {
       cpuCores?: number;
       memoryGb?: number;
       storageGb?: number;
+      storageFreeGb?: number;
       battery?: DeviceSpecs['battery'];
     };
     lastSeen?: string;

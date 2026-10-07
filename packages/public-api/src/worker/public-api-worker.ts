@@ -69,6 +69,7 @@ import {
   createDefaultDenyAuthMiddleware,
 } from './middleware/default-deny-auth-policy';
 import { verifyThirdPartyDeviceRequest } from './third-party-api/device-signature-auth';
+import { handleDeviceHeartbeat } from './device-heartbeat-handler';
 import { matchManagedDeviceRealtimeAuthRoute } from './remote-access/realtime-handlers';
 import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './remote-access/worker-app';
 import { canonicalizeRemoteAccessPath } from './remote-access/shell-path-rewrite';
@@ -246,6 +247,7 @@ const authenticateManagedDeviceRealtimeRequest = async (
     (method === 'POST' && (pathname === '/me/push/send' || pathname === '/api/users/me/push/send'));
   const isDeviceConnectorRegistration =
     method === 'POST' && pathname === '/api/subdomains/register-device';
+  const isDeviceHeartbeat = method === 'POST' && pathname === '/api/devices/heartbeat';
   const isManagedEmployeeEmailAccess =
     method === 'POST' && pathname === '/api/companies/email-access';
   const isManagedModelRequest =
@@ -253,6 +255,7 @@ const authenticateManagedDeviceRealtimeRequest = async (
   if (
     (!routeMatch &&
       !isDeviceConnectorRegistration &&
+      !isDeviceHeartbeat &&
       !isManagedNotificationDelivery &&
       !isManagedModelRequest &&
       !isManagedEmployeeEmailAccess) ||
@@ -263,9 +266,7 @@ const authenticateManagedDeviceRealtimeRequest = async (
 
   // Authenticate model bytes once without a cloned stream or UTF-16 history.
   const modelBody =
-    isManagedModelRequest && method !== 'GET'
-      ? await readAuthenticatedModelBody(c.req.raw)
-      : null;
+    isManagedModelRequest && method !== 'GET' ? await readAuthenticatedModelBody(c.req.raw) : null;
   const rawBody =
     isManagedModelRequest || method === 'GET' || method === 'HEAD'
       ? ''
@@ -754,6 +755,7 @@ app.post('/api/demo-requests', handleDemoRequest);
 
 // Mount service-specific workers with their path prefixes.
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
+app.post('/api/devices/heartbeat', handleDeviceHeartbeat);
 app.route('/api/subdomains', publicSubdomainManagementApp);
 app.route('/', userManagementApp);
 app.route('/', pushNotificationManagementApp);

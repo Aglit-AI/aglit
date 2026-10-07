@@ -28,6 +28,7 @@ x-aglit-public-api-client:
     - /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/
   includeExact:
     - /api/demo-requests
+    - /api/devices/heartbeat
   exclude:
     - /api/companies/aglits/proposals
     - /api/companies/aglits/proposals/{proposalId}/approve
@@ -1514,6 +1515,36 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /api/devices/heartbeat:
+    post:
+      operationId: post_api_devices_heartbeat
+      summary: Publish this managed device's current telemetry
+      description: Authenticates the registered device signing key at the consolidated boundary. Updates only telemetry for that signing device; grants no viewer access and changes no registry identity, ownership, or permissions. The signed request timestamp is the last-seen time, so replay cannot extend presence.
+      security:
+        - managedDeviceSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiDeviceHeartbeatRequest'
+      responses:
+        '200':
+          description: Telemetry accepted, or a newer sample already exists
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success]
+                properties:
+                  success: { type: boolean }
+        '400':
+          description: Invalid or unknown telemetry fields
+        '401':
+          description: Missing or invalid device signature
+        '503':
+          description: Telemetry persistence unavailable
   /api/users/me/devices:
     get:
       operationId: get_api_users_me_devices
@@ -3341,6 +3372,44 @@ components:
         mcpServerInfo:
           type: object
           additionalProperties: true
+    PublicApiDeviceHeartbeatRequest:
+      type: object
+      additionalProperties: false
+      required: [platform, specs]
+      properties:
+        platform:
+          type: string
+          enum: [mac, win, linux]
+        specs:
+          $ref: '#/components/schemas/PublicApiDeviceSpecs'
+    PublicApiDeviceSpecs:
+      type: object
+      additionalProperties: false
+      properties:
+        modelName: { type: string }
+        model: { type: string }
+        hardwareModel: { type: string }
+        productName: { type: string }
+        marketingName: { type: string }
+        architecture: { type: string }
+        osVersion: { type: string }
+        cpuModel: { type: string }
+        cpuCores: { type: integer, minimum: 1 }
+        memoryGb: { type: number, exclusiveMinimum: 0 }
+        storageGb: { type: number, exclusiveMinimum: 0 }
+        storageFreeGb:
+          type: number
+          minimum: 0
+          description: Space available to the runtime on its data volume, in GiB. Zero means full; absence means the probe failed.
+        battery:
+          type: object
+          additionalProperties: false
+          properties:
+            available: { type: boolean }
+            status: { type: string, enum: [unknown, not_supported] }
+            percentage: { type: number, minimum: 0, maximum: 100 }
+            charging: { type: boolean }
+            powerSource: { type: string }
     PublicApiRemoteDesktopDevice:
       type: object
       required:
@@ -3432,8 +3501,7 @@ components:
             - win
             - linux
         specs:
-          type: object
-          additionalProperties: true
+          $ref: '#/components/schemas/PublicApiDeviceSpecs'
     PublicApiManagedWorkspace:
       type: object
       properties:

@@ -29,6 +29,7 @@ export type RemoteDesktopDevice = {
     cpuCores?: number;
     memoryGb?: number;
     storageGb?: number;
+    storageFreeGb?: number;
   };
 };
 

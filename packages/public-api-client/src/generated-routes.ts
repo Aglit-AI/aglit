@@ -70,6 +70,12 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['PublicApiDemoRequest'];
     output: components['schemas']['PublicApiDemoRequestResponse'];
   };
+  '/devices/heartbeat': {
+    input: components['schemas']['PublicApiDeviceHeartbeatRequest'];
+    output: {
+  "success": boolean;
+};
+  };
   '/models/:proxyPath': {
     input: {
   "proxyPath": string;
@@ -586,6 +592,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["email","requestType","maxAnnualCommitUsd","computerCount","workflowDescription","workflowFrequency"],
+  },
+  '/devices/heartbeat': {
+    pathTemplate: '/devices/heartbeat',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["platform","specs"],
   },
   '/models/:proxyPath': {
     pathTemplate: '/models/:proxyPath',
