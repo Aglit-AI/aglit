@@ -38,7 +38,7 @@ export function ApprovalOversightDialog({
   onDecision,
   onRefresh,
 }: ApprovalOversightDialogProps) {
-  const [tab, setTab] = useState<'approvals' | 'clarifications'>('approvals');
+  const [tab, setTab] = useState<'approvals' | 'clarifications'>('clarifications');
   const [page, setPage] = useState(0);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
@@ -79,7 +79,7 @@ export function ApprovalOversightDialog({
       onClose={() => {
         if (!inFlight.current) onClose();
       }}
-      title="Pending tool approvals"
+      title="Pending requests"
       maxWidth="3xl"
       fullScreenOnCompact
     >
@@ -97,24 +97,26 @@ export function ApprovalOversightDialog({
         )}
         <div role="tablist" aria-label="Requests" className="flex gap-2">
           <button
-            className={button}
-            role="tab"
-            id="oversight-approvals-tab"
-            aria-selected={tab === 'approvals'}
-            aria-controls="oversight-approvals"
-            onClick={() => setTab('approvals')}
-          >
-            Approvals
-          </button>
-          <button
-            className={button}
+            type="button"
+            className={`${button} aria-selected:border-neutral-950 aria-selected:bg-neutral-950 aria-selected:text-white`}
             role="tab"
             id="oversight-clarifications-tab"
             aria-selected={tab === 'clarifications'}
             aria-controls="oversight-clarifications"
             onClick={() => setTab('clarifications')}
           >
-            Clarification Needed
+            Clarifications
+          </button>
+          <button
+            type="button"
+            className={`${button} aria-selected:border-neutral-950 aria-selected:bg-neutral-950 aria-selected:text-white`}
+            role="tab"
+            id="oversight-approvals-tab"
+            aria-selected={tab === 'approvals'}
+            aria-controls="oversight-approvals"
+            onClick={() => setTab('approvals')}
+          >
+            Tool approvals
           </button>
         </div>
         {tab === 'approvals' ? (

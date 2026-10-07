@@ -2622,6 +2622,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         widthClassName="w-[320px]"
         bodyClassName="p-3"
         mobilePresentation="popover"
+        zIndex={100221}
       >
         <div
           role="dialog"
@@ -2771,14 +2772,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         hideHeader ? 'h-auto' : 'min-h-0 flex-1 rounded-b-[18px]'
       }`}
     >
-      {isRemoteWorkspaceContext && (
-        <div className="flex shrink-0 justify-end px-3 py-1">
-          <ApprovalOversightLauncher
-            deviceId={selectedEmployeeScope.deviceId}
-            agentId={selectedEmployeeScope.agentId}
-          />
-        </div>
-      )}
       {!hideHeader && (
         <div className="relative px-3 py-2 pb-1 flex-shrink-0 min-h-[44px] flex items-center justify-end">
           <div className="text-xs font-semibold text-slate-400 mr-auto">{resolvedTitle}</div>
@@ -2931,32 +2924,39 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           )}
         </div>
         {filterButton}
-        <PendingApprovalsButton
-          identity={JSON.stringify([
-            recentConversationsIdentityKey,
-            filters.participants,
-            employeeScope,
-          ])}
-          targets={displaySummaries
-            .filter(
-              entry =>
-                (entry.summary.hasPendingApproval || entry.activeEntry?.hasPendingApproval) &&
-                matchesRecentChatScope(entry.summary, employeeScope) &&
-                matchesParticipants(entry.summary)
-            )
-            .map(({ summary }) => ({
-              sessionId: summary.id,
-              agentId: summary.agentId,
-              deviceId: summary.sessionContext?.deviceId as string | undefined,
-              title: summary.title,
-              taskId: resolveSessionTaskId(summary) || undefined,
-              ticketId: ticketLabelFromSession(summary.sessionContext) || undefined,
-            }))}
-          matchesUser={conversation =>
-            !isRemoteWorkspaceContext ||
-            matchesRecentChatParticipants(conversation, filters.participants, remoteAccountLabel)
-          }
-        />
+        {isRemoteWorkspaceContext ? (
+          <ApprovalOversightLauncher
+            deviceId={selectedEmployeeScope.deviceId}
+            agentId={selectedEmployeeScope.agentId}
+          />
+        ) : (
+          <PendingApprovalsButton
+            identity={JSON.stringify([
+              recentConversationsIdentityKey,
+              filters.participants,
+              employeeScope,
+            ])}
+            targets={displaySummaries
+              .filter(
+                entry =>
+                  (entry.summary.hasPendingApproval || entry.activeEntry?.hasPendingApproval) &&
+                  matchesRecentChatScope(entry.summary, employeeScope) &&
+                  matchesParticipants(entry.summary)
+              )
+              .map(({ summary }) => ({
+                sessionId: summary.id,
+                agentId: summary.agentId,
+                deviceId: summary.sessionContext?.deviceId as string | undefined,
+                title: summary.title,
+                taskId: resolveSessionTaskId(summary) || undefined,
+                ticketId: ticketLabelFromSession(summary.sessionContext) || undefined,
+              }))}
+            matchesUser={conversation =>
+              !isRemoteWorkspaceContext ||
+              matchesRecentChatParticipants(conversation, filters.participants, remoteAccountLabel)
+            }
+          />
+        )}
       </div>
 
       {filterControls}
