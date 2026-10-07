@@ -244,14 +244,22 @@ export const absoluteSessionPathToSessionAssets = (value: string): string | unde
   return undefined;
 };
 
-const rescopeRemoteSessionAssetAgent = (value: string): string => {
+const rescopeRemoteSessionAssetAgent = (
+  value: string,
+  context?: SessionAssetHostFileContext
+): string => {
   if (isDesktopLocalShell()) return value;
   return appendSessionAssetDeviceScope(
     value,
-    sessionAssetSourceScope(value, useRemoteScopeStore.getState(), sessionId => {
-      const binding = readSessionRequestBinding(sessionId);
-      return binding ? { agentId: binding.agentId, sessionContext: binding } : null;
-    })
+    sessionAssetSourceScope(
+      value,
+      useRemoteScopeStore.getState(),
+      sessionId => {
+        const binding = readSessionRequestBinding(sessionId);
+        return binding ? { agentId: binding.agentId, sessionContext: binding } : null;
+      },
+      context
+    )
   );
 };
 
@@ -515,7 +523,9 @@ export function buildSessionAssetUrl(
   ) {
     const scoped = resolveScopedSecureMediaUrl(effectiveCandidate) ?? effectiveCandidate;
     return appendSessionOwnerTokenIfNeeded(
-      appendRemoteSessionAssetAgentQueryIfNeeded(rescopeRemoteSessionAssetAgent(scoped))
+      appendRemoteSessionAssetAgentQueryIfNeeded(
+        rescopeRemoteSessionAssetAgent(scoped, options?.hostFileContext)
+      )
     );
   }
 
@@ -524,7 +534,8 @@ export function buildSessionAssetUrl(
     return appendSessionOwnerTokenIfNeeded(
       appendRemoteSessionAssetAgentQueryIfNeeded(
         rescopeRemoteSessionAssetAgent(
-          resolveScopedSecureMediaUrl(normalizedPath) ?? normalizedPath
+          resolveScopedSecureMediaUrl(normalizedPath) ?? normalizedPath,
+          options?.hostFileContext
         )
       )
     );
@@ -533,12 +544,15 @@ export function buildSessionAssetUrl(
   return undefined;
 }
 
-const resolveSecureMediaRequestUrl = (url: string | undefined): string | undefined => {
+const resolveSecureMediaRequestUrl = (
+  url: string | undefined,
+  options?: { hostFileContext?: SessionAssetHostFileContext }
+): string | undefined => {
   if (!url) {
     return url;
   }
 
-  const builtSessionAssetUrl = buildSessionAssetUrl(url);
+  const builtSessionAssetUrl = buildSessionAssetUrl(url, options);
   if (builtSessionAssetUrl) {
     return builtSessionAssetUrl;
   }
@@ -548,7 +562,8 @@ const resolveSecureMediaRequestUrl = (url: string | undefined): string | undefin
     const base = typeof window !== 'undefined' ? window.location.origin : URL_FALLBACK_BASE;
     const parsed = new URL(scopedUrl, base);
     const rescopedPath = rescopeRemoteSessionAssetAgent(
-      `${parsed.pathname}${parsed.search}${parsed.hash}`
+      `${parsed.pathname}${parsed.search}${parsed.hash}`,
+      options?.hostFileContext
     );
     if (rescopedPath === `${parsed.pathname}${parsed.search}${parsed.hash}`) {
       return scopedUrl;
@@ -561,7 +576,9 @@ const resolveSecureMediaRequestUrl = (url: string | undefined): string | undefin
         : rescoped.toString();
     return appendRemoteSessionAssetAgentQueryIfNeeded(rebuilt);
   } catch {
-    return appendRemoteSessionAssetAgentQueryIfNeeded(rescopeRemoteSessionAssetAgent(scopedUrl));
+    return appendRemoteSessionAssetAgentQueryIfNeeded(
+      rescopeRemoteSessionAssetAgent(scopedUrl, options?.hostFileContext)
+    );
   }
 };
 
@@ -728,7 +745,7 @@ export const resolveSessionAssetSrc = (
 
     let resolved: string;
     if (/^https?:\/\//i.test(trimmed)) {
-      resolved = rewriteForBrowserCsp(resolveSecureMediaRequestUrl(trimmed) ?? trimmed);
+      resolved = rewriteForBrowserCsp(resolveSecureMediaRequestUrl(trimmed, options) ?? trimmed);
     } else {
       const built = buildSessionAssetUrl(trimmed, options);
       if (!built) {
