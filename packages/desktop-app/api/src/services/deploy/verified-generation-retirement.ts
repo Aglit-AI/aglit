@@ -1,6 +1,8 @@
 import * as fs from 'fs';
 import * as net from 'net';
 
+class GenerationPortListeningError extends Error {}
+
 /** A closed listener is evidence only after an explicit connection refusal. */
 export async function assertGenerationPortClosed(port: number): Promise<void> {
   await new Promise<void>((resolve, reject) => {
@@ -9,12 +11,27 @@ export async function assertGenerationPortClosed(port: number): Promise<void> {
       socket.destroy();
       error ? reject(error) : resolve();
     };
-    socket.once('connect', () => finish(new Error(`Retired generation still listens on ${port}`)));
+    socket.once('connect', () =>
+      finish(new GenerationPortListeningError(`Retired generation still listens on ${port}`))
+    );
     socket.once('error', error => {
       finish((error as NodeJS.ErrnoException).code === 'ECONNREFUSED' ? undefined : error);
     });
     socket.setTimeout(1_500, () => finish(new Error(`Cannot verify retired listener ${port}`)));
   });
+}
+
+/** A reused listener must freshly identify a different, known live generation. */
+export async function assertGenerationPortRetired(
+  port: number,
+  verifyReplacement: () => Promise<boolean>
+): Promise<void> {
+  try {
+    await assertGenerationPortClosed(port);
+  } catch (error) {
+    if (error instanceof GenerationPortListeningError && (await verifyReplacement())) return;
+    throw error;
+  }
 }
 
 export async function assertGenerationPathDeleted(target: string): Promise<void> {

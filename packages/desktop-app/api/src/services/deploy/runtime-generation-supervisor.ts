@@ -30,7 +30,7 @@ import { protectUpgradeSocket } from './upgrade-socket-lifecycle';
 import { isRetiredGenerationProfile } from './generation-profile-retention';
 import {
   assertGenerationPathDeleted,
-  assertGenerationPortClosed,
+  assertGenerationPortRetired,
   waitForVerifiedGenerationRetirement,
 } from './verified-generation-retirement';
 import { isGenerationElectronHelperCommand } from './runtime-generation-electron-helper';
@@ -7300,8 +7300,34 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (this.state.activeGenerationId === generation.id || isPidAlive(generation.pid)) {
       throw new Error(`Generation ${generation.id} is still serving`);
     }
-    await assertGenerationPortClosed(generation.mainPort);
-    await assertGenerationPortClosed(generation.remotePort);
+    for (const port of [generation.mainPort, generation.remotePort]) {
+      await assertGenerationPortRetired(port, async () => {
+        const replacement = Object.values(this.state.generations).find(
+          candidate =>
+            candidate.id !== generation.id &&
+            (candidate.mainPort === port || candidate.remotePort === port) &&
+            this.isGenerationRoutable(candidate) &&
+            isPidAlive(candidate.pid)
+        );
+        if (!replacement) return false;
+        const health = await this.checkGenerationHealth(replacement, { recoveryMode: 'none' });
+        const identifiesReplacement =
+          (replacement.mainPort === port &&
+            health.mainOk &&
+            health.mainGenerationId === replacement.id) ||
+          (replacement.remotePort === port &&
+            health.remoteOk &&
+            health.remoteGenerationId === replacement.id);
+        return Boolean(
+          identifiesReplacement &&
+            this.state.generations[replacement.id] === replacement &&
+            this.isGenerationRoutable(replacement) &&
+            isPidAlive(replacement.pid) &&
+            this.state.activeGenerationId !== generation.id &&
+            !isPidAlive(generation.pid)
+        );
+      });
+    }
     if (generation.developmentEntryPath) return; // Isolated local build removal follows below.
     const generationsRoot = path.join(resolveDeployRootForAppPath(this.appPath), 'generations');
     const generationRoot = path.join(generationsRoot, safeGenerationLogName(generation.id));
