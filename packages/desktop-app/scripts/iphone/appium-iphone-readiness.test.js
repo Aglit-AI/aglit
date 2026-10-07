@@ -35,17 +35,33 @@ function setup(t) {
   const session = { sessionId: 'appium-1', wdaSessionId: 'wda-1', port: 18516 };
   backend.sessions.set('phone', session);
   backend.waitForWda = async () => ({ sessionId: 'wda-1' });
-  backend.requestAppium = async () => ({ width: 393, height: 852 });
+  backend.readWindowSize = async () => ({ width: 393, height: 852 });
   return { backend, session };
 }
 
+test('dimensions use the installed MCP operation and exact session instead of an HTTP port assumption', async t => {
+  const backend = new AppiumIphoneBackend({ client: {
+    callTool: async (name, args, timeoutMs) => {
+      assert.equal(name, 'appium_get_window_size');
+      assert.deepEqual(args, { sessionId: 'appium-1' });
+      assert.equal(timeoutMs, 5000);
+      return { content: [{ type: 'text', text: 'Width: 393, Height: 852' }] };
+    },
+  }, fetch: async () => { throw new Error('must not contact a guessed HTTP server'); } });
+  t.after(() => clearInterval(backend.keepAliveTimer));
+  backend.sessions.set('phone', { sessionId: 'appium-1' });
+  assert.deepEqual(await backend.getWindowSize('phone'), { width: 393, height: 852 });
+  backend.client.callTool = async () => ({ content: [{ type: 'text', text: 'Width: 0, Height: 0' }] });
+  await assert.rejects(backend.getWindowSize('phone'), /did not return device dimensions/);
+});
+
 test('ready requires a matching WDA identity and a live Appium session, not a tunnel alone', async t => {
   const { backend } = setup(t);
-  backend.requestAppium = async () => { throw new Error('invalid session id'); };
+  backend.readWindowSize = async () => { throw new Error('invalid session id'); };
   assert.equal((await backend.checkReadiness('phone')).ready, false);
   assert.match(backend.status().controlReadiness[0].error, /invalid session/);
   backend.readiness.clear();
-  backend.requestAppium = async () => ({ width: 393, height: 852 });
+  backend.readWindowSize = async () => ({ width: 393, height: 852 });
   assert.equal((await backend.checkReadiness('phone')).ready, true);
   backend.readiness.clear();
   backend.waitForWda = async () => ({ sessionId: 'another-device-session' });
@@ -72,7 +88,7 @@ test('concurrent status reads share one bounded probe without starting or replac
 
 test('a probe from an old session cannot mark its replacement ready', async t => {
   const { backend } = setup(t);
-  backend.requestAppium = async () => {
+  backend.readWindowSize = async () => {
     backend.sessions.set('phone', { sessionId: 'replacement' });
     return { width: 393, height: 852 };
   };

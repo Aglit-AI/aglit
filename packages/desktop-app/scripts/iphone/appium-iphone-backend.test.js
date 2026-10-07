@@ -254,6 +254,39 @@ test('taps accessibility elements through their explicit Appium element identity
   assert.equal(fetchCalls.length, 0);
 });
 
+test('failed WebView text entry restores native context without replaying input', async () => {
+  const calls = [];
+  const backend = new AppiumIphoneBackend({ client: {
+    callTool: async (name, args) => {
+      calls.push({ name, args });
+      if (name === 'appium_context' && args.action === 'list') {
+        return { content: [{ type: 'text', text: 'NATIVE_APP, WEBVIEW_ai.aglit.mobile' }] };
+      }
+      if (name === 'appium_find_element') {
+        return { content: [{ type: 'text', text: 'Element UUID: web-input' }] };
+      }
+      if (name === 'appium_set_value') {
+        return { isError: true, content: [{ type: 'text', text: 'connection reset after input' }] };
+      }
+      return { content: [{ type: 'text', text: 'ok' }] };
+    },
+  } });
+  backend.sessions.set('phone', { sessionId: 'session' });
+  try {
+    await assert.rejects(backend.execute('phone', {
+      action: 'setValue', selector: 'Message composer', text: 'unique input',
+    }), /result is unknown.*not replayed/);
+    assert.equal(calls.filter(call => call.name === 'appium_set_value').length, 1);
+    assert.deepEqual(calls.at(-1), {
+      name: 'appium_context',
+      args: { action: 'switch', context: 'NATIVE_APP', sessionId: 'session' },
+    });
+    assert.equal(backend.sessions.get('phone').sessionId, 'session');
+  } finally {
+    clearInterval(backend.keepAliveTimer);
+  }
+});
+
 test('targets labelled and explicitly selected web controls in their WebView context', async () => {
   const calls = [];
   const fetchCalls = [];
@@ -375,19 +408,11 @@ test('targets labelled and explicitly selected web controls in their WebView con
     text: 'physical marker',
   });
   assert.equal(setValueResult.ok, true);
-  assert.equal(
-    calls.some(call => call.name === 'appium_set_value'),
-    false
-  );
-  assert.equal(fetchCalls.at(-1).url, 'http://127.0.0.1:9100/session/session-1/execute/sync');
-  const executeBody = JSON.parse(fetchCalls.at(-1).options.body);
-  assert.deepEqual(executeBody.args, [
-    'css selector',
-    '[aria-label="Message composer"]',
-    'physical marker',
-  ]);
-  assert.match(executeBody.script, /beforeinput/);
-  assert.match(executeBody.script, /new InputEvent\('input'/);
+  assert.deepEqual(calls[3], {
+    name: 'appium_set_value',
+    args: { elementUUID: 'web-element-1', text: 'physical marker', sessionId: 'session-1' },
+  });
+  assert.equal(fetchCalls.length, 0);
   assert.deepEqual(calls.at(-1), {
     name: 'appium_context',
     args: { action: 'switch', context: 'NATIVE_APP', sessionId: 'session-1' },
