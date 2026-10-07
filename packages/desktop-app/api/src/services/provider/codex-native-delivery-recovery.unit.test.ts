@@ -6,6 +6,7 @@ import path from 'path';
 
 import { DurablePendingUserMessageStore } from '../chat/durable-pending-user-message-store';
 import { CodexNativeConversation } from './codex-native-invocation';
+import { FOLLOW_UP_CONTINUATION_PROMPT } from '../chat/native-mailbox-continuation';
 
 jest.mock('../../utils/path-manager', () => ({ PathManager: {} }));
 
@@ -42,7 +43,7 @@ describe('durable native submission recovery', () => {
     options: {
       recovery?: any[];
       legacy?: boolean;
-      failSteer?: boolean;
+      failSubmission?: boolean;
       inspectSubmission?: () => void;
     } = {}
   ) => {
@@ -51,7 +52,7 @@ describe('durable native submission recovery', () => {
     const finish = jest.fn();
     const conversation = new CodexNativeConversation({
       sessionId: session,
-      input: { prompt: 'Continue', resumeSessionId: 'same-thread' },
+      input: { prompt: FOLLOW_UP_CONTINUATION_PROMPT, resumeSessionId: 'same-thread' },
       mailbox: store,
       history: {
         capture: () => {
@@ -75,11 +76,11 @@ describe('durable native submission recovery', () => {
         if (request.method === 'thread/resume')
           result = { thread: { id: 'same-thread', path: boundary.rolloutPath, turns: [] } };
         if (request.method === 'turn/start') result = { turn: { id: 'new-turn' } };
-        if (request.method === 'turn/steer') {
+        if ((request.params as any)?.clientUserMessageId) {
           options.inspectSubmission?.();
-          if (options.failSteer) throw new Error('Transport failed after possible acceptance');
-          result = { turnId: 'new-turn' };
+          if (options.failSubmission) throw new Error('Transport failed after possible acceptance');
         }
+        if (request.method === 'turn/steer') result = { turnId: 'new-turn' };
         if (request.method === 'thread/items/list') {
           if ((request.params as any).limit === 1) {
             result = {
@@ -115,7 +116,10 @@ describe('durable native submission recovery', () => {
     expect(finish).not.toHaveBeenCalled();
     expect(requests.filter(request => request.method === 'native-history/read')).toEqual([]);
     expect(requests.filter(request => request.method === 'native-history/capture')).toHaveLength(1);
-    expect(requests.filter(request => request.method === 'turn/steer')).toHaveLength(1);
+    expect(requests.filter(request => request.method === 'turn/start')).toHaveLength(1);
+    expect(
+      requests.find(request => request.method === 'turn/start').params.clientUserMessageId
+    ).toBe('user-1');
   });
 
   it('persists the exact submission boundary before sending user input', async () => {
@@ -165,7 +169,10 @@ describe('durable native submission recovery', () => {
     expect(requests.filter(request => request.method.startsWith('native-history/'))).toHaveLength(
       2
     );
-    expect(requests.filter(request => request.method === 'turn/steer')).toHaveLength(1);
+    expect(requests.filter(request => request.method === 'turn/start')).toHaveLength(1);
+    expect(
+      requests.find(request => request.method === 'turn/start').params.clientUserMessageId
+    ).toBe('user-1');
     expect(requests.find(request => request.method === 'native-history/read').params.cursor).toBe(
       '100'
     );
@@ -183,7 +190,7 @@ describe('durable native submission recovery', () => {
     const { conversation, requests, finish } = setup(store);
     await conversation.start();
     expect(finish).toHaveBeenCalledWith(true);
-    expect(requests.some(request => request.method === 'turn/steer')).toBe(false);
+    expect(requests.some(request => (request.params as any)?.clientUserMessageId)).toBe(false);
     expect(store.peekNativeUserEntries(session)).toHaveLength(1);
   });
 
@@ -191,11 +198,13 @@ describe('durable native submission recovery', () => {
     const store = new DurablePendingUserMessageStore(root);
     store.registerNativeUserDelivery(session);
     queue(store);
-    const { conversation, requests, finish } = setup(store, { failSteer: true });
+    const { conversation, requests, finish } = setup(store, { failSubmission: true });
     await conversation.start();
     await conversation.deliverFollowUps();
     expect(finish).toHaveBeenCalledWith(true);
-    expect(requests.filter(request => request.method === 'turn/steer')).toHaveLength(1);
+    expect(requests.filter(request => (request.params as any)?.clientUserMessageId)).toHaveLength(
+      1
+    );
     expect(
       new DurablePendingUserMessageStore(root).peekNativeUserEntries(session)[0].nativeDelivery
         ?.state

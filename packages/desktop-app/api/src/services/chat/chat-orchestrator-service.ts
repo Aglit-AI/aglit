@@ -1,4 +1,5 @@
 import type { EventEmitter } from 'events';
+import { NATIVE_MAILBOX_RECOVERY_PROMPT } from './native-mailbox-continuation';
 import {
   findOrphanedProviderReplacements,
   isBoundOrphanGrokProcess,
@@ -7434,7 +7435,7 @@ export class ChatOrchestratorService {
         // Restart with a continuation prompt that includes conversation history
         // This is critical for Gemini which doesn't have a --resume flag like Claude
         const continuationMessage = hasQueuedFollowUps
-          ? 'Continue this existing native conversation. Follow-ups arrived before the previous process exited. Call p1_system wait with seconds=1 to receive the durable mailbox before taking further action. Handle every queued message in arrival order, distinguishing reviewer feedback from human direction.'
+          ? NATIVE_MAILBOX_RECOVERY_PROMPT
           : `The previous provider process was interrupted. Recovery attempt ${attemptNumber} of ${maxAttempts}. ` +
             `Continue the existing request from its latest checkpoint and preserve completed work. ` +
             `Use tools to advance the next useful outcome, or report a concrete blocker. ` +

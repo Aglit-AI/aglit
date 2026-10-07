@@ -9,6 +9,11 @@ import { DurablePendingUserMessageStore } from '../chat/pending-user-message-ser
 import { CodexAdapter } from './adapters/codex-adapter';
 import { CodexNativeConversation } from './codex-native-invocation';
 import { createCodexPendingMcpGuard } from './codex-pending-mcp-guard';
+import {
+  FOLLOW_UP_CONTINUATION_PROMPT,
+  NATIVE_MAILBOX_CONTINUATION_PROMPT,
+  NATIVE_MAILBOX_RECOVERY_PROMPT,
+} from '../chat/native-mailbox-continuation';
 
 const original =
   "Make sure the task rehaul also makes it easy to initalizeProject instead of intialize task btw. Ideally there's ana ction to also mark as subtask. Though just curious-- is it doing it on the p1_employee or p1_task tool...? Or both?";
@@ -32,6 +37,8 @@ describe('native user-message delivery', () => {
       resume?: string;
       developerInstructions?: string;
       message?: string;
+      imagePath?: string;
+      prompt?: string;
     } = {}
   ) => {
     const store = new DurablePendingUserMessageStore(dir);
@@ -44,9 +51,11 @@ describe('native user-message delivery', () => {
     const conversation = new CodexNativeConversation({
       sessionId: 'mike',
       input: {
-        prompt: 'Continue task',
+        prompt:
+          options.prompt ?? (options.resume ? FOLLOW_UP_CONTINUATION_PROMPT : 'Continue task'),
         resumeSessionId: options.resume,
         developerInstructions: options.developerInstructions,
+        imagePath: options.imagePath,
       },
       mailbox: store,
       history: {
@@ -172,6 +181,70 @@ describe('native user-message delivery', () => {
       excludeTurns: true,
     });
     expect(requests.some(request => request.method === 'thread/start')).toBe(false);
+  });
+
+  it.each([
+    FOLLOW_UP_CONTINUATION_PROMPT,
+    NATIVE_MAILBOX_CONTINUATION_PROMPT,
+    NATIVE_MAILBOX_RECOVERY_PROMPT,
+  ])(
+    'starts a resumed inference with the oldest actual request, then steers later requests in FIFO order (%s)',
+    async prompt => {
+      const { conversation, requests, store } = setup({ resume: 'thread-1', prompt });
+      store.queue('mike', { message: 'Second request', idempotencyKey: 'allen-2', queuedAt: 2 });
+      await conversation.start();
+      const turns = requests.filter(request => request.method.startsWith('turn/'));
+      expect(turns.map(request => request.method)).toEqual(['turn/start', 'turn/steer']);
+      expect(turns.map(request => request.params.clientUserMessageId)).toEqual([
+        'allen-1',
+        'allen-2',
+      ]);
+      expect(turns.map(request => request.params.input)).toEqual([
+        [{ type: 'text', text: original, text_elements: [] }],
+        [{ type: 'text', text: 'Second request', text_elements: [] }],
+      ]);
+      expect(turns[1].params.expectedTurnId).toBe('turn-1');
+      // Polling/retry cannot resubmit or acknowledge without exact persistence.
+      await conversation.deliverFollowUps();
+      expect(requests.filter(request => request.method.startsWith('turn/'))).toHaveLength(2);
+      expect(store.peekNativeUserEntries('mike')).toHaveLength(2);
+      conversation.receive({
+        method: 'item/completed',
+        params: {
+          item: { type: 'userMessage', clientId: 'allen-1', content: turns[0].params.input },
+        },
+      });
+      expect(store.peekNativeUserEntries('mike').map(entry => entry.idempotencyKey)).toEqual([
+        'allen-2',
+      ]);
+    }
+  );
+
+  it('preserves explicit resumed image input before delivering queued text', async () => {
+    const { conversation, requests } = setup({
+      resume: 'thread-1',
+      imagePath: '/tmp/image.png',
+      prompt: 'Continue task',
+    });
+    await conversation.start();
+    const turns = requests.filter(request => request.method.startsWith('turn/'));
+    expect(turns[0].params.input).toEqual([
+      { type: 'text', text: 'Continue task', text_elements: [] },
+      { type: 'localImage', path: '/tmp/image.png' },
+    ]);
+    expect(turns[1].params.clientUserMessageId).toBe('allen-1');
+  });
+
+  it('preserves a real resumed request before steering queued follow-ups', async () => {
+    const { conversation, requests } = setup({ resume: 'thread-1', prompt: 'Review the code' });
+    await conversation.start();
+    const turns = requests.filter(request => request.method.startsWith('turn/'));
+    expect(turns.map(request => request.method)).toEqual(['turn/start', 'turn/steer']);
+    expect(turns[0].params.input).toEqual([
+      { type: 'text', text: 'Review the code', text_elements: [] },
+    ]);
+    expect(turns[0].params.clientUserMessageId).toBeUndefined();
+    expect(turns[1].params.clientUserMessageId).toBe('allen-1');
   });
 
   it('keeps new thread creation on its generated-config path', async () => {
@@ -415,6 +488,14 @@ describe('native user-message delivery', () => {
     expect(requests.some(request => request.method === 'thread/resume')).toBe(true);
     expect(requests.some(request => request.method === 'turn/steer')).toBe(false);
     expect(store.hasPending('mike')).toBe(false);
+    expect(
+      requests.filter(request => request.method === 'turn/start').map(request => request.params)
+    ).toEqual([
+      {
+        threadId: 'thread-1',
+        input: [{ type: 'text', text: FOLLOW_UP_CONTINUATION_PROMPT, text_elements: [] }],
+      },
+    ]);
   });
 
   it('preserves native file activity and usage events for the existing UI adapter', async () => {
