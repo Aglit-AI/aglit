@@ -94,14 +94,20 @@ export const sessionAssetSourceScope = (
         sessionContext?: { deviceId?: unknown; } | null;
       }
     | null
-    | undefined
+    | undefined,
+  context?: { agentId?: string | null; sessionId?: string | null; }
 ): { deviceId?: string | null; agentId?: string | null; } => {
   try {
     const path = new URL(value, URL_FALLBACK_BASE).pathname;
     const match = path.match(/\/session-assets\/([^/]+)\/([^/]+)(?:\/|$)/);
     if (!match) return fallback;
     const owner = decodeURIComponent(match[1]);
-    const conversation = readConversation(decodeURIComponent(match[2]));
+    const sessionId = decodeURIComponent(match[2]);
+    const conversation = readConversation(sessionId) ?? (
+      context?.sessionId === sessionId && context.agentId?.trim()
+        ? { agentId: context.agentId.trim(), sessionContext: { deviceId: fallback.deviceId } }
+        : null
+    );
     if (
       !conversation ||
       (owner !== 'sessions' && conversation.agentId && conversation.agentId !== owner)

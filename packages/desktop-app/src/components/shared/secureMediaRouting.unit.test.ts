@@ -156,3 +156,23 @@ it("does not borrow the saved agent for an explicitly different device or replac
     appendSessionAssetDeviceScope(reference, { deviceId: "mike" }),
   ).not.toContain("agentId=");
 });
+
+
+it('uses an unopened stream conversation only for its exact session', () => {
+  const reference = '/session-assets/sessions/history-chat/browser/frame.png';
+  const context = { agentId: 'aglit-agle-agent', sessionId: 'history-chat' };
+  const scope = sessionAssetSourceScope(reference, { deviceId: 'agle' }, () => null, context);
+  expect(privateAssetRequest('GET', appendSessionAssetDeviceScope(reference, scope)).body)
+    .toMatchObject({ agentId: 'aglit-agle-agent', sessionId: 'history-chat' });
+  expect(sessionAssetSourceScope(reference, { deviceId: 'agle' }, () => null,
+    { ...context, sessionId: 'other-chat' })).not.toHaveProperty('agentId');
+  expect(sessionAssetSourceScope(reference.replace('/sessions/', '/other-agent/'),
+    { deviceId: 'agle' }, () => null, context)).not.toHaveProperty('agentId');
+});
+
+it('keeps the saved conversation authoritative over stream context', () => {
+  expect(sessionAssetSourceScope('/session-assets/sessions/history-chat/frame.png',
+    { deviceId: 'agle' }, () => ({ agentId: 'saved-agent', sessionContext: { deviceId: 'saved-device' } }),
+    { agentId: 'stream-agent', sessionId: 'history-chat' }))
+    .toEqual({ agentId: 'saved-agent', deviceId: 'saved-device' });
+});
