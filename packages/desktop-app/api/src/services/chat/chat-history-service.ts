@@ -5634,6 +5634,7 @@ ${toolsList}
       let lastMessageActivityMs: number | null = null;
       let latestAssistantResponse: LightweightPreviewCandidate | null = null;
       let latestAssistantThought: LightweightPreviewCandidate | null = null;
+      let suppressAssistantPostscript = false;
 
       const pickLatestPreviewCandidate = (
         existing: LightweightPreviewCandidate | null,
@@ -5677,6 +5678,7 @@ ${toolsList}
             }
             messageCount += 1;
             hasUserMessage = true;
+            suppressAssistantPostscript = false;
             if (!firstUserMessage && canUseForTitle) {
               const text = this.normalizePreviewSnippet(entry.content);
               if (text && this.buildTitleFromUserMessage(text)) {
@@ -5705,6 +5707,11 @@ ${toolsList}
             const messageType = providerMessageType(entry.role, metadata)?.trim() ?? '';
             const normalizedMessageType = messageType.toLowerCase();
             const isThought = normalizedMessageType === 'thought';
+            // A provider's closing thought after the audited reply is a duplicate. New user
+            // or visible tool activity below starts useful work again and lifts this guard.
+            if (isThought && suppressAssistantPostscript) {
+              continue;
+            }
             const candidate: LightweightPreviewCandidate = {
               text,
               timestamp: Number.isFinite(timestampMs) ? timestampMs : Number.NEGATIVE_INFINITY,
@@ -5762,6 +5769,7 @@ ${toolsList}
                 kind: 'respond_to_user',
                 isReasoning: false,
               });
+              suppressAssistantPostscript = true;
             }
             if (entryHidden) {
               continue;
@@ -5799,6 +5807,7 @@ ${toolsList}
                       : null
             );
             if (toolReason) {
+              suppressAssistantPostscript = false;
               latestAssistantThought = pickLatestPreviewCandidate(latestAssistantThought, {
                 text: toolReason,
                 timestamp: Number.isFinite(timestampMs) ? timestampMs : Number.NEGATIVE_INFINITY,
@@ -5815,7 +5824,11 @@ ${toolsList}
         hasToolErrorWithoutId ||
         Array.from(visibleToolsById.values()).some(record => record.isError);
       const totalToolCalls = visibleToolsById.size + visibleToolLineCountWithoutId;
-      const latestPreviewCandidate = latestAssistantResponse ?? latestAssistantThought;
+      // Responses (including provider errors) must not pin the preview over newer work.
+      const latestPreviewCandidate = pickLatestPreviewCandidate(
+        latestAssistantThought,
+        latestAssistantResponse
+      );
       return {
         firstUserMessage,
         taskTitle,
