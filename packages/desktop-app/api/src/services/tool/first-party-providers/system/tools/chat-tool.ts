@@ -666,7 +666,13 @@ export class ChatTool extends ChatInvocationTool {
     try {
       const author = await this.getMessageAuthorMetadata(agentId, context, sessionId);
       const destination = await resolveMessageOrigin({ ...context, agentId, sessionId });
-      const presentation = buildTaskMessagePresentation(author.author, destination, args.message);
+      const recipient = await this.agentService.getAgent(agentId, { skipProviderHydration: true });
+      const presentation = buildTaskMessagePresentation(
+        author.author,
+        destination,
+        args.message,
+        recipient?.name
+      );
       return { ...result, _meta: { ...result._meta, ...presentation } };
     } catch {
       // A receipt failure must not turn accepted delivery into an unsafe retry.

@@ -854,6 +854,11 @@ export async function executeEmployeeTaskOperation(
       );
   }
   const continuationOutcome = outcome as Record<string, unknown> | undefined;
+  const continuationTicketId =
+    continuationOutcome?.selectedTaskId === reference.delegation.employeeTaskId &&
+    typeof continuationOutcome.selectedTicketId === 'string'
+      ? continuationOutcome.selectedTicketId
+      : reference.delegation.canonicalTicketId;
   const employeeSessionId = canonicalManagerTask?.delegatedExecution?.sessionId ??
     (typeof continuationOutcome?.selectedChatSessionId === 'string'
       ? continuationOutcome.selectedChatSessionId : undefined);
@@ -875,13 +880,13 @@ export async function executeEmployeeTaskOperation(
           {
             kind: 'task',
             title: reference.handoff?.task_name ?? 'Task',
-            ticketId: reference.delegation.canonicalTicketId,
+            ticketId: continuationTicketId ?? canonicalManagerTask?.ticketId,
             sessionId: employeeSessionId,
             agentId: reference.delegation.agentId,
             deviceId: reference.delegation.targetDeviceId,
-            workspaceId: reference.delegation.workspaceId,
           },
-          args.user_summary ?? args.message ?? args.objective
+          args.user_summary ?? args.message ?? args.objective,
+          reference.employeeDisplayName
         )
       : {};
   return {
