@@ -3948,6 +3948,27 @@ test -f "$guest_stage_app/Contents/MacOS/Aglit AI"
             f"command failed ({result.returncode}): {command}\nstdout={stdout_text}\nstderr={stderr_text}"
         )
 
+def normalize_guest_staged_bundle(vm_name, guest_stage_dir):
+    """Use the canonical candidate name without changing signed bundle bytes."""
+    source_app = os.path.join(guest_stage_dir, host_payload_name)
+    candidate_app = os.path.join(guest_stage_dir, 'Aglit AI.app')
+    if source_app == candidate_app:
+        return
+    tart_shell(
+        vm_name,
+        f'''set -e
+source_app={q(source_app)}
+candidate_app={q(candidate_app)}
+test -d "$source_app"
+if [ -e "$candidate_app" ] || [ -L "$candidate_app" ]; then
+  echo "Canonical staged candidate already exists; refusing to overwrite it" >&2
+  exit 1
+fi
+mv "$source_app" "$candidate_app"
+''',
+        timeout=30,
+    )
+
 def guest_free_kib(vm_name):
     result = tart_shell(
         vm_name,
@@ -6880,6 +6901,8 @@ mkdir -p {q(stage_dir)}
                         file=sys.stderr,
                     )
                     stream_host_app_to_guest(vm_name, stage_dir)
+                if not delta_unpacked_runtime_only:
+                    normalize_guest_staged_bundle(vm_name, stage_dir)
                 if sign_staged_app:
                     tart_shell(
                         vm_name,
@@ -9040,6 +9063,27 @@ test -f "$guest_stage_app/Contents/MacOS/Aglit AI"
         raise RuntimeError(
             f"command failed ({result.returncode}): {command}\nstdout={stdout_text}\nstderr={stderr_text}"
         )
+
+def normalize_guest_staged_bundle(vm_name, guest_stage_dir):
+    """Use the canonical candidate name without changing signed bundle bytes."""
+    source_app = os.path.join(guest_stage_dir, host_payload_name)
+    candidate_app = os.path.join(guest_stage_dir, 'Aglit AI.app')
+    if source_app == candidate_app:
+        return
+    tart_shell(
+        vm_name,
+        f'''set -e
+source_app={q(source_app)}
+candidate_app={q(candidate_app)}
+test -d "$source_app"
+if [ -e "$candidate_app" ] || [ -L "$candidate_app" ]; then
+  echo "Canonical staged candidate already exists; refusing to overwrite it" >&2
+  exit 1
+fi
+mv "$source_app" "$candidate_app"
+''',
+        timeout=30,
+    )
 
 def guest_free_kib(vm_name):
     result = tart_shell(
@@ -11998,6 +12042,8 @@ mkdir -p {q(stage_dir)}
                         file=sys.stderr,
                     )
                     stream_host_app_to_guest(vm_name, stage_dir)
+                if not delta_unpacked_runtime_only:
+                    normalize_guest_staged_bundle(vm_name, stage_dir)
                 if sign_staged_app:
                     tart_shell(
                         vm_name,
