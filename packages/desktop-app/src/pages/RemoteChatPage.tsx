@@ -5504,7 +5504,10 @@ function ResolvedRemoteChatPage({
             typeof error === 'object' && error !== null && 'status' in error
               ? Number((error as { status?: unknown }).status)
               : NaN;
-          if (status === 500 || status === 502 || status === 503 || status === 504) {
+          // A just-dispatched conversation can precede its readable snapshot.
+          // Retry the read within the existing budget; never retry auth denial
+          // or a permanently removed (410) conversation as eventual consistency.
+          if (status === 404 || status === 500 || status === 502 || status === 503 || status === 504) {
             return true;
           }
 
