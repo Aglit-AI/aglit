@@ -25,7 +25,7 @@ export async function readNativeEmailTemplateFile(
       reason: string;
       timeoutMs: number;
     }) => Promise<unknown>;
-    unwrapToolResult: (response: unknown) => FileRead;
+    unwrapToolResult: (response: unknown) => FileRead | null;
   }
 ): Promise<FileRead> {
   const read = await runtime.runTool({
@@ -34,7 +34,7 @@ export async function readNativeEmailTemplateFile(
     reason: 'Read email template',
     timeoutMs: 30_000,
   });
-  return runtime.unwrapToolResult(read);
+  return runtime.unwrapToolResult(read) ?? { success: false };
 }
 
 function validate(input: Record<string, unknown>) {
