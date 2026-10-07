@@ -12,8 +12,6 @@ import {
 } from '../../../../workspace/workspace-service';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
-const WORKSPACE_TASK_SOURCE_PREFIX = 'workspace:';
-
 /** Retired caller hints have no effect on server-resolved team configuration. */
 export const omitRetiredWorkspaceSelectors = (
   args: Record<string, unknown>
@@ -38,14 +36,6 @@ const trimToUndefined = (value: unknown): string | undefined => {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
-};
-
-const parseManagedSourceWorkspaceId = (value: unknown): string | undefined => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return undefined;
-  }
-  const record = value as Record<string, unknown>;
-  return trimToUndefined(record.workspaceId);
 };
 
 const resolveDefaultWorkspaceIdFromReferences = (
@@ -115,49 +105,8 @@ export const getAgentWorkspaceId = (
   agent: AgentConfig | null | undefined,
   fallbackWorkspaceId?: string
 ): string | undefined => {
-  if (!agent || typeof agent !== 'object') {
-    return fallbackWorkspaceId;
-  }
-  const record = agent as unknown as Record<string, unknown>;
-  return (
-    parseManagedSourceWorkspaceId(record.managedSource) ||
-    trimToUndefined(record.workspaceId) ||
-    fallbackWorkspaceId
-  );
-};
-
-export const getTaskWorkspaceId = (
-  task: Task | null | undefined,
-  fallbackWorkspaceId?: string
-): string | undefined => {
-  const explicitWorkspaceId = getExplicitTaskWorkspaceId(task);
-  if (explicitWorkspaceId) {
-    return explicitWorkspaceId;
-  }
+  void agent;
   return fallbackWorkspaceId;
-};
-
-export const getExplicitTaskWorkspaceId = (task: Task | null | undefined): string | undefined => {
-  if (!task || typeof task !== 'object') {
-    return undefined;
-  }
-  const record = task as Record<string, unknown>;
-  const workspaceId = trimToUndefined(record.workspaceId);
-  if (workspaceId) {
-    return workspaceId;
-  }
-
-  const managedWorkspaceId = parseManagedSourceWorkspaceId(record.managedSource);
-  if (managedWorkspaceId) {
-    return managedWorkspaceId;
-  }
-
-  const source = trimToUndefined(record.source);
-  if (source && source.toLowerCase().startsWith(WORKSPACE_TASK_SOURCE_PREFIX)) {
-    return trimToUndefined(source.slice(WORKSPACE_TASK_SOURCE_PREFIX.length));
-  }
-
-  return undefined;
 };
 
 export const isTaskAccessibleForWorkspaceScope = (
@@ -179,11 +128,6 @@ export const isTaskAccessibleForWorkspaceScope = (
   return Boolean(
     normalizedDefaultWorkspaceId && normalizedScopedWorkspaceId === normalizedDefaultWorkspaceId
   );
-};
-
-export const buildTaskWorkspaceSource = (workspaceId?: string): string | undefined => {
-  const normalized = trimToUndefined(workspaceId);
-  return normalized ? `${WORKSPACE_TASK_SOURCE_PREFIX}${normalized}` : undefined;
 };
 
 export const sanitizeWorkspaceToolSessionId = (

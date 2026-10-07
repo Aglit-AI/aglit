@@ -25,7 +25,7 @@ describe('workspaceAccessStore', () => {
     };
 
     const firstAccess = applyWorkspaceAccessPayload(payload);
-    expect(firstAccess?.workspaceId).toBe('workspace-1');
+    expect(firstAccess?.primaryAssistantAgentId).toBe('agent-1');
 
     let accessNotifications = 0;
     let selectionNotifications = 0;

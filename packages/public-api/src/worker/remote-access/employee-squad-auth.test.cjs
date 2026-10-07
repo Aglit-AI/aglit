@@ -27,7 +27,7 @@ function harness(source, target, teamsOverride) {
   const dependencies = {
     '@aglit-ai/types/employee-task-delegation': contract,
     '../generated-enterprise-workspaces.json': {
-      workspaces: [{ workspaceId: 'aglit', deviceAssignments: assignments, employeeTeams: teams }],
+      workspaces: [{ deviceAssignments: assignments, employeeTeams: teams }],
     },
     '../third-party-api/device-signature-auth': {
       verifyThirdPartyDeviceRequest: async ({ trustedPublicKeys }) =>
@@ -62,7 +62,6 @@ function harness(source, target, teamsOverride) {
     employeeId: target,
     sourceDeviceId: `${source}-device`,
     targetDeviceId: `${target}-device`,
-    workspaceId: 'aglit',
     agentId: `${target}-agent`,
     requestId: 'request',
   };

@@ -7513,7 +7513,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               }
             : scopedPublishedWorkspaceAccess;
           enriched = {
-            ...alignResolvedEmployeeAuthContext(enriched, scopedPublishedWorkspaceAccess),
+            ...alignResolvedEmployeeAuthContext(enriched, scopedPublishedWorkspaceAccess, scopedPublishedWorkspaceAccess.workspaceId),
             aglitAccess: mergeWorkspaceAccessPayload(
               'aglitAccess' in enriched ? enriched.aglitAccess : null,
               authoritativeWorkspaceAccess,

@@ -1580,7 +1580,6 @@ const repairRemoteSessionAuth = async (
     }
   }
 
-  const workspaceId = getScopedAglitReferenceId();
   const deviceId = getRemoteDeviceId();
   const clientInstanceId = getRemoteSessionClientId();
   const getRepairBindingKey = () =>
@@ -1620,7 +1619,6 @@ const repairRemoteSessionAuth = async (
     console.debug('[RuntimeAPI] Repairing remote session auth binding', {
       reason,
       path: sourcePath,
-      hasWorkspaceId: Boolean(workspaceId),
       hasDeviceId: Boolean(deviceId),
       before: await collectRemoteCryptoLogContext(),
     });

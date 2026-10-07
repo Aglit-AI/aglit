@@ -12,7 +12,6 @@ import {
   buildCanonicalRemoteDevicePath,
   buildCanonicalRemoteDeviceViewPath,
 } from '../config/api';
-import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { detectMobileEmbed } from '../utils/mobileEmbed';
 import { useRemoteScopeStore } from './remoteScopeStore';
@@ -155,7 +154,7 @@ export const normalizeRemoteRouteState = (nextState: RemoteRouteSnapshot): Remot
     nextState.deviceId &&
     (nextState.view === 'computer' || nextState.view === 'terminal')
   ) {
-    const normalizedAgentId = trimString(nextState.agentId) || ROOT_AGENT_ID;
+    const normalizedAgentId = trimString(nextState.agentId);
     const normalizedSessionInitAgentId =
       trimString(nextState.sessionInitAgentId) || normalizedAgentId;
     return {

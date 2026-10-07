@@ -179,6 +179,8 @@ jest.mock('../../../../task/task-service', () => ({
 jest.mock('../../../../agent/system/root-agent', () => ({ ROOT_AGENT_ID: 'root-agent' }));
 jest.mock('../../../../workspace/workspace-service', () => ({
   WorkspaceService: class WorkspaceService {},
+  listPackageReferences: jest.fn().mockResolvedValue([]),
+  getManagedWorkspaceDeviceAssignments: jest.fn().mockResolvedValue([]),
 }));
 jest.mock('../../../../voice/voice-stt-service', () => ({
   writeWavFile: jest.fn(),
@@ -540,7 +542,7 @@ describe('ChatTool', () => {
   describe('task chat selectors', () => {
     beforeEach(() => {
       jest.spyOn(chatTool, 'resolveExistingSession').mockReturnValue(null);
-      jest.spyOn(chatTool, 'resolveNewChatWorkspaceId').mockResolvedValue('workspace');
+      jest.spyOn(require('./workspace-scope'), 'getConfiguredTeamId').mockResolvedValue('configured-team');
       jest.spyOn(chatTool, 'resolveTaskService').mockReturnValue({
         getTaskForLifecycle: jest.fn(async (id: string) => id === 'task' ? {
           id: 'task',  chatSessionId: 'original-session',
@@ -689,7 +691,7 @@ describe('ChatTool', () => {
       { sessionId: 'hidden', metadata: { taskId: 'original-task', taskRunId: 'run' } },
       {
         id: 'original-task', name: 'Diagnose Chrome native host disconnection',
-        ticketId: 'AGLI-2717', workspaceId: 'workspace', kind: 'task',
+        ticketId: 'AGLI-2717', kind: 'task',
       } as any,
       'test-agent',
       'scheduled-task-session'
@@ -699,7 +701,7 @@ describe('ChatTool', () => {
         kind: 'agent', id: 'test-agent', displayName: 'Agle',
         origin: {
           agentId: 'test-agent', sessionId: 'scheduled-task-session', deviceId: 'registered-device',
-          workspaceId: 'workspace', kind: 'task', title: 'Diagnose Chrome native host disconnection',
+          kind: 'task', title: 'Diagnose Chrome native host disconnection',
           taskId: 'original-task', ticketId: 'AGLI-2717',
         },
       } });
@@ -1243,7 +1245,7 @@ describe('ChatTool', () => {
           } as any,
           withScheduledTaskDispatch(
             { sessionId: 'hidden', metadata: { taskId: 'original-task', taskRunId: 'original-run' } },
-            { id: 'original-task', name: 'Preserve active chats', ticketId: 'AGLI-2717', workspaceId: 'workspace' } as any,
+            { id: 'original-task', name: 'Preserve active chats', ticketId: 'AGLI-2717' } as any,
             'test-agent',
             'scheduled-task-session'
           )

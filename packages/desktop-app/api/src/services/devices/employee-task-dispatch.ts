@@ -403,7 +403,7 @@ export async function executeEmployeeTaskOperation(
       const project = await container
         .resolve(TaskService)
         .getTaskForLifecycle(requestedProjectId, workspace.workspaceId);
-      if (!project || project.kind !== 'project' || project.workspaceId !== workspace.workspaceId) {
+      if (!project || project.kind !== 'project') {
         throw new Error('Manager-owned project not found in the assigned workspace');
       }
       requestedProjectId = project.id;
@@ -535,7 +535,7 @@ export async function executeEmployeeTaskOperation(
         args.parentTaskId,
         workspace.workspaceId
       );
-      if (!project || project.kind !== 'project' || project.workspaceId !== workspace.workspaceId) {
+      if (!project || project.kind !== 'project') {
         throw new Error('Manager-owned project not found in the assigned workspace');
       }
     }

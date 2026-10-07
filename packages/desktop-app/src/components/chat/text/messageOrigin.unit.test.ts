@@ -27,7 +27,7 @@ it('renders a scheduled launch with its persisted agent and public task subheade
   expect(resolveMessageSenderLabel({ message: launch, isAssistantMessage: false })).toBe('Agle');
   expect(getMessageOriginLink(launch)).toEqual({
     label: 'Sent from task AGLI-2717',
-    href: '/employees/source-device/chats/source-chat?workspaceId=source-workspace',
+    href: '/employees/source-device/chats/source-chat',
   });
 });
 

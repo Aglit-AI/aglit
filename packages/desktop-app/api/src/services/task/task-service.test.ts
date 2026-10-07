@@ -54,7 +54,7 @@ const createEmailTask = (overrides: Record<string, unknown> = {}) => {
 
 const writeBundledWorkspace = (
   root: string,
-  input: { directory: string; workspaceId: string; taskId: string; taskIdPrefix?: string }
+  input: { directory: string; taskId: string; taskIdPrefix?: string }
 ) => {
   const defaultsRoot = path.join(root, input.directory);
   for (const subdir of ['agents', 'tasks', 'tools', 'skills', 'widgets']) {

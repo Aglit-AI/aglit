@@ -491,7 +491,7 @@ describe('createDefaultCloudflareRealtimeViewerBindings', () => {
       'https://dedicated-http-host.example/remote-access/api';
     (
       window as Window & {
-        __REMOTE_RUNTIME__?: { apiBasePath: string; enabled: boolean; workspaceId: string };
+        __REMOTE_RUNTIME__?: { apiBasePath: string; enabled: boolean };
       }
     ).__REMOTE_RUNTIME__ = {
       apiBasePath: '/remote-access/api',

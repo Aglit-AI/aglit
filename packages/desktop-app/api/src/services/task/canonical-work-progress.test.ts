@@ -15,7 +15,7 @@ import {
 
 const asOf = '2026-10-03T02:00:00.000Z';
 jest.mock('../tool/first-party-providers/system/tools/workspace-scope', () => ({
-  resolveWorkspaceScope: jest.fn(async () => ({  })),
+  getConfiguredTeamId: jest.fn(async () => 'workspace-a'),
 }));
 const original = '2026-10-03T01:00:00.000Z';
 const task = (id = 'task-1', overrides: Partial<Task> = {}): Task =>
@@ -295,7 +295,8 @@ describe('bounded canonical readback and persistence', () => {
     });
     expect(storage.put).toHaveBeenCalledTimes(2);
     for (const value of records.values()) {
-      if (value && typeof value === 'object') expect(value).not.toHaveProperty('workspaceId');
+      if (value && typeof value === 'object')
+        expect(value).toMatchObject({ taskId: owner.id, itemIds: ['a', 'b'] });
     }
   });
   it('reads legacy evidence through configured team keys without rewriting on GET', async () => {

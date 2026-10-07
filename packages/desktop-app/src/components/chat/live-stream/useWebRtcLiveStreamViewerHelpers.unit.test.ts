@@ -281,7 +281,7 @@ describe('remote viewer auth priming', () => {
 });
 
 describe('buildWebRtcViewerTargetKey', () => {
-  it.each(['workspaceId', 'agentId'] as const)('changes when only %s changes', field => {
+  it.each(['deviceId', 'agentId'] as const)('changes when only %s changes', field => {
     const scope = {
       shouldUseDedicatedWebRtc: true,
       agentId: 'agent_a',

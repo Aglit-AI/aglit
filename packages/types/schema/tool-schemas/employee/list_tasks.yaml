@@ -55,13 +55,12 @@ $defs:
         items:
           type: object
           additionalProperties: false
-          required: [ task_id, ticket_id, name, status, workspace_id, agent_id, parent_id, kind, updated_at, chat_session_id, run_id, run_state, employee_id, employee_name, device_id, next_read, next_follow_up ]
+          required: [ task_id, ticket_id, name, status, agent_id, parent_id, kind, updated_at, chat_session_id, run_id, run_state, employee_id, employee_name, device_id, next_read, next_follow_up ]
           properties:
             task_id: { type: string }
             ticket_id: { type: [ string, 'null' ] }
             name: { type: string }
             status: { type: string }
-            workspace_id: { type: string }
             agent_id: { type: string }
             parent_id: { type: string }
             kind: { type: string }

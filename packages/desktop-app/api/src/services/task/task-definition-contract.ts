@@ -3,6 +3,7 @@ import type { Task } from '@aglit-ai/types';
 import {
   GeneratedToolInputIssue,
   validateGeneratedToolInput,
+  omitRetiredToolScopeInput,
 } from '../tool/tool-input-schema-validation';
 import { isSupportedPersistentReportTrigger } from './persistent-report-cadence';
 
@@ -256,7 +257,6 @@ export function validateTaskDefinition(
     if (
       source.reportHandoffPolicy !== 'hourly_persistent_chat' ||
       source.kind === 'project' ||
-      !nonEmptyString(source.workspaceId) ||
       !supportedRecurringReport ||
       toolId !== 'p1_chat' ||
       !isRecord(config.arguments) ||
@@ -344,13 +344,24 @@ export function validateTaskDefinition(
 }
 
 export function migrateAndValidatePersistedTaskDefinition(value: unknown): TaskDefinitionAdmission {
-  const migration = migratePersistedTaskDefinitionV0(value);
+  const cleaned = isRecord(value) ? cloneTaskRecord(value) : value;
+  if (isRecord(cleaned)) {
+    delete cleaned.workspaceId;
+    delete cleaned.workspace_id;
+    const sequence = isRecord(cleaned.sequence) ? cleaned.sequence : null;
+    const tool = isRecord(sequence?.tool) ? sequence.tool : null;
+    const config = isRecord(tool?.config) ? tool.config : null;
+    if (isRecord(config) && isRecord(config.arguments) && typeof config.toolId === 'string')
+      config.arguments = omitRetiredToolScopeInput(config.toolId, config.arguments);
+  }
+  const routingHintsRemoved = JSON.stringify(cleaned) !== JSON.stringify(value);
+  const migration = migratePersistedTaskDefinitionV0(cleaned);
   if (!migration.accepted) return migration;
   const validation = validateTaskDefinition(migration.task, { persisted: false });
   if (!validation.accepted) return validation;
   return {
     accepted: true,
-    migrated: migration.migrated,
+    migrated: migration.migrated || routingHintsRemoved,
     task: {
       ...validation.task,
       schemaVersion: TASK_DEFINITION_SCHEMA_VERSION,

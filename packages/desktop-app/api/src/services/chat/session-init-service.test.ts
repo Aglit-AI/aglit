@@ -483,7 +483,6 @@ describe('initializeAgentSession', () => {
       'agent-remote-desktop-cold',
       result.body.sessionId
     );
-    expect(sessionConfig.workspaceId).toBe('workspace-456');
     expect(sessionConfig.context).toBe('remote-desktop');
     expect(sessionConfig.remotelyInitiated).toBe(true);
   });

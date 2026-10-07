@@ -274,7 +274,6 @@ describe('new-chat initialization rendering', () => {
     jest.setSystemTime(0);
     agent.examplePhrases = [];
     state.deviceId = null;
-    state.workspaceId = null;
     state.remoteRuntimeAuthReady = true;
     window.matchMedia = jest.fn().mockReturnValue({
       matches: false,
@@ -294,7 +293,6 @@ describe('new-chat initialization rendering', () => {
   });
   it('keeps the editor mounted while the next employee workspace and runtime load', async () => {
     state.deviceId = 'mike';
-    state.workspaceId = 'squad';
     const { container } = render(<NewChatPage />);
     const input = container.querySelector('[contenteditable]') as HTMLElement;
     expect(input).not.toBeNull();
@@ -304,8 +302,7 @@ describe('new-chat initialization rendering', () => {
     });
     await act(async () => {
       state.deviceId = 'agle';
-      state.workspaceId = null;
-      state.remoteRuntimeAuthReady = false;
+        state.remoteRuntimeAuthReady = false;
       notifyStore();
     });
     expect(container.querySelector('[contenteditable]')).toBe(input);
@@ -316,8 +313,7 @@ describe('new-chat initialization rendering', () => {
     expect(container.querySelector('.aglit-new-chat-stream-stage [role="status"]')).not.toBeNull();
     expect(initSession).not.toHaveBeenCalled();
     await act(async () => {
-      state.workspaceId = 'squad';
-      state.remoteRuntimeAuthReady = true;
+        state.remoteRuntimeAuthReady = true;
       notifyStore();
     });
     expect(container.querySelector('[contenteditable]')).toBe(input);

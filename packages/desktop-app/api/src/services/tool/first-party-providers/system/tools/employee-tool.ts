@@ -100,6 +100,8 @@ export class EmployeeTool extends BaseTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     args = omitRetiredWorkspaceSelectors(args);
+    if (!validateGeneratedToolInput('p1_employee', args).ok)
+      return this.createErrorResult('Invalid employee tool input.');
     const action = typeof args.action === 'string' ? args.action : '';
     if (TASK_APPROVAL_ACTIONS.has(action) && !validateGeneratedToolInput('p1_employee', args).ok)
       return this.createErrorResult('Invalid scoped employee approval input.');

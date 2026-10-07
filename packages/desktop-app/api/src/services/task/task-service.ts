@@ -588,7 +588,6 @@ export type EnsureTaskForChatSessionParams = {
   agentId: string;
   startedByUserTurn?: boolean;
   taskId?: string | null;
-  workspaceId?: string | null;
   agentName?: string | null;
   title?: string | null;
   requestedByEmail?: string | null;
@@ -601,7 +600,6 @@ export type ChatSessionTaskMetadata = {
   taskId: string;
   ticketId: string;
   ticketNumber: number;
-  workspaceId?: string;
   parentTaskId?: string;
   blockedByTaskIds?: string[];
 };

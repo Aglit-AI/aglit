@@ -50,7 +50,7 @@ test('vanity legacy links normalize through the homepage rather than console log
   for (const suffix of ['ai', 'app']) {
     const result = new URL(
       buildRemoteWorkspaceHomepageLoginUrl(
-        `https://anthropic.aglit.${suffix}/remote-access?workspaceId=workspace123&deviceId=device123&surface=home`
+        `https://anthropic.aglit.${suffix}/remote-access?deviceId=device123&surface=home`
       )
     );
     expect(result.origin).toBe(`https://aglit.${suffix}`);

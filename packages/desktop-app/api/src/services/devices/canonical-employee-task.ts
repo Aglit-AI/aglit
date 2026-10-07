@@ -276,8 +276,7 @@ export async function syncCanonicalManagerTaskResult(
   // dispatch or replace the original creation receipt.
   if (
     outcome.success === true &&
-    snapshot?.id === task.id &&
-    snapshot.workspaceId === task.workspaceId
+    snapshot?.id === task.id
   ) {
     task = await tasks.updateTask(task.id, {
       ...(typeof snapshot.name === 'string' ? { name: snapshot.name } : {}),
@@ -288,7 +287,6 @@ export async function syncCanonicalManagerTaskResult(
   }
   if (
     snapshot?.id === task.id &&
-    snapshot.workspaceId === task.workspaceId &&
     ['draft', 'active', 'paused'].includes(String(snapshot.status)) &&
     task.status !== 'completed'
   ) {

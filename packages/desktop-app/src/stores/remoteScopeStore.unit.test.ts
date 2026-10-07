@@ -46,7 +46,7 @@ describe('useRemoteScopeStore', () => {
     });
 
     expect(useRemoteScopeStore.getState().activeContext?.resolvedAgentId).toBe('agent-old');
-    expect(useRemoteScopeStore.getState().workspaceId).toBe('workspace-old');
+    expect(useRemoteScopeStore.getState().deviceId).toBe('device-1');
   });
 
   it('backfills missing route scope from resolved auth context', () => {
@@ -60,7 +60,7 @@ describe('useRemoteScopeStore', () => {
       primaryAssistantAgentId: 'agent-1',
     });
 
-    expect(context?.workspaceId).toBe('workspace-1');
+    expect(context?.deviceId).toBe('device-1');
     expect(useRemoteScopeStore.getState()).toMatchObject({
       deviceId: 'device-1',
       activeContext: {
@@ -78,11 +78,11 @@ describe('useRemoteScopeStore', () => {
     const context = useRemoteScopeStore.getState().activeContext;
     useRemoteScopeStore.getState().setRouteScope({ deviceId: 'agle-device' });
     expect(useRemoteScopeStore.getState().activeContext).toBe(context);
-    expect(useRemoteScopeStore.getState().workspaceId).toBe('workspace-1');
+    expect(useRemoteScopeStore.getState().deviceId).toBe('agle-device');
 
     useRemoteScopeStore.getState().setRouteScope({ deviceId: 'mike-device' });
     expect(useRemoteScopeStore.getState().activeContext).toBeNull();
-    expect(useRemoteScopeStore.getState().workspaceId).toBeNull();
+    expect(useRemoteScopeStore.getState().deviceId).toBe('mike-device');
   });
 
   it('clears an unscoped employee identity when switching devices in one workspace', () => {

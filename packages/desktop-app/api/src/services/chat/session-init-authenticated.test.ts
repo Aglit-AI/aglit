@@ -166,7 +166,6 @@ describe('initializeAgentSession', () => {
       expect(result.body.sessionId).toBe('existing-desktop');
       const config = await readSessionConfig(root, 'agent-1', result.body.sessionId);
       expect(config.remoteAuth).toEqual(currentAuth);
-      expect(config.workspaceId).toBe('workspace-1');
       expect(config.title).toBe('Keep my title');
       expect(config.customField).toBe('keep');
       expect(config.taskId).toBeUndefined();
@@ -207,18 +206,6 @@ describe('initializeAgentSession', () => {
       );
     });
 
-    it('does not reuse another workspace for the same human', async () => {
-      await seed();
-      const result = await initializeAgentSession(
-        { ...params,  remoteAuth: human },
-        createDeps() as any
-      );
-      expect(result.status).toBe(200);
-      expect(result.body.sessionId).not.toBe('existing-desktop');
-      expect((await readSessionConfig(root, 'agent-1', result.body.sessionId)).workspaceId).toBe(
-        'workspace-2'
-      );
-    });
 
     it('preserves metadata-free local/public inbox reuse without credential scope', async () => {
       await seed(undefined, { remoteAuth: undefined });
@@ -243,7 +230,6 @@ describe('initializeAgentSession', () => {
       expect(result.body.sessionId).toBe('warm-scope');
       const config = await readSessionConfig(root, 'agent-1', 'warm-scope');
       expect(config.remoteAuth).toEqual(human);
-      expect(config.workspaceId).toBeUndefined();
       expect(config.customField).toBe('keep');
     });
 
@@ -298,7 +284,7 @@ describe('initializeAgentSession', () => {
       }
     );
 
-    it.each(['principal', 'workspace', 'missing config'])(
+    it.each(['principal', 'missing config'])(
       'rechecks %s inside the config queue',
       async change => {
         await seed();
@@ -322,7 +308,6 @@ describe('initializeAgentSession', () => {
         if (change !== 'missing config') {
           const config = await readSessionConfig(root, 'agent-1', 'existing-desktop');
           if (change === 'principal') expect(config.remoteAuth).toEqual(other);
-          else expect(config.workspaceId).toBe('workspace-other');
         }
       }
     );
@@ -358,7 +343,6 @@ describe('initializeAgentSession', () => {
       expect(authenticated.status).toBe(200);
       const config = await readSessionConfig(root, 'agent-1', authenticated.body.sessionId);
       expect(config.remoteAuth).toEqual(human);
-      expect(config.workspaceId).toBe('workspace-1');
       const local = await initializeAgentSession({ agentId: 'agent-1' }, createDeps() as any);
       expect(local.status).toBe(200);
       expect(

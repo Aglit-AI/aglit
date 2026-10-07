@@ -98,7 +98,7 @@ export async function registerIphoneToolStream(
       await import('../live-stream/live-stream-controller-service');
     const storage = container.resolve(FileStorageManager);
     const scope = await resolveWorkspaceScope(storage, {}, context);
-    if (scope.workspaceIdSource !== 'session' || !scope.workspaceId) return null;
+    if (scope.workspaceIdSource !== 'device' || !scope.workspaceId) return null;
     const primaryLaptopDeviceId = (
       process.env.AGLIT_MANAGED_DEVICE_ID ||
       process.env.AGLIT_DEVICE_ID ||

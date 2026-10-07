@@ -18,7 +18,6 @@ describe('RemoteChatPage rapid employee switch', () => {
     expect(bindingStart).toBeGreaterThan(-1);
     expect(binding).toContain('chat.sessionId === sessionIdParam');
     expect(binding).toContain('chat.deviceId === remoteRouteDeviceId');
-    expect(binding).toContain('chat.workspaceId === authenticatedConversationWorkspaceId');
     expect(binding).toContain('isAuthenticated');
   });
 });

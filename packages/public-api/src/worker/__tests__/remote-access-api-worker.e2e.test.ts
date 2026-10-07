@@ -217,8 +217,8 @@ describe('Remote chat proxy session sync security', () => {
 
   it.each([
     '/employees/device-a/chats/chat-a',
-    '/remote-access/api/auth?deviceId=device-a&workspaceId=workspace-a',
-    '/remote-access/api/agents?deviceId=device-a&workspaceId=workspace-a',
+    '/remote-access/api/auth?deviceId=device-a',
+    '/remote-access/api/agents?deviceId=device-a',
   ])(
     'returns 503 without a login redirect or tunnel when session verification is unavailable: %s',
     async path => {
@@ -1469,7 +1469,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        'https://console.aglit.ai/remote-access/api/auth?deviceId=vm-device%3Aaglit.ai%3Ademo_mac&workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d',
+        'https://console.aglit.ai/remote-access/api/auth?deviceId=vm-device%3Aaglit.ai%3Ademo_mac',
         {
           method: 'GET',
           headers: {
@@ -1737,7 +1737,7 @@ describe('Remote chat proxy session sync security', () => {
     }
   });
 
-  it('leaves workspace chat list requests scoped by workspaceId and deviceId when the client omits agentId', async () => {
+  it('leaves workspace chat list requests scoped by authenticated device when the client omits agentId', async () => {
     const env = await createEnvWithRemoteWorkerIdentity();
     await seedSharedWorkspaceDevice(env);
     await env.USER_TUNNELS.put(
@@ -1762,7 +1762,6 @@ describe('Remote chat proxy session sync security', () => {
       const url = typeof input === 'string' ? input : (request?.url ?? '');
       if (url.includes('/remote-access/api/chats?')) {
         expect(url).toContain('https://owner-tunnel.example.com');
-        expect(url).toContain('workspaceId=workspace123');
         expect(url).not.toContain('agentId=');
         return new Response(
           JSON.stringify({
@@ -1789,7 +1788,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        '/remote-access/api/chats?deviceId=device-shared&workspaceId=workspace123&limit=10&offset=0',
+        '/remote-access/api/chats?deviceId=device-shared&limit=10&offset=0',
         {
           method: 'GET',
           headers: {
@@ -1830,7 +1829,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        '/remote-access/api/chats?deviceId=device-shared&workspaceId=workspace123&limit=10&offset=0',
+        '/remote-access/api/chats?deviceId=device-shared&limit=10&offset=0',
         {
           method: 'GET',
           headers: {
@@ -1869,7 +1868,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        '/remote-access/api/chats/active?deviceId=device-shared&workspaceId=workspace123',
+        '/remote-access/api/chats/active?deviceId=device-shared',
         {
           method: 'GET',
           headers: {
@@ -1950,7 +1949,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        '/remote-access/api/chats?deviceId=device-shared&workspaceId=workspace123&limit=10&offset=0',
+        '/remote-access/api/chats?deviceId=device-shared&limit=10&offset=0',
         {
           method: 'GET',
           headers: {
@@ -2020,7 +2019,7 @@ describe('Remote chat proxy session sync security', () => {
 
     try {
       const response = await app.request(
-        'https://console.aglit.ai/remote-access/api/agents?workspaceId=workspace123&deviceId=device-shared',
+        'https://console.aglit.ai/remote-access/api/agents?deviceId=device-shared',
         { method: 'GET', headers: { Accept: 'application/json' } },
         env
       );
@@ -2055,7 +2054,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        'https://x.aglit.ai/api/workspace-branding/logo?workspaceId=workspace123&deviceId=device-shared',
+        'https://x.aglit.ai/api/workspace-branding/logo?deviceId=device-shared',
         {
           method: 'GET',
           headers: {
@@ -2076,7 +2075,6 @@ describe('Remote chat proxy session sync security', () => {
   it('rewrites workspace-provided vanity logos through the hosted branding endpoint', () => {
     const payload = materializeWorkspaceAccessPayloadForPublicRequest(
       {
-        workspaceId: 'workspace123',
         companyId: 'x.ai',
         companyName: 'xAI',
         companyLogoUrl: 'https://x.aglit.ai/xai-logo.png',
@@ -2090,15 +2088,14 @@ describe('Remote chat proxy session sync security', () => {
     );
 
     expect(payload).toMatchObject({
-      workspaceId: 'workspace123',
       companyId: 'x.ai',
       companyName: 'xAI',
       companyLogoUrl:
-        'https://console.aglit.ai/api/workspace-branding/logo?workspaceId=workspace123&deviceId=device-shared',
+        'https://console.aglit.ai/api/workspace-branding/logo?deviceId=device-shared',
     });
   });
 
-  it('leaves workspace tool execution requests scoped by workspaceId and deviceId when the client omits agentId', async () => {
+  it('leaves workspace tool execution requests scoped by authenticated device when the client omits agentId', async () => {
     const env = await createEnvWithRemoteWorkerIdentity();
     await seedSharedWorkspaceDevice(env);
     await env.USER_TUNNELS.put(
@@ -2123,7 +2120,6 @@ describe('Remote chat proxy session sync security', () => {
       const url = request.url;
       if (url.includes('/remote-access/api/tools/execute?')) {
         expect(url).toContain('https://owner-tunnel.example.com');
-        expect(url).toContain('workspaceId=workspace123');
         expect(url).not.toContain('agentId=');
         expect(await request.json()).toEqual({
           toolName: 'p1_task',
@@ -2146,7 +2142,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        '/remote-access/api/tools/execute?deviceId=device-shared&workspaceId=workspace123',
+        '/remote-access/api/tools/execute?deviceId=device-shared',
         {
           method: 'POST',
           headers: {
@@ -2197,7 +2193,6 @@ describe('Remote chat proxy session sync security', () => {
       const url = request.url;
       if (url.includes('/remote-access/api/tools/execute?')) {
         expect(url).toContain('https://owner-tunnel.example.com');
-        expect(url).toContain('workspaceId=workspace123');
         expect(url).toContain('agentId=xai-lucas-agent');
         return new Response(JSON.stringify({ sessionId: 'task-session-2' }), {
           status: 200,
@@ -2213,7 +2208,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        '/remote-access/api/tools/execute?deviceId=device-shared&workspaceId=workspace123&agentId=xai-lucas-agent',
+        '/remote-access/api/tools/execute?deviceId=device-shared&agentId=xai-lucas-agent',
         {
           method: 'POST',
           headers: {
@@ -2282,7 +2277,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        '/remote-access/api/tools/execute?deviceId=device-shared&workspaceId=workspace123',
+        '/remote-access/api/tools/execute?deviceId=device-shared',
         {
           method: 'POST',
           headers: {
@@ -2363,7 +2358,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const taskResponse = await app.request(
-        'https://xai.aglit.ai/remote-access/api/tools/execute?deviceId=device-shared&workspaceId=46fb942c6f30c888a746928b04a33b7a',
+        'https://xai.aglit.ai/remote-access/api/tools/execute?deviceId=device-shared',
         {
           method: 'POST',
           headers: {
@@ -2388,7 +2383,7 @@ describe('Remote chat proxy session sync security', () => {
       });
 
       const agentResponse = await app.request(
-        'https://xai.aglit.ai/remote-access/api/tools/execute?deviceId=device-shared&workspaceId=46fb942c6f30c888a746928b04a33b7a',
+        'https://xai.aglit.ai/remote-access/api/tools/execute?deviceId=device-shared',
         {
           method: 'POST',
           headers: {
@@ -2482,7 +2477,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        'https://xai.aglit.ai/remote-access/api/tools/execute?deviceId=device-shared&workspaceId=46fb942c6f30c888a746928b04a33b7a',
+        'https://xai.aglit.ai/remote-access/api/tools/execute?deviceId=device-shared',
         {
           method: 'POST',
           headers: {
@@ -2584,7 +2579,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        'https://console.aglit.ai/remote-access/api/chats?deviceId=device-shared&workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&limit=10&offset=0',
+        'https://console.aglit.ai/remote-access/api/chats?deviceId=device-shared&limit=10&offset=0',
         {
           method: 'GET',
           headers: {
@@ -2668,7 +2663,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        'https://console.aglit.ai/remote-access/api/tools/execute?deviceId=device-shared&workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d',
+        'https://console.aglit.ai/remote-access/api/tools/execute?deviceId=device-shared',
         {
           method: 'POST',
           headers: {
@@ -2747,7 +2742,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        'https://xai.aglit.ai/remote-access/api/chats/task-session/remote-desktop/webrtc/sessions?deviceId=device-shared&workspaceId=46fb942c6f30c888a746928b04a33b7a',
+        'https://xai.aglit.ai/remote-access/api/chats/task-session/remote-desktop/webrtc/sessions?deviceId=device-shared',
         {
           method: 'POST',
           headers: {
@@ -2825,7 +2820,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        'https://console.aglit.ai/remote-access/api/chats/task-session/remote-desktop/webrtc/sessions?deviceId=device-shared&workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d',
+        'https://console.aglit.ai/remote-access/api/chats/task-session/remote-desktop/webrtc/sessions?deviceId=device-shared',
         {
           method: 'POST',
           headers: {
@@ -2870,7 +2865,7 @@ describe('Remote chat proxy session sync security', () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = input instanceof Request ? input : new Request(input);
       expect(request.url).toBe(
-        'https://device-local-api.aglit.ai/remote-access/api/chats/task-session/live-streams/desktop/start?deviceId=device-local&workspaceId=workspace123'
+        'https://device-local-api.aglit.ai/remote-access/api/chats/task-session/live-streams/desktop/start?deviceId=device-local'
       );
       expect(request.headers.get('x-aglit-proxy-target-host')).toBe('device-local-api.aglit.ai');
       expect(request.headers.get('x-forwarded-host')).toBe('device-local-api.aglit.ai');
@@ -2884,7 +2879,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        'http://app.localhost:8788/remote-access/api/chats/task-session/live-streams/desktop/start?deviceId=device-local&workspaceId=workspace123',
+        'http://app.localhost:8788/remote-access/api/chats/task-session/live-streams/desktop/start?deviceId=device-local',
         {
           method: 'POST',
           headers: {
@@ -2930,7 +2925,7 @@ describe('Remote chat proxy session sync security', () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = input instanceof Request ? input : new Request(input);
       expect(request.url).toBe(
-        'http://127.0.0.1:55218/remote-access/api/chats/task-session/live-streams/desktop/start?deviceId=device-local&workspaceId=workspace123'
+        'http://127.0.0.1:55218/remote-access/api/chats/task-session/live-streams/desktop/start?deviceId=device-local'
       );
       expect(request.headers.get('x-aglit-proxy-target-host')).toBe('127.0.0.1:55218');
       expect(request.headers.get('x-forwarded-host')).toBe('console.aglit.app');
@@ -2944,7 +2939,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        'http://localhost:8788/remote-access/api/chats/task-session/live-streams/desktop/start?deviceId=device-local&workspaceId=workspace123',
+        'http://localhost:8788/remote-access/api/chats/task-session/live-streams/desktop/start?deviceId=device-local',
         {
           method: 'POST',
           headers: {
@@ -2994,7 +2989,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        'https://xai.aglit.ai/remote-access/api/workspaces/workspace123/assets/branding%2Fbackgrounds%2Fwebsite-hero.svg?workspaceId=workspace123&deviceId=device-shared',
+        'https://xai.aglit.ai/remote-access/api/workspaces/workspace123/assets/branding%2Fbackgrounds%2Fwebsite-hero.svg?deviceId=device-shared',
         {
           method: 'GET',
           headers: {
@@ -3037,7 +3032,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        'https://xai.aglit.ai/remote-access/api/session-assets/session-asset-1/desktop/frame.png?workspaceId=workspace123&deviceId=device-shared',
+        'https://xai.aglit.ai/remote-access/api/session-assets/session-asset-1/desktop/frame.png?deviceId=device-shared',
         {
           method: 'GET',
           headers: {
@@ -3082,7 +3077,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        'https://xai.aglit.ai/remote-access/api/session-assets/session-asset-1/live-streams/state.json?workspaceId=workspace123&deviceId=device-shared',
+        'https://xai.aglit.ai/remote-access/api/session-assets/session-asset-1/live-streams/state.json?deviceId=device-shared',
         {
           method: 'GET',
           headers: {
@@ -3140,7 +3135,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        'https://xai.aglit.ai/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?agentId=root-agent&workspaceId=workspace123&deviceId=device-shared',
+        'https://xai.aglit.ai/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?agentId=root-agent&deviceId=device-shared',
         {
           method: 'GET',
           headers: {
@@ -3967,7 +3962,6 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(body).not.toContain('"workspace123"');
     expect(body).not.toContain('"device-shared"');
     expect(body).not.toContain('aglit-remote-device-id');
-    expect(body).not.toContain("searchParams.set('workspaceId'");
     expect(env.ASSETS.fetch).not.toHaveBeenCalled();
   });
 
@@ -4177,7 +4171,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
   it('rejects legacy workspace-nested API paths', async () => {
     const app = createApp();
     const response = await app.request(
-      'https://xai.aglit.ai/remote-access/api/auth?workspaceId=46fb942c6f30c888a746928b04a33b7a',
+      'https://xai.aglit.ai/remote-access/api/auth',
       { method: 'GET' },
       createProdEnv() as any
     );
@@ -4405,7 +4399,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://console.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat',
+        'https://console.aglit.ai/remote-access/api/auth?mode=chat',
         {
           method: 'GET',
         },
@@ -4495,7 +4489,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://console.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat',
+        'https://console.aglit.ai/remote-access/api/auth?mode=chat',
         {
           method: 'GET',
         },
@@ -4587,7 +4581,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://console.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat&deviceId=device-linux',
+        'https://console.aglit.ai/remote-access/api/auth?mode=chat&deviceId=device-linux',
         {
           method: 'GET',
         },
@@ -4682,7 +4676,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://console.aglit.ai/remote-access/api/agents?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&deviceId=device-linux',
+        'https://console.aglit.ai/remote-access/api/agents?deviceId=device-linux',
         {
           method: 'GET',
           headers: {
@@ -4699,7 +4693,6 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
         agents?: Array<{
           id?: string;
           name?: string;
-          managedSource?: { workspaceId?: string };
         }>;
       };
       expect(payload.success).toBe(true);
@@ -4710,7 +4703,6 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
             id: 'aglit-lucas-agent',
             name: 'Lucas',
             managedSource: expect.objectContaining({
-              workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
             }),
           }),
         ])
@@ -4761,7 +4753,6 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
         authenticated: true,
         selectedDeviceId: '17c125cde5b5f413',
         aglitAccess: {
-          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
           primaryAssistantAgentId: 'aglit-mike-agent',
         },
       });
@@ -4838,7 +4829,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
         email: 'allen@aglit.ai',
       };
       const preflightResponse = await app.request(
-        'https://console.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&deviceId=device-linux',
+        'https://console.aglit.ai/remote-access/api/auth?deviceId=device-linux',
         {
           method: 'GET',
           headers: {
@@ -4862,7 +4853,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
       };
 
       const response = await app.request(
-        'https://console.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&deviceId=device-linux',
+        'https://console.aglit.ai/remote-access/api/auth?deviceId=device-linux',
         {
           method: 'POST',
           headers: {
@@ -5004,7 +4995,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://console.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat&deviceId=device-mac',
+        'https://console.aglit.ai/remote-access/api/auth?mode=chat&deviceId=device-mac',
         {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -5080,7 +5071,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://console.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&deviceId=device-runtime-2fa',
+        'https://console.aglit.ai/remote-access/api/auth?deviceId=device-runtime-2fa',
         {
           method: 'POST',
           headers: {
@@ -5162,7 +5153,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://console.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat&deviceId=device-global',
+        'https://console.aglit.ai/remote-access/api/auth?mode=chat&deviceId=device-global',
         {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.7' },
@@ -5194,7 +5185,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     const env = createEnv();
 
     const response = await app.request(
-      'https://miki.aglit.ai/remote-access/api/auth?workspaceId=847c4eeb65397d80721e250d5d8615e6&mode=chat&deviceId=9ebc83c5d85d7b0e',
+      'https://miki.aglit.ai/remote-access/api/auth?mode=chat&deviceId=9ebc83c5d85d7b0e',
       {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.8' },
@@ -5276,7 +5267,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://console.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat&deviceId=device-global',
+        'https://console.aglit.ai/remote-access/api/auth?mode=chat&deviceId=device-global',
         {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -5334,7 +5325,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://console.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat&publicChatSessionId=session_from_query_123',
+        'https://console.aglit.ai/remote-access/api/auth?mode=chat&publicChatSessionId=session_from_query_123',
         {
           method: 'GET',
         },
@@ -5397,7 +5388,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     try {
       const response = await app.request(
-        'https://console.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat',
+        'https://console.aglit.ai/remote-access/api/auth?mode=chat',
         {
           method: 'GET',
         },

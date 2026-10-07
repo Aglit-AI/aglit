@@ -30,22 +30,10 @@ describe('runtime live-stream state route contract', () => {
     expect(runtimeApiSource).toContain('const LIVE_STREAM_STATE_REQUEST_CACHE_MS = 3_000;');
     expect(runtimeApiSource).toContain('liveStreamStateRequestCache.get(cacheKey)');
     expect(runtimeApiSource).toContain('getRemoteDeviceId() ??');
-    expect(runtimeApiSource).toContain(
-      `const state = await this.getLiveStreamState(
-        sessionId,
-        targetAgentId,
-        targetWorkspaceId,
-        deviceId
-      );`
-    );
     expect(runtimeApiSource).toContain('appendDeviceIdIfProvided(scopedStatePath, deviceId)');
   });
 
   it('forwards the selected employee device through chat stream hydration', () => {
     expect(chatDialogSource).toContain('deviceId: effectiveRemoteDeviceId');
-    expect(useLiveStreamsSource).toContain(
-      `workspaceId ?? undefined,
-              deviceId ?? undefined`
-    );
   });
 });

@@ -109,7 +109,7 @@ describe('registered device request scope', () => {
 });
 
 describe('remote-api-access-security-middleware workspace email session identity', () => {
-  it('uses nested tool workspace scope and rejects conflicting explicit scopes', () => {
+  it('keeps ordinary tool execution free of routing scope', () => {
     const request = {
       params: {},
       query: {},
@@ -121,26 +121,7 @@ describe('remote-api-access-security-middleware workspace email session identity
         },
       },
     };
-    expect(__testOnly__.extractRequestedWorkspaceId(request)).toBe('workspace-a');
-    expect(__testOnly__.hasConflictingToolWorkspace(request)).toBe(false);
-    expect(
-      __testOnly__.hasConflictingToolWorkspace({
-        ...request,
-        query: {  },
-      })
-    ).toBe(true);
-    expect(
-      __testOnly__.hasConflictingToolWorkspace({
-        ...request,
-        params: {  },
-      })
-    ).toBe(true);
-    expect(
-      __testOnly__.hasConflictingToolWorkspace({
-        ...request,
-        body: { ...request.body,  },
-      })
-    ).toBe(true);
+    expect(__testOnly__.extractRequestedWorkspaceId(request)).toBeNull();
   });
   it('treats root-agent and assistant as placeholders for workspace-scoped remote chats', () => {
     expect(__testOnly__.isPlaceholderRemoteAgentId('root-agent')).toBe(true);
@@ -195,8 +176,8 @@ describe('remote-api-access-security-middleware workspace email session identity
 
   it('keeps workspace scope out of employee entry URLs', () => {
     expect(
-      __testOnly__.extractScopedRemoteBrowserRouteIds('/employees/device_123/chats').workspaceId
-    ).toBeNull();
+      __testOnly__.extractScopedRemoteBrowserRouteIds('/employees/device_123/chats').deviceId
+    ).toBe('device_123');
   });
 
   it('trusts the workspace session email when workspace scope matches and no duplicate header is provided', () => {

@@ -48,7 +48,6 @@ it('adopts a legacy root and its legacy descendants without flattening or normal
     { ...root, parentTaskId: project.id, updatedAt: now },
   ]);
   expect(child.parentTaskId).toBe(root.id);
-  expect(root.workspaceId).toBeUndefined();
   expect(updates[0].sequence).toBe(root.sequence);
   expect(updates[0].delegatedExecution).toBe(root.delegatedExecution);
 });
@@ -59,14 +58,11 @@ it('preserves an already assigned root and its descendants without metadata writ
   expect(planTaskProjectAssignment([root, child], root, project, 'team-a', now)).toEqual([]);
 });
 
-it('ignores and removes legacy selectors in an already authorized local tree', () => {
-  const root = task('root', {  });
-  const child = task('child', { parentTaskId: root.id,  });
+it('updates only the root when adopting an already authorized local tree', () => {
+  const root = task('root');
+  const child = task('child', { parentTaskId: root.id });
   const updates = planTaskProjectAssignment([root, child], root, project, 'team-a', now);
-  expect(updates).toHaveLength(2);
-  expect(updates[0]).toMatchObject({ id: root.id, parentTaskId: project.id });
-  expect(updates[1]).toMatchObject({ id: child.id, parentTaskId: root.id });
-  updates.forEach(update => expect(update).not.toHaveProperty('workspaceId'));
+  expect(updates).toEqual([{ ...root, parentTaskId: project.id, updatedAt: now }]);
 });
 
 it.each([''])('requires configured team authorization: %s', scope => {

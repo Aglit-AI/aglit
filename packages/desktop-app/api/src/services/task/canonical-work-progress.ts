@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Task } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
+import { getConfiguredTeamId } from '../tool/first-party-providers/system/tools/workspace-scope';
 import { getTaskDefinitionAgentId } from './task-definition-contract';
 
 export type ProgressMeasure = components['schemas']['ProgressMeasure'];
@@ -19,15 +19,15 @@ const key = (task: Task) => JSON.stringify([task.id]);
 
 /** Read old keys only through server configuration; new evidence has no workspace field. */
 function progressLedger(storage: FileStorageManager) {
-  let configuredTeam: ReturnType<typeof resolveWorkspaceScope> | undefined;
+  let configuredTeam: ReturnType<typeof getConfiguredTeamId> | undefined;
   return async <T>(parts: string[], legacyPosition = 0): Promise<T | null> => {
     let record = await storage.get<T>(DATABASE, JSON.stringify(parts));
     if (!record) {
-      configuredTeam ??= resolveWorkspaceScope(storage, {});
-      const { workspaceId } = await configuredTeam;
-      if (workspaceId) {
+      configuredTeam ??= getConfiguredTeamId(storage);
+      const teamConfigurationId = await configuredTeam;
+      if (teamConfigurationId) {
         const legacyParts = [...parts];
-        legacyParts.splice(legacyPosition, 0, workspaceId);
+        legacyParts.splice(legacyPosition, 0, teamConfigurationId);
         record = await storage.get<T>(DATABASE, JSON.stringify(legacyParts));
       }
     }

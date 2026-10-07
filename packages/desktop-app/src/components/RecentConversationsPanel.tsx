@@ -891,7 +891,7 @@ interface RecentConversationsPanelProps {
   compact?: boolean;
   employeeStreams?: readonly RemoteHeaderDeviceOption[];
   selectedEmployeeDeviceId?: string;
-  onEmployeeSelect?: (deviceId: string, workspaceId: string) => void;
+  onEmployeeSelect?: (deviceId: string, agentId: string) => void;
 }
 
 type ConversationSearchDeepLinkEventDetail = {

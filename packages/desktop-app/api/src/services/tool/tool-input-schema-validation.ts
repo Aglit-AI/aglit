@@ -1,5 +1,27 @@
 import { getToolActionInputSchema, getToolSchema } from '@aglit-ai/types';
 
+/** Retired routing hints are discarded; configuration tools retain their declared inputs. */
+export function omitRetiredToolScopeInput(
+  toolId: string,
+  args: Record<string, unknown>
+): Record<string, unknown> {
+  if (!['p1_task', 'p1_employee', 'p1_agent', 'p1_chat', 'p1_tool', 'p1_system'].includes(toolId))
+    return { ...args };
+  return Object.fromEntries(
+    Object.entries(args).filter(
+      ([key]) =>
+        ![
+          'workspaceId',
+          'workspace_id',
+          'defaultWorkspaceId',
+          'default_workspace_id',
+          '_defaultWorkspaceId',
+          'strict_workspace_scope',
+        ].includes(key)
+    )
+  );
+}
+
 export type GeneratedToolInputIssue = {
   path: string;
   code: 'invalid_type' | 'invalid_value' | 'missing_required' | 'unknown_field' | 'schema_missing';
@@ -327,7 +349,7 @@ export function validateGeneratedToolInput(
   args: Record<string, unknown>,
   options?: { authenticatedEmployeeDelegation?: boolean }
 ): GeneratedToolInputValidation {
-  const validationArgs = { ...args };
+  const validationArgs = omitRetiredToolScopeInput(toolId, args);
   if (toolId === 'p1_task' && options?.authenticatedEmployeeDelegation) {
     // These values are signed handoff metadata, not public p1_task input. The employee
     // delegation middleware validates them before this generic execution boundary, while

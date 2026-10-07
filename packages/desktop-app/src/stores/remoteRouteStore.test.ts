@@ -37,7 +37,6 @@ describe('parseRemoteRouteFromWindow', () => {
       "/remote-access?deviceId=device-1&view=new-chat"
     );
 
-    expect(parseRemoteRouteFromWindow()).not.toHaveProperty('workspaceId');
     expect(parseRemoteRouteFromWindow()).toMatchObject({
       deviceId: 'device-1',
       view: 'new-chat',
@@ -52,7 +51,6 @@ describe('parseRemoteRouteFromWindow', () => {
       "/remote-access?deviceId=vm-device%3Aaglit.ai%3Ademo_mac&surface=computer&view=computer"
     );
 
-    expect(parseRemoteRouteFromWindow()).not.toHaveProperty('workspaceId');
     expect(parseRemoteRouteFromWindow()).toMatchObject({
       deviceId: 'vm-device:aglit.ai:demo_mac',
       view: 'computer',
@@ -223,7 +221,6 @@ describe('useRemoteRouteStore', () => {
 
     expect(useRemoteRouteStore.getState().agentId).toBe('aglit-agle-agent');
     expect(new URL(window.location.href).searchParams.has('agentId')).toBe(false);
-    expect(parseRemoteRouteFromWindow()).not.toHaveProperty('workspaceId');
     expect(parseRemoteRouteFromWindow()).toMatchObject({
       deviceId: '6274c588cc041450',
       agentId: null,
@@ -288,10 +285,10 @@ it('retains a cross-team recent chat identity across refresh and history restora
     view: 'chat',
   });
   useRemoteRouteStore.getState().hydrateFromLocation();
-  expect(useRemoteRouteStore.getState().workspaceId).toBe('other-team');
+  expect(useRemoteRouteStore.getState().deviceId).toBe('17c125cde5b5f413');
   const savedHref = window.location.href;
   const savedHistoryState = window.history.state;
-  expect(new URL(savedHref).searchParams.has('workspaceId')).toBe(false);
+  expect(new URL(savedHref).search).toBe('');
   useRemoteRouteStore.getState().pushRoute({
     deviceId: '6ff440cb793a8849',
     view: 'new-chat',
@@ -334,7 +331,7 @@ it('updates team scope without adding a history entry when the URL is unchanged'
   expect(window.location.search).toBe('');
   expect(window.history.length).toBe(historyLength);
   expect(window.history.state.unrelated).toBe('preserved');
-  expect(parseRemoteRouteFromWindow().workspaceId).toBe('team-new');
+  expect(parseRemoteRouteFromWindow().deviceId).toBe('device-1');
 });
 
 it.each(['chat', 'new-chat', 'tasks', 'computer', 'terminal'] as const)(
@@ -345,7 +342,9 @@ it.each(['chat', 'new-chat', 'tasks', 'computer', 'terminal'] as const)(
     useRemoteRouteStore.getState().replaceRoute({
       view, sessionId: view === 'new-chat' || view === 'tasks' ? null : 'session-1',
     });
-    expect(new URL(window.location.href).searchParams.has('workspaceId')).toBe(false);
-    expect(useRemoteRouteStore.getState().workspaceId).toBe('team-1');
+    expect(Object.fromEntries(new URL(window.location.href).searchParams)).toEqual(
+      view === 'computer' || view === 'terminal' ? { sessionId: 'session-1' } : {}
+    );
+    expect(useRemoteRouteStore.getState().deviceId).toBe('device-1');
   }
 );

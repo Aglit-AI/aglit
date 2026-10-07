@@ -102,13 +102,13 @@ describe('authenticated chat star choices', () => {
     expect(put).not.toHaveBeenCalled();
   });
   it('rejects a workspace selector and denies another device without a write', async () => {
-    expect((await save('user-a', { ...choice, workspaceId: 'workspace-b' })).status).toBe(400);
+    expect((await save('user-a', { ...choice, unexpected: 'invalid' })).status).toBe(400);
     expect((await save('user-a', { ...choice, deviceId: 'device-b' })).status).toBe(403);
     expect(put).not.toHaveBeenCalled();
   });
   it('reads legacy stars without workspace fields and prefers a new explicit choice', async () => {
     records.set('chat-stars:v1:user-a', new Map([
-      ['choice:workspace-a:device-a:agent-a:chat-a', { ...choice, workspaceId: 'workspace-a' }],
+      ['choice:workspace-a:device-a:agent-a:chat-a', { ...choice }],
     ]));
     expect(await (await load('user-a')).json()).toEqual({ choices: [choice] });
     await save('user-a', { ...choice, starred: false });

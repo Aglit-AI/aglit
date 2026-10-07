@@ -24,7 +24,7 @@ it('returns the canonical manager collection for the exact employee chat', () =>
   expect(resolveTaskChatReturn(context, context.chat)).toEqual(context.collection);
 });
 
-it.each(['deviceId', 'workspaceId', 'agentId', 'sessionId'] as const)(
+it.each(['deviceId', 'agentId', 'sessionId'] as const)(
   'does not redirect another %s using a prior task return destination',
   field => {
     expect(resolveTaskChatReturn(context, { ...context.chat, [field]: 'unrelated' })).toBeNull();
@@ -48,7 +48,7 @@ it.each([
   '{}',
   'null',
   JSON.stringify({ ...context, chat: { ...context.chat, sessionId: null } }),
-  JSON.stringify({ ...context, collection: { ...context.collection,  } }),
+  JSON.stringify({ ...context, collection: { ...context.collection, deviceId: null } }),
 ])('ignores malformed or cross-workspace context: %s', value => {
   window.sessionStorage.setItem(key, value);
   expect(reloadStore().getState().context).toBeNull();

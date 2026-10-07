@@ -93,7 +93,6 @@ import {
   taskActionIdentifier,
 } from './task-action-authorization';
 import {
-  buildTaskWorkspaceSource,
   getAgentWorkspaceId,
   isTaskAccessibleForWorkspaceScope,
   requireConfiguredTeamId,
@@ -1413,7 +1412,6 @@ export class TaskTool extends BaseTool {
         : baseSequence;
 
     const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const workspaceSource = buildTaskWorkspaceSource(scopedWorkspaceId);
     const explicitSource = parseOptionalNonEmptyString(args.source);
     const normalizedCategories = Array.isArray(categories) ? categories.map(String) : [];
     const creationObjective = [name, description, ...normalizedCategories]
@@ -1521,8 +1519,7 @@ export class TaskTool extends BaseTool {
         (args as Record<string, unknown>).allowedNotificationRecipientEmails
       )?.map(value => value.toLowerCase()),
       categories: normalizedCategories.length > 0 ? normalizedCategories : undefined,
-      ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
-      source: workspaceSource || explicitSource,
+      source: explicitSource,
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
       parentTaskId: requestedParentId,
@@ -1714,7 +1711,6 @@ export class TaskTool extends BaseTool {
   ): Promise<CallToolResult> {
     const rawUrl = typeof args.url === 'string' ? args.url.trim() : '';
     const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const workspaceSource = buildTaskWorkspaceSource(scopedWorkspaceId);
     const actionName =
       options.openMode === 'native-browser'
         ? 'create_ephemeral_native_link_task'
@@ -1765,8 +1761,7 @@ export class TaskTool extends BaseTool {
         name,
         description,
         categories,
-        ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
-        source: workspaceSource || sourceRaw,
+        source: sourceRaw,
         status: 'draft',
         trigger: [],
         sequence: {
@@ -1849,7 +1844,6 @@ export class TaskTool extends BaseTool {
         ? 'create_ephemeral_play_music_task'
         : 'create_ephemeral_play_video_task';
     const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const workspaceSource = buildTaskWorkspaceSource(scopedWorkspaceId);
     const rawUrl =
       parseOptionalNonEmptyString(args.url) ??
       (options.mediaType === 'music'
@@ -1956,8 +1950,7 @@ export class TaskTool extends BaseTool {
         name: truncateLabel(name, 96),
         description,
         categories,
-        ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
-        source: workspaceSource || sourceRaw,
+        source: sourceRaw,
         status: 'draft',
         trigger: [],
         sequence: {
@@ -2284,9 +2277,7 @@ export class TaskTool extends BaseTool {
       categories: Array.isArray(mergedConfig.categories)
         ? mergedConfig.categories.map(String)
         : undefined,
-      ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
       source:
-        buildTaskWorkspaceSource(scopedWorkspaceId) ||
         parseOptionalNonEmptyString(cleanOverrides.source) ||
         parseOptionalNonEmptyString(sourceTask.source),
       parentTaskId: parseOptionalNonEmptyString(
@@ -3166,7 +3157,6 @@ export class TaskTool extends BaseTool {
       mailboxEmail: trigger.mailbox!,
       replyAlias: trigger.to!,
       agentName,
-      workspaceId: teamConfigurationId,
       emailTaskId: task.id,
     });
     if (!result.sent)

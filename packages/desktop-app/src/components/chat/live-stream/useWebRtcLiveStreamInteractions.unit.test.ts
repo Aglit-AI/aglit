@@ -139,7 +139,6 @@ const InteractionHarness = ({
   streamId = 'stream-1',
   webrtcSessionId = 'webrtc-1',
   desktopDisplayId = 1,
-  workspaceId,
   volatileBackpressure,
   isInteractive = true,
   onDeliveryFailureSubscription,
@@ -159,7 +158,6 @@ const InteractionHarness = ({
   streamId?: string;
   webrtcSessionId?: string;
   desktopDisplayId?: number;
-  workspaceId?: string;
   volatileBackpressure?: { bufferedAmount: number };
   isInteractive?: boolean;
   onDeliveryFailureSubscription?: (handler: (payload: Record<string, unknown>) => void) => void;
@@ -200,8 +198,7 @@ const InteractionHarness = ({
     webRtcInputVolatileChannelRef: volatileChannelRef,
     webRtcInputReady: inputHandshakeReady,
     webRtcVideoRef: videoRef,
-    workspaceId,
-  });
+    });
 
   return createElement(
     'div',

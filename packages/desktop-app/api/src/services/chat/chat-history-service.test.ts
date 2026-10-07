@@ -57,6 +57,7 @@ const createService = async (
     },
     get: async () => null,
     put: async () => undefined,
+    list: async () => [],
     ...storageOverride,
   } as any;
   const liveStreamController =
@@ -64,6 +65,7 @@ const createService = async (
     ({ getStreamState: () => ({}), getStreamStateAsync: async () => ({}) } as any);
   const pausedToolService = {
     getSessionPausedAction: () => null,
+    getSessionPendingApprovals: () => [],
   } as any;
   const taskService = {
     syncChatSessionTaskMetadata: jest.fn().mockResolvedValue(null),
@@ -86,7 +88,7 @@ describe('ChatHistoryService', () => {
     jest.dontMock('../task/task-service');
     jest.dontMock('../remote/remote-access-service');
   });
-  it('discovers an old indexed stand-up outside the recent window with unchanged pagination and workspace denial', async () => {
+  it('discovers an old indexed stand-up outside the recent window and preserves owner isolation', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-indexed-history-'));
     try {
       const owner = 'manager-test';
@@ -141,7 +143,7 @@ describe('ChatHistoryService', () => {
       expect(response.defaultConversations[0].messages).toEqual([]);
       expect(response.defaultConversations[0].toolExecutions).toEqual([]);
       const denied = await (service as any)._getRecentConversationsImpl({
-        agentId: owner,
+        agentId: 'another-agent',
         limit: 2,
       });
       expect(denied.defaultConversations).toEqual([]);
@@ -2056,13 +2058,13 @@ describe('ChatHistoryService', () => {
     expect(partialResult.conversations).toHaveLength(0);
   });
 
-  it('keeps workspace conversations visible when no identity filter is requested', async () => {
+  it('keeps local agent conversations visible when no identity filter is requested', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'agent-test';
     const { ensureSessionTimeline, appendSessionTimelineEntry } =
       await import('./session-timeline-log');
 
-    const createWorkspaceSession = (sessionId: string, workspaceId: string, userEmail?: string) => {
+    const createLocalSession = (sessionId: string, userEmail?: string) => {
       const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
       fs.mkdirSync(sessionPath, { recursive: true });
       fs.writeFileSync(sessionPath + '/agents.md', '- **Agent Name**: Test Agent\n', 'utf-8');
@@ -2070,7 +2072,6 @@ describe('ChatHistoryService', () => {
         path.join(sessionPath, 'session-config.json'),
         JSON.stringify(
           {
-            workspaceId,
             providerSettings: { chatProvider: 'codex', chatModel: 'test' },
             ...(userEmail ? { remoteAuth: { authMode: 'email', userEmail } } : {}),
             updatedAt: '2026-04-01T12:00:00Z',
@@ -2088,9 +2089,9 @@ describe('ChatHistoryService', () => {
       });
     };
 
-    createWorkspaceSession('session-task', 'workspace-one');
-    createWorkspaceSession('session-alice', 'workspace-one', 'alice@example.com');
-    createWorkspaceSession('session-other-workspace', 'workspace-two');
+    createLocalSession('session-task');
+    createLocalSession('session-alice', 'alice@example.com');
+    createLocalSession('session-local');
 
     const service = await createService(tmpRoot);
     const result = await service.getRecentConversations({
@@ -2100,6 +2101,7 @@ describe('ChatHistoryService', () => {
 
     expect(result.conversations.map(conversation => conversation.id).sort()).toEqual([
       'session-alice',
+      'session-local',
       'session-task',
     ]);
   });

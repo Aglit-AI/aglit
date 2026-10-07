@@ -1,4 +1,4 @@
-import { createPublicApiClient } from '../../../../public-api-client/dist';
+import { createPublicApiClient } from '../../../../public-api-client/src';
 import { createOpenedChatWorker } from '../opened-chat-worker';
 const chat = {
   sessionId: 'chat',
@@ -58,9 +58,9 @@ it.each([
   expect((await write(body)).status).toBe(400);
   expect(put).not.toHaveBeenCalled();
 });
-it('rejects workspace fields, including null, and reads legacy layouts without emitting them', async () => {
-  expect((await write({ chats: [{ ...chat, workspaceId: null }] })).status).toBe(400);
-  records.set('layout:v1:person-a', { chats: [{ ...chat, workspaceId: 'team' }] });
+it('reads saved layouts privately and rejects unrelated fields', async () => {
+  expect((await write({ chats: [{ ...chat, unexpected: null }] })).status).toBe(400);
+  records.set('layout:v1:person-a', { chats: [chat] });
   expect(await (await read()).json()).toEqual({ chats: [chat] });
   expect((await read()).headers.get('Cache-Control')).toBe('private, no-store');
 });
