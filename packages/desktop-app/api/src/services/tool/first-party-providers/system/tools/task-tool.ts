@@ -2332,10 +2332,14 @@ export class TaskTool extends BaseTool {
     try {
       const sender = await this.agentManagementService.getAgent(context.agentId);
       const destination = await resolveMessageOrigin({ ...context, agentId, sessionId });
+      const recipient = await this.agentManagementService.getAgent(agentId, {
+        skipProviderHydration: true,
+      });
       const presentation = buildTaskMessagePresentation(
         sender ? { kind: 'agent', id: sender.id, displayName: sender.name } : undefined,
         destination,
-        args.user_summary ?? args.message ?? args.objective
+        args.user_summary ?? args.message ?? args.objective,
+        recipient?.name
       );
       return { ...result, _meta: { ...result._meta, ...presentation } };
     } catch {

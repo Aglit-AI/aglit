@@ -9,20 +9,22 @@ import { TaskMessagePreview } from './TaskMessagePreview';
 jest.mock('../../../../../utils/remoteScopedNavigation', () => ({
   navigateToRemoteScopedChatSession: jest.fn(),
 }));
+jest.mock('../../../../employeeChatLinkNavigation', () => ({
+  navigateEmployeeChatLink: jest.fn(),
+}));
 jest.mock('../../../utils/toolPreview', () => ({
   resolveToolPreviewMetadata: (tool: any) => tool.metadata ?? tool.result?._meta ?? {},
 }));
 const meta = {
   taskMessage: {
-    senderName: 'Agle',
-    destinationLabel: 'AGLI-21',
+    senderName: 'Mike',
+    destinationLabel: 'Agle (AGLI-21)',
     message: 'Please review.\nThanks.',
   },
   navigation: {
     kind: 'chat',
-    path: '/devices/device/workspaces/workspace/chats/review',
+    path: '/employees/device/chats/review',
     deviceId: 'device',
-    workspaceId: 'workspace',
     agentId: 'agle',
     sessionId: 'review',
   },
@@ -39,9 +41,10 @@ const tool = (id: string, timestamp = 2000) =>
 
 it('renders a message bubble with sender, public ticket, body, and scoped navigation', () => {
   const { container } = render(<TaskMessagePreview args={{}} _meta={meta} />);
-  expect(container.textContent).toContain('Agle says to AGLI-21:');
+  expect(container.textContent).toContain('Mike says to Agle (AGLI-21):');
   expect(container.textContent).toContain('Please review.\nThanks.');
   expect(container.querySelector('.lucide-message-circle')).toBeInTheDocument();
+  expect(screen.getByRole('link')).toHaveAttribute('href', '/employees/device/chats/review');
   fireEvent.click(screen.getByRole('link'));
   expect(
     require('../../../../../utils/remoteScopedNavigation').navigateToRemoteScopedChatSession
@@ -64,7 +67,11 @@ it('renders failure honestly and never enables an invalid destination', () => {
   expect(screen.queryByRole('link')).toBeNull();
 });
 it('inserts separate messages chronologically and deduplicates only the same execution', () => {
-  const later = { type: 'message', timestamp: new Date(4000), data: { content: 'Done' } } as any;
+  const later = {
+    type: 'message',
+    timestamp: new Date(4000),
+    data: { content: 'Done' },
+  } as any;
   const first = tool('first'),
     second = tool('second', 3000);
   const entries = addTaskAssignmentEntries([later], [first, first, second]);
@@ -77,7 +84,10 @@ it('inserts separate messages chronologically and deduplicates only the same exe
 it('hydrates a late receipt without overwriting the completed result or missing a cache update', () => {
   const before = { ...tool('first'), metadata: {}, result: 'completed' };
   const fingerprint = fingerprintToolRecord(before);
-  const hydrated = enrichTaskAssignmentSnapshot(before, { ...tool('first'), result: 'pending' });
+  const hydrated = enrichTaskAssignmentSnapshot(before, {
+    ...tool('first'),
+    result: 'pending',
+  });
   expect(hydrated.result).toBe('completed');
   expect(hydrated.metadata).toMatchObject(meta);
   expect(fingerprintToolRecord(hydrated)).not.toBe(fingerprint);

@@ -11,35 +11,38 @@ const text = (value: unknown, limit = 8000): string | undefined =>
 export function buildTaskMessagePresentation(
   author: unknown,
   destination: MessageOrigin | undefined,
-  message: unknown
+  message: unknown,
+  recipientName: unknown
 ): Record<string, unknown> {
   const sender = record(author);
   const origin = record(sender.origin);
   const senderName = text(sender.displayName, 300);
+  const recipient = text(recipientName, 300);
   const body = text(message);
   if (
     sender.kind !== 'agent' ||
     !sender.id ||
     sender.role === 'operator' ||
     !senderName ||
+    !recipient ||
     !body ||
     !destination ||
     (sender.id === destination.agentId && origin.sessionId === destination.sessionId)
   )
     return {};
+  const ticketId = text(destination.ticketId, 300);
   return {
     taskMessage: {
       senderName,
-      destinationLabel: destination.ticketId ?? destination.title,
+      destinationLabel: `${recipient}${ticketId ? ` (${ticketId})` : ''}`,
       message: body,
     } satisfies NonNullable<ToolResultMeta['taskMessage']>,
     navigation: {
       kind: 'chat',
-      path: `/devices/${encodeURIComponent(destination.deviceId)}/workspaces/${encodeURIComponent(destination.workspaceId)}/chats/${encodeURIComponent(destination.sessionId)}`,
+      path: `/employees/${encodeURIComponent(destination.deviceId)}/chats/${encodeURIComponent(destination.sessionId)}`,
       sessionId: destination.sessionId,
       agentId: destination.agentId,
       deviceId: destination.deviceId,
-      workspaceId: destination.workspaceId,
     },
   };
 }
@@ -53,17 +56,27 @@ export function projectTaskMessagePresentation(meta: unknown): Record<string, un
   const message = text(receipt.message);
   if (!senderName || !destinationLabel || !message) return {};
   const nav = record(source.navigation);
-  const fields = ['path', 'sessionId', 'agentId', 'deviceId', 'workspaceId'] as const;
+  const fields = ['path', 'sessionId', 'agentId', 'deviceId'] as const;
   const navigation = Object.fromEntries(fields.map(key => [key, text(nav[key], 1000)]));
+  const workspaceId = text(nav.workspaceId, 1000);
   const validNavigation =
     nav.kind === 'chat' &&
     fields.every(key => navigation[key]) &&
-    (navigation.path ===
-      `/devices/${encodeURIComponent(navigation.deviceId!)}/workspaces/${encodeURIComponent(navigation.workspaceId!)}/chats/${encodeURIComponent(navigation.sessionId!)}` ||
+    ((workspaceId &&
+      navigation.path ===
+        `/devices/${encodeURIComponent(navigation.deviceId!)}/workspaces/${encodeURIComponent(workspaceId)}/chats/${encodeURIComponent(navigation.sessionId!)}`) ||
       navigation.path ===
         `/employees/${encodeURIComponent(navigation.deviceId!)}/chats/${encodeURIComponent(navigation.sessionId!)}`);
   return {
     taskMessage: { senderName, destinationLabel, message },
-    ...(validNavigation ? { navigation: { kind: 'chat', ...navigation } } : {}),
+    ...(validNavigation
+      ? {
+          navigation: {
+            kind: 'chat',
+            ...navigation,
+            ...(workspaceId ? { workspaceId } : {}),
+          },
+        }
+      : {}),
   };
 }
