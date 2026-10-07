@@ -8,6 +8,7 @@ const {
   referenced,
   runtimeStatePaths,
   assertNoCompilerLease,
+  readDurableState,
 } = require('./prune-dev-generations');
 
 test('collects unused builds but preserves open runtimes, rollback builds and embedded session data', () => {
@@ -266,5 +267,74 @@ test('a watcher mapping of compiler source is not an active compiler lease', () 
     });
     assert.equal(results[1].action, 'removed');
     assert.equal(fs.existsSync(old), false);
+  });
+});
+
+test('a pin acquired during final native inspection prevents removal', () => {
+  fixture(({ root, old, options }) => {
+    let validations = 0;
+    let pinned = false;
+    const result = pruneDevGenerations(root, {
+      ...options,
+      validateCandidate: () => {
+        if (++validations === 2) pinned = true;
+      },
+      getDurableReferences: () => (pinned ? JSON.stringify({ path: old }) : ''),
+    });
+    assert.equal(result[1].reason, 'runtime-reference-recheck');
+    assert.equal(fs.existsSync(old), true);
+  });
+});
+
+test('authoritative SQLite selections survive removed legacy supervisor files and refresh', () => {
+  const { DatabaseSync } = require('node:sqlite');
+  fixture(({ root, old, options }) => {
+    const dbPath = path.join(root, 'storage-v2.sqlite');
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec(
+        'CREATE TABLE storage_entries(namespace TEXT, key TEXT, value TEXT, deleted INTEGER)'
+      );
+      db.prepare('INSERT INTO storage_entries VALUES (?, ?, ?, 0)').run(
+        'deploy',
+        'runtime-generations',
+        JSON.stringify({ path: old })
+      );
+      const before = fs.readFileSync(dbPath);
+      assert.equal(referenced(readDurableState(root), old), true);
+      assert.deepEqual(fs.readFileSync(dbPath), before);
+      db.prepare('UPDATE storage_entries SET value = ?').run('{}');
+      let validations = 0;
+      const result = pruneDevGenerations(root, {
+        ...options,
+        getDurableReferences: () => readDurableState(root),
+        validateCandidate: () => {
+          if (++validations === 2)
+            db.prepare('UPDATE storage_entries SET value = ?').run(JSON.stringify({ path: old }));
+        },
+      });
+      assert.equal(result[1].reason, 'runtime-reference-recheck');
+      assert.equal(fs.existsSync(old), true);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+test('legacy namespace pins are read and malformed or unreadable durable storage fails closed', () => {
+  fixture(({ root, old, options }) => {
+    fs.writeFileSync(
+      path.join(root, 'deploy.json'),
+      JSON.stringify({ 'runtime-generations': { path: old } })
+    );
+    assert.equal(referenced(readDurableState(root), old), true);
+    fs.writeFileSync(path.join(root, 'deploy.json'), '{');
+    assert.throws(() => readDurableState(root));
+    fs.unlinkSync(path.join(root, 'deploy.json'));
+    fs.writeFileSync(path.join(root, 'storage-v2.sqlite'), 'invalid database');
+    assert.throws(() =>
+      pruneDevGenerations(root, { ...options, getDurableReferences: () => readDurableState(root) })
+    );
+    assert.equal(fs.existsSync(old), true);
   });
 });

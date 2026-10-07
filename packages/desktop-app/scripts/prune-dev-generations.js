@@ -108,18 +108,71 @@ function runtimeStatePaths(
 
 function durableReferences(stateRoots = []) {
   return runtimeStatePaths(process.platform, process.env, os.homedir(), stateRoots)
-    .map(state => {
-      try {
-        // Malformed supervisor state is unknown protection, not an empty inventory.
-        const content = fs.readFileSync(state, 'utf8');
-        JSON.parse(content);
-        return content;
-      } catch (error) {
-        if (error.code === 'ENOENT') return '';
-        throw error;
-      }
-    })
+    .map(state => readDurableState(path.dirname(path.dirname(state))))
     .join('\n');
+}
+
+function readDurableState(root) {
+  const render = selections =>
+    selections
+      .filter(value => value !== undefined)
+      .map(value => {
+        if (!value || typeof value !== 'object' || Array.isArray(value))
+          throw new Error('Malformed supervisor state; cleanup deferred');
+        return JSON.stringify(value);
+      })
+      .join('\n');
+  const readJson = file => {
+    try {
+      if (fs.statSync(file).size > 16 * 1024 * 1024)
+        throw new Error('Supervisor state exceeds inspection budget');
+      return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (error) {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    }
+  };
+  const selections = [readJson(path.join(root, 'deploy', 'runtime-generations.json'))];
+  const legacy = readJson(path.join(root, 'deploy.json'));
+  if (legacy !== undefined) {
+    if (!legacy || typeof legacy !== 'object' || Array.isArray(legacy))
+      throw new Error('Malformed supervisor namespace; cleanup deferred');
+    selections.push(legacy['runtime-generations']);
+  }
+  const database = path.join(root, 'storage-v2.sqlite');
+  try {
+    fs.statSync(database);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return render(selections);
+  }
+  // Read only the authoritative supervisor key, never enumerate user databases.
+  // Missing native SQLite support, invalid schema or unreadable state fails closed.
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(database, { readOnly: true });
+  try {
+    db.exec('PRAGMA query_only = ON; PRAGMA busy_timeout = 1000');
+    const size = db
+      .prepare(
+        'SELECT length(value) AS bytes FROM storage_entries WHERE namespace = ? AND key = ? AND deleted = 0'
+      )
+      .get('deploy', 'runtime-generations');
+    if (size) {
+      if (!Number.isInteger(size.bytes) || size.bytes > 16 * 1024 * 1024)
+        throw new Error('Supervisor state exceeds inspection budget');
+      const row = db
+        .prepare(
+          'SELECT value FROM storage_entries WHERE namespace = ? AND key = ? AND deleted = 0'
+        )
+        .get('deploy', 'runtime-generations');
+      if (!row || typeof row.value !== 'string' || Buffer.byteLength(row.value) > 16 * 1024 * 1024)
+        throw new Error('Supervisor state changed beyond inspection budget');
+      selections.push(JSON.parse(row.value));
+    }
+  } finally {
+    db.close();
+  }
+  return render(selections);
 }
 
 function referenced(refs, dir, platform = process.platform) {
@@ -263,7 +316,11 @@ function pruneDevGenerations(
         validateCandidate(candidate.dir);
         if (fs.realpathSync(candidate.dir) !== candidate.dir)
           throw new Error('Compiler generation changed into an alias; cleanup deferred');
-        fs.rmSync(candidate.dir, { recursive: true });
+        // Native inspection can take seconds. Refresh selections after it too:
+        // a pin acquired during inspection must prevent removal.
+        if (referenced(freshReferences(), candidate.dir)) reason = 'runtime-reference-recheck';
+        else if (hasRuntimeData(candidate.dir)) reason = 'embedded-runtime-data-recheck';
+        else fs.rmSync(candidate.dir, { recursive: true });
       }
     }
     results.push({
@@ -275,7 +332,13 @@ function pruneDevGenerations(
   return results.concat(protectedEntries);
 }
 
-module.exports = { pruneDevGenerations, referenced, runtimeStatePaths, assertNoCompilerLease };
+module.exports = {
+  pruneDevGenerations,
+  referenced,
+  runtimeStatePaths,
+  assertNoCompilerLease,
+  readDurableState,
+};
 if (require.main === module) {
   const stateRoots = [];
   for (let i = 2; i < process.argv.length; i++) {
