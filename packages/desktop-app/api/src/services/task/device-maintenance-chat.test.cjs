@@ -246,6 +246,48 @@ test('actual final dispatch keeps interrupted and existing task-prefixed chats w
   }
 });
 
+test('actual dispatch result rejects a different or missing chat and foreign agent before rebinding', async () => {
+  const { assertMaintenanceChatArguments } = await policy;
+  const resultStart = source.indexOf(
+    '      const sessionId = getSessionIdFromToolResult(result);',
+    dispatchStart
+  );
+  const resultEnd = source.indexOf('      if (!chatAgentId)', resultStart);
+  assert.ok(resultStart > dispatchStart && resultEnd > resultStart);
+  const resultGuard = stripTypeScriptTypes(source.slice(resultStart, resultEnd));
+  const f = await fixture();
+  for (const sessionId of ['foreign-chat', null, undefined, f.task.chatSessionId]) {
+    for (const agentId of ['foreign-agent', 'assigned-agent']) {
+      let rebound = false;
+      const run = () =>
+        vm.runInNewContext(resultGuard + '\nrebind();', {
+          result: { sessionId, agentId },
+          getSessionIdFromToolResult: r => r.sessionId,
+          getAgentIdFromToolResult: r => r.agentId,
+          configuredTaskAgentId: 'assigned-agent',
+          maintenanceCanonicalTask: f.task,
+          maintenanceOwner: {
+            deviceId: 'device-a',
+            workspaceId: 'workspace-a',
+            agentId: 'assigned-agent',
+          },
+          context: { sessionId: f.task.chatSessionId },
+          assertMaintenanceChatArguments,
+          rebind: () => {
+            rebound = true;
+          },
+        });
+      if (sessionId === f.task.chatSessionId && agentId === 'assigned-agent') {
+        run();
+        assert.equal(rebound, true);
+      } else {
+        assert.throws(run, /Maintenance/);
+        assert.equal(rebound, false);
+      }
+    }
+  }
+});
+
 test('foreign durable chat/task rows fail before reconciliation for waiting, running and terminal states', async () => {
   for (const state of [
     'waiting',

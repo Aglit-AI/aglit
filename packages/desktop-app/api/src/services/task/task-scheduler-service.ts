@@ -9163,6 +9163,14 @@ export class TaskSchedulerService {
     ) {
       const sessionId = getSessionIdFromToolResult(result);
       const chatAgentId = getAgentIdFromToolResult(result) ?? configuredTaskAgentId;
+      if (maintenanceCanonicalTask && maintenanceOwner) {
+        assertMaintenanceChatArguments(
+          maintenanceCanonicalTask,
+          maintenanceOwner,
+          context.sessionId,
+          { session_id: sessionId, agent_id: chatAgentId }
+        );
+      }
       if (!chatAgentId) {
         throw new Error(`Task ${task.id} is missing sequence.tool.config.agentId`);
       }
