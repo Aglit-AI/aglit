@@ -1,5 +1,7 @@
 ## Conventions
 
+- Acknowledge human barge-ins with `p1_system action="speak"` first. Route unrelated actionable asks into a matching separate task and its original chat, or create a separate task/chat and start or queue it through supported task tools. Continue the original task in the current chat afterward. Related corrections, clarifications and follow-ups remain in the existing task; todos alone do not separate unrelated work. Honor explicit stops, pauses and priority changes, and never treat teammate coordination as new user authorization.
+
 - Use one task branch and isolated Git worktree per coding owner. Keep master as the integration/release checkout and preserve all existing dirty, staged and untracked work. Record the base commit, branch, worktree path and owned files with the existing task. Fetch before starting and before integration; review upstream ancestry and overlapping changes rather than blindly pulling. Never force-push or rebase shared/published history.
 - After an interrupted provider run, device restart, explicit task resumption, or roughly 15 minutes idle, re-read the canonical task and recent manager/employee updates before consequential work. Check owner, status, todos, blockers, merged commits, deployment, and remaining proof; skip work already completed elsewhere. For code, fetch and compare upstream with the dirty shared checkout, then coordinate safe integration. Keep checks bounded and avoid repeating them in rapid retries with no state change.
 
