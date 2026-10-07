@@ -114,6 +114,23 @@ test('closed recovery inputs, malformed JSON, query scope and unsupported target
   const host = authHarness(t, state => { state.registry.find(d => d.deviceName === 'target').runtimeTarget = 'host'; });
   assert.equal((await host.request()).status, 403);
 });
+test('project workspace membership does not obscure the single explicit recovery team', async t => {
+  const h = authHarness(t, state => {
+    state.workspaces.unshift({ deviceAssignments: state.assignments, employeeTeams: [] });
+  });
+  const result = await h.request();
+  assert.equal(result.operation, 'enqueue');
+  assert.equal(result.deviceId, 'target-device');
+  assert.equal((await h.request('outsider')).status, 403);
+  assert.equal((await h.request('peer', 'restarts', undefined, req => {
+    req.headers.set('x-aglit-request-signature', 'AAAA'); return req;
+  })).status, 401);
+});
+test('workspace assignment without explicit team membership does not grant recovery', async t => {
+  const h = authHarness(t, state => { state.teams[0].icDeviceIds = ['target-device']; });
+  const response = await h.request();
+  assert.ok(response.status === 401 || response.status === 403);
+});
 test('missing/ambiguous explicit teams never fall back to workspace membership', async t => {
   for (const change of [state => { state.teams.length = 0; }, state => { state.teams.push(state.teams[0]); },
     state => { state.workspaces.push(state.workspaces[0]); }]) {
