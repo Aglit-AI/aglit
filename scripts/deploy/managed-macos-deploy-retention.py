@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import urllib.parse
 
 
 GENERATION = re.compile(r"deploy-\d{8}-\d{6}-[A-Za-z0-9._-]+$")
@@ -204,11 +205,15 @@ def signed_bundle_identity(app):
 
 
 def read_supervisor_status(port):
-    config = json.loads((Path.home() / 'Library/Application Support/Aglit AI/ipc/sdk-token.json').read_text())
-    token = config.get('token') or config.get('sdkToken')
-    if not token or not 1 <= port <= 65535:
+    config = json.loads((Path.home() / 'Library/Application Support/Aglit AI/ipc/sdk-ipc.json').read_text())
+    token = config.get('token')
+    base = config.get('httpBaseUrl') or ''
+    parsed = urllib.parse.urlparse(base)
+    if (not token or parsed.scheme != 'http'
+            or parsed.hostname not in ('127.0.0.1', 'localhost', '::1')
+            or parsed.username or parsed.password or parsed.query or parsed.fragment):
         raise RuntimeError('Local authenticated supervisor transport is unavailable')
-    request = urllib.request.Request(f'http://127.0.0.1:{port}/__aglit/deploy/status',
+    request = urllib.request.Request(urllib.parse.urljoin(base, '__aglit/deploy/status'),
                                     headers={'x-aglit-sdk-authorization': token})
     with urllib.request.urlopen(request, timeout=15) as response:
         return json.load(response)
@@ -296,6 +301,83 @@ def recover_stale_markers(root, slug, app_path, status, expected_id, *,
         marker.parent.mkdir(parents=True, exist_ok=True)
         target = app_path if marker.parent.name == 'current' else snapshot
         atomic_write(marker, (str(target) + '\n').encode())
+    return str(snapshot)
+
+
+def repair_missing_rollback(root, slug, status, expected_id, *,
+                            get_status, verify=signed_bundle_identity):
+    """Restore only an independently signed restart copy; never finalize promotion.
+
+    A historical receipt may verify this one deleted payload while other retirements
+    remain pending. Current, cleanup receipts, processes and generations are untouched.
+    Caller holds the retention lock and supplies authenticated live status.
+    """
+    root = Path(root).absolute()
+    if root.resolve() != root or not re.fullmatch(r'[A-Za-z0-9._-]+', slug):
+        raise RuntimeError('Rollback repair requires canonical storage and marker scope')
+    rollback = root / 'rollback' / (slug + '.app-path')
+    if rollback.is_symlink() or rollback.parent.resolve() != rollback.parent or not rollback.is_file():
+        raise RuntimeError('Rollback repair requires an existing regular marker')
+    original = rollback.read_bytes()
+    missing = Path(original.decode().strip())
+    missing_id = immutable_generation_id(root, missing)
+    if (not missing_id or missing.parent.exists() or missing.parent.is_symlink()
+            or missing.parent.parent.resolve() != missing.parent.parent):
+        raise RuntimeError('Rollback payload is not an entirely disappeared immutable generation')
+
+    def assert_source(value):
+        supervisor = (value or {}).get('supervisor') or {}
+        generations = supervisor.get('generations') or {}
+        active = generations.get(expected_id) or {}
+        app = Path(active.get('appPath') or '')
+        health = active.get('lastHealth') or {}
+        if (supervisor.get('activeGenerationId') != expected_id or active.get('status') != 'ready'
+                or not immutable_generation_id(root, app) or app.resolve() != app
+                or any(health.get(key) is not True for key in ('ok', 'mainOk', 'remoteOk'))):
+            raise RuntimeError('Rollback repair requires the exact healthy immutable active app')
+        proved = any(
+            missing_id in (generation.get('deployCleanup') or {}).get('generationIds', [])
+            and missing_id in (generation.get('deployCleanup') or {}).get('verifiedGenerationIds', [])
+            for generation in generations.values())
+        if not proved:
+            raise RuntimeError('Disappeared rollback lacks verified retirement evidence')
+        if rollback.read_bytes() != original or missing.parent.exists() or missing.parent.is_symlink():
+            raise RuntimeError('Rollback state changed during repair')
+        return app
+
+    app = assert_source(status)
+    if assert_source(get_status()) != app:
+        raise RuntimeError('Active recovery source changed')
+    identity = verify(app)
+    generation_id = immutable_generation_id(root, app)
+    recovery = root / 'recovery' / generation_id
+    if recovery.resolve() != recovery:
+        raise RuntimeError('Recovery storage must not contain symlink ancestors')
+    recovery.mkdir(parents=True, exist_ok=True)
+    snapshot = recovery / 'Aglit AI.app'
+    if snapshot.is_symlink():
+        raise RuntimeError('Recovery payload must not be a symlink')
+    if not snapshot.exists():
+        temporary = recovery / ('.copy-' + str(os.getpid()))
+        if temporary.exists() or temporary.is_symlink():
+            raise RuntimeError('Recovery copy already exists; inspect before retrying')
+        try:
+            shutil.copytree(app, temporary, symlinks=True)
+            if verify(temporary) != identity or verify(app) != identity:
+                raise RuntimeError('Recovery payload changed while copying')
+            os.rename(temporary, snapshot)
+        finally:
+            if temporary.exists():
+                shutil.rmtree(temporary)
+    if verify(snapshot) != identity or assert_source(get_status()) != app:
+        raise RuntimeError('Recovery source or signed snapshot changed')
+    atomic_write(recovery / 'receipt.json', json.dumps({
+        'generationId': generation_id, 'sourceGenerationId': expected_id,
+        'sourceAppPath': str(app), 'replacedRollbackGenerationId': missing_id,
+        **identity}).encode())
+    if assert_source(get_status()) != app or verify(app) != identity:
+        raise RuntimeError('Active recovery source changed before marker commit')
+    atomic_write(rollback, (str(snapshot) + '\n').encode())
     return str(snapshot)
 
 
@@ -622,6 +704,8 @@ def main():
     parser.add_argument('--recover-stale-markers', action='store_true',
                         help='Preserve a signed active recovery snapshot before repairing deleted markers')
     parser.add_argument('--supervisor-port', type=int, default=49118)
+    parser.add_argument('--repair-missing-rollback', action='store_true',
+                        help='Restore only a signed rollback copy from authenticated live retirement evidence')
     parser.add_argument("--apply", action="store_true", help="Delete eligible bundles; default is dry run")
     parser.add_argument("--keep", type=int, default=1)
     parser.add_argument("--min-age-seconds", type=int, default=3600)
@@ -638,10 +722,16 @@ def main():
         help="Allow collection while the guest deploy lock is held (pre-stage reclaim only)",
     )
     args = parser.parse_args()
+    if args.repair_missing_rollback:
+        if (not args.slug or not args.expected_active_id or args.record_current_app
+                or args.promotion_status_base64 or args.recover_stale_markers or args.apply
+                or args.scheduled or args.during_deploy or args.demo_source_audit_base64
+                or args.include_retired_artifacts or args.install_schedule_source_base64):
+            parser.error('Rollback-only repair requires slug and expected ID and cannot promote or prune')
     if args.recover_stale_markers and not (args.record_current_app and args.promotion_status_base64
                                           and args.expected_active_id):
         parser.error('Marker recovery requires exact verified promotion status and current app')
-    if args.promotion_status_base64 or args.expected_active_id:
+    if not args.repair_missing_rollback and (args.promotion_status_base64 or args.expected_active_id):
         if (not args.record_current_app or not args.promotion_status_base64
                 or not args.expected_active_id):
             parser.error("Promotion receipt and expected ID require --record-current-app and each other")
@@ -669,6 +759,7 @@ def main():
     with (root / ".generation-retention.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.record_current_app:
+            # Promotion still requires the original exact complete cleanup receipt.
             if not args.slug or args.apply or args.during_deploy or args.demo_source_audit_base64 or args.include_retired_artifacts:
                 parser.error("--record-current-app requires --slug and cannot prune")
             status = (json.loads(base64.b64decode(args.promotion_status_base64, validate=True))
@@ -679,6 +770,12 @@ def main():
                                       get_status=lambda: read_supervisor_status(args.supervisor_port))
             record_current(root, args.slug, args.record_current_app,
                            promotion_status=status, expected_active_id=args.expected_active_id)
+            return
+        if args.repair_missing_rollback:
+            get_status = lambda: read_supervisor_status(args.supervisor_port)
+            snapshot = repair_missing_rollback(root, args.slug, get_status(),
+                                               args.expected_active_id, get_status=get_status)
+            print(json.dumps({'rollbackSnapshot': snapshot, 'promotionFinalized': False}))
             return
         source_audit = None
         if args.demo_source_audit_base64:
