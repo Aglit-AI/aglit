@@ -15,6 +15,7 @@
  * - get_active_count: Count task runs currently starting or running and return queue guidance
  */
 
+import { buildTaskMessagePresentation } from '../../../../chat/task-message-presentation';
 import {
   CallToolResult,
   buildTaskChatRouteLink,
@@ -1148,7 +1149,11 @@ export class TaskTool extends BaseTool {
         case 'clone':
           return await this.cloneTask(scopedArgs);
         case 'continue':
-          return await this.continueTask(scopedArgs, context);
+          return await this.withMessagePresentation(
+            await this.continueTask(scopedArgs, context),
+            scopedArgs,
+            context
+          );
         case 'summarize_workspace':
           return await this.summarizeWorkspace(scopedArgs, context);
         case 'list':
@@ -2314,6 +2319,43 @@ export class TaskTool extends BaseTool {
   // ─────────────────────────────────────────────────────────────
   // CONTINUE
   // ─────────────────────────────────────────────────────────────
+
+  private async withMessagePresentation(
+    result: CallToolResult,
+    args: Record<string, unknown>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const outcome = result._meta?.result as Record<string, unknown> | undefined;
+    if (
+      result.isError ||
+      outcome?.followUpQueued !== true ||
+      !context?.agentId ||
+      !this.agentManagementService ||
+      context.metadata?.userInitiated === true
+    ) return result;
+    const sessionId = outcome.selectedChatSessionId;
+    const execution = outcome.execution as { agentId?: string } | undefined;
+    const candidate = (outcome.candidates as Array<{ taskId?: string; agentId?: string }> | undefined)
+      ?.find(entry => entry.taskId === outcome.selectedTaskId);
+    const agentId = execution?.agentId ?? candidate?.agentId;
+    if (
+      typeof sessionId !== 'string' ||
+      !agentId ||
+      (agentId === context.agentId && sessionId === context.sessionId)
+    ) return result;
+    try {
+      const sender = await this.agentManagementService.getAgent(context.agentId);
+      const destination = await resolveMessageOrigin({ ...context, agentId, sessionId });
+      const presentation = buildTaskMessagePresentation(
+        sender ? { kind: 'agent', id: sender.id, displayName: sender.name } : undefined,
+        destination,
+        args.user_summary ?? args.message ?? args.objective
+      );
+      return { ...result, _meta: { ...result._meta, ...presentation } };
+    } catch {
+      return result;
+    }
+  }
 
   private async continueTask(
     args: TaskToolArgs,

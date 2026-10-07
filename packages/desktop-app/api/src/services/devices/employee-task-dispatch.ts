@@ -40,6 +40,7 @@ import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { RemoteAccessService } from '../remote/remote-access-service';
 import { resolveMessageOrigin } from '../chat/message-origin-runtime';
+import { buildTaskMessagePresentation } from '../chat/task-message-presentation';
 import { TaskService } from '../task/task-service';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
@@ -846,7 +847,10 @@ export async function executeEmployeeTaskOperation(
         context.agentId
       );
   }
-  const employeeSessionId = canonicalManagerTask?.delegatedExecution?.sessionId;
+  const continuationOutcome = outcome as Record<string, unknown> | undefined;
+  const employeeSessionId = canonicalManagerTask?.delegatedExecution?.sessionId ??
+    (typeof continuationOutcome?.selectedChatSessionId === 'string'
+      ? continuationOutcome.selectedChatSessionId : undefined);
   const navigation =
     !result.isError && employeeSessionId
       ? {
@@ -858,6 +862,23 @@ export async function executeEmployeeTaskOperation(
           workspaceId: reference.delegation.workspaceId,
         }
       : undefined;
+  const messagePresentation =
+    args.action === 'continue' && !result.isError && continuationOutcome?.followUpQueued === true &&
+    managerProfile?.name && employeeSessionId
+      ? buildTaskMessagePresentation(
+          { kind: 'agent', id: manager.agentId, displayName: managerProfile.name },
+          {
+            kind: 'task',
+            title: reference.handoff?.task_name ?? 'Task',
+            ticketId: reference.delegation.canonicalTicketId,
+            sessionId: employeeSessionId,
+            agentId: reference.delegation.agentId,
+            deviceId: reference.delegation.targetDeviceId,
+            workspaceId: reference.delegation.workspaceId,
+          },
+          args.user_summary ?? args.message ?? args.objective
+        )
+      : {};
   return {
     ...result,
     content: [
@@ -867,7 +888,7 @@ export async function executeEmployeeTaskOperation(
       },
       ...(Array.isArray(result.content) ? result.content : []),
     ],
-    _meta: { ...result._meta, employeeTask: reference, ...(navigation ? { navigation } : {}) },
+    _meta: { ...result._meta, employeeTask: reference, ...(navigation ? { navigation } : {}), ...messagePresentation },
   };
 }
 

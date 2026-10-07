@@ -61,6 +61,7 @@ import {
 } from '../timelineModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { TaskAssignmentPreview } from '../tools/response/system/TaskAssignmentPreview';
+import { TaskMessagePreview } from '../tools/response/system/TaskMessagePreview';
 import { resolveToolPreviewMetadata } from '../utils/toolPreview';
 import { formatToolReasonText, resolveToolReason } from '../utils/toolReason';
 import {
@@ -1609,7 +1610,7 @@ export function buildTimelineItems(
 }
 
 export interface TextChatTimelineItem {
-  type: 'message' | 'task-assignment';
+  type: 'message' | 'task-assignment' | 'task-message';
   timestamp: Date;
   data: any;
 }
@@ -3741,6 +3742,15 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     item: TextChatTimelineItem,
     index: number
   ): React.JSX.Element | null => {
+    if (item.type === 'task-message') {
+      const tool = item.data as ToolExecutionRecord;
+      return (
+        <div className="px-1 sm:px-3" data-task-message-entry>
+          <TaskMessagePreview args={tool.arguments} result={tool.result}
+            _meta={resolveToolPreviewMetadata(tool)} isError={tool.isError} />
+        </div>
+      );
+    }
     if (item.type === 'task-assignment') {
       const tool = item.data as ToolExecutionRecord;
       return (

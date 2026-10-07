@@ -1,9 +1,11 @@
 import type { ToolExecutionRecord } from '@aglit-ai/types';
-import type { TextChatTimelineItem } from './TextChatTimeline';
-import { selectTaskAssignments } from '../tools/response/system/TaskAssignmentPreview';
-import { resolveToolExecutionKey } from '../toolIdentifiers';
+
 import { resolveToolTimelineTimestamp } from '../timelineModel';
+import { resolveToolExecutionKey } from '../toolIdentifiers';
+import { selectTaskAssignments } from '../tools/response/system/TaskAssignmentPreview';
+import { isTaskMessage } from '../tools/response/system/TaskMessagePreview';
 import { resolveToolReason } from '../utils/toolReason';
+import type { TextChatTimelineItem } from './TextChatTimeline';
 import { isWaitPreviewExecution } from './WaitPreviewBadge';
 
 /** Activity entries come from this session's real task executions, never employee history. */
@@ -12,7 +14,16 @@ export function addTaskAssignmentEntries(
   tools: ToolExecutionRecord[]
 ): TextChatTimelineItem[] {
   const assignments = selectTaskAssignments(tools, tools);
+  const seenMessages = new Set<string>();
+  const messages = tools.filter(tool => {
+    if (!isTaskMessage(tool)) return false;
+    const key = resolveToolExecutionKey(tool, 'task-message');
+    if (seenMessages.has(key)) return false;
+    seenMessages.add(key);
+    return true;
+  });
   const assignmentTimes = assignments
+    .concat(messages)
     .map(tool => new Date(tool.timestamp).getTime())
     .filter(Number.isFinite);
   // Detached tools can be attached to an older thought in the same user turn.
@@ -45,6 +56,11 @@ export function addTaskAssignmentEntries(
     if (!Number.isFinite(timestamp.getTime())) continue;
     const entry: TextChatTimelineItem = { type: 'task-assignment', timestamp, data: tool };
     insert(entry);
+  }
+  for (const tool of messages) {
+    const timestamp = new Date(tool.timestamp);
+    if (!Number.isFinite(timestamp.getTime())) continue;
+    insert({ type: 'task-message', timestamp, data: tool });
   }
   for (const tool of waits) {
     const timestamp = new Date(resolveToolTimelineTimestamp(tool));

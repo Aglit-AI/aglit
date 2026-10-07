@@ -57,6 +57,12 @@ export interface AglitToolRequestMeta extends RequestMeta {
  * is set. System tools that don't produce streams should use "system" as windowId.
  */
 export interface ToolResultMeta {
+  /** Audited cross-chat message receipt; routing and sender identity are backend-owned. */
+  taskMessage?: {
+    senderName: string;
+    destinationLabel: string;
+    message: string;
+  };
   /** Backend receipt rendered as a persistent task card on web and mobile. */
   employeeTask?: {
     handoff?: EmployeeTaskHandoffMetadata;

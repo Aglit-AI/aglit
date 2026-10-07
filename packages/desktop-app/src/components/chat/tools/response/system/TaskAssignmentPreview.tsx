@@ -1,10 +1,11 @@
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 import { GitBranch } from 'lucide-react';
 
-import { ToolPreviewDestination } from '../../../shared/ToolPreviewDestination';
+import { TaskActivityCard } from '../../../shared/TaskActivityCard';
 import { normalizeToolIdentifier } from '../../../toolIdentifiers';
 import { resolveToolPreviewMetadata } from '../../../utils/toolPreview';
 import type { ToolResponseProps } from '../../shared';
+import { isTaskMessage } from './TaskMessagePreview';
 
 const record = (value: unknown): Record<string, any> =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, any>) : {};
@@ -13,6 +14,7 @@ const text = (value: unknown): string | undefined =>
 const isTaskUpdate = (action: unknown): boolean =>
   action === 'update' || action === 'continue' || action === 'pause_until';
 export const isTaskAssignment = (tool: ToolExecutionRecord): boolean =>
+  !isTaskMessage(tool) &&
   ['p1_task', 'p1_employee'].includes(
     normalizeToolIdentifier(String(tool.toolId ?? tool.toolName))
   ) &&
@@ -106,40 +108,34 @@ export function TaskAssignmentPreview({
     text(stateContent);
   const updateIdentity = [ticket, title === 'Task' ? undefined : title].filter(Boolean).join(': ');
   return (
-    <ToolPreviewDestination
-      navigation={isError ? null : meta.navigation}
-      className="flex items-start gap-1.5 rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] leading-relaxed text-foreground transition-colors hover:bg-muted/50"
-    >
-      <GitBranch size={12} className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden />
-      <div className="min-w-0 break-words">
+    <TaskActivityCard icon={GitBranch} navigation={isError ? null : meta.navigation}>
+      <span>
+        {update
+          ? isError
+            ? `${manager} couldn't update${updateIdentity ? ` ${updateIdentity}` : ' task'}`
+            : response
+              ? `${manager} updated${updateIdentity ? ` ${updateIdentity}` : ' task'}${
+                  updateContent ? `: ${updateContent}` : ''
+                }`
+              : `${manager} is updating${updateIdentity ? ` ${updateIdentity}` : ' task'}${
+                  updateContent ? `: ${updateContent}` : ''
+                }`
+          : isError
+            ? `${manager} couldn't assign ${employee}`
+            : response
+              ? `${manager} assigned ${employee}`
+              : `${manager} is assigning ${employee}`}
+      </span>
+      {!update ? (
         <span>
-          {update
-            ? isError
-              ? `${manager} couldn't update${updateIdentity ? ` ${updateIdentity}` : ' task'}`
-              : response
-                ? `${manager} updated${updateIdentity ? ` ${updateIdentity}` : ' task'}${
-                    updateContent ? `: ${updateContent}` : ''
-                  }`
-                : `${manager} is updating${updateIdentity ? ` ${updateIdentity}` : ' task'}${
-                    updateContent ? `: ${updateContent}` : ''
-                  }`
-            : isError
-              ? `${manager} couldn't assign ${employee}`
-              : response
-                ? `${manager} assigned ${employee}`
-                : `${manager} is assigning ${employee}`}
+          {' '}
+          · {ticket ? `${ticket}: ` : ''}
+          {title}
         </span>
-        {!update ? (
-          <span>
-            {' '}
-            · {ticket ? `${ticket}: ` : ''}
-            {title}
-          </span>
-        ) : null}
-        {meta.navigation && !isError ? (
-          <span className="ml-1.5 font-medium underline underline-offset-2">Open task chat</span>
-        ) : null}
-      </div>
-    </ToolPreviewDestination>
+      ) : null}
+      {meta.navigation && !isError ? (
+        <span className="ml-1.5 font-medium underline underline-offset-2">Open task chat</span>
+      ) : null}
+    </TaskActivityCard>
   );
 }

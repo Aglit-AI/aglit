@@ -43,6 +43,7 @@ import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus
 import { TimelinePreviewViewport } from '../tool-previews/TimelinePreviewViewport';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { isTaskAssignment } from '../tools/response/system/TaskAssignmentPreview';
+import { isTaskMessage } from '../tools/response/system/TaskMessagePreview';
 import { ChatCard, getChatCardBubbleClass } from './ChatCard';
 import { MessageOriginLink } from './MessageOriginLink';
 import { TimelineToolTransition } from './TimelineToolTransition';
@@ -949,6 +950,7 @@ export const MessageItem = memo(function MessageItem({
       if (
         candidate &&
         !isTaskAssignment(candidate) &&
+        !isTaskMessage(candidate) &&
         !isWaitPreviewExecution(candidate) &&
         (!isFinalMessage || isPersistentFilePreviewExecution(candidate)) &&
         hasMeaningfulInlineFormattedPreview(candidate)

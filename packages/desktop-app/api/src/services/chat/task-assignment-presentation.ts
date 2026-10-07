@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { projectEmployeeRosterPresentation } from './employee-roster-presentation';
+import { projectTaskMessagePresentation } from './task-message-presentation';
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -16,7 +17,7 @@ const strings = (value: unknown, keys: string[]) =>
 
 /** Bounded backend presentation, excluding nested results, task prompts, and requester data. */
 export function projectTaskAssignmentPresentation(meta: unknown): Record<string, unknown> {
-  const roster = projectEmployeeRosterPresentation(meta);
+  const roster = { ...projectEmployeeRosterPresentation(meta), ...projectTaskMessagePresentation(meta) };
   const employeeTask = record(record(meta).employeeTask);
   const handoff = strings(employeeTask.handoff, [
     'task_id',
