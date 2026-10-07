@@ -26,6 +26,9 @@ test('collects unused builds but preserves open runtimes, rollback builds and em
       keep: 1,
       now: 10000000,
       getReferences: () => dirs[2] + '/desktop-app/main.js',
+      getControllerReference: () => '',
+      getDurableReferences: () => '',
+      validateCandidate: () => {},
     });
     assert.equal(results.filter(result => result.action === 'removed').length, 1);
     assert.equal(fs.existsSync(dirs[0]), false);
@@ -48,6 +51,9 @@ test('a new runtime reference between inventory and deletion prevents collection
       keep: 1,
       now: Date.now(),
       getReferences: () => (++scans === 1 ? '' : old + '/runtime/node'),
+      getControllerReference: () => '',
+      getDurableReferences: () => '',
+      validateCandidate: () => {},
     });
     assert.equal(result[1].reason, 'runtime-reference-recheck');
     assert.equal(fs.existsSync(old), true);
@@ -71,6 +77,8 @@ test('preserves an adopted controller referenced by the active launcher', () => 
       getReferences: () => '',
       getControllerReference: () =>
         path.join(old, 'desktop-app', 'electron', 'runtime-supervisor.js'),
+      getDurableReferences: () => '',
+      validateCandidate: () => {},
     });
     assert.equal(result[1].reason, 'runtime-reference');
     assert.equal(fs.existsSync(old), true);
@@ -292,6 +300,7 @@ test('authoritative SQLite selections survive removed legacy supervisor files an
     const dbPath = path.join(root, 'storage-v2.sqlite');
     const db = new DatabaseSync(dbPath);
     try {
+      db.exec('PRAGMA journal_mode = WAL');
       db.exec(
         'CREATE TABLE storage_entries(namespace TEXT, key TEXT, value TEXT, deleted INTEGER)'
       );
@@ -303,6 +312,9 @@ test('authoritative SQLite selections survive removed legacy supervisor files an
       const before = fs.readFileSync(dbPath);
       assert.equal(referenced(readDurableState(root), old), true);
       assert.deepEqual(fs.readFileSync(dbPath), before);
+      db.prepare('UPDATE storage_entries SET deleted = 1').run();
+      assert.equal(referenced(readDurableState(root), old), false);
+      db.prepare('UPDATE storage_entries SET deleted = 0').run();
       db.prepare('UPDATE storage_entries SET value = ?').run('{}');
       let validations = 0;
       const result = pruneDevGenerations(root, {
