@@ -475,7 +475,6 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
               >
                 {project?.isSelf ? <ProjectHeaderIcon project={project} /> : taskIcon ? <TaskHeaderIcon icon={taskIcon} /> : null}
                 {isWindowed ? <HoverScrollTitle className="flex-1">{subtitleText}</HoverScrollTitle> : <span className="min-w-0 truncate">{subtitleText}</span>}
-                {headerStar}
                 {normalizedTaskId ? (
                   <>
                     {project && !project.isSelf ? (
@@ -496,6 +495,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
         </div>
 
         <div className="flex items-center gap-2">
+          {headerStar}
           {/* Memory button */}
           {showMemoryButton ? (
             <button
