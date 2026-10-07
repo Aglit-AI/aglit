@@ -231,6 +231,9 @@ importers:
       isomorphic-git:
         specifier: ^1.34.0
         version: 1.37.6
+      jsdom:
+        specifier: ^20.0.3
+        version: 20.0.3
       katex:
         specifier: ^0.16.25
         version: 0.16.45
@@ -327,6 +330,9 @@ importers:
       remark-math:
         specifier: ^6.0.0
         version: 6.0.0
+      remark-parse:
+        specifier: ^11.0.0
+        version: 11.0.0
       semver:
         specifier: ^7.7.3
         version: 7.7.4
@@ -345,6 +351,9 @@ importers:
       undici:
         specifier: 7.29.0
         version: 7.29.0
+      unified:
+        specifier: ^11.0.5
+        version: 11.0.5
       ws:
         specifier: 8.21.0
         version: 8.21.0
@@ -657,6 +666,9 @@ importers:
       isomorphic-git:
         specifier: ^1.34.0
         version: 1.37.6
+      jsdom:
+        specifier: ^20.0.3
+        version: 20.0.3
       katex:
         specifier: ^0.16.25
         version: 0.16.45
@@ -753,6 +765,9 @@ importers:
       remark-math:
         specifier: ^6.0.0
         version: 6.0.0
+      remark-parse:
+        specifier: ^11.0.0
+        version: 11.0.0
       semver:
         specifier: ^7.7.3
         version: 7.7.4
@@ -771,6 +786,9 @@ importers:
       undici:
         specifier: 7.29.0
         version: 7.29.0
+      unified:
+        specifier: ^11.0.5
+        version: 11.0.5
       zustand:
         specifier: ^5.0.8
         version: 5.0.13(@types/react@19.2.6)(immer@11.1.7)(react@19.2.8)(use-sync-external-store@1.6.0(react@19.2.8))

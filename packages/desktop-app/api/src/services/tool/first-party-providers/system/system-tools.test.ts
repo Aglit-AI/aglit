@@ -327,6 +327,34 @@ function createProviderWithStubs(options?: {
   ) as TestSystemToolsProvider;
 }
 
+describe('SystemToolsProvider reply markup validation', () => {
+  it.each([
+    ['math', '\\frac{a}', 'x^2'],
+    ['mermaid', 'sequenceDiagram\nAlice broken', 'sequenceDiagram\nAlice->>Bob: hello'],
+  ])('rejects invalid %s before reply side effects and permits a corrected retry', async (kind, invalid, valid) => {
+    const getAgent = jest.fn().mockResolvedValue(null);
+    const provider = createProviderWithStubs({ agentService: { getAgent } });
+    // Stop at the next existing guard so this boundary check cannot deliver a test reply.
+    const attachments = jest.spyOn(provider as any, 'normalizeRespondToUserAttachments')
+      .mockReturnValue({ error: 'Reached attachment validation' });
+    const fence = (value: string) => '~~~' + kind + '\n' + value + '\n~~~';
+    const rejected = await provider.executeTool('p1_system', {
+      action: 'respond_to_user', finalMessage: fence(invalid),
+    });
+    expect(rejected.isError).toBe(true);
+    expect(JSON.stringify(rejected.content)).toContain('Invalid ' + kind + ' markup');
+    expect(attachments).not.toHaveBeenCalled();
+    expect(getAgent).not.toHaveBeenCalled();
+
+    const corrected = await provider.executeTool('p1_system', {
+      action: 'respond_to_user', finalMessage: fence(valid),
+    });
+    expect(JSON.stringify(corrected.content)).toContain('Reached attachment validation');
+    expect(attachments).toHaveBeenCalledTimes(1);
+    expect(getAgent).not.toHaveBeenCalled();
+  });
+});
+
 describe('SystemToolsProvider completion proof follow-up', () => {
   it('passes a scoped proof recording to task verification', async () => {
     const provider = createProviderWithStubs();
