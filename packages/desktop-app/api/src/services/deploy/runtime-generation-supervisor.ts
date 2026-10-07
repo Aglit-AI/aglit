@@ -1474,10 +1474,13 @@ const ORPHAN_GENERATION_PROFILE_REAP_INTERVAL_MS = 15 * 60 * 1000;
 let lastOrphanGenerationProfileReapAt = 0;
 
 const removePathRecursive = async (targetPath: string): Promise<void> => {
+  // Bundle retirement must remove physical app.asar files, not traverse Electron's
+  // virtual archive directories. Copying bundles uses this same unpatched boundary.
+  const diskFs: typeof fs = process.versions.electron ? require('original-fs') : fs;
   let lastError: unknown = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      await fs.promises.rm(targetPath, { recursive: true, force: true });
+      await diskFs.promises.rm(targetPath, { recursive: true, force: true });
       return;
     } catch (error) {
       lastError = error;
