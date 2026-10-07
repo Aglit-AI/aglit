@@ -130,6 +130,26 @@ describe('voice recognition to chat callback', () => {
     unmount();
     expect(calls[0].stop).toHaveBeenCalled();
   });
+  it('ignores sound markers and hesitation while preserving commands and sung syllables', async () => {
+    const turn = jest.fn();
+    const { result, unmount } = renderHook(() =>
+      useOAuthRealtimeVoice({
+        agentId: 'employee',
+        sessionId: 'chat-one',
+        onRealtimeTurn: turn,
+      })
+    );
+    await act(async () => {
+      await result.current.startRecording();
+    });
+    act(() => {
+      for (const text of ['[sniff', '[chuckle]', 'Um', 'uh, um', 'stop', 'do do do-do do']) {
+        calls[0].emit({ type: 'request', text });
+      }
+    });
+    expect(turn.mock.calls).toEqual([['stop'], ['do do do-do do']]);
+    unmount();
+  });
   it('keeps a call and both completed messages in its window while other chat windows rerender', async () => {
     const mikeHandler = jest.fn(),
       otherMikeHandler = jest.fn(),

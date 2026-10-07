@@ -11,17 +11,15 @@ import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 type Choice = components['schemas']['PublicApiChatStarChoice'];
 type Ref = Omit<Choice, 'starred'>;
 export const chatStarIdentity = (ref: Ref): string =>
-  JSON.stringify([ref.workspaceId, ref.deviceId, ref.agentId, ref.sessionId]);
+  JSON.stringify([ref.deviceId, ref.agentId, ref.sessionId]);
 export const resolveChatStarRef = (
   summary: P1ChatConversationSummary,
-  fallback: { workspaceId?: string | null; deviceId?: string | null }
+  fallback: { deviceId?: string | null }
 ): Ref | null => {
   const context = summary.sessionContext as Record<string, unknown> | undefined;
-  const workspaceId =
-    typeof context?.workspaceId === 'string' ? context.workspaceId : fallback.workspaceId;
   const deviceId = typeof context?.deviceId === 'string' ? context.deviceId : fallback.deviceId;
-  return workspaceId && deviceId && summary.agentId && summary.id
-    ? { workspaceId, deviceId, agentId: summary.agentId, sessionId: summary.id }
+  return deviceId && summary.agentId && summary.id
+    ? { deviceId, agentId: summary.agentId, sessionId: summary.id }
     : null;
 };
 export const isChatStarred = (
@@ -46,7 +44,7 @@ const ACKNOWLEDGED_CHOICE_GRACE_MS = 10_000;
 export function useChatStars(
   enabled: boolean,
   summaries: P1ChatConversationSummary[],
-  scope: { workspaceId?: string | null; deviceId?: string | null }
+  scope: { deviceId?: string | null }
 ) {
   const { user } = useAuth();
   const remoteAuthenticated = useRemoteBootstrapStore(state => state.remoteAuthenticated);
@@ -137,17 +135,16 @@ export function useChatStars(
   }, [accountKey, refresh]);
   const choices = state.accountKey === accountKey ? state.choices : [];
   const ready = enabled && Boolean(accountKey) && state.accountKey === accountKey && state.ready;
-  const workspaceId = scope.workspaceId;
   const deviceId = scope.deviceId;
   const summaryIds = useMemo(
     () =>
       new Set(
         summaries.flatMap(summary => {
-          const ref = resolveChatStarRef(summary, { workspaceId, deviceId });
+          const ref = resolveChatStarRef(summary, { deviceId });
           return ref ? [chatStarIdentity(ref)] : [];
         })
       ),
-    [summaries, workspaceId, deviceId]
+    [summaries, deviceId]
   );
   useEffect(() => {
     if (!ready) return;
@@ -165,7 +162,6 @@ export function useChatStars(
             choice.sessionId,
             choice.agentId,
             { includeMessages: false, includeToolExecutions: false },
-            choice.workspaceId,
             choice.deviceId
           );
           const chat = (response.conversation ?? response.chat) as
@@ -181,7 +177,6 @@ export function useChatStars(
             hasErrors: chat.hasErrors ?? false,
             sessionContext: {
               ...chat.sessionContext,
-              workspaceId: choice.workspaceId,
               deviceId: choice.deviceId,
             },
           } as P1ChatConversationSummary);
@@ -194,7 +189,7 @@ export function useChatStars(
     return () => {
       cancelled = true;
     };
-  }, [choices, summaryIds, ready, accountKey, workspaceId, deviceId]);
+  }, [choices, summaryIds, ready, accountKey, deviceId]);
   const setStarred = useCallback(
     async (ref: Ref, starred: boolean) => {
       if (!ready) return;

@@ -30,7 +30,6 @@ export function projectTaskAssignmentPresentation(meta: unknown): Record<string,
     'chatPath',
     'agentId',
     'deviceId',
-    'workspaceId',
     'sessionId',
   ]);
   // Older canonical receipts kept the session inside the employee result. Require
@@ -40,7 +39,6 @@ export function projectTaskAssignmentPresentation(meta: unknown): Record<string,
     !employee.sessionId &&
     legacySessionId &&
     employee.deviceId &&
-    employee.workspaceId &&
     employee.chatPath ===
       `/employees/${encodeURIComponent(employee.deviceId)}/chats/${encodeURIComponent(legacySessionId)}`
   ) {
@@ -51,18 +49,14 @@ export function projectTaskAssignmentPresentation(meta: unknown): Record<string,
     employee.sessionId &&
     employee.agentId &&
     employee.deviceId &&
-    employee.workspaceId &&
-    (employee.chatPath ===
-      `/devices/${encodeURIComponent(employee.deviceId)}/workspaces/${encodeURIComponent(employee.workspaceId)}/chats/${encodeURIComponent(employee.sessionId)}` ||
-      employee.chatPath ===
-        `/employees/${encodeURIComponent(employee.deviceId)}/chats/${encodeURIComponent(employee.sessionId)}`)
+    employee.chatPath ===
+      `/employees/${encodeURIComponent(employee.deviceId)}/chats/${encodeURIComponent(employee.sessionId)}`
       ? {
           kind: 'chat' as const,
           path: employee.chatPath,
           sessionId: employee.sessionId,
           agentId: employee.agentId,
           deviceId: employee.deviceId,
-          workspaceId: employee.workspaceId,
         }
       : undefined;
   return {

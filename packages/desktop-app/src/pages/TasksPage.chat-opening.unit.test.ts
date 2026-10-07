@@ -32,7 +32,6 @@ const target = {
   sessionId: 'existing-session',
   agentId: 'assigned-agent',
   deviceId: 'assigned-device',
-  workspaceId: 'assigned-workspace',
 };
 
 function openAt(width: number, height: number, chatTarget = target) {
@@ -79,7 +78,6 @@ describe('existing task and Recent chats opening', () => {
       mode: 'text',
       agentId: target.agentId,
       deviceId: target.deviceId,
-      workspaceId: target.workspaceId,
     });
     expect(result.openMiniChat).not.toHaveBeenCalled();
     expect(result.setCurrentView).toHaveBeenCalledWith('new-chat');

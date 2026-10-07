@@ -206,7 +206,7 @@ const readManagedIosPasscode = async (
   const storage = container.resolve(FileStorageManager);
   const scope = await resolveWorkspaceScope(storage, {}, context);
   // Default workspace selection is presentation convenience, not secret scope.
-  if (scope.workspaceIdSource !== 'session' || !scope.workspaceId) return null;
+  if (scope.workspaceIdSource !== 'device' || !scope.workspaceId) return null;
   const hostDeviceId = resolveDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
   const deviceScope = {
@@ -357,7 +357,7 @@ const readManagedSystemCredential = async (
   if (!context?.agentId || !context.sessionId) return null;
   const storage = container.resolve(FileStorageManager);
   const scope = await resolveWorkspaceScope(storage, {}, context);
-  if (scope.workspaceIdSource !== 'session' || !scope.workspaceId) return null;
+  if (scope.workspaceIdSource !== 'device' || !scope.workspaceId) return null;
   const deviceId = resolveDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
   if (!assignments.some(assignment =>

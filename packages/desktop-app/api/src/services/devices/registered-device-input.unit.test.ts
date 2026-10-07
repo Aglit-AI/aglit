@@ -38,7 +38,6 @@ const session = {
   streamId: 'stream-1',
   target: {
     registeredDeviceId: 'phone-1',
-    workspaceId: 'workspace-1',
     primaryLaptopDeviceId: 'laptop-1',
   },
 };

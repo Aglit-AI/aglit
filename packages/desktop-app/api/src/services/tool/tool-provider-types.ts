@@ -73,6 +73,10 @@ export type ToolExecutionContext = {
   tabId?: number;
   /** Agent ID that initiated this execution */
   agentId?: string;
+  /** Canonical task linked to this execution's session; diagnostic only. */
+  taskId?: string;
+  /** Authenticated request principal ID; never copied from tool arguments. */
+  userId?: string;
   /** Additional tool context from agent configuration */
   toolContext?: AgentToolContext;
   /** Callback for streaming updates during execution */

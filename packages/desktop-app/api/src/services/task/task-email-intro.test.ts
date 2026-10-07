@@ -98,7 +98,6 @@ describe('TaskEmailRelayService', () => {
       mailboxEmail,
       replyAlias: 'milly@aglit.ai',
       agentName: 'Milly',
-      workspaceId: 'demo-workspace',
       emailTaskId: 'email-milly-task',
     });
     const createRecipientChat = (sessionId: string, userEmail: string) => {
@@ -109,7 +108,6 @@ describe('TaskEmailRelayService', () => {
         JSON.stringify({
           agentId,
           sessionId,
-          workspaceId: 'demo-workspace',
           remoteAuth: { authMode: 'email', userEmail },
         })
       );
@@ -242,7 +240,12 @@ describe('TaskEmailRelayService', () => {
 
     it.each([
       ['Mike', 'mike@aglit.ai', 'allen@aglit.ai'],
+      ['Agle', 'agle@aglit.ai', 'allen@aglit.ai'],
+      ['Eglit', 'eglit@aglit.ai', 'allen@aglit.ai'],
+      ['Miki', 'miki@aglit.ai', 'allen@aglit.ai'],
       ['Milly', 'milly@aglit.ai', 'allen@aglit.ai'],
+      ['Iris', 'iris@aglit.ai', 'allen@aglit.ai'],
+      ['Brian', 'brian@aglit.ai', 'allen@aglit.ai'],
     ])(
       'replies as %s on an ordinary inbound thread without intro metadata',
       async (name, alias, mailbox) => {
@@ -271,6 +274,7 @@ describe('TaskEmailRelayService', () => {
             threadId: 'ordinary-thread',
             messageId: 'ordinary-inbound',
             fromEmail: recipient,
+            replyToEmail: recipient,
             toEmails: [alias],
             subject: 'Please reply',
             references: [],
@@ -291,8 +295,9 @@ describe('TaskEmailRelayService', () => {
         const body = JSON.parse(fetchMock.mock.calls[0][1].body);
         const mime = decodeBase64Url(body.raw);
         expect(body.threadId).toBe('ordinary-thread');
-        expect(mime).toContain(`From: "${name}" <${alias}>`);
-        expect(mime).toContain(`Reply-To: ${alias}`);
+        expect(mime.match(/^From:.*<([^>]+)>$/m)?.[1]).toBe(alias);
+        expect(mime.match(/^Reply-To:.*$/gm)).toEqual([`Reply-To: ${alias}`]);
+        expect(mime.match(/^To:.*$/gm)).toEqual([`To: ${recipient}`]);
         expect(mime).toContain(`To: ${recipient}`);
         expect(mime).toContain('In-Reply-To: <ordinary-inbound@example.com>');
         expect(mime).not.toContain(`From: "${name}" <${mailbox}>`);
@@ -395,7 +400,6 @@ describe('TaskEmailRelayService', () => {
         configPath,
         JSON.stringify({
           agentId,
-          workspaceId: 'demo-workspace',
           emailIntro: { recipientEmail: recipient, emailTaskId: 'email-milly-task' },
         })
       );
@@ -433,7 +437,7 @@ describe('TaskEmailRelayService', () => {
       for (const input of [
         { ...intro(), recipientEmail: 'other@example.com' },
         { ...intro(), agentId: 'aglit-agle-agent' },
-        { ...intro(), workspaceId: 'squad-workspace' },
+        { ...intro(),  },
       ]) {
         expect((await service.sendIntroEmail(input)).sent).toBe(false);
       }

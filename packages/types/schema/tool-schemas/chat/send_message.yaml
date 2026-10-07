@@ -61,9 +61,13 @@ $defs:
       agent_id:
         type: string
         description: Agent id.
+      task_id:
+        type: string
+        minLength: 1
+        description: Existing task UUID or full public ticket ID. Resolves its bound chat in the caller workspace; never creates or runs a task.
       session_id:
         type: string
-        description: Session id (omit for new).
+        description: Existing session ID or task UUID/full public ticket ID.
       client_message_id:
         type: string
         description: Stable client-generated identity for this message. Retries reuse the same identity; separate messages use different identities even when text is identical.

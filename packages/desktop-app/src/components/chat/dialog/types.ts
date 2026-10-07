@@ -46,7 +46,6 @@ type ChatDialogApiConfig = {
 
 export type ChatDialogWorkspaceBrandingScope = {
   kind: 'default' | 'reference';
-  workspaceId?: string;
   websiteBranding?: AglitWebsiteBranding;
   companyId?: string;
   companyName?: string;
@@ -58,7 +57,6 @@ export type ChatDialogProps = {
   isOpen: boolean;
   onClose: () => void;
   agentId: string;
-  workspaceId?: string | null;
   deviceId?: string | null;
   mode?: ChatUIMode;
   /**

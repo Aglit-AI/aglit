@@ -7,19 +7,12 @@
  * This logger writes all output to stderr, making it safe for MCP servers.
  */
 
-import { getSessionIdFromContext } from './logging-context';
+import { formatLoggingArgs } from './logging-context';
 
 const ENABLE_VERBOSE_LOGS = process.env.AGLIT_VERBOSE_MCP_LOGS === '1';
 
 function formatArgs(args: any[]): any[] {
-  const sessionId = getSessionIdFromContext();
-  if (sessionId) {
-    if (typeof args[0] === 'string') {
-      return [`[Session: ${sessionId}] ${args[0]}`, ...args.slice(1)];
-    }
-    return [`[Session: ${sessionId}]`, ...args];
-  }
-  return args;
+  return formatLoggingArgs(args);
 }
 
 /**
@@ -71,5 +64,5 @@ export default {
   info,
   warn,
   error,
-  debug
+  debug,
 };

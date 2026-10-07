@@ -34,7 +34,6 @@ const sessionId = 'synthetic-benchmark-session';
 const scope = {
   agentName: 'Benchmark',
   deviceId: 'synthetic-source-device',
-  workspaceId: 'synthetic-workspace',
 };
 const directory =
   process.env.AGLIT_USEFUL_TODO_PROOF_DIR ||

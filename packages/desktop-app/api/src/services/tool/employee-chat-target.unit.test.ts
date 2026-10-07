@@ -13,7 +13,6 @@ jest.mock('../remote/remote-access-service', () => ({ RemoteAccessService: class
 const input = () => ({
   task: {
     id: 'task',
-    workspaceId: 'workspace',
     status: 'paused',
     delegatedExecution: {
       role: 'employee',
@@ -25,7 +24,6 @@ const input = () => ({
       originSessionId: 'manager-session',
     },
   } as Task,
-  workspaceId: 'workspace',
   sourceAgentId: 'employee',
   runtimeDeviceId: 'employee-device',
   targetAgentId: 'manager',
@@ -47,7 +45,7 @@ describe('persisted employee dispatch scope', () => {
         ? { getFullFilePath: (parts: string[]) => parts.join('/') }
         : { getTask, getRegisteredDeviceId: async () => 'employee-device' }
     );
-    (readSessionConfig as jest.Mock).mockReturnValue({ taskId: 'task', workspaceId: 'workspace' });
+    (readSessionConfig as jest.Mock).mockReturnValue({ taskId: 'task',  });
     getTask.mockResolvedValue(input().task);
   });
 
@@ -96,7 +94,7 @@ describe('persisted employee dispatch scope', () => {
   });
 
   it('preserves ordinary non-task local chat dispatch', async () => {
-    (readSessionConfig as jest.Mock).mockReturnValue({ workspaceId: 'workspace' });
+    (readSessionConfig as jest.Mock).mockReturnValue({  });
     await expect(assertEmployeeChatDispatch({}, context)).resolves.toBeUndefined();
     expect(getTask).not.toHaveBeenCalled();
   });

@@ -3,7 +3,6 @@ import { buildWebRtcCaptureTargetKey } from './remoteDesktopWebRtcCaptureKey';
 it('reuses phone capture across WebRTC sessions', () => {
   const phone = {
     registeredDeviceId: 'device-agle-iphone',
-    workspaceId: 'workspace-1',
     primaryLaptopDeviceId: 'laptop-1',
     streamId: 'stream-1',
   };
@@ -22,7 +21,6 @@ it('keeps laptop display capture distinct from a phone', () => {
   });
   const phone = buildWebRtcCaptureTargetKey({
     registeredDeviceId: 'device-agle-iphone',
-    workspaceId: 'workspace-1',
     primaryLaptopDeviceId: 'laptop-1',
   });
   expect(laptop).not.toBe(phone);

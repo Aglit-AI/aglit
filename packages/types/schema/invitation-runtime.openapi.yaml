@@ -61,7 +61,6 @@ components:
           recipientEmail,
           deviceId,
           agentId,
-          workspaceId,
           sessionId,
           invitationId,
           inviterEmail,
@@ -75,7 +74,6 @@ components:
         recipientEmail: { type: string, format: email, maxLength: 254 }
         deviceId: { type: string, minLength: 1, maxLength: 254 }
         agentId: { type: string, minLength: 1, maxLength: 254 }
-        workspaceId: { type: string, minLength: 1, maxLength: 254 }
         sessionId: { type: string, format: uuid }
         invitationId: { type: string, format: uuid }
         inviterEmail: { type: string, format: email, maxLength: 254 }

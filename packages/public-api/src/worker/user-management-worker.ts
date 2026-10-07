@@ -7322,7 +7322,7 @@ export const createAuthenticatedPublicApiWorkerDependencies = (): {
 /** Reuse the device-list's authenticated subject and membership boundary. */
 export const authorizeChatStarScope = async (
   context: Context,
-  choice: { workspaceId: string; deviceId: string }
+  choice: { deviceId: string }
 ): Promise<boolean> => {
   const c = context as WorkerContext;
   const user = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
@@ -7331,22 +7331,14 @@ export const authorizeChatStarScope = async (
   const managed = (await listManagedRegistryDevicesForUser(c.env, acting.subject)).find(
     device => device.deviceId === choice.deviceId
   );
-  if (managed?.managedWorkspaces?.some(
-    workspace => workspace.workspaceId === choice.workspaceId || workspace.slug === choice.workspaceId
-  )) return true;
+  if (managed) return true;
   const personalRaw = await c.env.USER_TUNNELS.get(acting.subject.id, 'text');
   if (personalRaw) {
     let personal: UserTunnelRecord | null = null;
     try { personal = JSON.parse(personalRaw) as UserTunnelRecord; } catch { /* Fail closed for malformed registration. */ }
     const device = personal ? getEnabledDevices(personal).find(entry => entry.deviceId === choice.deviceId) : undefined;
-    if (device?.managedWorkspaces?.some(workspace =>
-      workspace.workspaceId === choice.workspaceId || workspace.slug === choice.workspaceId
-    )) return true;
+    if (device) return true;
   }
-  const workspace = GENERATED_WORKSPACE_METADATA_BY_ID_OR_SLUG.get(choice.workspaceId);
-  if (!workspace) return false;
   const scoped = await listScopedSharedDevicesForMemberships(c.env, acting.memberships);
-  return scoped.some(device => device.deviceId === choice.deviceId && (
-    (device.scopeType === 'company' && device.scopeId === workspace.companyId)
-  ));
+  return scoped.some(device => device.deviceId === choice.deviceId);
 };

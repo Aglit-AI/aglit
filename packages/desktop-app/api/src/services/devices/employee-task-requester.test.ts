@@ -13,7 +13,6 @@ const scope = {
   employeeId: 'employee',
   sourceDeviceId: 'manager-device',
   targetDeviceId: 'employee-device',
-  workspaceId: 'workspace',
   agentId: 'employee-agent',
   originSessionId: 'manager-chat',
   employeeTaskId: `et-${'a'.repeat(40)}`,

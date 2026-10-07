@@ -1,4 +1,5 @@
 import { getMessageOriginLink } from './messageOrigin';
+import { resolveMessageSenderLabel } from './messageAuthor';
 
 const origin = {
   kind: 'task',
@@ -6,12 +7,28 @@ const origin = {
   agentId: 'agle',
   sessionId: 'source-chat',
   deviceId: 'source-device',
-  workspaceId: 'source-workspace',
   taskId: 'source-task',
   ticketId: 'AGLI-2657',
 };
 const message = (value: unknown = origin) => ({
   metadata: { author: { kind: 'agent', id: 'agle', origin: value } },
+});
+
+it('renders a scheduled launch with its persisted agent and public task subheader', () => {
+  const launch = {
+    metadata: {
+      source: 'p1_chat', sourceDetail: 'background_task_execution',
+      author: {
+        kind: 'agent', id: 'agle', displayName: 'Agle',
+        origin: { ...origin, taskId: 'scheduled-task', ticketId: 'AGLI-2717' },
+      },
+    },
+  };
+  expect(resolveMessageSenderLabel({ message: launch, isAssistantMessage: false })).toBe('Agle');
+  expect(getMessageOriginLink(launch)).toEqual({
+    label: 'Sent from task AGLI-2717',
+    href: '/employees/source-device/chats/source-chat',
+  });
 });
 
 it.each([
@@ -21,7 +38,7 @@ it.each([
 ])('links the sending %s to its exact chat', (kind, label) => {
   expect(getMessageOriginLink(message({ ...origin, kind }))).toEqual({
     label: `Sent from ${label} ${kind === 'task' ? 'AGLI-2657' : 'Review branches'}`,
-    href: '/employees/source-device/chats/source-chat?workspaceId=source-workspace',
+    href: "/employees/source-device/chats/source-chat",
   });
 });
 it('uses the persisted task ID when a public ticket is unavailable', () => {

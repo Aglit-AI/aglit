@@ -13,7 +13,6 @@ describe('normalizeCreateTaskPayload', () => {
           '',
         ],
         blockedByTaskIds: [' blocker-1 ', 'blocker-1', '', ' blocker-2 '],
-        workspaceId: ' workspace-1 ',
         defaultWorkspaceId: ' workspace-2 ',
         source: ' manual ',
       })
@@ -23,7 +22,6 @@ describe('normalizeCreateTaskPayload', () => {
         requestedByEmail: 'allen@aglit.ai',
         allowedNotificationRecipientEmails: ['teammate@aglit.ai', 'allen@aglit.ai'],
         blockedByTaskIds: ['blocker-1', 'blocker-2'],
-        workspaceId: 'workspace-1',
         defaultWorkspaceId: 'workspace-2',
         source: 'manual',
       })

@@ -1,5 +1,39 @@
 /// <reference types="jest" />
 
+// Keep these bounded route checks independent of the application bootstrap.
+jest.mock('../chat/chat-orchestrator-service', () => ({}));
+jest.mock('../agent/agent-management-service', () => ({}));
+jest.mock('../agent/agent-learning-service', () => ({}));
+jest.mock('../chat/pending-user-message-service', () => ({}));
+jest.mock('../chat/chat-history-service', () => ({}));
+jest.mock('../chat/session-init-service', () => ({}));
+jest.mock('../core/warm-session-manager', () => ({}));
+jest.mock('../live-stream/live-stream-controller-service', () => ({}));
+jest.mock('../tool/first-party-providers/file/file-tool-service', () => ({}));
+jest.mock('../system-settings-service', () => ({}));
+jest.mock('../tool/first-party-providers/system/tools/avatar-tool', () => ({}));
+jest.mock('./voice-tts-service', () => ({ voiceTTSService: { queueSpeech: jest.fn() } }));
+jest.mock('./voice-stt-service', () => ({
+  filterGibberish: require('./gibberish-filter').filterGibberish,
+  VAD_CONFIG: {},
+  VAD_TIMING_CONFIG: {},
+}));
+jest.mock('./voice-wake-word-service', () => ({}));
+jest.mock('./cartesia-speech-service', () => ({}));
+jest.mock('../../utils/path-manager', () => ({
+  PathManager: { getUserDataPath: () => '/private/tmp/agli-2711-voice-route-tests' },
+}));
+
+// These route checks do not consume bundled workspace prompts.
+jest.mock(
+  '@aglit-ai/root-workspace',
+  () => ({
+    ROOT_ASSISTANT_SYSTEM_PROMPT: '',
+    ROOT_MANAGER_ROLE_PROMPT: '',
+  }),
+  { virtual: true }
+);
+
 import { ReadableStream as NodeReadableStream } from 'stream/web';
 import {
   MessageChannel as NodeMessageChannel,
@@ -21,7 +55,29 @@ const VoiceWebSocketServiceCtor = (voiceWebSocketService as any).constructor;
 const { voiceTTSService } = require('./voice-tts-service');
 
 describe('VoiceWebSocketService speech intent', () => {
-  it('keeps progress silent and speaks only explicit conversation actions', async () => {
+  it('permits a new-turn filler without consulting earlier assistant history', async () => {
+    const service = {
+      resolveSessionChatProvider: jest.fn().mockResolvedValue('codex'),
+      hasAnyAssistantMessage: jest.fn().mockReturnValue(true),
+    };
+    expect(
+      await VoiceWebSocketServiceCtor.prototype.shouldUseVoiceFiller.call(service, 'agle', 'chat-1')
+    ).toBe(true);
+    expect(service.hasAnyAssistantMessage).not.toHaveBeenCalled();
+  });
+
+  it('routes an automatic filler using its dedicated speech intent', async () => {
+    const service = { queueSpeech: jest.fn().mockResolvedValue(undefined) };
+    await VoiceWebSocketServiceCtor.prototype.speakFiller.call(
+      service,
+      { config: { sessionId: 'chat-1' }, ws: { readyState: 1 } },
+      'One moment.',
+      'en'
+    );
+    expect(service.queueSpeech).toHaveBeenCalledWith('chat-1', 'One moment.', 'filler');
+  });
+
+  it('keeps tool progress silent while allowing conversation actions and short fillers', async () => {
     const queue = jest.spyOn(voiceTTSService, 'queueSpeech').mockResolvedValue(undefined);
     const fakeService = {
       chatSessionIndex: new Map([['chat-1', 'voice-1']]),
@@ -35,13 +91,14 @@ describe('VoiceWebSocketService speech intent', () => {
       expect(queue).not.toHaveBeenCalled();
       expect(fakeService.ensureTtsRouting).not.toHaveBeenCalled();
 
-      for (const intent of ['speak', 'reply', 'approval']) {
+      for (const intent of ['speak', 'reply', 'approval', 'filler']) {
         await queueSpeech.call(fakeService, 'chat-1', intent, intent);
       }
       expect(queue.mock.calls).toEqual([
         ['chat-1', 'speak'],
         ['chat-1', 'reply'],
         ['chat-1', 'approval'],
+        ['chat-1', 'filler'],
       ]);
     } finally {
       queue.mockRestore();
@@ -51,6 +108,15 @@ describe('VoiceWebSocketService speech intent', () => {
 
 describe('VoiceWebSocketService transcription-only capture', () => {
   const prototype = VoiceWebSocketServiceCtor.prototype as any;
+
+  it.each(['[sniff', '[chuckle]', 'Um', 'uh, um'])('does not route non-speech %s', async text => {
+    const session = { ws: {}, config: {}, isProcessing: true } as any;
+    const service = { sendJson: jest.fn(), resolveInvocationRoute: jest.fn() };
+    await prototype.processCompleteUtterance.call(service, session, text, 'timeout');
+    expect(service.resolveInvocationRoute).not.toHaveBeenCalled();
+    expect(service.sendJson).not.toHaveBeenCalled();
+    expect(session.isProcessing).toBe(false);
+  });
 
   it('acknowledges capture without assigning a chat or enabling dispatch', async () => {
     const session = { ws: {}, config: {}, isConfigured: false } as any;

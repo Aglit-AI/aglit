@@ -14,7 +14,6 @@ const tool = {
       employee: {
         agentId: 'agle',
         deviceId: 'employee-device',
-        workspaceId: 'workspace',
         sessionId: 'child-chat',
         chatPath: '/unrelated-path',
       },
@@ -29,7 +28,6 @@ it('uses explicit backend scope and stable assignment identity across execution 
     deviceId: 'employee-device',
     agentId: 'agle',
     taskId: 'task',
-    workspaceId: 'workspace',
     agentName: 'Agle',
   });
   expect(taskAssignmentAttention({ ...tool, id: 'retry' }, 'workspace', now)?.data.eventId).toBe(

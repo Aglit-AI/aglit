@@ -40,7 +40,6 @@ type SessionContextEntry = {
 export type UseSessionEventProcessorParams = {
   sessionId: string | null;
   deviceId?: string | null;
-  workspaceId?: string | null;
   currentSession: SessionConversation | null;
   storeSessionKey: string | null;
   agentId: string | null | undefined;
@@ -84,7 +83,6 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
   const {
     sessionId,
     deviceId,
-    workspaceId,
     currentSession,
     storeSessionKey,
     agentId,
@@ -130,10 +128,9 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
 
     let unsubscribed = false;
     const release =
-      deviceId && workspaceId
+      deviceId
         ? sessionEventsManager.retainSession(targetSessionId, targetAgentId, {
             deviceId,
-            workspaceId,
           })
         : undefined;
 
@@ -147,7 +144,7 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
           .subscribeToSession(
             targetSessionId,
             targetAgentId,
-            deviceId && workspaceId ? { deviceId, workspaceId } : undefined
+            deviceId ? { deviceId, } : undefined
           )
           .catch(error => {
             console.warn('[ChatDialogController] Failed to subscribe to session events', {
@@ -173,7 +170,6 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
   }, [
     sessionId,
     deviceId,
-    workspaceId,
     currentSession?.id,
     currentSession?.agentId,
     agentId,
@@ -428,13 +424,13 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
   );
 
   useEffect(() => {
-    if (!isOpen || !workspaceId || typeof window === 'undefined') return;
+    if (!isOpen || typeof window === 'undefined') return;
     for (const tool of sharedConversation?.toolExecutions ?? []) {
-      const notification = taskAssignmentAttention(tool, workspaceId);
+      const notification = taskAssignmentAttention(tool);
       if (notification)
         window.dispatchEvent(new CustomEvent('aglit:task-notification', { detail: notification }));
     }
-  }, [isOpen, workspaceId, sharedConversation]);
+  }, [isOpen, sharedConversation]);
 
   useEffect(() => {
     const targetSessionId =

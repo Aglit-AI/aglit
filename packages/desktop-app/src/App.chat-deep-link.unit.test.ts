@@ -20,7 +20,6 @@ describe('desktop chat deep-link routing', () => {
     expect(handlerSource).toContain("if (mode === 'text') {");
     expect(handlerSource).toContain('useRemoteRouteStore.getState().replaceRoute({');
     expect(handlerSource).toContain('deviceId: null');
-    expect(handlerSource).toContain('workspaceId: null');
     expect(handlerSource).toContain("view: 'chat'");
     expect(handlerSource).toContain('sessionId,');
     expect(handlerSource).toContain("mode: 'text'");

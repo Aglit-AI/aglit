@@ -23,7 +23,6 @@ import { AlertCircle, ChevronLeft, ChevronRight, ListChecks, Loader2, X } from '
 
 import analyticsService from '../../../analytics';
 import { getRuntimeAPI } from '../../../api/runtime-api';
-import { getRemoteRuntime } from '../../../config/remote-runtime';
 import {
   INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
@@ -3388,7 +3387,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                   ? Math.max(0, Math.trunc(requestedOffset))
                   : 0,
             },
-            getRemoteRuntime().workspaceId,
             deviceId
           );
 

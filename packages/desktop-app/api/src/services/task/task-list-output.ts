@@ -31,7 +31,7 @@ export const compactTasksForList = (tasks: Task[]): Task[] => tasks.map(compactT
 /** Agent navigation only. Exact get/get_run remains authoritative before mutations. */
 export function summarizeTaskForNavigation(task: Task): Record<string, unknown> {
   const summary: Record<string, unknown> = {};
-  for (const key of ['id', 'ticketId', 'name', 'kind', 'status', 'workspaceId',
+  for (const key of ['id', 'ticketId', 'name', 'kind', 'status',
     'requestedByEmail', 'parentTaskId', 'priority', 'resolution', 'attentionReason', 'chatSessionId',
     'latestRunId', 'latestRunExecution', 'latestRunChatSessionId', 'latestRunStatus', 'latestRunStartedAt',
     'latestRunFinishedAt', 'createdAt', 'updatedAt', 'nextRunAt',

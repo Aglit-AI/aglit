@@ -22,7 +22,6 @@ const meta = {
     sessionId: 'chat',
     agentId: 'agle-agent',
     deviceId: 'device',
-    workspaceId: 'workspace',
   },
   employeeTask: {
     handoff: {
@@ -37,7 +36,6 @@ const meta = {
       sessionId: 'chat',
       agentId: 'agle-agent',
       deviceId: 'device',
-      workspaceId: 'workspace',
     },
   },
 };
@@ -49,7 +47,7 @@ it('shows an assignment activity with the public ticket and real employee chat l
   expect(screen.getByText(/AGLI-21: Check metrics/)).toBeVisible();
   expect(screen.getByRole('link')).toHaveAttribute(
     'href',
-    '/employees/device/chats/chat?workspaceId=workspace'
+    "/employees/device/chats/chat"
   );
   expect(container.textContent).not.toContain('internal-task');
 });
@@ -68,7 +66,6 @@ it('keeps task identity when an update has no descriptive arguments', () => {
     .toHaveBeenCalledWith('chat', {
       agentId: 'agle-agent',
       deviceId: 'device',
-      workspaceId: 'workspace',
       mode: 'text',
     });
   expect(container.textContent).not.toContain('details unavailable');

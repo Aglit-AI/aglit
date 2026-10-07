@@ -146,7 +146,7 @@ type SessionEvent = Record<string, unknown>;
 /**
  * SessionEventsStore holds all events for a specific session
  */
-export type SessionEventScope = { deviceId: string; workspaceId: string };
+export type SessionEventScope = { deviceId: string; };
 
 interface SessionEventsStore {
   scope?: SessionEventScope;
@@ -553,8 +553,7 @@ class SessionEventsManager {
     if (
       scope &&
       (previousStore?.agentId !== agentId ||
-        previousScope?.deviceId !== scope.deviceId ||
-        previousScope?.workspaceId !== scope.workspaceId)
+        previousScope?.deviceId !== scope.deviceId)
     ) {
       this.unsubscribeFromSession(sessionId);
     }

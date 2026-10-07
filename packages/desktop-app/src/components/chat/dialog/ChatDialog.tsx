@@ -143,6 +143,7 @@ import {
   ensureDate,
   forwardEventToAvatarOverlay,
   getConversationHistoryHydrationSignature,
+  hasAssistantThoughtAfterLastUser,
   hasPersistedPendingApproval,
   isAuthErrorMessage,
   isConversationHistoryFullyHydrated,
@@ -332,122 +333,6 @@ const normalizeNonEmptyString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-const hasAssistantDisplayableContent = (message: {
-  messageType?: string;
-  metadata?: unknown;
-  content?: unknown;
-  tools?: unknown;
-  toolCalls?: unknown;
-  toolExecutions?: unknown;
-}): boolean => {
-  const extractTextFromContent = (content: unknown, depth = 0): string => {
-    if (depth > 3 || content == null) {
-      return '';
-    }
-    if (typeof content === 'string') {
-      return content;
-    }
-    if (Array.isArray(content)) {
-      return content.map(item => extractTextFromContent(item, depth + 1)).join('\n');
-    }
-    if (typeof content === 'object') {
-      const record = content as Record<string, unknown>;
-      if (typeof record.text === 'string') {
-        return record.text;
-      }
-      if (typeof record.value === 'string') {
-        return record.value;
-      }
-      if (typeof record.output_text === 'string') {
-        return record.output_text;
-      }
-      if (typeof record.outputText === 'string') {
-        return record.outputText;
-      }
-      if (typeof record.content === 'string' || Array.isArray(record.content)) {
-        return extractTextFromContent(record.content, depth + 1);
-      }
-      if (Array.isArray(record.parts)) {
-        return extractTextFromContent(record.parts, depth + 1);
-      }
-    }
-    return '';
-  };
-
-  const hasStructuredToolContent = (content: unknown, depth = 0): boolean => {
-    if (depth > 3 || content == null) {
-      return false;
-    }
-    if (Array.isArray(content)) {
-      return content.some(item => hasStructuredToolContent(item, depth + 1));
-    }
-    if (typeof content === 'object') {
-      const record = content as Record<string, unknown>;
-      const contentType = typeof record.type === 'string' ? record.type.trim().toLowerCase() : '';
-      if (contentType.includes('tool') || contentType === 'function_call') {
-        return true;
-      }
-      if (Array.isArray(record.tools) && record.tools.length > 0) {
-        return true;
-      }
-      if (Array.isArray(record.toolCalls) && record.toolCalls.length > 0) {
-        return true;
-      }
-      if (Array.isArray(record.toolExecutions) && record.toolExecutions.length > 0) {
-        return true;
-      }
-      if (typeof record.content === 'string' || Array.isArray(record.content)) {
-        return hasStructuredToolContent(record.content, depth + 1);
-      }
-      if (Array.isArray(record.parts)) {
-        return hasStructuredToolContent(record.parts, depth + 1);
-      }
-    }
-    return false;
-  };
-
-  const metadata =
-    message.metadata && typeof message.metadata === 'object'
-      ? (message.metadata as Record<string, unknown>)
-      : null;
-  const text = extractTextFromContent(message.content).trim();
-  const hasToolPayload =
-    (Array.isArray(message.tools) && message.tools.length > 0) ||
-    (Array.isArray(message.toolCalls) && message.toolCalls.length > 0) ||
-    (Array.isArray(message.toolExecutions) && message.toolExecutions.length > 0) ||
-    (Array.isArray(metadata?.tools) && metadata.tools.length > 0) ||
-    (Array.isArray(metadata?.toolCalls) && metadata.toolCalls.length > 0) ||
-    (Array.isArray(metadata?.toolExecutions) && metadata.toolExecutions.length > 0) ||
-    hasStructuredToolContent(message.content);
-  const metadataMessageType =
-    typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
-  return (
-    text.length > 0 ||
-    hasToolPayload ||
-    message.messageType === 'message' ||
-    metadataMessageType === 'message' ||
-    metadata?.fromRespondToUserTool === true
-  );
-};
-
-const hasAnyAssistantMessage = (
-  messages:
-    | Array<{
-        role?: string;
-        hidden?: boolean;
-        messageType?: string;
-        content?: unknown;
-        metadata?: unknown;
-      }>
-    | null
-    | undefined
-): boolean => {
-  const assistantMessages = Array.isArray(messages)
-    ? messages.filter(message => message?.role === 'assistant')
-    : [];
-  return assistantMessages.some(message => hasAssistantDisplayableContent(message));
-};
-
 const isSketchAttachmentPayload = (
   attachment: Pick<AttachmentPayload, 'appId' | 'mimeType'>
 ): boolean => {
@@ -565,7 +450,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     messagePlaceholder,
     isOpen,
     agentId,
-    workspaceId = null,
     deviceId = null,
     mode = 'text',
     windowed = false,
@@ -698,7 +582,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const effectiveRemoteDevice = useRemoteBootstrapStore(state =>
     state.remoteHeaderDevices.find(device => device.deviceId === effectiveRemoteDeviceId)
   );
-  const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const pushRemoteRoute = useRemoteRouteStore(state => state.pushRoute);
   const routeRemoteSurfaceChatOpen = useRemoteRouteStore(state => state.remoteSurfaceChatOpen);
   const setRouteRemoteSurfaceChatOpen = useRemoteRouteStore(
@@ -1242,12 +1125,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // The identifier remains routing context only; the normal authenticated, device-scoped stream
   // APIs still authorize every state/frame/viewer request.
   const publicStreamOnlySessionId = normalizeSessionId(publicStreamSessionId);
-  const sharedWorkspaceId = workspaceId ?? remoteRouteWorkspaceId;
   const { participants: sharedParticipants } = useAssignedStreamDevices({
     enabled: isOpen && Boolean(effectiveLiveMapSessionId),
     sessionId: effectiveLiveMapSessionId,
     agentId,
-    workspaceId: sharedWorkspaceId,
     deviceId: effectiveRemoteDeviceId,
   });
   const liveStreamMapRaw = useLiveStreamStore(state =>
@@ -1280,10 +1161,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     pendingConversationSessionKey;
   const conversationFromStore = useSessionConversationStore(state =>
     conversationSessionKey
-      ? effectiveRemoteDeviceId && sharedWorkspaceId
+      ? effectiveRemoteDeviceId
         ? selectScopedConversation(state.conversations, conversationSessionKey, {
             deviceId: effectiveRemoteDeviceId,
-            workspaceId: sharedWorkspaceId,
             agentId,
           })
         : (state.conversations[conversationSessionKey] ?? null)
@@ -1404,10 +1284,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const conversationHydratedAt = useSessionConversationStore(state =>
     conversationSessionKey
       ? (state.hydratedAtBySessionId[
-          effectiveRemoteDeviceId && sharedWorkspaceId
+          effectiveRemoteDeviceId
             ? scopedConversationKey(conversationSessionKey, {
                 deviceId: effectiveRemoteDeviceId,
-                workspaceId: sharedWorkspaceId,
                 agentId,
               })
             : conversationSessionKey
@@ -2148,7 +2027,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const { applySnapshotsToLiveStreamStore, hydrateSessionLiveStreams, forceHydrateLiveStreams } =
     useLiveStreams({
       agentId,
-      workspaceId,
       deviceId: effectiveRemoteDeviceId,
       currentSessionId: currentSession?.id ?? null,
       currentSessionAgentId: currentSession?.agentId ?? null,
@@ -2229,7 +2107,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const { deriveHistoryPaginationState, loadOlderHistory } = useSessionHistory({
     agentId,
-    workspaceId,
     deviceId: effectiveRemoteDeviceId,
     sessionId,
     resolvedAgentId: resolvedAgent?.id,
@@ -2249,7 +2126,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ensureSessionForVoice,
   } = useSessionLifecycle({
     agentId,
-    workspaceId,
     deviceId: effectiveRemoteDeviceId,
     sessionId,
     currentSession,
@@ -2517,7 +2393,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
 
     const currentOutput = streamingOutputRef.current;
-    const sessionAlreadyHasAssistantMessage = hasAnyAssistantMessage(
+    const sessionAlreadyHasAssistantMessage = hasAssistantThoughtAfterLastUser(
       currentSession?.messages as
         | Array<{
             role?: string;
@@ -2528,10 +2404,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }>
         | undefined
     );
-    const sessionAlreadyHasToolExecution = (currentSession?.toolExecutions?.length ?? 0) > 0;
+    const latestUserMessage = currentSession?.messages
+      ?.filter(message => message.role === 'user' && message.hidden !== true)
+      .at(-1);
+    const latestUserTimestamp = toTimestamp(latestUserMessage?.timestamp) ?? 0;
+    const sessionAlreadyHasToolExecution = (currentSession?.toolExecutions ?? []).some(
+      execution => (toTimestamp(execution.timestamp) ?? 0) >= latestUserTimestamp
+    );
     const sessionAlreadyHasAssistantThought = Array.isArray(currentSession?.messages)
       ? currentSession.messages.some(message => {
-          if (!message || message.role !== 'assistant') {
+          if (
+            !message ||
+            message.role !== 'assistant' ||
+            message.hidden === true ||
+            (toTimestamp(message.timestamp) ?? 0) < latestUserTimestamp
+          ) {
             return false;
           }
           const metadata =
@@ -2609,6 +2496,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     clearSlowTextFillers,
     currentSession?.id,
+    currentSession?.messages,
+    currentSession?.toolExecutions,
     currentSession?.sessionContext?.providerSettings?.chatProvider,
     effectiveLoading,
     fillerPhrases,
@@ -2815,7 +2704,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   useSessionEventProcessor({
     sessionId,
     deviceId: effectiveRemoteDeviceId,
-    workspaceId,
     currentSession,
     storeSessionKey,
     agentId,
@@ -2849,7 +2737,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       handoffStreamSessionId: publicStreamOnlySessionId,
       currentSession,
       agentId,
-      workspaceId,
       isPublicLayout,
       storeActiveSession,
       storeSessionEnded,
@@ -2869,7 +2756,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   });
   const { handleSessionPreludeEvent } = useSessionPreludeEvents({
     deviceId: effectiveRemoteDeviceId,
-    workspaceId,
     agentId,
     sessionId,
     currentSession,
@@ -2903,7 +2789,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     syntheticFillerTextRef,
     info: showInfo,
   });
-  const { appendFinalAssistantMessage, handleSessionTerminalEvent } = useSessionTerminationEvents({
+  const { handleSessionTerminalEvent } = useSessionTerminationEvents({
     agentId,
     currentSession,
     resolvedAgent: agent,
@@ -2935,10 +2821,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     hydrateSessionLiveStreams,
     windowed,
     isSyntheticFillerOutput,
-    clearSlowTextFillers,
-    sessionEventsRef,
-    sessionContextRef,
-    rebuildConversationFromEvents,
   });
   const { handleLiveStreamEnvelopeEvent } = useLiveStreamEnvelopeEvents({
     agentId,
@@ -2974,7 +2856,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     syntheticFillerTextRef,
     activateStopLatch,
     refreshQueuedMessages,
-    appendFinalAssistantMessage,
   });
   const { handleToolTimelineEvent } = useToolTimelineEvents({
     hideToolEvents: props.hideToolEvents ?? false,
@@ -3103,8 +2984,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ]);
   const { handleStream, queueMessageToSession, appendQueuedMessageLocally } = useChatInput({
     conversationScope:
-      effectiveRemoteDeviceId && sharedWorkspaceId
-        ? { deviceId: effectiveRemoteDeviceId, workspaceId: sharedWorkspaceId, agentId }
+      effectiveRemoteDeviceId
+        ? { deviceId: effectiveRemoteDeviceId, agentId }
         : undefined,
     resolvedAgent: agent,
     deviceId: effectiveRemoteDeviceId,
@@ -3178,6 +3059,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     queuedMessageStartRef,
   });
   const { handleApproveTool, handleRejectTool, acknowledgeApprovalResolution } = useToolApprovals({
+    approvalOwnerScope:
+      effectiveRemoteDeviceId && currentSession?.agentId
+        ? {
+            deviceId: effectiveRemoteDeviceId,
+            agentId: currentSession.agentId,
+          }
+        : undefined,
     biometricToolApprovalEnabled,
     pendingToolApproval,
     setPendingToolApproval,
@@ -3440,14 +3328,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     taskId: linkedTaskId,
     sessionId: sessionTitleSource?.id ?? sessionId,
     agentId,
-    workspaceId: workspaceId ?? remoteRouteWorkspaceId,
     deviceId: effectiveRemoteDeviceId,
   });
   const persistedTaskTitle = persistedTaskMetadata?.title ?? '';
   const { openProject, pending: projectPending } = useTaskProjectChat({
     project: persistedTaskMetadata?.project,
     deviceId: effectiveRemoteDeviceId,
-    workspaceId: workspaceId ?? remoteRouteWorkspaceId,
     agentId,
   });
   const baseSessionTitle = useMemo(() => {
@@ -3523,7 +3409,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   } = useChatTitleRename({
     agentId,
     deviceId: effectiveRemoteDeviceId,
-    workspaceId: sharedWorkspaceId,
     sessionId: effectiveSessionIdForRename,
     sessionTitle: baseSessionTitle,
     reconnectSession,
@@ -3968,8 +3853,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         .getState()
         .getConversation(
           targetSessionId,
-          effectiveRemoteDeviceId && sharedWorkspaceId
-            ? { deviceId: effectiveRemoteDeviceId, workspaceId: sharedWorkspaceId, agentId }
+          effectiveRemoteDeviceId
+            ? { deviceId: effectiveRemoteDeviceId, agentId }
             : undefined
         );
       const candidateConversations = [storeConversation, currentSession, initialSession];
@@ -4015,7 +3900,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       useSessionConversationStore.getState().appendMessage(targetSessionId, message, {
         agentId,
         deviceId: effectiveRemoteDeviceId,
-        workspaceId: sharedWorkspaceId,
       });
       setCurrentSession(prev => {
         if (!prev || prev.id !== targetSessionId) {
@@ -4522,8 +4406,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 .getState()
                 .getConversation(
                   approvalSessionId,
-                  effectiveRemoteDeviceId && sharedWorkspaceId
-                    ? { deviceId: effectiveRemoteDeviceId, workspaceId: sharedWorkspaceId, agentId }
+                  effectiveRemoteDeviceId
+                    ? { deviceId: effectiveRemoteDeviceId, agentId }
                     : undefined
                 )?.sessionContext;
               const lastUpdatedAt = toTimestamp(existingContext?.lastDialogUpdatedAt) ?? 0;
@@ -4664,8 +4548,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           const store = useSessionConversationStore.getState();
           const conversation = store.getConversation(
             activeVoiceSessionId,
-            effectiveRemoteDeviceId && sharedWorkspaceId
-              ? { deviceId: effectiveRemoteDeviceId, workspaceId: sharedWorkspaceId, agentId }
+            effectiveRemoteDeviceId
+              ? { deviceId: effectiveRemoteDeviceId, agentId }
               : undefined
           );
           const sessionContext = conversation?.sessionContext;
@@ -5214,12 +5098,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionForTimeline.toolExecutions?.length,
     sessionId,
   ]);
+  const fillerUserMessage = sessionForTimeline.messages
+    ?.filter(message => message.role === 'user' && message.hidden !== true)
+    .at(-1);
   useOAuthVoiceTimeline({
     enabled: isVoiceMode,
     ready: isWebSocketConnected,
     scope: `${agentId}:${sessionIdForStreams ?? ''}`,
     messages: sessionForTimeline.messages ?? [],
     tools: sessionForTimeline.toolExecutions ?? [],
+    filler:
+      slowTextFillerText && !hasAssistantThoughtAfterLastUser(sessionForTimeline.messages)
+        ? {
+            id: fillerUserMessage?.id ?? String(toTimestamp(fillerUserMessage?.timestamp) ?? 0),
+            text: slowTextFillerText,
+          }
+        : null,
     approval:
       effectivePendingApproval?.status === 'pending'
         ? {
@@ -5288,7 +5182,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setMessage,
   ]);
   const hasAssistantMessageInTimeline = useMemo(
-    () => hasAnyAssistantMessage(sessionForTimeline.messages),
+    () => hasAssistantThoughtAfterLastUser(sessionForTimeline.messages),
     [sessionForTimeline.messages]
   );
   const hasVisibleChatMessages = useMemo(
@@ -5422,8 +5316,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         .getState()
         .getConversation(
           targetSessionId,
-          effectiveRemoteDeviceId && sharedWorkspaceId
-            ? { deviceId: effectiveRemoteDeviceId, workspaceId: sharedWorkspaceId, agentId }
+          effectiveRemoteDeviceId
+            ? { deviceId: effectiveRemoteDeviceId, agentId }
             : undefined
         )?.sessionContext;
       if (!existingContext?.awaitingUserMessage && !existingContext?.hiddenUntilUserMessage) {
@@ -5511,8 +5405,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       });
       setLastDialogContent(targetSessionId, trimmed, {
         scope:
-          effectiveRemoteDeviceId && sharedWorkspaceId
-            ? { deviceId: effectiveRemoteDeviceId, workspaceId: sharedWorkspaceId, agentId }
+          effectiveRemoteDeviceId
+            ? { deviceId: effectiveRemoteDeviceId, agentId }
             : undefined,
         kind,
         updatedAt: updatedAt ?? Date.now(),
@@ -5522,7 +5416,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       setLastDialogContent,
       updateLocalSessionContext,
       effectiveRemoteDeviceId,
-      sharedWorkspaceId,
       agentId,
     ]
   );
@@ -5822,7 +5715,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     initialActiveStreamId,
     sessionId: sessionIdForStreams,
     agentId: layoutAgentId,
-    workspaceId,
     isOpen,
     liveStreams,
     orderedStreams,
@@ -6563,7 +6455,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       onClearPendingApproval: () => {
         setPendingToolApproval(null);
         clearStickyApproval();
-        clearDismissedApproval();
+        // Keep the user's dismissal if a stale pending record replays on reconnect.
       },
       onApprovalResolved: (toolExecutionId, options) => {
         acknowledgeApprovalResolution(toolExecutionId, {
@@ -6739,8 +6631,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             .getState()
             .getConversation(
               existingSessionId,
-              effectiveRemoteDeviceId && sharedWorkspaceId
-                ? { deviceId: effectiveRemoteDeviceId, workspaceId: sharedWorkspaceId, agentId }
+              effectiveRemoteDeviceId
+                ? { deviceId: effectiveRemoteDeviceId, agentId }
                 : undefined
             ),
           currentSession?.id === existingSessionId ? currentSession : null,
@@ -7167,7 +7059,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               }
               awaitingClarification={awaitingUserMessage}
               deviceId={effectiveRemoteDeviceId}
-              workspaceId={workspaceId ?? remoteRouteWorkspaceId}
             />
           ) : null
         }
@@ -7234,7 +7125,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           stream,
           agentId: stream.agentId || agentId,
           sessionId: stream.sessionId || previewSessionId,
-          workspaceId: sharedWorkspaceId,
           deviceId: effectiveRemoteDeviceId,
           onOpening: openCanonicalStage,
           onOpenFrames: () => setActivityDialogStream(stream),
@@ -7259,7 +7149,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       isMobileEmbeddedPublicChat,
       onRequestStreamSelect,
       openLiveStreamWithTracking,
-      sharedWorkspaceId,
       showInfo,
     ]
   );
@@ -7390,7 +7279,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                             null)
                           : (stream.displayName ?? stream.windowName ?? stream.appName ?? null)
                       }
-                      workspaceId={workspaceId}
                       deviceId={effectiveRemoteDeviceId}
                       emphasized={useUniversalWindowedSizing && !isMiniChatDialog}
                       selected={stream.streamId === livePublicPaneStream?.streamId}
@@ -7548,22 +7436,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     onBack?.();
   }, [handleClosePublicStreamPane, onBack, shouldRenderPublicSplitLayout]);
 
-  const remoteNewChatWorkspaceId = workspaceId ?? remoteRouteWorkspaceId ?? null;
   const remoteNewChatHref = useMemo(() => {
-    if (!isRemoteScopedPublicLayout || !effectiveRemoteDeviceId || !remoteNewChatWorkspaceId) {
+    if (!isRemoteScopedPublicLayout || !effectiveRemoteDeviceId) {
       return null;
     }
-    return buildRemoteAccessViewPath(effectiveRemoteDeviceId, remoteNewChatWorkspaceId, {
+    return buildRemoteAccessViewPath(effectiveRemoteDeviceId, {
       page: 'new-chat',
       sessionId: null,
     });
-  }, [effectiveRemoteDeviceId, isRemoteScopedPublicLayout, remoteNewChatWorkspaceId]);
+  }, [effectiveRemoteDeviceId, isRemoteScopedPublicLayout]);
   const handleLogoNewChatClick = useCallback(
     (event: ReactMouseEvent<HTMLAnchorElement>) => {
       if (
         !remoteNewChatHref ||
         !effectiveRemoteDeviceId ||
-        !remoteNewChatWorkspaceId ||
         event.defaultPrevented ||
         event.button !== 0 ||
         event.metaKey ||
@@ -7576,12 +7462,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       event.preventDefault();
       pushRemoteRoute({
         deviceId: effectiveRemoteDeviceId,
-        workspaceId: remoteNewChatWorkspaceId,
         view: 'new-chat',
         sessionId: null,
       });
     },
-    [effectiveRemoteDeviceId, pushRemoteRoute, remoteNewChatHref, remoteNewChatWorkspaceId]
+    [effectiveRemoteDeviceId, pushRemoteRoute, remoteNewChatHref]
   );
 
   const closePublicStreamPaneButton = (
@@ -7648,7 +7533,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         <RemoteFileEditorPage
           agentId={agentId ?? null}
           sessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null}
-          workspaceId={workspaceId}
           onBack={isMobileEmbeddedPublicChat ? handlePublicChatBack : undefined}
           onOpenChat={handleRemoteSurfaceOpenChat}
           chatOpen={isRemoteSurfaceChatOpen}
@@ -7664,7 +7548,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             sessionId
           )}
           agentId={agentId ?? null}
-          workspaceId={workspaceId}
           allowSessionActions={allowSessionActions}
           showInfo={showInfo}
           executeTool={executeTool}
@@ -7733,7 +7616,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           attachmentSessionId={
             sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? undefined
           }
-          workspaceId={workspaceId}
           signalingSessionId={
             sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? undefined
           }
@@ -8028,7 +7910,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         resolveStreamSessionId(sessionIdForStreams, sessionForTimeline.id, sessionId)
       }
       agentId={expandedStreamParticipant?.agentId ?? agentId ?? null}
-      workspaceId={sharedWorkspaceId}
       deviceId={expandedStreamParticipant?.deviceId ?? effectiveRemoteDeviceId}
       onClose={() => {
         setActivityDialogStream(null);
@@ -8044,7 +7925,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         resolveStreamSessionId(sessionIdForStreams, sessionForTimeline.id, sessionId)
       }
       agentId={terminalParticipant?.agentId ?? agentId ?? null}
-      workspaceId={sharedWorkspaceId}
       deviceId={terminalParticipant?.deviceId ?? effectiveRemoteDeviceId}
       allowSessionActions={allowSessionActions}
       showInfo={showInfo}
@@ -8092,7 +7972,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       participants={sharedParticipants}
       auditStreams={auditStreams}
       onOpenAuditStream={setActivityDialogStream}
-      workspaceId={sharedWorkspaceId}
       deviceId={effectiveRemoteDeviceId}
     />
   );
@@ -8193,6 +8072,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {deleteDialog}
         {!hideOverlayDialogs ? (
           <ChatToolApprovalDialog
+            pendingApprovals={currentSession?.pendingApprovals ?? []}
+            ownerScope={
+              effectiveRemoteDeviceId && currentSession?.agentId
+                ? {
+                    deviceId: effectiveRemoteDeviceId,
+                    agentId: currentSession.agentId,
+                  }
+                : undefined
+            }
+            taskId={linkedTaskId}
+            ticketId={persistedTaskMetadata?.ticketLabel}
+            taskTitle={persistedTaskTitle}
             pendingApproval={effectivePendingApproval}
             shouldShow={shouldShowApprovalDialog}
             approvalExecution={approvalMockExecution}
@@ -8245,7 +8136,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           isOpen={Boolean(filePreviewStream)}
           stream={filePreviewStream}
           sessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId}
-          workspaceId={workspaceId}
           deviceId={effectiveRemoteDeviceId}
           onClose={() => setFilePreviewStream(null)}
         />

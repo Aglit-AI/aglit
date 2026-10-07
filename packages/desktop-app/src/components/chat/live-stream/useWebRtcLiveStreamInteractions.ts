@@ -51,7 +51,6 @@ type UseWebRtcLiveStreamInteractionsOptions = {
   webRtcInputVolatileChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;
   webRtcInputReady?: boolean;
   webRtcVideoRef: React.MutableRefObject<HTMLVideoElement | null>;
-  workspaceId?: string | null;
 };
 
 export type LocalCursorOverlayState = {
@@ -439,7 +438,6 @@ export const useWebRtcLiveStreamInteractions = ({
   webRtcInputVolatileChannelRef,
   webRtcInputReady = true,
   webRtcVideoRef,
-  workspaceId,
 }: UseWebRtcLiveStreamInteractionsOptions) => {
   const preferFallbackInputTransport = detectMobileEmbed();
   const defaultMode: LiveStreamInteractionMode =
@@ -743,7 +741,6 @@ export const useWebRtcLiveStreamInteractions = ({
     agentId: agentId ?? '',
     deviceId: deviceId ?? undefined,
     registeredDeviceId: registeredDeviceId ?? undefined,
-    workspaceId: workspaceId ?? undefined,
     streamType,
     windowId: browserInteractionWindowId ?? undefined,
     appId: appId ?? undefined,
@@ -4728,7 +4725,7 @@ export const useWebRtcLiveStreamInteractions = ({
       typeof (response as { text?: unknown }).text === 'string'
       ? (response as { text: string }).text
       : '';
-  }, [agentId, sessionId, workspaceId]);
+  }, [agentId, sessionId,]);
 
   const readRemoteClipboardTextAfterCopy = useCallback(
     async (sentinel: string): Promise<string> => {

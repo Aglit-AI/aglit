@@ -199,6 +199,16 @@ describe('provider local pause ownership', () => {
     );
   });
 
+  it('keeps local pause ownership even after configured roster membership is verified', () => {
+    expect(authorizeTaskAction({
+      ...base, authenticatedWorkspaceId: 'configured-team',
+      task: { id: 'task', sequence: { tool: { agentId: 'peer-agent' } } } as any,
+    }).allowed).toBe(false);
+    expect(authorizeTaskAction({
+      ...base, authenticatedWorkspaceId: 'configured-team',
+      task: { id: 'task', sequence: { tool: { agentId: 'manager-agent' } } } as any,
+    })).toEqual({ allowed: true });
+  });
   it('denies missing task or caller ownership', () => {
     expect(authorizeTaskAction({ ...base, taskId: undefined, task: null }).allowed).toBe(false);
     expect(

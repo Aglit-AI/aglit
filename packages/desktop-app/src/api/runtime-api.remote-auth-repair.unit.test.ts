@@ -9,6 +9,7 @@ let mockAuthBootstrapCount = 0;
 let mockRemoteRuntimeEnabled = true;
 let mockRemoteScopeDeviceId: string | null = 'device-test';
 const mockOpenChats: Array<{ sessionId: string; deviceId: string; agentId: string }> = [];
+const mockScopedConversationLookup = jest.fn();
 const mockScopedRequest = jest.fn<
   (scope: { deviceId: string }, path: string, method: string, body: unknown) => Promise<unknown>
 >(async () => ({ success: true, result: { success: true } }));
@@ -125,7 +126,6 @@ jest.mock('../config/api', () => ({
   getRemoteSessionId: jest.fn(() => mockRemoteSessionId),
   getRemoteSessionToken: jest.fn(() => mockRemoteSessionToken),
   getRemoteUserAuthHeaders: jest.fn(() => ({ 'X-Aglit-User-Email': 'qa@example.com' })),
-  getRemoteWorkspaceIdFromLocation: jest.fn(() => 'workspace-test'),
   REMOTE_SESSION_CLIENT_ID_STORAGE_KEY: 'aglit.remoteSession.clientId',
   REMOTE_SESSION_BINDING_STORAGE_KEY: 'aglit.remoteSession.binding.v1',
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT: 'aglit:remote-session-credentials-changed',
@@ -153,7 +153,6 @@ jest.mock('../config/api', () => ({
 jest.mock('../config/remote-runtime', () => ({
   getRemoteRuntime: jest.fn(() => ({
     enabled: mockRemoteRuntimeEnabled,
-    workspaceId: 'workspace-test',
     apiBasePath: '/remote-access/api',
     authReady: true,
   })),
@@ -167,9 +166,8 @@ jest.mock('../config/remote-route-paths', () => ({
 jest.mock('../stores/remoteScopeStore', () => ({
   useRemoteScopeStore: {
     getState: () => ({
-      activeContext: { workspaceId: 'workspace-test', resolvedAgentId: 'agent-test' },
+      activeContext: {  resolvedAgentId: 'agent-test' },
       deviceId: mockRemoteScopeDeviceId,
-      workspaceId: 'workspace-test',
     }),
   },
 }));
@@ -184,7 +182,9 @@ jest.mock('../stores/webChatDockStore', () => ({
   useWebChatDockStore: { getState: () => ({ chats: mockOpenChats }) },
 }));
 jest.mock('../stores/sessionConversationStore', () => ({
-  useSessionConversationStore: { getState: () => ({ getConversation: () => null }) },
+  useSessionConversationStore: {
+    getState: () => ({ getConversation: mockScopedConversationLookup }),
+  },
 }));
 jest.mock('./scoped-remote-request', () => ({
   requestScopedRemoteJson: mockScopedRequest,
@@ -241,6 +241,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
       })
     );
     jest.clearAllMocks();
+    mockScopedConversationLookup.mockReset();
     global.fetch = jest.fn() as unknown as typeof fetch;
     resetDesktopStreamStartRequestCoalescingForTests();
     window.localStorage.clear();
@@ -272,7 +273,6 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
         title: 'Saved chat',
         participants: [],
         deviceId: 'device-test',
-        workspaceId: 'workspace-test',
       };
       const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
       const runtime = jest.spyOn(runtimeApiModule, 'getRuntimeAPI').mockReturnValue(api);
@@ -286,7 +286,6 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
             agentId: chat.agentId,
             sessionContext: {
               deviceId: chat.deviceId,
-              workspaceId: chat.workspaceId,
             },
           },
         });
@@ -296,7 +295,6 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
         chat.sessionId,
         chat.agentId,
         { includeMessages: false, includeToolExecutions: false },
-        chat.workspaceId,
         chat.deviceId
       );
       const hook = renderHook(() => useRestoredDockChats([chat], 'email:qa@example.com', []));
@@ -337,7 +335,6 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
         'pending-session',
         'agent-test',
         { includeMessages: false, includeToolExecutions: false },
-        'workspace-test',
         'device-test',
         { revalidateAuthorization }
       );
@@ -454,7 +451,6 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
           JSON.stringify({
             version: 1,
             deviceId: 'device-test',
-            workspaceId: 'workspace-test',
             clientInstanceId: 'test-client-id',
             sessionId: mockRemoteSessionId,
             sessionToken: mockRemoteSessionToken,
@@ -508,7 +504,6 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     ).toEqual({
       version: 1,
       deviceId: 'device-test',
-      workspaceId: 'workspace-test',
       clientInstanceId: 'test-client-id',
       sessionId: 'initial-session',
       sessionToken: 'initial-token',
@@ -580,7 +575,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
       const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
       const request = api.fetchJson(
         'GET',
-        '/session-assets/sessions/session-test/live-streams/state.json?workspaceId=workspace-test'
+        "/session-assets/sessions/session-test/live-streams/state.json"
       );
 
       await jest.advanceTimersByTimeAsync(1500);
@@ -949,30 +944,42 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
   });
 
   it.each([
-    ['another employee', 'device-owner', 'workspace-test'],
-    ['another team on the selected employee', 'device-test', 'team-other'],
+    ['another employee', 'device-owner'],
+    ['selected employee', 'device-test'],
   ])(
     'authenticates a restored chat on %s with its complete scope',
-    async (_label, deviceId, workspaceId) => {
+    async (_label, deviceId) => {
       const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
       Object.defineProperty(globalThis, 'crypto', { configurable: true, value: { subtle: {} } });
       try {
+        (global.fetch as jest.Mock).mockResolvedValue(
+          createMockResponse(200, { success: true, conversation: { id: 'saved-chat' } })
+        );
         const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
         await api.getChat(
           'saved-chat',
           'agent-owner',
           { includeMessages: false },
-          workspaceId,
           deviceId,
           { revalidateAuthorization: true }
         );
-        expect(mockScopedRequest).toHaveBeenCalledTimes(1);
-        const [scope, path, method] = mockScopedRequest.mock.calls[0];
-        expect(scope).toEqual({ deviceId, workspaceId });
-        expect(path).toContain(`deviceId=${deviceId}`);
-        expect(path).toContain(`workspaceId=${workspaceId}`);
-        expect(method).toBe('GET');
-        expect(global.fetch).not.toHaveBeenCalled();
+        if (deviceId !== mockRemoteScopeDeviceId) {
+          expect(mockScopedRequest).toHaveBeenCalledTimes(1);
+          const [scope, path, method] = mockScopedRequest.mock.calls[0];
+          expect(scope).toEqual({ deviceId });
+          expect(path).toContain(`deviceId=${deviceId}`);
+          expect(new URL(String(path), 'https://example.com').searchParams.get('agentId')).toBe('agent-owner');
+          expect(method).toBe('GET');
+          expect(global.fetch).not.toHaveBeenCalled();
+        } else {
+          expect(mockScopedRequest).not.toHaveBeenCalled();
+          expect(global.fetch).toHaveBeenCalledTimes(1);
+          const [path, init] = (global.fetch as jest.Mock).mock.calls[0];
+          expect(new URL(String(path)).searchParams.get('deviceId')).toBe(deviceId);
+          expect(new URL(String(path)).searchParams.get('agentId')).toBe('agent-owner');
+          expect(init.method).toBe('GET');
+          expect(init.headers['X-Aglit-Remote-Session']).toBe('initial-token');
+        }
       } finally {
         if (originalCrypto) Object.defineProperty(globalThis, 'crypto', originalCrypto);
       }
@@ -1004,7 +1011,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
 
       expect(mockScopedRequest).toHaveBeenCalledTimes(2);
       for (const [scope, path, method, body] of mockScopedRequest.mock.calls) {
-        expect(scope).toEqual({ deviceId: 'device-owner', workspaceId: null });
+        expect(scope).toEqual({ deviceId: 'device-owner',  });
         expect(path).toContain('deviceId=device-owner');
         expect(path).not.toContain('deviceId=device-other');
         expect(path).not.toContain('deviceId=device-third');
@@ -1036,6 +1043,45 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     ).rejects.toThrow('saved chat owner');
     expect(mockScopedRequest).not.toHaveBeenCalled();
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('routes an explicit hydrated owner without a dock descriptor and keeps session scope in the body', async () => {
+    mockOpenChats.length = 0;
+    const ownerScope = {
+      deviceId: 'owner-device',
+      agentId: 'agent-owner',
+    };
+    mockScopedConversationLookup.mockImplementation((sessionId: string, scope: unknown) =>
+      sessionId === 'session-test' && JSON.stringify(scope) === JSON.stringify(ownerScope)
+        ? { id: sessionId, agentId: ownerScope.agentId, sessionContext: ownerScope }
+        : null
+    );
+    const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: { subtle: {} } });
+    try {
+      const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-selected' });
+      await api.approvePendingTool('approval-test', {
+        agentId: 'agent-owner',
+        sessionId: 'session-test',
+        ownerScope,
+      });
+      await api.rejectPendingTool('approval-test', {
+        agentId: 'agent-owner',
+        sessionId: 'session-test',
+        reason: 'No',
+        ownerScope,
+      });
+      for (const [scope, path, method, body] of mockScopedRequest.mock.calls) {
+        expect(scope).toEqual({ deviceId: 'owner-device',  });
+        expect(path).toContain('deviceId=owner-device');
+        expect(method).toBe('POST');
+        expect(body).toMatchObject({ agentId: 'agent-owner', targetSessionId: 'session-test' });
+        expect(body).not.toHaveProperty('ownerScope');
+      }
+      expect(mockScopedRequest).toHaveBeenCalledTimes(2);
+    } finally {
+      if (originalCrypto) Object.defineProperty(globalThis, 'crypto', originalCrypto);
+    }
   });
 
   it('does not substitute the selected employee for an omitted approval owner', async () => {
@@ -1100,7 +1146,6 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
       },
       query: {
         agentId: 'agent-test',
-        workspaceId: 'workspace-test',
         deviceId: 'device-test',
       },
     });
@@ -1154,7 +1199,6 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
           reason,
         },
         query: {
-          workspaceId: 'workspace-test',
           ...(includeDevice ? { deviceId: 'device-test' } : {}),
         },
       });
@@ -1208,8 +1252,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
           messageOffset: 0,
           toolExecutionLimit: 40,
           toolExecutionOffset: 0,
-        },
-        'device-test'
+        }
       );
 
     const [first, second] = await Promise.all([read(), read()]);
@@ -1269,7 +1312,6 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
       },
       query: {
         agentId: 'agent-test',
-        workspaceId: 'workspace-test',
         deviceId: 'device-test',
       },
     });

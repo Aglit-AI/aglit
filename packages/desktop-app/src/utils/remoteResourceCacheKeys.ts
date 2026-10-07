@@ -1,19 +1,17 @@
 export type AgentCacheScope =
   | readonly ['local']
-  | readonly ['remote', authEpoch: number, deviceId: string, workspaceId: string];
+  | readonly ['remote', authEpoch: number, deviceId: string];
 
 export const buildAgentCacheScope = (options: {
   remoteEnabled: boolean;
   authEpoch: number;
   deviceId?: string | null;
-  workspaceId?: string | null;
 }): AgentCacheScope =>
   options.remoteEnabled
     ? [
         'remote',
         options.authEpoch,
         options.deviceId?.trim() || 'unknown-device',
-        options.workspaceId?.trim() || 'unknown-workspace',
       ]
     : ['local'];
 
@@ -27,7 +25,6 @@ export const buildWorkspaceReferencesCacheKey = (options: {
   remoteEnabled: boolean;
   authEpoch: number;
   deviceId?: string | null;
-  workspaceId?: string | null;
   includeAllRemoteReferences: boolean;
   sourceMode: string;
 }): string =>
@@ -35,7 +32,6 @@ export const buildWorkspaceReferencesCacheKey = (options: {
     surface: options.remoteEnabled ? 'remote' : 'local',
     authEpoch: options.remoteEnabled ? options.authEpoch : 0,
     deviceId: options.remoteEnabled ? options.deviceId?.trim() || null : null,
-    workspaceId: options.workspaceId?.trim() || null,
     includeAllRemoteReferences: options.includeAllRemoteReferences,
     sourceMode: options.sourceMode,
   });

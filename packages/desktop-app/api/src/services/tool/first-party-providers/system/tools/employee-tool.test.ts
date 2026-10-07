@@ -44,12 +44,9 @@ it("uses authenticated context for roster discovery without a workspace selector
 });
 
 it.each([
-  "workspace_id",
-  "workspaceId",
-  "default_workspace_id",
-  "strict_workspace_scope",
+  "unexpected",
 ])(
-  "rejects caller workspace input %s before roster or task effects",
+  "rejects unknown input %s before roster or task effects",
   async (field) => {
     const result = await new EmployeeTool().execute(
       { action: "list", [field]: "foreign-team" },

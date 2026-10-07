@@ -48,12 +48,10 @@ describe('confirmed chat participants', () => {
     });
     const scope = {
       agentId: 'agle',
-      workspaceId: 'workspace',
       primaryLaptopDeviceId: 'device-agle',
       sessionId: 'employee-chat',
     };
     const task = {
-      workspaceId: 'workspace',
       chatSessionId: 'employee-chat',
       delegatedExecution: {
         role: 'employee',
@@ -102,7 +100,6 @@ describe('confirmed chat participants', () => {
         employeeId: `employee-${id}`,
         sourceDeviceId: 'device-manager',
         targetDeviceId: `device-${id}`,
-        workspaceId: 'workspace',
         agentId: id,
         originSessionId: index === 3 ? 'other-chat' : 'manager-chat',
         employeeTaskId: `et-${String(index).repeat(40)}`,
@@ -125,7 +122,6 @@ describe('confirmed chat participants', () => {
       assignments as any,
       {
         agentId: 'manager',
-        workspaceId: 'workspace',
         primaryLaptopDeviceId: 'device-manager',
         sessionId: 'manager-chat',
       }

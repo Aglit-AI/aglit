@@ -14,6 +14,8 @@ export function useOAuthVoiceTimeline(options: {
   messages: SessionMessage[];
   tools: ToolExecutionRecord[];
   approval?: { id: string; text: string } | null;
+  /** One brief acknowledgement per waiting user turn; never queue stale fillers. */
+  filler?: { id: string; text: string } | null;
   speak: (text: string) => void;
 }): void {
   const seen = useRef(new Set<string>());
@@ -46,6 +48,13 @@ export function useOAuthVoiceTimeline(options: {
       }
     }
     if (options.ready) {
+      if (options.filler?.text && !options.approval?.text) {
+        const key = `filler:${options.filler.id}`;
+        if (!seen.current.has(key)) {
+          seen.current.add(key);
+          options.speak(options.filler.text);
+        }
+      }
       const queued = pending.current;
       pending.current = [];
       queued.forEach(text => options.speak(text));
@@ -57,6 +66,7 @@ export function useOAuthVoiceTimeline(options: {
     options.messages,
     options.tools,
     options.approval,
+    options.filler,
     options.speak,
   ]);
 }

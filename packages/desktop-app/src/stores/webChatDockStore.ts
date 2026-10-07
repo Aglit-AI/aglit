@@ -36,7 +36,6 @@ export type MiniChatDescriptor = {
   requestedByEmail?: string | null;
   taskId?: string | null;
   ticketLabel?: string | null;
-  workspaceId?: string | null;
   deviceId?: string | null;
   hasExplicitTitle?: boolean;
   returnView?: MiniChatReturnView;
@@ -87,11 +86,11 @@ const resolveReturnView = (value: unknown): MiniChatReturnView | undefined =>
 
 export type MiniChatIdentity = Pick<
   MiniChatDescriptor,
-  'deviceId' | 'workspaceId' | 'agentId' | 'sessionId' | 'taskId'
+  'deviceId' | 'agentId' | 'sessionId' | 'taskId'
 >;
 
 export const miniChatIdentityKey = (chat: MiniChatIdentity): string =>
-  JSON.stringify([chat.deviceId ?? null, chat.workspaceId ?? null, chat.agentId, chat.sessionId]);
+  JSON.stringify([chat.deviceId ?? null, chat.agentId, chat.sessionId]);
 
 export const viewedUpdateScopeKey = miniChatIdentityKey;
 
@@ -107,14 +106,13 @@ const resolveChat = (chats: MiniChatDescriptor[], identity: string | MiniChatIde
 };
 
 const requireViewedUpdateScope = (chat: MiniChatDescriptor) => {
-  if (!chat.deviceId?.trim() || !chat.workspaceId?.trim()) {
-    throw new Error('Explicit device and workspace required');
+  if (!chat.deviceId?.trim()) {
+    throw new Error('Explicit device required');
   }
   return {
     sessionId: chat.sessionId,
     agentId: chat.agentId,
     deviceId: chat.deviceId,
-    workspaceId: chat.workspaceId,
   };
 };
 
@@ -149,7 +147,6 @@ type PersistedAttentionState = {
 
 export const buildMiniChatDockScopeKey = (options: {
   deviceId?: string | null;
-  workspaceId?: string | null;
 }): string | null => buildRemoteEmployeeSelectionScopeKey(options);
 
 export const buildWebChatDockAccountScopeKey = (
@@ -166,7 +163,6 @@ export const filterDockChatsForEmployee = (
   chats: MiniChatDescriptor[],
   options: {
     deviceId?: string | null;
-    workspaceId?: string | null;
     excludeSessionId?: string | null;
     excludeIdentity?: MiniChatIdentity | null;
   }
@@ -189,7 +185,6 @@ export const filterDockChatsForEmployee = (
     }
     const chatScope = buildMiniChatDockScopeKey({
       deviceId: chat.deviceId,
-      workspaceId: chat.workspaceId,
     });
     return chatScope === scopeKey;
   });
@@ -212,15 +207,14 @@ export const filterUniversalDockChats = (
         options.authorizedScopes.some(scope =>
           isAuthorizedRemoteScope(scope, {
             deviceId: chat.deviceId ?? null,
-            workspaceId: chat.workspaceId ?? null,
           })
         ))
   );
 };
 
 const dockTaskKey = (chat: MiniChatIdentity): string | null =>
-  chat.taskId && chat.deviceId && chat.workspaceId
-    ? JSON.stringify([chat.deviceId, chat.workspaceId, chat.agentId, chat.taskId])
+  chat.taskId && chat.deviceId
+    ? JSON.stringify([chat.deviceId, chat.agentId, chat.taskId])
     : null;
 
 const sameDockEntry = (left: MiniChatIdentity, right: MiniChatIdentity): boolean =>
@@ -294,7 +288,6 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
     requestedByEmail: candidate.requestedByEmail?.trim().toLowerCase() || null,
     taskId,
     ticketLabel: candidate.ticketLabel?.trim() || null,
-    workspaceId: candidate.workspaceId?.trim() || null,
     deviceId: candidate.deviceId?.trim() || null,
     hasExplicitTitle,
     returnView: resolveReturnView(candidate.returnView),
@@ -463,7 +456,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       const normalized = normalizeChat(chat);
       if (
         !normalized ||
-        (options?.authenticatedOwner && (!normalized.deviceId || !normalized.workspaceId))
+        (options?.authenticatedOwner && !normalized.deviceId)
       ) {
         return state;
       }
@@ -482,7 +475,6 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         ticketLabel: normalized.ticketLabel || existing?.ticketLabel || null,
         taskId: normalized.taskId || existing?.taskId || null,
         deviceId: normalized.deviceId || existing?.deviceId || null,
-        workspaceId: normalized.workspaceId || existing?.workspaceId || null,
         minimized: false,
       };
       const chats = mergeOpenedDockChat(state.chats, next, options?.authenticatedOwner === true);
@@ -551,7 +543,6 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
         ticketLabel: normalized.ticketLabel || existing?.ticketLabel || null,
         taskId: normalized.taskId || existing?.taskId || null,
         deviceId: normalized.deviceId || existing?.deviceId || null,
-        workspaceId: normalized.workspaceId || existing?.workspaceId || null,
         // Notifications may suggest a minimized state for a newly opened chat,
         // but never change the user's presentation choice for an existing one.
         minimized: existing?.minimized ?? normalized.minimized === true,
@@ -579,7 +570,6 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
             sessionId: chat.sessionId,
             agentId: chat.agentId,
             deviceId: chat.deviceId,
-            workspaceId: chat.workspaceId,
           }) ?? chat
         );
       });

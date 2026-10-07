@@ -1,12 +1,13 @@
-import fs from 'fs';
-import path from 'path';
-import type { CodexNativeGuard } from './codex-native-hooks';
-import { writeCodexPendingMcpCalls } from './codex-pending-mcp-guard';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
+import fs from 'fs';
+import path from 'path';
+
+import { withWindowsHideSpawn } from '../../utils/subprocess';
 import type { ProviderInvocationHandle } from '../chat/chat-orchestrator-service';
 import type { PendingUserMessageEntry } from '../chat/pending-user-message-service';
-import { withWindowsHideSpawn } from '../../utils/subprocess';
+import type { CodexNativeGuard } from './codex-native-hooks';
+import { writeCodexPendingMcpCalls } from './codex-pending-mcp-guard';
 
 export interface NativeUserMailbox {
   peekNativeUserEntries(sessionId: string): PendingUserMessageEntry[];
@@ -65,18 +66,18 @@ export class CodexNativeConversation {
     }
   ) {}
 
-  private request(method: string, params: unknown): Promise<any> {
+  private request(method: string, params: unknown, timeoutMs?: number): Promise<any> {
     if (this.stopped) return Promise.reject(new Error('Native conversation closed'));
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
-      // First startup can backfill the session database. Killing it at the ordinary
-      // RPC deadline leaves a migration lease that blocks subsequent launches.
+      // Startup and resume can backfill/replay native storage under device pressure.
+      // They need a bounded loading deadline longer than ordinary control RPCs.
       const timeout = setTimeout(
         () => {
           this.pending.delete(id);
           reject(new Error('Codex native request timed out: ' + method));
         },
-        method === 'initialize' ? 120_000 : 30_000
+        timeoutMs ?? (method === 'initialize' || method === 'thread/resume' ? 120_000 : 30_000)
       );
       this.pending.set(id, { resolve, reject, timeout });
       try {
@@ -106,8 +107,13 @@ export class CodexNativeConversation {
         resumed
           ? {
               threadId: this.options.input.resumeSessionId,
+              // Compaction reduces model context, not the persisted audit history.
+              // Do not hydrate every old tool result into one enormous RPC response.
+              excludeTurns: true,
               ...(this.options.input.developerInstructions !== undefined
-                ? { developerInstructions: this.options.input.developerInstructions }
+                ? {
+                    developerInstructions: this.options.input.developerInstructions,
+                  }
                 : {}),
             }
           : { experimentalRawEvents: true }
@@ -119,11 +125,15 @@ export class CodexNativeConversation {
       for (const turn of response.thread.turns ?? []) {
         for (const item of turn.items ?? []) this.confirmUserItem(item);
       }
+      if (resumed) await this.reconcilePendingUserHistory();
       const input: any[] = [{ type: 'text', text: this.options.input.prompt, text_elements: [] }];
       if (this.options.input.imagePath) {
         input.push({ type: 'localImage', path: this.options.input.imagePath });
       }
-      const started = await this.request('turn/start', { threadId: this.threadId, input });
+      const started = await this.request('turn/start', {
+        threadId: this.threadId,
+        input,
+      });
       this.turnId = started.turn.id;
       this.poll = setInterval(() => void this.deliverFollowUps(), 100);
       this.poll.unref?.();
@@ -133,18 +143,69 @@ export class CodexNativeConversation {
     }
   }
 
+  private async reconcilePendingUserHistory(): Promise<void> {
+    // Only delivery recovery needs history. Keep it paginated and compare complete
+    // native user items before replaying anything from the durable outbox.
+    if (!this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) return;
+    const deadline = Date.now() + 120_000;
+    const cursors = new Set<string>();
+    let cursor: string | undefined;
+    for (let page = 0; page < 100; page++) {
+      if (Date.now() >= deadline) break;
+      const response = await this.request(
+        'thread/items/list',
+        {
+          threadId: this.threadId,
+          limit: 100,
+          sortDirection: 'desc',
+          ...(cursor ? { cursor } : {}),
+        },
+        Math.max(1, Math.min(30_000, deadline - Date.now()))
+      );
+      if (!Array.isArray(response.data)) throw new Error('Invalid Codex native history page');
+      for (const entry of response.data) {
+        if (typeof entry?.item?.type !== 'string')
+          throw new Error('Invalid Codex native history item');
+        this.confirmUserItem(entry.item);
+      }
+      if (!this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) return;
+      const next = response.nextCursor;
+      if (next === null) return;
+      if (typeof next !== 'string' || !next || cursors.has(next)) {
+        throw new Error('Invalid Codex native history cursor');
+      }
+      cursors.add(next);
+      cursor = next;
+    }
+    // An incomplete scan cannot prove that pending input was never delivered.
+    // Retain it for recovery rather than duplicate an uncertain side effect.
+    throw new Error('Codex native user history reconciliation exceeded its bounded budget');
+  }
+
   private async prepareGuard(): Promise<void> {
     const guard = this.options.guard;
     if (!guard) return;
     const sourcePath = fs.realpathSync(guard.manifestPath);
     const expected = [
-      { eventName: 'preToolUse', command: guard.command, matcher: guard.matcher },
+      {
+        eventName: 'preToolUse',
+        command: guard.command,
+        matcher: guard.matcher,
+      },
       ...(guard.stopGuard
-        ? [{ eventName: 'stop', command: guard.stopGuard.command, matcher: null }]
+        ? [
+            {
+              eventName: 'stop',
+              command: guard.stopGuard.command,
+              matcher: null,
+            },
+          ]
         : []),
     ];
     const inspect = async () => {
-      const inventory = await this.request('hooks/list', { cwds: [this.options.cwd] });
+      const inventory = await this.request('hooks/list', {
+        cwds: [this.options.cwd],
+      });
       const layer = inventory.data?.[0];
       if (!layer || layer.errors?.length) throw new Error('Cannot load the Codex command guard');
       const hooks = (layer.hooks ?? []).filter((hook: any) => hook.sourcePath === sourcePath);
@@ -580,7 +641,10 @@ export const spawnCodexNativeInvocation = (options: {
       try {
         conversation.receive(JSON.parse(line));
       } catch {
-        emit({ type: 'turn.failed', error: { message: 'Invalid Codex native protocol event' } });
+        emit({
+          type: 'turn.failed',
+          error: { message: 'Invalid Codex native protocol event' },
+        });
         failed = true;
         terminate();
       }

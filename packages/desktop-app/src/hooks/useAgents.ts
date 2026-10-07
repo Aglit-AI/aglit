@@ -49,7 +49,6 @@ export const agentKeys = {
 };
 
 const useAgentCacheScope = (): AgentCacheScope => {
-  const remoteWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteDeviceId = useRemoteScopeStore(state => state.deviceId);
   const remoteCacheEpoch = useRemoteScopeStore(state => state.cacheEpoch);
   const remoteEnabled = typeof window !== 'undefined' && getRemoteRuntime().enabled;
@@ -59,9 +58,8 @@ const useAgentCacheScope = (): AgentCacheScope => {
       remoteEnabled,
       authEpoch: remoteCacheEpoch,
       deviceId: remoteDeviceId,
-      workspaceId: remoteWorkspaceId,
     });
-  }, [remoteCacheEpoch, remoteDeviceId, remoteEnabled, remoteWorkspaceId]);
+  }, [remoteCacheEpoch, remoteDeviceId, remoteEnabled]);
 };
 
 export type AgentMemoriesResponse = ApiAgentMemoriesResponse;
@@ -166,10 +164,9 @@ export function useAgents() {
   const isDocumentVisible = useDocumentVisibility();
   const zustandAgents = useAgentStore(state => state.agents);
   const remoteRuntime = typeof window === 'undefined' ? null : getRemoteRuntime();
-  const remoteWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteActiveContext = useRemoteScopeStore(state => state.activeContext);
   const cacheScope = useAgentCacheScope();
-  const canUseWorkspaceBootstrapFallback = Boolean(remoteWorkspaceId && remoteActiveContext);
+  const canUseWorkspaceBootstrapFallback = Boolean(remoteActiveContext && remoteRuntime?.authReady);
   const canLoadRemoteAgents =
     typeof window === 'undefined' ||
     !remoteRuntime?.enabled ||

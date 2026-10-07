@@ -31,7 +31,6 @@ export type SessionHistoryPaginationState = {
 
 type UseSessionHistoryParams = {
   agentId: string;
-  workspaceId?: string | null;
   deviceId?: string | null;
   sessionId: string | null;
   resolvedAgentId: string | null | undefined;
@@ -59,7 +58,6 @@ export const defaultHistoryPaginationState = (): SessionHistoryPaginationState =
 
 export const useSessionHistory = ({
   agentId,
-  workspaceId,
   deviceId,
   sessionId,
   resolvedAgentId,
@@ -186,7 +184,7 @@ export const useSessionHistory = ({
 
     try {
       let olderChunk: SessionConversation | undefined;
-      if (getPublicChatAuthSessionId() || getRemoteRuntime().workspaceId) {
+      if (getPublicChatAuthSessionId() || getRemoteRuntime().enabled) {
         const runtimeResult = await getRuntimeAPI().getChat(
           targetSessionId,
           targetAgentId,
@@ -207,7 +205,6 @@ export const useSessionHistory = ({
                 }
               : {}),
           },
-          workspaceId ?? undefined,
           deviceId ?? undefined
         );
         olderChunk = (runtimeResult as { conversation?: SessionConversation | null }).conversation
@@ -443,7 +440,6 @@ export const useSessionHistory = ({
     currentSession,
     agentId,
     resolvedAgentId,
-    workspaceId,
     deviceId,
     historyPaginationBySession,
     setHistoryPaginationBySession,

@@ -3,7 +3,6 @@ import { useChatRouteTarget } from './useChatRouteTarget';
 import type { ChatRouteTarget } from '../utils/chatRouteTarget';
 
 const target = {
-  workspaceId: 'workspace-a',
   deviceId: 'employee',
   agentId: 'original-agent',
   sessionId: 'original-chat',

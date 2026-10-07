@@ -66,15 +66,13 @@ describe('signed teammate ordinary task reads', () => {
       id: taskId,
       name: 'Existing task',
       status: 'active',
-      workspaceId: 'workspace',
       sequence: { tool: { config: { agentId: 'agle' } } },
     };
     const getTaskForLifecycle = jest.fn(async () => task);
     const getDelegatedTaskForExecution = jest.fn(async () => null);
     const linkDelegatedTaskExecution = jest.fn();
     mockResolveWorkspaceScope.mockResolvedValue({
-      workspaceId: 'workspace',
-      workspaceIdSource: 'session',
+      workspaceIdSource: 'device',
     });
     mockContainerResolve.mockReturnValue({});
     const service = {
@@ -93,7 +91,6 @@ describe('signed teammate ordinary task reads', () => {
         employeeId: 'agle',
         sourceDeviceId: 'mike-device',
         targetDeviceId: 'agle-device',
-        workspaceId: 'workspace',
         agentId: 'agle',
         originSessionId: 'source-chat',
         employeeTaskId: taskId,
@@ -108,7 +105,7 @@ describe('signed teammate ordinary task reads', () => {
     expect(getTaskForLifecycle).toHaveBeenCalledWith(taskId, 'workspace');
     expect(getDelegatedTaskForExecution).not.toHaveBeenCalled();
     expect(linkDelegatedTaskExecution).not.toHaveBeenCalled();
-    getTaskForLifecycle.mockResolvedValue({ ...task, workspaceId: 'foreign' });
+    getTaskForLifecycle.mockResolvedValue({ ...task,  });
     expect((await tool.execute({ action: 'get', taskId } as any, context)).isError).toBe(true);
     expect(linkDelegatedTaskExecution).not.toHaveBeenCalled();
     getDelegatedTaskForExecution.mockImplementation(async () => task as any);

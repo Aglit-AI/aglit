@@ -4,7 +4,7 @@ import {
 } from './remoteConversationIdentity';
 
 describe('authenticated conversation agent identity', () => {
-  const mike = { deviceId: 'mike-device', workspaceId: 'workspace', resolvedAgentId: 'mike-agent' };
+  const mike = { deviceId: 'mike-device',  resolvedAgentId: 'mike-agent' };
   it('resolves the authenticated manager for a matching device and workspace', () => {
     expect(resolveAuthenticatedConversationAgentId(mike, 'mike-device', 'workspace')).toBe(
       'mike-agent'
@@ -33,16 +33,15 @@ describe('authenticated conversation agent identity', () => {
           sessionId: 'original-chat',
           agentId: 'root-agent',
           deviceId: 'mike-device',
-          workspaceId: 'workspace',
         },
       })
     ).toBe('root-agent');
   });
 
   it.each([
-    { sessionId: 'another-chat', deviceId: 'mike-device', workspaceId: 'workspace' },
-    { sessionId: 'original-chat', deviceId: 'agle-device', workspaceId: 'workspace' },
-    { sessionId: 'original-chat', deviceId: 'mike-device', workspaceId: 'another-workspace' },
+    { sessionId: 'another-chat', deviceId: 'mike-device',  },
+    { sessionId: 'original-chat', deviceId: 'agle-device',  },
+    { sessionId: 'original-chat', deviceId: 'mike-device',  },
     { sessionId: 'original-chat' },
   ])('ignores a saved owner outside the exact chat scope: %j', descriptor => {
     expect(
@@ -61,7 +60,6 @@ describe('authenticated conversation agent identity', () => {
           sessionId: 'original-chat',
           agentId: 'root-agent',
           deviceId: 'mike-device',
-          workspaceId: 'workspace',
         },
       })
     ).toBeNull();
@@ -69,7 +67,7 @@ describe('authenticated conversation agent identity', () => {
 });
 
 describe('authenticated workspace for employee chat routes', () => {
-  const context = { deviceId: 'device', workspaceId: 'workspace' };
+  const context = { deviceId: 'device',  };
   it('uses the authenticated workspace when the employee route omits it', () => {
     expect(resolveAuthenticatedConversationWorkspaceId(context, 'device', null)).toBe('workspace');
     expect(resolveAuthenticatedConversationWorkspaceId(context, 'device', 'workspace')).toBe(
@@ -90,13 +88,11 @@ describe('authenticated workspace for employee chat routes', () => {
     expect(
       resolveAuthenticatedConversationWorkspaceId(null, 'device', null, {
         deviceId: 'device',
-        workspaceId: 'workspace',
       })
     ).toBe('workspace');
     expect(
       resolveAuthenticatedConversationWorkspaceId(null, 'device', null, {
         deviceId: 'other-device',
-        workspaceId: 'workspace',
       })
     ).toBeNull();
   });
@@ -105,7 +101,6 @@ describe('authenticated workspace for employee chat routes', () => {
 describe('authenticated employee selection for a deep-linked chat', () => {
   const selection = {
     deviceId: 'agle-device',
-    workspaceId: 'workspace',
     primaryAgentId: 'aglit-agle-agent',
   };
 
@@ -139,7 +134,6 @@ describe('authenticated employee selection for a deep-linked chat', () => {
             sessionId: 'deep-link',
             agentId: 'aglit-eglit-agent',
             deviceId: 'agle-device',
-            workspaceId: 'workspace',
           },
         },
         selection

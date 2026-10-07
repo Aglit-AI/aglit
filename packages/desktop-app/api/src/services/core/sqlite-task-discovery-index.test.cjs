@@ -19,7 +19,6 @@ function setup(file = ':memory:') {
       .run('tasks', 'task:' + task.id, JSON.stringify(task), 0, updated);
   const task = (id, extra = {}) => ({
     id,
-    workspaceId: 'squad',
     name: id,
     ticketId: 'AGLI-' + id.replace(/\D/g, ''),
     status: 'active',
@@ -28,7 +27,7 @@ function setup(file = ':memory:') {
   });
   return { db, write, task, read: createIndex(db) };
 }
-const scope = { workspaceId: 'squad', agentId: 'agle' };
+const scope = { teamConfigurationId: 'squad', agentId: 'agle' };
 
 test('current work prioritizes a live latest lease and exact reads never mistake stale active tasks for running', () => {
   const { db, write, task } = setup();
@@ -83,7 +82,10 @@ test('manager mirrors never become a second owner of the employee execution', ()
       2
     );
     assert.deepEqual(read(scope).tasks, []);
-    assert.equal(read({ workspaceId: 'squad', agentId: 'peer' }).tasks[0].task_id, 'mirror1');
+    assert.equal(
+      read({ teamConfigurationId: 'squad', agentId: 'peer' }).tasks[0].task_id,
+      'mirror1'
+    );
   } finally {
     db.close();
   }
@@ -111,7 +113,7 @@ test('exact title does not resolve description or longer-title mentions', () => 
         .explain({ ...scope, query: { search: 'Investigate production latency' } })
         .map(row => row.detail)
         .join('\n'),
-      /task_discovery_owner_title/
+      /task_discovery_owner_title_v2/
     );
   } finally {
     db.close();
@@ -133,11 +135,11 @@ test('exact ticket resolves canonical row instead of title or description mentio
   }
 });
 
-test('owner and workspace are scoped before cursor pagination, including tied timestamps', () => {
+test('authorized owner is scoped before cursor pagination, including tied timestamps', () => {
   const { db, write, task, read } = setup();
   try {
     for (let n = 0; n < 8; n++) write(task('owned' + n), 10);
-    write(task('foreign9', { workspaceId: 'other' }), 50);
+    write(task('foreign9', { sequence: { tool: { config: { agentId: 'outsider' } } } }), 50);
     write(task('peer10', { sequence: { tool: { config: { agentId: 'miki' } } } }), 50);
     const ids = [];
     let cursor;
@@ -151,7 +153,12 @@ test('owner and workspace are scoped before cursor pagination, including tied ti
     assert.ok(ids.every(id => id.startsWith('owned')));
     const first = read({ ...scope, query: { limit: 1 } });
     assert.throws(
-      () => read({ workspaceId: 'other', agentId: 'agle', query: { cursor: first.next_cursor } }),
+      () =>
+        read({
+          teamConfigurationId: 'other',
+          agentId: 'agle',
+          query: { cursor: first.next_cursor },
+        }),
       /cursor/
     );
     assert.throws(
@@ -217,7 +224,6 @@ test('legacy backfill is one-time and malformed or mismatched records are exclud
       'task:legacy1',
       JSON.stringify({
         id: 'legacy1',
-        workspaceId: 'squad',
         sequence: { tool: { config: { agentId: 'agle' } } },
       }),
       0,
@@ -235,14 +241,17 @@ test('legacy backfill is one-time and malformed or mismatched records are exclud
   }
 });
 
-test('unversioned projections rebuild atomically and newer versions fail without changing canonical rows', () => {
+test('projection upgrades rebuild atomically and newer versions preserve canonical rows', () => {
   const { db, write, task } = setup();
   try {
     write(task('original1'));
-    db.exec('DELETE FROM task_discovery_schema; DELETE FROM task_discovery_index;');
+    db.exec('DELETE FROM task_discovery_schema_v2; DELETE FROM task_discovery_index_v2;');
     const read = createIndex(db);
     assert.equal(read(scope).tasks[0].task_id, 'original1');
-    db.exec('UPDATE task_discovery_schema SET version=2');
+    db.exec('UPDATE task_discovery_schema_v2 SET version=1; DELETE FROM task_discovery_index_v2;');
+    assert.equal(createIndex(db)(scope).tasks[0].task_id, 'original1');
+    assert.equal(db.prepare('SELECT version FROM task_discovery_schema_v2').get().version, 2);
+    db.exec('UPDATE task_discovery_schema_v2 SET version=3');
     assert.throws(() => createIndex(db), /version/);
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM storage_entries').get().count, 1);
     assert.equal(read(scope).tasks[0].task_id, 'original1');
@@ -251,13 +260,40 @@ test('unversioned projections rebuild atomically and newer versions fail without
   }
 });
 
-test('project descendants are workspace-scoped and cycles terminate', () => {
+test('new projection leaves overlapping readers and their triggers intact', () => {
+  const { db, write, task } = setup();
+  try {
+    db.exec(`
+      CREATE TABLE task_discovery_schema(id INTEGER PRIMARY KEY, version INTEGER NOT NULL);
+      INSERT INTO task_discovery_schema VALUES(1, 1);
+      CREATE TABLE task_discovery_index(id TEXT PRIMARY KEY);
+      CREATE TRIGGER task_discovery_insert AFTER INSERT ON storage_entries
+      WHEN NEW.namespace='tasks' AND NEW.key LIKE 'task:%'
+      BEGIN INSERT OR REPLACE INTO task_discovery_index VALUES(substr(NEW.key, 6)); END;
+    `);
+    const read = createIndex(db);
+    write(task('overlap1'));
+    assert.equal(read(scope).tasks[0].task_id, 'overlap1');
+    assert.equal(db.prepare('SELECT id FROM task_discovery_index').get().id, 'overlap1');
+    assert.equal(db.prepare('SELECT version FROM task_discovery_schema').get().version, 1);
+  } finally {
+    db.close();
+  }
+});
+
+test('project descendants require authorized owners and cycles terminate', () => {
   const { db, write, task, read } = setup();
   try {
     write(task('project1', { kind: 'project' }), 1);
     write(task('child2', { parentTaskId: 'project1' }), 2);
     write(task('nested3', { parentTaskId: 'child2' }), 3);
-    write(task('foreign4', { workspaceId: 'other', parentTaskId: 'project1' }), 4);
+    write(
+      task('foreign4', {
+        sequence: { tool: { config: { agentId: 'outsider' } } },
+        parentTaskId: 'project1',
+      }),
+      4
+    );
     write(
       task('hidden5', { kind: 'project', sequence: { tool: { config: { agentId: 'outsider' } } } }),
       5
@@ -309,7 +345,7 @@ test('latest durable run yields its actual session and state, absent runs remain
 test('missing scope and unknown or malformed fields fail before reading', () => {
   const { db, read } = setup();
   try {
-    assert.throws(() => read({}), /scope|workspace/i);
+    assert.throws(() => read({}), /configured team|owner/i);
     for (const query of [
       { surprise: true },
       { limit: 0 },
@@ -338,7 +374,7 @@ test('representative ticket, status and cursor reads use scoped indexes', () => 
         .map(row => row.detail)
         .join('\n');
       assert.match(plan, /SEARCH task USING INDEX task_discovery_owner/);
-      if (query.search) assert.match(plan, /task_discovery_owner_ticket/);
+      if (query.search) assert.match(plan, /task_discovery_owner_ticket_v2/);
       assert.doesNotMatch(plan, /SCAN task\b|USE TEMP B-TREE/);
       const start = performance.now();
       const page = read({ ...scope, query });

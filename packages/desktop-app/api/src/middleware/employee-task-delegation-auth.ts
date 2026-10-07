@@ -29,6 +29,8 @@ import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/work
 import { assertEmployeeTaskBinding } from '../services/devices/employee-task-binding';
 import { authorizeEmployeeFileTransfer } from '../services/asset/employee-file-transfer-scope';
 import { validateGeneratedToolInput } from '../services/tool/tool-input-schema-validation';
+import { resolveWorkspaceScope } from '../services/tool/first-party-providers/system/tools/workspace-scope';
+import { patchSessionConfigFile } from '../services/chat/session-config-utils';
 
 import {
   authenticatedEmployeeRequests as authenticated,
@@ -108,7 +110,13 @@ export async function authenticateEmployeeTaskDelegation(
     const storage = container.resolve(FileStorageManager);
     // The installed, owner-controlled workspace is the device's trusted team roster.
     // Authenticate the caller's signature directly, regardless of its transport.
-    const assignments = await getManagedWorkspaceDeviceAssignments(storage, authScope.workspaceId);
+    const configuredTeam = await resolveWorkspaceScope(storage, {});
+    if (!configuredTeam.workspaceId) return deny(403, 'Employee team is not configured');
+    const assignments = await getManagedWorkspaceDeviceAssignments(
+      storage,
+      configuredTeam.workspaceId,
+      authScope.sourceDeviceId
+    );
     const trustedPublicKeys = employeeTeamPublicKeys(assignments);
     const headers = new Headers();
     for (const [key, value] of Object.entries(req.headers))
@@ -171,10 +179,7 @@ export async function authenticateEmployeeTaskDelegation(
     if (continuation) {
       const continuationScope = continuation.continuation;
       const tasks = container.resolve(TaskService);
-      const task = await tasks.getTaskForLifecycle(
-        continuationScope.employeeTaskId,
-        continuationScope.workspaceId
-      );
+      const task = await tasks.getTaskForLifecycle(continuationScope.employeeTaskId);
       const metadata = task?.sequence?.tool?.config?.metadata as
         | Record<string, unknown>
         | undefined;
@@ -255,7 +260,7 @@ export async function authenticateEmployeeTaskDelegation(
       if (args!.action !== 'create') {
         const tasks = container.resolve(TaskService);
         const action = String(args!.action);
-        const task = await tasks.getTaskForLifecycle(scope.employeeTaskId, scope.workspaceId);
+        const task = await tasks.getTaskForLifecycle(scope.employeeTaskId);
         assertEmployeeTaskBinding(task, scope, action);
         const runId = args!.runId ?? args!.run_id;
         const sessionId = args!.session_id;
@@ -323,7 +328,6 @@ export async function authenticateEmployeeTaskDelegation(
       const config = {
         agentId: targetAgentId,
         sessionId,
-        workspaceId: scope.workspaceId,
         employeeControlScope: binding,
       };
       try {
@@ -338,13 +342,14 @@ export async function authenticateEmployeeTaskDelegation(
         if (existing.employeeControlScope) {
           delete existing.employeeControlScope.canonicalTicketId;
           delete existing.employeeControlScope.canonicalTicketNumber;
+          delete existing.employeeControlScope.workspaceId;
         }
         if (
           existing.agentId !== config.agentId ||
-          existing.workspaceId !== config.workspaceId ||
           JSON.stringify(existing.employeeControlScope) !== JSON.stringify(binding)
         )
           return deny(403, 'Employee control session mismatch');
+        await patchSessionConfigFile(configPath, () => ({ employeeControlScope: binding }));
       }
       (req as EmployeeAuthenticatedRequest).employeeTaskDelegation = scope;
       req.body = {

@@ -72,7 +72,6 @@ const scope = {
   employeeId: 'recipient',
   sourceDeviceId: 'source',
   targetDeviceId: 'target',
-  workspaceId: 'workspace',
   agentId: 'recipient-agent',
   requestId: 'signed-request',
 };
@@ -168,7 +167,7 @@ test('direct signed teammate admission needs no Worker or human principal; repla
         '@aglit-ai/types/device-registration': { normalizeRegisteredDeviceCatalog: () => catalog },
         '../registered-device-catalog.json': {},
         '../generated-enterprise-workspaces.json': {
-          workspaces: [{ workspaceId: 'workspace', deviceAssignments: assignments }],
+          workspaces: [{  deviceAssignments: assignments }],
         },
         '../third-party-api/device-signature-auth': verifier,
       }
@@ -242,7 +241,7 @@ test('direct signed teammate admission needs no Worker or human principal; repla
     });
     const wrongWorkspace = {
       ...body,
-      delegation: { ...scope, workspaceId: 'other' },
+      delegation: { ...scope,  },
     };
     assert.deepEqual(await attempt(wrongWorkspace), {
       code: 401,

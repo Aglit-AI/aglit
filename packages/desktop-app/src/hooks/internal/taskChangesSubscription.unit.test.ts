@@ -41,7 +41,7 @@ describe('task change subscriptions', () => {
     const subscribe = createTaskChangesSubscriptions({ open, decode: async event => event });
     const tasks = jest.fn();
     const projects = jest.fn();
-    const scope = { deviceId: 'a', workspaceId: 'w' };
+    const scope = { deviceId: 'a',  };
     const releaseTask = subscribe('account-a', scope, tasks);
     const releaseProject = subscribe('account-a', scope, projects);
     await tick();
@@ -65,7 +65,7 @@ describe('task change subscriptions', () => {
       .mockResolvedValueOnce(textResponse('', 403));
     const subscribe = createTaskChangesSubscriptions({ open, decode: async event => event });
     const changed = jest.fn();
-    const release = subscribe('a', { deviceId: 'd', workspaceId: 'w' }, changed);
+    const release = subscribe('a', { deviceId: 'd',  }, changed);
     await tick();
     expect(changed).toHaveBeenCalledTimes(1);
     jest.advanceTimersByTime(1000);
@@ -86,7 +86,7 @@ describe('task change subscriptions', () => {
       .mockResolvedValueOnce(textResponse('', 403));
     const subscribe = createTaskChangesSubscriptions({ open, decode: async event => event });
     const changed = jest.fn();
-    const release = subscribe('a', { deviceId: 'd', workspaceId: 'w' }, changed);
+    const release = subscribe('a', { deviceId: 'd',  }, changed);
     await tick();
     expect(changed).toHaveBeenCalledTimes(1);
     jest.advanceTimersByTime(29000);
@@ -107,9 +107,9 @@ describe('task change subscriptions', () => {
     );
     const subscribe = createTaskChangesSubscriptions({ open, decode: async event => event });
     const releases = [
-      subscribe('a', { deviceId: 'd1', workspaceId: 'w' }, jest.fn()),
-      subscribe('a', { deviceId: 'd2', workspaceId: 'w' }, jest.fn()),
-      subscribe('b', { deviceId: 'd1', workspaceId: 'w' }, jest.fn()),
+      subscribe('a', { deviceId: 'd1',  }, jest.fn()),
+      subscribe('a', { deviceId: 'd2',  }, jest.fn()),
+      subscribe('b', { deviceId: 'd1',  }, jest.fn()),
     ];
     expect(open).toHaveBeenCalledTimes(3);
     releases.forEach(release => release());

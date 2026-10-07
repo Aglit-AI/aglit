@@ -5,7 +5,6 @@ const base = {
   taskId: 'task',
   task: {
     id: 'task',
-    workspaceId: 'team',
     sequence: { tool: { agentId: 'other-agent' } },
     delegatedExecution: { role: 'manager', managerAgentId: 'other-manager' },
   } as any,
@@ -17,11 +16,11 @@ const base = {
 };
 test('pause dependencies need the same team, without manager or receipt bindings', () => {
   assert.equal(
-    isTeamTaskDependency(base.task, { id: 'peer-task', workspaceId: 'team' }, 'team'),
+    isTeamTaskDependency(base.task, { id: 'peer-task',  }, 'team'),
     true
   );
   assert.equal(
-    isTeamTaskDependency(base.task, { id: 'peer-task', workspaceId: 'other' }, 'team'),
+    isTeamTaskDependency(base.task, { id: 'peer-task',  }, 'team'),
     false
   );
   assert.equal(isTeamTaskDependency(base.task, base.task, 'team'), false);

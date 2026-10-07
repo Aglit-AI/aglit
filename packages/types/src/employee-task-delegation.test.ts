@@ -15,7 +15,6 @@ const delegation = {
   employeeId: 'employee',
   sourceDeviceId: 'manager-device',
   targetDeviceId: 'employee-device',
-  workspaceId: 'workspace',
   agentId: 'employee-agent',
   originSessionId: 'origin-session',
   employeeTaskId: `et-${'a'.repeat(40)}`,
@@ -85,6 +84,35 @@ test('workspace employee can follow up to their manager and a different reportin
         true
       );
   }
+});
+
+test('assigned employee can continue an existing task on the same laptop', () => {
+  const self = workspaceAssignments[1];
+  const scope = {
+    ...delegation,
+    managerEmployeeId: self.employeeId,
+    sourceDeviceId: self.primaryLaptopDeviceId,
+    targetDeviceId: self.primaryLaptopDeviceId,
+  };
+  assert.equal(
+    isEmployeePeerCoordinationAuthorized(scope, workspaceAssignments, workspaceCatalog, 'continue'),
+    true
+  );
+  for (const invalid of [
+    { ...scope, agentId: 'other-agent' },
+    { ...scope, employeeId: 'other-team' },
+    { ...scope, sourceDeviceId: 'unassigned-device' },
+    { ...scope, targetDeviceId: 'other-device' },
+  ]) {
+    assert.equal(
+      isEmployeePeerCoordinationAuthorized(invalid, workspaceAssignments, workspaceCatalog, 'continue'),
+      false
+    );
+  }
+  assert.equal(
+    isEmployeePeerCoordinationAuthorized(scope, [...workspaceAssignments, self], workspaceCatalog, 'continue'),
+    false
+  );
 });
 
 test('workspace coordination rejects forged identity, ambiguous assignment and cross-workspace devices', () => {
@@ -164,7 +192,6 @@ test('signed source origin survives transport without changing task ownership', 
     agentId: 'manager-agent',
     sessionId: 'sending-chat',
     deviceId: delegation.sourceDeviceId,
-    workspaceId: delegation.workspaceId,
     taskId: 'sending-task',
     ticketId: 'AGLI-2657',
   };
@@ -173,7 +200,7 @@ test('signed source origin survives transport without changing task ownership', 
   assert.deepEqual(employeeTaskOwnership(parsed), employeeTaskOwnership(delegation));
   for (const invalid of [
     { ...senderOrigin, deviceId: 'other-device' },
-    { ...senderOrigin, workspaceId: 'other-workspace' },
+    { ...senderOrigin, agentId: '' },
     { ...senderOrigin, sessionId: '../receiving-chat' },
     { ...senderOrigin, forged: true },
   ]) {

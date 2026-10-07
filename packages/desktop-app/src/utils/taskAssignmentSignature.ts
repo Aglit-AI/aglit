@@ -27,7 +27,7 @@ export function taskAssignmentSignature(value: unknown): string {
       ...['task_id', 'task_name', 'manager_name', 'employee_name'].map(key => handoff[key]),
       assignment.employeeDisplayName,
       manager.ticketId,
-      ...['chatPath', 'agentId', 'deviceId', 'workspaceId', 'sessionId'].map(key => employee[key]),
+      ...['chatPath', 'agentId', 'deviceId', 'sessionId'].map(key => employee[key]),
     ].map(value => (typeof value === 'string' ? value.slice(0, 8000) : ''))
   );
 }

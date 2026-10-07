@@ -74,6 +74,39 @@ scope and disk use; a filter does not guarantee root development dependencies di
 Sparse Git rules do not constrain untracked installs. Only an immutable package store
 may be reused; generated sources, native outputs and caches remain task-local.
 
+If an older parent checkout lacks the helper, read the helper and its sibling profile
+from the reviewed base with `git show` into one unique task-owned temporary directory.
+Invoke that copy with an explicit `--repo`, `--base` and `--branch`. Do not reset or switch
+the parent checkout or substitute a full checkout. Record the helper's actual exclusion
+verification, rather than just the presence of sparse configuration.
+
+## Capture and generated-output storage
+
+Keep reusable executable helpers under the appropriate `scripts/` directory. Root
+files are reserved for repository configuration, manifests and required entrypoints.
+Use `bash scripts/dev/start-root.sh` or `scripts/dev/start-dev.bat` for the relocated
+development launchers; both resolve this checkout instead of a fixed device path.
+Historical one-off device scripts were removed during artifact cleanup and remain
+in Git history. Keep reusable agent helpers in `./agents/`; use current managed-device
+runbooks for supported operations. Never use broad process-name kills during dev startup.
+
+Keep screenshots, recordings, DOM snapshots and execution-result dumps in the owning
+task/session workspace or external artifact storage. Do not commit copies under
+`docs/remote-access/screenshots`, `.agents/proofs`, `proof` or ticket-named folders.
+Preserve authored documentation and link its original session evidence. QA scripts
+default to temporary artifact storage; set their output directory to the owning session
+when the evidence must persist. Generated development bundles and native `.build`
+caches, `.swift-cache`, coverage reports and temporary QA browser profiles are local
+outputs, not source files. Do not copy them between task checkouts.
+The pre-commit artifact check rejects staged captures and caches even when force-added;
+functional application assets and authored Markdown remain allowed. Run
+`node scripts/git/check-no-generated-artifacts.js` for the same focused staged-file check.
+
+Historical proof artifacts removed by AGLI-2721 remain in Git history. Existing authored
+documentation can link the exact historical commit when a session artifact link is
+unavailable. Deleting these entries reduces new checkout size; it does not shrink old
+Git object packs or erase captures already materialized in other active worktrees.
+
 ## Repository Workflow
 
 - Summarize repository changes before committing.
