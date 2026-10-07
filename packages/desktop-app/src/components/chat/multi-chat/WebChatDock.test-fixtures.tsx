@@ -3,6 +3,8 @@ import { type ReactNode, useLayoutEffect } from 'react';
 import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
 import type { MiniChatDescriptor } from '../../../stores/webChatDockStore';
 
+jest.mock('../shared/ChatHeaderStar', () => ({ ChatHeaderStar: () => null }));
+
 export const mockDock: {
   mockViewedUpdate: { viewed: boolean; canClose: boolean; closed: boolean } | undefined;
   mockDialogMountCount: number;
