@@ -25,6 +25,20 @@ test('native file adapter dispatches through the exact audited SDK contract', as
   assert.equal(result.content, '<p>owned template</p>');
 });
 
+test('an unavailable native file result fails without rendering a template', async () => {
+  await assert.rejects(
+    resolveFileEmailTemplate(
+      { action: 'send_email', email_template: { file_path: '/owned/template.html' } },
+      filePath =>
+        readNativeEmailTemplateFile(filePath, {
+          runTool: async () => null,
+          unwrapToolResult: () => null,
+        })
+    ),
+    /Email template file read failed or was incomplete/
+  );
+});
+
 test('HTML substitutions escape values and never recursively substitute', () => {
   const body = buildStringEmailTemplate({
     action: 'send_email',
