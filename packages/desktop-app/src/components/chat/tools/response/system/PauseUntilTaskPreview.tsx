@@ -87,7 +87,6 @@ export const PauseUntilTaskPreview = memo(
             sessionId: sessionId!,
             deviceId: explicitDeviceId,
             userInitiated: false,
-            hiddenFromConversation: true,
             persistExecution: false,
           }
         );
@@ -186,7 +185,6 @@ export const PauseUntilTaskPreview = memo(
             sessionId: sessionId!,
             deviceId: explicitDeviceId,
             userInitiated: true,
-            hiddenFromConversation: false,
             persistExecution: true,
           }
         );

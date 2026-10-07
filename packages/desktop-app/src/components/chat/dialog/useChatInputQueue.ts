@@ -472,7 +472,6 @@ export const useChatInputQueue = (runtime: any) => {
             conversationSessionId: activeSessionId,
             stream: false,
             source: 'user',
-            hiddenFromConversation: true,
           },
         } as unknown as ToolExecutionRequest;
         const controller = new AbortController();

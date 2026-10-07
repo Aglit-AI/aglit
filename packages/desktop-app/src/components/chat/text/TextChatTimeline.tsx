@@ -52,7 +52,6 @@ import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus
 import {
   compareToolsByTimelineAsc,
   compareToolsByTimelineDesc,
-  isToolHiddenFromConversation,
   mergeTimelineToolExecutions as mergeTimelineToolExecutionRecord,
   resolveToolTimelineTimestamp,
   sortTimelineRecordsByTimestamp,
@@ -1291,7 +1290,7 @@ export function buildTimelineItems(
     ? filterExecuteToolsChildExecutions(
         includeHiddenMessages
           ? session.toolExecutions
-          : session.toolExecutions.filter(tool => !isToolHiddenFromConversation(tool))
+          : session.toolExecutions
       )
     : [];
   const filteredTools = hidePrewarmGreeting
@@ -3528,7 +3527,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         timestamp: toTimestampValue(message.timestamp) ?? 0,
       })),
       ...stableToolExecutions
-        .filter(tool => !isToolHiddenFromConversation(tool))
         .map((tool, index) => ({
           key: `tool:${resolveToolExecutionKey(tool, `activity-${index}`)}`,
           timestamp: resolveToolTimelineTimestamp(tool),

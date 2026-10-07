@@ -259,22 +259,6 @@ export const resolveToolTimelineTimestamp = (
   return 0;
 };
 
-export const isToolHiddenFromConversation = (
-  tool: ToolExecutionRecord | null | undefined
-): boolean => {
-  if (!tool || typeof tool !== 'object') {
-    return false;
-  }
-  if (tool.hiddenFromConversation === true) {
-    return true;
-  }
-  const metadata =
-    tool.metadata && typeof tool.metadata === 'object'
-      ? (tool.metadata as Record<string, unknown>)
-      : null;
-  return metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true;
-};
-
 const compareToolsByCausalSequence = (
   left: ToolExecutionRecord,
   right: ToolExecutionRecord

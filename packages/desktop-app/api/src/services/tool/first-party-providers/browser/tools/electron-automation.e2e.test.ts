@@ -1008,7 +1008,6 @@ async function runElectronAutomationSmoke(
           agentId: 'root-agent',
           sessionId: `meridian-task-e2e-${Date.now()}`,
           userHidden: false,
-          hiddenFromConversation: false,
         },
       } as any,
       'root-agent',

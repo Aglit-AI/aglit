@@ -3336,9 +3336,6 @@ export class TaskTool extends BaseTool {
         ...(typeof executionContext?.userHidden === 'boolean'
           ? { userHidden: executionContext.userHidden }
           : {}),
-        ...(typeof executionContext?.hiddenFromConversation === 'boolean'
-          ? { hiddenFromConversation: executionContext.hiddenFromConversation }
-          : {}),
         ...(typeof executionContext?.suppressDesktopFocus === 'boolean'
           ? { suppressDesktopFocus: executionContext.suppressDesktopFocus }
           : requestedFocus === false

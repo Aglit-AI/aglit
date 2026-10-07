@@ -195,7 +195,6 @@ export function TaskAdmissionBanner({
         deviceId: delegation.managerDeviceId,
         sessionId: delegation.originSessionId,
         userInitiated: true,
-        hiddenFromConversation: false,
         x_aglit_ai_tool_reason: 'UI: Move queued employee task to the front',
         x_aglit_ai_risk_score: 40,
       });
@@ -223,7 +222,6 @@ export function TaskAdmissionBanner({
         ...(sessionId ? { sessionId } : {}),
         ...(deviceId ? { deviceId } : {}),
         userInitiated: true,
-        hiddenFromConversation: false,
         persistExecution: true,
         x_aglit_ai_tool_reason: 'UI: Resume the paused task',
         x_aglit_ai_risk_score: 40,

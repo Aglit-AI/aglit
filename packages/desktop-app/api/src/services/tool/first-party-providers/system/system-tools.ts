@@ -2399,10 +2399,6 @@ export class SystemToolsProvider {
                 entry.role === 'assistant' &&
                 typeof entry.content === 'string' &&
                 entry.hidden !== true &&
-                entry.hidden_from_conversation !== true &&
-                entry.hiddenFromConversation !== true &&
-                entryMetadata.hiddenFromConversation !== true &&
-                entryMetadata.hidden_from_conversation !== true &&
                 entryMetadata.messageType === 'message';
               const previousProof =
                 entryMetadata.proof && typeof entryMetadata.proof === 'object'
@@ -2450,7 +2446,6 @@ export class SystemToolsProvider {
               role: 'assistant',
               content: resolvedFinalMessage.trim(),
               timestamp: new Date().toISOString(),
-              hiddenFromConversation: hideFinalMessageInConversation ? true : undefined,
               metadata: {
                 messageType: 'message', // Final answer from respond_to_user tool (not a 'thought')
                 source: 'respond_to_user',
@@ -2482,7 +2477,6 @@ export class SystemToolsProvider {
                     ? normalizedAttachments.uiAttachments
                     : undefined,
                 bugs,
-                ...(hideFinalMessageInConversation ? { hiddenFromConversation: true } : {}),
               },
             };
             try {
@@ -4592,8 +4586,7 @@ export class SystemToolsProvider {
     const executionMetadata = context?.metadata ?? {};
     const isBackgroundTaskExecution =
       typeof executionMetadata.taskId === 'string' ||
-      typeof executionMetadata.taskRunId === 'string' ||
-      executionMetadata.hiddenFromConversation === true;
+      typeof executionMetadata.taskRunId === 'string';
     if (isBackgroundTaskExecution) {
       return {
         content: [

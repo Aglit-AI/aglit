@@ -71,7 +71,6 @@ const browserCall = async (
     args: { action, ...args },
     reason,
     timeoutMs,
-    hiddenFromConversation: true,
   });
   return unwrapToolResult(response) || {};
 };
@@ -262,7 +261,6 @@ const maybeAddView = async (
     args: { action: 'view', appId },
     reason: `${context.toolId}:${context.action}:capture_view`,
     timeoutMs: 15_000,
-    hiddenFromConversation: true,
   }).catch(() => null);
   const view = viewResponse ? unwrapToolResult(viewResponse) : null;
   const firstWindow = Array.isArray(view?.windows) ? view.windows[0] : undefined;
