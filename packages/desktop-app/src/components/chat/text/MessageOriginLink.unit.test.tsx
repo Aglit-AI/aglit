@@ -1,11 +1,13 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from "@testing-library/react";
 
-import { navigateEmployeeChatLink } from '../../employeeChatLinkNavigation';
-import { MessageOriginLink } from './MessageOriginLink';
+import { navigateEmployeeChatLink } from "../../employeeChatLinkNavigation";
+import { MessageOriginLink } from "./MessageOriginLink";
 
-jest.mock('../../employeeChatLinkNavigation', () => ({ navigateEmployeeChatLink: jest.fn() }));
+jest.mock("../../employeeChatLinkNavigation", () => ({
+  navigateEmployeeChatLink: jest.fn(),
+}));
 
-it('opens the sending chat when the source header is clicked and stops card propagation', () => {
+it("opens the sending chat when the source header is clicked and stops card propagation", () => {
   const cardClick = jest.fn();
   render(
     <div onClick={cardClick}>
@@ -13,28 +15,29 @@ it('opens the sending chat when the source header is clicked and stops card prop
         message={{
           metadata: {
             author: {
-              kind: 'agent',
-              id: 'agle',
+              kind: "agent",
+              id: "agle",
+              displayName: "Agle",
               origin: {
-                kind: 'task',
-                title: 'Review historical branches and deliveries',
-                ticketId: 'AGLI-2657',
-                taskId: 'source-task',
-                agentId: 'agle',
-                sessionId: 'source-chat',
-                deviceId: 'source-device',
+                kind: "task",
+                title: "Review historical branches and deliveries",
+                ticketId: "AGLI-2657",
+                taskId: "source-task",
+                agentId: "agle",
+                sessionId: "source-chat",
+                deviceId: "source-device",
               },
             },
           },
         }}
       />
-    </div>
+    </div>,
   );
-  const link = screen.getByRole('link', { name: 'Sent from task AGLI-2657' });
+  const link = screen.getByRole("link", { name: "Sent by Agle (AGLI-2657)" });
   fireEvent.click(link);
   expect(navigateEmployeeChatLink).toHaveBeenCalledWith(
     "/employees/source-device/chats/source-chat",
-    expect.anything()
+    expect.anything(),
   );
   expect(cardClick).not.toHaveBeenCalled();
 });

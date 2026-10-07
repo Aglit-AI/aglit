@@ -2940,6 +2940,7 @@ export class ChatHistoryService {
     let msgTime = 0;
     let toolTime = 0;
     const timelineRoleCounts = await getSessionTimelineRoleCountsAsync(sessionPath);
+
     const toolExecutionCountEstimate = timelineRoleCounts.tool;
     const messageWindowLimit =
       hasPagedRequest && options.includeMessages && options.messageLimit !== undefined
@@ -4584,6 +4585,14 @@ ${toolsList}
       'unknown-agent';
     const timelineRoleCounts = await getSessionTimelineRoleCountsAsync(sessionPath);
 
+    // Reuse the bounded, exact audit hydration for older lightweight message receipts.
+    const messageReceipts = new Map(
+      toolExecutions.filter(tool => tool.metadata?.taskMessage).map(tool => [tool.id, tool.metadata])
+    );
+    const messageEntry = (entry: ConversationLogEntry): ConversationLogEntry => {
+      const receipt = entry.tool_use_id ? messageReceipts.get(entry.tool_use_id) : undefined;
+      return receipt ? { ...entry, metadata: { ...entry.metadata, ...receipt } } : entry;
+    };
     const isDisplayableHiddenUserEntry = (entry: ConversationLogEntry): boolean =>
       entry.role === 'user' &&
       this.isDuplicateHistoryReplay(entry) &&
@@ -4600,7 +4609,7 @@ ${toolsList}
         return isDisplayableHiddenUserEntry(entry);
       }
       if (entry.role === 'tool') {
-        return Boolean(projectTaskMessageTimelineEntry(entry, sessionId, agentId));
+        return Boolean(projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, agentId));
       }
       if (entry.role === 'assistant') {
         return sanitizeRecoveryScaffoldContent(entry.content ?? '').trim().length > 0;
@@ -4613,7 +4622,7 @@ ${toolsList}
     const isPrimaryTimelineLogEntry = (entry: ConversationLogEntry): boolean => {
       if (
         !this.isDuplicateHistoryReplay(entry) &&
-        projectTaskMessageTimelineEntry(entry, sessionId, agentId)
+        projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, agentId)
       ) {
         return true;
       }
@@ -4689,7 +4698,7 @@ ${toolsList}
           continue;
         }
         const taskMessage = !this.isDuplicateHistoryReplay(entry)
-          ? projectTaskMessageTimelineEntry(entry, sessionId, agentId)
+          ? projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, agentId)
           : undefined;
         if (taskMessage) {
           messages.push(taskMessage);
