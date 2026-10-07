@@ -371,6 +371,74 @@ class RetentionTest(unittest.TestCase):
         retention.record_current(self.root, 'dev', str(next_generation / 'Aglit AI.app'),
                                  promotion_status=status, expected_active_id=next_generation.name)
 
+    def rollback_repair_fixture(self):
+        rollback = self.root / 'rollback/dev.app-path'
+        rollback.parent.mkdir()
+        rollback.write_text(str(self.old / 'Aglit AI.app'))
+        shutil.rmtree(self.old)
+        logical_id = 'gen-recovery-test'
+        status = {'supervisor': {'activeGenerationId': logical_id, 'generations': {
+            logical_id: {'status': 'ready', 'appPath': str(self.active / 'Aglit AI.app'),
+                'lastHealth': {'ok': True, 'mainOk': True, 'remoteOk': True},
+                'deployCleanup': {'status': 'pending', 'generationIds': ['still-live'],
+                                  'verifiedGenerationIds': []}},
+            'historical': {'deployCleanup': {'status': 'pending',
+                'generationIds': [self.old.name, 'still-live'],
+                'verifiedGenerationIds': [self.old.name]}}}}}
+        return rollback, logical_id, status
+
+    def test_rollback_only_repair_preserves_current_and_pending_cleanup(self):
+        rollback, logical_id, status = self.rollback_repair_fixture()
+        current = self.root / 'current/dev.app-path'
+        before = current.read_bytes(), json.dumps(status)
+        identity = {'cdHash': 'signed', 'archiveSha256': 'archive'}
+        snapshot = retention.repair_missing_rollback(self.root, 'dev', status, logical_id,
+            get_status=lambda: status, verify=lambda _: identity)
+        self.assertEqual(rollback.read_text().strip(), snapshot)
+        self.assertTrue(Path(snapshot).is_dir())
+        self.assertEqual((current.read_bytes(), json.dumps(status)), before)
+        with self.assertRaisesRegex(RuntimeError, 'incomplete or mismatched'):
+            retention.record_current(self.root, 'dev', str(self.active / 'Aglit AI.app'),
+                promotion_status=status, expected_active_id=logical_id)
+        self.assertTrue(self.active.exists())
+        self.assertEqual(self.history.read_text(), 'preserve native resume history\n')
+
+    def test_rollback_only_repair_fails_closed_on_unproved_or_changed_source(self):
+        rollback, logical_id, status = self.rollback_repair_fixture()
+        before = rollback.read_bytes()
+        for mutate in (
+            lambda s: s['supervisor']['generations']['historical']['deployCleanup'].update(verifiedGenerationIds=[]),
+            lambda s: s['supervisor'].update(activeGenerationId='other'),
+            lambda s: s['supervisor']['generations'][logical_id]['lastHealth'].update(remoteOk=False)):
+            changed = json.loads(json.dumps(status))
+            mutate(changed)
+            with self.assertRaises(RuntimeError):
+                retention.repair_missing_rollback(self.root, 'dev', status, logical_id,
+                    get_status=lambda: changed, verify=lambda _: {'cdHash': 'signed'})
+            self.assertEqual(rollback.read_bytes(), before)
+        self.old.mkdir()
+        with self.assertRaisesRegex(RuntimeError, 'entirely disappeared'):
+            retention.repair_missing_rollback(self.root, 'dev', status, logical_id,
+                get_status=lambda: status)
+        self.assertEqual(rollback.read_bytes(), before)
+
+    def test_status_transport_uses_configured_authenticated_loopback_route(self):
+        config = {'token': 'test-only', 'httpBaseUrl': 'http://127.0.0.1:43210/'}
+        response = mock.MagicMock()
+        response.__enter__.return_value = io.StringIO('{"supervisor": {}}')
+        with mock.patch.object(Path, 'read_text', return_value=json.dumps(config)), \
+                mock.patch.object(retention.urllib.request, 'urlopen', return_value=response) as send:
+            self.assertEqual(retention.read_supervisor_status(49118), {'supervisor': {}})
+            request = send.call_args.args[0]
+            self.assertEqual(request.full_url, 'http://127.0.0.1:43210/__aglit/deploy/status')
+            self.assertEqual(request.get_header('X-aglit-sdk-authorization'), 'test-only')
+        config['httpBaseUrl'] = 'http://example.com/'
+        with mock.patch.object(Path, 'read_text', return_value=json.dumps(config)), \
+                mock.patch.object(retention.urllib.request, 'urlopen') as send:
+            with self.assertRaisesRegex(RuntimeError, 'transport is unavailable'):
+                retention.read_supervisor_status(49118)
+            send.assert_not_called()
+
     def test_complete_retirement_reconciles_deleted_current_preserving_independent_rollback(self):
         next_generation, rollback, status = self.retired_current_fixture()
         prior_rollback = rollback.read_bytes()

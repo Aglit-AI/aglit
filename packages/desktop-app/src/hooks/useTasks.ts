@@ -461,7 +461,6 @@ export function useTasks(options?: {
                 ...(options?.kind ? { kind: options.kind } : {}),
                 limit: 100,
                 ...(cursor ? { cursor } : {}),
-                ...(scope.workspaceId ? { strict_workspace_scope: true } : {}),
               },
               // Reading the board must not write a tool-execution record on every poll.
               persistExecution: false,
