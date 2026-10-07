@@ -15,6 +15,7 @@ Guides: [architecture, auth, API](docs/agent-guidance/product-and-tool-architect
 
 ## Discoverable skills
 
+- [aglit-computer-cleanup](codex-skills/aglit-computer-cleanup/SKILL.md): Guarded daily device maintenance, allocation attribution, inactive owned resource cleanup and idle-only routine OS updates.
 - [aglit-storage-design](codex-skills/aglit-storage-design/SKILL.md): Design SQL access paths, bounded lists, committed subscriptions, and cache invalidation.
 
 Canonical skills live in codex-skills/. The tracked .agents/skills/ links expose them to Codex, including Aglit Codex sessions working in this repository. Run node scripts/codex/sync-repo-skills.mjs after adding a skill; pass --target <skills-directory> to link the same catalog into a personal skills directory. Preserve existing unrelated skills.
