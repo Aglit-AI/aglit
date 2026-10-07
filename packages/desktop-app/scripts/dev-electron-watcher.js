@@ -211,7 +211,7 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
           log(`Could not remove unused build: ${error.message}`);
         }
       }
-      if (process.platform === 'darwin' && !closing && !cleaner) {
+      if (['darwin', 'win32'].includes(process.platform) && !closing && !cleaner) {
         const child = start([
           path.join(__dirname, 'prune-dev-generations.js'),
           '--apply',
