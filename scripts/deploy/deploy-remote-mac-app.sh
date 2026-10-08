@@ -1332,6 +1332,9 @@ else
       exit 1
     fi
     runtime_delta_entries+=(node_modules/@aglit-ai/types)
+    if [[ -d "$source_runtime_root/node_modules/undici" ]]; then
+      runtime_delta_entries+=(node_modules/undici)
+    fi
     if [[ -d "$source_runtime_root/node_modules/node-pty" ]]; then
       runtime_delta_entries+=(node_modules/node-pty)
     fi
@@ -1405,6 +1408,11 @@ else
           done
           rmdir \"\$incoming_dir/node_modules/@aglit-ai\" 2>/dev/null || true
           rmdir \"\$incoming_dir/node_modules\" 2>/dev/null || true
+        fi
+        if [ -d \"\$incoming_dir/node_modules/undici\" ]; then
+          mkdir -p \"\$target_parent/node_modules\"
+          rm -rf \"\$target_parent/node_modules/undici\"
+          mv \"\$incoming_dir/node_modules/undici\" \"\$target_parent/node_modules/undici\"
         fi
         if [ -d \"\$incoming_dir/node_modules/node-pty\" ]; then
           mkdir -p \"\$target_parent/node_modules\"
@@ -3053,6 +3061,8 @@ def build_http_payload():
     if not os.path.isdir(aglit_types_package):
         raise RuntimeError('Managed host runtime payload is missing its current shared types package')
     runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'types'))
+    if os.path.isdir(os.path.join(host_runtime_root, 'node_modules', 'undici')):
+        runtime_entries.append(os.path.join('node_modules', 'undici'))
     node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
     if os.path.isdir(node_pty_package):
         runtime_entries.append(os.path.join('node_modules', 'node-pty'))
@@ -4086,7 +4096,8 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
   for preserved_path in runtime desktop-app/scripts/vendor; do
     source_path="$target_unpacked_subtree/$preserved_path"
     destination_path="$temp_unpack_root/dist-electron/$preserved_path"
-    if [ -e "$source_path" ]; then
+    # The incoming sealed vendor tree owns its bytes; only fill omitted subtrees.
+    if [ -e "$source_path" ] && [ ! -e "$destination_path" ]; then
       rm -rf "$destination_path"
       mkdir -p "$(dirname "$destination_path")"
       if ! /bin/cp -cR "$source_path" "$destination_path"; then
@@ -4104,6 +4115,18 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
       [ -e "$source_entry" ] || continue
       destination_entry="$destination_bin/$(basename "$source_entry")"
       [ -e "$destination_entry" ] && continue
+      # Obsolete baseline helpers must not become unsealed resources in the candidate.
+      if [ "$fetched_signature" = "1" ]; then
+        if ! /usr/bin/python3 - "$target_app_path/Contents/_CodeSignature/CodeResources" "Resources/app.asar.unpacked/dist-electron/desktop-app/bin/$(basename "$source_entry")" <<'AGLIT_SEALED_HELPER_PY'
+import plistlib, sys
+with open(sys.argv[1], 'rb') as source:
+    seal = plistlib.load(source)
+sys.exit(0 if sys.argv[2] in seal.get('files2', dict()) else 1)
+AGLIT_SEALED_HELPER_PY
+        then
+          continue
+        fi
+      fi
       if ! /bin/cp -cR "$source_entry" "$destination_entry"; then
         /usr/bin/ditto "$source_entry" "$destination_entry"
       fi
@@ -4201,6 +4224,11 @@ if [ -d "$temp_unpack_root/node_modules/@aglit-ai" ]; then
   done
   rmdir "$temp_unpack_root/node_modules/@aglit-ai" 2>/dev/null || true
   rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
+fi
+if [ -d "$temp_unpack_root/node_modules/undici" ]; then
+  mkdir -p "$target_unpacked_parent/node_modules"
+  rm -rf "$target_unpacked_parent/node_modules/undici"
+  mv "$temp_unpack_root/node_modules/undici" "$target_unpacked_parent/node_modules/undici"
 fi
 if [ -d "$temp_unpack_root/node_modules/node-pty" ]; then
   mkdir -p "$target_unpacked_parent/node_modules"
@@ -8034,6 +8062,8 @@ def build_http_payload():
     if not os.path.isdir(aglit_types_package):
         raise RuntimeError('Managed host runtime payload is missing its current shared types package')
     runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'types'))
+    if os.path.isdir(os.path.join(host_runtime_root, 'node_modules', 'undici')):
+        runtime_entries.append(os.path.join('node_modules', 'undici'))
     node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
     if os.path.isdir(node_pty_package):
         runtime_entries.append(os.path.join('node_modules', 'node-pty'))
@@ -9065,7 +9095,8 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
   for preserved_path in runtime desktop-app/scripts/vendor; do
     source_path="$target_unpacked_subtree/$preserved_path"
     destination_path="$temp_unpack_root/dist-electron/$preserved_path"
-    if [ -e "$source_path" ]; then
+    # The incoming sealed vendor tree owns its bytes; only fill omitted subtrees.
+    if [ -e "$source_path" ] && [ ! -e "$destination_path" ]; then
       rm -rf "$destination_path"
       mkdir -p "$(dirname "$destination_path")"
       if ! /bin/cp -cR "$source_path" "$destination_path"; then
@@ -9083,6 +9114,18 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
       [ -e "$source_entry" ] || continue
       destination_entry="$destination_bin/$(basename "$source_entry")"
       [ -e "$destination_entry" ] && continue
+      # Obsolete baseline helpers must not become unsealed resources in the candidate.
+      if [ "$fetched_signature" = "1" ]; then
+        if ! /usr/bin/python3 - "$target_app_path/Contents/_CodeSignature/CodeResources" "Resources/app.asar.unpacked/dist-electron/desktop-app/bin/$(basename "$source_entry")" <<'AGLIT_SEALED_HELPER_PY'
+import plistlib, sys
+with open(sys.argv[1], 'rb') as source:
+    seal = plistlib.load(source)
+sys.exit(0 if sys.argv[2] in seal.get('files2', dict()) else 1)
+AGLIT_SEALED_HELPER_PY
+        then
+          continue
+        fi
+      fi
       if ! /bin/cp -cR "$source_entry" "$destination_entry"; then
         /usr/bin/ditto "$source_entry" "$destination_entry"
       fi
@@ -9180,6 +9223,11 @@ if [ -d "$temp_unpack_root/node_modules/@aglit-ai" ]; then
   done
   rmdir "$temp_unpack_root/node_modules/@aglit-ai" 2>/dev/null || true
   rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
+fi
+if [ -d "$temp_unpack_root/node_modules/undici" ]; then
+  mkdir -p "$target_unpacked_parent/node_modules"
+  rm -rf "$target_unpacked_parent/node_modules/undici"
+  mv "$temp_unpack_root/node_modules/undici" "$target_unpacked_parent/node_modules/undici"
 fi
 if [ -d "$temp_unpack_root/node_modules/node-pty" ]; then
   mkdir -p "$target_unpacked_parent/node_modules"
