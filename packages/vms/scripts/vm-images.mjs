@@ -90,6 +90,7 @@ Common options:
   --bootstrap
   --via-r2
   --stream-export (Mac source-only archive; no full temporary export file)
+  --resume-part-prefix <prefix> (stream export: compare every regenerated chunk before reuse)
 
 Bootstrap an existing Mac guest from repo root (no image restore):
   pnpm run bootstrap:managed-mac -- --host-id <host>
@@ -515,7 +516,8 @@ const remoteUploadMacImageChunks = (manifest, image, args = {}) => {
     }
     const config = { accountId: manifest.accountId, bucket: manifest.bucket,
       token: resolveCloudflareToken(), objectKey: image.objectKey,
-      vmName: image.vmName, sourceHost: image.host };
+      vmName: image.vmName, sourceHost: image.host,
+      resumePartPrefix: args['resume-part-prefix'] || undefined };
     const source = fs.readFileSync(path.join(__dirname, 'mac-stream-export.py'), 'utf8');
     runRemotePython(target, source + '\nmain(json.loads(' + JSON.stringify(JSON.stringify(config)) + '))\n');
     return;

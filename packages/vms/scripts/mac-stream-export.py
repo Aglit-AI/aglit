@@ -9,7 +9,20 @@ import subprocess
 import tempfile
 import time
 import uuid
+import re
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
+
+
+class R2RequestError(RuntimeError):
+    def __init__(self, method, status):
+        self.status = status
+        super().__init__('R2 {} returned HTTP {}'.format(method, status))
+
+
+class ResumeMismatch(RuntimeError):
+    pass
 
 
 def transfer(config, request, *, tart=None, chunk_size=None):
@@ -21,13 +34,62 @@ def transfer(config, request, *, tart=None, chunk_size=None):
         if state.get('Running') or str(state.get('State', '')).lower() != 'stopped':
             raise RuntimeError('Source VM must be stopped before archival')
     stopped()
-    prefix = config['objectKey'] + '.parts/' + str(uuid.uuid4())
+    prefix = config.get('resumePartPrefix') or config['objectKey'] + '.parts/' + str(uuid.uuid4())
+    if not re.fullmatch(re.escape(config['objectKey'] + '.parts/') + r'[0-9a-f-]{36}', prefix):
+        raise ValueError('Resume prefix must belong to this image capture namespace')
+    if config.get('resumePartPrefix'):
+        for key in [prefix + '/manifest.json', config['objectKey'] + '.manifest.json']:
+            try:
+                published = json.loads(request('GET', key))
+            except R2RequestError as error:
+                if error.status != 404:
+                    raise
+            else:
+                if published.get('partPrefix') == prefix:
+                    raise ResumeMismatch('Published capture is immutable; refusing resume')
     print('Archive capture namespace ' + prefix, flush=True)
     chunk_size = chunk_size or 64 * 1024 * 1024
     digest = hashlib.sha256()
     size = 0
     parts = 0
-    deadline = time.monotonic() + 12 * 3600
+    deadline = time.monotonic() + 36 * 3600
+    def upload(index, body):
+        key = prefix + '/' + str(index).zfill(6)
+        expected = hashlib.sha256(body).digest()
+        for attempt in range(5):
+            try:
+                reused = False
+                if config.get('resumePartPrefix'):
+                    try:
+                        existing = request('GET', key)
+                    except R2RequestError as error:
+                        if error.status != 404:
+                            raise
+                    else:
+                        if existing == body:
+                            reused = True
+                        elif not existing or len(existing) >= len(body) or body[:len(existing)] != existing:
+                            raise ResumeMismatch('Resumed archive differs at chunk {}'.format(index + 1))
+                if not reused:
+                    request('PUT', key, body)
+                    if hashlib.sha256(request('GET', key)).digest() != expected:
+                        raise RuntimeError('Archived chunk failed read-back verification')
+                return len(body)
+            except ResumeMismatch:
+                raise
+            except Exception:
+                if attempt == 4:
+                    raise
+                time.sleep(2 * (attempt + 1))
+    verified = 0
+    jobs = deque()
+    workers = 4
+    executor = ThreadPoolExecutor(max_workers=workers)
+    def finish_next():
+        nonlocal verified
+        index, future = jobs.popleft()
+        verified += future.result()
+        print('Verified archive chunk {} ({} MiB)'.format(index + 1, verified // (1024 * 1024)), flush=True)
     with tempfile.TemporaryDirectory(prefix='aglit-tart-stream-') as directory:
         fifo = os.path.join(directory, 'export.tvm')
         os.mkfifo(fifo, 0o600)
@@ -47,23 +109,13 @@ def transfer(config, request, *, tart=None, chunk_size=None):
                 finished = data == b'' and process.poll() is not None
                 if len(pending) == chunk_size or (finished and pending):
                     body = bytes(pending)
-                    key = prefix + '/' + str(parts).zfill(6)
-                    expected = hashlib.sha256(body).digest()
-                    for attempt in range(5):
-                        try:
-                            request('PUT', key, body)
-                            if hashlib.sha256(request('GET', key)).digest() != expected:
-                                raise RuntimeError('Archived chunk failed read-back verification')
-                            break
-                        except Exception:
-                            if attempt == 4:
-                                raise
-                            time.sleep(2 * (attempt + 1))
+                    jobs.append((parts, executor.submit(upload, parts, body)))
                     digest.update(body)
                     size += len(body)
                     parts += 1
                     pending.clear()
-                    print('Verified archive chunk {} ({} MiB)'.format(parts, size // (1024 * 1024)), flush=True)
+                    if len(jobs) >= workers:
+                        finish_next()
                 if finished:
                     error = process.stderr.read(4096).decode('utf-8', errors='replace')
                     if process.returncode:
@@ -75,9 +127,14 @@ def transfer(config, request, *, tart=None, chunk_size=None):
                     time.sleep(0.002)
             if not size:
                 raise RuntimeError('Tart produced an empty archive')
+            while jobs:
+                finish_next()
             stopped()
             manifest = dict(format='aglit-vm-chunks-v1', artifactFormat='tartExport', objectKey=config['objectKey'], partPrefix=prefix, partCount=parts, chunkSize=chunk_size, size=size, sha256=digest.hexdigest(), vmName=config['vmName'], sourceHost=config['sourceHost'])
             payload = json.dumps(manifest, sort_keys=True).encode()
+            request('PUT', prefix + '/manifest.json', payload)
+            if request('GET', prefix + '/manifest.json') != payload:
+                raise RuntimeError('Immutable capture manifest failed read-back verification')
             key = config['objectKey'] + '.manifest.json'
             request('PUT', key, payload)
             if request('GET', key) != payload:
@@ -94,6 +151,7 @@ def transfer(config, request, *, tart=None, chunk_size=None):
                     process.kill()
                     process.wait()
             process.stderr.close()
+            executor.shutdown(wait=True, cancel_futures=True)
 
 
 def main(config):
@@ -104,7 +162,7 @@ def main(config):
             connection.request(method, path, body=body, headers={'Authorization': 'Bearer ' + config['token'], 'Content-Type': 'application/octet-stream'})
             response = connection.getresponse()
             if response.status >= 300:
-                raise RuntimeError('R2 {} returned HTTP {}'.format(method, response.status))
+                raise R2RequestError(method, response.status)
             return response.read()
         finally:
             connection.close()
