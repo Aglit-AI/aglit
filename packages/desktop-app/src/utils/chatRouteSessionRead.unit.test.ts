@@ -9,14 +9,22 @@ jest.mock('./recentChatSnapshotCache', () => ({
 
 const scope = { deviceId: 'device-a', agentId: 'agent-a' };
 describe('chat route runtime read adapter', () => {
-  it('uses the recorded owner when migrated session directories make the ownerless read ambiguous', async () => {
-    const getChat = jest.fn()
-      .mockRejectedValueOnce(Object.assign(new Error('Ambiguous session ownership; specify agentId'), { status: 500 }))
-      .mockResolvedValueOnce({ conversation: { id: 'standup', agentId: 'agent-a' } });
+  it('avoids the reproduced ambiguous ownerless read by selecting the recorded owner first', async () => {
+    const getChat = jest.fn().mockImplementation(async (_id: string, owner: string | null) => {
+      if (!owner) throw Object.assign(new Error('Ambiguous session ownership; specify agentId'), { status: 500 });
+      return { conversation: { id: 'standup', agentId: owner } };
+    });
     await expect(readChatRouteSession({ getChat }, 'standup', scope)).resolves.toBe(true);
-    expect(getChat).toHaveBeenCalledTimes(2);
-    expect(getChat.mock.calls[0][1]).toBeNull();
-    expect(getChat.mock.calls[1][1]).toBe('agent-a');
+    expect(getChat).toHaveBeenCalledTimes(1);
+    expect(getChat.mock.calls[0][1]).toBe('agent-a');
+    expect(getChat.mock.calls[0][4]).toEqual({ revalidateAuthorization: true });
+  });
+  it('recovers a stale owner hint only through a fresh canonical read after 404', async () => {
+    const getChat = jest.fn()
+      .mockRejectedValueOnce(Object.assign(new Error('Not found'), { status: 404 }))
+      .mockResolvedValueOnce({ conversation: { id: 'standup', agentId: 'original-owner' } });
+    await expect(readChatRouteSession({ getChat }, 'standup', scope)).resolves.toBe(true);
+    expect(getChat.mock.calls.map(call => call[1])).toEqual(['agent-a', null]);
     expect(getChat.mock.calls[1][4]).toEqual({ revalidateAuthorization: true });
   });
   it('does not expose cached history or retry again when the owner-specific ambiguity repair is denied', async () => {
@@ -84,7 +92,7 @@ describe('chat route runtime read adapter', () => {
     expect(getChat).toHaveBeenCalledTimes(2);
     expect(getChat).toHaveBeenLastCalledWith(
       'session',
-      null,
+      scope.agentId,
       { includeMessages: false, includeToolExecutions: false },
       scope.deviceId,
       { revalidateAuthorization: true }
