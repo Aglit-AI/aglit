@@ -53,6 +53,67 @@ class RetentionTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return retention.prune(self.root, **options)
 
+    def legacy_fixture(self):
+        (self.root / 'rollback').mkdir()
+        current = self.root / 'current/dev.app-path'
+        rollback = self.root / 'rollback/dev.app-path'
+        missing = self.root / 'generations/deploy-20260801-120000-dev-base/Aglit AI.app'
+        current.write_text(str(missing))
+        rollback.write_text(str(missing))
+        gid = self.active.name
+        status = {'supervisor': {'activeGenerationId': gid, 'generations': {
+            gid: {'status': 'ready', 'appPath': str(self.active / 'Aglit AI.app'),
+                  'lastHealth': {'ok': True, 'mainOk': True, 'remoteOk': True},
+                  'deployCleanup': {'status': 'complete', 'generationIds': [],
+                                    'verifiedGenerationIds': []}}}}}
+        return current, rollback, gid, status
+
+    def test_legacy_missing_markers_preserve_signed_restart_copy_without_old_receipts(self):
+        current, rollback, gid, status = self.legacy_fixture()
+        before = json.dumps(status)
+        identity = {'cdHash': 'signed', 'archiveSha256': 'archive'}
+        retention.reconcile_missing_legacy_markers(self.root, 'dev', status, gid,
+            get_status=lambda: status, verify=lambda _: identity)
+        self.assertEqual(current.read_text().strip(), str(self.active / 'Aglit AI.app'))
+        self.assertEqual((Path(rollback.read_text().strip()) / 'Contents/Resources/app.asar').read_bytes(), b'archive')
+        self.assertEqual(json.dumps(status), before)
+        self.assertTrue(self.old.exists())
+        self.assertEqual(self.history.read_text(), 'preserve native resume history\n')
+        with mock.patch.object(retention, 'signed_bundle_identity', return_value=identity):
+            retention.validate_rollback_payload(self.root, rollback, self.active / 'Aglit AI.app', set())
+
+    def test_legacy_reconciliation_rejects_pending_unhealthy_or_changed_active(self):
+        current, rollback, gid, status = self.legacy_fixture()
+        originals = current.read_bytes(), rollback.read_bytes()
+        for mutate in [
+            lambda s: s['supervisor']['generations'][gid]['deployCleanup'].update(status='pending'),
+            lambda s: s['supervisor']['generations'][gid]['lastHealth'].update(ok=False),
+            lambda s: s['supervisor'].update(activeGenerationId='other')]:
+            changed = json.loads(json.dumps(status)); mutate(changed)
+            with self.assertRaises(RuntimeError):
+                retention.reconcile_missing_legacy_markers(self.root, 'dev', status, gid,
+                    get_status=lambda: changed, verify=lambda _: {'cdHash': 'signed'})
+            self.assertEqual((current.read_bytes(), rollback.read_bytes()), originals)
+
+    def test_legacy_reconciliation_rejects_partial_or_unmanaged_missing_bundle(self):
+        current, rollback, gid, status = self.legacy_fixture()
+        for value in [str(self.root / 'generations/deploy-20260801-120000-dev-base/Aglit AI.app'),
+                      str(self.root / 'unknown/Aglit AI.app')]:
+            current.write_text(value)
+            if 'generations' in value: Path(value).parent.mkdir()
+            with self.assertRaises(RuntimeError):
+                retention.reconcile_missing_legacy_markers(self.root, 'dev', status, gid,
+                    get_status=lambda: status, verify=lambda _: {'cdHash': 'signed'})
+
+    def test_legacy_reconciliation_rejects_changed_signed_copy(self):
+        current, rollback, gid, status = self.legacy_fixture()
+        originals = current.read_bytes(), rollback.read_bytes()
+        with self.assertRaises(RuntimeError):
+            retention.reconcile_missing_legacy_markers(self.root, 'dev', status, gid,
+                get_status=lambda: status,
+                verify=lambda path: {'cdHash': 'active' if path == self.active / 'Aglit AI.app' else 'changed'})
+        self.assertEqual((current.read_bytes(), rollback.read_bytes()), originals)
+
     def test_demo_cleanup_removes_only_source_artifacts_and_keeps_live_backup(self):
         def source_audit(app):
             return {'findings': ['first_party_typescript_source'] if (app / 'source.ts').exists() else []}

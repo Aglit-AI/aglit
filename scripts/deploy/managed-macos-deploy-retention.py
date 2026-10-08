@@ -461,6 +461,91 @@ def repair_missing_rollback(root, slug, status, expected_id, *,
     return str(snapshot)
 
 
+def reconcile_missing_legacy_markers(root, slug, status, expected_id, *,
+                                     get_status, verify=signed_bundle_identity):
+    """Repair absent historical restart selections after an exact completed promotion.
+
+    Historical retirement receipts may no longer exist. This explicit maintenance
+    operation only repairs markers for entirely absent immutable bundles; it never
+    deletes a payload, changes cleanup receipts or retires a process.
+    """
+    root = Path(root).absolute()
+    if root.resolve() != root or not re.fullmatch(r'[A-Za-z0-9._-]+', slug):
+        raise RuntimeError('Legacy reconciliation requires canonical marker scope')
+    active = (status.get('supervisor') or {}).get('generations', {}).get(expected_id) or {}
+    app = Path(active.get('appPath') or '')
+    originals = {}
+    absent = set()
+    for group in ('current', 'rollback'):
+        marker = root / group / (slug + '.app-path')
+        if marker.is_symlink() or marker.parent.resolve() != marker.parent or not marker.is_file():
+            raise RuntimeError('Legacy reconciliation requires existing regular markers')
+        originals[marker] = marker.read_bytes()
+        payload = Path(originals[marker].decode().strip())
+        if payload.exists():
+            if group == 'current' and payload != app:
+                raise RuntimeError('Legacy current selection still exists; use normal promotion')
+            if group == 'rollback':
+                validate_rollback_payload(root, marker, app, set())
+            continue
+        if (not immutable_generation_id(root, payload) or payload.parent.exists()
+                or payload.parent.is_symlink() or payload.parent.parent.resolve() != payload.parent.parent):
+            raise RuntimeError('Legacy payload is not an entirely absent immutable generation')
+        absent.add(marker)
+
+    def assert_source(value):
+        verified_cleanup(value, expected_id, app)
+        generation = value['supervisor']['generations'][expected_id]
+        health = generation.get('lastHealth') or {}
+        if (immutable_generation_id(root, app) != expected_id or app.resolve() != app
+                or any(health.get(key) is not True for key in ('ok', 'mainOk', 'remoteOk'))):
+            raise RuntimeError('Legacy reconciliation requires the exact healthy immutable active app')
+        for marker, original in originals.items():
+            if marker.is_symlink() or marker.read_bytes() != original:
+                raise RuntimeError('Legacy marker changed during reconciliation')
+            payload = Path(original.decode().strip())
+            if marker in absent and (payload.exists() or payload.parent.exists()):
+                raise RuntimeError('Legacy payload reappeared during reconciliation')
+    assert_source(status)
+    assert_source(get_status())
+    identity = verify(app)
+    rollback = root / 'rollback' / (slug + '.app-path')
+    if not Path(originals[rollback].decode().strip()).exists():
+        identity = verify(app)
+        recovery = root / 'recovery' / expected_id
+        if recovery.resolve() != recovery:
+            raise RuntimeError('Recovery storage must not contain symlinks')
+        recovery.mkdir(parents=True, exist_ok=True)
+        snapshot = recovery / 'Aglit AI.app'
+        if snapshot.is_symlink():
+            raise RuntimeError('Recovery payload must not be a symlink')
+        if not snapshot.exists():
+            temporary = recovery / ('.copy-' + str(os.getpid()))
+            if temporary.exists() or temporary.is_symlink():
+                raise RuntimeError('Recovery copy already exists')
+            try:
+                shutil.copytree(app, temporary, symlinks=True)
+                if verify(temporary) != identity or verify(app) != identity:
+                    raise RuntimeError('Signed recovery source changed')
+                os.rename(temporary, snapshot)
+            finally:
+                if temporary.exists():
+                    shutil.rmtree(temporary)
+        if verify(snapshot) != identity or verify(app) != identity:
+            raise RuntimeError('Independent signed recovery payload failed verification')
+        assert_source(get_status())
+        atomic_write(recovery / 'receipt.json', json.dumps({
+            'generationId': expected_id, 'sourceGenerationId': expected_id,
+            'sourceAppPath': str(app), 'legacyMarkerReconciliation': True, **identity}).encode())
+        assert_source(get_status())
+        atomic_write(rollback, (str(snapshot) + '\n').encode())
+        originals[rollback] = rollback.read_bytes()
+        absent.discard(rollback)
+    assert_source(get_status())
+    atomic_write(root / 'current' / (slug + '.app-path'), (str(app) + '\n').encode())
+    return str(app)
+
+
 def validate_rollback_payload(root, rollback, app_path, retired_ids):
     if not rollback.is_file() or rollback.is_symlink():
         raise RuntimeError("Independent verified rollback marker is missing or invalid")
@@ -828,6 +913,8 @@ def scheduled_collection(root, collect):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--deploy-root", default="/Applications/.aglit-deploys")
+    parser.add_argument("--reconcile-missing-legacy-markers", action="store_true",
+                        help="Repair entirely absent historical restart selections after completed promotion")
     parser.add_argument("--record-current-app", help="Record an already verified promotion without pruning")
     parser.add_argument('--prepare-controller-app', help='Verify and clone a stable controller outside serving generations')
     parser.add_argument("--slug", help="Guest marker slug for --record-current-app")
@@ -854,6 +941,13 @@ def main():
         help="Allow collection while the guest deploy lock is held (pre-stage reclaim only)",
     )
     args = parser.parse_args()
+    if args.reconcile_missing_legacy_markers:
+        if (not args.slug or not args.expected_active_id or args.record_current_app
+                or args.promotion_status_base64 or args.recover_stale_markers or args.apply
+                or args.prepare_controller_app or args.repair_missing_rollback or args.scheduled
+                or args.during_deploy or args.demo_source_audit_base64 or args.include_retired_artifacts
+                or args.install_schedule_source_base64):
+            parser.error("Legacy reconciliation requires slug and exact active ID and cannot prune")
     if args.prepare_controller_app and any((args.record_current_app, args.slug,
             args.promotion_status_base64, args.expected_active_id, args.recover_stale_markers,
             args.repair_missing_rollback, args.apply, args.scheduled, args.during_deploy,
@@ -869,7 +963,7 @@ def main():
     if args.recover_stale_markers and not (args.record_current_app and args.promotion_status_base64
                                           and args.expected_active_id):
         parser.error('Marker recovery requires exact verified promotion status and current app')
-    if not args.repair_missing_rollback and (args.promotion_status_base64 or args.expected_active_id):
+    if not (args.repair_missing_rollback or args.reconcile_missing_legacy_markers) and (args.promotion_status_base64 or args.expected_active_id):
         if (not args.record_current_app or not args.promotion_status_base64
                 or not args.expected_active_id):
             parser.error("Promotion receipt and expected ID require --record-current-app and each other")
@@ -896,6 +990,11 @@ def main():
         return
     with (root / ".generation-retention.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.reconcile_missing_legacy_markers:
+            get_status = lambda: read_supervisor_status(args.supervisor_port)
+            print(json.dumps({"reconciledAppPath": reconcile_missing_legacy_markers(
+                root, args.slug, get_status(), args.expected_active_id, get_status=get_status)}))
+            return
         if args.prepare_controller_app:
             print(json.dumps({'controllerAppPath': prepare_controller_payload(
                 root, args.prepare_controller_app)}))
