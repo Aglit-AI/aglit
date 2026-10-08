@@ -1,0 +1,50 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import ts from 'typescript';
+import React from 'react';
+import { render, screen, waitFor } from '@testing-library/react';
+import { useChatRouteTarget } from '../hooks/useChatRouteTarget';
+import { resolveChatRouteTarget } from '../utils/chatRouteTarget';
+
+// Exercise the production route wrapper without mounting stream/native dependencies.
+const source = ts.createSourceFile('RemoteChatPage.tsx', fs.readFileSync(
+  path.join(__dirname, 'RemoteChatPage.tsx'), 'utf8'
+), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const wrapper = source.statements.find(node =>
+  ts.isFunctionDeclaration(node) && node.name?.text === 'RemoteChatPage'
+)!;
+const compiled = ts.transpileModule(wrapper.getText(source), {
+  compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS },
+}).outputText;
+
+it('keeps an embedded cross-employee chat unmounted until destination authentication and read succeed', async () => {
+  let scope = { authReady: true, activeContext: { deviceId: 'A', resolvedAgentId: 'agent-A' }, cacheEpoch: 0 };
+  const read = jest.fn(async () => true);
+  const replace = jest.fn();
+  const context = vm.createContext({
+    exports: {}, React, window, useCallback: React.useCallback,
+    useRemoteRouteStore: () => ({ deviceId: 'B', replaceRoute: replace }),
+    useRemoteScopeStore: () => scope,
+    matchRemoteRoute: () => ({ page: 'chat', sessionId: 'chat-B' }),
+    useChatRouteTarget, resolveChatRouteTarget,
+    getRuntimeAPI: () => ({}), readChatRouteSession: read,
+    ResolvedRemoteChatPage: () => React.createElement('div', null, 'Destination history'),
+  });
+  vm.runInContext(compiled, context);
+  const Component = context.exports.RemoteChatPage;
+  const view = render(React.createElement(Component, { embeddedPanel: true }));
+  expect(screen.getByRole('status').textContent).toBe('Loading chat…');
+  expect(read).not.toHaveBeenCalled();
+  expect(screen.queryByText('Destination history')).toBeNull();
+  scope = { ...scope, activeContext: { deviceId: 'B', resolvedAgentId: 'agent-B' } };
+  view.rerender(React.createElement(Component, { embeddedPanel: true }));
+  await waitFor(() => expect(screen.getByText('Destination history')).toBeTruthy());
+  expect(read).toHaveBeenCalledWith({}, 'chat-B', { deviceId: 'B', agentId: 'agent-B' });
+  expect(replace).not.toHaveBeenCalled();
+  read.mockRejectedValueOnce(Object.assign(new Error('Denied'), { status: 403 }));
+  scope = { ...scope, cacheEpoch: 1 };
+  view.rerender(React.createElement(Component, { embeddedPanel: true }));
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Chat unavailable'));
+  expect(screen.queryByText('Destination history')).toBeNull();
+});
