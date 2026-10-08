@@ -6742,6 +6742,13 @@ def install_fast_deploy_policy():
                 print(f'post-deploy maintenance deferred: {operation.__name__}: {error}', flush=True)
                 return None
         return invoke
+    def record_routed(vm_name, slug, app_path, remote_port, expected_active_id):
+        command = 'import base64; exec(compile(base64.b64decode(' + repr(managed_macos_retention_script_b64) + '), "<retention>", "exec"))'
+        tart_shell(vm_name, 'python3 -c ' + q(command)
+                   + ' --deploy-root ' + q(deploy_root) + ' --record-routed-app ' + q(app_path)
+                   + ' --slug ' + q(slug) + ' --expected-active-id ' + q(expected_active_id)
+                   + ' --supervisor-port ' + q(str(remote_port)), timeout=120)
+    globals()['record_guest_current_generation'] = record_routed
     for name in ('record_guest_current_generation', 'prune_guest_demo_source_bundles',
                  'schedule_guest_deploy_cache_prune'):
         globals()[name] = nonblocking(globals()[name])
@@ -11724,6 +11731,13 @@ def install_fast_deploy_policy():
                 print(f'post-deploy maintenance deferred: {operation.__name__}: {error}', flush=True)
                 return None
         return invoke
+    def record_routed(vm_name, slug, app_path, remote_port, expected_active_id):
+        command = 'import base64; exec(compile(base64.b64decode(' + repr(managed_macos_retention_script_b64) + '), "<retention>", "exec"))'
+        tart_shell(vm_name, 'python3 -c ' + q(command)
+                   + ' --deploy-root ' + q(deploy_root) + ' --record-routed-app ' + q(app_path)
+                   + ' --slug ' + q(slug) + ' --expected-active-id ' + q(expected_active_id)
+                   + ' --supervisor-port ' + q(str(remote_port)), timeout=120)
+    globals()['record_guest_current_generation'] = record_routed
     for name in ('record_guest_current_generation', 'prune_guest_demo_source_bundles',
                  'schedule_guest_deploy_cache_prune'):
         globals()[name] = nonblocking(globals()[name])

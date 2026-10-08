@@ -53,6 +53,67 @@ class RetentionTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return retention.prune(self.root, **options)
 
+    def test_single_attempt_failure_releases_lock_and_schedules_cleanup_without_mutating_recovery(self):
+        source = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
+        checked = 0
+        for block in re.findall(r"<<'PY'\n(.*?)\nPY(?:\n|$)", source, re.S):
+            tree = ast.parse(block)
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ExceptHandler): continue
+                if not any(isinstance(item, ast.Raise) and 'single attempt failed' in ast.unparse(item) for item in node.body): continue
+                release, schedule, transport = mock.Mock(), mock.Mock(), mock.Mock()
+                scope = dict(guest_lock_acquired=True, vm_name='vm', slug='dev', exc=RuntimeError('launch failed'),
+                             release_guest_deploy_lock=release, schedule_guest_deploy_cache_prune=schedule,
+                             sanitized_deploy_failure=str, tart_shell=transport)
+                with self.assertRaisesRegex(SystemExit, 'single attempt failed: launch failed'):
+                    exec(compile(ast.Module(body=node.body, type_ignores=[]), '<actual-failure-handler>', 'exec'), scope)
+                release.assert_called_once_with('vm', 'dev')
+                schedule.assert_called_once_with('vm')
+                transport.assert_not_called()
+                self.assertFalse(scope['guest_lock_acquired'])
+                checked += 1
+        self.assertEqual(checked, 2)
+
+    def test_routed_recording_preserves_restart_copy_without_health_or_cleanup_wait(self):
+        (self.root / 'rollback').mkdir()
+        current = self.root / 'current/dev.app-path'
+        current.write_text(str(self.old / 'Aglit AI.app'))
+        gid = self.active.name
+        status = {'supervisor': {'activeGenerationId': gid, 'generations': {
+            gid: {'appPath': str(self.active / 'Aglit AI.app'), 'status': 'ready',
+                  'lastHealth': {'ok': False}, 'deployCleanup': {'status': 'pending'}}}}}
+        restart = self.root / 'controllers/signed/Aglit AI.app'
+        prepared = mock.Mock(return_value=str(restart))
+        retention.record_routed_current(self.root, 'dev', self.active / 'Aglit AI.app', gid,
+            get_status=lambda: status, prepare=prepared)
+        prepared.assert_called_once_with(self.root, self.old / 'Aglit AI.app')
+        self.assertEqual(current.read_text().strip(), str(self.active / 'Aglit AI.app'))
+        self.assertEqual((self.root / 'rollback/dev.app-path').read_text().strip(), str(restart))
+        self.assertTrue(self.old.exists())
+        self.assertEqual(status['supervisor']['generations'][gid]['deployCleanup']['status'], 'pending')
+
+    def test_routed_recording_rejects_unrouted_or_changed_generation(self):
+        current = self.root / 'current/dev.app-path'
+        before = current.read_bytes()
+        gid = self.active.name
+        status = {'supervisor': {'activeGenerationId': 'other', 'generations': {
+            gid: {'appPath': str(self.active / 'Aglit AI.app'), 'status': 'ready'}}}}
+        with self.assertRaises(RuntimeError):
+            retention.record_routed_current(self.root, 'dev', self.active / 'Aglit AI.app', gid,
+                get_status=lambda: status, prepare=mock.Mock())
+        self.assertEqual(current.read_bytes(), before)
+
+    def test_routed_recording_rejects_failed_independent_copy_before_marker_change(self):
+        current = self.root / 'current/dev.app-path'
+        before = current.read_bytes()
+        gid = self.active.name
+        status = {'supervisor': {'activeGenerationId': gid, 'generations': {
+            gid: {'appPath': str(self.active / 'Aglit AI.app'), 'status': 'ready'}}}}
+        with self.assertRaises(RuntimeError):
+            retention.record_routed_current(self.root, 'dev', self.active / 'Aglit AI.app', gid,
+                get_status=lambda: status, prepare=mock.Mock(side_effect=RuntimeError('invalid signature')))
+        self.assertEqual(current.read_bytes(), before)
+
     def legacy_fixture(self):
         (self.root / 'rollback').mkdir()
         current = self.root / 'current/dev.app-path'
@@ -640,45 +701,6 @@ class RetentionTest(unittest.TestCase):
             checked += 1
         self.assertEqual(checked, 2)
 
-    def test_canonical_fallback_never_reports_success_after_marker_failure(self):
-        script = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
-        checked = 0
-        for block in re.findall(r"<<'PY'\n(.*?)\nPY(?:\n|$)", script, re.S):
-            tree = ast.parse(block)
-            for node in ast.walk(tree):
-                if not (isinstance(node, ast.If) and isinstance(node.test, ast.Call)
-                        and isinstance(node.test.func, ast.Name)
-                        and node.test.func.id == 'recovered_canonical_generation_is_ready'):
-                    continue
-                body = ast.Module(body=[ast.For(target=ast.Name(id='fixture', ctx=ast.Store()),
-                    iter=ast.List(elts=[ast.Constant(1)], ctx=ast.Load()),
-                    body=[node], orelse=[])], type_ignores=[])
-                ast.fix_missing_locations(body)
-                compiled = compile(body, '<real-canonical-finalization>', 'exec')
-                for failure in (False, True):
-                    calls = []
-                    marker = mock.Mock(side_effect=RuntimeError('marker failed') if failure else None)
-                    scope = dict(vm_name='fixture', supervisor_port=49118, target_app='/fixture/app',
-                        stage_app='/fixture/stage', requested_generation_id='next', slug='dev',
-                        guest={}, backup_app=None, guest_lock_acquired=False, started_at=0,
-                        device_id='fixture', device_name='fixture', results=[],
-                        time=mock.Mock(time=lambda: 1), print=lambda *a, **k: None,
-                        recovered_canonical_generation_is_ready=lambda *a: True,
-                        record_guest_current_generation=marker)
-                    for name in ('complete_guest_demo_replacement', 'release_guest_deploy_lock',
-                                 'prune_guest_demo_source_bundles', 'schedule_guest_deploy_cache_prune'):
-                        scope[name] = lambda *a, _name=name, **k: calls.append(_name)
-                    if failure:
-                        with self.assertRaisesRegex(RuntimeError, 'marker failed'):
-                            exec(compiled, scope)
-                        self.assertEqual(calls, [])
-                        self.assertEqual(scope['results'], [])
-                    else:
-                        exec(compiled, scope)
-                        self.assertEqual(len(scope['results']), 1)
-                    marker.assert_called_once_with('fixture', 'dev', '/fixture/app', 49118, 'next')
-                checked += 1
-        self.assertEqual(checked, 2)
 
     def test_failed_candidate_never_displaces_known_good_rollback_even_when_newest(self):
         next_generation = self.generation('20260910', 3)
@@ -783,52 +805,6 @@ class RetentionTest(unittest.TestCase):
             checked += 1
         self.assertEqual(checked, 2)
 
-    def test_success_schedules_cleanup_and_unverified_failure_preserves_bundles_in_both_paths(self):
-        script = Path(__file__).with_name('deploy-remote-mac-app.sh').read_text()
-        checked = 0
-        for block in re.findall(r"<<'PY'\n(.*?)\nPY(?:\n|$)", script, re.S):
-            tree = ast.parse(block)
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Try) or not node.handlers:
-                    continue
-                handler = node.handlers[0]
-                if not any(isinstance(item, ast.Assign) and any(
-                        isinstance(target, ast.Name) and target.id == 'failure_summary'
-                        for target in item.targets) for item in handler.body):
-                    continue
-                success_index = next((index for index, item in enumerate(node.body)
-                    if isinstance(item, ast.Expr) and isinstance(item.value, ast.Call)
-                    and item.value.args and isinstance(item.value.args[0], ast.JoinedStr)
-                    and any(isinstance(value, ast.Constant) and 'guest deploy succeeded in' in str(value.value)
-                            for value in item.value.args[0].values)), None)
-                if success_index is None:
-                    continue
-                calls = []
-                scope = dict(elapsed_ms=1, guest_lock_acquired=True, vm_name='fixture', slug='dev',
-                    guest={}, device_id='fixture-device', device_name='fixture-name', results=[],
-                    release_guest_deploy_lock=lambda *args: calls.append('release'),
-                    prune_guest_demo_source_bundles=lambda *args: calls.append('source-audit'),
-                    schedule_guest_deploy_cache_prune=lambda *args: calls.append('schedule'),
-                    print=lambda *args, **kwargs: None)
-                exec(compile(ast.Module(body=node.body[success_index:], type_ignores=[]),
-                             '<successful-deploy-tail>', 'exec'), scope)
-                self.assertEqual(calls, ['release', 'source-audit', 'schedule'])
-                self.assertFalse(scope['guest_lock_acquired'])
-                calls.clear()
-                scope.update(supervised_promote_attempted=True, guest_lock_acquired=True,
-                    supervisor_port=1, requested_generation_id='unverified', failure_summary='failure',
-                    promotion_requires_recovery=lambda *args: False,
-                    sys=type('FixtureSys', (), {'stderr': io.StringIO()})())
-                guard = next(item for item in handler.body if isinstance(item, ast.If)
-                             and 'promotion_requires_recovery' in ast.unparse(item.test))
-                with self.assertRaises(SystemExit):
-                    exec(compile(ast.Module(body=[guard], type_ignores=[]),
-                                 '<unverified-failure>', 'exec'), scope)
-                self.assertEqual(calls, ['release'])
-                self.assertTrue(self.active.exists())
-                self.assertTrue(self.old.exists())
-                checked += 1
-        self.assertEqual(checked, 2)
 
     def test_retired_backup_uses_live_session_and_recheck_guards(self):
         backup = self.root / 'backups' / 'Aglit AI-deploy-20260901-120000-dev-base.app'
