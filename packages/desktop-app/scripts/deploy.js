@@ -11460,8 +11460,8 @@ async function main() {
     }
 
     if (managedRollout) {
-      if (process.platform !== 'darwin') {
-        error('Managed rollout is currently supported only from macOS.');
+      if (!supportsManagedDeploymentEntry({ platform: process.platform, buildOnly, managedOs })) {
+        error('Managed rollout requires macOS; native Windows supports --build-only --os win.');
         process.exit(1);
       }
       pruneStaleManagedDesktopBuildCaches();
@@ -12048,7 +12048,13 @@ function releaseLocalHeavyDeployLease(env = process.env) {
   return true;
 }
 
+// Producing a Windows payload on its native trusted builder has no live rollout side effects.
+function supportsManagedDeploymentEntry({ platform, buildOnly, managedOs }) {
+  return platform === 'darwin' || (platform === 'win32' && buildOnly === true && managedOs === 'win');
+}
+
 module.exports = {
+  supportsManagedDeploymentEntry,
   findLatestCompletedCommittedSourceCommit,
   managedDeviceKvSyncArgs,
   releaseLocalHeavyDeployLease,
