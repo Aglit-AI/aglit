@@ -2,6 +2,8 @@ import { beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { webcrypto } from 'crypto';
 import app from '../user-management-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
+import { TeamAccessState } from '../team-access-state';
+import type { DurableObjectState } from '@cloudflare/workers-types';
 
 type MockSession = {
   sessionId: string;
@@ -1705,7 +1707,36 @@ describe('User management auth routes', () => {
   ])(
     'authenticates fixed review account %s with the intended device inventory',
     async (email, hasDevices) => {
-      const env = { ...createEnv(), ENVIRONMENT: 'production' };
+      const states = new Map<string, TeamAccessState>();
+      const env = {
+        ...createEnv(),
+        ENVIRONMENT: 'production',
+        TEAM_ACCESS_STATE: {
+          idFromName: (name: string) => name,
+          get: (name: string) => {
+            if (!states.has(name)) {
+              const values = new Map<string, unknown>();
+              states.set(
+                name,
+                new TeamAccessState({
+                  storage: {
+                    transaction: async (callback: (store: unknown) => unknown) =>
+                      callback({
+                        get: async (key: string) => structuredClone(values.get(key)),
+                        put: async (key: string, value: unknown) =>
+                          values.set(key, structuredClone(value)),
+                      }),
+                  },
+                } as unknown as DurableObjectState)
+              );
+            }
+            return {
+              fetch: (url: string, init: RequestInit) =>
+                states.get(name)!.fetch(new Request(url, init)),
+            };
+          },
+        },
+      };
       await env.SCOPED_REMOTE_DEVICES.put(
         'workspace-device:index:scope:company:aglit.ai:devices',
         JSON.stringify({
@@ -1713,6 +1744,14 @@ describe('User management auth routes', () => {
             {
               deviceId: 'shared-company-device',
               deviceName: 'Company shared device',
+              enabled: true,
+              scopeType: 'company',
+              scopeId: 'aglit.ai',
+              companyId: 'aglit.ai',
+            },
+            {
+              deviceId: '9ebc83c5d85d7b0e',
+              deviceName: 'Restricted managed employee',
               enabled: true,
               scopeType: 'company',
               scopeId: 'aglit.ai',
@@ -1777,6 +1816,12 @@ describe('User management auth routes', () => {
       const inventory = (await listed.json()) as { devices?: Array<{ deviceId: string }> };
       expect(Array.isArray(inventory.devices)).toBe(true);
       expect((inventory.devices?.length ?? 0) > 0).toBe(hasDevices);
+      expect(inventory.devices?.some(device => device.deviceId === '9ebc83c5d85d7b0e')).toBe(false);
+      if (hasDevices) {
+        expect(inventory.devices?.map(device => device.deviceId)).toEqual(
+          expect.arrayContaining(['591197d57223499c', '7ff0961a4b103a28', '6ff440cb793a8849'])
+        );
+      }
     }
   );
 
