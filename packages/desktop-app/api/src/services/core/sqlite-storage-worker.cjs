@@ -12,6 +12,57 @@ const isBusy = error =>
     `${error?.code || ''} ${error instanceof Error ? error.message : String(error)}`
   ) || [5, 6].includes(Number(error?.errcode) & 0xff);
 
+function createLegacyImporter({
+  readFile,
+  runTransaction,
+  selectMigration,
+  importEntry,
+  upsertMigration,
+}) {
+  // Retry input lives only as long as its worker request, including a failed retry budget.
+  const prepared = new WeakMap();
+  const commit = runTransaction((namespace, entries, legacyMtimeMs) => {
+    // Another generation may finish the import while this worker reads the file. Its
+    // migration marker (and any subsequent deletions) must remain authoritative.
+    if (selectMigration.get(namespace)) return 0;
+    for (const [key, value] of entries) {
+      importEntry.run(namespace, key, value, legacyMtimeMs);
+    }
+    upsertMigration.run(namespace, legacyMtimeMs, Date.now());
+    return entries.length;
+  });
+  return (namespace, legacyPath, legacyMtimeMs, request = {}) => {
+    // Disk reads, parsing and serialization can stall under VM memory pressure. Do
+    // them before taking SQLite's database-wide writer lock, not inside the transaction.
+    let entries = prepared.get(request);
+    if (!entries) {
+      const parsed = JSON.parse(readFile(legacyPath, 'utf8'));
+      if (!parsed || typeof parsed !== 'object') {
+        throw new Error(`Legacy storage namespace ${namespace} is not a JSON object`);
+      }
+      const values = Array.isArray(parsed)
+        ? parsed.flatMap(value => {
+            const id =
+              value && typeof value === 'object' && typeof value.id === 'string' ? value.id : '';
+            return id ? [[`run:${id}`, value]] : [];
+          })
+        : Object.entries(parsed);
+      entries = values.map(([key, value]) => [key, JSON.stringify(value)]);
+    }
+    try {
+      const count = commit(namespace, entries, legacyMtimeMs);
+      prepared.delete(request);
+      return count;
+    } catch (error) {
+      // Retain only a busy attempt's prepared input so the bounded asynchronous retry
+      // does not repeatedly reread a large file. Failed transactions have rolled back.
+      if (isBusy(error)) prepared.set(request, entries);
+      else prepared.delete(request);
+      throw error;
+    }
+  };
+}
+
 // Keep mutations in arrival order across namespaces, and reads behind earlier requests in
 // their namespace. An external writer must not strand unrelated WAL reads behind its retry.
 function createStorageRequestQueue(
@@ -72,6 +123,7 @@ function createStorageRequestQueue(
 // The queue is also exported for focused tests; requiring it does not open a runtime database.
 if (!parentPort) {
   module.exports = createStorageRequestQueue;
+  module.exports.createLegacyImporter = createLegacyImporter;
   return;
 }
 
@@ -394,30 +446,19 @@ const importEntry = database.prepare(`
     updated_at = excluded.updated_at
   WHERE excluded.updated_at > storage_entries.updated_at
 `);
-const importLegacy = runTransaction((namespace, legacyPath, legacyMtimeMs) => {
-  const parsed = JSON.parse(fs.readFileSync(legacyPath, 'utf8'));
-  if (!parsed || typeof parsed !== 'object') {
-    throw new Error(`Legacy storage namespace ${namespace} is not a JSON object`);
-  }
-  const entries = Array.isArray(parsed)
-    ? parsed.flatMap(value => {
-        const id =
-          value && typeof value === 'object' && typeof value.id === 'string' ? value.id : '';
-        return id ? [[`run:${id}`, value]] : [];
-      })
-    : Object.entries(parsed);
-  for (const [key, value] of entries) {
-    importEntry.run(namespace, key, JSON.stringify(value), legacyMtimeMs);
-  }
-  upsertMigration.run(namespace, legacyMtimeMs, Date.now());
-  return entries.length;
+const importLegacy = createLegacyImporter({
+  readFile: fs.readFileSync,
+  runTransaction,
+  selectMigration,
+  importEntry,
+  upsertMigration,
 });
 
 // SQLite is authoritative after the one-time legacy import. Re-statting legacy JSON on every
 // request lets filesystem pressure stall the single worker and starve durable task heartbeats.
 const checkedLegacyNamespaces = new Set();
 
-function ensureLegacyImported(namespace, legacyPath) {
+function ensureLegacyImported(namespace, legacyPath, request) {
   if (checkedLegacyNamespaces.has(namespace)) return 0;
   let legacyMtimeMs = 0;
   try {
@@ -456,7 +497,7 @@ function ensureLegacyImported(namespace, legacyPath) {
     checkedLegacyNamespaces.add(namespace);
     return 0;
   }
-  const imported = importLegacy(namespace, legacyPath, legacyMtimeMs);
+  const imported = importLegacy(namespace, legacyPath, legacyMtimeMs, request);
   checkedLegacyNamespaces.add(namespace);
   return imported;
 }
@@ -1476,7 +1517,7 @@ function execute(message) {
   if (operation === 'task-runtime') {
     return executeTaskRuntime(message.action, message.payload || {});
   }
-  ensureLegacyImported(namespace, legacyPath);
+  ensureLegacyImported(namespace, legacyPath, message);
   if (operation === 'email-routing')
     return queryEmailRouting(message.action, message.payload || {});
   if (operation === 'task-discovery') return queryTaskDiscovery(message);
