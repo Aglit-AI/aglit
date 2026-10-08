@@ -35,6 +35,24 @@ Task acceptance-todo completion is implementation evidence. It does not establis
 manager review acceptance or deployment; those measures remain unavailable until
 there is separate canonical evidence.
 
+An authenticated employee detail read can return response-only
+`acceptanceEvidence` for its persisted original scope and exact latest run.
+The existing signed delegation synchronization validates configured team,
+canonical task and employee/manager owners, device, original session and run
+before storing a manager-local snapshot. Unknown fields, oversized evidence,
+substituted original scope, conflicting receipts and stale states are rejected
+before evidence or delegation-receipt writes. An exact repeated receipt is
+idempotent. Ordinary dispatch receipts retain their existing durability order.
+
+Manager get/list derives progress from that validated local snapshot and never
+fetches an employee while reading a page. Detail evidence is not exported by
+employee lists or manager reads. Missing historical original scope remains
+unknown; an old run cannot supply evidence for a different current run/session.
+The snapshot contains original item identities and states, never an asserted
+percentage or inferred manager acceptance/deployment. A subsequent explicit
+authenticated employee detail synchronization refreshes the item states without
+changing the original denominator.
+
 ## Project delivery
 
 Project percentage uses a frozen set of in-scope canonical deliverable task IDs

@@ -45,6 +45,7 @@ import {
 } from './delegated-repair-monitor';
 import { isCanonicalTaskFinalMessageMetadata } from './task-final-message-metadata';
 import { attachCanonicalProgress, captureOriginalAcceptanceScope } from './canonical-work-progress';
+import { recordAcceptanceEvidence } from './delegated-acceptance-evidence';
 import {
   getTaskDefinitionAgentId,
   migrateAndValidatePersistedTaskDefinition,
@@ -3326,10 +3327,14 @@ export class TaskService {
     return withoutTodoSummary as Task;
   }
 
-  async attachCanonicalProgress(tasks: Task[]): Promise<Task[]> {
+  async recordDelegatedAcceptanceEvidence(task: Task, evidence: unknown, runId?: string, sessionId?: string): Promise<void> {
+    await recordAcceptanceEvidence(this.storageManager, task, evidence, runId, sessionId);
+  }
+
+  async attachCanonicalProgress(tasks: Task[], evidenceRun?: { id: string; chatSessionId?: string }): Promise<Task[]> {
     return attachCanonicalProgress(this.storageManager, tasks,
       (sessionId, agentId) => resolveSessionPath(this.storageManager, { sessionId, agentId }),
-      async taskId => this.getTaskForLifecycle(taskId));
+      async taskId => this.getTaskForLifecycle(taskId), undefined, evidenceRun);
   }
 
   /**

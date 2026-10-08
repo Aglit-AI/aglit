@@ -233,6 +233,24 @@ export async function syncCanonicalManagerTaskResult(
   reference: EmployeeTaskReference,
   managerAgentId: string
 ): Promise<Task> {
+  const evidenceSnapshot = reference.latestResult?.task as Partial<Task> | undefined;
+  if (evidenceSnapshot?.acceptanceEvidence !== undefined) {
+    // Reject the whole evidence response before ensure/link/update can mutate the manager.
+    const current = await tasks.getTaskForLifecycle(reference.delegation.employeeTaskId);
+    if (!current || reference.latestResult?.success !== true || reference.latestResult?.action !== 'get' ||
+        evidenceSnapshot.id !== current.id ||
+        (evidenceSnapshot.sequence?.tool?.config as { agentId?: string } | undefined)?.agentId !== reference.delegation.agentId ||
+        !evidenceSnapshot.delegatedExecution ||
+        Object.entries(delegatedTaskExecution(reference.delegation, managerAgentId, 'employee'))
+          .some(([field, value]) => evidenceSnapshot.delegatedExecution![field as keyof NonNullable<Task['delegatedExecution']>] !== value) ||
+        !current.delegatedExecution ||
+        Object.entries(delegatedTaskExecution(reference.delegation, managerAgentId, 'manager'))
+          .some(([field, value]) => current.delegatedExecution![field as keyof NonNullable<Task['delegatedExecution']>] !== value))
+      throw new Error('Acceptance evidence requires an existing authenticated canonical delegation');
+    const runScope = employeeOutcomeRunScope(current.id, reference.latestResult ?? {});
+    await tasks.recordDelegatedAcceptanceEvidence(current, evidenceSnapshot.acceptanceEvidence,
+      runScope.runId, runScope.sessionId);
+  }
   let task = await ensureCanonicalManagerTask(tasks, reference, managerAgentId);
   const outcome = reference.latestResult ?? {};
   const observedScope = employeeOutcomeRunScope(task.id, outcome);
