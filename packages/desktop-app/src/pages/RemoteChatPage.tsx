@@ -1244,7 +1244,7 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   const resolution = useChatRouteTarget(
     key,
     Boolean(
-      identifier && accountScopeKey && deviceId && agentId
+      identifier && deviceId && agentId
     ),
     resolveTarget,
     applyTarget

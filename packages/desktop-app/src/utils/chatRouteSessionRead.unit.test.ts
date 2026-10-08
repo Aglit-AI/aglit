@@ -9,6 +9,23 @@ jest.mock('./recentChatSnapshotCache', () => ({
 
 const scope = { deviceId: 'device-a', agentId: 'agent-a' };
 describe('chat route runtime read adapter', () => {
+  it('shows only freshly authorized history while the dock account label is still hydrating', async () => {
+    const onAuthorized = jest.fn();
+    const getChat = jest.fn().mockResolvedValue({ conversation: {
+      id: 'mobile-scenes', agentId: 'agent-a', messages: [], toolExecutions: [],
+      sessionContext: { deviceId: 'device-a' },
+    } });
+    await expect(readChatRouteSession({ getChat }, 'mobile-scenes', scope, {
+      account: null, onAuthorized,
+    })).resolves.toBe(true);
+    expect(onAuthorized).toHaveBeenCalledWith(expect.objectContaining({ freshHistory: true }));
+    getChat.mockRejectedValueOnce(Object.assign(new Error('Denied'), { status: 403 }));
+    onAuthorized.mockClear();
+    await expect(readChatRouteSession({ getChat }, 'mobile-scenes', scope, {
+      account: null, onAuthorized,
+    })).rejects.toThrow('Denied');
+    expect(onAuthorized).not.toHaveBeenCalled();
+  });
   it('avoids the reproduced ambiguous ownerless read by selecting the recorded owner first', async () => {
     const getChat = jest.fn().mockImplementation(async (_id: string, owner: string | null) => {
       if (!owner) throw Object.assign(new Error('Ambiguous session ownership; specify agentId'), { status: 500 });
