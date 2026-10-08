@@ -57,6 +57,38 @@ const { createSessionAssetsRouter } = require('./session-assets-router') as {
 };
 
 describe('session-assets-router host-file text serving', () => {
+  it('serves only the authorized employee preview when a migrated session has two recorded owners', async () => {
+    const { parseSessionAssetReference } = require('@aglit-ai/types');
+    const { decryptRemoteSessionPayload } = require('@aglit-ai/crypto/remote-session-crypto');
+    const key = Buffer.alloc(32, 17);
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'migrated-preview-'));
+    try {
+      for (const agentId of ['root-agent', 'aglit-mike-agent']) {
+        const session = path.join(tempRoot, 'agents', agentId, 'sessions', 'standup');
+        fs.mkdirSync(path.join(session, 'proofs'), { recursive: true });
+        fs.writeFileSync(path.join(session, 'session-config.json'), JSON.stringify({ agentId }));
+        fs.writeFileSync(path.join(session, 'proofs', 'frame.png'), `${agentId}-preview`);
+      }
+      const reference = '/session-assets/aglit-mike-agent/standup/proofs/frame.png';
+      const app = express();
+      app.use(express.json());
+      app.use((req: any, _res, next) => {
+        req.encryptionKey = key;
+        req.authorizedAssetRead = parseSessionAssetReference(reference);
+        next();
+      });
+      app.use('/assets', createSessionAssetsRouter({ storageManager: {
+        userDataPath: tempRoot, getFullFilePath: (parts: string[]) => path.join(tempRoot, ...parts),
+      } as any }, { prefix: 'assets', mode: 'rest', vmProxyDefault: false, requireEncryptedRead: true }));
+      const response = await request(app).post('/assets/read').send({ reference });
+      expect(response.status).toBe(200);
+      expect(response.headers['content-type']).toContain('application/json');
+      const plain = decryptRemoteSessionPayload(key, response.body);
+      expect(Buffer.from(plain.data, 'base64').toString()).toBe('aglit-mike-agent-preview');
+      const mismatch = await request(app).post('/assets/read').send({ reference, agentId: 'root-agent' });
+      expect(mismatch.status).toBe(400);
+    } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+  });
   it('retires filename-bearing GET and signed URLs without reading the file', async () => {
     const app = express();
     const storageManager = { userDataPath: '/unavailable', getFullFilePath: jest.fn() } as any;
