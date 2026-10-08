@@ -4012,8 +4012,8 @@ function buildManagedMacBundleArtifacts({
     log(`Building Electron main because the existing output is invalid: ${error.message}`);
   }
   if (!electronMainReady || shouldRunManagedDesktopTarget('build-electron', changedFiles)) {
-    run('AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 pnpm run build:electron:raw', {
-      env,
+    run('pnpm run build:electron:raw', {
+      env: { ...env, AGLIT_SKIP_ELECTRON_TYPE_CHECK: '1' },
       cwd: DESKTOP_APP_DIR,
     });
   } else {
@@ -4829,9 +4829,9 @@ function buildManagedFastPathArtifacts({
     );
     removeManagedBuildOutput('desktop API dist output', path.join(DESKTOP_APP_DIR, 'api', 'dist'));
     run(
-      'AGLIT_SKIP_API_DECLARATIONS=1 AGLIT_BUILD_API_DIRECT_TO_DIST_ELECTRON=1 pnpm run build:api:raw',
+      'pnpm run build:api:raw',
       {
-        env,
+        env: { ...env, AGLIT_SKIP_API_DECLARATIONS: '1', AGLIT_BUILD_API_DIRECT_TO_DIST_ELECTRON: '1' },
         cwd: DESKTOP_APP_DIR,
       }
     );
@@ -4866,8 +4866,8 @@ function buildManagedFastPathArtifacts({
       'managed Electron build output',
       path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'electron')
     );
-    run('AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 pnpm run build:electron:raw', {
-      env,
+    run('pnpm run build:electron:raw', {
+      env: { ...env, AGLIT_SKIP_ELECTRON_TYPE_CHECK: '1' },
       cwd: DESKTOP_APP_DIR,
     });
   } else {
@@ -6040,7 +6040,8 @@ async function prepareManagedMacFastPayload({
       log(
         'Managed macOS runtime delta is missing a required Electron entry or SQLite worker; building the required Electron runtime.'
       );
-      run('AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 pnpm run build:electron', {
+      run('pnpm run build:electron', {
+        env: { ...process.env, AGLIT_SKIP_ELECTRON_TYPE_CHECK: '1' },
         cwd: DESKTOP_APP_DIR,
         stdio: 'inherit',
       });
