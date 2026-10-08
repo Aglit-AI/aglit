@@ -10,7 +10,9 @@ jest.mock('../../hooks/useDocumentVisibility', () => ({
   useDocumentVisibility: () => mockDocumentVisible,
 }));
 jest.mock('../shared/SecureMedia', () => ({
-  SecureImage: ({ src }: { src: string }) => <img data-testid="secure-preview" src={src} alt="" />,
+  SecureImage: ({ src, loading }: { src: string; loading?: 'eager' | 'lazy' }) => (
+    <img data-testid="secure-preview" src={src} loading={loading} alt="" />
+  ),
 }));
 jest.mock('../chat/live-stream/StreamPreviewThumbnailFrame', () => ({
   StreamPreviewThumbnailFrame: ({ children }: { children: React.ReactNode }) => (
@@ -51,6 +53,9 @@ it('refreshes employee images together without changing the device and agent bin
   );
   const original = previewSources();
   expect(new Set(original).size).toBe(1);
+  const images = screen.queryAllByTestId('secure-preview');
+  expect(images.slice(0, 2).map(image => image.getAttribute('loading'))).toEqual(['eager', 'eager']);
+  expect(images[2].getAttribute('loading')).toBeNull();
   act(() => jest.advanceTimersByTime(EMPLOYEE_PREVIEW_REFRESH_INTERVAL_MS));
   const refreshed = previewSources();
   expect(new Set(refreshed).size).toBe(1);
