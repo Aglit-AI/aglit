@@ -36,6 +36,7 @@ import {
   stripConversationSnapshots,
 } from './chatDialogStateHelpers';
 import { resolveRuntimeChatConversation } from './runtimeChatResponse';
+import { matchesSessionConversationScope } from './sessionConversationScope';
 
 const resolveLatestMessageMs = (
   messages: Array<{ timestamp?: unknown }> | undefined
@@ -188,12 +189,10 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       const normalized = sanitizeConversationUserMessages(
         dedupeSessionToolExecutions(conversation)
       );
-      if (
-        deviceId &&
-        ((normalized.sessionContext?.deviceId && normalized.sessionContext.deviceId !== deviceId) ||
-          (agentId && normalized.agentId && normalized.agentId !== agentId))
-      ) {
-        throw new Error('Chat history owner does not match the requested scope');
+      if (!matchesSessionConversationScope(normalized, deviceId, agentId)) {
+        // Employee switches can briefly retain an older snapshot. Reject it before
+        // mutating history without throwing out of a React effect and crashing the app.
+        return;
       }
       const normalizedSnapshots = normalized.liveStreamSnapshots ?? undefined;
 
@@ -275,10 +274,8 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       conversationForState =
         useSessionConversationStore
           .getState()
-          .getConversation(
-            normalized.id,
-            deviceId ? { deviceId, agentId } : undefined
-          ) ?? conversationForState;
+          .getConversation(normalized.id, deviceId ? { deviceId, agentId } : undefined) ??
+        conversationForState;
 
       const authoritativeActivity = useSessionStreamingStore
         .getState()
@@ -583,7 +580,9 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       }
 
       const matchingInitialSession =
-        initialSession?.id === targetSessionId && (initialSession.messages?.length ?? 0) > 0
+        initialSession?.id === targetSessionId &&
+        (initialSession.messages?.length ?? 0) > 0 &&
+        matchesSessionConversationScope(initialSession, deviceId, agentId)
           ? initialSession
           : null;
       if (matchingInitialSession && !hydratedSessionsRef.current.has(targetSessionId)) {

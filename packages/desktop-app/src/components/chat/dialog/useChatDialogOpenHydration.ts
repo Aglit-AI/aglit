@@ -10,6 +10,7 @@ import {
 } from '../../../stores/sessionConversationStore';
 import type { ChatAgentSummary } from './types';
 import type { SessionHistoryPaginationState } from './useSessionHistory';
+import { matchesSessionConversationScope } from './sessionConversationScope';
 
 type SessionHydrationOptions = {
   force?: boolean;
@@ -41,6 +42,7 @@ export type UseChatDialogOpenHydrationParams = {
   streamHydrationOpenRef: MutableRefObject<boolean>;
   resolvedAgent: ChatAgentSummary | null;
   agentId: string;
+  deviceId?: string | null;
   hydrateSessionLiveStreams: (
     agentId: string,
     sessionId: string,
@@ -86,6 +88,7 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
     streamHydrationOpenRef,
     resolvedAgent,
     agentId,
+    deviceId,
     hydrateSessionLiveStreams,
     normalizeSessionId,
     initializeSessionFromConversation,
@@ -140,7 +143,10 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
         sseSubscriptionManager.forceRefresh();
         recentToolHydratedSessionsRef.current.delete(targetSessionId);
 
-        const hasInitialSessionActivity = hasSessionActivity(initialSession);
+        const hasInitialSessionActivity =
+          initialSession != null &&
+          matchesSessionConversationScope(initialSession, deviceId, agentId) &&
+          hasSessionActivity(initialSession);
         const shouldSkipHydration =
           !sessionApiConfig &&
           hasInitialSessionActivity &&
@@ -183,6 +189,8 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
       delete hydrationRequestSignatureRef.current[targetSessionId];
     }
   }, [
+    agentId,
+    deviceId,
     hydrateSession,
     initialSession?.id,
     initialSession?.messages?.length,
@@ -224,7 +232,11 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
   ]);
 
   useEffect(() => {
-    if (!isOpen || !initialSession) {
+    if (
+      !isOpen ||
+      !initialSession ||
+      !matchesSessionConversationScope(initialSession, deviceId, agentId)
+    ) {
       return;
     }
     const normalizedInitialSessionId = normalizeSessionId(initialSession.id);
@@ -255,6 +267,8 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
         : normalizedInitialSessionId
     );
   }, [
+    agentId,
+    deviceId,
     defaultHistoryPaginationState,
     deriveHistoryPaginationState,
     initialSession,
@@ -274,7 +288,10 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
       return;
     }
 
-    const hasCurrentSessionActivity = hasSessionActivity(currentSession);
+    const hasCurrentSessionActivity =
+      currentSession?.id === targetSessionId &&
+      matchesSessionConversationScope(currentSession, deviceId, agentId) &&
+      hasSessionActivity(currentSession);
     if (hasCurrentSessionActivity && isConversationHistoryFullyHydrated(currentSession)) {
       logRecentChatDebug('using current session without hydrate', {
         targetSessionId,
@@ -289,7 +306,7 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
 
     const sharedConversation = useSessionConversationStore
       .getState()
-      .getConversation(targetSessionId);
+      .getConversation(targetSessionId, deviceId ? { deviceId, agentId } : undefined);
     if (sharedConversation && hasSessionActivity(sharedConversation)) {
       const activeSharedConversation: SessionConversation = sharedConversation;
       const sharedConversationSignature =
@@ -363,6 +380,7 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
     void hydrateSession(targetSessionId);
   }, [
     agentId,
+    deviceId,
     currentSession?.messages?.length,
     currentSession?.toolExecutions?.length,
     deriveHistoryPaginationState,
