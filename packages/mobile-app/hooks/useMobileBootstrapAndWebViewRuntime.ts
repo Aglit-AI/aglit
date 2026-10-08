@@ -906,13 +906,17 @@ true;
               setUserEmail(recoveredEmail);
               await SecureStore.setItemAsync(userEmailStorageKey, recoveredEmail);
             }
-            const recoveredSessionTransfer = await recoverCookieBackedSessionTransfer(
-              publicApiClient,
-              cookieHeaders
-            );
             setHasSession(true);
             setAuthError(null);
             setIsRestoringSession(false);
+            // The server has validated this public session. Start the scoped
+            // WebView now; device authentication still gates its protected UI.
+            setRemoteAuthBootstrapReady(true);
+            // Complete stored cookie/CSRF material already supports native and
+            // WebView requests. Transfer only partial restores, alongside load.
+            const recoveredSessionTransfer = csrfTokenRef.current
+              ? false
+              : await recoverCookieBackedSessionTransfer(publicApiClient, cookieHeaders);
             console.log('[auth] Restored validated cookie-backed session via /users/me', {
               recoveredSessionTransfer,
             });
