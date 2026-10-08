@@ -9,6 +9,48 @@ jest.mock('./recentChatSnapshotCache', () => ({
 
 const scope = { deviceId: 'device-a', agentId: 'agent-a' };
 describe('chat route runtime read adapter', () => {
+  it.each([500, 502, 503, 504])(
+    'recovers from one transient HTTP %s with a fresh permission read',
+    async status => {
+      const getChat = jest
+        .fn()
+        .mockRejectedValueOnce(Object.assign(new Error('Device unavailable'), { status }))
+        .mockResolvedValueOnce({ conversation: { id: 'session', agentId: 'agent-a' } });
+      await expect(readChatRouteSession({ getChat }, 'session', scope)).resolves.toBe(true);
+      expect(getChat).toHaveBeenCalledTimes(2);
+      expect(getChat.mock.calls[1]).toEqual(getChat.mock.calls[0]);
+      expect(getChat.mock.calls[1][4]).toEqual({ revalidateAuthorization: true });
+    }
+  );
+  it('bounds retries and never exposes cached history when the retry is denied', async () => {
+    const cached = {
+      id: 'session',
+      agentId: 'agent-a',
+      messages: [],
+      toolExecutions: [],
+      sessionContext: { deviceId: 'device-a' },
+    };
+    const onAuthorized = jest.fn();
+    const getChat = jest
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('Proxy unavailable'), { status: 502 }))
+      .mockRejectedValueOnce(Object.assign(new Error('Denied'), { status: 403 }));
+    await expect(
+      readChatRouteSession({ getChat }, 'session', scope, {
+        account: 'account-a',
+        cachedConversation: cached as any,
+        onAuthorized,
+      })
+    ).rejects.toThrow('Denied');
+    expect(getChat).toHaveBeenCalledTimes(2);
+    expect(onAuthorized).not.toHaveBeenCalled();
+    expect(deleteRecentChatSnapshot).toHaveBeenCalledWith({
+      account: 'account-a',
+      deviceId: 'device-a',
+      agentId: 'agent-a',
+      sessionId: 'session',
+    });
+  });
   it('revalidates authorization for every read with explicit scope and owner resolution', async () => {
     const getChat = jest
       .fn()
@@ -154,17 +196,15 @@ describe('chat route runtime read adapter', () => {
   );
   it('rejects an in-memory snapshot from another employee before deciding which history to fetch', async () => {
     const onAuthorized = jest.fn();
-    const getChat = jest
-      .fn()
-      .mockResolvedValue({
-        conversation: {
-          id: 'session',
-          agentId: 'agent-a',
-          messages: [],
-          toolExecutions: [],
-          sessionContext: {},
-        },
-      });
+    const getChat = jest.fn().mockResolvedValue({
+      conversation: {
+        id: 'session',
+        agentId: 'agent-a',
+        messages: [],
+        toolExecutions: [],
+        sessionContext: {},
+      },
+    });
     await readChatRouteSession({ getChat }, 'session', scope, {
       account: 'account-a',
       cachedConversation: {
