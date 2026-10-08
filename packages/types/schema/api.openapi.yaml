@@ -6020,6 +6020,33 @@ components:
         agentId: { type: string }
         scopeEvidenceId: { type: string }
         capturedByAgentId: { type: string }
+    DelegatedAcceptanceEvidence:
+      type: object
+      additionalProperties: false
+      required: [teamId, taskId, agentId, deviceId, managerAgentId, sessionId, runId, observedAt, scope, items]
+      description: Response-only original acceptance evidence from an authenticated employee detail read. Immutable scope; never caller-authored progress or manager acceptance.
+      properties:
+        teamId: { type: string, minLength: 1, maxLength: 256 }
+        taskId: { type: string, minLength: 1, maxLength: 256 }
+        agentId: { type: string, minLength: 1, maxLength: 256 }
+        deviceId: { type: string, minLength: 1, maxLength: 256 }
+        managerAgentId: { type: string, minLength: 1, maxLength: 256 }
+        sessionId: { type: string, minLength: 1, maxLength: 256 }
+        runId: { type: string, minLength: 1, maxLength: 256 }
+        observedAt: { type: string, format: date-time }
+        scope:
+          $ref: '#/components/schemas/CanonicalProgressScope'
+        items:
+          type: array
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, status, updatedAt]
+            properties:
+              id: { type: string, minLength: 1, maxLength: 256 }
+              status: { type: string, enum: [pending, in_progress, processing, completed, cancelled] }
+              updatedAt: { type: string, format: date-time }
     CanonicalDeliveryReview:
       type: object
       additionalProperties: false
@@ -6143,6 +6170,9 @@ components:
       additionalProperties: true
       required: [id, name, status, trigger, sequence, createdAt, updatedAt]
       properties:
+        acceptanceEvidence:
+          readOnly: true
+          $ref: '#/components/schemas/DelegatedAcceptanceEvidence'
         percentageComplete:
           type: [number, 'null']
           readOnly: true

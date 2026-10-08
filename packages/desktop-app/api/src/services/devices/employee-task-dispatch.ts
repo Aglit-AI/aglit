@@ -845,13 +845,18 @@ export async function executeEmployeeTaskOperation(
   reference.updatedAt = new Date().toISOString();
   let canonicalManagerTask: Task | undefined;
   if ((!peerCoordination && !coordinationOnly) || args.action === 'create') {
-    await saveEmployeeTaskReference(storage, context.agentId, reference);
+    const hasAcceptanceEvidence = (reference.latestResult?.task as Partial<Task> | undefined)?.acceptanceEvidence !== undefined;
+    if (hasAcceptanceEvidence && (peerCoordination || result.isError))
+      throw new Error('Acceptance evidence requires a successful manager delegation response');
+    // Preserve ordinary dispatch receipt durability; evidence must validate before any receipt write.
+    if (!hasAcceptanceEvidence) await saveEmployeeTaskReference(storage, context.agentId, reference);
     if (!peerCoordination && !result.isError)
       canonicalManagerTask = await syncCanonicalManagerTaskResult(
         container.resolve(TaskService),
         reference,
         context.agentId
       );
+    if (hasAcceptanceEvidence) await saveEmployeeTaskReference(storage, context.agentId, reference);
   }
   const continuationOutcome = outcome as Record<string, unknown> | undefined;
   const continuationTicketId =

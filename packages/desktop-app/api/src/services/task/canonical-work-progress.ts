@@ -5,6 +5,7 @@ import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { getConfiguredTeamId } from '../tool/first-party-providers/system/tools/workspace-scope';
 import { getTaskDefinitionAgentId } from './task-definition-contract';
+import { receivedEvidenceKey, validateAcceptanceEvidence, type AcceptanceEvidence } from './delegated-acceptance-evidence';
 
 export type ProgressMeasure = components['schemas']['ProgressMeasure'];
 export type WorkProgress = components['schemas']['WorkProgress'];
@@ -527,13 +528,15 @@ export async function attachCanonicalProgress(
   tasks: Task[],
   resolveSession: (sessionId: string, agentId: string) => string,
   getScopedTask: (taskId: string) => Promise<Task | null>,
-  asOf = new Date().toISOString()
+  asOf = new Date().toISOString(),
+  evidenceRun?: { id: string; chatSessionId?: string }
 ): Promise<Task[]> {
   if (tasks.length > 100) throw new Error('Canonical progress pages are limited to 100 tasks');
   const result: Task[] = [];
   let remainingDeliverableReads = 100;
   const read = progressLedger(storage);
   for (const task of tasks) {
+    let acceptanceEvidence: AcceptanceEvidence | undefined;
     const scope = await read<OriginalProgressScope>([task.id]);
     let progress = unavailableProgress(
       task,
@@ -542,7 +545,18 @@ export async function attachCanonicalProgress(
         ? 'original_delivery_scope_unavailable'
         : 'original_acceptance_scope_unavailable'
     );
-    if (validScope(task, scope)) {
+    if (task.kind !== 'project' && task.delegatedExecution?.role === 'manager') {
+      const received = await storage.get<AcceptanceEvidence>(DATABASE, receivedEvidenceKey(task.id));
+      if (received) {
+        try {
+          validateAcceptanceEvidence(received, task, await getConfiguredTeamId(storage),
+            task.delegatedExecution.runId, task.delegatedExecution.sessionId);
+          progress = projectAcceptanceTodos(task, received.scope, received.items, asOf);
+        } catch {
+          progress = unavailableProgress(task, asOf, 'delegated_acceptance_evidence_unavailable');
+        }
+      }
+    } else if (validScope(task, scope)) {
       if (task.kind === 'project' && scope.basis === 'accepted_canonical_deliverables') {
         if (new Set(scope.itemIds).size > remainingDeliverableReads) {
           progress = unavailableProgress(task, asOf, 'delivery_scope_exceeds_read_bound');
@@ -563,9 +577,40 @@ export async function attachCanonicalProgress(
         progress = file
           ? projectAcceptanceTodos(task, scope, file.items, asOf)
           : unavailableProgress(task, asOf, 'original_acceptance_evidence_unavailable');
+        const execution = task.delegatedExecution;
+        const teamId = evidenceRun && await getConfiguredTeamId(storage);
+        if (file && teamId && execution?.role === 'employee' &&
+            getTaskDefinitionAgentId(task) === execution.employeeAgentId &&
+            scope.agentId === execution.employeeAgentId &&
+            evidenceRun?.chatSessionId === scope.sessionId &&
+            (progress.reason === null || progress.reason === 'empty_original_scope')) {
+          const ids = new Set(scope.itemIds);
+          const candidate = {
+            teamId, taskId: task.id, agentId: execution.employeeAgentId,
+            deviceId: execution.employeeDeviceId, managerAgentId: execution.managerAgentId,
+            sessionId: scope.sessionId, runId: evidenceRun.id, observedAt: asOf,
+            scope,
+            items: file.items.filter(item => item.id && ids.has(item.id)).map(item => ({
+              id: item.id!, status: item.status!, updatedAt: item.updatedAt ?? scope.capturedAt,
+            })),
+          };
+          // Apply the same contract locally before exporting a signed response.
+          try {
+            acceptanceEvidence = validateAcceptanceEvidence(candidate, {
+              ...task,
+              sequence: { ...task.sequence, tool: { ...task.sequence.tool,
+                config: { ...task.sequence.tool.config, agentId: execution.managerAgentId } } },
+              delegatedExecution: { ...execution, role: 'manager',
+                runId: evidenceRun.id, sessionId: scope.sessionId },
+            }, teamId, evidenceRun.id, scope.sessionId);
+          } catch { /* Incomplete legacy evidence remains unavailable, never repaired by GET. */ }
+        }
       }
     }
-    result.push({ ...task, percentageComplete: progress.percentageComplete, progress });
+    const { acceptanceEvidence: ignored, ...definition } = task;
+    void ignored;
+    result.push({ ...definition, percentageComplete: progress.percentageComplete, progress,
+      ...(acceptanceEvidence ? { acceptanceEvidence } : {}) });
   }
   return result;
 }

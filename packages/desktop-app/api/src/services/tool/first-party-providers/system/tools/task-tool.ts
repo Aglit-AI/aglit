@@ -3097,7 +3097,7 @@ export class TaskTool extends BaseTool {
         ? (await this.taskService.listTaskRuns(task.id))[0]
         : undefined;
     const outputTask = materializeTaskForOutput(
-      (await this.taskService.attachCanonicalProgress([projectResolver.project(task)]))[0]
+      (await this.taskService.attachCanonicalProgress([projectResolver.project(task)], latestRun))[0]
     );
     const chatLink = buildTaskChatRouteLink(outputTask);
     return this.createSuccessResult(
