@@ -74,3 +74,7 @@ scripts/deploy/bootstrap-remote-mac-vm.sh --host-id <host> --skip-app-install
 For pre-registry host setup on an already installed OS, call `bootstrap-remote-mac-vm.sh --ssh-host <user@host> --vm-name <vm-name> --skip-app-install`. Optional `restore:mac -- --target-host <host> --bootstrap` also calls that bootstrap after an intentional captured restore. Once the restored guest passes health and identity checks, update registry targeting and use the normal managed deploy command for app rollout.
 
 If a restore, migration, or image update needs different behavior, update this package or the existing bootstrap/deploy scripts instead of adding a one-off transfer script.
+
+## Archival when the source host is full
+
+For a stopped Mac VM, `restore --device <archive-image-id> --via-r2 --source-only --stream-export` exports through a private FIFO into bounded 64 MiB R2 chunks. No full temporary archive is written on the source host. Each capture uses a fresh part namespace, and every uploaded chunk is read back and checked before publishing the final size/SHA-256 manifest. A running VM, failed export or failed read-back never publishes a new manifest. Failed capture parts remain in their unique namespace for later audited cleanup. This operation never deletes or boots the source. Keep source metadata and a distinct archival object key in `vm-images.json`; never replace the fleet baseline with incident evidence. Verify the archive before separately authorizing removal of any original.
