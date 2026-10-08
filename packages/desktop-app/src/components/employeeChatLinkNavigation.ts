@@ -1,3 +1,4 @@
+import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { useToastStore } from '../hooks/useToast';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
@@ -8,8 +9,19 @@ import type { MiniChatDescriptor } from '../stores/webChatDockStore';
 import type { GetChatResponse } from '../api/runtime-api';
 
 const openWindowedChat = (chat: MiniChatDescriptor): void => {
-  useWebChatDockStore.getState().openChat(chat, { authenticatedOwner: true });
   const current = useRemoteRouteStore.getState();
+  if (typeof window !== 'undefined' && !isFloatingChatViewport(window)) {
+    current.pushRoute({
+      deviceId: chat.deviceId,
+      view: 'chat',
+      sessionId: chat.sessionId,
+      mode: 'text',
+      agentId: chat.agentId === 'root-agent' ? null : chat.agentId,
+      sessionInitAgentId: chat.agentId,
+    });
+    return;
+  }
+  useWebChatDockStore.getState().openChat(chat, { authenticatedOwner: true });
   if (current.deviceId === chat.deviceId && current.sessionId === chat.sessionId) {
     // The expanded route excludes this identity from the dock. Return it to
     // the windowed layout before the dock consumes the reveal request.
@@ -147,7 +159,7 @@ export const navigateEmployeeChatLink = (
 
   event.preventDefault();
   const taskId = url.searchParams.get('taskId')?.trim();
-  // Every internal link uses the dock, including links to the current route.
+  // Desktop links use the dock; small screens use the full-size existing chat.
   // openChat queues an identity-scoped reveal which the dock consumes after mount.
   void openLinkedChat(
     route.deviceId,

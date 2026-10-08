@@ -62,6 +62,18 @@ describe('navigateToRemoteScopedChatSession', () => {
     expect(window.location.pathname).toBe('/employees/device_demo/chats');
   });
 
+  it.each([393, 720])('opens the exact recent chat full-size at width %s without a floating window', width => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    jest.mocked(openWindowedEmployeeChat).mockClear();
+    try {
+      navigateToRemoteScopedChatSession('recent-chat', { deviceId: 'other-device', agentId: 'employee-agent' });
+      expect(window.location.pathname).toBe('/employees/other-device/chats/recent-chat');
+      expect(useRemoteRouteStore.getState()).toMatchObject({ view: 'chat', sessionId: 'recent-chat', deviceId: 'other-device', sessionInitAgentId: 'employee-agent' });
+      expect(openWindowedEmployeeChat).not.toHaveBeenCalled();
+    } finally { Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth }); }
+  });
+
   it('opens a device-only recent chat before workspace metadata has hydrated', () => {
     useRemoteRouteStore.setState({  });
     useRemoteWorkspaceSelectionStore.setState({  });
