@@ -1,6 +1,6 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 
-import { getTaskAttentionReason, getTaskStatusBucket } from './taskStatus';
+import { getTaskAttentionReason, getTaskStatusBucket, isCompletedTaskSummary } from './taskStatus';
 
 type TaskSummaryOverrides = Partial<Omit<P1ChatConversationSummary, 'sessionContext'>> & {
   completedAt?: string;
@@ -34,14 +34,81 @@ const makeSummary = (overrides: TaskSummaryOverrides = {}): P1ChatConversationSu
   }) as P1ChatConversationSummary;
 
 describe('getTaskStatusBucket', () => {
+  it.each(['pending', 'running', 'failed'])(
+    'keeps accepted completion ahead of historical %s run and unresolved todos',
+    latestRunStatus => {
+      const summary = makeSummary({
+        status: 'active',
+        hasErrors: true,
+        sessionContext: {
+          recentPreviewLatestKind: 'task_definition',
+          todoSummary: { total: 2, completed: 1, pending: 1, allResolved: false },
+          task: {
+            status: 'completed',
+            resolution: 'completed',
+            attentionReason: null,
+            latestRunStatus,
+            blockedByTaskIds: ['old-dependency'],
+          },
+        },
+      });
+      expect(getTaskStatusBucket(summary)).toBe('completed');
+      expect(isCompletedTaskSummary(summary)).toBe(true);
+    }
+  );
+
+  it('keeps an explicitly reopened task active despite historical completion evidence', () => {
+    const summary = makeSummary({
+      status: 'completed',
+      sessionContext: {
+        status: 'completed',
+        recentPreviewLatestKind: 'respond_to_user',
+        task: { status: 'active', resolution: 'completed', latestRunStatus: 'running' },
+      },
+    });
+    expect(getTaskStatusBucket(summary)).toBe('active');
+    expect(isCompletedTaskSummary(summary)).toBe(false);
+  });
+
+  it('does not accept a manager task from employee completion and resolved todos alone', () => {
+    const summary = makeSummary({
+      status: 'completed',
+      sessionContext: {
+        recentPreviewLatestKind: 'respond_to_user',
+        todoSummary: { total: 2, completed: 2, allResolved: true },
+        task: { status: 'active', latestRunStatus: 'succeeded' },
+      },
+    });
+    expect(getTaskStatusBucket(summary)).toBe('draft');
+    expect(isCompletedTaskSummary(summary)).toBe(false);
+  });
+
   it('shows a persisted acceptance gap as Needs attention while the task runs', () => {
-    const summary = makeSummary({ sessionContext: { task: { status: 'active', latestRunStatus: 'running', attentionReason: ' Owner: attach proof ' } } });
+    const summary = makeSummary({
+      sessionContext: {
+        task: {
+          status: 'active',
+          latestRunStatus: 'running',
+          attentionReason: ' Owner: attach proof ',
+        },
+      },
+    });
     expect(getTaskStatusBucket(summary)).toBe('paused');
     expect(getTaskAttentionReason(summary)).toBe('Owner: attach proof');
-    const finished = makeSummary({ sessionContext: { task: { status: 'completed', resolution: 'completed', attentionReason: null } } });
+    const finished = makeSummary({
+      sessionContext: {
+        task: { status: 'completed', resolution: 'completed', attentionReason: null },
+      },
+    });
     expect(getTaskStatusBucket(finished)).toBe('completed');
     expect(getTaskAttentionReason(finished)).toBeNull();
-    expect(getTaskAttentionReason(makeSummary({ sessionContext: { attentionReason: 'Stale gap', task: { attentionReason: null } } }))).toBeNull();
+    expect(
+      getTaskAttentionReason(
+        makeSummary({
+          sessionContext: { attentionReason: 'Stale gap', task: { attentionReason: null } },
+        })
+      )
+    ).toBeNull();
   });
   it('keeps an enabled task without an execution in backlog', () => {
     expect(getTaskStatusBucket(makeSummary())).toBe('draft');
@@ -163,7 +230,7 @@ describe('getTaskStatusBucket', () => {
     ).toBe('active');
   });
 
-  it('does not classify incomplete todo counts alone as execution', () => {
+  it('preserves canonical completion despite incomplete historical todo counts', () => {
     expect(
       getTaskStatusBucket(
         makeSummary({
@@ -186,10 +253,10 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('draft');
+    ).toBe('completed');
   });
 
-  it('does not classify loaded conversation todos alone as execution', () => {
+  it('preserves canonical completion despite loaded historical conversation todos', () => {
     expect(
       getTaskStatusBucket(
         makeSummary({
@@ -213,10 +280,10 @@ describe('getTaskStatusBucket', () => {
           },
         }
       )
-    ).toBe('draft');
+    ).toBe('completed');
   });
 
-  it('treats a resolved final user handoff as completed despite stale active lifecycle metadata', () => {
+  it('does not accept an active canonical task from a resolved final user handoff', () => {
     expect(
       getTaskStatusBucket(
         makeSummary({
@@ -244,7 +311,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('completed');
+    ).toBe('draft');
   });
 
   it('does not classify an enabled task with stale completion metadata as execution', () => {
