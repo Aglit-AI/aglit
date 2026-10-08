@@ -25,6 +25,8 @@ pnpm --dir packages/mobile-app run dev:physical-ios
 
 This reuses the installed development client, starts Metro with one worker, creates the host bridge proxy that makes Metro reachable from the iPhone, and leaves Xcode builds off. It never starts an iOS Simulator. Keep the command running for Fast Refresh/HMR. If the host bridge is slow to confirm launch, Metro stays running; open the installed Aglit AI dev client on the phone manually.
 
+Mobile QA uses the attached physical phone. Check its connection and control readiness with `pnpm --filter @aglit-ai/desktop-app run iphone:status`. Keep iOS Simulator shut down; repair the phone bridge when unavailable instead of falling back to a simulator. The former `scripts/test/mobile-cua-smoke.mjs` simulator helper is disabled.
+
 When relaunching a physical iPhone dev client, the fresh Metro URL passed at launch takes precedence over the URL embedded in an earlier build. This lets a restarted host bridge proxy recover a stale development URL without reinstalling the app.
 
 Use `pnpm --dir packages/mobile-app run ios:device:physical` only when native dependencies or native iOS project files changed and the physical-device app must be rebuilt. Use the workspace-pinned Node 20 for that native build path.
