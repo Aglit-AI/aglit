@@ -146,7 +146,13 @@ export async function recordAcceptanceEvidence(
   try {
     const existing = await storage.get<AcceptanceEvidence>(DATABASE, key);
     if (existing) {
-      validateAcceptanceEvidence(existing, task, teamId, runId, sessionId);
+      // The stored snapshot may belong to the previous run of this same session.
+      // Incoming evidence must match the persisted current run (validated above);
+      // only the historical run binding changes when validating the prior snapshot.
+      validateAcceptanceEvidence(existing, {
+        ...task,
+        delegatedExecution: { ...task.delegatedExecution!, runId: existing.runId },
+      }, teamId, existing.runId, sessionId);
       if (JSON.stringify(existing.scope) !== JSON.stringify(incoming.scope))
         throw new Error('Original acceptance scope is immutable');
       if (JSON.stringify(existing) === JSON.stringify(incoming)) return;

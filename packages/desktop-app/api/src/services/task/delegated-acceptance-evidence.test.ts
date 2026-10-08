@@ -6,6 +6,7 @@ import type { TaskService } from './task-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { EmployeeTaskReference } from '../devices/employee-task-dispatch';
 import { attachCanonicalProgress, captureOriginalAcceptanceScope } from './canonical-work-progress';
+import { compactTaskForList } from './task-list-output';
 import {
   recordAcceptanceEvidence,
   validateAcceptanceEvidence,
@@ -311,6 +312,53 @@ describe('authenticated original acceptance handoff', () => {
     expect(tasks.linkDelegatedTaskExecution).not.toHaveBeenCalled();
     expect(tasks.updateTask).not.toHaveBeenCalled();
     expect(tasks.createTask).not.toHaveBeenCalled();
+  });
+  it('refreshes the current resumed run through sync and manager get/list, denying old-run replay', async () => {
+    const owner = manager();
+    await recordAcceptanceEvidence(storage, owner, evidence(), 'run-1', 'session-1');
+    owner.delegatedExecution!.runId = 'run-2';
+    const next = { ...evidence(), runId: 'run-2', observedAt: '2026-10-03T03:00:00.000Z' };
+    const tasks = {
+      getTaskForLifecycle: jest.fn(async () => owner),
+      getTaskForExecution: jest.fn(async () => owner),
+      linkDelegatedTaskExecution: jest.fn(async () => owner),
+      updateTask: jest.fn(async () => owner),
+      recordDelegatedAcceptanceEvidence: jest.fn(async (task, value, run, session) =>
+        recordAcceptanceEvidence(storage, task, value, run, session)
+      ),
+    } as unknown as TaskService;
+    const reference = {
+      delegation,
+      latestResult: {
+        success: true, action: 'get', runId: 'run-2', sessionId: 'session-1',
+        task: {
+          ...owner, acceptanceEvidence: next,
+          sequence: { tool: { config: { agentId: 'employee-agent' } } },
+          delegatedExecution: { ...owner.delegatedExecution!, role: 'employee' },
+        },
+      },
+    } as unknown as EmployeeTaskReference;
+    await syncCanonicalManagerTaskResult(tasks, reference, 'manager-agent');
+    const resolve = jest.fn(() => { throw new Error('No remote session read'); });
+    const read = jest.fn();
+    const detail = (await attachCanonicalProgress(storage, [owner], resolve, read))[0];
+    const list = (await attachCanonicalProgress(storage, [owner], resolve, read)).map(compactTaskForList);
+    for (const result of [detail, list[0]]) {
+      expect(result.percentageComplete).toBe(100);
+      expect(result.progress).toMatchObject({ completed: 2, total: 2, scopeRevision: original });
+    }
+    expect(resolve).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    jest.clearAllMocks();
+    reference.latestResult!.runId = 'run-1';
+    (reference.latestResult!.task as Task).acceptanceEvidence = evidence() as any;
+    await expect(syncCanonicalManagerTaskResult(tasks, reference, 'manager-agent')).rejects.toThrow();
+    expect(storage.put).not.toHaveBeenCalled();
+    expect(tasks.linkDelegatedTaskExecution).not.toHaveBeenCalled();
+    expect(tasks.updateTask).not.toHaveBeenCalled();
+    expect(records.get(receivedEvidenceKey(owner.id))).toEqual(next);
+    const changedScope = { ...next, scope: { ...next.scope, itemIds: ['b', 'a'] } };
+    await expect(recordAcceptanceEvidence(storage, owner, changedScope, 'run-2', 'session-1')).rejects.toThrow();
   });
   it('rejects conflicting concurrent receipts without replacing the frozen snapshot', async () => {
     const changed = evidence();
