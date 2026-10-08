@@ -130,6 +130,7 @@ function isRemotePublicChat(): boolean {
 type SessionAssetHostFileContext = {
   agentId?: string | null;
   sessionId?: string | null;
+  deviceId?: string | null;
 };
 
 type RemoteMediaRouting = {

@@ -95,7 +95,7 @@ export const sessionAssetSourceScope = (
       }
     | null
     | undefined,
-  context?: { agentId?: string | null; sessionId?: string | null; }
+  context?: { agentId?: string | null; sessionId?: string | null; deviceId?: string | null; }
 ): { deviceId?: string | null; agentId?: string | null; } => {
   try {
     const path = new URL(value, URL_FALLBACK_BASE).pathname;
@@ -103,6 +103,14 @@ export const sessionAssetSourceScope = (
     if (!match) return fallback;
     const owner = decodeURIComponent(match[1]);
     const sessionId = decodeURIComponent(match[2]);
+    // A history row has an explicit source even before its conversation is hydrated.
+    // Its IDs select the request destination; the destination still authorizes the read.
+    if (
+      context?.sessionId === sessionId && context.deviceId?.trim() &&
+      context.agentId?.trim() && (owner === 'sessions' || owner === context.agentId.trim())
+    ) {
+      return { deviceId: context.deviceId.trim(), agentId: context.agentId.trim() };
+    }
     const conversation = readConversation(sessionId) ?? (
       context?.sessionId === sessionId && context.agentId?.trim()
         ? { agentId: context.agentId.trim(), sessionContext: { deviceId: fallback.deviceId } }
