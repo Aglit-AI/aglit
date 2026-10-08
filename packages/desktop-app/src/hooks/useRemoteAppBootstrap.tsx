@@ -1918,15 +1918,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     };
 
     const renderShellForUnavailableSelectedDevice = async (
-      payload: RemoteSurfaceAuthPayload | null | undefined,
+      _payload: RemoteSurfaceAuthPayload | null | undefined,
       preferredDeviceId: string | null | undefined
     ): Promise<void> => {
       const refreshedDevices = await refreshRemoteDevicesForSelector(preferredDeviceId);
       const unavailableMessage =
-        readTrimmedString(payload?.message) ??
-        (refreshedDevices.length > 0
+        refreshedDevices.length > 0
           ? 'The selected desktop device is offline or unreachable right now.'
-          : 'Unable to reach the selected desktop device.');
+          : 'Unable to reach the selected desktop device.';
       const hasRetainedRuntimeAuth = Boolean(
         (workspaceReferenceId || isCanonicalDeviceSurface) &&
         getRemoteSessionId() &&
@@ -1943,11 +1942,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
       setIsAuthenticated(true);
       setHasAuthorizedWorkspaceShell(current => current || hasRetainedRuntimeAuth);
-      setRemoteRuntimeAuthReady(hasRetainedRuntimeAuth);
+      setRemoteRuntimeAuthReady(false);
       setShowLoginDialog(false);
       setShowTwoFactorPage(false);
       setTransientBootstrapError(unavailableMessage);
-      setError(hasRetainedRuntimeAuth ? null : unavailableMessage);
+      setError(unavailableMessage);
     };
 
     const showUnauthenticatedRemoteLogin = (message: string | null = null) => {

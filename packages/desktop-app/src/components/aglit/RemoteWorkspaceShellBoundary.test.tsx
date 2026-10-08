@@ -4,8 +4,57 @@ import { fireEvent, render, screen } from '@testing-library/react';
 
 import type { RemoteBootstrapStatus } from '../../stores/remoteBootstrapStore';
 import { RemoteWorkspaceShellBoundary } from './RemoteWorkspaceShellBoundary';
+import { RemoteEmployeeUnavailable } from './RemoteEmployeeUnavailable';
 
 describe('employee bootstrap shell continuity', () => {
+  it.each(['error', 'authenticated'] as const)(
+    'allows switching and retrying an unreachable employee with status %s without mounting runtime content',
+    status => {
+      const select = jest.fn();
+      const refresh = jest.fn();
+      const retry = jest.fn();
+      const view = (nextStatus: RemoteBootstrapStatus, authenticated = true) => (
+        <RemoteWorkspaceShellBoundary
+          status={nextStatus}
+          remoteAuthenticated={authenticated}
+          deviceUnavailable
+          fallback="Sign in"
+          unavailableFallback={
+            <RemoteEmployeeUnavailable
+              devices={[
+                { deviceId: 'agle', deviceName: 'Agle', isHealthy: false },
+                { deviceId: 'mike', deviceName: 'Mike', isHealthy: true },
+              ]}
+              selectedDeviceId="agle"
+              onSelect={select}
+              onRefresh={refresh}
+              onRetry={retry}
+            />
+          }
+        >
+          <div>Private employee content</div>
+        </RemoteWorkspaceShellBoundary>
+      );
+      const { rerender } = render(view(status));
+      expect(screen.queryByText('Private employee content')).toBeNull();
+      expect(screen.getByRole('heading')).toHaveTextContent('Agle is unavailable');
+      fireEvent.click(screen.getByRole('button', { name: 'Retry connection' }));
+      expect(retry).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Select computer' }));
+      expect(refresh).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByText('Mike'));
+      expect(select).toHaveBeenCalledWith('mike');
+      for (const gatedStatus of ['needs_email', 'needs_2fa', 'error'] as const) {
+        rerender(view(gatedStatus, false));
+        expect(screen.queryByRole('navigation')).toBeNull();
+        expect(screen.queryByText('Private employee content')).toBeNull();
+        expect(screen.getByText('Sign in')).toBeInTheDocument();
+      }
+      rerender(view('needs_2fa'));
+      expect(screen.queryByRole('navigation')).toBeNull();
+    }
+  );
+
   it('keeps the composer and selector mounted through employee switching and recovery', () => {
     const mounted = jest.fn();
     const unmounted = jest.fn();
