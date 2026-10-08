@@ -14,12 +14,17 @@ spec.loader.exec_module(module)
 
 
 class StreamingArchive(unittest.TestCase):
-    def run_capture(self, *, running=False, fail=False, corrupt=False, resume=False, mismatch=False, concurrent=False):
+    def run_capture(self, *, running=False, fail=False, corrupt=False, resume=False, mismatch=False, concurrent=False, config_change=False):
         with tempfile.TemporaryDirectory() as directory:
             tart = Path(directory) / 'tart'
+            config_path = Path(directory) / 'vms/test-vm/config.json'
+            config_path.parent.mkdir(parents=True)
+            config_path.write_bytes(b'original-hardware')
             tart.write_text('#!/usr/bin/env python3\nimport sys,json\n'
-                            'if sys.argv[1]=="get": print(json.dumps({"Running":'+str(running)+',"State":"'+('running' if running else 'stopped')+'"}))\n'
+                            'if sys.argv[1]=="get": print(json.dumps({"Disk":1,"CPU":6,"Memory":12288,"Running":'+str(running)+',"State":"'+('running' if running else 'stopped')+'"}))\n'
                             'else:\n with open(sys.argv[3],"wb") as out: out.write(b"captured-state"*23)\n sys.exit('+('1' if fail else '0')+')\n')
+            if config_change:
+                tart.write_text(tart.read_text().replace(' sys.exit(', ' from pathlib import Path\n Path('+repr(str(config_path))+').write_bytes(b"changed-hardware")\n sys.exit('))
             tart.chmod(0o700)
             objects = {}
             prefix = 'test/archive.parts/12345678-1234-1234-1234-123456789abc'
@@ -49,16 +54,20 @@ class StreamingArchive(unittest.TestCase):
                 return b'corrupt' if corrupt else objects[key]
             config = dict(vmName='test-vm', objectKey='test/archive', sourceHost='test-host')
             if resume: config['resumePartPrefix'] = prefix
-            if running or fail or corrupt or mismatch:
+            if running or fail or corrupt or mismatch or config_change:
                 with self.assertRaises(RuntimeError):
-                    module.transfer(config, request, tart=str(tart), chunk_size=64)
+                    with mock.patch.dict(module.os.environ, {'TART_HOME':directory}):
+                        module.transfer(config, request, tart=str(tart), chunk_size=64)
                 self.assertFalse(any(key.endswith('.manifest.json') for key in objects))
             else:
-                manifest = module.transfer(config, request, tart=str(tart), chunk_size=64)
+                with mock.patch.dict(module.os.environ, {'TART_HOME':directory}):
+                    manifest = module.transfer(config, request, tart=str(tart), chunk_size=64)
                 restored = b''.join(objects[manifest['partPrefix']+'/'+str(i).zfill(6)] for i in range(manifest['partCount']))
                 self.assertEqual(restored, b'captured-state'*23)
                 self.assertEqual(manifest['sha256'], module.hashlib.sha256(restored).hexdigest())
                 self.assertEqual(json.loads(objects['test/archive.manifest.json']), manifest)
+                self.assertEqual(manifest['sourceConfigSha256'], module.hashlib.sha256(b'original-hardware').hexdigest())
+                self.assertEqual(manifest['sourceDiskBytes'], 1000000000)
                 if resume:
                     self.assertNotIn(prefix+'/000000', writes)
                     self.assertNotIn(prefix+'/000001', writes)
@@ -77,6 +86,7 @@ class StreamingArchive(unittest.TestCase):
                 module.transfer(dict(vmName='test-vm', objectKey='test/archive', resumePartPrefix=prefix),
                                 lambda *args: json.dumps({'partPrefix':prefix}).encode(), tart=__file__)
     def test_failed_export_never_publishes_manifest(self): self.run_capture(fail=True)
+    def test_changed_hardware_config_never_publishes_manifest(self): self.run_capture(config_change=True)
     def test_failed_readback_never_publishes_manifest(self):
         original = module.time.sleep
         module.time.sleep = lambda value: original(min(value, .01))

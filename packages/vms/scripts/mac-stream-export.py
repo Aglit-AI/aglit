@@ -33,7 +33,13 @@ def transfer(config, request, *, tart=None, chunk_size=None):
         state = json.loads(subprocess.check_output([tart, 'get', config['vmName'], '--format', 'json'], timeout=20))
         if state.get('Running') or str(state.get('State', '')).lower() != 'stopped':
             raise RuntimeError('Source VM must be stopped before archival')
-    stopped()
+        return state
+    source_info = stopped()
+    config_path = os.path.join(os.environ.get('TART_HOME', os.path.expanduser('~/.tart')), 'vms', config['vmName'], 'config.json')
+    config_digest = None
+    if os.path.isfile(config_path):
+        with open(config_path, 'rb') as handle:
+            config_digest = hashlib.sha256(handle.read()).hexdigest()
     prefix = config.get('resumePartPrefix') or config['objectKey'] + '.parts/' + str(uuid.uuid4())
     if not re.fullmatch(re.escape(config['objectKey'] + '.parts/') + r'[0-9a-f-]{36}', prefix):
         raise ValueError('Resume prefix must belong to this image capture namespace')
@@ -131,6 +137,13 @@ def transfer(config, request, *, tart=None, chunk_size=None):
                 finish_next()
             stopped()
             manifest = dict(format='aglit-vm-chunks-v1', artifactFormat='tartExport', objectKey=config['objectKey'], partPrefix=prefix, partCount=parts, chunkSize=chunk_size, size=size, sha256=digest.hexdigest(), vmName=config['vmName'], sourceHost=config['sourceHost'])
+            if config_digest:
+                with open(config_path, 'rb') as handle:
+                    if hashlib.sha256(handle.read()).hexdigest() != config_digest:
+                        raise RuntimeError('Source VM configuration changed during capture')
+                manifest['sourceConfigSha256'] = config_digest
+                manifest['sourceDiskBytes'] = int(source_info['Disk']) * 1000 ** 3
+                manifest['sourceSpecs'] = {key: source_info[key] for key in ('CPU', 'Memory', 'Disk') if key in source_info}
             payload = json.dumps(manifest, sort_keys=True).encode()
             request('PUT', prefix + '/manifest.json', payload)
             if request('GET', prefix + '/manifest.json') != payload:

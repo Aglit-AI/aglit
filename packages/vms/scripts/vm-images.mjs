@@ -90,6 +90,7 @@ Common options:
   --bootstrap
   --via-r2
   --stream-export (Mac source-only archive; no full temporary export file)
+  --stream-import (Mac target-only restore; verify a private stopped import before promotion)
   --resume-part-prefix <prefix> (stream export: compare every regenerated chunk before reuse)
 
 Bootstrap an existing Mac guest from repo root (no image restore):
@@ -1227,6 +1228,14 @@ const remoteDownloadAndRestoreMacImageChunks = (manifest, image, args) => {
     replace,
     vmName: image.vmName,
   };
+  if (args['stream-import'] === '1') {
+    config.objectKey = image.objectKey;
+    config.sourceHost = image.host;
+    const source = fs.readFileSync(path.join(__dirname, 'mac-stream-import.py'), 'utf8');
+    console.log(`Streaming verified ${image.id} capture into private Tart storage on ${target}:${restorePath}`);
+    runRemotePython(target, source + '\nmain(json.loads(' + JSON.stringify(JSON.stringify(config)) + '))\n');
+    return;
+  }
   console.log(`Downloading ${image.id} chunks from R2 and restoring on ${target}:${restorePath}`);
   runRemoteRuby(
     target,
@@ -1524,6 +1533,11 @@ const defaultWindowsRestorePath = image =>
 const restoreMacImage = (manifest, image, args) => {
   if (!normalizeString(image.vmName)) {
     throw new Error(`Mac image ${image.id} is missing vmName`);
+  }
+  if (args['stream-import'] === '1' &&
+      (args['via-r2'] !== '1' || args['target-only'] !== '1' ||
+       args['source-only'] === '1' || args['upload-only'] === '1' || args['stream-export'] === '1')) {
+    throw new Error('--stream-import requires --via-r2 and --target-only; source capture is a separate operation');
   }
   if (args['via-r2'] === '1') {
     if (!isMacTartExport(image)) {
