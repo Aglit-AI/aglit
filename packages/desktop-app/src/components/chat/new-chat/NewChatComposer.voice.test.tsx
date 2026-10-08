@@ -8,13 +8,12 @@ let mockCapture: any;
 const mockRecorder = {
   startRecording: jest.fn<Promise<void>, []>(async () => undefined),
   cancelRecording: jest.fn(),
-  disconnectWebSocket: jest.fn(),
   recordingState: 'recording',
   audioLevel: 0,
   error: null,
 };
-jest.mock('@/hooks/useAudioRecorder', () => ({
-  useAudioRecorder: (options: any) => {
+jest.mock('@/hooks/useRealtimeVoiceTranscription', () => ({
+  useRealtimeVoiceTranscription: (options: any) => {
     mockCapture = options;
     return mockRecorder;
   },
@@ -99,14 +98,13 @@ describe('new-chat voice capture', () => {
     await click();
     expect(host.querySelector('button')?.getAttribute('aria-label')).toBe('Cancel listening');
     expect(host.textContent).not.toContain('Cancel listening');
-    expect(mockCapture.sessionId).toBe('');
-    expect(mockCapture.transcriptionOnly).toBe(true);
+    expect(mockCapture.sessionId).toBeUndefined();
     await act(async () => mockCapture.onTranscription('   '));
     expect(launch).not.toHaveBeenCalled();
     await click();
     await act(async () => mockCapture.onTranscription('Late result'));
     expect(launch).not.toHaveBeenCalled();
-    expect(mockRecorder.disconnectWebSocket).toHaveBeenCalled();
+    expect(mockRecorder.cancelRecording).toHaveBeenCalled();
   });
   it('launches the first nonempty final exactly once', async () => {
     await click();
@@ -152,10 +150,8 @@ describe('new-chat voice capture', () => {
     await click();
     await click();
     mockRecorder.cancelRecording.mockClear();
-    mockRecorder.disconnectWebSocket.mockClear();
     await act(async () => finish());
     expect(mockRecorder.cancelRecording).toHaveBeenCalledTimes(1);
-    expect(mockRecorder.disconnectWebSocket).toHaveBeenCalledTimes(1);
     expect(launch).not.toHaveBeenCalled();
   });
 });

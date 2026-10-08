@@ -1,4 +1,4 @@
-import { useAudioRecorder } from '@/hooks/useAudioRecorder';
+import { useRealtimeVoiceTranscription } from '@/hooks/useRealtimeVoiceTranscription';
 import { useToast } from '@/hooks/useToast';
 import { normalizePendingAttachments, useAttachmentStore } from '@/stores/attachmentStore';
 
@@ -65,11 +65,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   const startupPendingRef = React.useRef(false);
   const captureGenerationRef = React.useRef(0);
   const acceptingTranscriptRef = React.useRef(false);
-  const recorder: ReturnType<typeof useAudioRecorder> = useAudioRecorder({
-    agentId,
-    agentName: agentDisplayName,
-    sessionId: '',
-    transcriptionOnly: true,
+  const recorder: ReturnType<typeof useRealtimeVoiceTranscription> = useRealtimeVoiceTranscription({
     onTranscription: text => {
       const transcript = text.trim();
       // A recognizer can finalize silence as punctuation (for example "-").
@@ -80,7 +76,6 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       acceptingTranscriptRef.current = false;
       captureGenerationRef.current += 1;
       recorder.cancelRecording();
-      recorder.disconnectWebSocket();
       setListening(false);
       onStartVoice(transcript);
     },
@@ -91,9 +86,8 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     acceptingTranscriptRef.current = false;
     captureGenerationRef.current += 1;
     recorder.cancelRecording();
-    recorder.disconnectWebSocket();
     setListening(false);
-  }, [recorder.cancelRecording, recorder.disconnectWebSocket]);
+  }, [recorder.cancelRecording]);
   const toggleListening = async () => {
     if (acceptingTranscriptRef.current) {
       cancelListening();
@@ -119,7 +113,6 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       // Do not allow a new startup until the cancelled startup releases its mic.
       if (generation !== captureGenerationRef.current) {
         recorder.cancelRecording();
-        recorder.disconnectWebSocket();
       }
       startupPendingRef.current = false;
       setStartupPending(false);
@@ -136,7 +129,6 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       acceptingTranscriptRef.current = false;
       captureGenerationRef.current += 1;
       recorderRef.current.cancelRecording();
-      recorderRef.current.disconnectWebSocket();
     };
   }, [agentId]);
   const isDev = typeof process !== 'undefined' ? process.env.NODE_ENV !== 'production' : false;
