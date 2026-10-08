@@ -59,6 +59,7 @@ class StreamingArchive(unittest.TestCase):
                                     text=True, check=True, timeout=10)
             self.assertNotIn('milly-pre-repair-archive', result.stdout)
             self.assertNotIn('milly-retired-archive', result.stdout)
+            self.assertNotIn('milly-current-recovery', result.stdout)
         explicit = subprocess.run(['node', cli, 'list', '--device', 'milly-pre-repair-archive'],
                                   capture_output=True, text=True, check=True, timeout=10)
         self.assertIn('milly-pre-repair-archive', explicit.stdout)
