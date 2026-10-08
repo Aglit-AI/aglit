@@ -123,6 +123,21 @@ describe('employee chat Markdown link click', () => {
     );
   });
 
+  it('opens an authenticated linked chat full-size on a phone without opening a dock', async () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 393 });
+    try {
+      const event = new MouseEvent('click', { cancelable: true });
+      expect(navigateEmployeeChatLink(chatPath, event)).toBe(true);
+      await waitFor(() => expect(useRemoteRouteStore.getState().sessionId).toBe('session-new'));
+      expect(useRemoteRouteStore.getState()).toMatchObject({ view: 'chat', deviceId: 'device-new', sessionId: 'session-new', sessionInitAgentId: 'employee-agent' });
+      expect(useWebChatDockStore.getState().chats).toHaveLength(0);
+      expect(useWebChatDockStore.getState().chatRevealRequest).toBeNull();
+      expect(mockExecuteTool).not.toHaveBeenCalled();
+      expect(mockGetChat).toHaveBeenCalledTimes(1);
+    } finally { Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth }); }
+  });
+
   it('returns the expanded chat to its window and requests its exact reveal', () => {
     const drawer = document.createElement('aside');
     drawer.className = 'aglit-new-chat-drawer';

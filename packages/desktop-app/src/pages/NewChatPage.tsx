@@ -4099,6 +4099,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           mode: 'text',
           agentId: resolvedAgentId,
           deviceId: recentDeviceId,
+          fullScreen: true,
         });
         setCurrentView('new-chat');
         return;
