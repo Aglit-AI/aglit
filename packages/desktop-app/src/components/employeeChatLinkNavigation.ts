@@ -8,6 +8,25 @@ import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 import type { MiniChatDescriptor } from '../stores/webChatDockStore';
 import type { GetChatResponse } from '../api/runtime-api';
 
+// A full-size route must switch the employee before any authenticated reads.
+// The mounted chat resolves ownership and task bindings after scope bootstrap.
+const openFullSizeEmployeeChat = (
+  deviceId: string,
+  sessionId: string,
+  mode: 'text' | 'voice' = 'text'
+): boolean => {
+  if (typeof window === 'undefined' || isFloatingChatViewport(window)) return false;
+  useRemoteRouteStore.getState().pushRoute({
+    deviceId,
+    view: 'chat',
+    sessionId,
+    mode,
+    agentId: null,
+    sessionInitAgentId: null,
+  });
+  return true;
+};
+
 const openWindowedChat = (chat: MiniChatDescriptor): void => {
   const current = useRemoteRouteStore.getState();
   if (typeof window !== 'undefined' && !isFloatingChatViewport(window)) {
@@ -113,6 +132,7 @@ type LinkClick = Pick<
 >;
 
 export const openWindowedEmployeeChat = (deviceId: string, sessionId: string): void => {
+  if (openFullSizeEmployeeChat(deviceId, sessionId)) return;
   void openLinkedChat(deviceId, sessionId).catch(error => {
     useToastStore
       .getState()
@@ -159,6 +179,14 @@ export const navigateEmployeeChatLink = (
 
   event.preventDefault();
   const taskId = url.searchParams.get('taskId')?.trim();
+  if (
+    openFullSizeEmployeeChat(
+      route.deviceId,
+      taskId || route.sessionId,
+      url.searchParams.get('mode') === 'voice' ? 'voice' : 'text'
+    )
+  )
+    return true;
   // Desktop links use the dock; small screens use the full-size existing chat.
   // openChat queues an identity-scoped reveal which the dock consumes after mount.
   void openLinkedChat(

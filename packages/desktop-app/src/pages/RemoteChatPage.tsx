@@ -1221,13 +1221,13 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   const resolution = useChatRouteTarget(
     key,
     Boolean(
-      identifier && !props.embeddedPanel && scope.authReady && deviceId && agentId
+      identifier && scope.authReady && scope.activeContext?.deviceId === deviceId && deviceId && agentId
     ),
     resolveTarget,
     applyTarget
   );
 
-  if (identifier && !props.embeddedPanel) {
+  if (identifier) {
     if (resolution === 'loading') return <div role="status">Loading chat…</div>;
     if (resolution === 'unavailable')
       return <div role="alert">Chat unavailable. Check the link and your team access.</div>;
