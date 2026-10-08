@@ -52,5 +52,16 @@ class StreamingArchive(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('requires --source-only or --upload-only', result.stderr)
 
+    def test_incident_archives_excluded_from_platform_defaults(self):
+        cli = str(Path(__file__).with_name('vm-images.mjs'))
+        for args in [['--device', 'mac'], ['--device-id', '6ff440cb793a8849'], []]:
+            result = subprocess.run(['node', cli, 'list', *args], capture_output=True,
+                                    text=True, check=True, timeout=10)
+            self.assertNotIn('milly-pre-repair-archive', result.stdout)
+            self.assertNotIn('milly-retired-archive', result.stdout)
+        explicit = subprocess.run(['node', cli, 'list', '--device', 'milly-pre-repair-archive'],
+                                  capture_output=True, text=True, check=True, timeout=10)
+        self.assertIn('milly-pre-repair-archive', explicit.stdout)
+
 
 if __name__ == '__main__': unittest.main()

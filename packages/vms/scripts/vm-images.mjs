@@ -113,6 +113,10 @@ const selectImages = (manifest, args) => {
   const selectedDevice = normalizeString(args.device || args.id);
   const selectedDeviceId = normalizeString(args['device-id']);
   const images = manifest.images.filter(image => {
+    // Incident evidence is never part of a fleet baseline or platform restore.
+    if (image.archiveOnly === true && selectedDevice !== image.id) {
+      return false;
+    }
     if (selectedDevice && image.id !== selectedDevice && image.platform !== selectedDevice) {
       return false;
     }
