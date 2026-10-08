@@ -41,6 +41,9 @@ function main() {
       throw new Error(`Unknown development preset: ${preset}`);
     Object.assign(process.env, presets[preset]);
   }
+  // Mobile development uses the host-attached physical phone. Ignore stale shell
+  // overrides that could enable simulator startup in an older child launcher.
+  process.env.AGLIT_DEV_BOOT_MOBILE_SIMULATOR = '0';
   const selection = selectDevCommands();
   if (process.argv.includes('--print-command-selection')) {
     process.stdout.write(`${JSON.stringify(selection, null, 2)}\n`);
