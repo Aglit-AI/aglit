@@ -48,15 +48,18 @@ jest.mock('../../shared/SecureMedia', () => ({
     src,
     className,
     assetId,
+    loading,
   }: {
     src: string;
     className?: string;
     assetId?: string;
+    loading?: 'eager' | 'lazy';
   }) => (
     <img
       alt=""
       data-testid="collapsed-preview-frame"
       data-asset-id={assetId}
+      loading={loading}
       src={src}
       className={className}
     />
@@ -757,6 +760,7 @@ describe('CollapsedStreamPreview', () => {
     expect(createdImages).toEqual([]);
     expect(queryByTestId('collapsed-preview-fallback')).toBeNull();
     expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(remoteFramePath);
+    expect(getByTestId('collapsed-preview-frame').getAttribute('loading')).toBe('eager');
     await cleanup();
   });
 
