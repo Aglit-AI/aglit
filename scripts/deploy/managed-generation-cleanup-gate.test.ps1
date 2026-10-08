@@ -1,64 +1,56 @@
 param([string]$InstallerPath = (Join-Path $PSScriptRoot 'install-managed-windows-app.ps1'))
 $ErrorActionPreference = 'Stop'
-$tokens = $null
-$parseErrors = $null
+$tokens = $null; $parseErrors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($InstallerPath, [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
-# Execute only the real installer's receipt predicates and cleanup catch bodies.
-# No installer, process termination, traffic change or installed-directory deletion is invoked.
-$source = Get-Content -LiteralPath $InstallerPath -Raw
-# The guest installer is embedded in a here-string, so extract its exact predicates
-# from source and let the native parser validate each before executing it.
-$gates = @([regex]::Matches($source, '(?s)if \((\$promotion\.success -ne \$true.*?|\$active\.deployCleanup\.status -eq ''complete'')\) \{'))
-if ($gates.Count -ne 3) { throw "Expected three production receipt gates, found $($gates.Count)" }
-$generationId = 'fixture-next'
-$recoveryId = $generationId
-$acceptedActiveGeneration = $true
-$Fingerprint = 'fixture-controller'
-$ControllerExe = Join-Path ([IO.Path]::GetTempPath()) 'fixture-controller.exe'
-$PublisherFingerprint = ''
-$supervisorStatus = @{supervisor=@{process=@{pid=123}}}
-foreach ($receipt in @($null, 'pending', 'complete')) {
-  $active = @{status='ready';deployCleanup=@{status=$receipt}}
-  $promotion = @{success=$true;activeGenerationId=$generationId;deployCleanup=@{status=$receipt}}
-  $after = @{supervisor=@{activeGenerationId=$generationId;process=@{pid=123};generations=@{($generationId)=$active}}}
-  $observed = @{success=$true;supervisor=@{process=@{appPath=$ControllerExe;buildInfo=@{supervisorFingerprint=$Fingerprint}}}}
-  foreach ($gate in $gates) {
-    $text = $gate.Groups[1].Value
-    $conditionAst = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$tokens, [ref]$parseErrors)
-    if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
-    $result = & ([scriptblock]::Create($text))
-    $isReject = $text -like '$promotion.success -ne $true*'
-    $expected = if ($isReject) { $receipt -ne 'complete' } else { $receipt -eq 'complete' }
-    if ($result -ne $expected) { throw "Receipt $receipt incorrectly accepted by $text" }
+$function = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-ManagedWindowsGenerationPromotion' }, $true)
+if (-not $function) { throw 'Promotion verifier missing' }
+. ([scriptblock]::Create($function.Extent.Text))
+$fixture = Join-Path ([IO.Path]::GetTempPath()) ('aglit-promotion-' + [guid]::NewGuid().ToString('N'))
+try {
+  $exe = Join-Path $fixture 'Aglit AI.exe'
+  $buildPath = Join-Path $fixture 'resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json'
+  New-Item -ItemType Directory (Split-Path -Parent $buildPath) -Force | Out-Null
+  $expected = @{gitCommit='fixture-commit';buildId='fixture-build'}
+  $expected | ConvertTo-Json | Set-Content $buildPath
+  function Get-ManagedWindowsSupervisorStatus {
+    param($Headers)
+    return @{success=$true;supervisor=@{activeGenerationId=$script:activeId;process=@{pid=$script:ownerPid};generations=@{next=@{status='ready';appPath=$exe;deployCleanup=@{status='pending';error='live task retained'}}}}}
   }
-}
-$retry = [regex]::Match($source, '(?s)if \(\$active\.deployCleanup\.status -ne ''complete'' -and.*?\n            \}')
-if (-not $retry.Success) { throw 'Cold recovery cleanup retry missing' }
-function Invoke-RestMethod {
-  param($Method, $Uri, $Headers, $ContentType, $Body, $TimeoutSec)
-  if ($Method -ne 'POST' -or $Uri -ne 'http://127.0.0.1:49118/__aglit/deploy/promote' -or
-      ($Body | ConvertFrom-Json).generationId -cne 'fixture-next') { throw 'Unexpected fixture cleanup request' }
-  $script:retryCalls++
-  return @{success=$true;deployCleanup=@{status='complete'}}
-}
-$observedActiveGenerationId = 'fixture-next'
-$currentHeaders = @{}
-foreach ($receipt in @($null, 'pending', 'complete')) {
-  foreach ($capability in @(0, 1)) {
-    $active = @{deployCleanup=@{status=$receipt}}
-    $observed = @{supervisor=@{capabilities=@{verifiedGenerationRetirementVersion=$capability}}}
-    $script:retryCalls = 0
-    & ([scriptblock]::Create("foreach (`$fixtureAttempt in @(1)) {`n" + $retry.Value + "`n}"))
-    $expected = if ($receipt -ne 'complete' -and $capability -eq 1) { 1 } else { 0 }
-    if ($script:retryCalls -ne $expected) { throw 'Incorrect cold recovery retry decision' }
+  function Invoke-RestMethod {
+    param($Method,$Uri,$Headers,$ContentType,$Body,$TimeoutSec)
+    if ($Uri -like '*/promote') {
+      $script:promotionCalls++
+      if (($Body | ConvertFrom-Json).generationId -cne 'next' -or $Headers['x-aglit-sdk-authorization'] -cne 'fixture-token') { throw 'Wrong promotion request or authorization' }
+      if ($script:httpStatus) {
+        $exception = New-Object System.Exception('fixture response')
+        $exception | Add-Member NoteProperty Response ([pscustomobject]@{StatusCode=$script:httpStatus})
+        $errorRecord = New-Object System.Management.Automation.ErrorRecord($exception,'fixture',[System.Management.Automation.ErrorCategory]::InvalidOperation,$null)
+        $errorRecord.ErrorDetails = New-Object System.Management.Automation.ErrorDetails(($script:receipt | ConvertTo-Json -Compress))
+        throw $errorRecord
+      }
+      return @{success=$true;activeGenerationId='next'}
+    }
+    return @{success=$true;generationId='next';generationHealth=@{ok=$true;mainOk=$true;remoteOk=$script:remoteOk;mainGenerationId='next';remoteGenerationId=$script:remoteId}}
   }
-}
-$catches = @([regex]::Matches($source, 'catch \{\s*(throw \("Managed Windows deployment cleanup incomplete;[^\r\n]+)'))
-if ($catches.Count -ne 2) { throw 'Both cleanup failures must fail installation' }
-foreach ($clause in $catches) {
-  $failed = $false
-  try { & ([scriptblock]::Create($clause.Groups[1].Value)) } catch { $failed = $true }
-  if (-not $failed) { throw 'Cleanup catch incorrectly returned success' }
-}
-'PASS: installer parses; receipt gates reject absent/pending; cold recovery retries exact active ID with capability; both cleanup catches throw.'
+  foreach ($scenario in @('success','deferred','auth','unknown-error','wrong-receipt','wrong-active','wrong-owner','bad-health','wrong-route','wrong-build')) {
+    $script:httpStatus=0; $script:receipt=@{error='generation_cleanup_incomplete';requestedGenerationId='next';activeGenerationId='next'}
+    $script:activeId='next';$script:ownerPid=123;$script:remoteOk=$true;$script:remoteId='next';$script:promotionCalls=0
+    $expected | ConvertTo-Json | Set-Content $buildPath
+    switch ($scenario) {
+      'deferred' { $script:httpStatus=409 }
+      'auth' { $script:httpStatus=401 }
+      'unknown-error' { $script:httpStatus=409;$script:receipt.error='promotion_failed' }
+      'wrong-receipt' { $script:httpStatus=409;$script:receipt.requestedGenerationId='old' }
+      'wrong-active' { $script:activeId='old' }
+      'wrong-owner' { $script:ownerPid=999 }
+      'bad-health' { $script:remoteOk=$false }
+      'wrong-route' { $script:remoteId='old' }
+      'wrong-build' { @{gitCommit='old';buildId='fixture-build'} | ConvertTo-Json | Set-Content $buildPath }
+    }
+    $accepted=$false
+    try { $result=Invoke-ManagedWindowsGenerationPromotion -CandidateExe $exe -GenerationId 'next' -ExpectedBuild $expected -ExpectedSupervisorPid 123 -Headers @{'x-aglit-sdk-authorization'='fixture-token'}; $accepted=$true } catch {}
+    if ($accepted -ne ($scenario -in @('success','deferred')) -or $script:promotionCalls -ne 1) { throw "Incorrect decision or retry for $scenario" }
+    Write-Output "PASS $scenario"
+  }
+} finally { Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction SilentlyContinue }

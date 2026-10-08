@@ -347,16 +347,24 @@ try {
     }
   }
   if ($exitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($ManagedDeviceId)) {
-    $node = (Get-Command node.exe -ErrorAction Stop).Source
-    $recoveryInstaller = Join-Path $PSScriptRoot 'install-managed-vm-recovery.cjs'
-    $recoveryInput = @{
-      apiOrigin = 'https://console.aglit.ai/'
-      hypervisor = (Get-Command powershell.exe -ErrorAction Stop).Source
-      guestTargets = @(@{ deviceId = $ManagedDeviceId; vmName = $VmName; deviceIdentity = @{ privateKeyBase64 = $ManagedDevicePrivateKeyBase64 } })
-    } | ConvertTo-Json -Depth 5 -Compress
-    # Existing enrolled key goes through stdin; never a recovery command argument.
-    $recoveryInput | & $node $recoveryInstaller | Add-Content -LiteralPath $StdoutPath
-    if ($LASTEXITCODE -ne 0) { throw 'Host VM recovery provisioning failed' }
+    try {
+      $node = (Get-Command node.exe -ErrorAction Stop).Source
+      $recoveryInstaller = Join-Path $PSScriptRoot 'install-managed-vm-recovery.cjs'
+      $recoveryInput = @{
+        apiOrigin = 'https://console.aglit.ai/'
+        hypervisor = (Get-Command powershell.exe -ErrorAction Stop).Source
+        guestTargets = @(@{ deviceId = $ManagedDeviceId; vmName = $VmName; deviceIdentity = @{ privateKeyBase64 = $ManagedDevicePrivateKeyBase64 } })
+      } | ConvertTo-Json -Depth 5 -Compress
+      # Existing enrolled key goes through stdin; never a recovery command argument.
+      $recoveryInput | & $node $recoveryInstaller | Add-Content -LiteralPath $StdoutPath
+      if ($LASTEXITCODE -ne 0) { throw 'Host VM recovery provisioning failed' }
+    } catch {
+      # The guest result above already proves the release. Restart-only host
+      # recovery is follow-up maintenance and must not turn it into a failed install.
+      $warning = 'Host VM recovery provisioning deferred after verified guest install: ' + $_.Exception.Message
+      Write-Warning $warning
+      Add-Content -LiteralPath $StdoutPath -Value ('[host-runner] ' + $warning)
+    }
   }
 } catch {
   try {
