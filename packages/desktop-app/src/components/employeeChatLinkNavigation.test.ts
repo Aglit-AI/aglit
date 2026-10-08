@@ -48,7 +48,10 @@ jest.mock('../config/api', () => ({
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useToastStore } from '../hooks/useToast';
 import { miniChatIdentityKey, useWebChatDockStore } from '../stores/webChatDockStore';
-import { installEmployeeChatLinkInterceptor, navigateEmployeeChatLink } from './employeeChatLinkNavigation';
+import {
+  installEmployeeChatLinkInterceptor,
+  navigateEmployeeChatLink,
+} from './employeeChatLinkNavigation';
 
 describe('employee chat Markdown link click', () => {
   const chatPath = '/employees/device-new/chats/session-new';
@@ -123,20 +126,57 @@ describe('employee chat Markdown link click', () => {
     );
   });
 
-  it('opens an authenticated linked chat full-size on a phone without opening a dock', async () => {
+  it('switches to the linked employee before any chat read on a phone', async () => {
     const originalWidth = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 393 });
     try {
       const event = new MouseEvent('click', { cancelable: true });
       expect(navigateEmployeeChatLink(chatPath, event)).toBe(true);
       await waitFor(() => expect(useRemoteRouteStore.getState().sessionId).toBe('session-new'));
-      expect(useRemoteRouteStore.getState()).toMatchObject({ view: 'chat', deviceId: 'device-new', sessionId: 'session-new', sessionInitAgentId: 'employee-agent' });
+      expect(useRemoteRouteStore.getState()).toMatchObject({
+        view: 'chat',
+        deviceId: 'device-new',
+        sessionId: 'session-new',
+        sessionInitAgentId: null,
+        agentId: null,
+      });
       expect(useWebChatDockStore.getState().chats).toHaveLength(0);
       expect(useWebChatDockStore.getState().chatRevealRequest).toBeNull();
       expect(mockExecuteTool).not.toHaveBeenCalled();
-      expect(mockGetChat).toHaveBeenCalledTimes(1);
-    } finally { Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth }); }
+      expect(mockGetChat).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
   });
+
+  it.each(['task-existing', 'AGLI-2712'])(
+    'navigates a phone task link before resolving %s in the authenticated destination',
+    identifier => {
+      const originalWidth = window.innerWidth;
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 393 });
+      try {
+        expect(
+          navigateEmployeeChatLink(
+            `/employees/device-new/chats/session-new?taskId=${identifier}&mode=voice`,
+            new MouseEvent('click', { cancelable: true })
+          )
+        ).toBe(true);
+        expect(useRemoteRouteStore.getState()).toMatchObject({
+          deviceId: 'device-new',
+          view: 'chat',
+          sessionId: identifier,
+          mode: 'voice',
+          agentId: null,
+          sessionInitAgentId: null,
+        });
+        expect(mockGetChat).not.toHaveBeenCalled();
+        expect(mockExecuteTool).not.toHaveBeenCalled();
+        expect(useWebChatDockStore.getState().chats).toHaveLength(0);
+      } finally {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+      }
+    }
+  );
 
   it('returns the expanded chat to its window and requests its exact reveal', () => {
     const drawer = document.createElement('aside');
@@ -281,7 +321,13 @@ describe('employee chat Markdown link click', () => {
   });
 
   it('intercepts nested card links before their full-screen handlers and reveals the existing window', () => {
-    const chat = { sessionId: 'session-new', deviceId: 'device-new', agentId: 'employee-agent', participants: [], minimized: true };
+    const chat = {
+      sessionId: 'session-new',
+      deviceId: 'device-new',
+      agentId: 'employee-agent',
+      participants: [],
+      minimized: true,
+    };
     useWebChatDockStore.setState({ chats: [chat] });
     document.body.innerHTML = `<a href="${chatPath}" target="_self"><span>Mike says to Miki</span></a>`;
     const legacyNavigate = jest.fn();
@@ -293,7 +339,9 @@ describe('employee chat Markdown link click', () => {
       expect(event.defaultPrevented).toBe(true);
       expect(legacyNavigate).not.toHaveBeenCalled();
       expect(useWebChatDockStore.getState().chats[0].minimized).toBe(false);
-      expect(useWebChatDockStore.getState().chatRevealRequest).toEqual({ identityKey: miniChatIdentityKey(chat) });
+      expect(useWebChatDockStore.getState().chatRevealRequest).toEqual({
+        identityKey: miniChatIdentityKey(chat),
+      });
       expect(window.location.pathname).toBe('/employees/device-old/chats/session-old');
     } finally {
       uninstall();
