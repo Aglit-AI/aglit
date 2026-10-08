@@ -187,3 +187,24 @@ it('fills a device-only dock binding from the exact stream conversation', () => 
   expect(sessionAssetSourceScope(reference, { deviceId: 'other' }, read,
     { agentId: 'another', sessionId: 'different' })).not.toHaveProperty('agentId');
 });
+
+it('routes an unhydrated recent preview to its recorded employee rather than the selected employee', () => {
+  const reference = '/session-assets/sessions/mike-chat/browser/frame.png';
+  const scope = sessionAssetSourceScope(reference, { deviceId: 'agle' }, () => null,
+    { agentId: 'mike-agent', sessionId: 'mike-chat', deviceId: 'mike' });
+  expect(scope).toEqual({ deviceId: 'mike', agentId: 'mike-agent' });
+  const request = privateAssetRequest('GET', appendSessionAssetDeviceScope(reference, scope));
+  expect(request.method).toBe('POST');
+  expect(request.path).toContain('deviceId=mike');
+  expect(request.body).toMatchObject({ agentId: 'mike-agent', sessionId: 'mike-chat' });
+});
+
+it('does not apply a recent row scope to another session or owner and preserves explicit device scope', () => {
+  const context = { agentId: 'mike-agent', sessionId: 'mike-chat', deviceId: 'mike' };
+  expect(sessionAssetSourceScope('/session-assets/sessions/another-chat/frame.png',
+    { deviceId: 'agle' }, () => null, context)).toEqual({ deviceId: 'agle' });
+  expect(sessionAssetSourceScope('/session-assets/another-agent/mike-chat/frame.png',
+    { deviceId: 'agle' }, () => null, context)).toEqual({ deviceId: 'agle' });
+  expect(appendSessionAssetDeviceScope('/session-assets/sessions/mike-chat/frame.png?deviceId=explicit', context))
+    .toContain('deviceId=explicit');
+});

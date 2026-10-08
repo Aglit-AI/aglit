@@ -1858,13 +1858,17 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           hostFileContext: {
             agentId: activeConversation?.agentId ?? entry.summary.agentId,
             sessionId: entry.summary.id,
+            deviceId:
+              typeof summaryContext?.deviceId === 'string'
+                ? summaryContext.deviceId
+                : effectiveRemoteDeviceId,
           },
         }) ?? previewFramePath;
       result.set(entry.summary.id, resolvedSrc);
     }
 
     return result;
-  }, [conversations, displaySummaries]);
+  }, [conversations, displaySummaries, effectiveRemoteDeviceId]);
   const markPreviewFrameAsFailed = React.useCallback((sessionId: string, src: string) => {
     setFailedPreviewFrameSrcBySessionId(previous => {
       if (previous[sessionId] === src) {
