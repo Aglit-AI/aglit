@@ -364,7 +364,12 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     },
   };
   if (nextUrl === currentPath) {
-    window.history.replaceState(currentHistoryState, '', nextUrl);
+    // Native bridge refreshes can repeat rapidly. WebKit rate-limits even
+    // same-URL history writes, so only replace when the stored scope changes.
+    const storedScope = window.history.state?.aglitRemoteRouteScope;
+    if (storedScope?.deviceId !== deviceId || storedScope?.sessionId !== nextState.sessionId) {
+      window.history.replaceState(currentHistoryState, '', nextUrl);
+    }
     writeRemoteRouteDebug('writeHistorySkipped', { replace, nextUrl, nextState });
     return;
   }
