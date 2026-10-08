@@ -47,6 +47,7 @@ class FastDeployTest(unittest.TestCase):
                 self.assertIsNone(scope['record_guest_current_generation']('fixture'))
             self.assertTrue(scope['supervisor_available']('vm', 49118, wait_seconds=180))
             scope['supervisor_status'].assert_called_once()
+            scope['tart_shell'].reset_mock()
             self.assertTrue(scope['guest_target_app_exists']('vm', '/Applications/Aglit AI.app'))
             scope['tart_shell'].assert_called_once()
 

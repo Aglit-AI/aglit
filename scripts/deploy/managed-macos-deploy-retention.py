@@ -461,6 +461,40 @@ def repair_missing_rollback(root, slug, status, expected_id, *,
     return str(snapshot)
 
 
+def record_routed_current(root, slug, app_path, expected_id, *, get_status,
+                          prepare=prepare_controller_payload):
+    """Persist a routed launch without waiting for health or retirement maintenance."""
+    root, app = Path(root).absolute(), Path(app_path)
+    if (root.resolve() != root or not re.fullmatch(r'[A-Za-z0-9._-]+', slug)
+            or immutable_generation_id(root, app) != expected_id or app.resolve() != app):
+        raise RuntimeError('Routed selection requires canonical generation and marker scope')
+    current = root / 'current' / (slug + '.app-path')
+    rollback = root / 'rollback' / (slug + '.app-path')
+    for marker in (current, rollback):
+        if marker.is_symlink() or marker.parent.resolve() != marker.parent:
+            raise RuntimeError('Routed markers must not contain symlinks')
+        marker.parent.mkdir(parents=True, exist_ok=True)
+    original = current.read_bytes() if current.exists() else None
+    def assert_routed():
+        status = get_status().get('supervisor') or {}
+        active = (status.get('generations') or {}).get(expected_id) or {}
+        if (status.get('activeGenerationId') != expected_id or active.get('appPath') != str(app)
+                or active.get('status') in ('stopped', 'failed')):
+            raise RuntimeError('Requested generation is not the actual routed launch')
+        if (current.read_bytes() if current.exists() else None) != original:
+            raise RuntimeError('Current restart marker changed during launch recording')
+    assert_routed()
+    previous = Path(original.decode().strip()) if original else app
+    if previous != app and not immutable_generation_id(root, previous):
+        raise RuntimeError('Previous restart selection is not an immutable managed generation')
+    # A stable independently verified copy remains usable after retired directories disappear.
+    restart = prepare(root, previous if previous.exists() else app)
+    assert_routed()
+    atomic_write(rollback, (str(restart) + '\n').encode())
+    atomic_write(current, (str(app) + '\n').encode())
+    return str(restart)
+
+
 def reconcile_missing_legacy_markers(root, slug, status, expected_id, *,
                                      get_status, verify=signed_bundle_identity):
     """Repair absent historical restart selections after an exact completed promotion.
@@ -915,6 +949,7 @@ def main():
     parser.add_argument("--deploy-root", default="/Applications/.aglit-deploys")
     parser.add_argument("--reconcile-missing-legacy-markers", action="store_true",
                         help="Repair entirely absent historical restart selections after completed promotion")
+    parser.add_argument("--record-routed-app", help="Persist exact routed launch without waiting for cleanup")
     parser.add_argument("--record-current-app", help="Record an already verified promotion without pruning")
     parser.add_argument('--prepare-controller-app', help='Verify and clone a stable controller outside serving generations')
     parser.add_argument("--slug", help="Guest marker slug for --record-current-app")
@@ -941,6 +976,13 @@ def main():
         help="Allow collection while the guest deploy lock is held (pre-stage reclaim only)",
     )
     args = parser.parse_args()
+    if args.record_routed_app:
+        if (not args.slug or not args.expected_active_id or args.record_current_app
+                or args.promotion_status_base64 or args.recover_stale_markers or args.apply
+                or args.prepare_controller_app or args.repair_missing_rollback or args.scheduled
+                or args.during_deploy or args.demo_source_audit_base64 or args.include_retired_artifacts
+                or args.install_schedule_source_base64 or args.reconcile_missing_legacy_markers):
+            parser.error('Routed recording requires slug and exact active ID and cannot prune')
     if args.reconcile_missing_legacy_markers:
         if (not args.slug or not args.expected_active_id or args.record_current_app
                 or args.promotion_status_base64 or args.recover_stale_markers or args.apply
@@ -963,7 +1005,7 @@ def main():
     if args.recover_stale_markers and not (args.record_current_app and args.promotion_status_base64
                                           and args.expected_active_id):
         parser.error('Marker recovery requires exact verified promotion status and current app')
-    if not (args.repair_missing_rollback or args.reconcile_missing_legacy_markers) and (args.promotion_status_base64 or args.expected_active_id):
+    if not (args.repair_missing_rollback or args.reconcile_missing_legacy_markers or args.record_routed_app) and (args.promotion_status_base64 or args.expected_active_id):
         if (not args.record_current_app or not args.promotion_status_base64
                 or not args.expected_active_id):
             parser.error("Promotion receipt and expected ID require --record-current-app and each other")
@@ -989,7 +1031,12 @@ def main():
         scheduled_collection(root, collect)
         return
     with (root / ".generation-retention.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(lock, fcntl.LOCK_EX if args.record_routed_app else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.record_routed_app:
+            print(json.dumps({'restartAppPath': record_routed_current(
+                root, args.slug, args.record_routed_app, args.expected_active_id,
+                get_status=lambda: read_supervisor_status(args.supervisor_port))}))
+            return
         if args.reconcile_missing_legacy_markers:
             get_status = lambda: read_supervisor_status(args.supervisor_port)
             print(json.dumps({"reconciledAppPath": reconcile_missing_legacy_markers(
