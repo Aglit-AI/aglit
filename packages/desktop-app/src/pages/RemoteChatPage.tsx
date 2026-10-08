@@ -1244,7 +1244,7 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   const resolution = useChatRouteTarget(
     key,
     Boolean(
-      identifier && scope.authReady && scope.activeContext?.deviceId === deviceId && deviceId && agentId
+      identifier && accountScopeKey && deviceId && agentId
     ),
     resolveTarget,
     applyTarget
@@ -1274,6 +1274,9 @@ function ResolvedRemoteChatPage({
   onRequestStreamSelect,
   routeHistory = null,
 }: RemoteChatPageProps & { routeHistory?: AuthorizedChatHistorySnapshot | null } = {}) {
+  // This receipt exists only after the route's fresh authenticated, device-scoped read.
+  // It authorizes showing history while the mutable native transport finishes switching.
+  const hasAuthorizedRouteHistory = Boolean(routeHistory);
   const { t } = useTypedTranslation();
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
   const remoteRouteView = useRemoteRouteStore(state => state.view);
@@ -1341,9 +1344,10 @@ function ResolvedRemoteChatPage({
     return 'public';
   };
   const [agent, setAgent] = useState<ApiAgent | null>(null);
-  const [isInitializing, setIsInitializing] = useState(() => !hasOptimisticScopedRemoteChatAuth());
+  const [isInitializing, setIsInitializing] = useState(() =>
+    !hasAuthorizedRouteHistory && !hasOptimisticScopedRemoteChatAuth());
   const [hasCompletedInitialAuthValidation, setHasCompletedInitialAuthValidation] = useState(() =>
-    hasOptimisticScopedRemoteChatAuth()
+    hasAuthorizedRouteHistory || hasOptimisticScopedRemoteChatAuth()
   );
   const [error, setError] = useState<string | null>(null);
   const [, setConnectionNotice] = useState<string | null>(null);
@@ -1352,7 +1356,8 @@ function ResolvedRemoteChatPage({
   // Loading screen transition state
   const readyEventDispatchedRef = useRef(false);
   const [agentId, setAgentId] = useState<string | null>(() => readInjectedAgentId());
-  const [isAuthenticated, setIsAuthenticated] = useState(() => hasOptimisticScopedRemoteChatAuth());
+  const [isAuthenticated, setIsAuthenticated] = useState(() =>
+    hasAuthorizedRouteHistory || hasOptimisticScopedRemoteChatAuth());
   const [showLoginDialog, setShowLoginDialog] = useState(false);
   const [streamPreferencesOverride, setStreamPreferencesOverride] = useState<{
     browser?: boolean;
@@ -2944,7 +2949,7 @@ function ResolvedRemoteChatPage({
         isInitializing,
         bypassValidation: shouldBypassWorkspaceSessionValidation(),
       });
-      if (shouldBypassWorkspaceSessionValidation()) {
+      if (hasAuthorizedRouteHistory || shouldBypassWorkspaceSessionValidation()) {
         logRemoteChatDebug('runSessionValidation:bypass', {
           pathname: typeof window !== 'undefined' ? window.location.pathname : null,
           sessionIdParam,
@@ -4093,6 +4098,7 @@ function ResolvedRemoteChatPage({
       syncRecoveredWorkspaceDeviceId,
       t,
       hasCompletedInitialAuthValidation,
+      hasAuthorizedRouteHistory,
     ]
   );
 
@@ -4118,7 +4124,7 @@ function ResolvedRemoteChatPage({
       mobileBridgeReady,
       bypassValidation: shouldBypassWorkspaceSessionValidation(),
     });
-    if (shouldBypassWorkspaceSessionValidation()) {
+    if (hasAuthorizedRouteHistory || shouldBypassWorkspaceSessionValidation()) {
       setIsAuthenticated(true);
       setHasCompletedInitialAuthValidation(true);
       setIsInitializing(false);
@@ -4131,7 +4137,8 @@ function ResolvedRemoteChatPage({
       return;
     }
     void runSessionValidation();
-  }, [runSessionValidation, signingKeysRestored, isMobileEmbed, mobileBridgeReady]);
+  }, [runSessionValidation, signingKeysRestored, isMobileEmbed, mobileBridgeReady,
+    hasAuthorizedRouteHistory]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {

@@ -3273,7 +3273,16 @@ export class RuntimeAPI {
       });
     // Permission checks must neither join an older in-flight read nor replay its
     // short-lived result, even when credentials rotate without changing account.
-    if (readPolicy?.revalidateAuthorization) return request();
+    if (readPolicy?.revalidateAuthorization) {
+      if (this.context === 'remote' && deviceId && globalThis.crypto?.subtle) {
+        const { requestScopedRemoteJson } = await import('./scoped-remote-request');
+        // A route read is durable state. Do not wait for the selected page's mutable
+        // native credential bootstrap or pin its handshake to a retained provider.
+        return requestScopedRemoteJson<GetChatResponse>({ deviceId }, scopedPath, 'GET', undefined,
+          { cache: 'no-store' });
+      }
+      return request();
+    }
     return coalesceChatRead(`${this.context}:${scopedPath}`, request);
   }
 

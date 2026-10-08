@@ -110,6 +110,19 @@ it('transports an asset reference in the protected POST body without filenames i
   expect(await response.text()).toBe('private');
 });
 
+it('loads a newly selected employee chat through its own handshake without a provider pin', async () => {
+  fetcher.mockResolvedValueOnce(auth('agle-session')).mockResolvedValueOnce(json({
+    encrypted: true, decoded: { conversation: { id: 'mobile-scenes', agentId: 'aglit-agle-agent' } },
+  }));
+  const result = await requestScopedRemoteJson<{ conversation: { id: string } }>(
+    { deviceId: 'agle' }, '/chats/mobile-scenes?deviceId=agle&agentId=aglit-agle-agent',
+    'GET', undefined, { cache: 'no-store' });
+  expect(result.conversation.id).toBe('mobile-scenes');
+  expect(fetcher.mock.calls[0][1].headers['X-Aglit-Runtime-Session-Id']).toBeUndefined();
+  expect(fetcher.mock.calls[1][1].headers['X-Aglit-Remote-Session']).toBe('agle-session');
+  expect(fetcher.mock.calls[1][1].cache).toBe('no-store');
+});
+
 it.each(['text/plain', 'application/json'])('refuses successful plaintext asset responses (%s)', async contentType => {
   fetcher.mockResolvedValueOnce(auth('asset-session')).mockResolvedValueOnce(
     new Response(contentType === 'application/json' ? JSON.stringify({ data: 'private' }) : 'private', { headers: { 'Content-Type': contentType } })
