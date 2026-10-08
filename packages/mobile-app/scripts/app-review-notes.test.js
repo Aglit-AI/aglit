@@ -14,6 +14,15 @@ test('review explanation preserves instructions and is idempotent', () => {
   assert.throws(() => mergeAppReviewNotes('x'.repeat(4000)), /exceed/);
 });
 
+test('updates the previous purpose and adds a release-specific apology only once', () => {
+  const previous =
+    'Aglit is not monetizing access. The app lets people turn their own computers into devices they can remotely control.';
+  const apology = 'We sincerely apologize for the previous loading failure.';
+  const notes = mergeAppReviewNotes(`${previous}\n\nKeep demo login instructions.`, apology);
+  assert.equal(notes, `${APP_PURPOSE_REVIEW_NOTE}\n\n${apology}\n\nKeep demo login instructions.`);
+  assert.equal(mergeAppReviewNotes(notes, apology), notes);
+});
+
 test('existing review detail updates only notes, preserving demo credentials and contacts', async () => {
   const calls = [];
   const request = async (token, url, options) => {
