@@ -1828,10 +1828,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     },
     [receiptChatBySessionId, viewedUpdates]
   );
-  const [failedPreviewFrameSrcBySessionId, setFailedPreviewFrameSrcBySessionId] = React.useState<
-    Record<string, string>
-  >({});
-
   const previewFrameSrcBySessionId = React.useMemo(() => {
     const result = new Map<string, string>();
 
@@ -1869,52 +1865,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
     return result;
   }, [conversations, displaySummaries, effectiveRemoteDeviceId]);
-  const markPreviewFrameAsFailed = React.useCallback((sessionId: string, src: string) => {
-    setFailedPreviewFrameSrcBySessionId(previous => {
-      if (previous[sessionId] === src) {
-        return previous;
-      }
-      return {
-        ...previous,
-        [sessionId]: src,
-      };
-    });
-  }, []);
-
-  React.useEffect(() => {
-    setFailedPreviewFrameSrcBySessionId(previous => {
-      const entries = Object.entries(previous);
-      if (entries.length === 0) {
-        return previous;
-      }
-
-      let changed = false;
-      const next: Record<string, string> = {};
-      for (const [sessionId, failedSrc] of entries) {
-        const currentSrc = previewFrameSrcBySessionId.get(sessionId);
-        if (currentSrc && currentSrc === failedSrc) {
-          next[sessionId] = failedSrc;
-          continue;
-        }
-        changed = true;
-      }
-
-      if (!changed && Object.keys(next).length === entries.length) {
-        return previous;
-      }
-      return next;
-    });
-  }, [previewFrameSrcBySessionId]);
-
   const resolveRenderablePreviewFrameSrc = React.useCallback(
-    (sessionId: string): string | undefined => {
-      const src = previewFrameSrcBySessionId.get(sessionId);
-      if (!src) {
-        return undefined;
-      }
-      return failedPreviewFrameSrcBySessionId[sessionId] === src ? undefined : src;
-    },
-    [failedPreviewFrameSrcBySessionId, previewFrameSrcBySessionId]
+    (sessionId: string) => previewFrameSrcBySessionId.get(sessionId),
+    [previewFrameSrcBySessionId]
   );
 
   const handleLoadMoreHistory = React.useCallback(async () => {
@@ -1952,14 +1905,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const { scrollTop, scrollHeight, clientHeight } = element;
     const remaining = scrollHeight - scrollTop - clientHeight;
     const canScroll = scrollHeight > clientHeight + 16;
-    if (!canScroll && hideHeader) {
-      return;
-    }
     const notScrollableYet = !canScroll;
     if (notScrollableYet || remaining <= 160) {
       void handleLoadMoreHistory();
     }
-  }, [handleLoadMoreHistory, hideHeader, showSearchResults]);
+  }, [handleLoadMoreHistory, showSearchResults]);
 
   React.useEffect(() => {
     const element = conversationListRef.current;
@@ -2515,11 +2465,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                               className="h-full w-full object-cover object-center"
                               loading="lazy"
                               decoding="async"
-                              onError={() => {
-                                if (previewFrameSrc) {
-                                  markPreviewFrameAsFailed(summary.id, previewFrameSrc);
-                                }
-                              }}
                             />
                           ) : (
                             <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top,rgba(51,65,85,0.8),rgba(15,23,42,0.98))]">
@@ -2773,7 +2718,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   return (
     <div
       className={`relative flex min-h-0 flex-col overflow-hidden bg-white text-neutral-950 ${
-        hideHeader ? 'h-auto' : 'min-h-0 flex-1 rounded-b-[18px]'
+        hideHeader ? 'flex-1' : 'flex-1 rounded-b-[18px]'
       }`}
     >
       {!hideHeader && (
@@ -2854,7 +2799,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           <EmployeeStreamThumbnail
                             src={previewFrameSrc}
                             className="h-full w-full rounded-[10px]"
-                            onError={() => markPreviewFrameAsFailed(summary.id, previewFrameSrc)}
                           />
                         ) : (
                           <span className="flex h-full items-center justify-center text-neutral-500">
@@ -2969,7 +2913,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       {showSearchResults && filteredSearchResults.length > 0 && (
         <div
           className={`min-h-0 overflow-y-auto px-1 pb-2 scrollbar-hide ${
-            hideHeader ? '' : 'flex-1 pb-3'
+            hideHeader ? 'flex-1' : 'flex-1 pb-3'
           }`}
         >
           <div className="px-3 pb-1 text-[11px] font-medium text-neutral-500">
@@ -3110,7 +3054,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         <div
           ref={conversationListRef}
           className={`min-h-0 overflow-y-auto px-1 pb-2 scrollbar-hide ${
-            hideHeader ? '' : 'flex-1 pb-3'
+            hideHeader ? 'flex-1' : 'flex-1 pb-3'
           }`}
         >
           {loading && visibleDisplaySummaries.length === 0 ? (
@@ -3219,9 +3163,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                               <EmployeeStreamThumbnail
                                 src={previewFrameSrc}
                                 className="h-14 w-[74px] rounded-[10px]"
-                                onError={() =>
-                                  markPreviewFrameAsFailed(summary.id, previewFrameSrc)
-                                }
                               />
                             ) : (
                               <span className="flex h-14 w-[74px] items-center justify-center rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-600">
