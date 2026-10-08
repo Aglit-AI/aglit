@@ -101,6 +101,15 @@ it('uses the authorized cold-open page without a second history request', () => 
   expect(preload.setSnapshot.mock.calls[0][0].messages[0].content).toBe('History');
 });
 
+it('does not refetch a fresh authorized page when employee metadata reruns preload', () => {
+  const preload = createPreload(true);
+  preload.run();
+  preload.run();
+  expect(preload.getChat).not.toHaveBeenCalled();
+  expect(preload.updateConversation).toHaveBeenCalledTimes(1);
+  expect(preload.setSnapshot).toHaveBeenCalledTimes(1);
+});
+
 it('paints an authorized saved window immediately and refreshes it in the background', async () => {
   const preload = createPreload(false);
   const cleanup = preload.run();

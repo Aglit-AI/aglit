@@ -5412,12 +5412,21 @@ function ResolvedRemoteChatPage({
     }
 
     const authorizedSnapshot = routeHistory?.conversation;
-    const canAdoptRouteHistory =
-      consumedRouteHistoryRef.current !== routeHistory &&
+    const hasMatchingRouteHistory =
       !isAuditMode &&
       !includeFullToolDataForAudit &&
       authorizedSnapshot?.id === sessionIdParam &&
       authorizedSnapshot.sessionContext?.deviceId === remoteRouteDeviceId;
+    // Resolving employee metadata can rerun preload after the authorized page was
+    // adopted. The same fresh receipt already covers this history window.
+    if (
+      hasMatchingRouteHistory &&
+      routeHistory!.freshHistory &&
+      consumedRouteHistoryRef.current === routeHistory
+    )
+      return;
+    const canAdoptRouteHistory =
+      hasMatchingRouteHistory && consumedRouteHistoryRef.current !== routeHistory;
     if (canAdoptRouteHistory) {
       consumedRouteHistoryRef.current = routeHistory;
       useSessionConversationStore.getState().updateConversation(sessionIdParam, authorizedSnapshot);
