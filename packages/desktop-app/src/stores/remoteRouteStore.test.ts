@@ -348,3 +348,38 @@ it.each(['chat', 'new-chat', 'tasks', 'computer', 'terminal'] as const)(
     expect(useRemoteRouteStore.getState().deviceId).toBe('device-1');
   }
 );
+
+
+it('keeps repeated mobile bridge refreshes from exhausting the WebKit history quota', () => {
+  (window as Window & { __AGLIT_MOBILE_CLIENT__?: boolean }).__AGLIT_MOBILE_CLIENT__ = true;
+  window.history.replaceState({}, '', '/employees/device-1/chats');
+  useRemoteRouteStore.getState().hydrateFromLocation();
+  const originalReplace = window.history.replaceState.bind(window.history);
+  let writes = 0;
+  const replace = jest.spyOn(window.history, 'replaceState').mockImplementation((...args) => {
+    if (++writes > 100) throw new DOMException('History quota exceeded', 'SecurityError');
+    originalReplace(...args);
+  });
+  const push = jest.spyOn(window.history, 'pushState');
+  try {
+    for (let i = 0; i < 150; i++) {
+      window.dispatchEvent(new Event('aglitMobileBridgeRuntimeUpdated'));
+    }
+    expect(replace).toHaveBeenCalledTimes(1);
+    useRemoteRouteStore.getState().pushRoute({
+      deviceId: 'device-2', view: 'chat', sessionId: 'saved-session',
+      agentId: 'agent-2', sessionInitAgentId: 'agent-2',
+    });
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(window.location.pathname).toBe('/employees/device-2/chats/saved-session');
+    for (let i = 0; i < 150; i++) {
+      window.dispatchEvent(new Event('aglitMobileBridgeRuntimeUpdated'));
+    }
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(useRemoteRouteStore.getState().sessionId).toBe('saved-session');
+  } finally {
+    replace.mockRestore();
+    push.mockRestore();
+    delete (window as Window & { __AGLIT_MOBILE_CLIENT__?: boolean }).__AGLIT_MOBILE_CLIENT__;
+  }
+});
