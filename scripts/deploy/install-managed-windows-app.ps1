@@ -1095,6 +1095,54 @@ try {
     }
   }
 
+  function Invoke-ManagedWindowsGenerationPromotion {
+    param([string]$CandidateExe, [string]$GenerationId, $ExpectedBuild,
+          [int]$ExpectedSupervisorPid, [hashtable]$Headers)
+    $deferredCleanup = $false
+    try {
+      $promotion = Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49118/__aglit/deploy/promote' -Headers $Headers -ContentType 'application/json' -Body (@{appPath=$CandidateExe;generationId=$GenerationId} | ConvertTo-Json -Compress) -TimeoutSec 600
+      if ($promotion.success -ne $true -or $promotion.activeGenerationId -cne $GenerationId) {
+        throw 'Windows promotion did not activate the exact candidate.'
+      }
+    } catch {
+      # A 409 cleanup receipt is emitted after promotion has committed. Never
+      # recover arbitrary errors, old healthy aliases, or a different generation.
+      if (-not $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 409) { throw }
+      $receipt = $null
+      try { $receipt = $_.ErrorDetails.Message | ConvertFrom-Json } catch {}
+      if ($receipt.error -cne 'generation_cleanup_incomplete' -or
+          $receipt.requestedGenerationId -cne $GenerationId -or
+          $receipt.activeGenerationId -cne $GenerationId) { throw }
+      $deferredCleanup = $true
+    }
+    $after = Get-ManagedWindowsSupervisorStatus -Headers $Headers
+    $active = $after.supervisor.generations.($GenerationId)
+    if ($after.success -ne $true -or $after.supervisor.activeGenerationId -cne $GenerationId -or
+        $after.supervisor.process.pid -ne $ExpectedSupervisorPid -or $active.status -ne 'ready' -or
+        [string]::IsNullOrWhiteSpace([string]$active.appPath)) {
+      throw 'Windows promotion did not retain the stable supervisor and exact active candidate.'
+    }
+    $canary = Invoke-RestMethod -Uri ('http://127.0.0.1:49118/__aglit/deploy/canary/' + $GenerationId + '/health') -Headers $Headers -TimeoutSec 15
+    if ($canary.success -ne $true -or $canary.generationId -cne $GenerationId -or
+        $canary.generationHealth.ok -ne $true -or $canary.generationHealth.mainOk -ne $true -or
+        $canary.generationHealth.remoteOk -ne $true -or
+        $canary.generationHealth.mainGenerationId -cne $GenerationId -or
+        $canary.generationHealth.remoteGenerationId -cne $GenerationId) {
+      throw 'Windows promoted candidate does not serve both generation endpoints.'
+    }
+    $buildPath = Join-Path (Split-Path -Parent $active.appPath) 'resources\app.asar.unpacked\dist-electron\desktop-app\build-info.json'
+    $actualBuild = Get-Content -LiteralPath $buildPath -Raw | ConvertFrom-Json
+    if ([string]::IsNullOrWhiteSpace([string]$ExpectedBuild.gitCommit) -or
+        [string]::IsNullOrWhiteSpace([string]$ExpectedBuild.buildId) -or
+        $actualBuild.gitCommit -cne $ExpectedBuild.gitCommit -or $actualBuild.buildId -cne $ExpectedBuild.buildId) {
+      throw 'Windows active candidate build does not match the staged release.'
+    }
+    if ($deferredCleanup -or $active.deployCleanup.status -ne 'complete') {
+      Write-Warning ('Windows promotion verified; older generation cleanup deferred: ' + $active.deployCleanup.error)
+    }
+    return $after
+  }
+
   function Assert-ManagedWindowsColdRefreshIdle {
     param($Status, $Expected, [hashtable]$Headers)
     function Get-ControllerOwnershipSnapshot($Snapshot) {
@@ -1193,15 +1241,9 @@ try {
           # remains a separate post-deploy QA check.
           if ($canary.success -eq $true -and $canary.generationId -ceq $observedActiveGenerationId -and
               $canary.generationHealth.ok -eq $true) {
-            # Cold recovery creates a pending receipt. Finish that exact active
-            # generation before accepting controller continuity; health alone is
-            # only the prerequisite for this cleanup retry.
-            if ($active.deployCleanup.status -ne 'complete' -and
-                $observed.supervisor.capabilities.verifiedGenerationRetirementVersion -ge 1) {
-              Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49118/__aglit/deploy/promote' -Headers $currentHeaders -ContentType 'application/json' -Body (@{generationId=$observedActiveGenerationId} | ConvertTo-Json -Compress) -TimeoutSec 180 | Out-Null
-              continue
-            }
-            if ($active.deployCleanup.status -eq 'complete') { return $observed }
+            # Live controller continuity is independent of old-generation drain.
+            # Preserve the cleanup receipt; do not repeat promotion just to reap files.
+            return $observed
           }
         }
       } catch {
@@ -3570,17 +3612,12 @@ const path = require('path');
       $supervisorStatus = Refresh-ManagedWindowsIdleController -CandidateExe $candidateExe -CandidateBuild $candidateBuild -Expected $supervisorStatus -Headers $sdkHeaders
       $sdkConfig = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
       $sdkHeaders = @{ 'x-aglit-sdk-authorization' = [string]$sdkConfig.token }
-      $promotion = Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49118/__aglit/deploy/promote' -Headers $sdkHeaders -ContentType 'application/json' -Body (@{appPath=$candidateExe;generationId=$generationId} | ConvertTo-Json -Compress) -TimeoutSec 600
-      $after = Get-ManagedWindowsSupervisorStatus -Headers $sdkHeaders
-      if ($promotion.success -ne $true -or $promotion.deployCleanup.status -ne 'complete' -or
-          $after.supervisor.generations.($generationId).deployCleanup.status -ne 'complete' -or
-          $after.supervisor.activeGenerationId -ne $generationId -or
-          $after.supervisor.process.pid -ne $supervisorStatus.supervisor.process.pid) {
-        throw 'Windows promotion did not retain the stable supervisor and activate the exact candidate.'
-      }
+      $after = Invoke-ManagedWindowsGenerationPromotion -CandidateExe $candidateExe -GenerationId $generationId -ExpectedBuild $candidateBuild -ExpectedSupervisorPid $supervisorStatus.supervisor.process.pid -Headers $sdkHeaders
+      $active = $after.supervisor.generations.($generationId)
       $installResultJson = [ordered]@{
         status='ok'; healthReady=$true; mode='generation-promotion'; generationId=$generationId
-        supervisorPid=$after.supervisor.process.pid; appExe=$promotion.activeGeneration.appPath
+        supervisorPid=$after.supervisor.process.pid; appExe=$active.appPath
+        deployCleanup=$active.deployCleanup
         runtimeUserName=$runtimeUserName; runtimeProfileRoot=$runtimeProfileRoot
       } | ConvertTo-Json -Depth 6 -Compress
       # This branch returns before legacy resource retirement. Run immutable
@@ -3589,7 +3626,7 @@ const path = require('path');
         $cleanup = & ([scriptblock]::Create([string]$payload.deploymentCleanupScript)) -AppRoot $appRoot -SdkConfigPath $sdkConfigPath -RollbackAppPaths $cleanupRollbackAppPaths -ObservedBefore $cleanupObservedBefore
         Write-Output ("Managed Windows deployment cleanup: " + $cleanup)
       } catch {
-        throw ("Managed Windows deployment cleanup incomplete; serving runtime preserved: " + $_.Exception.Message)
+        Write-Warning ("Managed Windows deployment cleanup deferred; serving runtime preserved: " + $_.Exception.Message)
       }
       Set-Content -LiteralPath $resultPath -Value $installResultJson -Encoding UTF8
       'managed-install-result-written'
@@ -4211,7 +4248,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       $cleanup = & ([scriptblock]::Create([string]$payload.deploymentCleanupScript)) -AppRoot $appRoot -SdkConfigPath $sdkConfigPath -RollbackAppPaths $rollbackPaths -ObservedBefore $cleanupObservedBefore
       Write-Output ("Managed Windows deployment cleanup: " + $cleanup)
     } catch {
-      throw ("Managed Windows deployment cleanup incomplete; serving runtime preserved: " + $_.Exception.Message)
+      Write-Warning ("Managed Windows deployment cleanup deferred; serving runtime preserved: " + $_.Exception.Message)
     }
   }
 
