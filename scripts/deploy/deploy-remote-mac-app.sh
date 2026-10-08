@@ -3534,7 +3534,7 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
             # reaches the requested command unchanged and is never shell-quoted.
             command_bytes = shell_command.encode('utf-8')
             framed_input = len(command_bytes).to_bytes(8, 'big') + command_bytes + (input_bytes or b'')
-            runner = """import subprocess, sys
+            runner = """import shlex, subprocess, sys, tempfile
 stream = sys.stdin.buffer
 header = stream.read(8)
 if len(header) != 8:
@@ -3545,8 +3545,12 @@ if not 0 < size <= 64 * 1024 * 1024:
 command = stream.read(size)
 if len(command) != size:
     raise SystemExit(125)
-result = subprocess.run(["/bin/sh", "-lc", command.decode("utf-8")], input=stream.read(),
-                        stdout=sys.stdout.buffer, stderr=sys.stderr.buffer)
+# A private temporary script also avoids the OS per-argument exec limit.
+with tempfile.NamedTemporaryFile(prefix="aglit-deploy-shell-", mode="w", encoding="utf-8") as script:
+    script.write(command.decode("utf-8"))
+    script.flush()
+    result = subprocess.run(["/bin/sh", "-lc", ". " + shlex.quote(script.name)], input=stream.read(),
+                            stdout=sys.stdout.buffer, stderr=sys.stderr.buffer)
 raise SystemExit(result.returncode)
 """
             remote_command = shlex.join(['python3', '-c', runner])
@@ -8511,7 +8515,7 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
             # reaches the requested command unchanged and is never shell-quoted.
             command_bytes = shell_command.encode('utf-8')
             framed_input = len(command_bytes).to_bytes(8, 'big') + command_bytes + (input_bytes or b'')
-            runner = """import subprocess, sys
+            runner = """import shlex, subprocess, sys, tempfile
 stream = sys.stdin.buffer
 header = stream.read(8)
 if len(header) != 8:
@@ -8522,8 +8526,12 @@ if not 0 < size <= 64 * 1024 * 1024:
 command = stream.read(size)
 if len(command) != size:
     raise SystemExit(125)
-result = subprocess.run(["/bin/sh", "-lc", command.decode("utf-8")], input=stream.read(),
-                        stdout=sys.stdout.buffer, stderr=sys.stderr.buffer)
+# A private temporary script also avoids the OS per-argument exec limit.
+with tempfile.NamedTemporaryFile(prefix="aglit-deploy-shell-", mode="w", encoding="utf-8") as script:
+    script.write(command.decode("utf-8"))
+    script.flush()
+    result = subprocess.run(["/bin/sh", "-lc", ". " + shlex.quote(script.name)], input=stream.read(),
+                            stdout=sys.stdout.buffer, stderr=sys.stderr.buffer)
 raise SystemExit(result.returncode)
 """
             remote_command = shlex.join(['python3', '-c', runner])
