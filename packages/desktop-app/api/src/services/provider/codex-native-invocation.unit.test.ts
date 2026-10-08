@@ -37,6 +37,7 @@ describe('native user-message delivery', () => {
       resume?: string;
       developerInstructions?: string;
       message?: string;
+      legacy?: boolean;
       imagePath?: string;
       prompt?: string;
     } = {}
@@ -44,7 +45,11 @@ describe('native user-message delivery', () => {
     const store = new DurablePendingUserMessageStore(dir);
     const message = options.message ?? original;
     store.setNativeUserInput('mike', true);
-    store.queue('mike', { message, idempotencyKey: 'allen-1', queuedAt: 1 });
+    store.queue('mike', {
+      message,
+      idempotencyKey: options.legacy ? undefined : 'allen-1',
+      queuedAt: 1,
+    });
     const requests: any[] = [];
     const events: any[] = [];
     const finish = jest.fn();
@@ -435,6 +440,26 @@ describe('native user-message delivery', () => {
         item: {
           type: 'userMessage',
           clientId: 'allen-1',
+          content: [{ type: 'text', text: original, text_elements: [] }],
+        },
+      },
+    });
+    expect(store.hasPending('mike')).toBe(false);
+  });
+
+  it('delivers a legacy follow-up without failing and acknowledges the recovered identity', async () => {
+    const { store, conversation, requests, finish } = setup({ legacy: true });
+    await conversation.start();
+    expect(finish).not.toHaveBeenCalled();
+    const steer = requests.find(request => request.method === 'turn/steer');
+    expect(steer.params.clientUserMessageId).toEqual(expect.any(String));
+    expect(store.hasPending('mike')).toBe(true);
+    conversation.receive({
+      method: 'item/completed',
+      params: {
+        item: {
+          type: 'userMessage',
+          clientId: steer.params.clientUserMessageId,
           content: [{ type: 'text', text: original, text_elements: [] }],
         },
       },

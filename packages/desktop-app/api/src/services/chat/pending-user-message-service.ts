@@ -155,11 +155,15 @@ export class PendingUserMessageService {
   }
 
   peekNativeUserEntries(sessionId: string): PendingUserMessageEntry[] {
-    return this.durableStore.enabled
-      ? this.durableStore.peekNativeUserEntries(sessionId)
-      : (this.pendingMessages.get(sessionId) ?? []).filter(
-          entry => !isInternalQueuedMessageSource(entry.source)
-        );
+    if (this.durableStore.enabled) return this.durableStore.peekNativeUserEntries(sessionId);
+    return (this.pendingMessages.get(sessionId) ?? [])
+      .filter(entry => !isInternalQueuedMessageSource(entry.source))
+      .map(entry => {
+        // Entries may predate native-provider startup or survive from an older HMR module.
+        // Keep the identity on the shared queue entry so retries and acknowledgements agree.
+        if (!entry.idempotencyKey) entry.idempotencyKey = crypto.randomUUID();
+        return entry;
+      });
   }
 
   registerNativeUserDelivery(sessionId: string): void {

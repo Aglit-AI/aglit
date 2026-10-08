@@ -37,6 +37,64 @@ describe('PendingUserMessageService', () => {
     expect(service.hasPending('native-wait')).toBe(false);
   });
 
+  it('assigns a stable identity to messages queued before native input is enabled', () => {
+    const service = new PendingUserMessageService();
+    const message = '  Follow up before provider startup  ';
+    service.queue('native-transition', message);
+    service.setNativeUserInput('native-transition', true);
+    const [entry] = service.peekNativeUserEntries('native-transition');
+    expect(entry.idempotencyKey).toEqual(expect.any(String));
+    expect(new PendingUserMessageService().peekNativeUserEntries('native-transition')[0]).toEqual(
+      entry
+    );
+    expect(() =>
+      service.acknowledgeNativeUserEntry('native-transition', entry.idempotencyKey!, 'modified')
+    ).toThrow();
+    expect(service.peekNativeUserEntries('native-transition')).toEqual([entry]);
+    service.acknowledgeNativeUserEntry('native-transition', entry.idempotencyKey!, message);
+    expect(service.hasPending('native-transition')).toBe(false);
+  });
+
+  it('recovers stable native identities for legacy durable entries across readers', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-legacy-native-'));
+    try {
+      const writer = new DurablePendingUserMessageStore(dir);
+      writer.queue('legacy', {
+        message: 'Same text',
+        source: 'first',
+        queuedAt: 1,
+      });
+      writer.queue('legacy', {
+        message: 'Same text',
+        source: 'second',
+        queuedAt: 2,
+      });
+      writer.queue('legacy', {
+        message: 'Explicit identity',
+        idempotencyKey: 'client-id',
+        queuedAt: 3,
+      });
+      writer.setNativeUserInput('legacy', true);
+      const entries = writer.peekNativeUserEntries('legacy');
+      expect(entries.map(entry => entry.idempotencyKey)).toEqual([
+        expect.any(String),
+        expect.any(String),
+        'client-id',
+      ]);
+      expect(new Set(entries.map(entry => entry.idempotencyKey)).size).toBe(3);
+      const reader = new DurablePendingUserMessageStore(dir);
+      expect(reader.peekNativeUserEntries('legacy')).toEqual(entries);
+      expect(() =>
+        reader.acknowledgeNativeUserEntry('legacy', entries[0].idempotencyKey!, 'modified')
+      ).toThrow();
+      expect(reader.peekNativeUserEntries('legacy')).toEqual(entries);
+      reader.acknowledgeNativeUserEntry('legacy', entries[0].idempotencyKey!, entries[0].message);
+      expect(writer.peekNativeUserEntries('legacy')).toEqual(entries.slice(1));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('ensureWaiter registers and clears after timeout', async () => {
     const service = new PendingUserMessageService();
     const sessionId = 'pending-waiter-test';
