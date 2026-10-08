@@ -717,6 +717,9 @@ const SCOPED_REMOTE_DEVICE_BY_DEVICE_INDEX_PREFIX = 'workspace-device:index:devi
 const SCOPED_REMOTE_DEVICE_SCOPE_INDEX_PREFIX = 'workspace-device:index:scope:';
 const GLOBAL_REMOTE_DEVICE_LIST_INDEX_KEY = 'workspace-device:index:global:devices';
 const MANAGED_DEVICE_REGISTRY = normalizeManagedDeviceRegistryEntries(managedDeviceRegistryRaw);
+const MANAGED_DEVICE_IDS = new Set(
+  MANAGED_DEVICE_REGISTRY.map(device => device.deviceId?.trim().toLowerCase()).filter(Boolean)
+);
 const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
 const MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 
@@ -6994,7 +6997,19 @@ app.get('/me/devices', requireAuth, async c => {
       });
     }
 
+    const authorizedManagedDeviceIds = new Set(
+      managedDevices.map(device => device.deviceId.toLowerCase())
+    );
     for (const device of scopedDevices) {
+      // Company membership can expose shared rows, but cannot override the
+      // managed computer's effective team policy used by remote authentication.
+      const normalizedDeviceId = device.deviceId.trim().toLowerCase();
+      if (
+        MANAGED_DEVICE_IDS.has(normalizedDeviceId) &&
+        !authorizedManagedDeviceIds.has(normalizedDeviceId)
+      ) {
+        continue;
+      }
       if (isHiddenHostTransportDeviceId(device.deviceId)) {
         continue;
       }
