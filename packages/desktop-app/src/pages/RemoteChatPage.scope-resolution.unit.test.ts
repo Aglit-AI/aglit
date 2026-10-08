@@ -23,12 +23,14 @@ it('keeps an embedded cross-employee chat unmounted until destination authentica
   const read = jest.fn(async () => true);
   const replace = jest.fn();
   const context = vm.createContext({
-    exports: {}, React, window, useCallback: React.useCallback,
+    exports: {}, React, window, useCallback: React.useCallback, useRef: React.useRef,
     useRemoteRouteStore: () => ({ deviceId: 'B', replaceRoute: replace }),
     useRemoteScopeStore: () => scope,
     matchRemoteRoute: () => ({ page: 'chat', sessionId: 'chat-B' }),
     useChatRouteTarget, resolveChatRouteTarget,
     getRuntimeAPI: () => ({}), readChatRouteSession: read,
+    useWebChatDockStore: Object.assign(() => 'account', { getState: () => ({ accountScopeKey: 'account' }) }),
+    useSessionConversationStore: { getState: () => ({ getConversation: () => null }) },
     ResolvedRemoteChatPage: () => React.createElement('div', null, 'Destination history'),
   });
   vm.runInContext(compiled, context);
@@ -40,7 +42,7 @@ it('keeps an embedded cross-employee chat unmounted until destination authentica
   scope = { ...scope, activeContext: { deviceId: 'B', resolvedAgentId: 'agent-B' } };
   view.rerender(React.createElement(Component, { embeddedPanel: true }));
   await waitFor(() => expect(screen.getByText('Destination history')).toBeTruthy());
-  expect(read).toHaveBeenCalledWith({}, 'chat-B', { deviceId: 'B', agentId: 'agent-B' });
+  expect(read).toHaveBeenCalledWith({}, 'chat-B', { deviceId: 'B', agentId: 'agent-B' }, expect.objectContaining({ account: 'account', onAuthorized: expect.any(Function) }));
   expect(replace).not.toHaveBeenCalled();
   read.mockRejectedValueOnce(Object.assign(new Error('Denied'), { status: 403 }));
   scope = { ...scope, cacheEpoch: 1 };

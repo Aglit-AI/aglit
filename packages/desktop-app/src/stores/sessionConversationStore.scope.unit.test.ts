@@ -41,7 +41,7 @@ const a = {
   sessionId: 'collision',
 };
 const b = { ...a, deviceId: 'device-b' };
-const c = { ...a,  };
+const c = { ...a, agentId: 'agent-c' };
 const conversation = (scope: typeof a, content: string): SessionConversation =>
   ({
     id: scope.sessionId,
@@ -179,7 +179,7 @@ it('resolves a cached employee owner only from exact scope and refuses agent amb
   };
   expect(selectEmployeeConversation(values, a.sessionId, a)?.agentId).toBe(a.agentId);
   expect(
-    selectEmployeeConversation(values, a.sessionId, { ...a,  })
+    selectEmployeeConversation(values, a.sessionId, { deviceId: 'unknown-device' })
   ).toBeNull();
   expect(
     selectEmployeeConversation(
