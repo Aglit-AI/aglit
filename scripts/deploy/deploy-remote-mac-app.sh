@@ -3529,15 +3529,27 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
             ssh_target = None
     if ssh_target:
         try:
-            encoded_command = base64.b64encode(shell_command.encode('utf-8')).decode('ascii')
-            runner = (
-                'import base64, subprocess, sys; '
-                'command = base64.b64decode(sys.argv[1]).decode("utf-8"); '
-                'result = subprocess.run(["/bin/sh", "-lc", command], input=sys.stdin.buffer.read(), '
-                'stdout=sys.stdout.buffer, stderr=sys.stderr.buffer); '
-                'raise SystemExit(result.returncode)'
-            )
-            remote_command = shlex.join(['python3', '-c', runner, encoded_command])
+            # Keep large retention/repair scripts out of SSH's command argument.
+            # Frame the script ahead of the original stdin so binary/secrets input
+            # reaches the requested command unchanged and is never shell-quoted.
+            command_bytes = shell_command.encode('utf-8')
+            framed_input = len(command_bytes).to_bytes(8, 'big') + command_bytes + (input_bytes or b'')
+            runner = """import subprocess, sys
+stream = sys.stdin.buffer
+header = stream.read(8)
+if len(header) != 8:
+    raise SystemExit(125)
+size = int.from_bytes(header, 'big')
+if not 0 < size <= 64 * 1024 * 1024:
+    raise SystemExit(125)
+command = stream.read(size)
+if len(command) != size:
+    raise SystemExit(125)
+result = subprocess.run(["/bin/sh", "-lc", command.decode("utf-8")], input=stream.read(),
+                        stdout=sys.stdout.buffer, stderr=sys.stderr.buffer)
+raise SystemExit(result.returncode)
+"""
+            remote_command = shlex.join(['python3', '-c', runner])
             ssh_result = run(
                 [
                     'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
@@ -3545,7 +3557,7 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                     '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15',
                     '-o', 'ServerAliveCountMax=4', ssh_target, remote_command,
                 ],
-                input_bytes=input_bytes,
+                input_bytes=framed_input,
                 timeout=timeout,
                 check=check,
             )
@@ -8494,15 +8506,27 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
             ssh_target = None
     if ssh_target:
         try:
-            encoded_command = base64.b64encode(shell_command.encode('utf-8')).decode('ascii')
-            runner = (
-                'import base64, subprocess, sys; '
-                'command = base64.b64decode(sys.argv[1]).decode("utf-8"); '
-                'result = subprocess.run(["/bin/sh", "-lc", command], input=sys.stdin.buffer.read(), '
-                'stdout=sys.stdout.buffer, stderr=sys.stderr.buffer); '
-                'raise SystemExit(result.returncode)'
-            )
-            remote_command = shlex.join(['python3', '-c', runner, encoded_command])
+            # Keep large retention/repair scripts out of SSH's command argument.
+            # Frame the script ahead of the original stdin so binary/secrets input
+            # reaches the requested command unchanged and is never shell-quoted.
+            command_bytes = shell_command.encode('utf-8')
+            framed_input = len(command_bytes).to_bytes(8, 'big') + command_bytes + (input_bytes or b'')
+            runner = """import subprocess, sys
+stream = sys.stdin.buffer
+header = stream.read(8)
+if len(header) != 8:
+    raise SystemExit(125)
+size = int.from_bytes(header, 'big')
+if not 0 < size <= 64 * 1024 * 1024:
+    raise SystemExit(125)
+command = stream.read(size)
+if len(command) != size:
+    raise SystemExit(125)
+result = subprocess.run(["/bin/sh", "-lc", command.decode("utf-8")], input=stream.read(),
+                        stdout=sys.stdout.buffer, stderr=sys.stderr.buffer)
+raise SystemExit(result.returncode)
+"""
+            remote_command = shlex.join(['python3', '-c', runner])
             ssh_result = run(
                 [
                     'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
@@ -8510,7 +8534,7 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                     '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15',
                     '-o', 'ServerAliveCountMax=4', ssh_target, remote_command,
                 ],
-                input_bytes=input_bytes,
+                input_bytes=framed_input,
                 timeout=timeout,
                 check=check,
             )
@@ -12311,8 +12335,12 @@ fi
 
 if [[ "$GUEST_TARGET_COUNT" != "0" ]]; then
   recovery_provision_code="$(cat "$ROOT_DIR/scripts/deploy/provision-managed-vm-recovery.py")"
-  printf '%s' "$GUEST_TARGETS_B64" | node "$ROOT_DIR/scripts/deploy/vm-recovery-install-payload.cjs" \
-    | run_host_shell "python3 -c $(shell_quote "$recovery_provision_code")"
+  # Runtime promotion has already succeeded. Recovery scheduling is ancillary:
+  # retain a visible warning without turning a serving release into a failure.
+  if ! printf '%s' "$GUEST_TARGETS_B64" | node "$ROOT_DIR/scripts/deploy/vm-recovery-install-payload.cjs" \
+    | run_host_shell "python3 -c $(shell_quote "$recovery_provision_code")"; then
+    echo "Post-deploy host recovery provisioning deferred; serving release remains promoted." >&2
+  fi
 fi
 trap - ERR
 cleanup_remote_host_stage
