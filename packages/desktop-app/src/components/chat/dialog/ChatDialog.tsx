@@ -2677,6 +2677,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     streamHydrationOpenRef,
     resolvedAgent: agent,
     agentId,
+    deviceId,
     hydrateSessionLiveStreams,
     normalizeSessionId,
     initializeSessionFromConversation,

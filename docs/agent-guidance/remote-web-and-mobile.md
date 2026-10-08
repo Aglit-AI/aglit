@@ -147,3 +147,7 @@ or cache entry. Authorized-scope filtering and authenticated owner validation re
 ## Recent-chat request controls
 
 In remote recent chats, the yellow warning control beside Filters opens the shared pending-requests dialog, with Clarifications first and Tool approvals second. Request inventory uses the authorized original-chat API and remains independent of recent-chat filters. Keep nested dialogs above their parent menu through the shared overlay layer context. Filters remain an anchored popover on mobile and render above the island controls; track anchor and panel resizing as well as viewport movement.
+
+## Recent chat performance
+
+The shared web/mobile WebView history path uses fresh route authorization, a bounded initial transcript, and encrypted local restart snapshots. See [recent chat history cache](recent-chat-history-cache.md) for its request sequence, limits, invalidation, and offline boundary.

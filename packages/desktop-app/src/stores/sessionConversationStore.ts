@@ -3,6 +3,7 @@ import { useWebChatDockStore } from './webChatDockStore';
 import { taskAssignmentSignature, taskMessageSignature } from '../utils/taskAssignmentSignature';
 import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 import { create } from 'zustand';
+import { persistRecentChatSnapshots } from '../utils/recentChatSnapshotCache';
 
 import {
   dedupeSessionMessages,
@@ -318,6 +319,8 @@ const persistConversationCache = (
   if (typeof window === 'undefined' || !conversationCacheStorageKey()) {
     return;
   }
+  const account = useWebChatDockStore.getState().accountScopeKey;
+  if (account) void persistRecentChatSnapshots(account, Object.values(conversations));
   const rankedSessionIds = Object.keys(conversations)
     .filter(sessionId => (conversations[sessionId]?.messages?.length ?? 0) > 0)
     .sort(

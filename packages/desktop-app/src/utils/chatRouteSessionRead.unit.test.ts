@@ -1,8 +1,56 @@
 import { readChatRouteSession } from './chatRouteSessionRead';
 import { resolveChatRouteTarget } from './chatRouteTarget';
+import { readRecentChatSnapshot, deleteRecentChatSnapshot } from './recentChatSnapshotCache';
 
-const scope = {  deviceId: 'device-a', agentId: 'agent-a' };
+jest.mock('./recentChatSnapshotCache', () => ({
+  readRecentChatSnapshot: jest.fn(),
+  deleteRecentChatSnapshot: jest.fn(),
+}));
+
+const scope = { deviceId: 'device-a', agentId: 'agent-a' };
 describe('chat route runtime read adapter', () => {
+  it.each([500, 502, 503, 504])(
+    'recovers from one transient HTTP %s with a fresh permission read',
+    async status => {
+      const getChat = jest
+        .fn()
+        .mockRejectedValueOnce(Object.assign(new Error('Device unavailable'), { status }))
+        .mockResolvedValueOnce({ conversation: { id: 'session', agentId: 'agent-a' } });
+      await expect(readChatRouteSession({ getChat }, 'session', scope)).resolves.toBe(true);
+      expect(getChat).toHaveBeenCalledTimes(2);
+      expect(getChat.mock.calls[1]).toEqual(getChat.mock.calls[0]);
+      expect(getChat.mock.calls[1][4]).toEqual({ revalidateAuthorization: true });
+    }
+  );
+  it('bounds retries and never exposes cached history when the retry is denied', async () => {
+    const cached = {
+      id: 'session',
+      agentId: 'agent-a',
+      messages: [],
+      toolExecutions: [],
+      sessionContext: { deviceId: 'device-a' },
+    };
+    const onAuthorized = jest.fn();
+    const getChat = jest
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('Proxy unavailable'), { status: 502 }))
+      .mockRejectedValueOnce(Object.assign(new Error('Denied'), { status: 403 }));
+    await expect(
+      readChatRouteSession({ getChat }, 'session', scope, {
+        account: 'account-a',
+        cachedConversation: cached as any,
+        onAuthorized,
+      })
+    ).rejects.toThrow('Denied');
+    expect(getChat).toHaveBeenCalledTimes(2);
+    expect(onAuthorized).not.toHaveBeenCalled();
+    expect(deleteRecentChatSnapshot).toHaveBeenCalledWith({
+      account: 'account-a',
+      deviceId: 'device-a',
+      agentId: 'agent-a',
+      sessionId: 'session',
+    });
+  });
   it('revalidates authorization for every read with explicit scope and owner resolution', async () => {
     const getChat = jest
       .fn()
@@ -53,5 +101,120 @@ describe('chat route runtime read adapter', () => {
     await expect(readChatRouteSession({ getChat }, 'session', scope)).rejects.toThrow(
       'Chat unavailable'
     );
+  });
+  it('loads the bounded transcript in the permission read on a cold open', async () => {
+    const conversation = {
+      id: 'session',
+      agentId: 'agent-a',
+      messages: [{ content: 'Latest turn' }],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+    const getChat = jest.fn().mockResolvedValue({ success: true, conversation });
+    const onAuthorized = jest.fn();
+    (readRecentChatSnapshot as jest.Mock).mockResolvedValue(null);
+    await readChatRouteSession({ getChat }, 'session', scope, {
+      account: 'account-a',
+      onAuthorized,
+    });
+    expect(getChat).toHaveBeenCalledTimes(1);
+    expect(getChat.mock.calls[0][2]).toMatchObject({
+      includeMessages: true,
+      includeToolExecutions: true,
+      messageLimit: 40,
+      toolExecutionLimit: 8,
+      includeFullToolData: false,
+    });
+    expect(onAuthorized).toHaveBeenCalledWith({
+      conversation: { ...conversation, sessionContext: { deviceId: 'device-a' } },
+      freshHistory: true,
+    });
+  });
+  it('adopts a durable transcript only after a fresh authorized read and uses current approval state', async () => {
+    const cached = {
+      id: 'session',
+      agentId: 'agent-a',
+      messages: [{ content: 'Cached turn' }],
+      toolExecutions: [],
+      pausedAction: { stale: true },
+      sessionContext: { deviceId: 'device-a' },
+    };
+    (readRecentChatSnapshot as jest.Mock).mockResolvedValue(cached);
+    let complete: (value: unknown) => void;
+    const getChat = jest.fn(
+      () =>
+        new Promise(resolve => {
+          complete = resolve;
+        })
+    ) as any;
+    const onAuthorized = jest.fn();
+    const pending = readChatRouteSession({ getChat }, 'session', scope, {
+      account: 'account-a',
+      onAuthorized,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onAuthorized).not.toHaveBeenCalled();
+    complete!({ conversation: { ...cached, messages: [], pausedAction: null } });
+    await pending;
+    expect(getChat.mock.calls[0][2]).toEqual({
+      includeMessages: false,
+      includeToolExecutions: false,
+    });
+    expect(onAuthorized.mock.calls[0][0]).toMatchObject({
+      freshHistory: false,
+      conversation: { messages: cached.messages, pausedAction: null },
+    });
+  });
+  it.each([401, 403, 404, 410])(
+    'never exposes a cached transcript after HTTP %s and removes its durable copy',
+    async status => {
+      (readRecentChatSnapshot as jest.Mock).mockResolvedValue({
+        id: 'session',
+        agentId: 'agent-a',
+        messages: [],
+        toolExecutions: [],
+        sessionContext: { deviceId: 'device-a' },
+      });
+      const getChat = jest.fn().mockRejectedValue(Object.assign(new Error('Denied'), { status }));
+      const onAuthorized = jest.fn();
+      const pending = readChatRouteSession({ getChat }, 'session', scope, {
+        account: 'account-a',
+        onAuthorized,
+      });
+      if (status === 404) await expect(pending).resolves.toBe(false);
+      else await expect(pending).rejects.toThrow('Denied');
+      expect(onAuthorized).not.toHaveBeenCalled();
+      expect(deleteRecentChatSnapshot).toHaveBeenCalledWith({
+        account: 'account-a',
+        deviceId: 'device-a',
+        agentId: 'agent-a',
+        sessionId: 'session',
+      });
+    }
+  );
+  it('rejects an in-memory snapshot from another employee before deciding which history to fetch', async () => {
+    const onAuthorized = jest.fn();
+    const getChat = jest.fn().mockResolvedValue({
+      conversation: {
+        id: 'session',
+        agentId: 'agent-a',
+        messages: [],
+        toolExecutions: [],
+        sessionContext: {},
+      },
+    });
+    await readChatRouteSession({ getChat }, 'session', scope, {
+      account: 'account-a',
+      cachedConversation: {
+        id: 'session',
+        agentId: 'agent-a',
+        sessionContext: { deviceId: 'device-b' },
+      } as any,
+      onAuthorized,
+    });
+    expect(getChat.mock.calls[0][2].includeMessages).toBe(true);
+    expect(onAuthorized.mock.calls[0][0].conversation.sessionContext.deviceId).toBe('device-a');
   });
 });
