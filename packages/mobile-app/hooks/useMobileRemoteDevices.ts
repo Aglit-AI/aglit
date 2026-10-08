@@ -147,6 +147,12 @@ const normalizeRemoteDesktopDevice = (
   return {
     deviceId,
     deviceName: normalizeDeviceName(device?.deviceName, deviceId),
+    ...(device?.employeeTeam &&
+    typeof device.employeeTeam.id === 'string' &&
+    typeof device.employeeTeam.name === 'string' &&
+    (device.employeeTeam.role === 'Manager' || device.employeeTeam.role === 'IC')
+      ? { employeeTeam: device.employeeTeam }
+      : {}),
     agentEmailBoxes: normalizeAgentEmailBoxes(
       (device as { agentEmailBoxes?: unknown } | null | undefined)?.agentEmailBoxes
     ),
