@@ -48,23 +48,34 @@ export async function readChatRouteSession(
     )
       cached = null;
     const includeHistory = Boolean(history && !cached);
-    const result = await api.getChat(
-      sessionId,
-      null,
-      includeHistory
-        ? {
-            includeMessages: true,
-            includeToolExecutions: true,
-            includeFullToolData: false,
-            messageLimit: 40,
-            messageOffset: 0,
-            toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
-            toolExecutionOffset: 0,
-          }
-        : { includeMessages: false, includeToolExecutions: false },
-      scope.deviceId,
-      { revalidateAuthorization: true }
-    );
+    const read = () =>
+      api.getChat(
+        sessionId,
+        null,
+        includeHistory
+          ? {
+              includeMessages: true,
+              includeToolExecutions: true,
+              includeFullToolData: false,
+              messageLimit: 40,
+              messageOffset: 0,
+              toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
+              toolExecutionOffset: 0,
+            }
+          : { includeMessages: false, includeToolExecutions: false },
+        scope.deviceId,
+        { revalidateAuthorization: true }
+      );
+    let result;
+    try {
+      result = await read();
+    } catch (error) {
+      // A transient device/proxy failure must not strand navigation. Retry one fresh
+      // authorized read; permission denials and missing conversations stay terminal.
+      if (![500, 502, 503, 504].includes((error as { status?: number }).status ?? 0)) throw error;
+      await new Promise(resolve => setTimeout(resolve, 250));
+      result = await read();
+    }
     if (result.success === false || !(result.chat || result.conversation)) {
       throw new Error('Chat unavailable');
     }
