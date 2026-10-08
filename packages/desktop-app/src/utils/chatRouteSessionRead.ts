@@ -48,7 +48,7 @@ export async function readChatRouteSession(
     )
       cached = null;
     const includeHistory = Boolean(history && !cached);
-    const read = (agentId: string | null = null) =>
+    const read = (agentId: string | null = scope.agentId) =>
       api.getChat(
         sessionId,
         agentId,
@@ -70,15 +70,14 @@ export async function readChatRouteSession(
     try {
       result = await read();
     } catch (error) {
-      // Migrated sessions can retain both the original and employee-owned directory.
-      // Resolve that specific ambiguity with the caller's recorded owner. This is still
-      // a fresh authorized read, never permission to expose a cached conversation.
+      // Start with the known owner so migrated copies cannot make the first read
+      // ambiguous. A stale owner hint may still use canonical discovery after 404;
+      // permission denials never fall through to another lookup.
       if (
         scope.agentId &&
-        (error as { status?: number }).status === 500 &&
-        (error as Error).message === 'Ambiguous session ownership; specify agentId'
+        (error as { status?: number }).status === 404
       ) {
-        result = await read(scope.agentId);
+        result = await read(null);
       } else {
         // A transient device/proxy failure must not strand navigation. Retry one fresh
         // authorized read; permission denials and missing conversations stay terminal.
