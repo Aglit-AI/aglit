@@ -385,12 +385,26 @@ export class DurablePendingUserMessageStore {
     );
   }
 
+  private nativeEntry(candidate: { filePath: string; entry: PendingUserMessageEntry }): PendingUserMessageEntry {
+    if (candidate.entry.idempotencyKey) return candidate.entry;
+    // Legacy and scheduled inputs already have a unique durable file identity.
+    // Derive the same key in every generation without rewriting or consuming input.
+    return {
+      ...candidate.entry,
+      idempotencyKey: 'durable-native:' + crypto.createHash('sha256')
+        .update(path.basename(path.dirname(path.dirname(candidate.filePath))))
+        .update('\0')
+        .update(path.basename(candidate.filePath))
+        .digest('hex'),
+    };
+  }
+
   /** The native provider owns human input; tools may inspect availability but never consume it. */
   peekNativeUserEntries(sessionId: string): PendingUserMessageEntry[] {
     return this.readQueuedEntries(sessionId)
       .filter(candidate => !isInternalQueuedMessageSource(candidate.entry.source))
       .map(candidate => {
-        const entry = { ...candidate.entry, nativeDelivery: undefined };
+        const entry = { ...this.nativeEntry(candidate), nativeDelivery: undefined };
         if (entry.idempotencyKey) {
           const marker = this.submissionPath(sessionId, entry.idempotencyKey);
           let receipt:
@@ -433,7 +447,7 @@ export class DurablePendingUserMessageStore {
     boundary: NativeUserSubmissionBoundary
   ): boolean {
     const candidate = this.readQueuedEntries(sessionId).find(
-      candidate => candidate.entry.idempotencyKey === key
+      candidate => this.nativeEntry(candidate).idempotencyKey === key
     );
     if (!candidate) return false;
     if (candidate.entry.message !== message)
@@ -461,7 +475,7 @@ export class DurablePendingUserMessageStore {
   /** Called only after the provider confirms the exact user item in its conversation. */
   acknowledgeNativeUserEntry(sessionId: string, key: string, message: string): void {
     const candidate = this.readQueuedEntries(sessionId).find(
-      candidate => candidate.entry.idempotencyKey === key
+      candidate => this.nativeEntry(candidate).idempotencyKey === key
     );
     if (!candidate) return;
     if (candidate.entry.message !== message)
