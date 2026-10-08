@@ -506,6 +506,9 @@ const chunkPartPrefix = image => `${image.objectKey}.parts`;
 const remoteUploadMacImageChunks = (manifest, image, args = {}) => {
   const target = sshTarget(image);
   if (args['stream-export'] === '1') {
+    if (args['source-only'] !== '1' && args['upload-only'] !== '1') {
+      throw new Error('--stream-export requires --source-only or --upload-only; target restore is a separate operation');
+    }
     const config = { accountId: manifest.accountId, bucket: manifest.bucket,
       token: resolveCloudflareToken(), objectKey: image.objectKey,
       vmName: image.vmName, sourceHost: image.host };

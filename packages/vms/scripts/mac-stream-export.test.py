@@ -2,6 +2,7 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+import subprocess
 import unittest
 
 spec = importlib.util.spec_from_file_location('stream_export', Path(__file__).with_name('mac-stream-export.py'))
@@ -43,6 +44,13 @@ class StreamingArchive(unittest.TestCase):
         module.time.sleep = lambda value: original(min(value, .01))
         try: self.run_capture(corrupt=True)
         finally: module.time.sleep = original
+
+    def test_stream_mode_refuses_implicit_target_restore(self):
+        result = subprocess.run(['node', str(Path(__file__).with_name('vm-images.mjs')),
+                                 'restore', '--device', 'mac', '--via-r2', '--stream-export'],
+                                capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('requires --source-only or --upload-only', result.stderr)
 
 
 if __name__ == '__main__': unittest.main()
