@@ -266,3 +266,17 @@ describe('chat route runtime read adapter', () => {
     expect(onAuthorized.mock.calls[0][0].conversation.sessionContext.deviceId).toBe('device-a');
   });
 });
+
+it('recovers the observed handshake timeout once without revealing unverified history', async () => {
+  const onAuthorized = jest.fn();
+  const conversation = { id: 'session', agentId: 'agent-a', messages: [], toolExecutions: [], sessionContext: { deviceId: 'device-a' } };
+  const getChat = jest.fn().mockRejectedValueOnce(new DOMException('Handshake timed out', 'TimeoutError')).mockResolvedValueOnce({ conversation });
+  await expect(readChatRouteSession({ getChat }, 'session', scope, { account: null, onAuthorized })).resolves.toBe(true);
+  expect(getChat).toHaveBeenCalledTimes(2);
+  expect(onAuthorized).toHaveBeenCalledTimes(1);
+  getChat.mockReset().mockRejectedValue(new DOMException('Handshake timed out', 'TimeoutError'));
+  onAuthorized.mockClear();
+  await expect(readChatRouteSession({ getChat }, 'session', scope, { account: null, onAuthorized })).rejects.toThrow('Handshake timed out');
+  expect(getChat).toHaveBeenCalledTimes(2);
+  expect(onAuthorized).not.toHaveBeenCalled();
+});

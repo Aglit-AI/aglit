@@ -1196,9 +1196,11 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
     typeof window === 'undefined' ? null : matchRemoteRoute(window.location.pathname);
   const identifier = matchedRoute?.page === 'chat' ? matchedRoute.sessionId : null;
   const deviceId = route.deviceId || scope.activeContext?.deviceId || scope.deviceId;
-  const agentId = route.sessionInitAgentId || route.agentId || scope.activeContext?.resolvedAgentId;
+  const agentId = route.sessionInitAgentId || route.agentId ||
+    (scope.activeContext?.deviceId === deviceId ? scope.activeContext.resolvedAgentId : null);
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
-  const key = JSON.stringify([identifier, deviceId, agentId, scope.cacheEpoch, accountScopeKey]);
+  const [retryRevision, setRetryRevision] = useState(0);
+  const key = JSON.stringify([identifier, deviceId, agentId, scope.cacheEpoch, accountScopeKey, retryRevision]);
   const authorizedHistory = useRef<{
     key: string;
     snapshot: AuthorizedChatHistorySnapshot;
@@ -1253,7 +1255,14 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   if (identifier) {
     if (resolution === 'loading') return <div role="status">Loading chat…</div>;
     if (resolution === 'unavailable')
-      return <div role="alert">Chat unavailable. Check the link and your team access.</div>;
+      return (
+        <div role="alert">
+          <p>Chat unavailable. Check the link and your team access.</p>
+          <button type="button" onClick={() => setRetryRevision(value => value + 1)}>
+            Retry loading chat
+          </button>
+        </div>
+      );
   }
   return (
     <ResolvedRemoteChatPage
@@ -1443,7 +1452,13 @@ function ResolvedRemoteChatPage({
     agentId: string;
     deviceId: string;
   } | null>(null);
-  const authenticatedScopeAgentId = resolveAuthenticatedConversationAgentId(
+  const authorizedRouteConversation = routeHistory?.conversation;
+  const authorizedRouteAgentId =
+    authorizedRouteConversation?.id === sessionIdParam &&
+    authorizedRouteConversation.sessionContext?.deviceId === remoteRouteDeviceId
+      ? authorizedRouteConversation.agentId
+      : null;
+  const authenticatedScopeAgentId = authorizedRouteAgentId || resolveAuthenticatedConversationAgentId(
     remoteResolvedContext,
     remoteRouteDeviceId,
     {
@@ -5382,16 +5397,6 @@ function ResolvedRemoteChatPage({
       setIsInitialSessionSnapshotReady(true);
       return;
     }
-    // Owner discovery uses the same authenticated chat read, scoped to this device
-    // and workspace. Never substitute the currently selected employee.
-    if (
-      remoteRouteDeviceId &&
-      remoteResolvedContext?.deviceId !== remoteRouteDeviceId
-    ) {
-      setIsInitialSessionSnapshotLoading(true);
-      setIsInitialSessionSnapshotReady(false);
-      return;
-    }
     const placeholderAgentId = sessionAgentId ?? 'root-agent';
     if (!explicitSessionIdsRef.current.has(sessionIdParam)) {
       console.log('[RemoteChatPage] preload skipped', {
@@ -5448,6 +5453,21 @@ function ResolvedRemoteChatPage({
       setIsInitialSessionSnapshotLoading(false);
       // The route check already fetched this page under current credentials.
       if (routeHistory!.freshHistory) return;
+    }
+
+    // The receipt above already proves access to this exact device/session. Selected
+    // employee metadata may still belong to the previous device during a switch;
+    // it must not hide authorized history or trigger another foreground load.
+    // Reads without a matching receipt still wait for the selected transport scope.
+    if (
+      remoteRouteDeviceId &&
+      remoteResolvedContext?.deviceId !== remoteRouteDeviceId
+    ) {
+      if (!hasMatchingRouteHistory) {
+        setIsInitialSessionSnapshotLoading(true);
+        setIsInitialSessionSnapshotReady(false);
+      }
+      return;
     }
 
     const preloadSnapshot = (previous: SessionConversation | null): SessionConversation => {

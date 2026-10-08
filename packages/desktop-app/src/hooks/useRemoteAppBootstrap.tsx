@@ -1397,7 +1397,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     hasConcreteChatIdentity
   );
   const explicitWorkspaceAssistantAgentId = normalizeExplicitRemoteAgentId(
-    remoteResolvedContext?.resolvedAgentId
+    remoteResolvedContext?.deviceId === effectiveRouteDeviceId
+      ? remoteResolvedContext.resolvedAgentId
+      : null
   );
 
   useEffect(() => {
@@ -1439,8 +1441,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   ]);
 
   const resolvedSessionInitAgentId =
-    firstMeaningfulLabel(explicitRouteAgentId, explicitWorkspaceAssistantAgentId) ||
-    (workspaceReferenceId ? null : ROOT_AGENT_ID);
+    firstMeaningfulLabel(
+      explicitRouteAgentId,
+      hasConcreteChatIdentity ? routeSessionInitAgentId : null,
+      explicitWorkspaceAssistantAgentId
+    ) || (hasConcreteChatIdentity || workspaceReferenceId ? null : ROOT_AGENT_ID);
   const deviceId = effectiveRouteDeviceId;
   const initialView = (routeFromLocation?.matched ? routeFromLocation.page : routeView) as View;
   const localVanityRemoteWorkspaceHost = useMemo(() => isLocalVanityRemoteWorkspaceHost(), []);
