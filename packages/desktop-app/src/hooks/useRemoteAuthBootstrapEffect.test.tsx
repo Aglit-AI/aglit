@@ -1,4 +1,9 @@
 import { renderHook } from '@testing-library/react';
+import { requestMobileRemoteSessionMaterial } from '../utils/mobileEmbed';
+
+jest.mock('../utils/mobileEmbed', () => ({
+  requestMobileRemoteSessionMaterial: jest.fn(async () => false),
+}));
 
 import {
   useRemoteAuthBootstrapEffect,
@@ -6,6 +11,7 @@ import {
 } from './useRemoteAuthBootstrapEffect';
 
 describe('remote bootstrap after an OAuth callback', () => {
+  beforeEach(() => jest.clearAllMocks());
   const initialOptions = (runAuthCheck: () => Promise<void>) => ({
     deviceId: null,
     workspaceReferenceId: null,
@@ -123,19 +129,40 @@ describe('remote bootstrap after an OAuth callback', () => {
     expect(openNormalSignIn).not.toHaveBeenCalled();
   });
 
-  it('preserves the existing mobile readiness gate for ordinary bootstrap', () => {
+  it('requests missing native material for the device and keeps auth gated until it arrives', () => {
     const devicesRequest = jest.fn(async () => undefined);
     const options = {
       ...initialOptions(devicesRequest),
       isOAuthCallbackPending: false,
       isMobileEmbed: true,
+      deviceId: 'employee-iris',
       mobileAuthBootstrapReady: false,
     };
     const hook = renderHook(props => useRemoteAuthBootstrapEffect(props), {
       initialProps: options,
     });
     expect(devicesRequest).not.toHaveBeenCalled();
+    expect(requestMobileRemoteSessionMaterial).toHaveBeenCalledTimes(1);
+    expect(requestMobileRemoteSessionMaterial).toHaveBeenCalledWith('employee-iris');
     hook.rerender({ ...options, mobileAuthBootstrapReady: true });
     expect(devicesRequest).toHaveBeenCalledTimes(1);
+    expect(requestMobileRemoteSessionMaterial).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for the native bridge before requesting credentials', () => {
+    const devicesRequest = jest.fn(async () => undefined);
+    const options = {
+      ...initialOptions(devicesRequest),
+      isOAuthCallbackPending: false,
+      isMobileEmbed: true,
+      mobileBridgeReady: false,
+      mobileAuthBootstrapReady: false,
+    };
+    const hook = renderHook(props => useRemoteAuthBootstrapEffect(props), { initialProps: options });
+    expect(requestMobileRemoteSessionMaterial).not.toHaveBeenCalled();
+    expect(devicesRequest).not.toHaveBeenCalled();
+    hook.rerender({ ...options, mobileBridgeReady: true });
+    expect(requestMobileRemoteSessionMaterial).toHaveBeenCalledTimes(1);
+    expect(devicesRequest).not.toHaveBeenCalled();
   });
 });
