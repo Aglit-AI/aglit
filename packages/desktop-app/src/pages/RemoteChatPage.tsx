@@ -1196,7 +1196,7 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
     typeof window === 'undefined' ? null : matchRemoteRoute(window.location.pathname);
   const identifier = matchedRoute?.page === 'chat' ? matchedRoute.sessionId : null;
   const deviceId = route.deviceId || scope.activeContext?.deviceId || scope.deviceId;
-  const agentId = scope.activeContext?.resolvedAgentId;
+  const agentId = route.sessionInitAgentId || route.agentId || scope.activeContext?.resolvedAgentId;
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const key = JSON.stringify([identifier, deviceId, agentId, scope.cacheEpoch, accountScopeKey]);
   const authorizedHistory = useRef<{

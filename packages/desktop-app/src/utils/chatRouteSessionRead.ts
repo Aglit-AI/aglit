@@ -48,10 +48,10 @@ export async function readChatRouteSession(
     )
       cached = null;
     const includeHistory = Boolean(history && !cached);
-    const read = () =>
+    const read = (agentId: string | null = null) =>
       api.getChat(
         sessionId,
-        null,
+        agentId,
         includeHistory
           ? {
               includeMessages: true,
@@ -70,11 +70,22 @@ export async function readChatRouteSession(
     try {
       result = await read();
     } catch (error) {
-      // A transient device/proxy failure must not strand navigation. Retry one fresh
-      // authorized read; permission denials and missing conversations stay terminal.
-      if (![500, 502, 503, 504].includes((error as { status?: number }).status ?? 0)) throw error;
-      await new Promise(resolve => setTimeout(resolve, 250));
-      result = await read();
+      // Migrated sessions can retain both the original and employee-owned directory.
+      // Resolve that specific ambiguity with the caller's recorded owner. This is still
+      // a fresh authorized read, never permission to expose a cached conversation.
+      if (
+        scope.agentId &&
+        (error as { status?: number }).status === 500 &&
+        (error as Error).message === 'Ambiguous session ownership; specify agentId'
+      ) {
+        result = await read(scope.agentId);
+      } else {
+        // A transient device/proxy failure must not strand navigation. Retry one fresh
+        // authorized read; permission denials and missing conversations stay terminal.
+        if (![500, 502, 503, 504].includes((error as { status?: number }).status ?? 0)) throw error;
+        await new Promise(resolve => setTimeout(resolve, 250));
+        result = await read();
+      }
     }
     if (result.success === false || !(result.chat || result.conversation)) {
       throw new Error('Chat unavailable');
