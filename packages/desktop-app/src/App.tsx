@@ -26,6 +26,7 @@ import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
 import { UniversalChatDock } from './components/chat/multi-chat/UniversalChatDock';
 import { RemoteWorkspaceShellBoundary } from './components/aglit/RemoteWorkspaceShellBoundary';
+import { RemoteEmployeeUnavailable } from './components/aglit/RemoteEmployeeUnavailable';
 import { LocalEmployeeSetupPage } from './components/setup/LocalEmployeeSetupPage';
 import {
   ProviderSetupDialog,
@@ -330,8 +331,8 @@ function RemoteScopedApp() {
         accountScopeKey={dockAccountScopeKey}
       />
     ) : null;
-  const shouldRenderShellForUnavailableDevice =
-    remote.status === 'authenticated' && isSelectedDeviceUnavailableError(remote.error);
+  const selectedEmployeeUnavailable =
+    remote.remoteAuthenticated && isSelectedDeviceUnavailableError(remote.error);
   const shouldRedirectBrowserHostedRemoteLogin =
     !isElectronDesktopContext() &&
     typeof window !== 'undefined' &&
@@ -350,7 +351,7 @@ function RemoteScopedApp() {
     return <RemoteTwoFactorPage onComplete={remote.onTwoFactorComplete} />;
   }
 
-  if (remote.status === 'error') {
+  if (remote.status === 'error' && !selectedEmployeeUnavailable) {
     return (
       <>
         <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-[#fbfbfc] px-6 text-neutral-950">
@@ -410,30 +411,26 @@ function RemoteScopedApp() {
     </>
   );
 
-  // Account UI stays mounted during employee bootstrap. Runtime readiness remains
-  // false until the new scope passes auth; login/2FA/error gates still replace it.
+  // Keep navigation available when employee bootstrap fails. Only the recovery
+  // surface is mounted for an unavailable employee; runtime authorization is unchanged.
   return (
     <RemoteWorkspaceShellBoundary
       status={remote.status}
       remoteAuthenticated={remote.remoteAuthenticated}
+      deviceUnavailable={selectedEmployeeUnavailable}
+      unavailableFallback={
+        <RemoteEmployeeUnavailable
+          devices={remote.remoteHeaderDevices}
+          selectedDeviceId={remote.remoteHeaderSelectedDeviceId}
+          onSelect={remote.onSelectRemoteHeaderDevice}
+          onRefresh={remote.onRefreshRemoteHeaderDevices}
+          onRetry={remote.onRetry}
+        />
+      }
       fallback={bootstrapFallback}
     >
       <AppShell remoteScoped={true} />
       {retainedChatDock}
-      {shouldRenderShellForUnavailableDevice && remote.error ? (
-        <div className="pointer-events-none fixed inset-x-0 top-0 z-[70] flex justify-center p-4">
-          <div className="pointer-events-auto flex max-w-lg items-center gap-3 rounded-lg border border-amber-500/40 bg-amber-950/90 px-4 py-3 text-sm text-amber-100 shadow-lg">
-            <span>{remote.error}</span>
-            <button
-              type="button"
-              className="shrink-0 rounded-md border border-amber-300/40 px-2.5 py-1.5 font-medium hover:bg-amber-100/10"
-              onClick={remote.onRetry}
-            >
-              Retry
-            </button>
-          </div>
-        </div>
-      ) : null}
     </RemoteWorkspaceShellBoundary>
   );
 }
