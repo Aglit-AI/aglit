@@ -3513,15 +3513,6 @@ export const TasksPage = React.memo(function TasksPage() {
             <div className="aglit-tasks-actions relative flex min-w-0 flex-wrap items-center gap-1.5 lg:gap-2">
               <button
                 type="button"
-                onClick={() => setNewTaskDialogOpen(true)}
-                disabled={!employeeDirectory.ready || creatingTask}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-neutral-950 px-3 text-sm font-medium text-white shadow-sm hover:bg-neutral-800 disabled:opacity-50 sm:h-10"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                New task
-              </button>
-              <button
-                type="button"
                 onClick={() => setMobileTaskSearchOpen(open => !open)}
                 className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm transition lg:hidden ${
                   mobileTaskSearchOpen || taskSearch
