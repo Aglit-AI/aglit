@@ -15,6 +15,7 @@ const path = require('path');
 const os = require('os');
 const { resolveDesktopReleaseStorage, stageR2DesktopRelease } = require('../../../scripts/deploy/desktop-release-storage.cjs');
 const { hasReleaseArtifacts } = require('../../../scripts/deploy/release-artifact-retention.cjs');
+const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const {
   assertGeneratedOutputsExcludedFromGit,
   knownDeployDeveloperCaches,
@@ -6450,14 +6451,15 @@ function materializeNpmPackageFromSpec({ packageName, spec, tempRoots }) {
 
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-runtime-package-'));
   tempRoots.push(tempRoot);
-  const packResult = spawnSync('npm', ['pack', npmTarget, '--pack-destination', tempRoot], {
+  const npm = nativePackageManager('npm');
+  const packResult = spawnSync(npm.executable, [...npm.args, 'pack', npmTarget, '--pack-destination', tempRoot], {
     cwd: REPO_ROOT,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (packResult.status !== 0) {
     throw new Error(
-      `Failed to download runtime package ${packageName} (${npmTarget}):\n${packResult.stderr || packResult.stdout}`
+      `Failed to download runtime package ${packageName} (${npmTarget}):\n${packResult.error?.message || packResult.stderr || packResult.stdout}`
     );
   }
 
@@ -10772,6 +10774,8 @@ function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
     'scripts/deploy/managed-macos-tcc.py',
     'scripts/deploy/managed-chrome-extension-version.cjs',
     'scripts/deploy/release-artifact-retention.cjs',
+    ...(spawnSync('git', ['cat-file', '-e', `${revision}:scripts/deploy/native-package-manager.cjs`], { cwd: repoRoot, stdio: 'ignore' }).status === 0
+      ? ['scripts/deploy/native-package-manager.cjs'] : []),
     'scripts/deploy/managed-macos-deploy-retention.py',
     'scripts/deploy/managed-production-access.cjs',
     'scripts/deploy/cloudflare-deploy-auth.cjs',
@@ -11052,7 +11056,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
 
     log(`Materialized committed deploy source ${sourceCommit} at ${sourceRoot}.`);
     log(`Committed-source manifest: ${manifestPath}`);
-    const pnpmExecutable = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+    const pnpm = nativePackageManager('pnpm');
     const canUseScopedRuntimeOnlyBuild =
       args.includes('--managed-unpacked-runtime-only') &&
       isManagedUnpackedRuntimeOnlyEligible(changedFiles);
@@ -11077,8 +11081,9 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       fs.rmSync(disposableStoreRoot, { recursive: true, force: true });
       try {
         execFileSync(
-          pnpmExecutable,
+          pnpm.executable,
           [
+            ...pnpm.args,
             'install',
             '--prefer-offline',
             '--frozen-lockfile',
@@ -12056,6 +12061,7 @@ function supportsManagedDeploymentEntry({ platform, buildOnly, managedOs }) {
 
 module.exports = {
   supportsManagedDeploymentEntry,
+  prepareManagedWindowsFastPayload,
   findLatestCompletedCommittedSourceCommit,
   managedDeviceKvSyncArgs,
   releaseLocalHeavyDeployLease,
