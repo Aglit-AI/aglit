@@ -59,6 +59,17 @@ const json = (body: unknown, status = 200) =>
 const auth = (sessionToken: string) =>
   json({ authenticated: true, sessionToken, serverEncryptionPublicKey: 'cHVibGlj' });
 
+it('decrypts an encrypted failure before exposing its status and recovery reason', async () => {
+  fetcher.mockResolvedValueOnce(auth('token')).mockResolvedValueOnce(json({
+    encrypted: true,
+    decoded: { error: 'Ambiguous session ownership; specify agentId' },
+  }, 500));
+  await expect(requestScopedRemoteJson({ deviceId: 'mike' }, '/chats/standup?deviceId=mike', 'GET', undefined))
+    .rejects.toMatchObject({ status: 500, message: 'Ambiguous session ownership; specify agentId',
+      body: { error: 'Ambiguous session ownership; specify agentId' } });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
 let fetcher: jest.Mock;
 let oldFetch: typeof fetch;
 let oldWindow: unknown;
