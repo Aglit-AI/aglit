@@ -3,7 +3,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useChatRouteTarget } from '../hooks/useChatRouteTarget';
 import { resolveChatRouteTarget } from '../utils/chatRouteTarget';
 
@@ -23,7 +23,7 @@ it('keeps an embedded cross-employee chat unmounted until destination authentica
   const read = jest.fn(async () => true);
   const replace = jest.fn();
   const context = vm.createContext({
-    exports: {}, React, window, useCallback: React.useCallback, useRef: React.useRef,
+    exports: {}, React, window, useCallback: React.useCallback, useRef: React.useRef, useState: React.useState,
     useRemoteRouteStore: () => ({ deviceId: 'B', replaceRoute: replace }),
     useRemoteScopeStore: () => scope,
     matchRemoteRoute: () => ({ page: 'chat', sessionId: 'chat-B' }),
@@ -49,4 +49,9 @@ it('keeps an embedded cross-employee chat unmounted until destination authentica
   view.rerender(React.createElement(Component, { embeddedPanel: true }));
   await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Chat unavailable'));
   expect(screen.queryByText('Destination history')).toBeNull();
+  const previousReads = read.mock.calls.length;
+  fireEvent.click(screen.getByRole('button', { name: 'Retry loading chat' }));
+  await waitFor(() => expect(screen.getByText('Destination history')).toBeTruthy());
+  expect(read).toHaveBeenCalledTimes(previousReads + 1);
+  expect(replace).not.toHaveBeenCalled();
 });

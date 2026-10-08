@@ -81,7 +81,11 @@ export async function readChatRouteSession(
       } else {
         // A transient device/proxy failure must not strand navigation. Retry one fresh
         // authorized read; permission denials and missing conversations stay terminal.
-        if (![500, 502, 503, 504].includes((error as { status?: number }).status ?? 0)) throw error;
+        const failure = error as { status?: number; name?: string };
+        if (
+          ![500, 502, 503, 504].includes(failure.status ?? 0) &&
+          failure.name !== 'TimeoutError'
+        ) throw error;
         await new Promise(resolve => setTimeout(resolve, 250));
         result = await read();
       }

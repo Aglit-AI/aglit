@@ -26,7 +26,7 @@ const compiled = ts.transpileModule(`module.exports = ${callback!.getText(source
   compilerOptions: { module: ts.ModuleKind.CommonJS },
 }).outputText;
 
-const createPreload = (freshHistory: boolean, deviceId = 'device-a', audit = false) => {
+const createPreload = (freshHistory: boolean, deviceId = 'device-a', audit = false, resolvedDeviceId: string | null = 'device-a') => {
   const conversation = {
     id: 'session',
     agentId: 'agent-a',
@@ -48,7 +48,7 @@ const createPreload = (freshHistory: boolean, deviceId = 'device-a', audit = fal
     sessionIdParam: 'session',
     remoteRouteDeviceId: 'device-a',
     authenticatedScopeAgentId: 'agent-a',
-    remoteResolvedContext: { deviceId: 'device-a' },
+    remoteResolvedContext: resolvedDeviceId ? { deviceId: resolvedDeviceId } : null,
     explicitSessionIdsRef: { current: new Set(['session']) },
     isAuthenticated: true,
     agentId: 'agent-a',
@@ -136,3 +136,30 @@ it.each([
     cleanup?.();
   }
 );
+
+it.each([null, 'device-b'])('shows freshly authorized history before selected employee metadata resolves (%s)', resolvedDeviceId => {
+  const preload = createPreload(true, 'device-a', false, resolvedDeviceId);
+  preload.run();
+  expect(preload.getChat).not.toHaveBeenCalled();
+  expect(preload.setSnapshot.mock.calls[0]?.[0].messages[0].content).toBe('History');
+  expect(preload.setReady).toHaveBeenLastCalledWith(true);
+  expect(preload.setLoading).toHaveBeenLastCalledWith(false);
+});
+
+it('keeps a reauthorized cached page visible while metadata refresh waits for the new employee', () => {
+  const preload = createPreload(false, 'device-a', false, 'device-b');
+  preload.run();
+  expect(preload.setSnapshot.mock.calls[0]?.[0].messages[0].content).toBe('History');
+  expect(preload.setReady).toHaveBeenLastCalledWith(true);
+  expect(preload.setLoading).toHaveBeenLastCalledWith(false);
+  expect(preload.getChat).not.toHaveBeenCalled();
+});
+
+it('does not expose a receipt for another device while selected metadata is unavailable', () => {
+  const preload = createPreload(true, 'device-b', false, null);
+  preload.run();
+  expect(preload.setSnapshot).not.toHaveBeenCalled();
+  expect(preload.setReady).toHaveBeenLastCalledWith(false);
+  expect(preload.setLoading).toHaveBeenLastCalledWith(true);
+  expect(preload.getChat).not.toHaveBeenCalled();
+});
