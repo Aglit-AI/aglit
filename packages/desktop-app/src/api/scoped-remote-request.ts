@@ -31,15 +31,18 @@ function publicHeaders(): Record<string, string> {
   return headers;
 }
 
-async function responsePayload(response: Response): Promise<any> {
+async function responsePayload(response: Response, aesKey?: Uint8Array): Promise<any> {
   if (response.status === 204) return undefined;
   const body = await response.json().catch(() => null);
   if (!response.ok) {
+    const failure = aesKey && isRemoteSessionEncryptedPayload(body)
+      ? decryptRemoteSessionPayload(aesKey, body)
+      : body;
     throw Object.assign(
-      new Error(body?.message || body?.error || `Request failed (${response.status})`),
+      new Error(failure?.message || failure?.error || `Request failed (${response.status})`),
       {
         status: response.status,
-        body,
+        body: failure,
       }
     );
   }
@@ -246,7 +249,7 @@ async function requestScopedRemote<T>(
       !response.headers.get('content-type')?.includes('json'))
   )
     return response as T;
-  const result = await responsePayload(response);
+  const result = await responsePayload(response, session.aesKey);
   if (assetRead && !isRemoteSessionEncryptedPayload(result)) {
     throw new Error('Unencrypted asset response refused');
   }
