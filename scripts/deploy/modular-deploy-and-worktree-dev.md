@@ -281,6 +281,29 @@ deletion. The supervisor's normal reaper owns retirement and completion. Fresh
 signed artifacts and per-device serving/resource measurements remain required;
 these source changes alone establish no measured deploy-time reduction.
 
+## Read-only list streams and retirement
+
+A fresh authenticated Agle drain observation reported zero provider invocations,
+WebRTC sessions, unknown provider linkages and active task runs in both retained
+draining generations. That narrows diagnosis but does not prove which supervisor
+connection or ownership gate retained them. Evidence:
+`/private/tmp/aglit-local-generation-drain-counts-20261009.json`.
+
+The supervisor now tracks confirmed HTTP 200 `text/event-stream` responses for
+GET `/chats/active` (including its remote-access API prefix). After the ordinary
+grace/provider/peer/pin gates, it ends those list streams only when all remaining
+connections belong to that list and the promoted generation is healthy. The UI
+already reconnects list subscriptions and retains the last snapshot meanwhile.
+Other HTTP requests, provider streams, session-event streams and WebSockets
+still finish naturally. Stream ownership survives controller service adoption;
+response finish/close releases tracking idempotently. Native retirement retains
+its existing ownership and deletion checks.
+
+Focused execution covered the actual proxy with temporary owned HTTP listeners,
+actual reaper retention gates and classifier exclusions. Temporary listeners and
+sockets were closed. No production process was stopped, and no live RAM saving
+or old-generation retirement is claimed before deployment and fresh measurement.
+
 ## Next measurements and implementation
 
 - Mac phase events identify payload creation, baseline/preflight, guest staging,
