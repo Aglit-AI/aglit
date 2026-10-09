@@ -267,9 +267,19 @@ authorizes deletion of an old owner.
 The normal reaper completes pending cleanup after verified retirement and live
 routing checks. Publisher reconciliation is awaited before serving completion;
 the request does not leave promotion work running when a controller handoff
-starts. Existing adapters do not yet negotiate the new mode, so no deploy timing
-reduction is claimed for this contract alone. It needs fresh signed artifacts,
-adapter capability negotiation and per-device serving/resource measurements.
+starts. Both Mac adapters negotiate this capability from authenticated status and
+request serving completion only on supporting controllers. They read the expected
+commit/fingerprint before the staged path is consumed, then require the fresh
+persisted proof, exact main/remote endpoint identities and a second authenticated
+snapshot retaining the same owner. A timeout can recover through that evidence;
+arbitrary HTTP errors and explicit serving rejection remain failures. Promotion
+is submitted at most once. Older controllers retain the completed-cleanup gate.
+
+While cleanup is pending, the adapter preserves existing retention markers and
+rollback owners. It does not forge a completed receipt or authorize generation
+deletion. The supervisor's normal reaper owns retirement and completion. Fresh
+signed artifacts and per-device serving/resource measurements remain required;
+these source changes alone establish no measured deploy-time reduction.
 
 ## Next measurements and implementation
 
