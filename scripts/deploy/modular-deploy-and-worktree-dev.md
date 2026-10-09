@@ -168,6 +168,40 @@ These are baseline checks, not new rollout or user-tool acceptance evidence.
 Mike and Milly retain pending cleanup receipts; Brian's receipt was complete.
 Evidence: `/private/tmp/aglit-{mike-serving-ssh-before,milly-serving-before,brian-serving-before}-20261009.json`.
 
+## Physical host and guest memory evidence
+
+Use `node scripts/dev/sample-host-guest-memory.js --host user@physical-host`
+for one bounded pair of macOS host/guest measurements (15 seconds by default;
+`--interval-ms` accepts 1–60 seconds). It reads VM counters and memory/pressure
+totals over existing SSH, reports interval swap/pageout byte rates, and rejects
+missing metrics. Counter resets produce null rates, not negative or zero activity.
+It starts no servers and does not purge memory, stop processes or change VMs.
+
+On Agle's physical host, hardware RAM is 16 GiB and the running `dev-base` VM is
+allocated 14 GiB (`Memory: 14336`, eight vCPUs). Both host and guest reported
+macOS warning pressure. The Virtualization XPC's vmmap physical-footprint counter
+was 14 GiB; that counter is not a resident-RAM measurement and can account for
+compressed/paged memory. Do not add it to summed process RSS.
+
+In the first 15.265-second window, physical-host swap occupancy increased from
+8,232.19 to 8,309.31 MiB, with 5.576 MiB/s swap-out and 0.372 MiB/s swap-in.
+The guest held 1,715.19 MiB swap occupancy, with zero swap-out and 0.004 MiB/s
+swap-in. A second 15.24-second window using the reusable sampler showed zero
+swap-out and 0.287 MiB/s swap-in on the host. Paging is bursty; neither window
+establishes a sustained rate or an exact cause/duration for earlier deploy delays.
+Guest-only samples miss this physical-host pressure.
+
+A fresh non-force supervisor reap retained both old Agle generations and preserved
+the active generation. The exact retention blocker is not exposed in current
+status; zero pins alone is insufficient proof of retirement safety. No forced
+retirement, VM resize/restart, app termination or dev-stack shutdown occurred.
+Any future VM sizing change needs measured workload headroom and coordinated
+maintenance; lowering guest RAM blindly may move paging into the guest.
+
+Evidence: `/private/tmp/aglit-host-guest-memory-sample-20261009.json`,
+`/private/tmp/aglit-host-guest-reusable-sample-20261009.json` and
+`/private/tmp/aglit-local-safe-reap-20261009.json`.
+
 ## Next measurements and implementation
 
 - Mac phase events identify payload creation, baseline/preflight, guest staging,
