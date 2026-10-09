@@ -84,6 +84,8 @@ interface SessionHistoryState {
   lastScanTime: Date | null;
   totalCount: number;
   hasMore: boolean;
+  /** Backend rows consumed, before hidden-row filtering or deduplication. */
+  nextOffset: number;
   loadRecentConversations: (
     limit?: number,
     agentId?: string,
@@ -183,6 +185,7 @@ function persistRemoteRecents(
     summaries: P1ChatConversationSummary[];
     totalCount: number;
     hasMore: boolean;
+    nextOffset: number;
     lastScanTime: Date | null;
   }
 ) {
@@ -195,6 +198,7 @@ function persistRemoteRecents(
         summaries: data.summaries,
         totalCount: data.totalCount,
         hasMore: data.hasMore,
+        nextOffset: data.nextOffset,
         lastScanTime: data.lastScanTime ? data.lastScanTime.toISOString() : null,
         savedAt: Date.now(),
       })
@@ -210,6 +214,7 @@ function loadPersistedRemoteRecents(
   summaries: P1ChatConversationSummary[];
   totalCount: number;
   hasMore: boolean;
+  nextOffset: number;
   lastScanTime: Date | null;
 } | null {
   if (!deviceId || !getRemoteRuntime().authReady || !getRemoteUserEmail()) return null;
@@ -227,6 +232,9 @@ function loadPersistedRemoteRecents(
     return {
       summaries,
       totalCount: typeof parsed.totalCount === 'number' ? parsed.totalCount : summaries.length,
+      nextOffset: typeof parsed.nextOffset === 'number' && Number.isFinite(parsed.nextOffset)
+        ? Math.max(0, parsed.nextOffset)
+        : summaries.length,
       hasMore: !!parsed.hasMore,
       lastScanTime: parsed.lastScanTime ? new Date(parsed.lastScanTime) : null,
     };
@@ -388,6 +396,7 @@ const loadRecentConversationSummaries = async (
   totalCount: number;
   lastScanTime: Date | null;
   hasMore: boolean;
+  nextOffset: number;
 }> => {
   if (shouldSuppressRemoteHistory()) {
     return {
@@ -395,6 +404,7 @@ const loadRecentConversationSummaries = async (
       totalCount: 0,
       lastScanTime: null,
       hasMore: false,
+      nextOffset: 0,
     };
   }
   const isRemote = isRemoteChatMode();
@@ -404,6 +414,7 @@ const loadRecentConversationSummaries = async (
       totalCount: 0,
       lastScanTime: null,
       hasMore: false,
+      nextOffset: 0,
     };
   }
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
@@ -418,7 +429,7 @@ const loadRecentConversationSummaries = async (
         target.deviceId === options.employeeScope.deviceId
     );
     if (!targets.length)
-      return { summaries: [], totalCount: 0, hasMore: false, lastScanTime: new Date() };
+      return { summaries: [], totalCount: 0, hasMore: false, nextOffset: 0, lastScanTime: new Date() };
     const results = await Promise.allSettled(
       targets.map(target =>
         recentDeviceRequests.run(
@@ -495,16 +506,19 @@ const loadRecentConversationSummaries = async (
     if (!pages.length) throw new Error('Recent chats could not be loaded from accessible devices');
     const summaries = pages
       .flatMap(page => page.summaries)
-      .filter(summary => !isInternalHiddenConversationId(summary.id))
       .sort((a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime());
+    const consumedPage = summaries.slice(normalizedOffset, normalizedOffset + limit);
     return {
-      summaries: summaries.slice(normalizedOffset, normalizedOffset + limit),
+      summaries: consumedPage.filter(summary => !isInternalHiddenConversationId(summary.id)),
+      nextOffset: normalizedOffset + consumedPage.length,
       defaultSummaries: pages.flatMap(page => page.defaultSummaries),
       totalCount: pages.reduce(
         (count, page) => count + (page.totalCount ?? page.summaries.length),
         0
       ),
-      hasMore: summaries.length > normalizedOffset + limit || pages.some(page => page.hasMore),
+      hasMore:
+        consumedPage.length > 0 &&
+        (summaries.length > normalizedOffset + limit || pages.some(page => page.hasMore)),
       lastScanTime: new Date(),
     };
   }
@@ -560,6 +574,7 @@ const loadRecentConversationSummaries = async (
 
   return {
     summaries,
+    nextOffset: normalizedOffset + sourceItems.length,
     defaultSummaries: (data.defaultSummaries ?? [])
       .map(item => normalizeSummary(item))
       .filter(
@@ -569,11 +584,12 @@ const loadRecentConversationSummaries = async (
     totalCount: typeof data.totalCount === 'number' ? data.totalCount : summaries.length,
     lastScanTime: data.lastScanTime ? new Date(data.lastScanTime) : null,
     hasMore:
-      typeof data.hasMore === 'boolean'
+      sourceItems.length > 0 &&
+      (typeof data.hasMore === 'boolean'
         ? data.hasMore
         : typeof data.totalCount === 'number'
-          ? normalizedOffset + summaries.length < data.totalCount
-          : false,
+          ? normalizedOffset + sourceItems.length < data.totalCount
+          : false),
   };
 };
 
@@ -625,6 +641,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
   lastScanTime: null,
   totalCount: 0,
   hasMore: true,
+  nextOffset: 0,
 
   loadRecentConversations: async (
     limit = 10,
@@ -660,6 +677,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         if (seeded && seeded.summaries.length > 0) {
           set({
             summaries: seeded.summaries,
+            nextOffset: seeded.nextOffset,
             totalCount: seeded.totalCount,
             hasMore: seeded.hasMore,
             lastScanTime: seeded.lastScanTime,
@@ -713,7 +731,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       set({
         loading: true,
         ...(recentConversationsActiveScopeKey !== scopeKey
-          ? { summaries: [], defaultSummaries: [], totalCount: 0 }
+          ? { summaries: [], defaultSummaries: [], totalCount: 0, nextOffset: 0 }
           : {}),
       });
       return cached.promise!;
@@ -763,7 +781,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       set({
         loading: true,
         ...(recentConversationsActiveScopeKey !== scopeKey
-          ? { summaries: [], defaultSummaries: [], totalCount: 0 }
+          ? { summaries: [], defaultSummaries: [], totalCount: 0, nextOffset: 0 }
           : {}),
       });
       try {
@@ -816,6 +834,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             totalCount: shouldPreserveRemoteRows ? state.totalCount : data.totalCount,
             lastScanTime: data.lastScanTime,
             hasMore: shouldPreserveRemoteRows ? state.hasMore : data.hasMore,
+            nextOffset: shouldPreserveRemoteRows ? state.nextOffset : data.nextOffset,
             loading: false,
           };
         });
@@ -827,6 +846,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             defaultSummaries: snapshot.defaultSummaries,
             totalCount: snapshot.totalCount,
             hasMore: snapshot.hasMore,
+            nextOffset: snapshot.nextOffset,
             lastScanTime: snapshot.lastScanTime,
           };
         }
@@ -841,6 +861,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
               summaries: final.summaries,
               totalCount: final.totalCount,
               hasMore: final.hasMore,
+              nextOffset: final.nextOffset,
               lastScanTime: final.lastScanTime,
             });
             console.log('[sessionHistoryStore] persisted remote recents', {
@@ -966,6 +987,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         summaries: persisted.summaries,
         totalCount: persisted.totalCount,
         hasMore: persisted.hasMore,
+        nextOffset: persisted.nextOffset,
         lastScanTime: persisted.lastScanTime,
       });
       return true;

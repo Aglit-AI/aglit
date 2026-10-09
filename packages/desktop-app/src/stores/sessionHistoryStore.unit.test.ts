@@ -125,6 +125,70 @@ describe('sessionHistoryStore remote recents', () => {
     window.history.replaceState(null, '', '/remote-access/devices/device-old');
   });
 
+  it('advances past a consumed hidden page to a later visible match', async () => {
+    fetchJsonMock.mockImplementation(async (_method, requestPath) => {
+      const offset = Number(new URL(requestPath, 'https://example.test').searchParams.get('offset'));
+      return { ...makeChatResponse(offset === 0 ? 'resume-helper' : 'later-match'), totalCount: 2, hasMore: offset === 0 };
+    });
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    await useSessionHistoryStore.getState().loadRecentConversations(1);
+    expect(useSessionHistoryStore.getState().summaries).toEqual([]);
+    expect(useSessionHistoryStore.getState().nextOffset).toBe(1);
+    await useSessionHistoryStore.getState().loadRecentConversations(1, undefined, useSessionHistoryStore.getState().nextOffset);
+    expect(useSessionHistoryStore.getState().summaries[0].id).toBe('later-match');
+    expect(useSessionHistoryStore.getState().hasMore).toBe(false);
+    expect(fetchJsonMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('advances cumulative scoped history before hiding consumed rows', async () => {
+    mockedAccountAuthenticated = true;
+    mockedAccountDevices = [{ deviceId: 'mike', managedWorkspaces: [{}] }];
+    const rows = [makeChatResponse('resume-helper').summaries[0], { ...makeChatResponse('later-match').summaries[0], lastActivity: '2026-06-03T00:00:00.000Z' }];
+    requestRuntimeApiMock.mockImplementation(async options => ({ ok: true, json: async () => ({ summaries: rows.slice(0, options.query.limit), totalCount: 2, hasMore: options.query.limit < 2 }) }));
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    const load = useSessionHistoryStore.getState().loadRecentConversations;
+    const selected = { employeeScope: { deviceId: 'mike' } };
+    await load(1, undefined, 0, selected);
+    expect(useSessionHistoryStore.getState()).toMatchObject({ summaries: [], nextOffset: 1, hasMore: true });
+    await load(1, undefined, useSessionHistoryStore.getState().nextOffset, selected);
+    expect(useSessionHistoryStore.getState().summaries[0].id).toBe('later-match');
+    expect(useSessionHistoryStore.getState()).toMatchObject({ nextOffset: 2, hasMore: false });
+    expect(requestRuntimeApiMock.mock.calls.map(([options]) => [options.query.deviceId, options.query.limit, options.query.offset])).toEqual([['mike', 1, 0], ['mike', 2, 0]]);
+  });
+
+  it('counts duplicate backend rows as consumed and stops a non-advancing empty page', async () => {
+    fetchJsonMock.mockResolvedValueOnce({ ...makeChatResponse('first'), hasMore: true })
+      .mockResolvedValueOnce({ ...makeChatResponse('first'), hasMore: true })
+      .mockResolvedValueOnce({ summaries: [], totalCount: 5, hasMore: true });
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    const load = useSessionHistoryStore.getState().loadRecentConversations;
+    await load(1);
+    await load(1, undefined, useSessionHistoryStore.getState().nextOffset);
+    expect(useSessionHistoryStore.getState()).toMatchObject({ nextOffset: 2 });
+    expect(useSessionHistoryStore.getState().summaries).toHaveLength(1);
+    await load(1, undefined, useSessionHistoryStore.getState().nextOffset);
+    expect(useSessionHistoryStore.getState()).toMatchObject({ nextOffset: 2, hasMore: false, loading: false });
+    expect(fetchJsonMock.mock.calls.map(([, requestPath]) => Number(new URL(requestPath, 'https://example.test').searchParams.get('offset')))).toEqual([0, 1, 2]);
+  });
+
+  it('reaches the later applicable-filter match after a whole page has no visible matches', async () => {
+    const { DEFAULT_RECENT_CHAT_FILTERS, matchesRecentChatFilters } = await import('../components/recentChatFilters');
+    const filters = { ...DEFAULT_RECENT_CHAT_FILTERS, tag: 'wanted' };
+    fetchJsonMock.mockImplementation(async (_method, requestPath) => {
+      const offset = Number(new URL(requestPath, 'https://example.test').searchParams.get('offset'));
+      return { ...makeChatResponse(offset === 0 ? 'no-match' : 'later-match'), totalCount: 2, hasMore: offset === 0 };
+    });
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    const load = useSessionHistoryStore.getState().loadRecentConversations;
+    const visible = () => useSessionHistoryStore.getState().summaries.filter(row => matchesRecentChatFilters(row, false, { tags: row.id === 'later-match' ? ['wanted'] : [] }, filters, '2026-06-01'));
+    await load(1);
+    expect(visible()).toEqual([]);
+    await load(1, undefined, useSessionHistoryStore.getState().nextOffset);
+    expect(visible().map(row => row.id)).toEqual(['later-match']);
+    expect(useSessionHistoryStore.getState().hasMore).toBe(false);
+    expect(fetchJsonMock).toHaveBeenCalledTimes(2);
+  });
+
   it('reconciles fresh history when no Recent Chats dialog is mounted', async () => {
     fetchJsonMock.mockResolvedValue(makeChatResponse('fresh-chat'));
     const { useSessionHistoryStore } = await import('./sessionHistoryStore');

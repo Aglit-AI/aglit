@@ -53,3 +53,87 @@ it('does not fetch history pages while showing search results', () => {
     check({ scrollTop: 0, scrollHeight: 400, clientHeight: 500 }, true)
   ).not.toHaveBeenCalled();
 });
+
+function historyLoader(overrides: Record<string, unknown> = {}) {
+  let node: ts.Node | undefined;
+  const find = (candidate: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(candidate) &&
+      candidate.name.getText(source) === 'handleLoadMoreHistory' &&
+      candidate.initializer &&
+      ts.isCallExpression(candidate.initializer)
+    )
+      node = candidate.initializer.arguments[0];
+    ts.forEachChild(candidate, find);
+  };
+  find(source);
+  const fetchSummaries = jest.fn(async () => true);
+  const context = vm.createContext({
+    module: { exports: null },
+    includeRecentHistory: true,
+    hasMore: true,
+    historyFetchInFlightRef: { current: false },
+    isLoadingMoreHistory: false,
+    summaries: [],
+    nextHistoryOffset: 10,
+    recentConversationsIdentityKey: 'mike',
+    remoteAccountLabel: 'one@aglit.ai',
+    lastHistoryPageAttemptRef: { current: null },
+    setIsLoadingMoreHistory: jest.fn(),
+    RECENT_CONVERSATIONS_PAGE_SIZE: 10,
+    fetchSummaries,
+    ...overrides,
+  });
+  vm.runInContext(
+    ts.transpileModule(`module.exports = ${node!.getText(source)};`, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS },
+    }).outputText,
+    context
+  );
+  return { context, fetchSummaries, load: context.module.exports as () => Promise<void> };
+}
+
+it('continues after a no-visible-match page using the consumed offset', async () => {
+  const { load, fetchSummaries } = historyLoader();
+  await load();
+  expect(fetchSummaries).toHaveBeenCalledWith(10, 10);
+});
+
+it('bounds duplicate automatic requests while pending and after an unchanged page', async () => {
+  let resolve!: () => void;
+  const fetchSummaries = jest.fn(
+    () =>
+      new Promise<void>(done => {
+        resolve = done;
+      })
+  );
+  const { load } = historyLoader({ fetchSummaries });
+  const first = load();
+  const second = load();
+  expect(fetchSummaries).toHaveBeenCalledTimes(1);
+  resolve();
+  await Promise.all([first, second]);
+  await load();
+  expect(fetchSummaries).toHaveBeenCalledTimes(1);
+});
+
+it('allows the next consumed page and a new employee scope, and excludes exhausted/in-flight history', async () => {
+  const { context, load, fetchSummaries } = historyLoader();
+  await load();
+  context.nextHistoryOffset = 20;
+  await load();
+  context.recentConversationsIdentityKey = 'miki';
+  context.nextHistoryOffset = 10;
+  await load();
+  expect(fetchSummaries.mock.calls).toEqual([
+    [10, 10],
+    [10, 20],
+    [10, 10],
+  ]);
+  const exhausted = historyLoader({ hasMore: false });
+  await exhausted.load();
+  expect(exhausted.fetchSummaries).not.toHaveBeenCalled();
+  const busy = historyLoader({ historyFetchInFlightRef: { current: true } });
+  await busy.load();
+  expect(busy.fetchSummaries).not.toHaveBeenCalled();
+});
