@@ -7274,7 +7274,45 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         this.retiringGenerationIds.delete(generation.id);
       }
     }
+    // A deploy request may have timed out while a live session still owned its old generation.
+    // Finish its receipt after the normal reaper verifies the last retirement; no deploy retry
+    // or second promotion is required. Promotion owns its own routing/cleanup gate while active.
+    if (!this.isClosing && !this.promotionInFlightGenerationId) {
+      await this.completeDeferredDeploymentCleanup();
+    }
     this.persistState();
+  }
+
+  private async completeDeferredDeploymentCleanup(): Promise<void> {
+    const generation = this.getActiveGeneration();
+    const cleanup = generation?.deployCleanup;
+    if (!generation || generation.status !== 'ready' || cleanup?.status !== 'pending') return;
+    const retirementVerified = (): boolean =>
+      cleanup.generationIds.every(id => {
+        const retired = this.state.generations[id];
+        return Boolean(
+          id !== generation.id &&
+            retired?.retirementVerifiedAt &&
+            retired.status === 'stopped' &&
+            cleanup.verifiedGenerationIds.includes(id)
+        );
+      });
+    if (!retirementVerified()) return;
+    await this.verifyActiveGenerationRouting(generation.id, ROUTED_VERIFY_TIMEOUT_MS);
+    // Routing verification yields. A concurrent promotion/shutdown must not certify an old
+    // receipt or a replacement generation that happens to reuse an ID.
+    if (
+      this.isClosing ||
+      this.promotionInFlightGenerationId ||
+      this.getActiveGeneration() !== generation ||
+      generation.deployCleanup !== cleanup ||
+      generation.status !== 'ready' ||
+      !retirementVerified()
+    ) return;
+    cleanup.status = 'complete';
+    cleanup.completedAt = now();
+    cleanup.error = undefined;
+    await this.persistStateDurably();
   }
 
   private async verifyAndDeleteRetiredGeneration(generation: RuntimeGeneration): Promise<void> {
