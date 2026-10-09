@@ -6768,6 +6768,30 @@ if delta_js_only:
             delta_js_only = False
             break
 
+
+def install_deploy_phase_timing():
+    # Report phase boundaries without commands, arguments, credentials or user data.
+    for name in ('build_http_payload', 'ensure_guest_managed_supervisor_preflight',
+                 'sync_host_app_to_guest', 'prepare_guest_controller_app',
+                 'promote_supervised_generation', 'install_guest_managed_launch_agent'):
+        operation = globals()[name]
+        def timed(*args, _operation=operation, _phase=name, **kwargs):
+            started = time.monotonic()
+            print(json.dumps({'deployPhase': _phase, 'event': 'start',
+                              'observedAtMs': int(time.time() * 1000)}), flush=True)
+            outcome = 'failed'
+            try:
+                result = _operation(*args, **kwargs)
+                outcome = 'completed'
+                return result
+            finally:
+                print(json.dumps({'deployPhase': _phase, 'event': outcome,
+                                  'observedAtMs': int(time.time() * 1000),
+                                  'elapsedMs': int((time.monotonic() - started) * 1000)}), flush=True)
+        globals()[name] = timed
+
+install_deploy_phase_timing()
+
 build_http_payload()
 http_server, http_port = start_http_payload_server()
 
@@ -11810,6 +11834,30 @@ if delta_js_only:
             print('canonical app is missing before payload build; preparing full bundle fallback')
             delta_js_only = False
             break
+
+
+def install_deploy_phase_timing():
+    # Report phase boundaries without commands, arguments, credentials or user data.
+    for name in ('build_http_payload', 'ensure_guest_managed_supervisor_preflight',
+                 'sync_host_app_to_guest', 'prepare_guest_controller_app',
+                 'promote_supervised_generation', 'install_guest_managed_launch_agent'):
+        operation = globals()[name]
+        def timed(*args, _operation=operation, _phase=name, **kwargs):
+            started = time.monotonic()
+            print(json.dumps({'deployPhase': _phase, 'event': 'start',
+                              'observedAtMs': int(time.time() * 1000)}), flush=True)
+            outcome = 'failed'
+            try:
+                result = _operation(*args, **kwargs)
+                outcome = 'completed'
+                return result
+            finally:
+                print(json.dumps({'deployPhase': _phase, 'event': outcome,
+                                  'observedAtMs': int(time.time() * 1000),
+                                  'elapsedMs': int((time.monotonic() - started) * 1000)}), flush=True)
+        globals()[name] = timed
+
+install_deploy_phase_timing()
 
 build_http_payload()
 http_server, http_port = start_http_payload_server()
