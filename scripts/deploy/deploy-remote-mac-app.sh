@@ -3730,9 +3730,16 @@ def record_guest_current_generation(vm_name, slug, app_path, supervisor_port, ex
     supervisor = (status or {}).get('supervisor') or {}
     active = (supervisor.get('generations') or {}).get(expected_active_id) or {}
     if (not expected_active_id or supervisor.get('activeGenerationId') != expected_active_id
-            or active.get('status') != 'ready' or active.get('appPath') != app_path
-            or (active.get('deployCleanup') or {}).get('status') != 'complete'):
-        raise RuntimeError('Cannot record current generation without exact completed cleanup')
+            or active.get('status') != 'ready' or active.get('appPath') != app_path):
+        raise RuntimeError('Cannot record current generation without exact active ownership')
+    if (active.get('deployCleanup') or {}).get('status') != 'complete':
+        proof = active.get('deployServing') or {}
+        if (proof.get('generationId') != expected_active_id or proof.get('appPath') != app_path
+                or not proof.get('fingerprint') or not proof.get('gitCommit')
+                or active.get('desktopCaptureReady') is not True):
+            raise RuntimeError('Cannot defer retention marker without verified serving proof')
+        print('serving verified; cleanup pending, preserving existing retention markers and rollback owners')
+        return
     encoded_status = base64.b64encode(json.dumps(status).encode()).decode()
     command = (
         "import base64; exec(compile(base64.b64decode("
@@ -4887,81 +4894,94 @@ def read_status_snapshot():
                 "desktopCaptureReady": generation.get("desktopCaptureReady"),
                 "lastError": generation.get("lastError"),
                 "lastHealth": generation.get("lastHealth"),
+                "deployCleanup": generation.get("deployCleanup"),
+                "deployServing": generation.get("deployServing"),
             }
             for gen_id, generation in generations.items()
         }
         return {
             "activeGenerationId": supervisor.get("activeGenerationId"),
             "generations": compact_generations,
+            "capabilities": supervisor.get("capabilities") or {},
         }
     except Exception as status_error:
         return {"statusSnapshotError": f"{type(status_error).__name__}: {status_error}"}
 
-def matching_active_generation():
-    requested_app = payload.get("appPath")
-    requested_fingerprint = None
-    for build_path in (
-        os.path.join(requested_app, "Contents", "Resources", "app.asar.unpacked", "dist-electron", "desktop-app", "build-info.json"),
-        os.path.join(requested_app, "Contents", "Resources", "app", "dist-electron", "desktop-app", "build-info.json"),
-    ):
-        try:
-            with open(build_path, "r", encoding="utf-8") as handle:
-                requested_fingerprint = json.load(handle).get("fingerprint")
-            if requested_fingerprint:
-                break
-        except (FileNotFoundError, json.JSONDecodeError):
-            continue
-    if not requested_fingerprint:
-        return None
+# Read expected identity before POST: promotion may consume the staged path.
+requested_build = {}
+for build_path in (
+    os.path.join(payload["appPath"], "Contents", "Resources", "app.asar.unpacked", "dist-electron", "desktop-app", "build-info.json"),
+    os.path.join(payload["appPath"], "Contents", "Resources", "app", "dist-electron", "desktop-app", "build-info.json"),
+):
+    try:
+        with open(build_path, "r", encoding="utf-8") as handle:
+            requested_build = json.load(handle)
+        if requested_build.get("fingerprint") and requested_build.get("gitCommit"):
+            break
+    except (FileNotFoundError, json.JSONDecodeError):
+        continue
+if not requested_build.get("fingerprint") or not requested_build.get("gitCommit"):
+    raise RuntimeError("Requested immutable bundle has no committed build identity")
+initial_status = read_status_snapshot()
+if initial_status.get("statusSnapshotError"):
+    raise RuntimeError("Authenticated deployment status unavailable before promotion")
+serving_version = (initial_status.get("capabilities") or {}).get("servingDeploymentCompletionVersion")
+if isinstance(serving_version, int) and not isinstance(serving_version, bool) and serving_version >= 1:
+    payload["completion"] = "serving"
+request_started_at_ms = int(time.time() * 1000)
 
+def verified_requested_generation(response_body=None):
     snapshot = read_status_snapshot()
-    active_id = snapshot.get("activeGenerationId")
-    active = (snapshot.get("generations") or {}).get(active_id) or {}
-    if (active.get("deployCleanup") or {}).get("status") != "complete":
+    requested_id = payload["generationId"]
+    active = (snapshot.get("generations") or {}).get(requested_id) or {}
+    if (snapshot.get("activeGenerationId") != requested_id or active.get("status") != "ready"
+            or active.get("desktopCaptureReady") is not True or not active.get("appPath")):
         return None
-    if (
-        active.get("status") != "ready"
-        or active.get("desktopCaptureReady") is not True
-    ):
+    proof = active.get("deployServing") or {}
+    serving = payload.get("completion") == "serving"
+    if serving:
+        verified_at = proof.get("verifiedAt")
+        if (proof.get("generationId") != requested_id or proof.get("appPath") != active.get("appPath")
+                or proof.get("fingerprint") != requested_build["fingerprint"]
+                or proof.get("gitCommit") != requested_build["gitCommit"]
+                or isinstance(verified_at, bool) or not isinstance(verified_at, (int, float))
+                or not request_started_at_ms <= verified_at <= int(time.time() * 1000) + 5000):
+            return None
+        if response_body is not None and (response_body.get("completion") != "serving"
+                or response_body.get("deployServing") != proof):
+            return None
+    elif (active.get("deployCleanup") or {}).get("status") != "complete":
         return None
-    main_port = active.get("mainPort")
-    remote_port_for_generation = active.get("remotePort")
-    if not isinstance(main_port, int) or not isinstance(remote_port_for_generation, int):
+    main_port, generation_remote_port = active.get("mainPort"), active.get("remotePort")
+    if any(isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535
+            for port in (main_port, generation_remote_port)):
         return None
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{main_port}/health", timeout=10) as response:
-            main_health = json.loads(response.read().decode())
-        with urllib.request.urlopen(f"http://127.0.0.1:{remote_port_for_generation}/health", timeout=10) as response:
-            remote_health = json.loads(response.read().decode())
+            main = json.loads(response.read().decode())
+        with urllib.request.urlopen(f"http://127.0.0.1:{generation_remote_port}/health", timeout=10) as response:
+            remote = json.loads(response.read().decode())
     except Exception:
         return None
-    active_fingerprint = (main_health.get("buildInfo") or {}).get("fingerprint")
-    if (
-        main_health.get("status") != "ok"
-        or remote_health.get("status") != "ok"
-        or main_health.get("generationId") != active_id
-        or remote_health.get("generationId") != active_id
-        or active_fingerprint != requested_fingerprint
-    ):
+    if (main.get("status") != "ok" or remote.get("status") != "ok"
+            or main.get("generationId") != requested_id or remote.get("generationId") != requested_id
+            or (main.get("buildInfo") or {}).get("fingerprint") != requested_build["fingerprint"]
+            or (main.get("buildInfo") or {}).get("gitCommit") != requested_build["gitCommit"]):
         return None
-    active_app = active.get("appPath")
-    if not active_app or os.path.normpath(active_app) != os.path.normpath(requested_app):
-        # Matching bytes do not make a different or unknown bundle path safe. Let the supervisor
-        # create and promote the requested immutable generation instead of treating an omitted
-        # appPath as proof that the active process owns the staged candidate.
+    # Endpoint reads yield; a fresh authenticated snapshot must retain the same owner and proof.
+    final = read_status_snapshot()
+    final_active = (final.get("generations") or {}).get(requested_id) or {}
+    if (final.get("activeGenerationId") != requested_id
+            or any(final_active.get(key) != active.get(key) for key in
+                ("appPath", "pid", "status", "mainPort", "remotePort", "desktopCaptureReady"))
+            or (serving and final_active.get("deployServing") != proof)
+            or (not serving and (final_active.get("deployCleanup") or {}).get("status") != "complete")):
         return None
-    return {
-        "success": True,
-        "requestedGenerationId": payload.get("generationId"),
-        "activeGenerationId": active_id,
-        "generation": active,
-        "promotionSkippedMatchingBuild": True,
-    }
-
-matching_active = matching_active_generation()
-if matching_active:
-    print(json.dumps(matching_active))
-    success = True
+    return {"success": True, "requestedGenerationId": requested_id,
+            "activeGenerationId": requested_id, "generation": final_active,
+            "completion": "serving" if serving else "cleanup",
+            "deployServing": final_active.get("deployServing"),
+            "deployCleanup": final_active.get("deployCleanup")}
 
 # Promotion is non-idempotent: the supervisor may have consumed the staged app even when the
 # client sees a timeout or error response. Inspect persisted supervisor state once, but never
@@ -5011,33 +5031,32 @@ for attempt in attempts:
             active_generation_id = parsed.get("activeGenerationId")
             if parsed.get("success") is not True or active_generation_id != payload.get("generationId"):
                 raise RuntimeError("promotion_gate=routing promotion_phase=unknown status=200")
-            print(text)
+            verified = verified_requested_generation(parsed)
+            if not verified:
+                raise RuntimeError("promotion_gate=routing promotion_phase=post-promotion status=200")
+            print(json.dumps(verified))
             success = True
             break
     except Exception as error:
         last_err = error
-        snapshot = read_status_snapshot()
-        requested_id = payload.get("generationId")
-        active_generation = (snapshot.get("generations") or {}).get(requested_id) or {}
-        if (
-            snapshot.get("activeGenerationId") == requested_id
-            and active_generation.get("status") in ("ready", "draining")
-        ):
-            print(json.dumps({
-                "success": True,
-                "requestedGenerationId": requested_id,
-                "activeGenerationId": requested_id,
-                "generation": active_generation,
-                "promotionResponseRecovered": True,
-            }))
-            success = True
-            break
+        response_body = {}
         if isinstance(error, urllib.error.HTTPError):
-            text = error.read().decode()
             try:
-                response_body = json.loads(text)
+                response_body = json.loads(error.read().decode())
             except Exception:
-                response_body = {}
+                pass
+        ambiguous_transport = isinstance(error, (TimeoutError, urllib.error.URLError)) and not isinstance(error, urllib.error.HTTPError)
+        completed_drain_error = (isinstance(error, urllib.error.HTTPError) and error.code == 409
+                and response_body.get("error") == "generation_cleanup_incomplete"
+                and payload.get("completion") != "serving")
+        if ambiguous_transport or completed_drain_error:
+            verified = verified_requested_generation()
+            if verified:
+                verified["promotionResponseRecovered"] = True
+                print(json.dumps(verified))
+                success = True
+                break
+        if isinstance(error, urllib.error.HTTPError):
             summary = classify_promotion_failure(response_body, error.code)
             print(json.dumps({"promotionClientError": {"classification": summary}}), flush=True)
             raise RuntimeError(summary) from None
@@ -8733,9 +8752,16 @@ def record_guest_current_generation(vm_name, slug, app_path, supervisor_port, ex
     supervisor = (status or {}).get('supervisor') or {}
     active = (supervisor.get('generations') or {}).get(expected_active_id) or {}
     if (not expected_active_id or supervisor.get('activeGenerationId') != expected_active_id
-            or active.get('status') != 'ready' or active.get('appPath') != app_path
-            or (active.get('deployCleanup') or {}).get('status') != 'complete'):
-        raise RuntimeError('Cannot record current generation without exact completed cleanup')
+            or active.get('status') != 'ready' or active.get('appPath') != app_path):
+        raise RuntimeError('Cannot record current generation without exact active ownership')
+    if (active.get('deployCleanup') or {}).get('status') != 'complete':
+        proof = active.get('deployServing') or {}
+        if (proof.get('generationId') != expected_active_id or proof.get('appPath') != app_path
+                or not proof.get('fingerprint') or not proof.get('gitCommit')
+                or active.get('desktopCaptureReady') is not True):
+            raise RuntimeError('Cannot defer retention marker without verified serving proof')
+        print('serving verified; cleanup pending, preserving existing retention markers and rollback owners')
+        return
     encoded_status = base64.b64encode(json.dumps(status).encode()).decode()
     command = (
         "import base64; exec(compile(base64.b64decode("
@@ -9884,6 +9910,7 @@ def read_status_snapshot():
         generations = supervisor.get("generations") or {}
         compact_generations = {
             gen_id: {
+                "appPath": generation.get("appPath"),
                 "status": generation.get("status"),
                 "pid": generation.get("pid"),
                 "mainPort": generation.get("mainPort"),
@@ -9891,81 +9918,94 @@ def read_status_snapshot():
                 "desktopCaptureReady": generation.get("desktopCaptureReady"),
                 "lastError": generation.get("lastError"),
                 "lastHealth": generation.get("lastHealth"),
+                "deployCleanup": generation.get("deployCleanup"),
+                "deployServing": generation.get("deployServing"),
             }
             for gen_id, generation in generations.items()
         }
         return {
             "activeGenerationId": supervisor.get("activeGenerationId"),
             "generations": compact_generations,
+            "capabilities": supervisor.get("capabilities") or {},
         }
     except Exception as status_error:
         return {"statusSnapshotError": f"{type(status_error).__name__}: {status_error}"}
 
-def matching_active_generation():
-    requested_app = payload.get("appPath")
-    requested_fingerprint = None
-    for build_path in (
-        os.path.join(requested_app, "Contents", "Resources", "app.asar.unpacked", "dist-electron", "desktop-app", "build-info.json"),
-        os.path.join(requested_app, "Contents", "Resources", "app", "dist-electron", "desktop-app", "build-info.json"),
-    ):
-        try:
-            with open(build_path, "r", encoding="utf-8") as handle:
-                requested_fingerprint = json.load(handle).get("fingerprint")
-            if requested_fingerprint:
-                break
-        except (FileNotFoundError, json.JSONDecodeError):
-            continue
-    if not requested_fingerprint:
-        return None
+# Read expected identity before POST: promotion may consume the staged path.
+requested_build = {}
+for build_path in (
+    os.path.join(payload["appPath"], "Contents", "Resources", "app.asar.unpacked", "dist-electron", "desktop-app", "build-info.json"),
+    os.path.join(payload["appPath"], "Contents", "Resources", "app", "dist-electron", "desktop-app", "build-info.json"),
+):
+    try:
+        with open(build_path, "r", encoding="utf-8") as handle:
+            requested_build = json.load(handle)
+        if requested_build.get("fingerprint") and requested_build.get("gitCommit"):
+            break
+    except (FileNotFoundError, json.JSONDecodeError):
+        continue
+if not requested_build.get("fingerprint") or not requested_build.get("gitCommit"):
+    raise RuntimeError("Requested immutable bundle has no committed build identity")
+initial_status = read_status_snapshot()
+if initial_status.get("statusSnapshotError"):
+    raise RuntimeError("Authenticated deployment status unavailable before promotion")
+serving_version = (initial_status.get("capabilities") or {}).get("servingDeploymentCompletionVersion")
+if isinstance(serving_version, int) and not isinstance(serving_version, bool) and serving_version >= 1:
+    payload["completion"] = "serving"
+request_started_at_ms = int(time.time() * 1000)
 
+def verified_requested_generation(response_body=None):
     snapshot = read_status_snapshot()
-    active_id = snapshot.get("activeGenerationId")
-    active = (snapshot.get("generations") or {}).get(active_id) or {}
-    if (active.get("deployCleanup") or {}).get("status") != "complete":
+    requested_id = payload["generationId"]
+    active = (snapshot.get("generations") or {}).get(requested_id) or {}
+    if (snapshot.get("activeGenerationId") != requested_id or active.get("status") != "ready"
+            or active.get("desktopCaptureReady") is not True or not active.get("appPath")):
         return None
-    if (
-        active.get("status") != "ready"
-        or active.get("desktopCaptureReady") is not True
-    ):
+    proof = active.get("deployServing") or {}
+    serving = payload.get("completion") == "serving"
+    if serving:
+        verified_at = proof.get("verifiedAt")
+        if (proof.get("generationId") != requested_id or proof.get("appPath") != active.get("appPath")
+                or proof.get("fingerprint") != requested_build["fingerprint"]
+                or proof.get("gitCommit") != requested_build["gitCommit"]
+                or isinstance(verified_at, bool) or not isinstance(verified_at, (int, float))
+                or not request_started_at_ms <= verified_at <= int(time.time() * 1000) + 5000):
+            return None
+        if response_body is not None and (response_body.get("completion") != "serving"
+                or response_body.get("deployServing") != proof):
+            return None
+    elif (active.get("deployCleanup") or {}).get("status") != "complete":
         return None
-    main_port = active.get("mainPort")
-    remote_port_for_generation = active.get("remotePort")
-    if not isinstance(main_port, int) or not isinstance(remote_port_for_generation, int):
+    main_port, generation_remote_port = active.get("mainPort"), active.get("remotePort")
+    if any(isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535
+            for port in (main_port, generation_remote_port)):
         return None
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{main_port}/health", timeout=10) as response:
-            main_health = json.loads(response.read().decode())
-        with urllib.request.urlopen(f"http://127.0.0.1:{remote_port_for_generation}/health", timeout=10) as response:
-            remote_health = json.loads(response.read().decode())
+            main = json.loads(response.read().decode())
+        with urllib.request.urlopen(f"http://127.0.0.1:{generation_remote_port}/health", timeout=10) as response:
+            remote = json.loads(response.read().decode())
     except Exception:
         return None
-    active_fingerprint = (main_health.get("buildInfo") or {}).get("fingerprint")
-    if (
-        main_health.get("status") != "ok"
-        or remote_health.get("status") != "ok"
-        or main_health.get("generationId") != active_id
-        or remote_health.get("generationId") != active_id
-        or active_fingerprint != requested_fingerprint
-    ):
+    if (main.get("status") != "ok" or remote.get("status") != "ok"
+            or main.get("generationId") != requested_id or remote.get("generationId") != requested_id
+            or (main.get("buildInfo") or {}).get("fingerprint") != requested_build["fingerprint"]
+            or (main.get("buildInfo") or {}).get("gitCommit") != requested_build["gitCommit"]):
         return None
-    active_app = active.get("appPath")
-    if not active_app or os.path.normpath(active_app) != os.path.normpath(requested_app):
-        # Matching bytes do not make a different or unknown bundle path safe. Let the supervisor
-        # create and promote the requested immutable generation instead of treating an omitted
-        # appPath as proof that the active process owns the staged candidate.
+    # Endpoint reads yield; a fresh authenticated snapshot must retain the same owner and proof.
+    final = read_status_snapshot()
+    final_active = (final.get("generations") or {}).get(requested_id) or {}
+    if (final.get("activeGenerationId") != requested_id
+            or any(final_active.get(key) != active.get(key) for key in
+                ("appPath", "pid", "status", "mainPort", "remotePort", "desktopCaptureReady"))
+            or (serving and final_active.get("deployServing") != proof)
+            or (not serving and (final_active.get("deployCleanup") or {}).get("status") != "complete")):
         return None
-    return {
-        "success": True,
-        "requestedGenerationId": payload.get("generationId"),
-        "activeGenerationId": active_id,
-        "generation": active,
-        "promotionSkippedMatchingBuild": True,
-    }
-
-matching_active = matching_active_generation()
-if matching_active:
-    print(json.dumps(matching_active))
-    success = True
+    return {"success": True, "requestedGenerationId": requested_id,
+            "activeGenerationId": requested_id, "generation": final_active,
+            "completion": "serving" if serving else "cleanup",
+            "deployServing": final_active.get("deployServing"),
+            "deployCleanup": final_active.get("deployCleanup")}
 
 # Promotion is non-idempotent: the supervisor may have consumed the staged app even when the
 # client sees a timeout or error response. Inspect persisted supervisor state once, but never
@@ -10015,33 +10055,32 @@ for attempt in attempts:
             active_generation_id = parsed.get("activeGenerationId")
             if parsed.get("success") is not True or active_generation_id != payload.get("generationId"):
                 raise RuntimeError("promotion_gate=routing promotion_phase=unknown status=200")
-            print(text)
+            verified = verified_requested_generation(parsed)
+            if not verified:
+                raise RuntimeError("promotion_gate=routing promotion_phase=post-promotion status=200")
+            print(json.dumps(verified))
             success = True
             break
     except Exception as error:
         last_err = error
-        snapshot = read_status_snapshot()
-        requested_id = payload.get("generationId")
-        active_generation = (snapshot.get("generations") or {}).get(requested_id) or {}
-        if (
-            snapshot.get("activeGenerationId") == requested_id
-            and active_generation.get("status") in ("ready", "draining")
-        ):
-            print(json.dumps({
-                "success": True,
-                "requestedGenerationId": requested_id,
-                "activeGenerationId": requested_id,
-                "generation": active_generation,
-                "promotionResponseRecovered": True,
-            }))
-            success = True
-            break
+        response_body = {}
         if isinstance(error, urllib.error.HTTPError):
-            text = error.read().decode()
             try:
-                response_body = json.loads(text)
+                response_body = json.loads(error.read().decode())
             except Exception:
-                response_body = {}
+                pass
+        ambiguous_transport = isinstance(error, (TimeoutError, urllib.error.URLError)) and not isinstance(error, urllib.error.HTTPError)
+        completed_drain_error = (isinstance(error, urllib.error.HTTPError) and error.code == 409
+                and response_body.get("error") == "generation_cleanup_incomplete"
+                and payload.get("completion") != "serving")
+        if ambiguous_transport or completed_drain_error:
+            verified = verified_requested_generation()
+            if verified:
+                verified["promotionResponseRecovered"] = True
+                print(json.dumps(verified))
+                success = True
+                break
+        if isinstance(error, urllib.error.HTTPError):
             summary = classify_promotion_failure(response_body, error.code)
             print(json.dumps({"promotionClientError": {"classification": summary}}), flush=True)
             raise RuntimeError(summary) from None
