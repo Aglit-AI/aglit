@@ -6,6 +6,23 @@ const { spawn, execSync } = require('child_process');
 const dotenv = require('dotenv');
 const { applyDevUserDataIsolation } = require('./dev-user-data');
 
+// CLI/package-script service choices take precedence over shared env defaults.
+// Capture only orchestration switches; credentials and runtime identity keep their
+// existing env-file precedence and development isolation.
+const explicitServiceSelection = Object.fromEntries(
+  [
+    'AGLIT_DEV_WITH_PUBLIC_API',
+    'AGLIT_DEV_WITH_ELECTRON',
+    'AGLIT_DEV_WITH_API',
+    'AGLIT_DEV_WATCH_WORKSPACES',
+    'AGLIT_DEV_WATCH_INTERFACES',
+    'AGLIT_DEV_WATCH_PUBLIC_CHAT',
+    'AGLIT_DEV_WATCH_WEB_APP',
+  ]
+    .filter(key => Object.prototype.hasOwnProperty.call(process.env, key))
+    .map(key => [key, process.env[key]])
+);
+
 function loadEnvFile(filePath, label) {
   if (!fs.existsSync(filePath)) {
     return false;
@@ -179,6 +196,7 @@ if (!ensureSingleDesktopDevInstance()) {
 loadEnvFile(path.join(repoRoot, '.env.shared'), '.env.shared');
 loadEnvFile(path.join(repoRoot, '.env.development'), '.env.development');
 loadEnvFile(path.join(localRoot, '.env.development'), 'packages/desktop-app/.env.development');
+Object.assign(process.env, explicitServiceSelection);
 // This executable is always the development orchestrator, even when it was invoked by a
 // packaged Aglit terminal whose inherited NODE_ENV says production.
 applyDevUserDataIsolation(process.env, { force: true });
