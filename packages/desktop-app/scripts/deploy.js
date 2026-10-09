@@ -1139,7 +1139,7 @@ function registerDeployLockSignalHandlers() {
   process.on('SIGTERM', () => terminate('SIGTERM'));
 }
 
-function acquireDeployLock({ forceUnlock = false } = {}) {
+function acquireDeployLock({ forceUnlock = false, preserveLiveOwner = false } = {}) {
   const staleMs = parseOptionalInt(
     process.env.AGLIT_DEPLOY_LOCK_STALE_MS,
     DEFAULT_DEPLOY_LOCK_STALE_MS
@@ -1172,7 +1172,8 @@ function acquireDeployLock({ forceUnlock = false } = {}) {
     const allowLiveForceUnlock =
       forceUnlock && (process.env.AGLIT_DEPLOY_FORCE_UNLOCK_LIVE || '').trim() === '1';
 
-    if ((!forceUnlock || !allowLiveForceUnlock) && !lockIsStale) {
+    if ((preserveLiveOwner && lockProcessAlive) ||
+        ((!forceUnlock || !allowLiveForceUnlock) && !lockIsStale)) {
       const lockSummary = [
         `pid=${existingLock.pid || 'unknown'}`,
         `startedAt=${existingLock.startedAt || 'unknown'}`,
@@ -11275,6 +11276,20 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
 
 async function main() {
   const args = process.argv.slice(2);
+
+  // Explicit maintenance entrypoint: no source extraction, compilation, signing,
+  // publication or managed-device operations may precede this return.
+  if (args.includes('--cleanup-only')) {
+    try {
+      registerDeployLockSignalHandlers();
+      acquireDeployLock({ preserveLiveOwner: true });
+      runDeployStartupCleanup({
+        args, repoRoot: REPO_ROOT, stateDir: DEPLOY_STATE_DIR,
+        pruneSources: pruneCommittedSourcePayloads, log,
+      });
+    } finally { releaseDeployLock(); }
+    return;
+  }
 
   if (args.includes('--check-generated-output-git-safety')) {
     checkGeneratedOutputGitSafety();

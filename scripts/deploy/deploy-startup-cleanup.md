@@ -1,5 +1,14 @@
 # Deploy startup cleanup
 
+Managed deploy commands run `deploy.js --cleanup-only` under the shared heavy-work
+lease before checking build-memory admission. This maintenance entrypoint acquires
+the desktop deploy lock, refuses every live deploy owner even with an expired
+heartbeat, runs cleanup, releases the deploy lock, and exits without building,
+signing, extracting source or contacting managed devices. The normal build-memory
+check runs afterward with its unchanged budget. A failed maintenance child stops
+the wrapper before compilation. Older tooling without the explicit entrypoint is
+rejected rather than receiving an unknown flag that might start a release.
+
 The desktop deploy launcher collects obsolete committed-source payloads immediately
 after acquiring its deploy lock, before Git synchronization and local builds. The
 collector takes each source-stage lock, preserves unknown/preparing stages and the
@@ -43,5 +52,8 @@ when obsolete dependency trees are large; the census timeout does not bound dele
 The log records elapsed time and the actual filesystem free-byte change, including
 concurrent writes. No directory-size estimate is presented as reclaimed allocation.
 Deleting files frees disk space; it does not release running processes' RAM or swap.
-This step occurs inside deploy.js, after the outer heavy-build admission guard; it
-does not bypass memory admission or make a previously blocked deploy start.
+The wrapper marks a successful maintenance pass so the outer deploy does not repeat
+it; committed-source children also skip it. Direct `deploy.js` invocations still run
+cleanup at their existing startup point. Dry-run/scan/opt-out flags skip the wrapper
+maintenance child as well as the ordinary hook. Cleanup can now run when the build
+check would refuse compilation, but it does not bypass that subsequent check.

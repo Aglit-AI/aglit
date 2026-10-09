@@ -8,7 +8,7 @@ const { spawnSync } = require('node:child_process');
 // collection owns its own stage locks. User-authorized merged-worktree collection
 // uses Git ancestry and fresh native activity checks rather than task completion.
 function runDeployStartupCleanup({ args, env = process.env, repoRoot, stateDir, pruneSources, log }) {
-  if (env.AGLIT_DEPLOY_COMMITTED_SOURCE === '1') return;
+  if (env.AGLIT_DEPLOY_COMMITTED_SOURCE === '1' || env.AGLIT_DEPLOY_STARTUP_CLEANUP_DONE === '1') return;
   if (args.some(arg => ['--dry-run', '-n', '--scan-only', '--skip-startup-cleanup'].includes(arg))) {
     log('Skipping deploy startup cleanup (preview or explicit opt-out).');
     return;
