@@ -132,6 +132,25 @@ matched bytes, permissions, empty directories and symlink behavior in both host
 adapters; sealed-source contents remained unchanged. Actual host timing savings
 still require a fresh deployment; this does not reduce transferred component bytes.
 
+## Runtime-delta signing
+
+Runtime-delta sealing tries an outer-only Developer ID seal after native hashes
+are refreshed. It accepts the result only after strict deep verification and
+expected Developer ID/team checks. If nested code is invalid, it retains the full
+deep-signing path, refreshes final native hashes and reseals/verifies the app.
+Ordinary full-bundle signing keeps its previous behavior. No signature,
+identity, capture or extension gate is skipped.
+
+Real Developer ID fixture validation exercised the actual signing function:
+resource-only updates used one outer signing pass and preserved nested native
+bytes; invalid nested signatures took the deep fallback. Both passed strict deep
+verification. Wrong-team metadata and a forced final verification failure were
+rejected. These were small disposable app fixtures, not a full release benchmark.
+The historical full artifact spent 22.0 seconds on its deep signing pass and
+8.4 seconds on the initial expected-to-fail verification after resource overlay.
+Those are optimization opportunities, not measured savings for the new path.
+Fleet rollout and full-payload timing remain required.
+
 ## Next measurements and implementation
 
 - Mac phase events identify payload creation, baseline/preflight, guest staging,
