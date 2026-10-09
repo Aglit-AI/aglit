@@ -118,6 +118,17 @@ def checkout_age_seconds(repo, path):
     return time.time() - max(timestamps)
 
 
+def default_allowed_roots(repo):
+    roots = [repo.parent, Path("/private/tmp")]
+    # Deploy launchers run in isolated worktrees. Their parent is often /tmp,
+    # so also include the main checkout's sibling worktrees. Only registered
+    # worktrees are inspected; explicit --allowed-root still overrides this.
+    common = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip())
+    if common.name == ".git" and common.is_dir():
+        roots.append(common.resolve().parent.parent)
+    return tuple(dict.fromkeys(roots))
+
+
 def inspect(repo, path, entry, *, allowed_roots, min_age_seconds, refs):
     record = {"path": str(path), "action": "keep"}
     if path == repo or (path / ".git").is_dir():
@@ -180,8 +191,6 @@ def main():
     parser.add_argument("--install-launch-agent", action="store_true")
     args = parser.parse_args()
     repo = args.repo.absolute()
-    allowed_roots = tuple(root.absolute() for root in
-                          (args.allowed_root or [repo.parent, Path("/private/tmp")]))
     if not repo.is_dir() or repo.is_symlink() or repo.resolve() != repo:
         parser.error("repository must be an existing, non-symlinked directory")
     if not math.isfinite(args.min_age_hours) or args.min_age_hours < 0:
@@ -192,6 +201,7 @@ def main():
         parser.error("--max-removals must be positive")
     if git(repo, "rev-parse", "--show-toplevel").stdout.strip() != str(repo):
         parser.error("--repo must be the main repository root")
+    allowed_roots = tuple(root.absolute() for root in args.allowed_root) if args.allowed_root else default_allowed_roots(repo)
     if args.install_launch_agent:
         install_launch_agent(repo, allowed_roots)
         return
