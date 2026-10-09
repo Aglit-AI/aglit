@@ -430,6 +430,7 @@ describe('ToolDetailDialog', () => {
     const onClose = jest.fn();
     const onApprove = jest.fn();
     const onReject = jest.fn();
+    const onApproveAll = jest.fn();
     const { host, cleanup } = await renderDialog(
       <ToolDetailDialog
         execution={null}
@@ -447,6 +448,7 @@ describe('ToolDetailDialog', () => {
         }
         onClose={onClose}
         onApprove={onApprove}
+        onApproveAll={onApproveAll}
         onReject={onReject}
       />
     );
@@ -469,6 +471,15 @@ describe('ToolDetailDialog', () => {
 
     expect(onClose).not.toHaveBeenCalled();
     expect(onReject).toHaveBeenCalled();
+    const approveAllButton = host.querySelector<HTMLButtonElement>(
+      '[data-testid="tool-approval-approve-all-button"]'
+    );
+    expect(approveAllButton).not.toBeNull();
+    flushSync(() => {
+      approveAllButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(onApproveAll).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
 
     await cleanup();
   });

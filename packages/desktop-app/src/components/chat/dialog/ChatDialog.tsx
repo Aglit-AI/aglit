@@ -95,6 +95,7 @@ import {
   type RemoteCameraRequest,
 } from '../RemoteCameraCapture';
 import { TaskAdmissionBanner } from '../TaskAdmissionBanner';
+import { TaskTriggerSettingsCard } from '../TaskTriggerSettingsCard';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { PersistentLiveStreamSurface } from '../live-stream/PersistentLiveStreamSurface';
@@ -6407,7 +6408,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       autoApproveTools,
       setAutoApproveTools,
       autoApproveOverrideRef,
-      pendingToolApproval,
+      pendingToolApproval: effectivePendingApproval,
       requireApproval: async reason => {
         if (reason === 'Enable autopilot') {
           const allowed = await new Promise<boolean>(resolve => {
@@ -7024,6 +7025,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         onExamplePhraseSelect={isMiniChatDialog ? handleExamplePhraseClick : undefined}
         showExampleChipsInEmptyState={false}
         compactSizing={useUniversalWindowedSizing}
+        taskTriggerBanner={
+          linkedTaskId && sessionIdForStreams ? (
+            <TaskTriggerSettingsCard
+              taskId={linkedTaskId}
+              sessionId={sessionIdForStreams}
+              agentId={agentId}
+              deviceId={effectiveRemoteDeviceId}
+              workspaceId={workspaceId ?? remoteRouteWorkspaceId}
+            />
+          ) : null
+        }
         hasOlderHistory={hasOlderHistory}
         loadingOlderHistory={loadingOlderHistory}
         onLoadOlderHistory={loadOlderHistory}
@@ -8076,6 +8088,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             isApproving={approvalLoadingState.isApproving}
             isRejecting={approvalLoadingState.isRejecting}
             trackChatInteraction={trackChatInteraction}
+            onApproveAllTools={handleAvatarApproveAllTools}
             onDismiss={dismissApprovalDialog}
             onApproveTool={handleApproveTool}
             onRequestToolRejection={requestToolRejection}

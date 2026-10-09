@@ -28,6 +28,7 @@ export function PendingToolApprovalsDialog({
   error = '',
   onRetry,
   onResolved,
+  onApproveAll,
 }: {
   items: PendingApprovalItem[];
   onClose: () => void;
@@ -36,6 +37,7 @@ export function PendingToolApprovalsDialog({
   error?: string;
   onRetry?: () => void;
   onResolved?: (item: PendingApprovalItem) => void;
+  onApproveAll?: () => void;
 }) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [resolved, setResolved] = useState<string[]>([]);
@@ -178,7 +180,7 @@ export function PendingToolApprovalsDialog({
       onClose={close}
       onApprove={() => void decide([selected], 'approve')}
       onReject={() => void decide([selected], 'reject')}
-      onApproveAll={visible.length > 1 ? () => void decide([...visible], 'approve') : undefined}
+      onApproveAll={onApproveAll ?? (visible.length > 1 ? () => void decide([...visible], 'approve') : undefined)}
       isApproving={busy === 'approve'}
       isRejecting={busy === 'reject'}
       resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
