@@ -1,14 +1,15 @@
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
+
 import { requestMobileRemoteSessionMaterial } from '../utils/mobileEmbed';
+import {
+  useRemoteAuthBootstrapEffect,
+  useRemoteAuthRecoveryAction,
+  useRemoteBootstrapResumeRecovery,
+} from './useRemoteAuthBootstrapEffect';
 
 jest.mock('../utils/mobileEmbed', () => ({
   requestMobileRemoteSessionMaterial: jest.fn(async () => false),
 }));
-
-import {
-  useRemoteAuthBootstrapEffect,
-  useRemoteAuthRecoveryAction,
-} from './useRemoteAuthBootstrapEffect';
 
 describe('remote bootstrap after an OAuth callback', () => {
   beforeEach(() => jest.clearAllMocks());
@@ -158,11 +159,52 @@ describe('remote bootstrap after an OAuth callback', () => {
       mobileBridgeReady: false,
       mobileAuthBootstrapReady: false,
     };
-    const hook = renderHook(props => useRemoteAuthBootstrapEffect(props), { initialProps: options });
+    const hook = renderHook(props => useRemoteAuthBootstrapEffect(props), {
+      initialProps: options,
+    });
     expect(requestMobileRemoteSessionMaterial).not.toHaveBeenCalled();
     expect(devicesRequest).not.toHaveBeenCalled();
     hook.rerender({ ...options, mobileBridgeReady: true });
     expect(requestMobileRemoteSessionMaterial).toHaveBeenCalledTimes(1);
     expect(devicesRequest).not.toHaveBeenCalled();
+  });
+});
+
+describe('suspended native bootstrap recovery', () => {
+  const appState = (state: string) => {
+    (window as any).__AGLIT_MOBILE_APP_STATE__ = state;
+    window.dispatchEvent(new Event('aglitMobileAppStateChange'));
+  };
+  afterEach(() => {
+    delete (window as any).__AGLIT_MOBILE_APP_STATE__;
+  });
+  it('retries a stalled bootstrap once on foreground even when native transitions are batched', () => {
+    appState('active');
+    const recover = jest.fn();
+    const hook = renderHook(
+      ({ recoverable }) => useRemoteBootstrapResumeRecovery(recoverable, recover),
+      {
+        initialProps: { recoverable: true },
+      }
+    );
+    act(() => {
+      appState('background');
+      appState('active');
+      appState('active');
+    });
+    expect(recover).toHaveBeenCalledTimes(1);
+    // Successful bootstrap or a sign-in/challenge keeps the current UI.
+    hook.rerender({ recoverable: false });
+    act(() => {
+      appState('background');
+      appState('active');
+    });
+    expect(recover).toHaveBeenCalledTimes(1);
+    hook.unmount();
+    act(() => {
+      appState('background');
+      appState('active');
+    });
+    expect(recover).toHaveBeenCalledTimes(1);
   });
 });
