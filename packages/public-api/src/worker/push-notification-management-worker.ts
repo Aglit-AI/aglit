@@ -1,25 +1,26 @@
-import type { Context, MiddlewareHandler } from 'hono';
-import { Hono } from 'hono';
-import {
-  disabledNotificationPreference,
-  resolveVerifiedNotificationSource,
-} from './notification-preference-policy';
 import type {
   APNsEnvironment,
   DeviceRegistrationRequest,
   PushNotificationAuditAttempt,
+  PushNotificationAuditAttention,
   PushNotificationAuditOutcome,
   PushNotificationAuditRecord,
-  PushNotificationAuditAttention,
   PushNotificationPayload,
   RegisteredPushDevice,
 } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
+import type { Context, MiddlewareHandler } from 'hono';
+import { Hono } from 'hono';
+
 import {
-  notificationEventStub,
   NOTIFICATION_AUDIT_FALLBACK_PREFIX,
   type NotificationEventEnv,
+  notificationEventStub,
 } from './notification-event-state';
+import {
+  disabledNotificationPreference,
+  resolveVerifiedNotificationSource,
+} from './notification-preference-policy';
 
 export type PushNotificationManagementWorkerDependencies = {
   requireAuth: MiddlewareHandler;
@@ -912,14 +913,24 @@ export const createPushNotificationManagementWorker = (
       return c.json({ success: false, error: 'Missing authentication data' }, 403);
     }
     const body = await c.req.json<{ preferences?: unknown }>().catch(() => null);
-    if (!body || Object.keys(body).some(key => key !== 'preferences') ||
-      !body.preferences || typeof body.preferences !== 'object' || Array.isArray(body.preferences)) {
+    if (
+      !body ||
+      Object.keys(body).some(key => key !== 'preferences') ||
+      !body.preferences ||
+      typeof body.preferences !== 'object' ||
+      Array.isArray(body.preferences)
+    ) {
       return c.json({ success: false, error: 'Expected a preferences object' }, 400);
     }
     const updates = body.preferences as Record<string, unknown>;
-    if (!Object.keys(updates).length || Object.entries(updates).some(([key, value]) =>
-      !Object.prototype.hasOwnProperty.call(DEFAULT_PUSH_NOTIFICATION_PREFERENCES, key) ||
-      typeof value !== 'boolean')) {
+    if (
+      !Object.keys(updates).length ||
+      Object.entries(updates).some(
+        ([key, value]) =>
+          !Object.prototype.hasOwnProperty.call(DEFAULT_PUSH_NOTIFICATION_PREFERENCES, key) ||
+          typeof value !== 'boolean'
+      )
+    ) {
       return c.json({ success: false, error: 'Unknown preference or non-boolean value' }, 400);
     }
     const pushDevices = (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES;
@@ -984,7 +995,11 @@ export const createPushNotificationManagementWorker = (
           ...(body.perDevicePayloads ?? []).map(entry => entry.payload),
         ]) {
           if (payload)
-            resolveVerifiedNotificationSource(verifiedDeviceId, payload.data?.workspaceId);
+            resolveVerifiedNotificationSource(
+              verifiedDeviceId,
+              payload.data?.workspaceId,
+              payload.data?.agentId
+            );
         }
       } catch {
         return c.json(
@@ -1237,9 +1252,11 @@ export const createPushNotificationManagementWorker = (
         const preferenceCategory = resolvePushPreferenceCategory(payloadForDevice);
         const source = resolveVerifiedNotificationSource(
           verifiedDeviceId,
-          payloadForDevice.data?.workspaceId
+          payloadForDevice.data?.workspaceId,
+          payloadForDevice.data?.agentId
         );
-        const disabled = disabledNotificationPreference(preferences, source, payloadForDevice.type) ??
+        const disabled =
+          disabledNotificationPreference(preferences, source, payloadForDevice.type) ??
           (!preferences[preferenceCategory] ? preferenceCategory : undefined);
         if (disabled) {
           const reason = `preference_disabled:${disabled}`;
