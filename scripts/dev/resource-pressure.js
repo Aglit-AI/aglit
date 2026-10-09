@@ -52,8 +52,8 @@ function parseMacVmStat(content, fallbackTotalBytes = 0) {
   const availablePages =
     (pages['pages free'] || 0) +
     (pages['pages inactive'] || 0) +
-    (pages['pages speculative'] || 0) +
-    (pages['pages purgeable'] || 0);
+    (pages['pages speculative'] || 0);
+  // Purgeable pages overlap the VM page-state counts; do not add them twice.
   return {
     totalBytes: fallbackTotalBytes,
     availableBytes: availablePages * pageSize,
@@ -101,7 +101,13 @@ function sampleMemoryPressure({
       const swap = parseMacSwapUsage(
         runFileSync('sysctl', ['-n', 'vm.swapusage'], { encoding: 'utf8', timeout: 1500 })
       );
-      return { ...fallback, ...memory, ...swap };
+      let memoryPressureLevel;
+      try {
+        memoryPressureLevel = Number(runFileSync('sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { encoding: 'utf8', timeout: 1500 }));
+      } catch {
+        // Older systems may omit this metric; retain the VM-stat headroom check.
+      }
+      return { ...fallback, ...memory, ...swap, memoryPressureLevel };
     }
   } catch (error) {
     if (process.env.AGLIT_LOW_RESOURCE_DEBUG === '1') {
