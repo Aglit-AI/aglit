@@ -3279,7 +3279,7 @@ export class RuntimeAPI {
         // A route read is durable state. Do not wait for the selected page's mutable
         // native credential bootstrap or pin its handshake to a retained provider.
         return requestScopedRemoteJson<GetChatResponse>({ deviceId }, scopedPath, 'GET', undefined,
-          { cache: 'no-store', timeoutMs: readPolicy.timeoutMs });
+          { sessionId: targetSessionId, cache: 'no-store', timeoutMs: readPolicy.timeoutMs });
       }
       return request();
     }
