@@ -2,9 +2,11 @@
 
 Committed-source macOS runtime-only deploys now record a preparation receipt after
 building, staging and signing a payload. A later retry or another host using the
-same source commit and exact changed-file set can reuse that payload before local
+same source commit and a covered changed-file set can reuse that payload before local
 build/staging work starts. The receipt also binds the check/interface-sync mode
-and explicit renderer-inclusion setting. Unknown deltas and non-committed launches
+and explicit renderer-inclusion setting. A requested subset, including an empty
+delta after that release succeeded on another host, is covered; any new changed
+path requires rebuilding. Unknown deltas and non-committed launches
 do not participate. Existing payloads without the new receipt build normally once.
 
 Reuse requires a matching receipt, clean build-info for the requested commit,

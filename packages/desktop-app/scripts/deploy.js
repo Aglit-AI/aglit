@@ -7563,17 +7563,17 @@ function preparedManagedMacPayloadKey({ changedFiles, skipChecks }) {
   return crypto.createHash('sha256').update(JSON.stringify({
     schemaVersion: 1,
     sourceCommit: getCurrentCommitSha(),
-    changedFiles: [...new Set(changedFiles)].sort(),
     skipChecks,
     includeUi: process.env.AGLIT_MANAGED_FAST_INCLUDE_UI === '1',
   })).digest('hex');
 }
 
-function readVerifiedPreparedManagedMacPayload({ key }) {
+function readVerifiedPreparedManagedMacPayload({ key, changedFiles }) {
   if (!key) return null;
   const receiptPath = path.join(path.dirname(MANAGED_FAST_MAC_RUNTIME_APP_PATH), 'prepared-runtime-payload.json');
   const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
-  if (receipt.key !== key) return null;
+  if (receipt.key !== key || !Array.isArray(receipt.changedFiles) ||
+      !Array.isArray(changedFiles) || !changedFiles.every(file => receipt.changedFiles.includes(file))) return null;
   const sealedApp = path.join(path.dirname(MANAGED_FAST_MAC_RUNTIME_APP_PATH), 'Aglit AI.sealed.app');
   const unpacked = path.join(sealedApp, 'Contents', 'Resources', 'app.asar.unpacked');
   const info = JSON.parse(fs.readFileSync(path.join(unpacked, 'dist-electron', 'desktop-app', 'build-info.json'), 'utf8'));
@@ -7591,7 +7591,7 @@ function readVerifiedPreparedManagedMacPayload({ key }) {
   };
 }
 
-function recordPreparedManagedMacPayload({ key, payload }) {
+function recordPreparedManagedMacPayload({ key, payload, changedFiles }) {
   if (!key || payload?.signedForStableTcc !== true || payload?.patchMode !== 'unpacked-runtime-only') return;
   const infoPath = path.join(payload.sourceApp, 'Contents', 'Resources', 'app.asar.unpacked',
     'dist-electron', 'desktop-app', 'build-info.json');
@@ -7599,7 +7599,7 @@ function recordPreparedManagedMacPayload({ key, payload }) {
   if (!normalizeOptionalString(info.fingerprint) || info.gitCommit !== getCurrentCommitSha() || info.dirty !== false) return;
   const receiptPath = path.join(path.dirname(MANAGED_FAST_MAC_RUNTIME_APP_PATH), 'prepared-runtime-payload.json');
   const temporary = `${receiptPath}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify({ key, fingerprint: info.fingerprint, createdAt: new Date().toISOString() })}\n`);
+  fs.writeFileSync(temporary, `${JSON.stringify({ key, changedFiles: [...new Set(changedFiles)].sort(), fingerprint: info.fingerprint, createdAt: new Date().toISOString() })}\n`);
   fs.renameSync(temporary, receiptPath);
 }
 
@@ -7629,9 +7629,9 @@ async function prepareManagedFastPayloads({
     ? preparedManagedMacPayloadKey({ changedFiles, skipChecks }) : null;
   if (preparedKey && process.env.AGLIT_DEPLOY_ALLOW_PREPARED_REUSE === '1') {
     try {
-      const prepared = readVerifiedPreparedManagedMacPayload({ key: preparedKey });
+      const prepared = readVerifiedPreparedManagedMacPayload({ key: preparedKey, changedFiles });
       if (prepared) {
-        log('Reusing verified sealed runtime payload for the same committed source and delta; skipping local build, staging and signing.');
+        log('Reusing verified sealed runtime payload for the same committed source and covered delta; skipping local build, staging and signing.');
         return { mac: prepared };
       }
     } catch (error) {
@@ -7660,7 +7660,7 @@ async function prepareManagedFastPayloads({
       preferUnpackedRuntimeOnly,
     });
     try {
-      recordPreparedManagedMacPayload({ key: preparedKey, payload: payloads.mac });
+      recordPreparedManagedMacPayload({ key: preparedKey, payload: payloads.mac, changedFiles });
     } catch (error) {
       log(`Prepared runtime payload receipt deferred: ${error.message}`);
     }
