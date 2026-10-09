@@ -11279,7 +11279,7 @@ async function main() {
 
   // Explicit maintenance entrypoint: no source extraction, compilation, signing,
   // publication or managed-device operations may precede this return.
-  if (args.includes('--cleanup-only')) {
+  if (args.includes('--cleanup-only') && !args.includes('--help') && !args.includes('-h')) {
     try {
       registerDeployLockSignalHandlers();
       acquireDeployLock({ preserveLiveOwner: true });

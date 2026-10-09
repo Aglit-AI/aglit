@@ -211,7 +211,7 @@ async function main() {
   }
   if (maintenanceScript && process.env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1' &&
       process.env.AGLIT_DEPLOY_STARTUP_CLEANUP_DONE !== '1' &&
-      !commandArgs.some(arg => ['--dry-run', '-n', '--scan-only', '--skip-startup-cleanup'].includes(arg))) {
+      !commandArgs.some(arg => ['--help', '-h', '--dry-run', '-n', '--scan-only', '--skip-startup-cleanup'].includes(arg))) {
     const scriptPath = path.resolve(maintenanceScript);
     // Never pass an unknown option to an old deployer: historical versions
     // ignore unknown flags and could start a real release instead of cleanup.
