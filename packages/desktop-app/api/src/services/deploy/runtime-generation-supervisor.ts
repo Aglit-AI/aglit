@@ -3648,20 +3648,26 @@ export class RuntimeGenerationSupervisor {
     const superseded = Object.values(this.state.generations).filter(
       generation =>
         generation.id !== activeGenerationId &&
+        generation.id !== this.promotionInFlightGenerationId &&
         (generation.status === 'starting' || generation.status === 'ready') &&
         !generation.promotedAt
     );
+    let retiredCount = 0;
     for (const generation of superseded) {
+      // Explicit promotion can begin while an earlier retirement awaits process shutdown.
+      // Preserve its exact candidate without preventing other stale bootstrap cleanup.
+      if (generation.id === this.promotionInFlightGenerationId) continue;
       generation.status = 'failed';
       generation.stoppedAt = now();
       generation.lastError = `Superseded by bootstrapped generation ${activeGenerationId}`;
       await terminateProcessTree(this.children.get(generation.id)?.pid || generation.pid);
       this.children.delete(generation.id);
+      retiredCount += 1;
     }
-    if (superseded.length > 0) {
+    if (retiredCount > 0) {
       this.persistState();
       console.warn(
-        `[DeploySupervisor] Retired ${superseded.length} superseded bootstrap candidate(s) after promoting ${activeGenerationId}`
+        `[DeploySupervisor] Retired ${retiredCount} superseded bootstrap candidate(s) after promoting ${activeGenerationId}`
       );
     }
   }
@@ -7052,9 +7058,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return 0;
     }
 
-    // Promotion owns candidate lifetime, including the interval before registration and
-    // rollback cleanup. A periodic orphan sweep must not compete with that transition.
-    if (this.promotionInFlightGenerationId) {
+    // Promotion and missing-active recovery own candidate lifetime, including the interval
+    // where an adopted bootstrap candidate is ready but not yet promoted. Orphan cleanup
+    // must not compete with either transition and terminate that detached candidate.
+    if (this.promotionInFlightGenerationId || this.activeRecoveryPromise) {
       return 0;
     }
     const trackedPids = this.getTrackedAppRootPids();
@@ -7068,7 +7075,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     );
     for (const pid of stalePids) {
       // Earlier process shutdowns yield; revalidate ownership before each signal.
-      if (this.promotionInFlightGenerationId) break;
+      if (this.promotionInFlightGenerationId || this.activeRecoveryPromise) break;
       if (this.getTrackedAppRootPids().has(pid)) continue;
       await terminateProcessTree(pid);
     }
@@ -7294,11 +7301,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             health.remoteGenerationId === replacement.id);
         return Boolean(
           identifiesReplacement &&
-            this.state.generations[replacement.id] === replacement &&
-            this.isGenerationRoutable(replacement) &&
-            isPidAlive(replacement.pid) &&
-            this.state.activeGenerationId !== generation.id &&
-            !isPidAlive(generation.pid)
+          this.state.generations[replacement.id] === replacement &&
+          this.isGenerationRoutable(replacement) &&
+          isPidAlive(replacement.pid) &&
+          this.state.activeGenerationId !== generation.id &&
+          !isPidAlive(generation.pid)
         );
       });
     }
