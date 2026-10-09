@@ -217,6 +217,34 @@ Evidence: `/private/tmp/aglit-host-guest-memory-sample-20261009.json`,
 `/private/tmp/aglit-host-guest-reusable-sample-20261009.json` and
 `/private/tmp/aglit-local-safe-reap-20261009.json`.
 
+## Deferred cleanup receipts and Windows baseline
+
+A fresh authenticated Eglit observation found an active `890afceeb356` build
+with matching main/remote generation IDs, but capture readiness was false.
+Its cleanup receipt still reported pending after every retired generation ID
+had entered the verified list. This is baseline evidence, not a new rollout.
+The periodic reaper now completes such receipts after checking each canonical
+retirement record and re-verifying active routing. It rechecks active generation,
+receipt identity, promotion/shutdown state and retirement proofs after the probe,
+then persists completion durably. Live or unverified owners remain pending.
+The normal ten-second reaper drives this recovery without another promotion;
+this does not yet separate serving latency from the deploy request's drain wait.
+
+The trusted Eglit host has an existing source manifest/dependencies, but neither
+of the two inspected release-resource paths contained an app.asar baseline.
+The Windows full-bundle fallback remains unimplemented in the unified deploy
+entrypoint. Company hosts still receive artifacts only. Evidence is in
+`/private/tmp/aglit-eglit-serving-inventory-20261009.json`; no Windows source
+sync, build, app activation or task interruption occurred during this observation.
+
+Iris initially rejected a stale SDK profile. Retrying with the existing runtime
+profile authenticated successfully without copying or changing credentials.
+Fresh main/remote health identified the same `890afceeb356` build and exact
+active generation; its cleanup receipt was complete, but capture readiness was
+also false. Its company host had no source manifest/dependencies at the inspected
+trusted-build path. Evidence:
+`/private/tmp/aglit-iris-serving-inventory-profile-retry-20261009.json`.
+
 ## Next measurements and implementation
 
 - Mac phase events identify payload creation, baseline/preflight, guest staging,
