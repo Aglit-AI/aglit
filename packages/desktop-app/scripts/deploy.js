@@ -7558,6 +7558,51 @@ async function prepareManagedWindowsFastPayload({
   };
 }
 
+function preparedManagedMacPayloadKey({ changedFiles, skipChecks }) {
+  if (process.env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1' || !Array.isArray(changedFiles)) return null;
+  return crypto.createHash('sha256').update(JSON.stringify({
+    schemaVersion: 1,
+    sourceCommit: getCurrentCommitSha(),
+    skipChecks,
+    includeUi: process.env.AGLIT_MANAGED_FAST_INCLUDE_UI === '1',
+  })).digest('hex');
+}
+
+function readVerifiedPreparedManagedMacPayload({ key, changedFiles }) {
+  if (!key) return null;
+  const receiptPath = path.join(path.dirname(MANAGED_FAST_MAC_RUNTIME_APP_PATH), 'prepared-runtime-payload.json');
+  const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+  if (receipt.key !== key || !Array.isArray(receipt.changedFiles) ||
+      !Array.isArray(changedFiles) || !changedFiles.every(file => receipt.changedFiles.includes(file))) return null;
+  const sealedApp = path.join(path.dirname(MANAGED_FAST_MAC_RUNTIME_APP_PATH), 'Aglit AI.sealed.app');
+  const unpacked = path.join(sealedApp, 'Contents', 'Resources', 'app.asar.unpacked');
+  const info = JSON.parse(fs.readFileSync(path.join(unpacked, 'dist-electron', 'desktop-app', 'build-info.json'), 'utf8'));
+  if (!normalizeOptionalString(info.fingerprint) || info.fingerprint !== receipt.fingerprint ||
+      info.gitCommit !== getCurrentCommitSha() || info.dirty !== false) return null;
+  // Verify the exact sealed artifact, not merely the existence of a previous stage.
+  // A signed, committed-source payload is independent of the mutable source outputs
+  // that a failed remote rollout's cleanup may already have retired.
+  if (!hasStableManagedMacTccSignature(sealedApp)) return null;
+  validateManagedMacSdkPackage(path.join(unpacked, 'node_modules', '@aglit-ai', 'sdk'));
+  fingerprintManagedMacTypesPackage(path.join(unpacked, 'node_modules', '@aglit-ai', 'types'));
+  return {
+    sourceApp: sealedApp, mode: 'fast-patch', patchMode: 'unpacked-runtime-only',
+    signedForStableTcc: true, extraArgs: ['--unpacked-runtime-only', '--no-sign'],
+  };
+}
+
+function recordPreparedManagedMacPayload({ key, payload, changedFiles }) {
+  if (!key || payload?.signedForStableTcc !== true || payload?.patchMode !== 'unpacked-runtime-only') return;
+  const infoPath = path.join(payload.sourceApp, 'Contents', 'Resources', 'app.asar.unpacked',
+    'dist-electron', 'desktop-app', 'build-info.json');
+  const info = JSON.parse(fs.readFileSync(infoPath, 'utf8'));
+  if (!normalizeOptionalString(info.fingerprint) || info.gitCommit !== getCurrentCommitSha() || info.dirty !== false) return;
+  const receiptPath = path.join(path.dirname(MANAGED_FAST_MAC_RUNTIME_APP_PATH), 'prepared-runtime-payload.json');
+  const temporary = `${receiptPath}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, `${JSON.stringify({ key, changedFiles: [...new Set(changedFiles)].sort(), fingerprint: info.fingerprint, createdAt: new Date().toISOString() })}\n`);
+  fs.renameSync(temporary, receiptPath);
+}
+
 async function prepareManagedFastPayloads({
   hosts,
   changedFiles = null,
@@ -7580,6 +7625,19 @@ async function prepareManagedFastPayloads({
   delete env.APPLE_APP_SPECIFIC_PASSWORD;
   delete env.APPLE_TEAM_ID;
   const platforms = new Set(hosts.map(host => host.platform));
+  const preparedKey = platforms.size === 1 && platforms.has('mac') && preferUnpackedRuntimeOnly
+    ? preparedManagedMacPayloadKey({ changedFiles, skipChecks }) : null;
+  if (preparedKey && process.env.AGLIT_DEPLOY_ALLOW_PREPARED_REUSE === '1') {
+    try {
+      const prepared = readVerifiedPreparedManagedMacPayload({ key: preparedKey, changedFiles });
+      if (prepared) {
+        log('Reusing verified sealed runtime payload for the same committed source and covered delta; skipping local build, staging and signing.');
+        return { mac: prepared };
+      }
+    } catch (error) {
+      log(`Prepared runtime payload unavailable; continuing with normal build: ${error.message}`);
+    }
+  }
   const buildStartMs = Date.now();
   buildManagedFastPathArtifacts({
     env,
@@ -7601,6 +7659,11 @@ async function prepareManagedFastPayloads({
       forceRebuild,
       preferUnpackedRuntimeOnly,
     });
+    try {
+      recordPreparedManagedMacPayload({ key: preparedKey, payload: payloads.mac, changedFiles });
+    } catch (error) {
+      log(`Prepared runtime payload receipt deferred: ${error.message}`);
+    }
   }
   if (platforms.has('win')) {
     payloads.win = await prepareManagedWindowsFastPayload({
@@ -11134,6 +11197,9 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     const childEnv = {
       ...process.env,
       AGLIT_DEPLOY_COMMITTED_SOURCE: '1',
+      // Internal cold-build fallback may add --force-rebuild-managed, but only
+      // an explicit request from the outer caller disables exact-artifact reuse.
+      AGLIT_DEPLOY_ALLOW_PREPARED_REUSE: args.includes('--force-rebuild-managed') ? '0' : '1',
       AGLIT_DEPLOY_SOURCE_COMMIT: sourceCommit,
       AGLIT_MANAGED_EXTENSION_REVISION_COUNT: extensionRevisionCount(REPO_ROOT, sourceCommit),
       AGLIT_DEPLOY_SOURCE_BRANCH: sourceBranch,
