@@ -8,6 +8,7 @@ export type VerifiedNotificationSource = {
   agentId: string;
   deviceId: string;
   teamIds: string[];
+  companyId?: string;
   manager?: { employeeId: string; agentId: string; deviceId: string };
 };
 
@@ -45,6 +46,7 @@ export function resolveVerifiedNotificationSource(
     role: isManager ? 'manager' : 'ic',
     agentId: actor.agentId,
     deviceId: actor.primaryLaptopDeviceId,
+    companyId: workspace.companyId,
     teamIds: (workspace.employeeTeams ?? [])
       .filter(
         team =>

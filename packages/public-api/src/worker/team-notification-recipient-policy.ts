@@ -13,7 +13,8 @@ export async function acceptedTeamNotificationRecipient(
     : undefined;
   const teams = TEAM_ACCESS_CATALOG.filter(
     team =>
-      team.deviceIds.includes(source.deviceId) && (!actor || actor.teamIds.includes(team.teamId))
+      team.deviceIds.includes(source.deviceId) &&
+      (!actor || (actor.companyId === team.companyId && actor.teamIds.includes(team.teamId)))
   );
   for (const team of teams) {
     const result = await requestTeamPolicy<{ authorized: boolean }>(env, team, {
