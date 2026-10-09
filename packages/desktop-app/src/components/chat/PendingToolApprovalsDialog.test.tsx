@@ -61,6 +61,21 @@ const item = (id: string): PendingApprovalItem => ({
   } as any,
 });
 describe('grouped native approvals', () => {
+  it('delegates approve all to the owning chat when supplied', () => {
+    const onApproveAll = jest.fn();
+    render(
+      <PendingToolApprovalsDialog
+        identity="owner"
+        items={[item('first'), item('second')]}
+        onClose={jest.fn()}
+        onApproveAll={onApproveAll}
+      />
+    );
+    fireEvent.click(screen.getByText('Approve all'));
+    expect(onApproveAll).toHaveBeenCalledTimes(1);
+    expect(approvePendingToolRequest).not.toHaveBeenCalled();
+  });
+
   beforeEach(() => jest.clearAllMocks());
   it('shows canonical task context and approves only the selected tab', async () => {
     (approvePendingToolRequest as jest.Mock).mockResolvedValue({ success: true });
@@ -79,7 +94,7 @@ describe('grouped native approvals', () => {
       expect.objectContaining({
         toolExecutionId: 'second',
         sessionId: 'chat',
-        ownerScope: { deviceId: 'device',  agentId: 'agent' },
+        ownerScope: { deviceId: 'device', agentId: 'agent' },
       })
     );
     await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(1));

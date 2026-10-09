@@ -58,6 +58,7 @@ type ChatToolApprovalDialogProps = {
   trackChatInteraction: TrackChatInteraction;
   onDismiss: () => void;
   onApproveTool: ApproveTool;
+  onApproveAllTools: () => Promise<void>;
   onRequestToolRejection: RequestToolRejection;
 };
 
@@ -78,6 +79,7 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
   trackChatInteraction,
   onDismiss,
   onApproveTool,
+  onApproveAllTools,
   onRequestToolRejection,
 }: ChatToolApprovalDialogProps) {
   const handleClose = useCallback(() => {
@@ -113,6 +115,27 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
     onDismiss();
     void onApproveTool(approvalId, { pendingApproval });
   }, [onApproveTool, onDismiss, pendingApproval, trackChatInteraction]);
+
+  const handleApproveAll = useCallback(() => {
+    if (!isNativeApprovalPausedAction(pendingApproval)) {
+      return;
+    }
+    trackChatInteraction('chat_tools_approved_all', { approval_id: pendingApproval.id });
+    if (sessionId) {
+      rememberApprovalDialogDismissals(sessionId, [
+        ...new Set([...pendingApprovals.map(approval => approval.id), pendingApproval.id]),
+      ]);
+    }
+    onDismiss();
+    void onApproveAllTools();
+  }, [
+    onApproveAllTools,
+    onDismiss,
+    pendingApproval,
+    pendingApprovals,
+    sessionId,
+    trackChatInteraction,
+  ]);
 
   const handleReject = useCallback(() => {
     if (!pendingApproval) {
@@ -156,6 +179,7 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
           taskId,
         }))}
         onClose={handleClose}
+        onApproveAll={handleApproveAll}
       />
     );
   }
@@ -182,6 +206,7 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
       }
       sessionId={sessionId}
       onApprove={handleApprove}
+      onApproveAll={handleApproveAll}
       onReject={handleReject}
       isApproving={isApproving}
       isRejecting={isRejecting}
