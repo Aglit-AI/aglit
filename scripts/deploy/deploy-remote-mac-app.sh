@@ -3189,9 +3189,24 @@ def start_http_payload_server():
         pass
     raise RuntimeError('timed out waiting for local HTTP payload server to become ready')
 
+def assert_vm_launcher_loaded(vm_name):
+    # A running VM alone can outlive a removed startup service. Do not enable
+    # a deliberately stopped service or restart a user's live VM during deploy.
+    service = f'gui/{os.getuid()}/ai.aglit.{vm_name}-vm'
+    result = subprocess.run(
+        ['launchctl', 'print', service], capture_output=True, text=True, timeout=15
+    )
+    if result.returncode != 0 or not re.search(r'^\s*state = running\s*$', result.stdout, re.MULTILINE):
+        raise RuntimeError(
+            f'Managed VM startup service "{service}" is missing or not running; '
+            'recover the host startup service explicitly before deployment. '
+            'Refusing promotion with no persistent VM recovery.'
+        )
+
 def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
     if info.get('Running') is True:
+        assert_vm_launcher_loaded(vm_name)
         try:
             run(
                 [tart, 'exec', vm_name, '/bin/sh', '-lc', 'true'],
@@ -3330,13 +3345,12 @@ while true; do
     read -r -a tart_run_extra_args <<< "$tart_run_extra_args_raw"
     tart_run_args+=("${{tart_run_extra_args[@]}}")
   fi
-  "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 &
+  "$tart_bin" run ${{tart_run_args[@]+"${{tart_run_args[@]}}"}} "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 &
   tart_pid=$!
+  # Deployment admission budgets measured host writes; guest installation
+  # reserve is checked in the guest. Do not retain the retired host reserve
+  # monitor: its removed helper would make every live VM look unhealthy.
   while kill -0 "$tart_pid" 2>/dev/null; do
-    if ! host_has_headroom; then
-      printf 'Host disk below 25 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
-      "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-    fi
     sleep 15
   done
   wait "$tart_pid" || true
@@ -8190,9 +8204,24 @@ def start_http_payload_server():
         pass
     raise RuntimeError('timed out waiting for local HTTP payload server to become ready')
 
+def assert_vm_launcher_loaded(vm_name):
+    # A running VM alone can outlive a removed startup service. Do not enable
+    # a deliberately stopped service or restart a user's live VM during deploy.
+    service = f'gui/{os.getuid()}/ai.aglit.{vm_name}-vm'
+    result = subprocess.run(
+        ['launchctl', 'print', service], capture_output=True, text=True, timeout=15
+    )
+    if result.returncode != 0 or not re.search(r'^\s*state = running\s*$', result.stdout, re.MULTILINE):
+        raise RuntimeError(
+            f'Managed VM startup service "{service}" is missing or not running; '
+            'recover the host startup service explicitly before deployment. '
+            'Refusing promotion with no persistent VM recovery.'
+        )
+
 def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
     if info.get('Running') is True:
+        assert_vm_launcher_loaded(vm_name)
         try:
             run(
                 [tart, 'exec', vm_name, '/bin/sh', '-lc', 'true'],
@@ -8331,13 +8360,12 @@ while true; do
     read -r -a tart_run_extra_args <<< "$tart_run_extra_args_raw"
     tart_run_args+=("${{tart_run_extra_args[@]}}")
   fi
-  "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 &
+  "$tart_bin" run ${{tart_run_args[@]+"${{tart_run_args[@]}}"}} "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 &
   tart_pid=$!
+  # Deployment admission budgets measured host writes; guest installation
+  # reserve is checked in the guest. Do not retain the retired host reserve
+  # monitor: its removed helper would make every live VM look unhealthy.
   while kill -0 "$tart_pid" 2>/dev/null; do
-    if ! host_has_headroom; then
-      printf 'Host disk below 25 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
-      "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-    fi
     sleep 15
   done
   wait "$tart_pid" || true
