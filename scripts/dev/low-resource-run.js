@@ -42,7 +42,7 @@ function shouldSerializeCommand(args) {
   ) {
     return false;
   }
-  if (/(?:^|[/\\])run-commit-typecheck\.js(?:\s|$)/.test(command)) return true;
+  if (/(?:^|[/\\])(?:run-commit-typecheck|run-prebuild)\.js(?:\s|$)/.test(command)) return true;
   if (/(?:^|[/\\])git(?:\s+-c\s+\S+|\s+-C\s+\S+)*\s+(?:worktree\s+add|reset\s+--hard|add\s+(?:-u|--all|\.)|gc|repack|clone)(?:\s|$)/.test(command)) return true;
   return /(^|[\s:/])(jest|vitest|mocha|tsc|prettier|eslint|xcodebuild|gradle)(?=[\s:]|$)|(^|[\s:])(build|test|type-check|typecheck|lint|format|deploy)(?=[:\s]|$)/.test(
     command
@@ -84,10 +84,27 @@ async function acquireFiniteWorkLease() {
   let nextWaitNoticeAt = Date.now() + waitNoticeMs;
   let announcedWait = false;
   let announcedReserve = false;
+  let memoryWaitStartedAt = null;
+  const memoryWaitMs = Math.max(0, Number(process.env.AGLIT_LOW_RESOURCE_MEMORY_WAIT_MS) || 30000);
 
   fs.mkdirSync(lockRoot, { recursive: true });
   for (;;) {
     const capacity = await getCpuWorkCapacity();
+    if (capacity.memoryBlocked) {
+      if (memoryWaitStartedAt === null) {
+        memoryWaitStartedAt = Date.now();
+        console.error(`[low-resource-run] Waiting for memory headroom: available=${capacity.availableMemoryMb}MB, required=${capacity.requiredMemoryMb}MB (runtime reserve plus build budget).`);
+      }
+      if (Date.now() - memoryWaitStartedAt >= memoryWaitMs) {
+        const error = new Error('Build admission stopped: insufficient memory headroom. No child was started; retry after pressure falls.');
+        error.exitCode = 75;
+        throw error;
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      continue;
+    }
+    memoryWaitStartedAt = null;
+
     if (capacity.idlePercent < admissionIdlePercent && Date.now() < reserveDeadline) {
       if (!announcedReserve) {
         console.error(
@@ -223,7 +240,7 @@ const memoryThresholds = {
   ),
   maxSwapRatio: Math.min(
     1,
-    Math.max(0, Number.parseFloat(process.env.AGLIT_LOW_RESOURCE_MAX_SWAP_RATIO || '0.8'))
+    Math.max(0, Number.parseFloat(process.env.AGLIT_LOW_RESOURCE_MAX_SWAP_RATIO || '1'))
   ),
   hysteresisBytes:
     Math.max(0, Number.parseInt(process.env.AGLIT_LOW_RESOURCE_MEMORY_HYSTERESIS_MB || '512', 10)) *
@@ -541,5 +558,5 @@ child.on('error', error => {
 
 start().catch(error => {
   console.error(`[low-resource-run] Failed to start: ${error.message}`);
-  process.exit(1);
+  process.exit(error.exitCode || 1);
 });

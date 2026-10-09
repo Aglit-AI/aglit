@@ -211,6 +211,12 @@ async function main() {
   // Cap Go (esbuild), Rayon (SWC), and Node's background thread pool only
   // for the build process tree. The serving runtime keeps its own CPU budget.
   const capacity = await getCpuWorkCapacity();
+  if (capacity.memoryBlocked) {
+    const error = new Error(`Build admission stopped: available=${capacity.availableMemoryMb}MB, required=${capacity.requiredMemoryMb}MB. No deploy child was started.`);
+    error.exitCode = 75;
+    throw error;
+  }
+
   const buildMaxProcs = String(
     Math.max(
       1,
@@ -256,5 +262,5 @@ async function main() {
 main().catch(error => {
   console.error(`[HeavyDeployLease] ${error.message}`);
   release();
-  process.exitCode = 1;
+  process.exitCode = error.exitCode || 1;
 });
