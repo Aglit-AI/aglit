@@ -43,6 +43,7 @@ import {
   leaveMiniChatSession,
   minimizeMiniChatSession,
 } from '../components/chat/multi-chat/miniChatNavigation';
+import { RemoteChatLoadingState } from '../components/remote/RemoteChatLoadingState';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import { resolveScopedSecureMediaUrl } from '../components/shared/SecureMedia';
 import {
@@ -1196,11 +1197,19 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
     typeof window === 'undefined' ? null : matchRemoteRoute(window.location.pathname);
   const identifier = matchedRoute?.page === 'chat' ? matchedRoute.sessionId : null;
   const deviceId = route.deviceId || scope.activeContext?.deviceId || scope.deviceId;
-  const agentId = route.sessionInitAgentId || route.agentId ||
+  const savedOwner = useWebChatDockStore(
+    state => state.chats.find(chat =>
+      chat.sessionId === identifier && chat.deviceId === deviceId
+    )?.agentId ?? null
+  );
+  // A saved owner is a routing hint only. The fresh scoped read still authorizes history.
+  const agentId = route.sessionInitAgentId || route.agentId || savedOwner ||
     (scope.activeContext?.deviceId === deviceId ? scope.activeContext.resolvedAgentId : null);
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const [retryRevision, setRetryRevision] = useState(0);
-  const key = JSON.stringify([identifier, deviceId, agentId, scope.cacheEpoch, accountScopeKey, retryRevision]);
+  const key = JSON.stringify([
+    identifier, deviceId, agentId, scope.cacheEpoch, scope.authReady, accountScopeKey, retryRevision,
+  ]);
   const authorizedHistory = useRef<{
     key: string;
     snapshot: AuthorizedChatHistorySnapshot;
@@ -1253,15 +1262,12 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   );
 
   if (identifier) {
-    if (resolution === 'loading') return <div role="status">Loading chat…</div>;
+    if (resolution === 'loading') return (
+      <RemoteChatLoadingState key={key} onRetry={() => setRetryRevision(value => value + 1)} />
+    );
     if (resolution === 'unavailable')
       return (
-        <div role="alert">
-          <p>Chat unavailable. Check the link and your team access.</p>
-          <button type="button" onClick={() => setRetryRevision(value => value + 1)}>
-            Retry loading chat
-          </button>
-        </div>
+        <RemoteChatLoadingState unavailable onRetry={() => setRetryRevision(value => value + 1)} />
       );
   }
   return (

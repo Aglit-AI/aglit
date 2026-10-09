@@ -64,7 +64,7 @@ export async function readChatRouteSession(
             }
           : { includeMessages: false, includeToolExecutions: false },
         scope.deviceId,
-        { revalidateAuthorization: true }
+        { revalidateAuthorization: true, timeoutMs: 8_000 }
       );
     let result;
     try {

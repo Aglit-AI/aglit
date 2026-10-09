@@ -403,3 +403,30 @@ it('authenticates each device and never borrows another device credential on rel
   expect(fetcher.mock.calls[2][0].searchParams.get('deviceId')).toBe('miki');
   expect(fetcher.mock.calls[4][1].headers['X-Aglit-Remote-Session']).toBe('mike-team-one');
 });
+
+it.each(['handshake', 'chat'])('bounds a stalled %s within the route read budget', async stage => {
+  jest.useFakeTimers();
+  const previous = AbortSignal.timeout;
+  Object.defineProperty(AbortSignal, 'timeout', { configurable: true, value: (ms: number) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException('Request timed out', 'TimeoutError')), ms);
+    return controller.signal;
+  } });
+  try {
+    if (stage === 'chat') fetcher.mockResolvedValueOnce({
+      ok: true, status: 200,
+      json: async () => ({ authenticated: true, sessionToken: 'bounded-token', serverEncryptionPublicKey: 'cHVibGlj' }),
+    });
+    fetcher.mockImplementationOnce((_url: unknown, options: { signal: AbortSignal }) => new Promise((_, reject) => {
+      options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+    }));
+    const read = requestScopedRemoteJson({ deviceId: `bounded-${stage}` }, '/chats/session', 'GET', undefined, { timeoutMs: 8_000 });
+    const assertion = expect(read).rejects.toMatchObject({ name: 'TimeoutError' });
+    await jest.advanceTimersByTimeAsync(8_000);
+    await assertion;
+    expect(fetcher).toHaveBeenCalledTimes(stage === 'chat' ? 2 : 1);
+  } finally {
+    Object.defineProperty(AbortSignal, 'timeout', { configurable: true, value: previous });
+    jest.useRealTimers();
+  }
+});

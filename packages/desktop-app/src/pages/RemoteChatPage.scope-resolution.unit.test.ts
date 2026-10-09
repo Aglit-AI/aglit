@@ -5,6 +5,7 @@ import ts from 'typescript';
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useChatRouteTarget } from '../hooks/useChatRouteTarget';
+import { RemoteChatLoadingState } from '../components/remote/RemoteChatLoadingState';
 import { resolveChatRouteTarget } from '../utils/chatRouteTarget';
 
 // Exercise the production route wrapper without mounting stream/native dependencies.
@@ -22,21 +23,22 @@ it('keeps an embedded cross-employee chat unmounted until destination authentica
   let scope = { authReady: true, activeContext: { deviceId: 'A', resolvedAgentId: 'agent-A' }, cacheEpoch: 0 };
   const read = jest.fn(async () => true);
   const replace = jest.fn();
+  let savedChats: any[] = [];
   const context = vm.createContext({
     exports: {}, React, window, useCallback: React.useCallback, useRef: React.useRef, useState: React.useState,
     useRemoteRouteStore: () => ({ deviceId: 'B', replaceRoute: replace }),
     useRemoteScopeStore: () => scope,
     matchRemoteRoute: () => ({ page: 'chat', sessionId: 'chat-B' }),
-    useChatRouteTarget, resolveChatRouteTarget,
+    useChatRouteTarget, resolveChatRouteTarget, RemoteChatLoadingState,
     getRuntimeAPI: () => ({}), readChatRouteSession: read,
-    useWebChatDockStore: Object.assign(() => 'account', { getState: () => ({ accountScopeKey: 'account' }) }),
+    useWebChatDockStore: Object.assign((select: any) => select({ accountScopeKey: 'account', chats: savedChats }), { getState: () => ({ accountScopeKey: 'account' }) }),
     useSessionConversationStore: { getState: () => ({ getConversation: () => null }) },
     ResolvedRemoteChatPage: () => React.createElement('div', null, 'Destination history'),
   });
   vm.runInContext(compiled, context);
   const Component = context.exports.RemoteChatPage;
   const view = render(React.createElement(Component, { embeddedPanel: true }));
-  expect(screen.getByRole('status').textContent).toBe('Loading chat…');
+  expect(screen.getByRole('status').textContent).toContain('Opening your chat');
   expect(read).not.toHaveBeenCalled();
   expect(screen.queryByText('Destination history')).toBeNull();
   scope = { ...scope, activeContext: { deviceId: 'B', resolvedAgentId: 'agent-B' } };
@@ -54,4 +56,15 @@ it('keeps an embedded cross-employee chat unmounted until destination authentica
   await waitFor(() => expect(screen.getByText('Destination history')).toBeTruthy());
   expect(read).toHaveBeenCalledTimes(previousReads + 1);
   expect(replace).not.toHaveBeenCalled();
+  // A known destination owner avoids waiting for native employee bootstrap.
+  savedChats = [{ sessionId: 'chat-B', deviceId: 'B', agentId: 'agent-B' }];
+  scope = { ...scope, activeContext: { deviceId: 'A', resolvedAgentId: 'agent-A' }, cacheEpoch: 2 };
+  view.rerender(React.createElement(Component, { embeddedPanel: true }));
+  await waitFor(() => expect(screen.getByText('Destination history')).toBeTruthy());
+  expect(read).toHaveBeenLastCalledWith({}, 'chat-B', { deviceId: 'B', agentId: 'agent-B' }, expect.any(Object));
+  read.mockRejectedValueOnce(Object.assign(new Error('Denied'), { status: 403 }));
+  scope = { ...scope, cacheEpoch: 3 };
+  view.rerender(React.createElement(Component, { embeddedPanel: true }));
+  await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+  expect(screen.queryByText('Destination history')).toBeNull();
 });

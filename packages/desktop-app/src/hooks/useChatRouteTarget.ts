@@ -17,10 +17,18 @@ export function useChatRouteTarget(
     generation.current.ready !== ready ||
     generation.current.resumeRevision !== resumeRevision
   ) {
-    generation.current = { key, ready, resumeRevision, revision: generation.current.revision + 1 };
+    generation.current = {
+      key,
+      ready,
+      resumeRevision,
+      revision: generation.current.revision + 1,
+    };
   }
   const revision = generation.current.revision;
-  const [result, setResult] = useState<{ revision: number; available: boolean } | null>(null);
+  const [result, setResult] = useState<{
+    revision: number;
+    available: boolean;
+  } | null>(null);
   useEffect(() => {
     // Track delivered transitions directly: React may batch queued native background
     // and foreground events into one render after WKWebView resumes execution.
@@ -36,24 +44,30 @@ export function useChatRouteTarget(
     });
   }, [ready, result, revision]);
   useEffect(() => {
-    if (!ready) return;
     let cancelled = false;
+    // Also bound missing bootstrap context: it must not leave a bare loader forever.
+    const deadline = setTimeout(() => {
+      cancelled = true;
+      setResult({ revision, available: false });
+    }, 20_000);
+    if (!ready) return () => clearTimeout(deadline);
     void resolve()
       .then(target => {
         if (cancelled) return;
+        clearTimeout(deadline);
         if (target) apply(target);
         setResult({ revision, available: Boolean(target) });
       })
       .catch(() => {
-        if (!cancelled) setResult({ revision, available: false });
+        if (!cancelled) {
+          clearTimeout(deadline);
+          setResult({ revision, available: false });
+        }
       });
     return () => {
       cancelled = true;
+      clearTimeout(deadline);
     };
   }, [revision, ready, resolve, apply]);
-  return !ready || result?.revision !== revision
-    ? 'loading'
-    : result.available
-      ? 'ready'
-      : 'unavailable';
+  return result?.revision !== revision ? 'loading' : result.available ? 'ready' : 'unavailable';
 }

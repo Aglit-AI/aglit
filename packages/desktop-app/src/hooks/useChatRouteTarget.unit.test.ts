@@ -142,3 +142,25 @@ it('recovers when queued native background and foreground events arrive in one b
   await waitFor(() => expect(hook.result.current).toBe('ready'));
   expect(resolve).toHaveBeenCalledTimes(2);
 });
+
+it.each([true, false])(
+  'bounds a stalled route or missing bootstrap (ready=%s) and ignores a late result',
+  async ready => {
+    jest.useFakeTimers();
+    try {
+      const pending = deferred();
+      const resolve = jest.fn(() => pending.promise);
+      const apply = jest.fn();
+      const hook = renderHook(() => useChatRouteTarget('stalled-route', ready, resolve, apply));
+      expect(hook.result.current).toBe('loading');
+      act(() => jest.advanceTimersByTime(20_000));
+      expect(hook.result.current).toBe('unavailable');
+      await act(async () => pending.finish(target));
+      expect(hook.result.current).toBe('unavailable');
+      expect(apply).not.toHaveBeenCalled();
+      hook.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  }
+);
