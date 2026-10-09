@@ -10727,8 +10727,10 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
         entry.name.startsWith('cache-') &&
         (manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed') &&
         fs.existsSync(path.join(stageRoot, 'source', 'node_modules')) &&
-        // Independently protected stages do not consume the reusable-source slot.
-        !isCommittedSourceCacheInUse(stageRoot) && !hasReleaseArtifacts(stageRoot)
+        // Live stages are protected separately and do not consume this slot.
+        // Check release artifacts only under the claimed stage lock below: a
+        // dependency tree can contain hundreds of thousands of filesystem entries.
+        !isCommittedSourceCacheInUse(stageRoot)
     )
     .sort(
       // A newer completed install remains reusable after a later build failure.
@@ -10745,7 +10747,10 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
   for (const { entry, stageRoot, manifest } of stages) {
     // Unknown or interrupted owners are not evidence of disposable payloads.
     // Preserve the explicitly selected stage even if its lock is temporarily absent.
-    if (entry.name === activeStageId || !['completed', 'failed'].includes(manifest?.status)) continue;
+    if (entry.name === activeStageId || retainedSources.has(entry.name) ||
+        !['completed', 'failed'].includes(manifest?.status)) continue;
+    // The retained dependency stage is not a deletion candidate. Avoid walking
+    // its entire installed tree merely to decide to preserve it again.
     // Claim the same lock as installers before touching payloads. A check alone
     // races another deploy acquiring the stage between the check and deletion.
     if (isCommittedSourceCacheInUse(stageRoot)) continue;
