@@ -1086,28 +1086,39 @@ try {
 
   function Get-ManagedWindowsSupervisorStatus {
     param([hashtable]$Headers)
-    try {
-      return (Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -TimeoutSec 10)
-    } catch {
-      if (-not $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 401) { throw }
-      if (-not $Headers -or [string]::IsNullOrWhiteSpace([string]$Headers['x-aglit-sdk-authorization'])) { throw }
-      return (Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -Headers $Headers -TimeoutSec 10)
+    if (-not $Headers -or [string]::IsNullOrWhiteSpace([string]$Headers['x-aglit-sdk-authorization'])) {
+      throw 'Managed Windows supervisor status requires the existing local SDK credential.'
     }
+    return (Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -Headers $Headers -TimeoutSec 10)
   }
 
   function Invoke-ManagedWindowsGenerationPromotion {
     param([string]$CandidateExe, [string]$GenerationId, $ExpectedBuild,
           [int]$ExpectedSupervisorPid, [hashtable]$Headers)
+    $before = Get-ManagedWindowsSupervisorStatus -Headers $Headers
+    $controllerFingerprint = [string]$before.supervisor.process.buildInfo.supervisorFingerprint
+    if ($before.success -ne $true -or $before.supervisor.process.pid -ne $ExpectedSupervisorPid -or
+        [string]::IsNullOrWhiteSpace($controllerFingerprint)) {
+      throw 'Windows controller ownership changed before promotion.'
+    }
+    $servingVersion = $before.supervisor.capabilities.servingDeploymentCompletionVersion
+    $servingCompletion = ($servingVersion -is [int] -or $servingVersion -is [long]) -and $servingVersion -ge 1
+    $completion = if ($servingCompletion) { 'serving' } else { 'cleanup' }
+    $request = @{appPath=$CandidateExe;generationId=$GenerationId}
+    if ($servingCompletion) { $request.completion = 'serving' }
+    $requestStartedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $deferredCleanup = $false
+    $promotion = $null
     try {
-      $promotion = Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49118/__aglit/deploy/promote' -Headers $Headers -ContentType 'application/json' -Body (@{appPath=$CandidateExe;generationId=$GenerationId} | ConvertTo-Json -Compress) -TimeoutSec 600
+      # Promotion consumes its stage. Never retry this POST after uncertain observation.
+      $promotion = Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49118/__aglit/deploy/promote' -Headers $Headers -ContentType 'application/json' -Body ($request | ConvertTo-Json -Compress) -TimeoutSec 600
       if ($promotion.success -ne $true -or $promotion.activeGenerationId -cne $GenerationId) {
         throw 'Windows promotion did not activate the exact candidate.'
       }
     } catch {
-      # A 409 cleanup receipt is emitted after promotion has committed. Never
-      # recover arbitrary errors, old healthy aliases, or a different generation.
-      if (-not $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 409) { throw }
+      # Preserve the legacy exact cleanup-error recovery. Serving rejection and arbitrary
+      # errors are failures even when an alias or generation happens to look healthy.
+      if ($servingCompletion -or -not $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 409) { throw }
       $receipt = $null
       try { $receipt = $_.ErrorDetails.Message | ConvertFrom-Json } catch {}
       if ($receipt.error -cne 'generation_cleanup_incomplete' -or
@@ -1119,8 +1130,15 @@ try {
     $active = $after.supervisor.generations.($GenerationId)
     if ($after.success -ne $true -or $after.supervisor.activeGenerationId -cne $GenerationId -or
         $after.supervisor.process.pid -ne $ExpectedSupervisorPid -or $active.status -ne 'ready' -or
+        $after.supervisor.process.buildInfo.supervisorFingerprint -cne $controllerFingerprint -or
+        -not ($active.pid -is [int] -or $active.pid -is [long]) -or $active.pid -lt 1 -or
         [string]::IsNullOrWhiteSpace([string]$active.appPath)) {
       throw 'Windows promotion did not retain the stable supervisor and exact active candidate.'
+    }
+    foreach ($port in @($active.mainPort, $active.remotePort)) {
+      if (-not ($port -is [int] -or $port -is [long]) -or $port -lt 1 -or $port -gt 65535) {
+        throw 'Windows promoted candidate has invalid endpoint ports.'
+      }
     }
     $canary = Invoke-RestMethod -Uri ('http://127.0.0.1:49118/__aglit/deploy/canary/' + $GenerationId + '/health') -Headers $Headers -TimeoutSec 15
     if ($canary.success -ne $true -or $canary.generationId -cne $GenerationId -or
@@ -1130,17 +1148,58 @@ try {
         $canary.generationHealth.remoteGenerationId -cne $GenerationId) {
       throw 'Windows promoted candidate does not serve both generation endpoints.'
     }
+    $main = Invoke-RestMethod -Uri ('http://127.0.0.1:' + $active.mainPort + '/health') -TimeoutSec 10
+    $remote = Invoke-RestMethod -Uri ('http://127.0.0.1:' + $active.remotePort + '/health') -TimeoutSec 10
     $buildPath = Join-Path (Split-Path -Parent $active.appPath) 'resources\app.asar.unpacked\dist-electron\desktop-app\build-info.json'
     $actualBuild = Get-Content -LiteralPath $buildPath -Raw | ConvertFrom-Json
     if ([string]::IsNullOrWhiteSpace([string]$ExpectedBuild.gitCommit) -or
         [string]::IsNullOrWhiteSpace([string]$ExpectedBuild.buildId) -or
-        $actualBuild.gitCommit -cne $ExpectedBuild.gitCommit -or $actualBuild.buildId -cne $ExpectedBuild.buildId) {
-      throw 'Windows active candidate build does not match the staged release.'
+        [string]::IsNullOrWhiteSpace([string]$ExpectedBuild.fingerprint) -or
+        $actualBuild.gitCommit -cne $ExpectedBuild.gitCommit -or $actualBuild.buildId -cne $ExpectedBuild.buildId -or
+        $actualBuild.fingerprint -cne $ExpectedBuild.fingerprint -or
+        $main.status -cne 'ok' -or $remote.status -cne 'ok' -or
+        $main.generationId -cne $GenerationId -or $remote.generationId -cne $GenerationId -or
+        $main.buildInfo.gitCommit -cne $ExpectedBuild.gitCommit -or
+        $main.buildInfo.fingerprint -cne $ExpectedBuild.fingerprint) {
+      throw 'Windows active candidate live build does not match the staged release.'
     }
-    if ($deferredCleanup -or $active.deployCleanup.status -ne 'complete') {
-      Write-Warning ('Windows promotion verified; older generation cleanup deferred: ' + $active.deployCleanup.error)
+    if ($servingCompletion) {
+      $proof = $active.deployServing
+      $verifiedAt = $proof.verifiedAt
+      if ($promotion.completion -cne 'serving' -or -not ($active.desktopCaptureReady -is [bool]) -or
+          $active.desktopCaptureReady -ne $true -or
+          $proof.generationId -cne $GenerationId -or $proof.appPath -cne $active.appPath -or
+          $proof.fingerprint -cne $ExpectedBuild.fingerprint -or $proof.gitCommit -cne $ExpectedBuild.gitCommit -or
+          -not ($verifiedAt -is [int] -or $verifiedAt -is [long] -or $verifiedAt -is [double]) -or
+          [double]::IsNaN([double]$verifiedAt) -or [double]::IsInfinity([double]$verifiedAt) -or
+          $verifiedAt -lt $requestStartedAt -or $verifiedAt -gt ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 5000)) {
+        throw 'Windows promotion has no fresh persisted serving proof.'
+      }
+      foreach ($key in @('generationId','appPath','fingerprint','gitCommit','verifiedAt')) {
+        if ($promotion.deployServing.$key -cne $proof.$key) { throw 'Windows serving response and durable proof disagree.' }
+      }
     }
-    return $after
+    # Health reads yield. Confirm the same controller, runtime and proof still own serving.
+    $final = Get-ManagedWindowsSupervisorStatus -Headers $Headers
+    $finalActive = $final.supervisor.generations.($GenerationId)
+    if ($final.success -ne $true -or $final.supervisor.activeGenerationId -cne $GenerationId -or
+        $final.supervisor.process.pid -ne $ExpectedSupervisorPid -or
+        $final.supervisor.process.buildInfo.supervisorFingerprint -cne $controllerFingerprint) {
+      throw 'Windows serving ownership changed during verification.'
+    }
+    foreach ($key in @('appPath','pid','status','mainPort','remotePort','desktopCaptureReady')) {
+      if ($finalActive.$key -cne $active.$key) { throw 'Windows generation identity changed during verification.' }
+    }
+    if ($servingCompletion) {
+      foreach ($key in @('generationId','appPath','fingerprint','gitCommit','verifiedAt')) {
+        if ($finalActive.deployServing.$key -cne $proof.$key) { throw 'Windows durable serving proof changed during verification.' }
+      }
+    }
+    if ($deferredCleanup -or $finalActive.deployCleanup.status -ne 'complete') {
+      Write-Warning ('Windows promotion verified; older generation cleanup deferred: ' + $finalActive.deployCleanup.error)
+    }
+    $final | Add-Member -NotePropertyName deploymentCompletion -NotePropertyValue $completion -Force
+    return $final
   }
 
   function Assert-ManagedWindowsColdRefreshIdle {
@@ -3617,6 +3676,7 @@ const path = require('path');
       $installResultJson = [ordered]@{
         status='ok'; healthReady=$true; mode='generation-promotion'; generationId=$generationId
         supervisorPid=$after.supervisor.process.pid; appExe=$active.appPath
+        deploymentCompletion=$after.deploymentCompletion; deployServing=$active.deployServing
         deployCleanup=$active.deployCleanup
         runtimeUserName=$runtimeUserName; runtimeProfileRoot=$runtimeProfileRoot
       } | ConvertTo-Json -Depth 6 -Compress

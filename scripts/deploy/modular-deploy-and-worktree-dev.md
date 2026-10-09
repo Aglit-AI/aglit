@@ -327,8 +327,27 @@ Available physical memory was 4,704,174,080 bytes (4.38 GiB) on a 34,191,163,392
 host, below the normal 20% reserve plus 2 GiB finite-build budget. No source was
 synced, existing checkout modified, VM resized or Windows build started. Evidence:
 `/private/tmp/aglit-windows-artifact-inventory-20261009.json`.
-Fresh signed/native builds, Windows adapter integration and actual device capture
-and deployment measurements remain outstanding.
+The Windows installer now negotiates serving completion from authenticated
+controller status. Supporting controllers must return a fresh durable proof
+matching the exact generation, installed/live commit and fingerprint, native
+capture readiness and both endpoint identities. A second authenticated snapshot
+must retain the controller, runtime and proof. The installer submits promotion
+once, rejects uncertain transport failures without replay, and records serving
+completion independently of pending cleanup. Legacy controllers retain their
+existing exact cleanup-error recovery and do not receive the new request field.
+
+Native Windows PowerShell parsed the full installer and executed the actual two
+adapter functions against mocked requests in 21 focused scenarios. Coverage
+included legacy cleanup recovery, malformed readiness, stale/mismatched proof,
+wrong builds, endpoint/controller ownership changes and transport rejection;
+each submitted at most one promotion. Missing SDK credentials failed before
+control requests. No installer or native app was started. The temporary harness
+was removed, including two exact owned SSH stdin readers left by an earlier
+transport timeout. Evidence:
+`/private/tmp/aglit-windows-serving-adapter-validation-20261009.json`.
+
+Fresh signed/native builds and actual device capture and deployment measurements
+remain outstanding; focused adapter execution is not a deploy-time benchmark.
 
 ## Next measurements and implementation
 
