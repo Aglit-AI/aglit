@@ -30,3 +30,13 @@ process peaked at 72,176 KiB RSS. These figures cover artifact I/O and integrity
 checks, not compilation, transfer, activation or product health. No fleet deployment
 or sub-minute result is established by this benchmark. First builds and changed
 action-tool inputs still compile normally.
+
+Deployments explicitly using `--skip-checks` prepare action-tool types and shared
+runtime shims, then invoke the existing standalone tool compiler/synchronizer.
+That compiler produces the complete tool resource closure directly from source
+and the built SDK, including import repair, metadata, dependencies, and blocked
+artifact checks. The unrelated default-workspace manifest/agent bundle and whole
+TypeScript program are not compiled for these resources. Ordinary deployments
+retain the workspace type check and declaration output. Checked and unchecked
+deployments have distinct component keys, so an unchecked artifact cannot
+satisfy a checked build.

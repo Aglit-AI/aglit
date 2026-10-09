@@ -5417,9 +5417,20 @@ function syncManagedActionToolsDist() {
   if (managedActionToolsBuilt) return;
   // This package is deliberately excluded from pnpm-workspace.yaml. npm runs its
   // local build script without pnpm trying to resolve it as a workspace project.
-  run('npm run build', {
-    cwd: path.join(REPO_ROOT, 'packages', 'default-workspace'),
-  });
+  const workspaceDir = path.join(REPO_ROOT, 'packages', 'default-workspace');
+  if (process.argv.includes('--skip-checks')) {
+    // Standalone tool sync compiles its own complete resource closure from
+    // source and the already-built SDK. The workspace manifest/agent bundle
+    // and its full TypeScript program are not inputs to these resources.
+    run('node --experimental-strip-types scripts/tools/generate-action-tool-types.ts', {
+      cwd: REPO_ROOT,
+    });
+    run('node --experimental-strip-types scripts/sync-generated-shared-runtime.ts', {
+      cwd: workspaceDir,
+    });
+  } else {
+    run('npm run build', { cwd: workspaceDir });
+  }
   run('node --experimental-strip-types scripts/sync/sync-action-tools.ts', {
     cwd: REPO_ROOT,
   });
@@ -5491,6 +5502,7 @@ function syncManagedActionToolsResources(resourcesDir) {
   try {
     key = actionToolsArtifactCache.artifactKey({
       gitRoot: process.env.AGLIT_DEPLOY_SOURCE_GIT_ROOT || REPO_ROOT,
+      skipChecks: process.argv.includes('--skip-checks'),
     });
     if (actionToolsArtifactCache.restore({ cacheRoot, key,
       destination: actionToolsResourcesDir, validate: validateManagedActionToolsResources, log })) {

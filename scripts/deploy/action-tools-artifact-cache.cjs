@@ -16,7 +16,7 @@ const INPUTS = [
   'scripts/deploy/action-tools-artifact-cache.cjs',
 ];
 
-function artifactKey({ env = process.env, gitRoot }) {
+function artifactKey({ env = process.env, gitRoot, skipChecks = false }) {
   // Working trees and caller-provided changed-file lists cannot attest artifacts.
   if (env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1' ||
       env.AGLIT_DEPLOY_ALLOW_PREPARED_REUSE !== '1' ||
@@ -39,7 +39,8 @@ function artifactKey({ env = process.env, gitRoot }) {
     'ls-tree', '-rz', env.AGLIT_DEPLOY_SOURCE_COMMIT, '--', ...INPUTS,
   ], { cwd: gitRoot, timeout: 10000, maxBuffer: 8 * 1024 * 1024 });
   if (!tree.length) return null;
-  const context = JSON.stringify({ schema: 1, node: process.version,
+  const context = JSON.stringify({ schema: 2, node: process.version,
+    checks: skipChecks ? 'skipped' : 'required',
     platform: process.platform, arch: process.arch,
     aglitEnv: env.AGLIT_ENV || '', nodeEnv: env.NODE_ENV || '',
   });
