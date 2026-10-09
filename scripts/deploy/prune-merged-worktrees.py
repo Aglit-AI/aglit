@@ -7,6 +7,7 @@ This operates on source worktrees only, never managed app generations or user da
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
@@ -22,19 +23,27 @@ def run(argv, *, timeout=30, check=True):
     return result
 
 
-def git(repo, *args, timeout=30, check=True):
+def git(repo, *args, timeout=5, check=True):
     return run(["git", "--no-optional-locks", "-C", str(repo), *args], timeout=timeout, check=check)
 
 
 def worktrees(repo):
-    result = git(repo, "worktree", "list", "--porcelain")
-    for block in result.stdout.strip().split("\n\n"):
-        entry = {}
-        for line in block.splitlines():
-            key, _, value = line.partition(" ")
-            entry[key] = value
-        if entry.get("worktree"):
-            yield entry
+    result = git(repo, "worktree", "list", "--porcelain", "-z", timeout=10)
+    entry = {}
+    for field in result.stdout.split("\0"):
+        if not field:
+            if entry:
+                if not entry.get("worktree"):
+                    raise RuntimeError("Malformed worktree registration")
+                yield entry
+                entry = {}
+            continue
+        key, _, value = field.partition(" ")
+        entry[key] = value
+    if entry:
+        if not entry.get("worktree"):
+            raise RuntimeError("Malformed worktree registration")
+        yield entry
 
 
 def disposable_ignored(path):
@@ -48,6 +57,9 @@ def disposable_ignored(path):
         return False
     if parts[1:4] == ("desktop-app", "api", "node_modules"):
         return True
+    # Desktop caches/compiler generations can hold runtime pins or signed output.
+    if parts[1] == "desktop-app" and parts[2] != "node_modules":
+        return False
     if parts[2] in {"node_modules", "dist", ".cache", ".wrangler"}:
         return True
     if parts[2].startswith("dist-"):
@@ -70,8 +82,8 @@ def disposable_ignored(path):
 
 
 def runtime_references():
-    ps = run(["/bin/ps", "-axo", "args="], timeout=30)
-    lsof = run(["/usr/sbin/lsof", "-nP", "-Fpn"], timeout=60)
+    ps = run(["/bin/ps", "-axo", "args="], timeout=3)
+    lsof = run(["/usr/sbin/lsof", "-nP", "-Fpn"], timeout=10)
     if lsof.stderr.strip():
         raise RuntimeError("Incomplete open-file inventory; cleanup deferred")
     return ps.stdout + "\n" + lsof.stdout
@@ -79,16 +91,17 @@ def runtime_references():
 
 def is_referenced(refs, path):
     exact = str(path)
-    return exact + "/" in refs or exact in refs.splitlines()
+    # A path may be an argv token, cwd, open file, or a /var alias on macOS.
+    aliases = {exact}
+    if exact.startswith("/private/"):
+        aliases.add(exact.removeprefix("/private"))
+    return any(alias in refs for alias in aliases)
 
 
 def merged(repo, head):
-    # Local master includes accepted changes that may not yet be pushed. The
-    # remote tracking ref also catches merges fetched before local fast-forward.
-    for ref in ("master", "origin/master"):
-        if git(repo, "rev-parse", "--verify", "-q", ref, check=False).returncode == 0:
-            if git(repo, "merge-base", "--is-ancestor", head, ref, check=False).returncode == 0:
-                return ref
+    # Local master may contain unpublished commits and is not release authority.
+    if git(repo, "merge-base", "--is-ancestor", head, "origin/master", timeout=5, check=False).returncode == 0:
+        return "origin/master"
     return None
 
 
@@ -107,8 +120,11 @@ def checkout_age_seconds(repo, path):
 
 def inspect(repo, path, entry, *, allowed_roots, min_age_seconds, refs):
     record = {"path": str(path), "action": "keep"}
-    if path == repo:
+    if path == repo or (path / ".git").is_dir():
         record["reason"] = "main-checkout"
+        return record
+    if entry.get("branch") == "refs/heads/master":
+        record["reason"] = "integration-checkout"
         return record
     if "locked" in entry:
         record["reason"] = "locked-worktree"
@@ -126,15 +142,17 @@ def inspect(repo, path, entry, *, allowed_roots, min_age_seconds, refs):
         if checkout_age_seconds(repo, path) < min_age_seconds:
             record["reason"] = "recent-checkout"
             return record
-        head = git(path, "rev-parse", "HEAD").stdout.strip()
+        head = git(path, "rev-parse", "HEAD", timeout=5).stdout.strip()
+        record["head"] = head
         merged_into = merged(repo, head)
         if not merged_into:
             record["reason"] = "unmerged-commit"
             return record
-        if git(path, "status", "--porcelain=v1", "--untracked-files=all", timeout=45).stdout:
+        if git(path, "status", "--porcelain=v1", "--untracked-files=all", timeout=5).stdout:
             record["reason"] = "dirty-or-untracked"
             return record
-        ignored = git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", timeout=45).stdout.splitlines()
+        ignored = git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", timeout=5).stdout.split("\0")
+        ignored = [name for name in ignored if name]
         protected = [name for name in ignored if not disposable_ignored(name)]
         if protected:
             record["reason"] = "protected-ignored-content"
@@ -158,6 +176,7 @@ def main():
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--fetch", action="store_true", help="Refresh origin/master before inspection")
     parser.add_argument("--max-removals", type=int, default=2)
+    parser.add_argument("--budget-seconds", type=float, default=30)
     parser.add_argument("--install-launch-agent", action="store_true")
     args = parser.parse_args()
     repo = args.repo.absolute()
@@ -165,8 +184,10 @@ def main():
                           (args.allowed_root or [repo.parent, Path("/private/tmp")]))
     if not repo.is_dir() or repo.is_symlink() or repo.resolve() != repo:
         parser.error("repository must be an existing, non-symlinked directory")
-    if args.min_age_hours < 0:
+    if not math.isfinite(args.min_age_hours) or args.min_age_hours < 0:
         parser.error("minimum age must be nonnegative")
+    if not math.isfinite(args.budget_seconds) or not 0 < args.budget_seconds <= 120:
+        parser.error("budget must be positive and at most 120 seconds")
     if args.max_removals < 1:
         parser.error("--max-removals must be positive")
     if git(repo, "rev-parse", "--show-toplevel").stdout.strip() != str(repo):
@@ -174,43 +195,66 @@ def main():
     if args.install_launch_agent:
         install_launch_agent(repo, allowed_roots)
         return
+    # Enumerate all registrations before any mutation. Unknown rows are retained.
+    entries = list(worktrees(repo))
+    deadline = time.monotonic() + args.budget_seconds
+    blocker = None
     if args.fetch:
-        fetch = git(repo, "fetch", "--quiet", "origin", "master", timeout=120, check=False)
-        if fetch.returncode:
-            print(json.dumps({"warning": "fetch-failed", "detail": fetch.stderr.strip()[:240]}), file=sys.stderr)
-    refs = runtime_references()
+        try:
+            git(repo, "fetch", "--quiet", "origin", "refs/heads/master:refs/remotes/origin/master", timeout=15)
+        except (RuntimeError, subprocess.TimeoutExpired):
+            blocker = "master-fetch-failed"
+    try:
+        refs = "" if blocker else runtime_references()
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        refs = ""
+        blocker = "native-reference-inventory-unavailable"
     records = []
     removed_count = 0
-    for entry in worktrees(repo):
+    for entry in entries:
         path = Path(entry["worktree"])
-        record = inspect(repo, path, entry, allowed_roots=allowed_roots,
-                         min_age_seconds=args.min_age_hours * 3600, refs=refs)
-        if args.apply and record["action"] == "would-remove" and removed_count >= args.max_removals:
-            record.update(action="keep", reason="per-run-removal-limit")
+        reason = blocker
+        if time.monotonic() >= deadline:
+            reason = reason or "inspection-budget-exhausted"
+        if removed_count >= args.max_removals:
+            reason = reason or "per-run-removal-limit"
+        if reason:
+            record = {"path": str(path), "action": "keep", "reason": reason}
+        else:
+            record = inspect(repo, path, entry, allowed_roots=allowed_roots,
+                             min_age_seconds=args.min_age_hours * 3600, refs=refs)
         if args.apply and record["action"] == "would-remove":
-            # The checkout or process set may have changed since the inventory.
-            latest = inspect(repo, path, entry, allowed_roots=allowed_roots,
-                             min_age_seconds=args.min_age_hours * 3600,
-                             refs=runtime_references())
-            if latest["action"] == "would-remove":
-                removed = git(repo, "worktree", "remove", "--", str(path), timeout=180, check=False)
-                if removed.returncode:
-                    record.update(action="keep", reason="git-remove-failed", detail=removed.stderr.strip()[:240])
+            # Re-read registration, Git state and native references immediately
+            # before non-force removal. A new lock, branch, commit or user file wins.
+            try:
+                current = next((item for item in worktrees(repo) if item["worktree"] == str(path)), None)
+                if current != entry or time.monotonic() >= deadline:
+                    latest = {"path": str(path), "action": "keep", "reason": "registration-changed-or-budget-exhausted"}
                 else:
-                    record["action"] = "removed"
-                    removed_count += 1
-                    branch = record.get("branch")
-                    if branch and branch.startswith("refs/heads/"):
-                        branch_result = git(repo, "branch", "-d", "--", branch.removeprefix("refs/heads/"), check=False)
-                        record["branchDeleted"] = branch_result.returncode == 0
-            else:
-                record = latest
+                    latest = inspect(repo, path, current, allowed_roots=allowed_roots,
+                                     min_age_seconds=args.min_age_hours * 3600,
+                                     refs=runtime_references())
+                if latest["action"] == "would-remove" and latest.get("head") == record.get("head"):
+                    removed = git(repo, "worktree", "remove", "--", str(path), timeout=30, check=False)
+                    if removed.returncode:
+                        record.update(action="keep", reason="git-remove-failed", detail=removed.stderr.strip()[:240])
+                    else:
+                        record["action"] = "removed"
+                        removed_count += 1
+                        # Keep branch refs as recovery pointers; never delete remote refs.
+                else:
+                    record = latest
+                    if record["action"] == "would-remove":
+                        record.update(action="keep", reason="head-changed")
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+                record.update(action="keep", reason="removal-deferred", detail=str(error)[:240])
         records.append(record)
         print(json.dumps(record, sort_keys=True), flush=True)
-    if args.apply and any(item["action"] == "removed" for item in records):
-        git(repo, "worktree", "prune")
-    print(json.dumps({"summary": {key: sum(item["action"] == key for item in records)
-                                   for key in ("removed", "would-remove", "keep")}}, sort_keys=True))
+    # Never prune unrelated missing registrations or delete recovery branch refs.
+    print(json.dumps({"observedAt": time.time(), "registeredCount": len(entries),
+                      "representedCount": len(records),
+                      "summary": {key: sum(item["action"] == key for item in records)
+                                  for key in ("removed", "would-remove", "keep")}}, sort_keys=True))
 
 
 def install_launch_agent(repo, allowed_roots):

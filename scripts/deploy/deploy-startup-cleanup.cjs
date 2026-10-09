@@ -5,7 +5,8 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 // Run under the existing deploy lock, once in the outer launcher. Source-cache
-// collection owns its own stage locks; worktree ownership is not available here.
+// collection owns its own stage locks. User-authorized merged-worktree collection
+// uses Git ancestry and fresh native activity checks rather than task completion.
 function runDeployStartupCleanup({ args, env = process.env, repoRoot, stateDir, pruneSources, log }) {
   if (env.AGLIT_DEPLOY_COMMITTED_SOURCE === '1') return;
   if (args.some(arg => ['--dry-run', '-n', '--scan-only', '--skip-startup-cleanup'].includes(arg))) {
@@ -25,8 +26,7 @@ function runDeployStartupCleanup({ args, env = process.env, repoRoot, stateDir, 
   } catch (error) {
     log(`Deploy-source cleanup deferred: ${error.message}`);
   }
-  // Inventory every registration without inferring completion from branch names,
-  // age or merge status. The owner-aware maintenance task handles actual removal.
+  // Record every registration before attempting the authorized merged cleanup.
   try {
     const result = spawnSync(env.AGLIT_PYTHON_EXECUTABLE || 'python3', [
       path.join(repoRoot, 'scripts/dev/registered-worktree-census.py'),
@@ -45,9 +45,29 @@ function runDeployStartupCleanup({ args, env = process.env, repoRoot, stateDir, 
     const temporary = `${ledger}.${process.pid}.tmp`;
     fs.writeFileSync(temporary, `${JSON.stringify(census, null, 2)}\n`);
     fs.renameSync(temporary, ledger);
-    log(`Worktrees: ${census.registeredCount} preserved; automatic removal requires fresh canonical owner checks. Inventory: ${ledger}`);
+    log(`Registered ${census.registeredCount} worktrees. Inventory: ${ledger}`);
+    if (process.platform !== 'darwin') {
+      log('Merged-worktree cleanup deferred: native reference checks currently support macOS only.');
+    } else {
+      const cleanup = spawnSync(env.AGLIT_PYTHON_EXECUTABLE || 'python3', [
+        path.join(repoRoot, 'scripts/deploy/prune-merged-worktrees.py'),
+        '--repo', repoRoot, '--apply', '--fetch', '--min-age-hours', '48',
+        '--max-removals', '2', '--budget-seconds', '30',
+      ], { encoding: 'utf8', timeout: 120000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+      const cleanupLedger = path.join(ledgerDir, 'deploy-worktree-cleanup.jsonl');
+      fs.writeFileSync(cleanupLedger, cleanup.stdout || '');
+      if (cleanup.error || cleanup.status !== 0) {
+        throw new Error(cleanup.error?.message || `worktree collector exited ${cleanup.status}`);
+      }
+      const records = cleanup.stdout.trim().split('\n').map(line => JSON.parse(line));
+      const result = records.at(-1);
+      if (!result.summary || result.representedCount !== result.registeredCount) {
+        throw new Error('incomplete worktree cleanup ledger');
+      }
+      log(`Merged worktrees removed=${result.summary.removed}, preserved=${result.summary.keep}. Ledger: ${cleanupLedger}`);
+    }
   } catch (error) {
-    log(`Worktree cleanup deferred; inventory unavailable: ${error.message}`);
+    log(`Worktree cleanup deferred: ${error.message}`);
   }
   const after = freeBytes();
   const delta = before === null || after === null ? 'unknown' : `${after - before} bytes`;
