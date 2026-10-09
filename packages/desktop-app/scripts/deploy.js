@@ -15,6 +15,7 @@ const path = require('path');
 const os = require('os');
 const { resolveDesktopReleaseStorage, stageR2DesktopRelease } = require('../../../scripts/deploy/desktop-release-storage.cjs');
 const { hasReleaseArtifacts } = require('../../../scripts/deploy/release-artifact-retention.cjs');
+const { runDeployStartupCleanup } = require('../../../scripts/deploy/deploy-startup-cleanup.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const {
   assertGeneratedOutputsExcludedFromGit,
@@ -10089,6 +10090,7 @@ Version Types:
 		  --security-scan - Scan existing local release artifacts for leaked credentials (no build/publish)
 		  --no-bump       - Keep current package.json version (no version bump commit)
 		  --no-pull       - Skip syncing with origin before deploying
+		  --skip-startup-cleanup - Skip early deploy-source cleanup and worktree inventory
 		  --required      - Mark this release as a required update (blocks app until installed)
 		  --managed-rollout
 		                  - Fast mac-only managed rollout. Legacy GitHub release flow is skipped.
@@ -10651,7 +10653,10 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
     retainedSources.add(entry.name);
   }
   let removed = 0;
-  for (const { entry, stageRoot } of stages) {
+  for (const { entry, stageRoot, manifest } of stages) {
+    // Unknown or interrupted owners are not evidence of disposable payloads.
+    // Preserve the explicitly selected stage even if its lock is temporarily absent.
+    if (entry.name === activeStageId || !['completed', 'failed'].includes(manifest?.status)) continue;
     // Claim the same lock as installers before touching payloads. A check alone
     // races another deploy acquiring the stage between the check and deletion.
     if (isCommittedSourceCacheInUse(stageRoot)) continue;
@@ -10774,6 +10779,8 @@ function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
     'scripts/deploy/managed-macos-tcc.py',
     'scripts/deploy/managed-chrome-extension-version.cjs',
     'scripts/deploy/release-artifact-retention.cjs',
+    ...(spawnSync('git', ['cat-file', '-e', `${revision}:scripts/deploy/deploy-startup-cleanup.cjs`], { cwd: repoRoot, stdio: 'ignore' }).status === 0
+      ? ['scripts/deploy/deploy-startup-cleanup.cjs'] : []),
     ...(spawnSync('git', ['cat-file', '-e', `${revision}:scripts/deploy/native-package-manager.cjs`], { cwd: repoRoot, stdio: 'ignore' }).status === 0
       ? ['scripts/deploy/native-package-manager.cjs'] : []),
     'scripts/deploy/managed-macos-deploy-retention.py',
@@ -10819,7 +10826,6 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
   ).trim();
   const sourceBranch = getCurrentBranch();
   const committedSourceRoot = path.join(DEPLOY_STATE_DIR, 'committed-source');
-  pruneCommittedSourcePayloads(committedSourceRoot, null);
   const requestedBaseCommit = normalizeOptionalString(process.env.AGLIT_DEPLOY_BASE_REVISION);
   const latestCompletedSourceCommit = findLatestCompletedCommittedSourceCommit(
     committedSourceRoot,
@@ -11452,6 +11458,10 @@ async function main() {
   try {
     registerDeployLockSignalHandlers();
     acquireDeployLock({ forceUnlock });
+    runDeployStartupCleanup({
+      args, repoRoot: REPO_ROOT, stateDir: DEPLOY_STATE_DIR,
+      pruneSources: pruneCommittedSourcePayloads, log,
+    });
     clearSkipPostdeployMarker();
 
     if (!runtimeAssetsOnly) {
@@ -11470,7 +11480,9 @@ async function main() {
         error('Managed rollout requires macOS; native Windows supports --build-only --os win.');
         process.exit(1);
       }
-      pruneStaleManagedDesktopBuildCaches();
+      if (!isDryRun && !args.includes('--skip-startup-cleanup')) {
+        pruneStaleManagedDesktopBuildCaches();
+      }
     }
 
     // 1. Run lint and type checks first (fail fast before packaging)
