@@ -79,13 +79,26 @@ class FollowingCapture:
         if self.cancelled.is_set(): raise RuntimeError('Following capture cancelled')
         if time.monotonic() > self.deadline: raise TimeoutError('Complete capture manifest deadline exceeded')
 
+    def request_retry(self, key):
+        for attempt in range(5):
+            self.check_live()
+            try:
+                return self.request('GET', key)
+            except R2RequestError as error:
+                if error.status not in (408, 429) and error.status < 500: raise
+                if attempt == 4: raise
+            except (OSError, http.client.HTTPException):
+                if attempt == 4: raise
+            print('Retrying live capture download (attempt {}/5)'.format(attempt + 2), flush=True)
+            self.cancelled.wait(min(self.poll_seconds, 2 * (attempt + 1)))
+
     def complete(self):
         with self.lock:
             self.check_live()
             if self.manifest is not None: return self.manifest
             try:
-                raw = self.request('GET', self.prefix + '/manifest.json')
-                pointer = self.request('GET', self.config['objectKey'] + '.manifest.json')
+                raw = self.request_retry(self.prefix + '/manifest.json')
+                pointer = self.request_retry(self.config['objectKey'] + '.manifest.json')
             except R2RequestError as error:
                 if error.status == 404: return None
                 raise
@@ -105,13 +118,12 @@ class FollowingCapture:
             self.check_live()
             if self.manifest is not None and index >= self.manifest['partCount']: return None
             try:
-                body = self.request('GET', self.prefix + '/' + str(index).zfill(6))
+                body = self.request_retry(self.prefix + '/' + str(index).zfill(6))
                 if not body or len(body) > self.chunk_size: raise RuntimeError('Invalid live capture chunk length')
                 return body
             except R2RequestError as error:
                 if error.status != 404:
-                    failures += 1
-                    if failures >= 5: raise
+                    raise
                 else:
                     manifest = self.complete()
                     if manifest is not None:

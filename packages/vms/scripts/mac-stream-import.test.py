@@ -33,7 +33,7 @@ elif sys.argv[1]=='import':
 
 
 class StreamingRestore(unittest.TestCase):
-    def exercise(self, failure=None, existing=False, follow=False):
+    def exercise(self, failure=None, existing=False, follow=False, transient=None):
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary).resolve()
             tart = home / 'tart'
@@ -64,12 +64,18 @@ class StreamingRestore(unittest.TestCase):
             objects[prefix+'/manifest.json']=b'{}' if failure == 'immutable' else raw
             if failure == 'chunk':objects[prefix+'/000000']=b'wrong-length'
             delivered = set()
+            attempts = {}
             def request(method,key):
                 if failure == 'concurrent' and key.endswith('/000000'):
                     path.mkdir(parents=True)
                     (path/'original.txt').write_bytes(b'other-owner-data')
                 if follow:
                     self.assertFalse(path.exists() and not existing)
+                    attempts[key]=attempts.get(key,0)+1
+                    transient_key = prefix+'/manifest.json' if transient=='manifest' else prefix+'/000000'
+                    if transient and key==transient_key and attempts[key] < 3:
+                        if transient=='http':raise module.R2RequestError(503)
+                        raise TimeoutError('simulated HTTPS handshake timeout')
                     if key.endswith('/manifest.json') and (len(delivered) < manifest['partCount'] or failure == 'incomplete'):
                         raise module.R2RequestError(404)
                     if key == 'test/archive.manifest.json' and failure == 'pointer': return b'{}'
@@ -140,6 +146,9 @@ class StreamingRestore(unittest.TestCase):
     def test_follow_incomplete_capture_times_out_and_cleans_private_import(self):self.exercise('incomplete',follow=True)
     def test_follow_wrong_image_pointer_never_promotes(self):self.exercise('pointer',follow=True)
     def test_follow_changed_source_snapshot_never_promotes(self):self.exercise('snapshot',follow=True)
+    def test_follow_transient_chunk_transport_failure_retries_without_losing_data(self):self.exercise(follow=True,transient='chunk')
+    def test_follow_transient_manifest_transport_failure_retries(self):self.exercise(follow=True,transient='manifest')
+    def test_follow_transient_http_failure_retries(self):self.exercise(follow=True,transient='http')
     def test_follow_existing_target_preserved(self):self.exercise('replace',existing=True,follow=True)
     def test_cli_requires_explicit_target_only_r2_restore(self):
         cli=str(Path(__file__).with_name('vm-images.mjs'))
