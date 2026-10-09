@@ -21,6 +21,12 @@ const policy = import(
 // Execute the actual scheduler admission and durable reconciliation path, without loading native
 // desktop services or starting a provider on a resource-constrained managed device.
 const source = fs.readFileSync(path.join(__dirname, 'task-scheduler-service.ts'), 'utf8');
+const invalidErrorStart = source.indexOf('class InvalidTaskDefinitionError extends Error {');
+const invalidErrorEnd = source.indexOf('class TaskAgentUnavailableError', invalidErrorStart);
+const InvalidTaskDefinitionError = vm.runInNewContext(
+  stripTypeScriptTypes(source.slice(invalidErrorStart, invalidErrorEnd)) + '\nInvalidTaskDefinitionError',
+  { Error }
+);
 const start = source.indexOf('  private async startTaskExecution(');
 const end = source.indexOf('    const durableLeaseMs =', start);
 const resolver = source.slice(
@@ -78,7 +84,7 @@ async function fixture() {
     randomUUID,
     createHash,
     TOOL_IDS: { chat: 'p1_chat' },
-    InvalidTaskDefinitionError: Error,
+    InvalidTaskDefinitionError,
     isTaskResumptionDisabled: () => false,
     getTaskPriority: () => 'p2',
     getConfiguredTaskAgentId: t => t.sequence.tool.config.agentId,
@@ -126,8 +132,10 @@ async function fixture() {
     getIncompleteDependencyIds: async () => [],
     getTaskForExecution: async () => task,
     getTask: async () => task,
-    updateTask: async () => {
+    getTaskRun: async () => null,
+    updateTask: async (_id, patch) => {
       state.writes++;
+      state.lastUpdate = patch;
     },
     advanceTaskNextRunIfCurrent: async () => {
       state.writes++;
@@ -372,4 +380,47 @@ test('missing/shared/foreign chat and changed device owner fail before enqueue w
     /canonical chat/
   );
   assert.equal(f.runs.size, 0);
+});
+
+async function applyActualScheduledLaunchFailure(f, error) {
+  const handlerStart = source.indexOf('        const invalidDefinition = error instanceof InvalidTaskDefinitionError;');
+  const handlerEnd = source.indexOf('      if (execution.waitingForResource)', handlerStart);
+  assert.ok(handlerStart >= 0 && handlerEnd > handlerStart);
+  const handler = source.slice(handlerStart, handlerEnd).replace(/\s*continue;\s*}\s*$/, '');
+  const candidates = [{}];
+  const run = vm.runInNewContext(
+    stripTypeScriptTypes('(async function () { let scheduledStartsReservedThisTick = 1; ' + handler + '\n})'),
+    {
+      error, InvalidTaskDefinitionError, TaskAgentUnavailableError: class extends Error {},
+      dueCandidates: candidates, task: f.task, appendTaskSchedulerDebugLog: () => {},
+      console: { error: () => {} },
+    }
+  );
+  f.service.decrementActiveRun = () => {};
+  await run.call(f.service);
+  return candidates[0].reason;
+}
+
+test('foreign maintenance owner is paused by the real scheduled failure path before creating any run', async () => {
+  for (const field of ['device', 'workspace', 'agent']) {
+    const f = await fixture();
+    if (field === 'device') f.task.systemTaskKey = 'daily-device-maintenance:foreign-device';
+    if (field === 'workspace') f.task.workspaceId = 'foreign-workspace';
+    if (field === 'agent') f.state.ownerAgent = 'foreign-agent';
+    let error;
+    try { await f.service.startTaskExecution(f.task, { triggerSource: 'time' }); }
+    catch (failure) { error = failure; }
+    assert.ok(error, field + ' mismatch must reject admission');
+    assert.equal(await applyActualScheduledLaunchFailure(f, error), 'invalid_definition_paused');
+    assert.equal(f.state.lastUpdate.status, 'paused');
+    assert.equal(f.state.lastUpdate.nextRunAt, null);
+    assert.equal(f.runs.size, 0);
+    assert.equal(f.task.chatSessionId, 'original-chat');
+  }
+});
+
+test('temporary launch failures remain retryable without pausing the task', async () => {
+  const f = await fixture();
+  assert.equal(await applyActualScheduledLaunchFailure(f, new Error('Temporary connection failure')), 'launch_error');
+  assert.equal(f.state.writes, 0);
 });

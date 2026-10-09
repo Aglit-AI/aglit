@@ -36,6 +36,7 @@ import {
   unwrapInternalFollowUpEnvelope,
 } from '../chat/pending-user-message-service';
 import { SessionTodoService } from '../chat/session-todo-service';
+import { attachTodoProgressHints } from './todo-progress-hint';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { authorizeEmployeeTaskControl } from '../devices/employee-task-dispatch';
 import { isTaskPauseAction } from './first-party-providers/system/tools/task-action-authorization';
@@ -948,6 +949,27 @@ export class ToolsProviderService {
             },
           };
         }
+      }
+
+      // Keep reminders model-visible through the shared MCP control-message adapter.
+      // Read only this session's checklist; do not require another todo-view tool call.
+      if (
+        !isQueueMessageAction &&
+        !completedHandoff &&
+        providerToolCall &&
+        enrichedContext?.agentId &&
+        enrichedContext.sessionId
+      ) {
+        const action = typeof args?.action === 'string' ? args.action.trim() : undefined;
+        finalResult = attachTodoProgressHints(finalResult, {
+          toolId,
+          action,
+          hasUnresolvedTodos:
+            this.sessionTodoService?.hasUnresolvedTodosSync(
+              enrichedContext.agentId,
+              enrichedContext.sessionId
+            ) === true,
+        });
       }
 
       // Tool implementations may retain the model-supplied reason for approvals and internal
