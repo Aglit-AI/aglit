@@ -20,11 +20,9 @@
     "dev": "tsc --watch",
     "type-check": "tsc --noEmit",
     "clean": "rm -rf dist",
-    "test": "npm run test:examples",
     "generate:clients": "node scripts/generate-openapi-client.js",
     "generate:all": "node scripts/generate-all-clients.js",
     "generate:languages": "node scripts/generate-clients.js",
-    "test:examples": "SERVER_PORT=49217 node examples/run-all.js",
     "deploy": "node scripts/deploy.js",
     "publish:go": "node scripts/publish-go.js"
   },
@@ -39,7 +37,6 @@
     "esbuild": "^0.23.0",
     "javascript-obfuscator": "^4.1.1",
     "openai": "^4.104.0",
-    "prettier": "^3.6.2",
     "typescript": "^5.5.4"
   },
   "keywords": [

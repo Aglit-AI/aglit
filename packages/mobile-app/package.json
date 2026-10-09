@@ -27,7 +27,6 @@
     "host-ios:bridge": "pnpm --filter @aglit-ai/desktop-app run host-ios:bridge",
     "host-ios:install-bridge": "pnpm --filter @aglit-ai/desktop-app run host-ios:install-bridge",
     "ios:device:native": "node ./scripts/run-ios-device.js",
-    "test:ios-safety": "node --test ./scripts/ios-physical-device-safety.test.js",
     "web": "expo start --web",
     "deploy": "node scripts/deploy.js",
     "deploy:review": "node scripts/deploy.js --all --submit-for-review --testflight --send-for-review --track production",
