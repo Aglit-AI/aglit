@@ -2048,6 +2048,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       const lastAuthenticatedScope = lastAuthenticatedScopeRef.current;
       if (lastAuthenticatedScope?.deviceId === effectiveDeviceId) {
         setIsInitializing(false);
+        setIsRemoteScopeSwitching(false);
         setError(null);
         setTransientBootstrapError(null);
         setShowLoginDialog(false);
