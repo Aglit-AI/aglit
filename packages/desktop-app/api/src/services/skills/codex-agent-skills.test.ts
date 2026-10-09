@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { materializeCodexAgentSkills, splitSavedSkillRecipes } from './codex-agent-skills';
+import { ROOT_COMPLETION_PROOF_SKILL } from '@aglit-ai/root-workspace';
 import type { GlobalSkillRecord } from './global-skills-service';
 
 const sharedSkill = (agentIds: string[]): GlobalSkillRecord => ({
@@ -112,6 +113,32 @@ describe('native saved skill discovery', () => {
     expect(fs.existsSync(path.join(root, name))).toBe(false);
     expect(fs.existsSync(path.join(root, '.system'))).toBe(true);
     expect(fs.existsSync(path.join(root, 'custom-skill'))).toBe(true);
+  });
+
+  it('materializes the shipped completion skill and resolves every version link', async () => {
+    const [name] = await materializeCodexAgentSkills({
+      agentId: 'agle',
+      stored: null,
+      codexSkillsDirectory: root,
+      globalSkills: [
+        { ...ROOT_COMPLETION_PROOF_SKILL, agentIds: ['agle'], createdAt: '', updatedAt: '' },
+      ],
+    });
+    const directory = path.join(root, name);
+    const files = [
+      'SKILL.md',
+      ...ROOT_COMPLETION_PROOF_SKILL.actions.map((_, index) => `actions/${index}.md`),
+    ];
+    for (const file of files) {
+      const content = fs.readFileSync(path.join(directory, file), 'utf8');
+      for (const match of content.matchAll(/\]\(([^)]+)\)/g)) {
+        if (/^https?:/.test(match[1])) continue;
+        expect(fs.existsSync(path.resolve(directory, path.dirname(file), match[1]))).toBe(true);
+      }
+    }
+    expect(fs.readFileSync(path.join(directory, 'actions/0.md'), 'utf8')).toContain(
+      'For reading use the inspected original file.'
+    );
   });
 
   it('replaces generated symlinks without modifying their target', async () => {
