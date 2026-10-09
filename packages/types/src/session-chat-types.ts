@@ -265,6 +265,8 @@ export interface SessionRecording {
  * Session-level context information
  */
 export interface SessionContext {
+  /** Canonical stand-up designation; an explicit user star choice takes precedence. */
+  defaultStarred?: boolean;
   /** Explicit session reasoning choice; null resets inheritance to the current agent default. */
   reasoningEffortOverride?: ProviderReasoningEffort | null;
   /** Provenance for the displayed conversation title. Only `explicit` was persisted intentionally. */

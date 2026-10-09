@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+
 import { AlertTriangle } from 'lucide-react';
 
 import { runtimeAPI } from '../api/runtime-api';
