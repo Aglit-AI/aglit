@@ -277,6 +277,7 @@ describe('createPushNotificationManagementWorker', () => {
               data: {
                 agentId: 'aglit-miki-agent',
                 sessionId: '66a00bd7-7862-40ea-8a06-e96dc4d2b46d',
+                workspaceId,
               },
             },
           }),
