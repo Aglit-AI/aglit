@@ -445,6 +445,16 @@ export const isLongLivedRemoteProxyRequest = (
   }
 };
 
+export const isReconnectableGenerationListRequest = (method: string | undefined, requestUrl: string): boolean => {
+  if (method !== 'GET') return false;
+  try {
+    const pathname = new URL(requestUrl, 'http://127.0.0.1').pathname;
+    return pathname === '/chats/active' || pathname === '/remote-access/api/chats/active';
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Generation pins protect process-local, in-flight state during a managed handoff. They must not
  * route shared, durable reads back to a retired process merely because the URL contains a chat or
@@ -2159,6 +2169,38 @@ export class RuntimeGenerationSupervisor {
       if (remaining > 0) connections.set(id, remaining);
       else connections.delete(id);
     };
+  }
+
+  private getReconnectableGenerationListStreams(): Map<string, Set<() => void>> {
+    // Preserve response ownership through controller service adoption, like connection counts.
+    const key = Symbol.for('aglit.runtime-generation-list-streams');
+    const options = this.options as SupervisorOptions & { [key: symbol]: Map<string, Set<() => void>> };
+    if (!options[key]) Object.defineProperty(options, key, { value: new Map<string, Set<() => void>>() });
+    return options[key];
+  }
+
+  private trackReconnectableGenerationListStream(id: string, close: () => void): () => void {
+    const owners = this.getReconnectableGenerationListStreams();
+    const streams = owners.get(id) ?? new Set<() => void>();
+    owners.set(id, streams);
+    streams.add(close);
+    return () => {
+      streams.delete(close);
+      if (streams.size === 0 && owners.get(id) === streams) owners.delete(id);
+    };
+  }
+
+  private closeReconnectableGenerationListStreams(generation: RuntimeGeneration): void {
+    const streams = this.getReconnectableGenerationListStreams().get(generation.id);
+    if (
+      !streams?.size || this.isClosing || this.promotionInFlightGenerationId ||
+      this.state.generations[generation.id] !== generation || generation.status !== 'draining' ||
+      this.state.activeGenerationId === generation.id || this.getActiveGeneration()?.lastHealth?.ok !== true ||
+      this.getGenerationConnections().get(generation.id) !== streams.size
+    ) return;
+    // Called only after the reaper's provider, peer, pin and grace gates. Other connections must
+    // finish naturally; only confirmed GET list SSE responses can reconnect to the promoted owner.
+    for (const close of [...streams]) close();
   }
   private readonly latestQueuedVolatileInputs = new Map<
     string,
@@ -6806,6 +6848,18 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           }
           return;
         }
+        if (upstreamRes.statusCode === 200 &&
+            String(upstreamRes.headers['content-type'] || '').toLowerCase().includes('text/event-stream') &&
+            isReconnectableGenerationListRequest(req.method, req.url || '')) {
+          const releaseListStream = this.trackReconnectableGenerationListStream(generation.id, () => {
+            clientClosed = true;
+            res.end();
+            upstreamRes.destroy();
+            upstream.destroy();
+          });
+          res.once('finish', releaseListStream);
+          res.once('close', releaseListStream);
+        }
         // stream.pipe() can emit ERR_STREAM_WRITE_AFTER_END on ServerResponse after a client
         // disconnects between the upstream response and the next chunk. Without a pipeline error
         // handler Electron treats that as an uncaught main-process exception and opens a modal
@@ -7192,7 +7246,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (liveProviderSessionCount !== null && liveProviderSessionCount > 0) {
         continue;
       }
-      if (!force && (this.getGenerationConnections().get(generation.id) ?? 0) > 0) continue;
       if (shouldRetainGenerationForWebRtcReplacement(generation, force)) {
         continue;
       }
@@ -7207,6 +7260,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         });
         continue;
       }
+      if (!force && liveProviderSessionCount === 0) {
+        this.closeReconnectableGenerationListStreams(generation);
+      }
+      if (!force && (this.getGenerationConnections().get(generation.id) ?? 0) > 0) continue;
 
       // The fresh process inventory yields; promotion/rollback may have selected
       // this generation while ownership inspection was outstanding.
