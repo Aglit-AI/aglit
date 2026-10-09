@@ -11669,7 +11669,7 @@ async function main() {
         managedOs,
         managedAll,
       });
-      if (!isDryRun) {
+      if (!isDryRun && !buildOnly) {
         preflightManagedRolloutTransports({ hosts: rolloutHosts });
         for (const host of rolloutHosts.filter(entry => entry.platform === 'mac')) {
           const targetId = host.targetDeviceId || host.devices[0]?.deviceId;
@@ -11706,7 +11706,7 @@ async function main() {
           log(preflight.stdout.trim());
         }
       }
-      const continuousHealthSampler = watchCanaryHealth
+      const continuousHealthSampler = !buildOnly && watchCanaryHealth
         ? await startManagedDeviceHealthSampler({
             hosts: rolloutHosts,
             label: managedTags.includes('canary') ? 'canary managed device' : 'managed device',
@@ -11717,7 +11717,7 @@ async function main() {
         managedDeviceId,
         managedTags,
         managedOs,
-        skip: skipManagedEmailGroupCheck,
+        skip: skipManagedEmailGroupCheck || buildOnly,
       });
 
       const useManagedFastPath =

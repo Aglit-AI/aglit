@@ -28,3 +28,11 @@ remaining rollout gates. This is a phase-based opportunity, not a measured new
 end-to-end deploy duration or a guarantee of 50% savings. New source revisions
 still require a first build, and old frozen release scripts do not gain this code
 merely because master advanced.
+
+`--managed-rollout --managed-unpacked-runtime-only --build-only` prepares local
+platform artifacts without managed-host transport/deployer preflight, remote email
+group checks, live canary sampling, activation or registry publication. Target
+selection still determines the platform closure. Local dependency, artifact and
+signing checks remain in force. Use this boundary to measure compilation and
+payload preparation separately from transfer and activation; its duration is not
+an end-to-end deployment measurement.
