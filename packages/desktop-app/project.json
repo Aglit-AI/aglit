@@ -188,7 +188,7 @@
         "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-storage-revisions.cjs",
         "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-task-list-index.cjs",
         "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-task-discovery-index.cjs",
-        "{projectRoot}/dist-electron/desktop-app/api/src/services/core/employee-email-routing-index.cjs"
+        "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-email-routing-index.cjs"
       ]
     },
     "prepare-runtime": {
