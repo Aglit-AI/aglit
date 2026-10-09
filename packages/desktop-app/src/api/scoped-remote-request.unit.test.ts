@@ -430,3 +430,43 @@ it.each(['handshake', 'chat'])('bounds a stalled %s within the route read budget
     jest.useRealTimers();
   }
 });
+
+it('does not let a short chat deadline cancel a shared handshake needed by another read', async () => {
+  jest.useFakeTimers();
+  const previous = AbortSignal.timeout;
+  Object.defineProperty(AbortSignal, 'timeout', {
+    configurable: true,
+    value: (ms: number) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException('Request timed out', 'TimeoutError')), ms);
+      return controller.signal;
+    },
+  });
+  try {
+    fetcher.mockImplementationOnce((_url: unknown, options: { signal: AbortSignal }) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve(auth('shared-deadline-token')), 12_000);
+        options.signal.addEventListener('abort', () => {
+          clearTimeout(timer);
+          reject(options.signal.reason);
+        }, { once: true });
+      })
+    ).mockResolvedValueOnce(json({ ok: true }));
+    const scope = { deviceId: 'shared-deadline-employee' };
+    const short = requestScopedRemoteJson(scope, '/chats/saved', 'GET', undefined,
+      { sessionId: 'same-runtime', timeoutMs: 8_000 });
+    const shortResult = expect(short).rejects.toMatchObject({ name: 'TimeoutError' });
+    const long = requestScopedRemoteJson(scope, '/chats/saved', 'GET', undefined,
+      { sessionId: 'same-runtime', timeoutMs: 30_000 });
+    const longResult = expect(long).resolves.toEqual({ ok: true });
+    await jest.advanceTimersByTimeAsync(8_000);
+    await shortResult;
+    await jest.advanceTimersByTimeAsync(4_000);
+    await longResult;
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls[1][1].headers['X-Aglit-Remote-Session']).toBe('shared-deadline-token');
+  } finally {
+    Object.defineProperty(AbortSignal, 'timeout', { configurable: true, value: previous });
+    jest.useRealTimers();
+  }
+});
