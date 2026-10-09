@@ -141,15 +141,13 @@ it('starts the validated shell while a partial session transfer is still pending
         completeTransfer = resolve;
       })
   );
-  jest
-    .mocked(createMobilePublicApiClient)
-    .mockReturnValue({
-      request: jest.fn(async () => ({
-        ok: true,
-        json: async () => ({ user: { email: 'review@example.com' } }),
-      })),
-      invoke,
-    } as any);
+  jest.mocked(createMobilePublicApiClient).mockReturnValue({
+    request: jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ user: { email: 'review@example.com' } }),
+    })),
+    invoke,
+  } as any);
   let hook!: ReturnType<typeof renderHook>;
   await act(async () => {
     hook = renderHook(() => useMobileBootstrapAndWebViewRuntime(props));
@@ -187,4 +185,48 @@ it('does not mount a session rejected by the public auth probe', async () => {
   expect(props.setHasSession).toHaveBeenCalledWith(false);
   expect(props.setIsPublicLoginRequired).toHaveBeenCalledWith(true);
   expect(invoke).not.toHaveBeenCalled();
+});
+
+it('starts public validation before restoring encryption but does not expose a session before validation', async () => {
+  const props = makeProps();
+  const order: string[] = [];
+  jest
+    .mocked(SecureStore.getItemAsync)
+    .mockImplementation(async key =>
+      key === 'aglit_public_session_id'
+        ? 'stored-session'
+        : key === 'csrfToken'
+          ? 'stored-csrf'
+          : key === 'encryptionKeys'
+            ? JSON.stringify({
+                privateKeyBase64: 'private',
+                publicKeyBase64: 'public',
+                serverPublicKeyBase64: 'server',
+              })
+            : null
+    );
+  props.deriveAESKey = jest.fn(() => {
+    order.push('derive-key');
+    return new Uint8Array(32);
+  });
+  let complete!: (response: any) => void;
+  const request = jest.fn(() => {
+    order.push('public-probe');
+    return new Promise(resolve => {
+      complete = resolve;
+    });
+  });
+  jest.mocked(createMobilePublicApiClient).mockReturnValue({ request, invoke: jest.fn() } as any);
+  let hook!: ReturnType<typeof renderHook>;
+  await act(async () => {
+    hook = renderHook(() => useMobileBootstrapAndWebViewRuntime(props));
+  });
+  expect(order).toEqual(['public-probe', 'derive-key']);
+  expect(props.setHasSession).not.toHaveBeenCalledWith(true);
+  await act(async () =>
+    complete({ ok: true, json: async () => ({ user: { email: 'review@example.com' } }) })
+  );
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(props.setHasSession).toHaveBeenCalledWith(true);
+  hook.unmount();
 });

@@ -272,9 +272,15 @@ async function main() {
   }
 
   if (showBuilds) {
-    const buildsUrl = `${baseUrl}/apps/${appStoreAppId}/builds?${
-      queryParts.length ? `${queryParts.join('&')}&` : ''
-    }fields[builds]=version,processingState,uploadedDate,expirationDate`;
+    // The app relationship is unordered; sort a bounded /builds query on the server.
+    const buildQuery = new URLSearchParams({
+      'filter[app]': appStoreAppId,
+      sort: '-uploadedDate',
+      limit: String(requestLimit || 10),
+      'fields[builds]': 'version,processingState,uploadedDate,expirationDate',
+    });
+    if (build) buildQuery.set('filter[version]', build);
+    const buildsUrl = `${baseUrl}/builds?${buildQuery}`;
     const builds = await ascRequest(buildsUrl, token);
 
     if (json && !showVersions) {

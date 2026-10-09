@@ -47,8 +47,17 @@ export function createMobileWebViewLivenessRecovery({
       if (active) requestRecovery();
       else deferredTermination = true;
     },
-    foreground(canProbe: boolean) {
+    foreground(canProbe: boolean, retryFailedDocument = false) {
       if (disposed) return;
+      // Called only for a real background→active transition. Permit one new attempt
+      // after a transient document failure, including a previously offline retry.
+      if (retryFailedDocument) {
+        deferredTermination = false;
+        recovered = false;
+        recovering = false;
+        requestRecovery();
+        return;
+      }
       if (deferredTermination) {
         deferredTermination = false;
         requestRecovery();
@@ -83,6 +92,12 @@ export function createMobileWebViewLivenessRecovery({
       return true;
     },
     cancelProbe,
+    documentAlive() {
+      cancelProbe();
+      deferredTermination = false;
+      recovered = false;
+      recovering = false;
+    },
     documentChanged() {
       cancelProbe();
       deferredTermination = false;

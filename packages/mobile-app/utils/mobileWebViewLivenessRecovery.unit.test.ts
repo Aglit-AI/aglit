@@ -62,7 +62,10 @@ test('foreground keeps a live document and its route without remounting', () => 
 });
 
 test('blank or loading documents do not acknowledge liveness and recover once', () => {
-  for (const [hasContent, readyState] of [[false, 'complete'], [true, 'loading']] as const) {
+  for (const [hasContent, readyState] of [
+    [false, 'complete'],
+    [true, 'loading'],
+  ] as const) {
     const h = harness();
     h.recovery.foreground(true);
     assert.equal(h.documentReply(hasContent, readyState), null);
@@ -167,4 +170,25 @@ test('injection failure recovers without leaving a pending timeout', () => {
   recovery.foreground(true);
   assert.equal(recovered, 1);
   recovery.dispose();
+});
+
+test('a failed unready document retries on a real later foreground after an offline replacement', () => {
+  const h = harness();
+  h.recovery.foreground(false, true);
+  h.recovery.documentChanged();
+  h.recovery.foreground(false, true);
+  assert.deepEqual(h.counts(), { recovered: 2, exhausted: 0 });
+});
+
+test('a live document cancels stale recovery and permits a new independent termination', () => {
+  const h = harness();
+  h.recovery.foreground(true);
+  const stale = h.pendingCallback();
+  h.recovery.documentAlive();
+  stale?.();
+  assert.equal(h.counts().recovered, 0);
+  h.recovery.processTerminated(true);
+  h.recovery.documentAlive();
+  h.recovery.processTerminated(true);
+  assert.deepEqual(h.counts(), { recovered: 2, exhausted: 0 });
 });
