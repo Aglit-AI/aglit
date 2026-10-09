@@ -24,6 +24,24 @@ shared and package `.env` defaults. Unspecified choices still use those files.
 This applies on the next intentional startup; existing shared sessions stay up.
 Credential precedence and development user-data isolation are unchanged.
 
+### Parallel Vite worktrees
+
+Vite already supports parallel renderer sessions: its config binds source/env and
+`.cache/vite/<surface>` to the selected checkout, with explicit strict ports.
+Launch Vite from each intended package/worktree with distinct
+`AGLIT_LOCAL_DESKTOP_VITE_PORT`, `AGLIT_LOCAL_APP_VITE_PORT` or
+`AGLIT_LOCAL_WEB_VITE_PORT`. Existing `VITE_*_PORT` aliases are supported. Set the
+matching API/proxy origins deliberately; a renderer can intentionally use the
+shared backend, but that does not validate a different worktree's API changes.
+
+The complete desktop orchestrator retains its single-owner guard; use the
+package's Vite entrypoint for parallel UI work rather than another whole dev stack.
+The desktop orchestrator now uses the same port resolver for service and Electron
+wait commands, preserves explicit desktop/app port choices across env loading,
+and skips automatic native/Electron bootstrap when Electron is explicitly disabled
+(unless bootstrap is explicitly forced). These fixes do not create additional
+canonical proxy owners or silently attach a parallel UI to another API revision.
+
 ## Intended boundaries
 
 ```mermaid
