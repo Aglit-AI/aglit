@@ -5,9 +5,10 @@ const path = require('path');
 const { spawn, execSync } = require('child_process');
 const dotenv = require('dotenv');
 const { applyDevUserDataIsolation } = require('./dev-user-data');
+const { resolveViteWorktreeConfig } = require('../../../scripts/dev/vite-worktree-config.cjs');
 
-// CLI/package-script service choices take precedence over shared env defaults.
-// Capture only orchestration switches; credentials and runtime identity keep their
+// CLI/package-script service and Vite port choices take precedence over shared env defaults.
+// Capture only orchestration settings; credentials and runtime identity keep their
 // existing env-file precedence and development isolation.
 const explicitServiceSelection = Object.fromEntries(
   [
@@ -18,6 +19,10 @@ const explicitServiceSelection = Object.fromEntries(
     'AGLIT_DEV_WATCH_INTERFACES',
     'AGLIT_DEV_WATCH_PUBLIC_CHAT',
     'AGLIT_DEV_WATCH_WEB_APP',
+    'AGLIT_LOCAL_DESKTOP_VITE_PORT',
+    'VITE_DESKTOP_APP_PORT',
+    'AGLIT_LOCAL_APP_VITE_PORT',
+    'VITE_APP_PORT',
   ]
     .filter(key => Object.prototype.hasOwnProperty.call(process.env, key))
     .map(key => [key, process.env[key]])
@@ -254,6 +259,10 @@ const enableWebAppWatch = String(env.AGLIT_DEV_WATCH_WEB_APP || '0') !== '0';
 const enablePublicApiDev = String(env.AGLIT_DEV_WITH_PUBLIC_API ?? '1') === '1';
 const enableElectronDev = String(env.AGLIT_DEV_WITH_ELECTRON || '1') !== '0';
 const enableStandaloneApiDev = !enableElectronDev && String(env.AGLIT_DEV_WITH_API ?? '1') !== '0';
+const desktopVitePort = resolveViteWorktreeConfig(localRoot, 'desktop', env, 5174).server.port;
+const appVitePort = enableWebAppWatch
+  ? resolveViteWorktreeConfig(path.join(repoRoot, 'packages/web-app'), 'app', env, 6173).server.port
+  : null;
 
 if (enablePublicApiDev) {
   env.AGLIT_DEV_WITH_PUBLIC_API = '1';
@@ -266,7 +275,7 @@ if (enablePublicApiDev) {
 
 const commands = [
   'node scripts/run-dev-service.js --label update-feed --port 5500 --host localhost -- pnpm run dev:update-server',
-  'node scripts/run-dev-service.js --label desktop-vite --port 5174 --host 127.0.0.1 -- pnpm run dev:web',
+  `node scripts/run-dev-service.js --label desktop-vite --port ${desktopVitePort} --host 127.0.0.1 -- pnpm run dev:web`,
 ];
 
 if (enableStandaloneApiDev) {
@@ -277,11 +286,13 @@ if (enableStandaloneApiDev) {
 
 if (enableElectronDev) {
   commands.push(
-    'node scripts/wait-for-dev-service.js --label desktop-vite --port 5174 --host 127.0.0.1 --timeout-ms 180000 && pnpm run dev:electron'
+    `node scripts/wait-for-dev-service.js --label desktop-vite --port ${desktopVitePort} --host 127.0.0.1 --timeout-ms 180000 && pnpm run dev:electron`
   );
 } else {
   console.log(
-    '[run-dev] Dev Electron disabled; the source API remains enabled for hosted chat/runtime validation.'
+    enableStandaloneApiDev
+      ? '[run-dev] Dev Electron disabled; the source API remains enabled for hosted chat/runtime validation.'
+      : '[run-dev] Dev Electron and source API disabled; renderer requests use the explicitly configured backend.'
   );
 }
 
@@ -301,7 +312,7 @@ if (enableWebAppWatch) {
   commands.splice(
     3,
     0,
-    'node scripts/run-dev-service.js --label web-app-vite --port 6173 --host 127.0.0.1 -- pnpm --filter @aglit-ai/web-app run dev:app'
+    `node scripts/run-dev-service.js --label web-app-vite --port ${appVitePort} --host 127.0.0.1 -- pnpm --filter @aglit-ai/web-app run dev:app`
   );
 } else {
   console.log(
