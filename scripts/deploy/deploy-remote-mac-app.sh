@@ -3345,7 +3345,7 @@ while true; do
     read -r -a tart_run_extra_args <<< "$tart_run_extra_args_raw"
     tart_run_args+=("${{tart_run_extra_args[@]}}")
   fi
-  "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 &
+  "$tart_bin" run ${{tart_run_args[@]+"${{tart_run_args[@]}}"}} "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 &
   tart_pid=$!
   # Deployment admission budgets measured host writes; guest installation
   # reserve is checked in the guest. Do not retain the retired host reserve
@@ -8360,7 +8360,7 @@ while true; do
     read -r -a tart_run_extra_args <<< "$tart_run_extra_args_raw"
     tart_run_args+=("${{tart_run_extra_args[@]}}")
   fi
-  "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 &
+  "$tart_bin" run ${{tart_run_args[@]+"${{tart_run_args[@]}}"}} "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 &
   tart_pid=$!
   # Deployment admission budgets measured host writes; guest installation
   # reserve is checked in the guest. Do not retain the retired host reserve

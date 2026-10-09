@@ -11,6 +11,29 @@ assert.equal(launchers.length, 2);
 assert.equal(healthChecks.length, 2);
 
 for (let index = 0; index < 2; index++) {
+  for (const populated of [false, true]) {
+    test(`launcher ${index + 1} passes ${populated ? 'populated' : 'empty'} optional arguments under macOS Bash nounset`, () => {
+      const invocation = launchers[index][1].split('\n').find(line => line.includes('"$tart_bin" run '))
+        .replaceAll('{{', '{').replaceAll('}}', '}').replaceAll('{vm_name}', 'test-vm');
+      const directory = fs.mkdtempSync('/tmp/aglit-launcher-arguments-');
+      try {
+        const script = `set -euo pipefail
+tart() { printf '%s\\n' "$@"; }
+tart_bin=tart
+vm_name=test-vm
+log_dir=${JSON.stringify(directory)}
+tart_run_args=(${populated ? '--net-softnet "space argument"' : ''})
+${invocation}
+wait "$!"
+`;
+        const result = spawnSync('/bin/bash', ['-c', script], { encoding: 'utf8', timeout: 3000 });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(fs.readFileSync(path.join(directory, 'test-vm-vm-launcher.log'), 'utf8'),
+          populated ? 'run\n--net-softnet\nspace argument\ntest-vm\n' : 'run\ntest-vm\n');
+      } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+    });
+  }
+
   test(`launcher ${index + 1} keeps a live Tart child running without the retired reserve helper`, () => {
     const loop = launchers[index][1].match(/  while kill -0 "\$tart_pid"[\s\S]*?\n  done/)[0];
     const script = `set -eu
