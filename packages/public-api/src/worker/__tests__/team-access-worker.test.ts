@@ -1,10 +1,14 @@
+import type { DurableObjectState } from '@cloudflare/workers-types';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Hono } from 'hono';
-import app, { buildTeamWelcomeEmail } from '../team-access-worker';
+
+import { sendGmailRawMessage } from '../gmail-send-service';
 import { TEAM_ACCESS_CATALOG } from '../team-access-catalog';
 import { TeamAccessState } from '../team-access-state';
-import { sendGmailRawMessage } from '../gmail-send-service';
-import type { DurableObjectState } from '@cloudflare/workers-types';
+import app, { buildTeamWelcomeEmail } from '../team-access-worker';
+import { notificationMembershipKey } from '../team-notification-recipient-policy';
+import { createInMemoryKV } from './helpers/in-memory-kv';
+
 jest.mock('../gmail-send-service', () => ({
   sendGmailRawMessage: jest.fn(async () => ({ delivery: 'gmail-service-account' })),
   GmailSendUncertainError: class extends Error {},
@@ -42,6 +46,7 @@ jest.mock('../remote-access/worker-app', () => ({
   }),
 }));
 const team = TEAM_ACCESS_CATALOG.find(entry => entry.teamId === 'demo-team')!;
+let membershipKV = createInMemoryKV();
 const states = new Map<string, TeamAccessState>();
 const namespace = {
   idFromName: (name: string) => name,
@@ -97,10 +102,11 @@ const request = (
       headers: { ...(email ? { 'x-test-authenticated-email': email } : {}), ...headers },
       ...(body !== undefined ? { body: body === null ? '' : JSON.stringify(body) } : {}),
     },
-    { TEAM_ACCESS_STATE: namespace, ...environment }
+    { TEAM_ACCESS_STATE: namespace, USER_REGISTRY: membershipKV, ...environment }
   );
 beforeEach(() => {
   states.clear();
+  membershipKV = createInMemoryKV();
   jest.clearAllMocks();
 });
 describe('team invitation HTTP boundary', () => {
@@ -358,9 +364,20 @@ describe('team invitation HTTP boundary', () => {
     const accepted = await request(`/teams/${team.teamId}/accept`, 'new@example.net', null);
     expect(accepted.status).toBe(200);
     expect(await accepted.json()).toMatchObject({ status: 'accepted' });
+    const key = notificationMembershipKey(team, 'new@example.net');
+    expect(await membershipKV.get(key, 'json')).toMatchObject({
+      status: 'accepted',
+      email: 'new@example.net',
+    });
     const memberView = await request(route, 'new@example.net');
     expect(memberView.status).toBe(200);
     expect(await memberView.json()).toMatchObject({ canManage: false, members: [], patterns: [] });
+    const revoked = await request(route, team.initialAdmins[0], {
+      action: 'revoke',
+      value: 'new@example.net',
+    });
+    expect(revoked.status).toBe(200);
+    expect(await membershipKV.get(key)).toBeNull();
   });
   it('shows failed alias delivery without granting membership or masking failure', async () => {
     jest.mocked(sendGmailRawMessage).mockRejectedValueOnce(new Error('Alias not verified'));

@@ -157,7 +157,8 @@ export function applyTeamOperation(
       : {}),
   });
   if (op.action === 'authorize_notification') {
-    return { authorized: Boolean(op.deviceId && team.deviceIds.includes(op.deviceId) && accepted) };
+    return { authorized: Boolean(op.deviceId && team.deviceIds.includes(op.deviceId) && accepted),
+      ...(accepted && member?.acceptedAt ? { acceptedAt: member.acceptedAt } : {}) };
   }
   if (op.action === 'authorize') {
     if (!op.deviceId || !team.deviceIds.includes(op.deviceId)) return { authorized: false };
