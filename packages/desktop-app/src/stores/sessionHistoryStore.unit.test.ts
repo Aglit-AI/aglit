@@ -9,6 +9,7 @@ const requestRuntimeApiMock = jest.fn<(...args: any[]) => Promise<any>>();
 let mockedAccountDevices: any[] = [];
 let mockedAccountAuthenticated = false;
 let mockedAccountLabel = 'allen@aglit.ai';
+let mockedHeaderDeviceId: string | null = null;
 jest.mock('@aglit-ai/public-api-client', () => ({
   createPublicApiClient: () => ({
     invoke: async () => ({ success: true, devices: mockedAccountDevices }),
@@ -25,6 +26,7 @@ jest.mock('./remoteBootstrapStore', () => ({
       remoteAuthResolved: mockedAccountAuthenticated,
       remoteHeaderDevices: mockedAccountDevices,
       remoteAccountLabel: mockedAccountLabel,
+      remoteHeaderSelectedDeviceId: mockedHeaderDeviceId,
     }),
   },
 }));
@@ -114,6 +116,7 @@ describe('sessionHistoryStore remote recents', () => {
     mockedAccountDevices = [];
     mockedAccountAuthenticated = false;
     mockedAccountLabel = 'allen@aglit.ai';
+    mockedHeaderDeviceId = null;
     AbortSignal.timeout ??= () => new AbortController().signal;
     mockedDeviceId = 'device-1';
     mockedResolvedAgentId = 'agent-1';
@@ -239,6 +242,147 @@ describe('sessionHistoryStore remote recents', () => {
     expect(await preload).toEqual({ success: false, skipped: true });
     expect(useSessionHistoryStore.getState().summaries).toEqual([]);
     expect(reconcileHistorySummariesMock).not.toHaveBeenCalled();
+  });
+
+  it('retains a displaced header preload while the forced Tasks query owns the rows', async () => {
+    mockedAccountAuthenticated = true;
+    mockedAccountDevices = [{ deviceId: 'mike', managedWorkspaces: [{}] }];
+    const headerResponse = createDeferred<any>();
+    const tasksResponse = createDeferred<any>();
+    requestRuntimeApiMock.mockImplementation(options =>
+      options.query.agentId ? tasksResponse.promise : headerResponse.promise
+    );
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    const load = useSessionHistoryStore.getState().loadRecentConversations;
+    const selected = { employeeScope: { deviceId: 'mike' } };
+    const preload = load(10, undefined, 0, selected);
+    const tasks = load(20, 'agent-1', 0, { force: true });
+    tasksResponse.resolve({ ok: true, json: async () => makeChatResponse('tasks-chat') });
+    await tasks;
+    headerResponse.resolve({ ok: true, json: async () => makeChatResponse('header-chat') });
+    await preload;
+    expect(useSessionHistoryStore.getState().summaries.map(row => row.id)).toEqual(['tasks-chat']);
+    expect(await load(10, undefined, 0, selected)).toEqual({ success: true, skipped: true });
+    expect(useSessionHistoryStore.getState().summaries.map(row => row.id)).toEqual(['header-chat']);
+    await load(20, 'agent-1', 0);
+    expect(useSessionHistoryStore.getState().summaries.map(row => row.id)).toEqual(['tasks-chat']);
+    expect(requestRuntimeApiMock).toHaveBeenCalledTimes(2);
+    expect(reconcileHistorySummariesMock).toHaveBeenCalledTimes(2);
+    expect(useSessionHistoryStore.getState().loading).toBe(false);
+  });
+
+  it('joins a displaced in-flight preload when the header opens before Tasks finishes', async () => {
+    mockedAccountAuthenticated = true;
+    mockedAccountDevices = [{ deviceId: 'mike', managedWorkspaces: [{}] }];
+    const headerResponse = createDeferred<any>();
+    const tasksResponse = createDeferred<any>();
+    requestRuntimeApiMock.mockImplementation(options =>
+      options.query.agentId ? tasksResponse.promise : headerResponse.promise
+    );
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    const load = useSessionHistoryStore.getState().loadRecentConversations;
+    const selected = { employeeScope: { deviceId: 'mike' } };
+    const preload = load(10, undefined, 0, selected);
+    const tasks = load(20, 'agent-1', 0, { force: true });
+    const opening = load(10, undefined, 0, selected);
+    headerResponse.resolve({ ok: true, json: async () => makeChatResponse('header-chat') });
+    await Promise.all([preload, opening]);
+    tasksResponse.resolve({ ok: true, json: async () => makeChatResponse('tasks-chat') });
+    await tasks;
+    expect(useSessionHistoryStore.getState().summaries.map(row => row.id)).toEqual(['header-chat']);
+    expect(requestRuntimeApiMock).toHaveBeenCalledTimes(2);
+    expect(useSessionHistoryStore.getState().loading).toBe(false);
+  });
+
+  it('invalidates completed competing pages on employee and account changes', async () => {
+    mockedAccountAuthenticated = true;
+    mockedAccountDevices = [
+      { deviceId: 'mike', managedWorkspaces: [{}] },
+      { deviceId: 'miki', managedWorkspaces: [{}] },
+    ];
+    requestRuntimeApiMock.mockImplementation(async options => ({
+      ok: true, json: async () => makeChatResponse(mockedAccountLabel + '-' + options.query.deviceId),
+    }));
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    const load = useSessionHistoryStore.getState().loadRecentConversations;
+    await load(10, undefined, 0, { employeeScope: { deviceId: 'mike' } });
+    await load(10, undefined, 0, { employeeScope: { deviceId: 'miki' } });
+    await load(10, undefined, 0, { employeeScope: { deviceId: 'mike' } });
+    expect(requestRuntimeApiMock).toHaveBeenCalledTimes(3);
+    mockedAccountLabel = 'another@aglit.ai';
+    await load(10, undefined, 0, { employeeScope: { deviceId: 'mike' } });
+    expect(requestRuntimeApiMock).toHaveBeenCalledTimes(4);
+    expect(useSessionHistoryStore.getState().summaries[0].id).toBe('another@aglit.ai-mike');
+  });
+
+  it('reuses an empty completed preload without starting a loading loop', async () => {
+    mockedAccountAuthenticated = true;
+    mockedAccountDevices = [{ deviceId: 'mike', managedWorkspaces: [{}] }];
+    requestRuntimeApiMock.mockResolvedValue({
+      ok: true, json: async () => ({ summaries: [], totalCount: 0, hasMore: false }),
+    });
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    const load = useSessionHistoryStore.getState().loadRecentConversations;
+    const selected = { employeeScope: { deviceId: 'mike' } };
+    await load(10, undefined, 0, selected);
+    await load(20, 'agent-1', 0);
+    await load(10, undefined, 0, selected);
+    await load(10, undefined, 0, selected);
+    expect(requestRuntimeApiMock).toHaveBeenCalledTimes(2);
+    expect(useSessionHistoryStore.getState()).toMatchObject({ summaries: [], loading: false, hasMore: false });
+  });
+
+  it('retains Tasks started before the selected header preload', async () => {
+    mockedAccountAuthenticated = true;
+    mockedAccountDevices = [{ deviceId: 'mike', managedWorkspaces: [{}] }];
+    const tasksResponse = createDeferred<any>();
+    requestRuntimeApiMock.mockImplementation(async options => options.query.agentId
+      ? tasksResponse.promise
+      : { ok: true, json: async () => makeChatResponse('header-chat') });
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    const load = useSessionHistoryStore.getState().loadRecentConversations;
+    const tasks = load(20, 'agent-1', 0, { force: true });
+    await load(10, undefined, 0, { employeeScope: { deviceId: 'mike' } });
+    tasksResponse.resolve({ ok: true, json: async () => makeChatResponse('tasks-chat') });
+    await tasks;
+    await load(20, 'agent-1', 0);
+    expect(requestRuntimeApiMock).toHaveBeenCalledTimes(2);
+    expect(useSessionHistoryStore.getState().summaries[0].id).toBe('tasks-chat');
+  });
+
+  it('rejects a header response after employee selection changes before another load', async () => {
+    mockedAccountAuthenticated = true;
+    mockedHeaderDeviceId = 'mike';
+    mockedAccountDevices = [{ deviceId: 'mike', managedWorkspaces: [{}] }];
+    const pending = createDeferred<any>();
+    requestRuntimeApiMock.mockReturnValue(pending.promise);
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    const load = useSessionHistoryStore.getState().loadRecentConversations(10, undefined, 0, {
+      employeeScope: { deviceId: 'mike' },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    mockedHeaderDeviceId = 'miki';
+    pending.resolve({ ok: true, json: async () => makeChatResponse('old-employee-chat') });
+    expect(await load).toEqual({ success: false, skipped: true });
+    expect(useSessionHistoryStore.getState().summaries).toEqual([]);
+    expect(reconcileHistorySummariesMock).not.toHaveBeenCalled();
+  });
+
+  it('does not let a failed displaced refresh clear the newer query loading state', async () => {
+    const old = createDeferred<any>();
+    const current = createDeferred<any>();
+    fetchJsonMock.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    const first = useSessionHistoryStore.getState().loadRecentConversations(10);
+    const refreshed = useSessionHistoryStore.getState().loadRecentConversations(20, 'agent-1', 0);
+    old.reject(new Error('Old transport failure'));
+    await first;
+    expect(useSessionHistoryStore.getState().loading).toBe(true);
+    current.resolve(makeChatResponse('fresh-chat'));
+    await refreshed;
+    expect(useSessionHistoryStore.getState()).toMatchObject({ loading: false });
+    expect(useSessionHistoryStore.getState().summaries[0].id).toBe('fresh-chat');
   });
 
   it('clears old employee rows and ignores a late previous-employee response', async () => {
