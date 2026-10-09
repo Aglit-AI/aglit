@@ -84,6 +84,12 @@ beforeAll(() => {
 beforeEach(() => {
   snapshots.clear();
   keys.clear();
+  localStorage.clear();
+});
+afterEach(() => {
+  delete (window as any).__AGLIT_MOBILE_BRIDGE_READY__;
+  delete (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__;
+  jest.restoreAllMocks();
 });
 
 const identity = {
@@ -172,4 +178,61 @@ it('skips oversized snapshots and placeholders, and expires or deletes persisted
   expect(await readRecentChatSnapshot(identity)).toBeNull();
   await deleteRecentChatSnapshot(identity);
   expect(snapshots.size).toBe(0);
+});
+
+it('restores encrypted mobile disk history when IndexedDB transactions fail', async () => {
+  (window as any).__AGLIT_MOBILE_BRIDGE_READY__ = true;
+  (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__ = { privateKeyBase64: btoa('x'.repeat(32)) };
+  jest.spyOn(database, 'transaction').mockImplementation(() => {
+    throw new Error('WebView database unavailable');
+  });
+  await persistRecentChatSnapshots(identity.account, [conversation()]);
+  expect(localStorage.length).toBe(1);
+  const disk = localStorage.getItem(localStorage.key(0)!)!;
+  expect(disk).not.toContain('Private transcript');
+  expect(disk).not.toContain(btoa('x'.repeat(32)));
+  expect((await readRecentChatSnapshot(identity))?.messages[0].content).toBe('Private transcript');
+  expect(await readRecentChatSnapshot({ ...identity, account: 'another-account' })).toBeNull();
+  expect(await readRecentChatSnapshot({ ...identity, deviceId: 'another-device' })).toBeNull();
+  (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__ = { privateKeyBase64: btoa('y'.repeat(32)) };
+  expect(await readRecentChatSnapshot(identity)).toBeNull();
+  (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__ = { privateKeyBase64: btoa('x'.repeat(32)) };
+  await deleteRecentChatSnapshot(identity);
+  expect(await readRecentChatSnapshot(identity)).toBeNull();
+});
+
+it('bounds and authenticates fallback ciphertext and ignores expired/tampered records', async () => {
+  (window as any).__AGLIT_MOBILE_BRIDGE_READY__ = true;
+  (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__ = { privateKeyBase64: btoa('z'.repeat(32)) };
+  jest.spyOn(database, 'transaction').mockImplementation(() => {
+    throw new Error('Database unavailable');
+  });
+  await persistRecentChatSnapshots(
+    identity.account,
+    Array.from({ length: 8 }, (_, index) => conversation(`s-${index}`))
+  );
+  const diskKey = localStorage.key(0)!;
+  const records = JSON.parse(localStorage.getItem(diskKey)!);
+  expect(records).toHaveLength(4);
+  const target = { ...identity, sessionId: 's-7' };
+  expect((await readRecentChatSnapshot(target))?.id).toBe('s-7');
+  const record = records.find((record: any) => record.id === JSON.stringify(Object.values(target)));
+  record.updatedAt = Date.now() - 8 * 24 * 60 * 60 * 1000;
+  localStorage.setItem(diskKey, JSON.stringify(records));
+  expect(await readRecentChatSnapshot(target)).toBeNull();
+  record.updatedAt = Date.now();
+  record.ciphertext = 'A'.repeat(record.ciphertext.length);
+  localStorage.setItem(diskKey, JSON.stringify(records));
+  expect(await readRecentChatSnapshot(target)).toBeNull();
+});
+
+it('keeps primary caching available when the mobile disk fallback hits a storage quota', async () => {
+  (window as any).__AGLIT_MOBILE_BRIDGE_READY__ = true;
+  (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__ = { privateKeyBase64: btoa('x'.repeat(32)) };
+  jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('Quota exceeded');
+  });
+  await persistRecentChatSnapshots(identity.account, [conversation()]);
+  expect((await readRecentChatSnapshot(identity))?.messages[0].content).toBe('Private transcript');
+  expect(snapshots.size).toBe(1);
 });
