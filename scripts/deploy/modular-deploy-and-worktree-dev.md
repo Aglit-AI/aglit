@@ -41,6 +41,26 @@ ownership. Native/control-plane changes still need a dedicated matching runtime.
 Do not share writable node_modules, silently reuse a different API revision, or
 point a worktree UI at a different backend without making that choice explicit.
 
+## Adapter-only payload reuse
+
+`--reuse-managed-fast-payload --managed-unpacked-runtime-only --skip-checks`
+uses a previously prepared macOS sealed payload without compiling or installing
+source dependencies. `AGLIT_DEPLOY_SOURCE_REVISION=<commit>` pins its app revision;
+the executing clean checkout supplies the separately reviewed deploy tooling.
+Without that variable the app revision must match the executing checkout.
+
+The receipt must match app revision, check mode, UI mode, fingerprint and covered
+changed-file paths. The bundle must pass strict deep Developer ID verification
+and packaged SDK/types checks. Missing, unsigned, mismatched or incomplete payloads
+fail rather than trigger compilation or guest signing. This path no longer
+requires local SDK/types dist trees; it verifies the immutable packaged closure.
+Normal managed preparation retains its existing full-build fallback.
+
+Run cleanup before admission, keep the shared deploy lock through rollout, and
+use a measured transfer-only memory budget for adapter-only execution. The normal
+compiler budget still applies whenever compilation is possible. Record both app
+and deploy-tooling revisions in benchmark evidence.
+
 ## Measured progress: October 9, 2026
 
 - Reviewed artifact revision: `059991468ab09ccffcba2fc13812e7270e8b46c0`.

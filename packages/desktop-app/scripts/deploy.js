@@ -7593,17 +7593,17 @@ async function prepareManagedWindowsFastPayload({
   };
 }
 
-function preparedManagedMacPayloadKey({ changedFiles, skipChecks }) {
-  if (process.env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1' || !Array.isArray(changedFiles)) return null;
+function preparedManagedMacPayloadKey({ changedFiles, skipChecks, sourceCommit = null }) {
+  if ((!sourceCommit && process.env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1') || !Array.isArray(changedFiles)) return null;
   return crypto.createHash('sha256').update(JSON.stringify({
     schemaVersion: 1,
-    sourceCommit: getCurrentCommitSha(),
+    sourceCommit: sourceCommit || getCurrentCommitSha(),
     skipChecks,
     includeUi: process.env.AGLIT_MANAGED_FAST_INCLUDE_UI === '1',
   })).digest('hex');
 }
 
-function readVerifiedPreparedManagedMacPayload({ key, changedFiles }) {
+function readVerifiedPreparedManagedMacPayload({ key, changedFiles, sourceCommit = getCurrentCommitSha() }) {
   if (!key) return null;
   const receiptPath = path.join(path.dirname(MANAGED_FAST_MAC_RUNTIME_APP_PATH), 'prepared-runtime-payload.json');
   const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
@@ -7613,7 +7613,7 @@ function readVerifiedPreparedManagedMacPayload({ key, changedFiles }) {
   const unpacked = path.join(sealedApp, 'Contents', 'Resources', 'app.asar.unpacked');
   const info = JSON.parse(fs.readFileSync(path.join(unpacked, 'dist-electron', 'desktop-app', 'build-info.json'), 'utf8'));
   if (!normalizeOptionalString(info.fingerprint) || info.fingerprint !== receipt.fingerprint ||
-      info.gitCommit !== getCurrentCommitSha() || info.dirty !== false) return null;
+      info.gitCommit !== sourceCommit || info.dirty !== false) return null;
   // Verify the exact sealed artifact, not merely the existence of a previous stage.
   // A signed, committed-source payload is independent of the mutable source outputs
   // that a failed remote rollout's cleanup may already have retired.
@@ -7712,65 +7712,22 @@ async function prepareManagedFastPayloads({
   return payloads;
 }
 
-function reusePreparedManagedFastPayloads({ hosts, preferUnpackedRuntimeOnly = false } = {}) {
-  if (!preferUnpackedRuntimeOnly) {
-    throw new Error(
-      '--reuse-managed-fast-payload is supported only with --managed-unpacked-runtime-only.'
-    );
+function reusePreparedManagedFastPayloads({ hosts, changedFiles, skipChecks, preferUnpackedRuntimeOnly = false } = {}) {
+  if (!preferUnpackedRuntimeOnly || hosts.some(host => host.platform !== 'mac')) {
+    throw new Error('--reuse-managed-fast-payload requires macOS --managed-unpacked-runtime-only targets.');
   }
-  const platforms = new Set(hosts.map(host => host.platform));
-  const payloads = {};
-  if (platforms.has('mac')) {
-    const buildInfoPath = path.join(
-      MANAGED_FAST_MAC_RUNTIME_APP_PATH,
-      'Contents',
-      'Resources',
-      'app.asar.unpacked',
-      'dist-electron',
-      'desktop-app',
-      'build-info.json'
-    );
-    if (!fs.existsSync(buildInfoPath)) {
-      throw new Error(
-        'No complete prepared managed macOS runtime delta is available. Run the normal managed fast deploy once before retrying.'
-      );
-    }
-    const buildInfo = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
-    if (!normalizeOptionalString(buildInfo.fingerprint)) {
-      throw new Error(
-        `Prepared managed macOS runtime delta has invalid build metadata: ${buildInfoPath}`
-      );
-    }
-    validatePreparedManagedMacSdkRuntime(
-      path.join(MANAGED_FAST_MAC_RUNTIME_APP_PATH, 'Contents', 'Resources', 'app.asar.unpacked')
-    );
-    validatePreparedManagedMacTypesRuntime(
-      path.join(MANAGED_FAST_MAC_RUNTIME_APP_PATH, 'Contents', 'Resources', 'app.asar.unpacked')
-    );
-    log(
-      `Reusing prepared managed macOS runtime delta ${buildInfo.fingerprint.slice(0, 12)} for adapter-only retry.`
-    );
-    const sealedApp = path.join(
-      path.dirname(MANAGED_FAST_MAC_RUNTIME_APP_PATH),
-      'Aglit AI.sealed.app'
-    );
-    const sealedExists = fs.existsSync(sealedApp);
-    payloads.mac = {
-      sourceApp: sealedExists ? sealedApp : MANAGED_FAST_MAC_RUNTIME_APP_PATH,
-      mode: 'fast-patch',
-      patchMode: 'unpacked-runtime-only',
-      signedForStableTcc: sealedExists,
-      extraArgs: sealedExists
-        ? ['--unpacked-runtime-only', '--no-sign']
-        : ['--unpacked-runtime-only', '--sign-identity', MANAGED_MAC_TCC_SIGN_IDENTITY],
-    };
+  // Adapter-only execution deliberately separates deploy tooling from the app revision.
+  // Pin the requested app revision; never infer its identity from mutable build outputs.
+  const sourceCommit = execFileSync('git', ['rev-parse', '--verify',
+    `${normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION) || getCurrentCommitSha()}^{commit}`],
+  { cwd: REPO_ROOT, encoding: 'utf8' }).trim();
+  const key = preparedManagedMacPayloadKey({ changedFiles, skipChecks, sourceCommit });
+  const payload = readVerifiedPreparedManagedMacPayload({ key, changedFiles, sourceCommit });
+  if (!payload) {
+    throw new Error('No verified sealed payload covers the requested app revision, check mode and delta. Prepare it with the normal managed build first; adapter-only execution never compiles or falls back to an unsigned payload.');
   }
-  if (platforms.has('win') || platforms.has('linux')) {
-    throw new Error(
-      '--reuse-managed-fast-payload currently supports macOS targets only; rebuild the target-native Windows/Linux payload.'
-    );
-  }
-  return payloads;
+  log(`Reusing verified sealed managed macOS payload for app revision ${sourceCommit}; deploy tooling remains ${getCurrentCommitSha()}.`);
+  return { mac: payload };
 }
 
 function prepareManagedLinuxFastPayload() {
@@ -11798,6 +11755,8 @@ async function main() {
         payloadsByPlatform = reuseManagedFastPayload
           ? reusePreparedManagedFastPayloads({
               hosts: rolloutHosts,
+              changedFiles: managedRolloutChangedFiles,
+              skipChecks,
               preferUnpackedRuntimeOnly: managedUnpackedRuntimeOnly,
             })
           : await prepareManagedFastPayloads({
