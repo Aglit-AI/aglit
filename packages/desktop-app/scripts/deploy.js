@@ -16,6 +16,7 @@ const os = require('os');
 const { resolveDesktopReleaseStorage, stageR2DesktopRelease } = require('../../../scripts/deploy/desktop-release-storage.cjs');
 const { hasReleaseArtifacts } = require('../../../scripts/deploy/release-artifact-retention.cjs');
 const { runDeployStartupCleanup } = require('../../../scripts/deploy/deploy-startup-cleanup.cjs');
+const actionToolsArtifactCache = require('../../../scripts/deploy/action-tools-artifact-cache.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const {
   assertGeneratedOutputsExcludedFromGit,
@@ -5476,9 +5477,22 @@ function validateManagedActionToolsResources(actionToolsResourcesDir) {
 }
 
 function syncManagedActionToolsResources(resourcesDir) {
+  const actionToolsResourcesDir = path.join(resourcesDir, 'action-tools');
+  const cacheRoot = path.join(DEPLOY_STATE_DIR, 'component-artifacts', 'action-tools');
+  let key = null;
+  try {
+    key = actionToolsArtifactCache.artifactKey({
+      gitRoot: process.env.AGLIT_DEPLOY_SOURCE_GIT_ROOT || REPO_ROOT,
+    });
+    if (actionToolsArtifactCache.restore({ cacheRoot, key,
+      destination: actionToolsResourcesDir, validate: validateManagedActionToolsResources, log })) {
+      return;
+    }
+  } catch (error) {
+    log(`Action-tool component key unavailable; rebuilding: ${error.message}`);
+  }
   syncManagedActionToolsDist();
 
-  const actionToolsResourcesDir = path.join(resourcesDir, 'action-tools');
   const toolsDist = path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist', 'tools');
   const actionToolSources = [
     { source: toolsDist, target: path.join(actionToolsResourcesDir, 'tools') },
@@ -5507,6 +5521,7 @@ function syncManagedActionToolsResources(resourcesDir) {
     });
   }
   validateManagedActionToolsResources(actionToolsResourcesDir);
+  actionToolsArtifactCache.publish({ cacheRoot, key, source: actionToolsResourcesDir, log });
 }
 
 function syncManagedChromeExtensionResources(resourcesDir) {
@@ -10844,6 +10859,8 @@ function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
     'scripts/deploy/release-artifact-retention.cjs',
     ...(spawnSync('git', ['cat-file', '-e', `${revision}:scripts/deploy/deploy-startup-cleanup.cjs`], { cwd: repoRoot, stdio: 'ignore' }).status === 0
       ? ['scripts/deploy/deploy-startup-cleanup.cjs'] : []),
+    ...(spawnSync('git', ['cat-file', '-e', `${revision}:scripts/deploy/action-tools-artifact-cache.cjs`], { cwd: repoRoot, stdio: 'ignore' }).status === 0
+      ? ['scripts/deploy/action-tools-artifact-cache.cjs'] : []),
     ...(spawnSync('git', ['cat-file', '-e', `${revision}:scripts/deploy/native-package-manager.cjs`], { cwd: repoRoot, stdio: 'ignore' }).status === 0
       ? ['scripts/deploy/native-package-manager.cjs'] : []),
     'scripts/deploy/managed-macos-deploy-retention.py',
