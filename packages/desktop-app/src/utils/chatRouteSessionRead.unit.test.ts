@@ -169,7 +169,7 @@ describe('chat route runtime read adapter', () => {
     expect(getChat.mock.calls[0][2]).toMatchObject({
       includeMessages: true,
       includeToolExecutions: true,
-      messageLimit: 40,
+      messageLimit: 20,
       toolExecutionLimit: 8,
       includeFullToolData: false,
     });
