@@ -12,19 +12,23 @@ export function useChatRouteTarget(
 ): 'loading' | 'ready' | 'unavailable' {
   const wasVisible = useRef(readDocumentVisibility());
   const [resumeRevision, setResumeRevision] = useState(0);
-  const generation = useRef({ key, ready, resumeRevision, revision: 0 });
+  const completedRevision = useRef<number | null>(null);
+  const generation = useRef({ key, ready, awaitingAuthentication, resumeRevision, revision: 0 });
   if (
     generation.current.key !== key ||
     generation.current.ready !== ready ||
-    generation.current.resumeRevision !== resumeRevision
+    generation.current.resumeRevision !== resumeRevision ||
+    (awaitingAuthentication && !generation.current.awaitingAuthentication)
   ) {
     generation.current = {
       key,
       ready,
+      awaitingAuthentication,
       resumeRevision,
       revision: generation.current.revision + 1,
     };
   }
+  generation.current.awaitingAuthentication = awaitingAuthentication;
   const revision = generation.current.revision;
   const [result, setResult] = useState<{
     revision: number;
@@ -45,6 +49,9 @@ export function useChatRouteTarget(
     });
   }, [ready, result, revision]);
   useEffect(() => {
+    // A fresh scoped read already authorized this generation. Bootstrap completion
+    // adds native context; it does not require unmounting and rereading that chat.
+    if (completedRevision.current === revision) return;
     let cancelled = false;
     // Also bound missing bootstrap context: it must not leave a bare loader forever.
     const deadline = setTimeout(() => {
@@ -59,7 +66,10 @@ export function useChatRouteTarget(
         // revalidate it instead of briefly declaring a healthy cold chat unavailable.
         if (!target && awaitingAuthentication) return;
         clearTimeout(deadline);
-        if (target) apply(target);
+        if (target) {
+          completedRevision.current = revision;
+          apply(target);
+        }
         setResult({ revision, available: Boolean(target) });
       })
       .catch(() => {
