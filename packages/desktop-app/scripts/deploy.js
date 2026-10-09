@@ -10726,12 +10726,15 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
       ({ entry, stageRoot, manifest }) =>
         entry.name.startsWith('cache-') &&
         (manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed') &&
-        fs.existsSync(path.join(stageRoot, 'source', 'node_modules'))
+        fs.existsSync(path.join(stageRoot, 'source', 'node_modules')) &&
+        // Independently protected stages do not consume the reusable-source slot.
+        !isCommittedSourceCacheInUse(stageRoot) && !hasReleaseArtifacts(stageRoot)
     )
     .sort(
+      // A newer completed install remains reusable after a later build failure.
+      // Preferring an older successful rollout here discarded the fresh lockfile's
+      // dependencies at the next startup and forced another cold download/install.
       (left, right) =>
-        Number(right.manifest?.status === 'completed') -
-          Number(left.manifest?.status === 'completed') ||
         Number(right.entry.name === activeStageId) - Number(left.entry.name === activeStageId) ||
         right.mtimeMs - left.mtimeMs
     );
