@@ -46,7 +46,16 @@ it.each([false, true])(
                       createdAt: new Date(),
                       sessionId: 'session-1',
                       agentId: 'agent-1',
-                      tool: { name: 'p1_system', arguments: {}, metadata: {} },
+                      tool: {
+                        name: 'p1_system',
+                        arguments: {},
+                        metadata: {},
+                        presentation: {
+                          displayName: 'System',
+                          resolvedToolId: 'p1_system',
+                          actionLabel: 'Approve',
+                        },
+                      },
                     },
                   ]
                 : []
@@ -58,7 +67,16 @@ it.each([false, true])(
               createdAt: new Date(),
               sessionId: 'session-1',
               agentId: 'agent-1',
-              tool: { name: 'p1_system', arguments: {}, metadata: {} },
+              tool: {
+                name: 'p1_system',
+                arguments: {},
+                metadata: {},
+                presentation: {
+                  displayName: 'System',
+                  resolvedToolId: 'p1_system',
+                  actionLabel: 'Approve',
+                },
+              },
             }}
             shouldShow={shouldShow}
             approvalExecution={{ id: 'approval-1', toolName: 'p1_system', arguments: {} } as any}
