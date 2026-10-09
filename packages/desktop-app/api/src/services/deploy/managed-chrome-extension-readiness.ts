@@ -31,12 +31,22 @@ export async function waitForManagedChromeExtensionReadiness(options: {
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
   const deadline = now() + options.timeoutMs;
+  let lastError: string | null = null;
   while (true) {
-    const error = managedChromeExtensionReadinessError(
-      await options.readStatus(),
-      options.expected
-    );
+    if (lastError && now() >= deadline) {
+      throw new Error(`Managed Chrome extension readiness failed: ${lastError}`);
+    }
+    let error: string | null;
+    try {
+      error = managedChromeExtensionReadinessError(await options.readStatus(), options.expected);
+    } catch (readError) {
+      // The endpoint's per-read timeout must not cancel the longer live-adoption budget.
+      // Authentication failures and other errors still propagate without retries.
+      if (!(readError instanceof Error) || readError.name !== 'TimeoutError') throw readError;
+      error = 'Extension status request timed out';
+    }
     if (!error) return;
+    lastError = error;
     if (now() >= deadline) throw new Error(`Managed Chrome extension readiness failed: ${error}`);
     await sleep(Math.min(options.pollMs ?? 2000, Math.max(0, deadline - now())));
   }
