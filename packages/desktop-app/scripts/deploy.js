@@ -2018,6 +2018,13 @@ function parseEnvFile(filePath) {
 
 // Load environment variables from .env.shared, .env.development or .env.production
 function loadEnvFile() {
+  // Frozen source archives contain code, not operator credentials. The outer
+  // launcher passes its configuration directory through to the child instead
+  // of duplicating secret files into each retained source/cache generation.
+  const configRoot = process.env.AGLIT_DEPLOY_CONFIG_ROOT || REPO_ROOT;
+  if (!path.isAbsolute(configRoot) || !fs.statSync(configRoot).isDirectory()) {
+    throw new Error('AGLIT_DEPLOY_CONFIG_ROOT must name an existing absolute directory');
+  }
   const argv = process.argv.slice(2);
   const envPreset =
     (process.env.AGLIT_ENV_PRESET || process.env.ENV_PRESET || '').trim().toLowerCase() ||
@@ -2030,7 +2037,7 @@ function loadEnvFile() {
   const loadedFiles = [];
 
   // 1. Load .env.shared first (contains APPLE_TEAM_ID, CSC_NAME, etc.)
-  const sharedPath = path.join(__dirname, '..', '..', '..', '.env.shared');
+  const sharedPath = path.join(configRoot, '.env.shared');
   if (fs.existsSync(sharedPath)) {
     Object.assign(envVars, parseEnvFile(sharedPath));
     loadedFiles.push('.env.shared');
@@ -2039,12 +2046,12 @@ function loadEnvFile() {
   // 2. Load root env file (contains APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD).
   // For production deploys, do NOT fall back to dev env files (that can silently ship wrong creds).
   const rootEnvName = envPreset === 'development' ? '.env.development' : '.env.production';
-  const rootEnvPath = path.join(__dirname, '..', '..', '..', rootEnvName);
+  const rootEnvPath = path.join(configRoot, rootEnvName);
   if (fs.existsSync(rootEnvPath)) {
     Object.assign(envVars, parseEnvFile(rootEnvPath));
     loadedFiles.push(`root ${rootEnvName}`);
   } else if (envPreset === 'production') {
-    const rootDotEnvPath = path.join(__dirname, '..', '..', '..', '.env');
+    const rootDotEnvPath = path.join(configRoot, '.env');
     if (fs.existsSync(rootDotEnvPath)) {
       Object.assign(envVars, parseEnvFile(rootDotEnvPath));
       loadedFiles.push('root .env (fallback)');
@@ -2062,7 +2069,7 @@ function loadEnvFile() {
   // 3. Load root-local overrides. Managed desktop rollout needs operator-local
   // transport credentials, and process.env may already have been normalized by
   // the production deploy env above.
-  const rootLocalEnvPath = path.join(__dirname, '..', '..', '..', '.env.local');
+  const rootLocalEnvPath = path.join(configRoot, '.env.local');
   if (fs.existsSync(rootLocalEnvPath)) {
     Object.assign(envVars, parseEnvFile(rootLocalEnvPath));
     loadedFiles.push('root .env.local');
@@ -2080,7 +2087,7 @@ function loadEnvFile() {
     const requiredAppleVars = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'];
     const missingAppleVars = requiredAppleVars.filter(key => !envVars[key]);
     if (missingAppleVars.length > 0 || !envVars.CSC_NAME) {
-      const devEnvPath = path.join(__dirname, '..', '..', '..', '.env.development');
+      const devEnvPath = path.join(configRoot, '.env.development');
       if (fs.existsSync(devEnvPath)) {
         const devEnvVars = parseEnvFile(devEnvPath);
         const fallbackKeys = [
@@ -11215,6 +11222,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     const childEnv = {
       ...process.env,
       AGLIT_DEPLOY_COMMITTED_SOURCE: '1',
+      AGLIT_DEPLOY_CONFIG_ROOT: process.env.AGLIT_DEPLOY_CONFIG_ROOT || REPO_ROOT,
       // Internal cold-build fallback may add --force-rebuild-managed, but only
       // an explicit request from the outer caller disables exact-artifact reuse.
       AGLIT_DEPLOY_ALLOW_PREPARED_REUSE: args.includes('--force-rebuild-managed') ? '0' : '1',
