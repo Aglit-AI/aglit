@@ -1258,7 +1258,8 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
       identifier && deviceId && agentId
     ),
     resolveTarget,
-    applyTarget
+    applyTarget,
+    !scope.authReady
   );
 
   if (identifier) {

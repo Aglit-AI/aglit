@@ -77,6 +77,40 @@ const mobileState = (state: string) => {
   (window as any).__AGLIT_MOBILE_APP_STATE__ = state;
   window.dispatchEvent(new CustomEvent('aglitMobileAppStateChange', { detail: { state } }));
 };
+it('keeps an early failed read loading until bootstrap can provide authenticated context', async () => {
+  const resolve = jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(target);
+  const apply = jest.fn();
+  const hook = renderHook(
+    ({ authenticated }) =>
+      useChatRouteTarget(String(authenticated), true, resolve, apply, !authenticated),
+    { initialProps: { authenticated: false } }
+  );
+  await act(async () => {});
+  expect(hook.result.current).toBe('loading');
+  expect(apply).not.toHaveBeenCalled();
+  hook.rerender({ authenticated: true });
+  await waitFor(() => expect(hook.result.current).toBe('ready'));
+  expect(apply).toHaveBeenCalledTimes(1);
+});
+
+it('bounds an early failed read if authenticated bootstrap never arrives', async () => {
+  jest.useFakeTimers();
+  try {
+    const resolve = jest.fn(async () => {
+      throw new Error('Credentials not restored');
+    });
+    const apply = jest.fn();
+    const hook = renderHook(() => useChatRouteTarget('cold', true, resolve, apply, true));
+    await act(async () => {});
+    expect(hook.result.current).toBe('loading');
+    act(() => jest.advanceTimersByTime(20_000));
+    expect(hook.result.current).toBe('unavailable');
+    expect(apply).not.toHaveBeenCalled();
+    hook.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+});
 afterEach(() => {
   delete (window as any).__AGLIT_MOBILE_APP_STATE__;
 });

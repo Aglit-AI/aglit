@@ -7,7 +7,8 @@ export function useChatRouteTarget(
   key: string,
   ready: boolean,
   resolve: () => Promise<ChatRouteTarget | null>,
-  apply: (target: ChatRouteTarget) => void
+  apply: (target: ChatRouteTarget) => void,
+  awaitingAuthentication = false
 ): 'loading' | 'ready' | 'unavailable' {
   const wasVisible = useRef(readDocumentVisibility());
   const [resumeRevision, setResumeRevision] = useState(0);
@@ -54,12 +55,15 @@ export function useChatRouteTarget(
     void resolve()
       .then(target => {
         if (cancelled) return;
+        // An optimistic owner read may precede native credentials. Let bootstrap
+        // revalidate it instead of briefly declaring a healthy cold chat unavailable.
+        if (!target && awaitingAuthentication) return;
         clearTimeout(deadline);
         if (target) apply(target);
         setResult({ revision, available: Boolean(target) });
       })
       .catch(() => {
-        if (!cancelled) {
+        if (!cancelled && !awaitingAuthentication) {
           clearTimeout(deadline);
           setResult({ revision, available: false });
         }
@@ -68,6 +72,6 @@ export function useChatRouteTarget(
       cancelled = true;
       clearTimeout(deadline);
     };
-  }, [revision, ready, resolve, apply]);
+  }, [revision, ready, resolve, apply, awaitingAuthentication]);
   return result?.revision !== revision ? 'loading' : result.available ? 'ready' : 'unavailable';
 }
