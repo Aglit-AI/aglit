@@ -22,7 +22,7 @@ test('native unlock has a bounded interaction window and still uses only the con
     if (executions.length === 1) {
       assert.equal(command, process.execPath);
       assert.deepEqual(args.slice(1), ['read-keychain', email]);
-      assert.ok(options.timeout >= 60_000 && options.timeout <= 180_000);
+      assert.ok(options.timeout >= 180_000 && options.timeout <= 300_000);
       assert.deepEqual(options.stdio, ['ignore', 'pipe', 'pipe']);
       return privateValue;
     }
