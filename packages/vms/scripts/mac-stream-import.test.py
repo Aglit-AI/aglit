@@ -33,7 +33,7 @@ elif sys.argv[1]=='import':
 
 
 class StreamingRestore(unittest.TestCase):
-    def exercise(self, failure=None, existing=False):
+    def exercise(self, failure=None, existing=False, follow=False):
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary).resolve()
             tart = home / 'tart'
@@ -63,10 +63,18 @@ class StreamingRestore(unittest.TestCase):
             objects['test/archive.manifest.json']=raw
             objects[prefix+'/manifest.json']=b'{}' if failure == 'immutable' else raw
             if failure == 'chunk':objects[prefix+'/000000']=b'wrong-length'
+            delivered = set()
             def request(method,key):
                 if failure == 'concurrent' and key.endswith('/000000'):
                     path.mkdir(parents=True)
                     (path/'original.txt').write_bytes(b'other-owner-data')
+                if follow:
+                    self.assertFalse(path.exists() and not existing)
+                    if key.endswith('/manifest.json') and (len(delivered) < manifest['partCount'] or failure == 'incomplete'):
+                        raise module.R2RequestError(404)
+                    if key == 'test/archive.manifest.json' and failure == 'pointer': return b'{}'
+                    if key not in objects: raise module.R2RequestError(404)
+                    if key.rsplit('/',1)[-1].isdigit():delivered.add(key)
                 return objects[key]
             env={'TEST_REAL_TART_HOME':str(home/'.tart'),'TEST_CONFIG':base64.b64encode(config_bytes).decode()}
             for key,label in [('TEST_RUNNING','running'),('TEST_FAIL_IMPORT','import'),('TEST_CHANGE_CONFIG','hardware'),('TEST_FAIL_PROMOTION','promotion'),('TEST_PROMOTED_RUNNING','live_promotion')]:
@@ -74,30 +82,40 @@ class StreamingRestore(unittest.TestCase):
             symlink = module.os.symlink
             with mock.patch.dict(os.environ,env), mock.patch.object(module.time,'sleep'), mock.patch.object(module.os,'symlink',side_effect=OSError('blocked') if failure == 'symlink' else symlink), mock.patch.object(module.shutil,'disk_usage',return_value=type('Usage',(),{'free':0 if failure == 'space' else 10*1024**3})()):
                 options=dict(vmName='test-vm',objectKey='test/archive',sourceHost='source-host',restorePath='Projects/aglit-mac/test-vm',replace=True)
-                if failure:
-                    with self.assertRaises((RuntimeError,ValueError,OSError,subprocess.CalledProcessError)):
-                        module.restore(options,request,tart=str(tart),home=home,reserve_bytes=0)
-                    if failure in ('promotion','live_promotion','symlink'):
-                        self.assertEqual((path/'disk.img').read_bytes(),source)
-                        self.assertEqual((path/'config.json').read_bytes(),config_bytes)
-                        if failure == 'symlink':self.assertFalse(os.path.lexists(link))
-                    elif failure == 'concurrent':
-                        self.assertEqual((path/'original.txt').read_bytes(),b'other-owner-data')
-                    elif existing:
-                        self.assertEqual((path/'original.txt').read_bytes(),b'original-user-data')
-                        self.assertEqual((path/'config.json').read_bytes(),b'original-hardware')
-                        self.assertEqual(link.resolve(),path)
-                    else:
-                        self.assertFalse(os.path.lexists(link))
-                        self.assertFalse(path.exists())
-                    if failure == 'collision':self.assertEqual((other/'config.json').read_bytes(),config_bytes)
-                else:
-                    module.restore(options,request,tart=str(tart),home=home,reserve_bytes=0)
-                    self.assertEqual((path/'disk.img').read_bytes(),source)
-                    self.assertEqual((path/'config.json').read_bytes(),config_bytes)
-                    self.assertEqual(link.resolve(),path)
+                extra = {}
+                if follow:
+                    options['followPartPrefix']=prefix
+                    options['sourceSnapshot']=dict(sourceConfigSha256=hashlib.sha256(config_bytes).hexdigest(),sourceDiskBytes=1000000000,sourceSpecs=dict(CPU=6,Memory=12288,Disk=1))
+                    if failure=='snapshot':options['sourceSnapshot']['sourceConfigSha256']='0'*64
+                    extra=dict(follow_poll_seconds=.001,follow_timeout_seconds=.1 if failure=='incomplete' else 10)
+                with mock.patch.object(module,'FOLLOW_CAPTURE_CHUNK_SIZE',64):
+                    self.run_restore(failure,existing,options,request,tart,home,path,link,source,config_bytes,other if failure=='collision' else None,extra)
             self.assertFalse(list(path.parent.glob('.aglit-vm-restore-*')))
             self.assertFalse(list(path.parent.glob('*.tvm')))
+
+    def run_restore(self,failure,existing,options,request,tart,home,path,link,source,config_bytes,other,extra):
+        if failure:
+            with self.assertRaises((RuntimeError,ValueError,OSError,subprocess.CalledProcessError)):
+                module.restore(options,request,tart=str(tart),home=home,reserve_bytes=0,**extra)
+            if failure in ('promotion','live_promotion','symlink'):
+                self.assertEqual((path/'disk.img').read_bytes(),source)
+                self.assertEqual((path/'config.json').read_bytes(),config_bytes)
+                if failure == 'symlink':self.assertFalse(os.path.lexists(link))
+            elif failure == 'concurrent':
+                self.assertEqual((path/'original.txt').read_bytes(),b'other-owner-data')
+            elif existing:
+                self.assertEqual((path/'original.txt').read_bytes(),b'original-user-data')
+                self.assertEqual((path/'config.json').read_bytes(),b'original-hardware')
+                self.assertEqual(link.resolve(),path)
+            else:
+                self.assertFalse(os.path.lexists(link))
+                self.assertFalse(path.exists())
+            if failure == 'collision':self.assertEqual((other/'config.json').read_bytes(),config_bytes)
+        else:
+            module.restore(options,request,tart=str(tart),home=home,reserve_bytes=0,**extra)
+            self.assertEqual((path/'disk.img').read_bytes(),source)
+            self.assertEqual((path/'config.json').read_bytes(),config_bytes)
+            self.assertEqual(link.resolve(),path)
 
     def test_verified_stream_promotes_stopped_vm_without_full_temporary_archive(self):self.exercise()
     def test_wrong_complete_digest_never_promotes(self):self.exercise('digest')
@@ -115,12 +133,24 @@ class StreamingRestore(unittest.TestCase):
     def test_existing_target_preserved_even_with_replace(self):self.exercise('replace',existing=True)
     def test_concurrently_created_target_preserved(self):self.exercise('concurrent')
     def test_duplicate_mac_address_does_not_change_hardware_identity(self):self.exercise('collision')
+    def test_follow_receives_chunks_before_manifest_and_promotes_only_complete_capture(self):self.exercise(follow=True)
+    def test_follow_wrong_final_digest_never_promotes(self):self.exercise('digest',follow=True)
+    def test_follow_wrong_final_source_never_promotes(self):self.exercise('source',follow=True)
+    def test_follow_changed_final_specs_never_promotes(self):self.exercise('specs',follow=True)
+    def test_follow_incomplete_capture_times_out_and_cleans_private_import(self):self.exercise('incomplete',follow=True)
+    def test_follow_wrong_image_pointer_never_promotes(self):self.exercise('pointer',follow=True)
+    def test_follow_changed_source_snapshot_never_promotes(self):self.exercise('snapshot',follow=True)
+    def test_follow_existing_target_preserved(self):self.exercise('replace',existing=True,follow=True)
     def test_cli_requires_explicit_target_only_r2_restore(self):
         cli=str(Path(__file__).with_name('vm-images.mjs'))
         for args in [[],['--via-r2'],['--target-only']]:
             result=subprocess.run(['node',cli,'restore','--device','mac','--stream-import',*args],capture_output=True,text=True,timeout=10)
             self.assertNotEqual(result.returncode,0)
             self.assertIn('requires --via-r2 and --target-only',result.stderr)
+        for args in [[],['--stream-import','--via-r2','--target-only'],['--stream-import','--via-r2','--target-only','--bootstrap']]:
+            result=subprocess.run(['node',cli,'restore','--device','mac','--follow-part-prefix','different/image.parts/12345678-1234-1234-1234-123456789abc',*args],capture_output=True,text=True,timeout=10)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('--follow-part-prefix',result.stderr)
 
 
 if __name__ == '__main__':unittest.main()
