@@ -7,7 +7,11 @@ const ts = require('typescript');
 const root = path.resolve(__dirname, '../../..');
 const instruction = 'Keep the single standup chat starred through supported controls in the verified user/chat scope; preserve unrelated user stars and history.';
 function load(relative) {
-  const context = { exports: {} };
+  const context = { exports: {}, require: specifier => {
+    assert.ok(specifier.startsWith('.'), 'Only local guidance imports are expected');
+    const source = path.resolve(path.dirname(path.join(root, relative)), specifier + '.ts');
+    return load(path.relative(root, source));
+  } };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, relative), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
   }).outputText, context);
