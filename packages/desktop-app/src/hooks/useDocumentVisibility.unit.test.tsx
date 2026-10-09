@@ -109,3 +109,22 @@ describe('useDocumentVisibility', () => {
     unmount();
   });
 });
+
+it('follows native background and active state even when WKWebView stays visible', () => {
+  setVisibilityState('visible');
+  const { result, unmount } = renderHook(() => useDocumentVisibility());
+  act(() => {
+    (window as any).__AGLIT_MOBILE_APP_STATE__ = 'background';
+    window.dispatchEvent(new Event('aglitMobileAppStateChange'));
+  });
+  expect(result.current).toBe(false);
+  act(() => {
+    setVisibilityState('hidden'); // WKWebView can also retain stale hidden state on resume.
+    (window as any).__AGLIT_MOBILE_APP_STATE__ = 'active';
+    window.dispatchEvent(new Event('aglitMobileAppStateChange'));
+  });
+  expect(result.current).toBe(true);
+  unmount();
+  delete (window as any).__AGLIT_MOBILE_APP_STATE__;
+  setVisibilityState('visible');
+});

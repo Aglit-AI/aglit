@@ -72,3 +72,60 @@ describe('useChatRouteTarget', () => {
     expect(apply).not.toHaveBeenCalled();
   });
 });
+
+const mobileState = (state: string) => {
+  (window as any).__AGLIT_MOBILE_APP_STATE__ = state;
+  window.dispatchEvent(new CustomEvent('aglitMobileAppStateChange', { detail: { state } }));
+};
+afterEach(() => {
+  delete (window as any).__AGLIT_MOBILE_APP_STATE__;
+});
+it('retries a failed original chat on native foreground without a reload', async () => {
+  const resolve = jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(target);
+  const apply = jest.fn();
+  const hook = renderHook(() => useChatRouteTarget('original-route', true, resolve, apply));
+  await waitFor(() => expect(hook.result.current).toBe('unavailable'));
+  act(() => mobileState('background'));
+  act(() => mobileState('active'));
+  await waitFor(() => expect(hook.result.current).toBe('ready'));
+  expect(resolve).toHaveBeenCalledTimes(2);
+  expect(apply).toHaveBeenCalledWith(target);
+});
+it('preserves a ready chat on resume and ignores duplicate active bridge updates', async () => {
+  const resolve = jest.fn(async () => target);
+  const apply = jest.fn();
+  const hook = renderHook(() => useChatRouteTarget('original-route', true, resolve, apply));
+  await waitFor(() => expect(hook.result.current).toBe('ready'));
+  act(() => mobileState('background'));
+  act(() => mobileState('active'));
+  act(() => mobileState('active'));
+  expect(hook.result.current).toBe('ready');
+  expect(resolve).toHaveBeenCalledTimes(1);
+});
+it('does not authorize a still-denied chat after foreground recovery', async () => {
+  const resolve = jest.fn(async () => null);
+  const apply = jest.fn();
+  const hook = renderHook(() => useChatRouteTarget('original-route', true, resolve, apply));
+  await waitFor(() => expect(hook.result.current).toBe('unavailable'));
+  act(() => mobileState('background'));
+  act(() => mobileState('active'));
+  await waitFor(() => expect(resolve).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(hook.result.current).toBe('unavailable'));
+  expect(apply).not.toHaveBeenCalled();
+});
+
+it('discards a suspended read when foreground starts a fresh read', async () => {
+  const old = deferred();
+  const resolve = jest
+    .fn()
+    .mockImplementationOnce(() => old.promise)
+    .mockResolvedValueOnce(target);
+  const apply = jest.fn();
+  const hook = renderHook(() => useChatRouteTarget('original-route', true, resolve, apply));
+  act(() => mobileState('background'));
+  act(() => mobileState('active'));
+  await waitFor(() => expect(hook.result.current).toBe('ready'));
+  await act(async () => old.finish(null));
+  expect(hook.result.current).toBe('ready');
+  expect(apply).toHaveBeenCalledTimes(1);
+});
