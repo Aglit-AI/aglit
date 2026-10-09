@@ -1690,6 +1690,8 @@ interface TextChatTimelineProps {
   hidePrewarmGreeting?: boolean;
   /** Force compact timeline spacing regardless of viewport breakpoints. */
   compactSizing?: boolean;
+  /** Task schedule notice beside the pending approval notice at the end of chat. */
+  taskTriggerBanner?: React.ReactNode;
   analyticsContext?: {
     chatSurface?: string;
     chatMode?: 'text' | 'voice';
@@ -2316,6 +2318,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   onOpenTodoDialog,
   hidePrewarmGreeting = false,
   compactSizing = false,
+  taskTriggerBanner,
   analyticsContext,
 }: TextChatTimelineProps) {
   const { t } = useTypedTranslation();
@@ -4334,6 +4337,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               )}
             </div>
           ) : null}
+          {taskTriggerBanner ? (
+            <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
+              <div className="w-full max-w-[720px]">{taskTriggerBanner}</div>
+            </div>
+          ) : null}
           {userActionCardElement}
         </div>
       </div>
@@ -4435,6 +4443,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           ) : null}
           <TimelineRows rows={renderedItems} />
           {streamingTextElement}
+          {taskTriggerBanner ? (
+            <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
+              <div className="w-full max-w-[720px]">{taskTriggerBanner}</div>
+            </div>
+          ) : null}
           {userActionCardElement}
         </div>
       </div>

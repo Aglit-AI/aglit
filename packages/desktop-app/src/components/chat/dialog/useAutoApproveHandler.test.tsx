@@ -72,6 +72,15 @@ describe('useAutoApproveHandler', () => {
     await handleApproveAllTools();
 
     expect(requireApproval).toHaveBeenCalledWith('Approve all pending tools');
+    expect(executeToolMock.mock.calls[0][0]).toMatchObject({
+      toolName: 'p1_chat',
+      args: {
+        action: 'set_agent_mode',
+        session_id: 'session-1',
+        agent_id: 'agent-1',
+        auto_approve_tools: true,
+      },
+    });
     expect(executeToolMock).toHaveBeenCalledWith({
       toolName: 'p1_approvals',
       args: {
@@ -90,9 +99,7 @@ describe('useAutoApproveHandler', () => {
 
   it('records resolved approval when approving visible pending tool before approve_all', async () => {
     const requireApproval = jest.fn().mockResolvedValue(true);
-    executeToolMock
-      .mockResolvedValueOnce({ success: true })
-      .mockResolvedValueOnce({ success: true });
+    executeToolMock.mockResolvedValue({ success: true });
     const setAutoApproveTools = jest.fn();
     const onApprovalResolved = jest.fn();
     const autoApproveOverrideRef = {
@@ -138,6 +145,7 @@ describe('useAutoApproveHandler', () => {
   it('treats stale pending approval errors as resolved', async () => {
     const requireApproval = jest.fn().mockResolvedValue(true);
     executeToolMock
+      .mockResolvedValueOnce({ success: true })
       .mockResolvedValueOnce({
         success: false,
         error: 'Tool execution ID "wrapper-approval-id" not found in pending approvals.',
@@ -184,11 +192,12 @@ describe('useAutoApproveHandler', () => {
       sessionId: 'session-1',
     });
     expect(clearPausedActionMock).toHaveBeenCalledWith('session-1');
-    expect(executeToolMock).toHaveBeenCalledTimes(2);
+    expect(executeToolMock).toHaveBeenCalledTimes(3);
   });
 
   it('uses the pending chat owner after another employee is selected', async () => {
     mockRemoteEnabled = true;
+    executeToolMock.mockResolvedValue({ success: true });
     mockRemoteApprove.mockResolvedValue({ success: true });
     mockRemoteApproveAll.mockResolvedValue({ success: true });
     const setAutoApproveTools = jest.fn();
@@ -220,6 +229,11 @@ describe('useAutoApproveHandler', () => {
 
     await handleApproveAllTools();
 
+    expect(executeToolMock.mock.calls[0][0].args).toMatchObject({
+      agent_id: 'agent-owner',
+      session_id: 'session-owner',
+      auto_approve_tools: true,
+    });
     expect(mockRemoteApprove).toHaveBeenCalledWith('approval-owner', {
       agentId: 'agent-owner',
       sessionId: 'session-owner',
@@ -232,5 +246,25 @@ describe('useAutoApproveHandler', () => {
       skipTouchId: undefined,
     });
     expect(setAutoApproveTools).toHaveBeenCalledWith(true);
+  });
+  it('keeps the approval pending when saving the session mode fails', async () => {
+    executeToolMock.mockResolvedValue({ success: false, error: 'Mode save failed' });
+    const onClearPendingApproval = jest.fn();
+    const setAutoApproveTools = jest.fn();
+    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { handleApproveAllTools } = useAutoApproveHandler({
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      autoApproveTools: false,
+      setAutoApproveTools,
+      autoApproveOverrideRef: { current: null },
+      onClearPendingApproval,
+    });
+    await handleApproveAllTools();
+    expect(executeToolMock).toHaveBeenCalledTimes(1);
+    expect(onClearPendingApproval).not.toHaveBeenCalled();
+    expect(clearPausedActionMock).not.toHaveBeenCalled();
+    expect(setAutoApproveTools).not.toHaveBeenCalled();
+    errorLog.mockRestore();
   });
 });

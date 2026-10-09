@@ -42,7 +42,6 @@ import { readableToolSummary } from './tool-previews/readable-tool-summary';
 interface ToolDetailDialogProps {
   approvalNavigation?: ReactNode;
   approvalContext?: ReactNode;
-  onApproveAll?: () => void;
   /** Tool execution record - required for completed tools, derived from pending approval for approvals */
   execution: ToolExecutionRecord | null;
   /** Pending approval action - when provided, shows approve/reject buttons */
@@ -66,6 +65,7 @@ interface ToolDetailDialogProps {
   } | null;
   /** Approval handlers */
   onApprove?: () => void;
+  onApproveAll?: () => void;
   onReject?: () => void;
   /** Loading states for approval actions */
   isApproving?: boolean;
@@ -126,13 +126,13 @@ NODE`;
 function ToolDetailDialogComponent({
   approvalNavigation,
   approvalContext,
-  onApproveAll,
   execution: rawExecution,
   pendingApproval,
   onClose,
   approvalRequest,
   streamPreview,
   onApprove,
+  onApproveAll,
   onReject,
   isApproving = false,
   isRejecting = false,
@@ -779,10 +779,11 @@ function ToolDetailDialogComponent({
                     <button
                       type="button"
                       className={`${approvalButtonBase} ${primaryFooterButtonClass}`}
+                      data-testid="tool-approval-approve-all-button"
                       onClick={onApproveAll}
                       disabled={isApproving || isRejecting}
                     >
-                      Approve all
+                      {t('common.sessionSettings.approveAll')}
                     </button>
                   ) : null}
                   <button
