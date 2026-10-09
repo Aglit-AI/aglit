@@ -1,0 +1,95 @@
+# Modular deployment and persistent worktree development
+
+## User goals and acceptance
+
+1. Routine deployments reach a freshly verified healthy serving revision in under
+   60 seconds on every authorized managed target, with changed-component builds,
+   reusable verified artifacts and small transfers. Preserve active work, device
+   identities, signing/capture continuity and rollback generations. Retain full-app
+   upgrade fallback. Report cleanup separately from serving health.
+2. Keep the shared development stack running for team testing. Worktrees use
+   isolated ports, generated outputs and mutable dependencies, while starting only
+   the services required by their changes. Reduce measured resource consumption
+   with the same testing functionality. Old age alone never makes a dev server
+   disposable. Stop only confirmed obsolete build/deploy workers or orphans;
+   coordinate intentional dev-stack replacement.
+
+The first goal is active; the second is an additional required workstream, not
+permission to shut down development to make deployment numbers look better.
+No test or formatter tooling is to be restored.
+
+## Intended boundaries
+
+```mermaid
+flowchart LR
+  Source[Reviewed component inputs] --> Build[Changed component build]
+  Build --> Cache[Verified immutable artifact]
+  Cache --> Stage[Host transfer and guest stage]
+  Stage --> Gates[Identity, signing, capture and health gates]
+  Gates --> Serving[Verified serving revision]
+  Serving --> Retirement[Preserved live work and deferred retirement]
+```
+
+The stable controller, capture/publisher, native dependencies, API, UI, workspaces,
+action tools and extension need independent dependency/input manifests. An omitted
+component must match an attested installed baseline. A compiler-only target is not
+an independently deployable service. Existing full-app upgrades remain available.
+
+Persistent dev should retain one canonical shared stack per host. Worktrees add
+only their required UI/API/worker components, with explicit ports and source/output
+ownership. Native/control-plane changes still need a dedicated matching runtime.
+Do not share writable node_modules, silently reuse a different API revision, or
+point a worktree UI at a different backend without making that choice explicit.
+
+## Measured progress: October 9, 2026
+
+- Reviewed artifact revision: `059991468ab09ccffcba2fc13812e7270e8b46c0`.
+- Full signed local macOS artifact preparation: 218.565 seconds. Strict deep
+  Developer ID verification passed. Peak process-tree summed RSS: 2,370,502,656
+  bytes. Kernel pressure stayed normal; sampled swap occupancy fell 16 MiB.
+- Agle adapter-only rollout reused that sealed payload without compilation.
+  Invocation to promotion: 103.808 seconds. Total command: 290.804 seconds.
+  Host adapter: 279.4 seconds; guest adapter: 231.735 seconds. Peak local deploy
+  tree summed RSS: 377,798,656 bytes. This excludes serving and dev processes.
+- Fresh authenticated serving verification matched revision/fingerprint on
+  `deploy-20261009-151318-dev-base`, with both endpoints healthy and capture ready.
+  Controller PID 82873 and publisher PID 83306 were preserved. Old-generation
+  cleanup remained pending; user-facing stream/message canary was not performed.
+- Restored persistent dev at ports 5174 and 6173 returned HTTP 200; update feed
+  listened on 5500. One subsequent sample of both dev trees measured 2,479,931,392
+  bytes summed RSS across 36 processes and 3.4% summed CPU. This is a sample,
+  not a settled physical-footprint or load benchmark. Summed RSS double-counts
+  shared mappings; swap occupancy is not swap-in/out activity.
+- Cleanup scope resolves the main checkout from Git's common directory, so
+  temporary launch worktrees do not exclude project sibling checkouts. Three old,
+  merged, clean, inactive worktrees were removed across bounded cleanup runs.
+  Native references, dirty/unmerged/locked work, signing artifacts and required
+  generations remain protected. Cleanup precedes memory admission.
+
+Only Agle has fresh rollout/serving evidence in this workstream. Eglit, Milly,
+Iris, Mike, Miki and Brian still require target-specific readiness, benchmarks
+and fresh serving verification. Lucas remains rollout-disabled.
+
+## Next measurements and implementation
+
+- Mac phase events identify payload creation, baseline/preflight, guest staging,
+  promotion, controller preparation and launcher maintenance. Events contain only
+  phase names, timestamps, durations and outcome, never operation arguments.
+- Separate the 120-second old-generation drain wait from verified serving latency
+  without clearing cleanup receipts or terminating providers. Recover only an
+  exact requested generation after fresh identity/build/endpoint/capture proof;
+  arbitrary errors must remain failures. Preserve the bounded original candidate
+  readiness deadline when changing client observation behavior.
+- Use phase evidence to remove repeated setup and unchanged component bytes.
+  Do not weaken signature, native provenance, capture or extension gates.
+- Measure steady dev physical footprint and bounded swap-in/out rates with the
+  shared stack and worktrees running. Make component selection honor explicit
+  operator settings and avoid redundant whole-workspace/native rebuilds.
+- Benchmark API-only, UI-only, tool-only and control-plane changes separately on
+  all enabled targets; report warm and cold preparation plus full-upgrade fallback.
+
+Evidence logs are local to the owning Codex task, including
+`/private/tmp/aglit-artifact-build-cleaned-retry-20261009.{log,jsonl}`,
+`/private/tmp/aglit-agle-adapter-rollout-retry-20261009.{log,jsonl}` and
+`/private/tmp/aglit-agle-serving-proof-20261009.json`. They are not committed
+build outputs and do not constitute proof for other devices.
