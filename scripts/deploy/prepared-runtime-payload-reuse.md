@@ -36,3 +36,12 @@ selection still determines the platform closure. Local dependency, artifact and
 signing checks remain in force. Use this boundary to measure compilation and
 payload preparation separately from transfer and activation; its duration is not
 an end-to-end deployment measurement.
+
+Frozen-source children read operator environment files from the launcher's
+configuration directory (`AGLIT_DEPLOY_CONFIG_ROOT`, inherited through nested
+launches). The default is the outer repository root. The directory must be
+absolute and exist; production still requires `.env.production` or the existing
+`.env` fallback and never falls back wholesale to development credentials.
+Selected settings can be installed into an isolated launcher's environment with
+`env-manager.js install-selected`. Credentials are not copied into source archives
+or deploy payloads. Package-local overrides retain their existing behavior.
