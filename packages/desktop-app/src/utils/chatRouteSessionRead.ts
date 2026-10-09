@@ -1,7 +1,10 @@
 import type { getRuntimeAPI } from '../api/runtime-api';
 import type { ChatRouteScope } from './chatRouteTarget';
 import type { SessionConversation } from '@aglit-ai/types';
-import { INITIAL_LATEST_TOOL_EXECUTION_LIMIT } from '../constants/sessionHistoryPagination';
+import {
+  INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
+  INITIAL_SESSION_HISTORY_PAGE_SIZE,
+} from '../constants/sessionHistoryPagination';
 import { deleteRecentChatSnapshot, readRecentChatSnapshot } from './recentChatSnapshotCache';
 
 export type AuthorizedChatHistorySnapshot = {
@@ -57,7 +60,7 @@ export async function readChatRouteSession(
               includeMessages: true,
               includeToolExecutions: true,
               includeFullToolData: false,
-              messageLimit: 40,
+              messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
               messageOffset: 0,
               toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
               toolExecutionOffset: 0,
