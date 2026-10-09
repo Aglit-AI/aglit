@@ -845,11 +845,13 @@ export async function executeEmployeeTaskOperation(
   reference.updatedAt = new Date().toISOString();
   let canonicalManagerTask: Task | undefined;
   if ((!peerCoordination && !coordinationOnly) || args.action === 'create') {
-    const hasAcceptanceEvidence = (reference.latestResult?.task as Partial<Task> | undefined)?.acceptanceEvidence !== undefined;
+    const hasAcceptanceEvidence =
+      (reference.latestResult?.task as Partial<Task> | undefined)?.acceptanceEvidence !== undefined;
     if (hasAcceptanceEvidence && (peerCoordination || result.isError))
       throw new Error('Acceptance evidence requires a successful manager delegation response');
     // Preserve ordinary dispatch receipt durability; evidence must validate before any receipt write.
-    if (!hasAcceptanceEvidence) await saveEmployeeTaskReference(storage, context.agentId, reference);
+    if (!hasAcceptanceEvidence)
+      await saveEmployeeTaskReference(storage, context.agentId, reference);
     if (!peerCoordination && !result.isError)
       canonicalManagerTask = await syncCanonicalManagerTaskResult(
         container.resolve(TaskService),
@@ -864,9 +866,11 @@ export async function executeEmployeeTaskOperation(
     typeof continuationOutcome.selectedTicketId === 'string'
       ? continuationOutcome.selectedTicketId
       : reference.delegation.canonicalTicketId;
-  const employeeSessionId = canonicalManagerTask?.delegatedExecution?.sessionId ??
+  const employeeSessionId =
+    canonicalManagerTask?.delegatedExecution?.sessionId ??
     (typeof continuationOutcome?.selectedChatSessionId === 'string'
-      ? continuationOutcome.selectedChatSessionId : undefined);
+      ? continuationOutcome.selectedChatSessionId
+      : undefined);
   const navigation =
     !result.isError && employeeSessionId
       ? {
@@ -878,8 +882,11 @@ export async function executeEmployeeTaskOperation(
         }
       : undefined;
   const messagePresentation =
-    args.action === 'continue' && !result.isError && continuationOutcome?.followUpQueued === true &&
-    managerProfile?.name && employeeSessionId
+    args.action === 'continue' &&
+    !result.isError &&
+    continuationOutcome?.followUpQueued === true &&
+    managerProfile?.name &&
+    employeeSessionId
       ? buildTaskMessagePresentation(
           { kind: 'agent', id: manager.agentId, displayName: managerProfile.name },
           {
@@ -903,7 +910,12 @@ export async function executeEmployeeTaskOperation(
       },
       ...(Array.isArray(result.content) ? result.content : []),
     ],
-    _meta: { ...result._meta, employeeTask: reference, ...(navigation ? { navigation } : {}), ...messagePresentation },
+    _meta: {
+      ...result._meta,
+      employeeTask: reference,
+      ...(navigation ? { navigation } : {}),
+      ...messagePresentation,
+    },
   };
 }
 
