@@ -26,6 +26,12 @@ It refreshes `origin/master` and requires the checkout's actual HEAD to be its
 ancestor; local-only merges do not qualify. Squash/rebase merges with different
 commit ancestry are conservatively retained.
 
+Default directory scope includes the launcher's parent, `/private/tmp`, and the
+main checkout's parent resolved through Git's common directory. This keeps sibling
+project worktrees eligible when deployment starts from an isolated temporary
+checkout. Only registered worktrees are inspected. Explicit `--allowed-root`
+arguments replace the defaults; all eligibility and activity guards still apply.
+
 Only clean checkouts at least 48 hours old are eligible, with at most two removals
 per deploy and a 30-second inspection budget. The primary and launching checkouts,
 locked checkouts, unmerged commits, staged/untracked files, unknown ignored content,
