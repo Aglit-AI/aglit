@@ -3066,48 +3066,6 @@ def build_http_payload():
     node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
     if os.path.isdir(node_pty_package):
         runtime_entries.append(os.path.join('node_modules', 'node-pty'))
-    bundled_workspaces = os.path.join(
-        host_payload_root,
-        host_payload_name,
-        'Contents',
-        'Resources',
-        'workspaces',
-    )
-    temp_workspace_name = f'__aglit_bundled_workspaces-{deploy_temp_suffix}'
-    temp_workspace_entry = os.path.join(host_runtime_root, temp_workspace_name)
-    if os.path.isdir(bundled_workspaces):
-        if os.path.exists(temp_workspace_entry):
-            shutil.rmtree(temp_workspace_entry)
-        shutil.copytree(bundled_workspaces, temp_workspace_entry)
-        runtime_entries.append(temp_workspace_name)
-    bundled_action_tools = os.path.join(
-        host_payload_root,
-        host_payload_name,
-        'Contents',
-        'Resources',
-        'action-tools',
-    )
-    temp_action_tools_name = f'__aglit_action_tools-{deploy_temp_suffix}'
-    temp_action_tools_entry = os.path.join(host_runtime_root, temp_action_tools_name)
-    if os.path.isdir(bundled_action_tools):
-        if os.path.exists(temp_action_tools_entry):
-            shutil.rmtree(temp_action_tools_entry)
-        shutil.copytree(bundled_action_tools, temp_action_tools_entry)
-        runtime_entries.append(temp_action_tools_name)
-    bundled_chrome_extension = os.path.join(
-        host_payload_root,
-        host_payload_name,
-        'Contents',
-        'Resources',
-        'chrome-extension',
-    )
-    temp_chrome_extension_name = f'__aglit_chrome_extension-{deploy_temp_suffix}'
-    temp_chrome_extension_entry = os.path.join(host_runtime_root, temp_chrome_extension_name)
-    if os.path.isdir(bundled_chrome_extension):
-        if os.path.exists(temp_chrome_extension_entry):
-            shutil.rmtree(temp_chrome_extension_entry)
-        shutil.copytree(bundled_chrome_extension, temp_chrome_extension_entry)
-        runtime_entries.append(temp_chrome_extension_name)
     run(
         [
             'tar',
@@ -3120,13 +3078,26 @@ def build_http_payload():
         ],
         timeout=60 * 60,
     )
+    # Append resource subtrees under the existing guest wire names without copying
+    # them into (and then deleting them from) the sealed source application.
+    # Dereference only these resource entries to retain copytree's historical
+    # behavior; the runtime archive above retains its original symlink semantics.
+    resources_root = os.path.join(host_payload_root, host_payload_name, 'Contents', 'Resources')
+    for source_name, wire_prefix in (
+        ('workspaces', '__aglit_bundled_workspaces'),
+        ('action-tools', '__aglit_action_tools'),
+        ('chrome-extension', '__aglit_chrome_extension'),
+    ):
+        if not os.path.isdir(os.path.join(resources_root, source_name)):
+            continue
+        wire_name = f'{wire_prefix}-{deploy_temp_suffix}'
+        run(
+            ['tar', '--no-mac-metadata', '-rhf', http_unpack_archive_path,
+             '-s', f'|^{source_name}|{wire_name}|',
+             '-C', resources_root, source_name],
+            timeout=60 * 60,
+        )
     build_http_signature_payload()
-    if os.path.isdir(temp_workspace_entry):
-        shutil.rmtree(temp_workspace_entry)
-    if os.path.isdir(temp_action_tools_entry):
-        shutil.rmtree(temp_action_tools_entry)
-    if os.path.isdir(temp_chrome_extension_entry):
-        shutil.rmtree(temp_chrome_extension_entry)
     if os.path.exists(http_frameworks_archive_path):
         os.remove(http_frameworks_archive_path)
     frameworks_dir = os.path.join(
@@ -8109,48 +8080,6 @@ def build_http_payload():
     node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
     if os.path.isdir(node_pty_package):
         runtime_entries.append(os.path.join('node_modules', 'node-pty'))
-    bundled_workspaces = os.path.join(
-        host_payload_root,
-        host_payload_name,
-        'Contents',
-        'Resources',
-        'workspaces',
-    )
-    temp_workspace_name = f'__aglit_bundled_workspaces-{deploy_temp_suffix}'
-    temp_workspace_entry = os.path.join(host_runtime_root, temp_workspace_name)
-    if os.path.isdir(bundled_workspaces):
-        if os.path.exists(temp_workspace_entry):
-            shutil.rmtree(temp_workspace_entry)
-        shutil.copytree(bundled_workspaces, temp_workspace_entry)
-        runtime_entries.append(temp_workspace_name)
-    bundled_action_tools = os.path.join(
-        host_payload_root,
-        host_payload_name,
-        'Contents',
-        'Resources',
-        'action-tools',
-    )
-    temp_action_tools_name = f'__aglit_action_tools-{deploy_temp_suffix}'
-    temp_action_tools_entry = os.path.join(host_runtime_root, temp_action_tools_name)
-    if os.path.isdir(bundled_action_tools):
-        if os.path.exists(temp_action_tools_entry):
-            shutil.rmtree(temp_action_tools_entry)
-        shutil.copytree(bundled_action_tools, temp_action_tools_entry)
-        runtime_entries.append(temp_action_tools_name)
-    bundled_chrome_extension = os.path.join(
-        host_payload_root,
-        host_payload_name,
-        'Contents',
-        'Resources',
-        'chrome-extension',
-    )
-    temp_chrome_extension_name = f'__aglit_chrome_extension-{deploy_temp_suffix}'
-    temp_chrome_extension_entry = os.path.join(host_runtime_root, temp_chrome_extension_name)
-    if os.path.isdir(bundled_chrome_extension):
-        if os.path.exists(temp_chrome_extension_entry):
-            shutil.rmtree(temp_chrome_extension_entry)
-        shutil.copytree(bundled_chrome_extension, temp_chrome_extension_entry)
-        runtime_entries.append(temp_chrome_extension_name)
     run(
         [
             'tar',
@@ -8163,13 +8092,26 @@ def build_http_payload():
         ],
         timeout=60 * 60,
     )
+    # Append resource subtrees under the existing guest wire names without copying
+    # them into (and then deleting them from) the sealed source application.
+    # Dereference only these resource entries to retain copytree's historical
+    # behavior; the runtime archive above retains its original symlink semantics.
+    resources_root = os.path.join(host_payload_root, host_payload_name, 'Contents', 'Resources')
+    for source_name, wire_prefix in (
+        ('workspaces', '__aglit_bundled_workspaces'),
+        ('action-tools', '__aglit_action_tools'),
+        ('chrome-extension', '__aglit_chrome_extension'),
+    ):
+        if not os.path.isdir(os.path.join(resources_root, source_name)):
+            continue
+        wire_name = f'{wire_prefix}-{deploy_temp_suffix}'
+        run(
+            ['tar', '--no-mac-metadata', '-rhf', http_unpack_archive_path,
+             '-s', f'|^{source_name}|{wire_name}|',
+             '-C', resources_root, source_name],
+            timeout=60 * 60,
+        )
     build_http_signature_payload()
-    if os.path.isdir(temp_workspace_entry):
-        shutil.rmtree(temp_workspace_entry)
-    if os.path.isdir(temp_action_tools_entry):
-        shutil.rmtree(temp_action_tools_entry)
-    if os.path.isdir(temp_chrome_extension_entry):
-        shutil.rmtree(temp_chrome_extension_entry)
     if os.path.exists(http_frameworks_archive_path):
         os.remove(http_frameworks_archive_path)
     frameworks_dir = os.path.join(
