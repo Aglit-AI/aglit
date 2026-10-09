@@ -1208,7 +1208,7 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const [retryRevision, setRetryRevision] = useState(0);
   const key = JSON.stringify([
-    identifier, deviceId, agentId, scope.cacheEpoch, scope.authReady, accountScopeKey, retryRevision,
+    identifier, deviceId, agentId, scope.cacheEpoch, accountScopeKey, retryRevision,
   ]);
   const authorizedHistory = useRef<{
     key: string;
