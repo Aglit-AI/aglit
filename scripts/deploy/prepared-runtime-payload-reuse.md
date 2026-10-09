@@ -1,0 +1,28 @@
+# Reusing a sealed runtime payload
+
+Committed-source macOS runtime-only deploys now record a preparation receipt after
+building, staging and signing a payload. A later retry or another host using the
+same source commit and exact changed-file set can reuse that payload before local
+build/staging work starts. The receipt also binds the check/interface-sync mode
+and explicit renderer-inclusion setting. Unknown deltas and non-committed launches
+do not participate. Existing payloads without the new receipt build normally once.
+
+Reuse requires a matching receipt, clean build-info for the requested commit,
+the recorded runtime fingerprint, a fresh strict deep Developer ID verification,
+and the packaged SDK/types checks. Missing, stale or invalid evidence falls back
+to the ordinary build. Explicit `--force-rebuild-managed` disables reuse, including
+when the launcher adds its own cold-build fallback flag internally. The existing
+source-isolation, transport, guest promotion, health, capture and active-work gates
+still run. The receipt does not authorize promotion or change target selection.
+
+The observed standup retry on October 9 used source `f257e391e8aa` and ran from
+20:07:02.389Z to 20:23:12.643Z (970.254 seconds). Its build took 98.3 seconds,
+runtime-delta preparation 215.3 seconds and the remaining signing/isolation work
+approximately 118 seconds. The whole local payload phase was 431.934 seconds.
+Host/guest rollout took 411.9 seconds; subsequent registry/allowlist work took
+approximately 79.5 seconds. A matching prepared-payload retry can avoid most of
+the 431.934-second local phase, while still checking the artifact and running the
+remaining rollout gates. This is a phase-based opportunity, not a measured new
+end-to-end deploy duration or a guarantee of 50% savings. New source revisions
+still require a first build, and old frozen release scripts do not gain this code
+merely because master advanced.
