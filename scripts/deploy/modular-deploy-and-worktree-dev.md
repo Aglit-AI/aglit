@@ -96,6 +96,24 @@ Only Agle has fresh rollout/serving evidence in this workstream. Eglit, Milly,
 Iris, Mike, Miki and Brian still require target-specific readiness, benchmarks
 and fresh serving verification. Lucas remains rollout-disabled.
 
+Miki's next adapter-only attempt used deploy tooling `dcd0368c2` and app revision
+`059991468ab0`, with the signed receipt's frozen changed-file graph. Fresh preflight
+found the ancestor revision `890afceeb356`, both generation endpoints healthy and
+capture ready. Cleanup ran first in 12.393 seconds and preserved all 157 registered
+worktrees. Memory admission then waited 30 seconds and exited 75 before starting
+the rollout child: available memory was 3,179 MiB against a 3,456 MiB requirement,
+with macOS warning pressure. Total attempt: 43.171 seconds; Miki was not changed.
+CPU was mostly idle in the samples. This is an admission failure, not a deploy
+timing or proof of target failure. Existing dev and serving processes stayed up.
+
+Mac HTTP payload construction now appends workspaces, action tools and the sealed
+extension directly under their existing guest archive names, instead of copying
+them into the source app and deleting them afterward. The selected resource trees
+occupied 66,188 KiB in the current artifact. Focused old/new archive extraction
+matched bytes, permissions, empty directories and symlink behavior in both host
+adapters; sealed-source contents remained unchanged. Actual host timing savings
+still require a fresh deployment; this does not reduce transferred component bytes.
+
 ## Next measurements and implementation
 
 - Mac phase events identify payload creation, baseline/preflight, guest staging,
@@ -119,3 +137,7 @@ Evidence logs are local to the owning Codex task, including
 `/private/tmp/aglit-agle-adapter-rollout-retry-20261009.{log,jsonl}` and
 `/private/tmp/aglit-agle-serving-proof-20261009.json`. They are not committed
 build outputs and do not constitute proof for other devices.
+
+The stopped Miki attempt is recorded in
+`/private/tmp/aglit-miki-adapter-rollout-20261009.{log,jsonl}`; its preceding fresh
+serving snapshot is `/private/tmp/aglit-miki-serving-before-20261009.json`.
