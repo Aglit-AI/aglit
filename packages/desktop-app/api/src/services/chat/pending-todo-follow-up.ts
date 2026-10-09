@@ -31,19 +31,13 @@ export function canQueuePendingTodoFollowUp(state: {
   return !Object.values(state).some(Boolean);
 }
 
-/** Called only by the current native turn owner after a successful ordinary turn. */
-export function queuePendingTodoFollowUp(options: {
-  agentId: string;
-  sessionId: string;
-  sessionPath: string;
-  mailbox: Pick<PendingUserMessageService, 'queue' | 'hasPending'>;
-  emit: (event: Record<string, unknown>) => void;
-}): boolean {
-  const { agentId, sessionId, sessionPath, mailbox } = options;
-  // Real input owns the next turn; automation must not overtake it.
-  if (mailbox.hasPending(sessionId)) return false;
+/** Read eligibility without publishing input before the current MCP reply finishes. */
+export function readPendingTodoFollowUpState(sessionPath: string): {
+  unresolvedIds: string[];
+  latestInputSequence: number;
+} | null {
   const todoPath = path.join(sessionPath, 'todo-list.json');
-  if (!fs.existsSync(todoPath)) return false;
+  if (!fs.existsSync(todoPath)) return null;
   const list = JSON.parse(fs.readFileSync(todoPath, 'utf8'));
   if (!Array.isArray(list.items)) throw new Error('Cannot inspect pending todos');
   const unresolvedIds: string[] = list.items
@@ -56,7 +50,7 @@ export function queuePendingTodoFollowUp(options: {
       return item.id;
     })
     .sort();
-  if (!unresolvedIds.length) return false;
+  if (!unresolvedIds.length) return null;
 
   // Reading user entries only keeps this bounded even in tool-heavy conversations.
   const entries = readRecentSessionTimelineEntries(sessionPath, {
@@ -67,12 +61,12 @@ export function queuePendingTodoFollowUp(options: {
   const latestInput = [...entries]
     .reverse()
     .find(entry => entry.metadata?.source !== TODO_AUTOMATION_SOURCE);
-  if (!latestInput) return false;
+  if (!latestInput) return null;
   const previous = entries.filter(
     entry =>
       entry.sequence > latestInput.sequence && entry.metadata?.source === TODO_AUTOMATION_SOURCE
   );
-  if (previous.length >= MAX_FOLLOW_UPS_PER_INPUT) return false;
+  if (previous.length >= MAX_FOLLOW_UPS_PER_INPUT) return null;
   const lastIds = (previous.at(-1)?.metadata as Record<string, unknown> | undefined)
     ?.unresolvedTodoIds;
   // Acknowledgements, status toggles, and replacing todos are not progress. Require a
@@ -83,12 +77,29 @@ export function queuePendingTodoFollowUp(options: {
       unresolvedIds.length >= lastIds.length ||
       !unresolvedIds.every(id => lastIds.includes(id)))
   ) {
-    return false;
+    return null;
   }
+  return { unresolvedIds, latestInputSequence: latestInput.sequence };
+}
+
+/** Called only by the current native turn owner after a successful ordinary turn. */
+export function queuePendingTodoFollowUp(options: {
+  agentId: string;
+  sessionId: string;
+  sessionPath: string;
+  mailbox: Pick<PendingUserMessageService, 'queue' | 'hasPending'>;
+  emit: (event: Record<string, unknown>) => void;
+}): boolean {
+  const { agentId, sessionId, sessionPath, mailbox } = options;
+  // Real input owns the next turn; automation must not overtake it.
+  if (mailbox.hasPending(sessionId)) return false;
+  const state = readPendingTodoFollowUpState(sessionPath);
+  if (!state) return false;
+  const { unresolvedIds, latestInputSequence } = state;
   const messageId =
     'pending-todo:' +
     createHash('sha256')
-      .update(JSON.stringify([agentId, sessionId, latestInput.sequence, unresolvedIds]))
+      .update(JSON.stringify([agentId, sessionId, latestInputSequence, unresolvedIds]))
       .digest('hex');
   const metadata = {
     source: TODO_AUTOMATION_SOURCE,

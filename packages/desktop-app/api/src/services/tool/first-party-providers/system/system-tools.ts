@@ -93,6 +93,7 @@ import {
 } from '../../../chat/session-timeline-log';
 import {
   ChatOrchestratorService,
+  deferNativePendingTodoReply,
   emitEventToSession,
   isDesktopAppFocused,
   releaseProviderInvocationsForSession,
@@ -2354,15 +2355,20 @@ export class SystemToolsProvider {
         });
       }
 
-      // Release ownership before persisting the visible reply or completing the linked task.
+      // A native reply with eligible todos keeps its owner until the MCP result is recorded
+      // and the successful-turn hook checks continuation. Other replies release ownership.
       // A failed release must leave the turn retryable: otherwise the durable reply can claim
       // completion while the provider still owns an admission slot. The release helper marks the
       // invocation as releasing before returning success, so the current one-shot tool call can
       // still record its result and exit normally without becoming eligible for recovery.
-      const release = await releaseProviderInvocationsForSession(context.sessionId, {
-        reason: completesTask ? 'respond_to_user completed' : 'respond_to_user replied',
-        disposition: 'completed',
-      });
+      const deferTodoReply =
+        !completesTask && await deferNativePendingTodoReply(context.sessionId, targetAgentId);
+      const release = deferTodoReply
+        ? { success: true, errors: [] }
+        : await releaseProviderInvocationsForSession(context.sessionId, {
+            reason: completesTask ? 'respond_to_user completed' : 'respond_to_user replied',
+            disposition: 'completed',
+          });
       if (!release.success) {
         console.warn(
           `[SystemTools] Failed to release completed provider session ${context.sessionId}: ${release.errors.join('; ')}`
@@ -2577,9 +2583,11 @@ export class SystemToolsProvider {
                 return null;
               })
           : null;
-        await persistSessionTerminalState(context.sessionId, 'completed', {
-          agentId: targetAgentId,
-        });
+        if (!deferTodoReply) {
+          await persistSessionTerminalState(context.sessionId, 'completed', {
+            agentId: targetAgentId,
+          });
+        }
         if (completedLinkedTask) {
           this.agentService.cancelActiveToolExecutions(
             context.sessionId,
