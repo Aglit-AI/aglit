@@ -8,6 +8,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 const requestRuntimeApiMock = jest.fn<(...args: any[]) => Promise<any>>();
 let mockedAccountDevices: any[] = [];
 let mockedAccountAuthenticated = false;
+let mockedAccountLabel = 'allen@aglit.ai';
 jest.mock('@aglit-ai/public-api-client', () => ({
   createPublicApiClient: () => ({
     invoke: async () => ({ success: true, devices: mockedAccountDevices }),
@@ -23,7 +24,7 @@ jest.mock('./remoteBootstrapStore', () => ({
       remoteAuthenticated: mockedAccountAuthenticated,
       remoteAuthResolved: mockedAccountAuthenticated,
       remoteHeaderDevices: mockedAccountDevices,
-      remoteAccountLabel: 'allen@aglit.ai',
+      remoteAccountLabel: mockedAccountLabel,
     }),
   },
 }));
@@ -112,6 +113,7 @@ describe('sessionHistoryStore remote recents', () => {
     requestRuntimeApiMock.mockReset();
     mockedAccountDevices = [];
     mockedAccountAuthenticated = false;
+    mockedAccountLabel = 'allen@aglit.ai';
     AbortSignal.timeout ??= () => new AbortController().signal;
     mockedDeviceId = 'device-1';
     mockedResolvedAgentId = 'agent-1';
@@ -199,6 +201,44 @@ describe('sessionHistoryStore remote recents', () => {
     });
     expect(requestRuntimeApiMock).toHaveBeenCalledTimes(1);
     expect(useSessionHistoryStore.getState().summaries).toEqual([]);
+  });
+
+  it('reuses selected background history when the dialog opens during and after preload', async () => {
+    mockedAccountAuthenticated = true;
+    mockedAccountDevices = [{ deviceId: 'mike', managedWorkspaces: [{}] }];
+    const pending = createDeferred<any>();
+    requestRuntimeApiMock.mockReturnValue(pending.promise);
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    const options = { employeeScope: { deviceId: 'mike' } };
+    const preload = useSessionHistoryStore.getState().loadRecentConversations(10, undefined, 0, options);
+    const opening = useSessionHistoryStore.getState().loadRecentConversations(10, undefined, 0, options);
+    await Promise.resolve();
+    await Promise.resolve();
+    pending.resolve({ ok: true, json: async () => makeChatResponse('warmed-chat') });
+    await Promise.all([preload, opening]);
+    const reopened = await useSessionHistoryStore.getState().loadRecentConversations(10, undefined, 0, options);
+    expect(reopened).toEqual({ success: true, skipped: true });
+    expect(requestRuntimeApiMock).toHaveBeenCalledTimes(1);
+    expect(reconcileHistorySummariesMock).toHaveBeenCalledTimes(1);
+    expect(useSessionHistoryStore.getState().summaries.map(row => row.id)).toEqual(['warmed-chat']);
+  });
+
+  it('rejects a late preload after the authenticated account changes', async () => {
+    mockedAccountAuthenticated = true;
+    mockedAccountDevices = [{ deviceId: 'mike', managedWorkspaces: [{}] }];
+    const pending = createDeferred<any>();
+    requestRuntimeApiMock.mockReturnValue(pending.promise);
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    const preload = useSessionHistoryStore.getState().loadRecentConversations(10, undefined, 0, {
+      employeeScope: { deviceId: 'mike' },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    mockedAccountLabel = 'another@aglit.ai';
+    pending.resolve({ ok: true, json: async () => makeChatResponse('previous-account-chat') });
+    expect(await preload).toEqual({ success: false, skipped: true });
+    expect(useSessionHistoryStore.getState().summaries).toEqual([]);
+    expect(reconcileHistorySummariesMock).not.toHaveBeenCalled();
   });
 
   it('clears old employee rows and ignores a late previous-employee response', async () => {

@@ -2,6 +2,7 @@ import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useAgentConfigStore } from '@/stores/agentConfigStore';
 import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { useRecentConversationsPreload } from '@/hooks/useRecentConversationsPreload';
 
 import React, { useCallback, useRef } from 'react';
 
@@ -16,6 +17,7 @@ type RemoteWorkspaceHeaderProps = {
   selector: React.ReactNode;
   chatsOpen: boolean;
   chatsPanel?: React.ReactNode;
+  recentChatDeviceId?: string;
   tasksOpen?: boolean;
   showChatToggle?: boolean;
   brandHref?: string;
@@ -36,6 +38,7 @@ export function RemoteWorkspaceHeader({
   selector,
   chatsOpen,
   chatsPanel,
+  recentChatDeviceId,
   tasksOpen = false,
   showChatToggle = true,
   brandHref,
@@ -51,6 +54,7 @@ export function RemoteWorkspaceHeader({
   todoCount = 0,
   chatMode,
 }: RemoteWorkspaceHeaderProps) {
+  useRecentConversationsPreload(showChatToggle && Boolean(chatsPanel), recentChatDeviceId);
   const agentConfigTarget = useAgentConfigStore(state => state.target);
   const agentConfigOpen = useAgentConfigStore(state => state.isOpen);
   const closeAgentConfig = useAgentConfigStore(state => state.close);
