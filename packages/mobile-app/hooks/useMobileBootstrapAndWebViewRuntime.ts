@@ -569,6 +569,25 @@ true;
         if (restoredPublicAuthMaterial) {
           setAccessTokenVersion((version: number) => version + 1);
         }
+        // Start this independent public check before restoring device encryption.
+        // Rendering still awaits its result; early rejection is captured until then.
+        const storedSessionProbe = publicSessionIdRef.current
+          ? (() => {
+              const client = createMobilePublicApiClient(apiBaseUrl);
+              const headers = buildStoredPublicSessionHeaders(
+                publicSessionIdRef.current,
+                csrfTokenRef.current
+              );
+              const pending = client
+                .request('/users/me', {}, { headers, credentials: 'omit' })
+                .then(
+                  response => ({ response }),
+                  error => ({ error })
+                );
+              return { client, headers, pending };
+            })()
+          : null;
+
         if (storedSessionMap) {
           try {
             const parsed = JSON.parse(storedSessionMap);
@@ -855,21 +874,13 @@ true;
         if (canRestoreWithStoredRefreshToken && !canRestoreCookieBackedSession) {
           await restoreWithStoredRefreshToken();
         } else if (canRestoreCookieBackedSession) {
-          const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
-          const cookieHeaders = buildStoredPublicSessionHeaders(
-            publicSessionIdRef.current,
-            csrfTokenRef.current
-          );
+          const publicApiClient = storedSessionProbe!.client;
+          const cookieHeaders = storedSessionProbe!.headers;
 
           try {
-            const response = await publicApiClient.request(
-              '/users/me',
-              {},
-              {
-                headers: cookieHeaders,
-                credentials: 'omit',
-              }
-            );
+            const probe = await storedSessionProbe!.pending;
+            if ('error' in probe) throw probe.error;
+            const response = probe.response;
             if (!response.ok) {
               const isExplicitlyInvalidSession = response.status === 401 || response.status === 403;
               if (isExplicitlyInvalidSession) {
