@@ -9,14 +9,17 @@ import {
 } from '@aglit-ai/crypto/remote-session-crypto';
 import { buildRemoteSessionHeaders } from '@aglit-ai/crypto/remote-session';
 import { getRemotePublicApiAuthHeaders, getRemoteUserEmail } from '../config/api-auth-storage';
+import {
+  connectionCacheId,
+  deriveScopedConnectionAesKey,
+  readScopedConnectionCache,
+  persistScopedConnectionCache,
+  deleteScopedConnectionCache,
+  type ScopedConnection,
+} from './scoped-remote-connection-cache';
 
 type Scope = { deviceId: string };
-type Session = {
-  token: string;
-  clientInstanceId: string;
-  signingKey: CryptoKey;
-  aesKey: Uint8Array;
-};
+type Session = ScopedConnection;
 
 // Explicit request scopes cannot borrow the selected page's mutable credentials.
 // Keep handshakes per account/device/runtime chat; never commit them to page bootstrap state.
@@ -35,9 +38,10 @@ async function responsePayload(response: Response, aesKey?: Uint8Array): Promise
   if (response.status === 204) return undefined;
   const body = await response.json().catch(() => null);
   if (!response.ok) {
-    const failure = aesKey && isRemoteSessionEncryptedPayload(body)
-      ? decryptRemoteSessionPayload(aesKey, body)
-      : body;
+    const failure =
+      aesKey && isRemoteSessionEncryptedPayload(body)
+        ? decryptRemoteSessionPayload(aesKey, body)
+        : body;
     throw Object.assign(
       new Error(failure?.message || failure?.error || `Request failed (${response.status})`),
       {
@@ -88,20 +92,20 @@ async function authenticate(scope: Scope, runtimeSessionId?: string): Promise<Se
       status: 401,
     });
   }
-  const publicKey = await crypto.subtle.importKey(
-    'spki',
-    Uint8Array.from(remoteSessionBase64ToBytes(payload.serverEncryptionPublicKey)).buffer,
-    { name: 'ECDH', namedCurve: 'P-256' },
-    false,
-    []
-  );
-  const sharedSecret = await crypto.subtle.deriveBits(
-    { name: 'ECDH', public: publicKey },
+  const aesKey = await deriveScopedConnectionAesKey(
     encryption.privateKey,
-    256
+    payload.serverEncryptionPublicKey
   );
-  const aesKey = new Uint8Array(await crypto.subtle.digest('SHA-256', sharedSecret));
-  return { token: payload.sessionToken, clientInstanceId, signingKey: signing.privateKey, aesKey };
+  return {
+    token: payload.sessionToken,
+    clientInstanceId,
+    signingKey: signing.privateKey,
+    aesKey,
+    cacheMaterial: {
+      encryptionKey: encryption.privateKey,
+      serverPublicKey: payload.serverEncryptionPublicKey,
+    },
+  };
 }
 
 async function requestScopedRemote<T>(
@@ -133,9 +137,17 @@ async function requestScopedRemote<T>(
   // Authenticate on the same generation as its protected requests, including cold starts.
   const runtimeSessionId = options?.sessionId?.trim() || undefined;
   const key = JSON.stringify([scope.deviceId, runtimeSessionId ?? null]);
+  const diskId = account ? connectionCacheId(account, scope.deviceId, runtimeSessionId) : null;
   let pending = sessions.get(key);
   if (!pending) {
-    pending = authenticate(scope, runtimeSessionId);
+    pending = (async () => {
+      const cached =
+        diskId && !authRecoveryAttempted ? await readScopedConnectionCache(diskId) : null;
+      if (cached) return cached;
+      const session = await authenticate(scope, runtimeSessionId);
+      if (diskId) void persistScopedConnectionCache(diskId, session);
+      return session;
+    })();
     sessions.set(key, pending);
     const ownPending = pending;
     void pending.catch(() => {
@@ -187,6 +199,7 @@ async function requestScopedRemote<T>(
   }
   if (response.status === 401) {
     if (sessions.get(key) === pending) sessions.delete(key);
+    if (diskId) void deleteScopedConnectionCache(diskId);
     if (!authRecoveryAttempted) {
       if (options?.signal?.aborted) {
         throw options.signal.reason ?? new DOMException('Request cancelled', 'AbortError');
@@ -196,6 +209,10 @@ async function requestScopedRemote<T>(
       // the same body once, preserving the caller's durable message/idempotency ID.
       return requestScopedRemote<T>(scope, path, method, body, options, true);
     }
+  }
+  if (response.status === 403 && diskId) {
+    if (sessions.get(key) === pending) sessions.delete(key);
+    void deleteScopedConnectionCache(diskId);
   }
   // SSE belongs to the same per-device encryption session as the request. Decode it
   // here so consumers never borrow the currently selected desktop's key.

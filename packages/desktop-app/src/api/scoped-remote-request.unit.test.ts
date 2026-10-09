@@ -4,6 +4,21 @@ import { ReadableStream, TransformStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 
 import { requestScopedRemoteJson, requestScopedRemoteRaw } from './scoped-remote-request';
+import {
+  readScopedConnectionCache,
+  deleteScopedConnectionCache,
+} from './scoped-remote-connection-cache';
+
+jest.mock('./scoped-remote-connection-cache', () => ({
+  ...jest.requireActual('./scoped-remote-connection-cache'),
+  readScopedConnectionCache: jest.fn(async () => null),
+  persistScopedConnectionCache: jest.fn(async () => {}),
+  deleteScopedConnectionCache: jest.fn(async () => {}),
+}));
+beforeEach(() => {
+  (readScopedConnectionCache as jest.Mock).mockReset().mockResolvedValue(null);
+  (deleteScopedConnectionCache as jest.Mock).mockClear();
+});
 
 // jsdom supplies the browser DOM; use the project's fetch implementation for actual
 // Response bodies and SSE streams instead of a partial response mock.
@@ -59,14 +74,82 @@ const json = (body: unknown, status = 200) =>
 const auth = (sessionToken: string) =>
   json({ authenticated: true, sessionToken, serverEncryptionPublicKey: 'cHVibGlj' });
 
+const cachedConnection = {
+  token: 'cached-token',
+  clientInstanceId: 'cached-client',
+  signingKey: {},
+  aesKey: new Uint8Array(32),
+};
+it('reuses cached independent credentials while making a fresh protected chat read', async () => {
+  (readScopedConnectionCache as jest.Mock).mockResolvedValueOnce(cachedConnection);
+  fetcher.mockResolvedValueOnce(
+    json({ encrypted: true, decoded: { conversation: { id: 'cached-chat' } } })
+  );
+  await expect(
+    requestScopedRemoteJson(
+      { deviceId: 'cached-employee' },
+      '/chats/cached-chat',
+      'GET',
+      undefined,
+      { sessionId: 'retained-chat', cache: 'no-store' }
+    )
+  ).resolves.toEqual({ conversation: { id: 'cached-chat' } });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetcher.mock.calls[0][1].headers['X-Aglit-Remote-Session']).toBe('cached-token');
+  expect(fetcher.mock.calls[0][1].cache).toBe('no-store');
+  expect(readScopedConnectionCache).toHaveBeenCalledWith(
+    JSON.stringify([mockAccount, 'cached-employee', 'retained-chat'])
+  );
+});
+it('repairs expired cached credentials once without rereading the stale disk entry', async () => {
+  (readScopedConnectionCache as jest.Mock).mockResolvedValueOnce(cachedConnection);
+  fetcher
+    .mockResolvedValueOnce(json({ error: 'Session expired' }, 401))
+    .mockResolvedValueOnce(auth('new-token'))
+    .mockResolvedValueOnce(json({ encrypted: true, decoded: { ok: true } }));
+  await expect(
+    requestScopedRemoteJson(
+      { deviceId: 'expired-cached-employee' },
+      '/chats/chat',
+      'GET',
+      undefined
+    )
+  ).resolves.toEqual({ ok: true });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(readScopedConnectionCache).toHaveBeenCalledTimes(1);
+  expect(deleteScopedConnectionCache).toHaveBeenCalledWith(
+    JSON.stringify([mockAccount, 'expired-cached-employee', null])
+  );
+});
+it('never authenticates around a permission denial for cached credentials', async () => {
+  (readScopedConnectionCache as jest.Mock).mockResolvedValueOnce(cachedConnection);
+  fetcher.mockResolvedValueOnce(json({ encrypted: true, decoded: { error: 'Denied' } }, 403));
+  await expect(
+    requestScopedRemoteJson({ deviceId: 'denied-cached-employee' }, '/chats/chat', 'GET', undefined)
+  ).rejects.toMatchObject({ status: 403 });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(deleteScopedConnectionCache).toHaveBeenCalledWith(
+    JSON.stringify([mockAccount, 'denied-cached-employee', null])
+  );
+});
+
 it('decrypts an encrypted failure before exposing its status and recovery reason', async () => {
-  fetcher.mockResolvedValueOnce(auth('token')).mockResolvedValueOnce(json({
-    encrypted: true,
-    decoded: { error: 'Ambiguous session ownership; specify agentId' },
-  }, 500));
-  await expect(requestScopedRemoteJson({ deviceId: 'mike' }, '/chats/standup?deviceId=mike', 'GET', undefined))
-    .rejects.toMatchObject({ status: 500, message: 'Ambiguous session ownership; specify agentId',
-      body: { error: 'Ambiguous session ownership; specify agentId' } });
+  fetcher.mockResolvedValueOnce(auth('token')).mockResolvedValueOnce(
+    json(
+      {
+        encrypted: true,
+        decoded: { error: 'Ambiguous session ownership; specify agentId' },
+      },
+      500
+    )
+  );
+  await expect(
+    requestScopedRemoteJson({ deviceId: 'mike' }, '/chats/standup?deviceId=mike', 'GET', undefined)
+  ).rejects.toMatchObject({
+    status: 500,
+    message: 'Ambiguous session ownership; specify agentId',
+    body: { error: 'Ambiguous session ownership; specify agentId' },
+  });
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
@@ -97,11 +180,22 @@ beforeEach(() => {
 });
 
 it('transports an asset reference in the protected POST body without filenames in its URL', async () => {
-  fetcher.mockResolvedValueOnce(auth('asset-session')).mockResolvedValueOnce(
-    json({ encrypted: true, decoded: { _binary: true, contentType: 'text/plain', data: Buffer.from('private').toString('base64') } })
+  fetcher
+    .mockResolvedValueOnce(auth('asset-session'))
+    .mockResolvedValueOnce(
+      json({
+        encrypted: true,
+        decoded: {
+          _binary: true,
+          contentType: 'text/plain',
+          data: Buffer.from('private').toString('base64'),
+        },
+      })
+    );
+  const response = await requestScopedRemoteRaw(
+    { deviceId: 'other-device' },
+    '/remote-access/api/session-assets/agent/chat/secret.txt?deviceId=other-device&raw=1'
   );
-  const response = await requestScopedRemoteRaw({ deviceId: 'other-device' },
-    '/remote-access/api/session-assets/agent/chat/secret.txt?deviceId=other-device&raw=1');
   const [url, options] = fetcher.mock.calls[1];
   expect(url).toBe('/remote-access/api/assets/read?deviceId=other-device');
   expect(options.method).toBe('POST');
@@ -111,25 +205,44 @@ it('transports an asset reference in the protected POST body without filenames i
 });
 
 it('loads a newly selected employee chat through its own handshake without a provider pin', async () => {
-  fetcher.mockResolvedValueOnce(auth('agle-session')).mockResolvedValueOnce(json({
-    encrypted: true, decoded: { conversation: { id: 'mobile-scenes', agentId: 'aglit-agle-agent' } },
-  }));
+  fetcher.mockResolvedValueOnce(auth('agle-session')).mockResolvedValueOnce(
+    json({
+      encrypted: true,
+      decoded: { conversation: { id: 'mobile-scenes', agentId: 'aglit-agle-agent' } },
+    })
+  );
   const result = await requestScopedRemoteJson<{ conversation: { id: string } }>(
-    { deviceId: 'agle' }, '/chats/mobile-scenes?deviceId=agle&agentId=aglit-agle-agent',
-    'GET', undefined, { cache: 'no-store' });
+    { deviceId: 'agle' },
+    '/chats/mobile-scenes?deviceId=agle&agentId=aglit-agle-agent',
+    'GET',
+    undefined,
+    { cache: 'no-store' }
+  );
   expect(result.conversation.id).toBe('mobile-scenes');
   expect(fetcher.mock.calls[0][1].headers['X-Aglit-Runtime-Session-Id']).toBeUndefined();
   expect(fetcher.mock.calls[1][1].headers['X-Aglit-Remote-Session']).toBe('agle-session');
   expect(fetcher.mock.calls[1][1].cache).toBe('no-store');
 });
 
-it.each(['text/plain', 'application/json'])('refuses successful plaintext asset responses (%s)', async contentType => {
-  fetcher.mockResolvedValueOnce(auth('asset-session')).mockResolvedValueOnce(
-    new Response(contentType === 'application/json' ? JSON.stringify({ data: 'private' }) : 'private', { headers: { 'Content-Type': contentType } })
-  );
-  await expect(requestScopedRemoteRaw({ deviceId: 'other-device' },
-    '/remote-access/api/session-assets/agent/chat/secret.txt')).rejects.toThrow('Unencrypted asset response refused');
-});
+it.each(['text/plain', 'application/json'])(
+  'refuses successful plaintext asset responses (%s)',
+  async contentType => {
+    fetcher
+      .mockResolvedValueOnce(auth('asset-session'))
+      .mockResolvedValueOnce(
+        new Response(
+          contentType === 'application/json' ? JSON.stringify({ data: 'private' }) : 'private',
+          { headers: { 'Content-Type': contentType } }
+        )
+      );
+    await expect(
+      requestScopedRemoteRaw(
+        { deviceId: 'other-device' },
+        '/remote-access/api/session-assets/agent/chat/secret.txt'
+      )
+    ).rejects.toThrow('Unencrypted asset response refused');
+  }
+);
 afterEach(() => {
   global.fetch = oldFetch;
   (global as any).window = oldWindow;
