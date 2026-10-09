@@ -25,6 +25,60 @@ class ResumeMismatch(RuntimeError):
     pass
 
 
+def prepared_archive(path, config, tart, config_path, config_digest):
+    """Preserve one completed export so transport retries never regenerate bytes."""
+    path = os.path.abspath(os.path.expanduser(path))
+    vm_dir = os.path.realpath(os.path.dirname(config_path))
+    if os.path.commonpath([os.path.realpath(path), vm_dir]) == vm_dir:
+        raise RuntimeError('Prepared archive must be outside the source VM directory')
+    disk = os.stat(os.path.join(vm_dir, 'disk.img'))
+    provenance = dict(vmName=config['vmName'], sourceHost=config['sourceHost'],
+                      sourceConfigSha256=config_digest, diskSize=disk.st_size,
+                      diskMtimeNs=disk.st_mtime_ns)
+    metadata_path = path + '.capture.json'
+    def sha(filename):
+        digest = hashlib.sha256()
+        with open(filename, 'rb') as handle:
+            while body := handle.read(8 * 1024 * 1024): digest.update(body)
+        return digest.hexdigest()
+    if os.path.lexists(path) or os.path.lexists(metadata_path):
+        if os.path.islink(path) or os.path.islink(metadata_path):
+            raise RuntimeError('Prepared archive symlinks are refused')
+        with open(metadata_path) as handle: metadata = json.load(handle)
+        if any(metadata.get(key) != value for key, value in provenance.items()):
+            raise ResumeMismatch('Prepared archive source provenance differs')
+        if metadata.get('size') != os.path.getsize(path) or metadata.get('sha256') != sha(path):
+            raise ResumeMismatch('Prepared archive bytes differ from completed capture')
+        print('Reusing verified prepared archive ' + path, flush=True)
+        return path
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    allocated = sum(os.stat(os.path.join(vm_dir, name)).st_blocks * 512
+                    for name in os.listdir(vm_dir) if os.path.isfile(os.path.join(vm_dir, name)))
+    if shutil.disk_usage(os.path.dirname(path)).free < allocated + 8 * 1024 ** 3:
+        raise RuntimeError('Insufficient space for prepared archive plus reserve')
+    temporary = path + '.partial-' + str(uuid.uuid4())
+    print('Preparing durable archive ' + path, flush=True)
+    try:
+        subprocess.run([tart, 'export', config['vmName'], temporary], check=True)
+        if not os.path.getsize(temporary): raise RuntimeError('Tart produced an empty archive')
+        current = os.stat(os.path.join(vm_dir, 'disk.img'))
+        if current.st_mtime_ns != disk.st_mtime_ns or current.st_size != disk.st_size:
+            raise RuntimeError('Source disk changed during prepared capture')
+        with open(config_path, 'rb') as handle:
+            if hashlib.sha256(handle.read()).hexdigest() != config_digest:
+                raise RuntimeError('Source configuration changed during prepared capture')
+        metadata = dict(provenance, size=os.path.getsize(temporary), sha256=sha(temporary))
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+        with open(metadata_path, 'x') as handle:
+            os.chmod(metadata_path, 0o600)
+            json.dump(metadata, handle, sort_keys=True)
+        print('Prepared archive size {} SHA256 {}'.format(metadata['size'], metadata['sha256']), flush=True)
+        return path
+    finally:
+        if os.path.exists(temporary): os.unlink(temporary)
+
+
 def transfer(config, request, *, tart=None, chunk_size=None):
     tart = tart or next((p for p in (shutil.which('tart'), os.path.expanduser('~/.local/bin/tart'), '/opt/homebrew/bin/tart', '/usr/local/bin/tart') if p and os.path.isfile(p)), None)
     if not tart:
@@ -54,6 +108,11 @@ def transfer(config, request, *, tart=None, chunk_size=None):
                 if published.get('partPrefix') == prefix:
                     raise ResumeMismatch('Published capture is immutable; refusing resume')
     print('Archive capture namespace ' + prefix, flush=True)
+    prepared = None
+    if config.get('preparedExportPath'):
+        if not config_digest: raise RuntimeError('Prepared capture requires source configuration')
+        prepared = prepared_archive(config['preparedExportPath'], config, tart, config_path, config_digest)
+        stopped()
     chunk_size = chunk_size or 64 * 1024 * 1024
     digest = hashlib.sha256()
     size = 0
@@ -98,9 +157,13 @@ def transfer(config, request, *, tart=None, chunk_size=None):
         print('Verified archive chunk {} ({} MiB)'.format(index + 1, verified // (1024 * 1024)), flush=True)
     with tempfile.TemporaryDirectory(prefix='aglit-tart-stream-') as directory:
         fifo = os.path.join(directory, 'export.tvm')
-        os.mkfifo(fifo, 0o600)
-        fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
-        process = subprocess.Popen([tart, 'export', config['vmName'], fifo], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        if prepared:
+            fd = os.open(prepared, os.O_RDONLY)
+            process = None
+        else:
+            os.mkfifo(fifo, 0o600)
+            fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+            process = subprocess.Popen([tart, 'export', config['vmName'], fifo], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
             pending = bytearray()
             while True:
@@ -112,7 +175,7 @@ def transfer(config, request, *, tart=None, chunk_size=None):
                     data = None
                 if data:
                     pending.extend(data)
-                finished = data == b'' and process.poll() is not None
+                finished = data == b'' and (process is None or process.poll() is not None)
                 if len(pending) == chunk_size or (finished and pending):
                     body = bytes(pending)
                     jobs.append((parts, executor.submit(upload, parts, body)))
@@ -123,9 +186,10 @@ def transfer(config, request, *, tart=None, chunk_size=None):
                     if len(jobs) >= workers:
                         finish_next()
                 if finished:
-                    error = process.stderr.read(4096).decode('utf-8', errors='replace')
-                    if process.returncode:
-                        raise RuntimeError('Tart export failed: ' + error)
+                    if process is not None:
+                        error = process.stderr.read(4096).decode('utf-8', errors='replace')
+                        if process.returncode:
+                            raise RuntimeError('Tart export failed: ' + error)
                     break
                 if data is None:
                     select.select([fd], [], [], 1)
@@ -136,6 +200,13 @@ def transfer(config, request, *, tart=None, chunk_size=None):
             while jobs:
                 finish_next()
             stopped()
+            if prepared:
+                with open(prepared + '.capture.json') as handle: prepared_metadata = json.load(handle)
+                if prepared_metadata['size'] != size or prepared_metadata['sha256'] != digest.hexdigest():
+                    raise RuntimeError('Prepared archive changed during upload')
+                current_disk = os.stat(os.path.join(os.path.dirname(config_path), 'disk.img'))
+                if current_disk.st_mtime_ns != prepared_metadata['diskMtimeNs'] or current_disk.st_size != prepared_metadata['diskSize']:
+                    raise RuntimeError('Source disk changed after prepared capture')
             manifest = dict(format='aglit-vm-chunks-v1', artifactFormat='tartExport', objectKey=config['objectKey'], partPrefix=prefix, partCount=parts, chunkSize=chunk_size, size=size, sha256=digest.hexdigest(), vmName=config['vmName'], sourceHost=config['sourceHost'])
             if config_digest:
                 with open(config_path, 'rb') as handle:
@@ -156,14 +227,14 @@ def transfer(config, request, *, tart=None, chunk_size=None):
             return manifest
         finally:
             os.close(fd)
-            if process.poll() is None:
+            if process is not None and process.poll() is None:
                 process.terminate()
                 try:
                     process.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
-            process.stderr.close()
+            if process is not None: process.stderr.close()
             executor.shutdown(wait=True, cancel_futures=True)
 
 

@@ -14,12 +14,65 @@ spec.loader.exec_module(module)
 
 
 class StreamingArchive(unittest.TestCase):
-    def run_capture(self, *, running=False, fail=False, corrupt=False, resume=False, mismatch=False, concurrent=False, config_change=False):
+    def test_prepared_archive_reuses_exact_bytes_without_exporting_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            vm = Path(directory) / 'vm'
+            vm.mkdir()
+            source = vm / 'config.json'
+            source.write_bytes(b'hardware')
+            (vm / 'disk.img').write_bytes(b'disk')
+            target = str(Path(directory) / 'capture.tvm')
+            config = dict(vmName='test', sourceHost='host')
+            digest = module.hashlib.sha256(source.read_bytes()).hexdigest()
+            def export(args, **kwargs): Path(args[-1]).write_bytes(b'fixed-archive')
+            with mock.patch.object(module.subprocess, 'run', side_effect=export) as run:
+                module.prepared_archive(target, config, 'tart', str(source), digest)
+                module.prepared_archive(target, config, 'tart', str(source), digest)
+                self.assertEqual(run.call_count, 1)
+            Path(target).write_bytes(b'tampered-archive')
+            with self.assertRaises(module.ResumeMismatch):
+                module.prepared_archive(target, config, 'tart', str(source), digest)
+
+    def test_prepared_archive_refuses_changed_source_and_orphan_capture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            vm = Path(directory) / 'vm'; vm.mkdir()
+            source = vm / 'config.json'; source.write_bytes(b'hardware')
+            (vm / 'disk.img').write_bytes(b'disk')
+            target = str(Path(directory) / 'capture.tvm')
+            config = dict(vmName='test', sourceHost='host')
+            digest = module.hashlib.sha256(source.read_bytes()).hexdigest()
+            with mock.patch.object(module.subprocess, 'run', side_effect=lambda args, **kwargs: Path(args[-1]).write_bytes(b'fixed')):
+                module.prepared_archive(target, config, 'tart', str(source), digest)
+            (vm / 'disk.img').write_bytes(b'changed-disk')
+            with self.assertRaises(module.ResumeMismatch):
+                module.prepared_archive(target, config, 'tart', str(source), digest)
+            Path(target + '.capture.json').unlink()
+            with self.assertRaises(FileNotFoundError):
+                module.prepared_archive(target, config, 'tart', str(source), digest)
+            self.assertEqual(Path(target).read_bytes(), b'fixed')
+
+    def test_prepared_export_failure_does_not_publish_or_leave_partial(self):
+        with tempfile.TemporaryDirectory() as directory:
+            vm = Path(directory) / 'vm'; vm.mkdir()
+            source = vm / 'config.json'; source.write_bytes(b'hardware')
+            (vm / 'disk.img').write_bytes(b'disk')
+            target = str(Path(directory) / 'capture.tvm')
+            def failure(args, **kwargs):
+                Path(args[-1]).write_bytes(b'partial')
+                raise subprocess.CalledProcessError(1, args)
+            with mock.patch.object(module.subprocess, 'run', side_effect=failure):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    module.prepared_archive(target, dict(vmName='test', sourceHost='host'), 'tart', str(source), module.hashlib.sha256(b'hardware').hexdigest())
+            self.assertFalse(Path(target).exists())
+            self.assertEqual(list(Path(directory).glob('capture.tvm*')), [])
+
+    def run_capture(self, *, running=False, fail=False, corrupt=False, resume=False, mismatch=False, concurrent=False, config_change=False, prepared=False):
         with tempfile.TemporaryDirectory() as directory:
             tart = Path(directory) / 'tart'
             config_path = Path(directory) / 'vms/test-vm/config.json'
             config_path.parent.mkdir(parents=True)
             config_path.write_bytes(b'original-hardware')
+            (config_path.parent / 'disk.img').write_bytes(b'source-disk')
             tart.write_text('#!/usr/bin/env python3\nimport sys,json\n'
                             'if sys.argv[1]=="get": print(json.dumps({"Disk":1,"CPU":6,"Memory":12288,"Running":'+str(running)+',"State":"'+('running' if running else 'stopped')+'"}))\n'
                             'else:\n with open(sys.argv[3],"wb") as out: out.write(b"captured-state"*23)\n sys.exit('+('1' if fail else '0')+')\n')
@@ -53,6 +106,7 @@ class StreamingArchive(unittest.TestCase):
                     raise module.R2RequestError(method, 404)
                 return b'corrupt' if corrupt else objects[key]
             config = dict(vmName='test-vm', objectKey='test/archive', sourceHost='test-host')
+            if prepared: config['preparedExportPath'] = str(Path(directory) / 'durable.tvm')
             if resume: config['resumePartPrefix'] = prefix
             if running or fail or corrupt or mismatch or config_change:
                 with self.assertRaises(RuntimeError):
@@ -75,6 +129,7 @@ class StreamingArchive(unittest.TestCase):
                 if concurrent: self.assertTrue(2 <= maximum <= 4, maximum)
 
     def test_fifo_capture_preserves_bytes_and_checksums(self): self.run_capture()
+    def test_prepared_capture_upload_preserves_bytes_and_manifest(self): self.run_capture(prepared=True)
     def test_running_vm_refused_before_capture(self): self.run_capture(running=True)
     def test_resume_compares_full_chunks_and_extends_matching_partial(self): self.run_capture(resume=True)
     def test_resume_mismatch_never_publishes_manifest(self): self.run_capture(resume=True, mismatch=True)
