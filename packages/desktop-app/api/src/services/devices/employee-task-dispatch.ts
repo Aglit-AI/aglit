@@ -16,6 +16,7 @@ export {
   type EmployeeTaskReference,
 } from './employee-task-receipts';
 import { resolveEmployeeActor } from './employee-directory';
+import { employeeTaskSessionRequester } from './employee-task-session-requester';
 export { listManagedEmployees, getManagedEmployeeComputerLoad } from './employee-directory';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolveEmployeeHandoffState } from './employee-task-handoff-state';
@@ -367,6 +368,15 @@ export async function executeEmployeeTaskOperation(
       args.task_id = top!.taskId;
     }
   }
+  const callerSessionPath = path.join(
+    storage.userDataPath,
+    'agents',
+    context.agentId,
+    'sessions',
+    context.sessionId
+  );
+  const callerConfig = readSessionConfig(callerSessionPath);
+  const requestedByEmail = employeeTaskSessionRequester(callerConfig);
   const coordinationOnly =
     args.action !== 'create' && isEmployeePeerCoordinationAction(String(args.action));
   if (coordinationOnly) {
@@ -390,6 +400,7 @@ export async function executeEmployeeTaskOperation(
         originSessionId: context.sessionId,
         employeeTaskId: canonicalTaskId,
         requestId,
+        ...(requestedByEmail ? { requestedByEmail } : {}),
       },
       parentTaskId: canonicalTaskId,
       employeeDisplayName: employeeProfile.name,
@@ -409,14 +420,6 @@ export async function executeEmployeeTaskOperation(
       }
       requestedProjectId = project.id;
     }
-    const callerSessionPath = path.join(
-      storage.userDataPath,
-      'agents',
-      context.agentId,
-      'sessions',
-      context.sessionId
-    );
-    const callerConfig = readSessionConfig(callerSessionPath);
     const legacyManagerTaskId =
       typeof callerConfig?.taskId === 'string' ? callerConfig.taskId.trim() : '';
     if (isLegacyManagerInboxTask(callerConfig)) {
@@ -430,9 +433,6 @@ export async function executeEmployeeTaskOperation(
         task_id: undefined,
       }));
     }
-    const requester = callerConfig?.remoteAuth?.userEmail ?? callerConfig?.requestedByEmail;
-    const requestedByEmail =
-      typeof requester === 'string' ? requester.trim().toLowerCase() : undefined;
     const duplicate = findRecentDuplicateCreation(
       await listOutboundReceipts(storage, context.agentId),
       {
