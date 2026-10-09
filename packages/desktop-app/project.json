@@ -27,7 +27,7 @@
       "{workspaceRoot}/packages/enterprise-workspace/src/**/*"
     ],
     "apiInputs": [
-      "{projectRoot}/api/**/*",
+      "{projectRoot}/api/src/**/*",
       "{projectRoot}/package.json",
       "{projectRoot}/tsconfig.electron.json",
       "{projectRoot}/api/tsconfig.json",
@@ -35,14 +35,19 @@
       "{workspaceRoot}/packages/public-api-client/**/*",
       "{workspaceRoot}/packages/crypto/**/*",
       "{workspaceRoot}/packages/default-workspace/**/*",
-      "{workspaceRoot}/packages/enterprise-workspace/**/*"
+      "{workspaceRoot}/packages/enterprise-workspace/**/*",
+      "{projectRoot}/scripts/build-api.js",
+      "{projectRoot}/scripts/write-build-info.js"
     ],
     "electronInputs": [
       "{projectRoot}/electron/**/*",
       "{projectRoot}/package.json",
       "{projectRoot}/tsconfig.electron.json",
       "{projectRoot}/scripts/build-electron-main.js",
-      "{workspaceRoot}/packages/types/**/*"
+      "{workspaceRoot}/packages/types/**/*",
+      "{projectRoot}/shared/**/*",
+      "{projectRoot}/scripts/utils/**/*",
+      "{workspaceRoot}/packages/root-workspace/**/*"
     ],
     "runtimeInputs": [
       "{projectRoot}/scripts/bundle-node.js",
@@ -58,6 +63,17 @@
       "{workspaceRoot}/packages/desktop-app/api/src/**/*",
       "{workspaceRoot}/packages/desktop-app/src/generated/**/*",
       "{workspaceRoot}/packages/desktop-app/api/src/generated/**/*"
+    ],
+    "controlPlaneInputs": [
+      "sharedGlobals",
+      "{projectRoot}/electron/runtime-supervisor.ts",
+      "{projectRoot}/api/src/services/deploy/runtime-generation-supervisor.ts",
+      "{projectRoot}/api/src/services/deploy/runtime-generation-controller.ts",
+      "{projectRoot}/scripts/build-electron-main.js",
+      "{projectRoot}/scripts/utils/electron-dist-paths.js",
+      "{projectRoot}/scripts/utils/root-skill-runtime-resources.cjs",
+      "{projectRoot}/tsconfig.electron.json",
+      "{projectRoot}/package.json"
     ]
   },
   "targets": {
@@ -72,7 +88,9 @@
           }
         ]
       },
-      "inputs": ["uiInputs"]
+      "inputs": [
+        "uiInputs"
+      ]
     },
     "typecheck-electron": {
       "executor": "nx:run-commands",
@@ -85,7 +103,10 @@
           }
         ]
       },
-      "inputs": ["apiInputs", "electronInputs"]
+      "inputs": [
+        "apiInputs",
+        "electronInputs"
+      ]
     },
     "sync-interfaces": {
       "executor": "nx:run-commands",
@@ -98,12 +119,19 @@
           }
         ]
       },
-      "inputs": ["interfaceInputs"],
-      "outputs": ["{projectRoot}/src/generated", "{projectRoot}/api/src/generated"]
+      "inputs": [
+        "interfaceInputs"
+      ],
+      "outputs": [
+        "{projectRoot}/src/generated",
+        "{projectRoot}/api/src/generated"
+      ]
     },
     "build-ui": {
       "executor": "nx:run-commands",
-      "dependsOn": ["sync-interfaces"],
+      "dependsOn": [
+        "sync-interfaces"
+      ],
       "options": {
         "cwd": "packages/desktop-app",
         "commands": [
@@ -113,8 +141,12 @@
           }
         ]
       },
-      "inputs": ["uiInputs"],
-      "outputs": ["{projectRoot}/dist"]
+      "inputs": [
+        "uiInputs"
+      ],
+      "outputs": [
+        "{projectRoot}/dist"
+      ]
     },
     "build-api": {
       "executor": "nx:run-commands",
@@ -127,8 +159,13 @@
           }
         ]
       },
-      "inputs": ["apiInputs"],
-      "outputs": ["{projectRoot}/dist-electron"]
+      "inputs": [
+        "apiInputs"
+      ],
+      "outputs": [
+        "{projectRoot}/api/dist",
+        "{projectRoot}/dist-electron/desktop-app/api"
+      ]
     },
     "build-electron": {
       "executor": "nx:run-commands",
@@ -141,8 +178,18 @@
           }
         ]
       },
-      "inputs": ["electronInputs"],
-      "outputs": ["{projectRoot}/dist-electron"]
+      "inputs": [
+        "electronInputs",
+        "apiInputs"
+      ],
+      "outputs": [
+        "{projectRoot}/dist-electron/desktop-app/electron",
+        "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-storage-worker.cjs",
+        "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-storage-revisions.cjs",
+        "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-task-list-index.cjs",
+        "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-task-discovery-index.cjs",
+        "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-email-routing-index.cjs"
+      ]
     },
     "prepare-runtime": {
       "executor": "nx:run-commands",
@@ -155,10 +202,27 @@
           }
         ]
       },
-      "inputs": ["runtimeInputs"],
+      "inputs": [
+        "runtimeInputs"
+      ],
       "outputs": [
         "{projectRoot}/dist-electron/runtime",
         "{projectRoot}/dist-electron/desktop-app/scripts"
+      ]
+    },
+    "build-control-plane": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "packages/desktop-app",
+        "command": "pnpm run build:control-plane"
+      },
+      "inputs": [
+        "controlPlaneInputs"
+      ],
+      "outputs": [
+        "{projectRoot}/dist-electron/desktop-app/electron/runtime-supervisor.js",
+        "{projectRoot}/dist-electron/desktop-app/electron/runtime-generation-supervisor.js"
       ]
     }
   }

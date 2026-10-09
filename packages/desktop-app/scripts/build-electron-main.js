@@ -12,6 +12,7 @@ const electronDir = path.join(packageDir, 'electron');
 const distDir = resolveElectronDistDir({ packageDir });
 const outDir = path.join(distDir, 'desktop-app', 'electron');
 
+const controlPlaneOnly = process.argv.includes('--control-plane-only');
 const entryPoints = {
   'conversation-search-worker': path.join(
     packageDir,
@@ -35,6 +36,14 @@ const entryPoints = {
     'persistent-desktop-publisher-preload.ts'
   ),
 };
+if (controlPlaneOnly) {
+  for (const name of Object.keys(entryPoints)) {
+    if (!['runtime-supervisor', 'runtime-generation-supervisor'].includes(name)) {
+      delete entryPoints[name];
+    }
+  }
+}
+
 const publisherRendererEntry = path.join(electronDir, 'persistent-desktop-publisher-renderer.ts');
 const publisherHtmlEntry = path.join(electronDir, 'persistent-desktop-publisher.html');
 const sqliteStorageWorkerEntry = path.join(
@@ -98,7 +107,7 @@ async function build() {
 
     // Type-check first to catch TypeScript errors before bundling
     // esbuild only transpiles and doesn't perform type checking
-    const skipTypeCheck = process.env.AGLIT_SKIP_ELECTRON_TYPE_CHECK === '1';
+    const skipTypeCheck = controlPlaneOnly || process.env.AGLIT_SKIP_ELECTRON_TYPE_CHECK === '1';
     if (!skipTypeCheck) {
       console.log('[build-electron-main] Running TypeScript type check...');
       try {
@@ -116,7 +125,7 @@ async function build() {
     // Write to a temporary directory and atomically replace the target dir to
     // avoid consumers (e.g., electron-builder) observing a half-written bundle.
     // Use a per-process temp dir to avoid races when file watchers trigger back-to-back rebuilds.
-    const tempOutDir = path.join(outDir, '..', `_electron-tmp-${process.pid}`);
+    const tempOutDir = path.join(outDir, '..', `_${controlPlaneOnly ? "control-plane" : "electron"}-tmp-${process.pid}`);
     if (fs.existsSync(tempOutDir)) {
       fs.rmSync(tempOutDir, { recursive: true, force: true });
     }
@@ -149,6 +158,22 @@ async function build() {
       logLevel: 'info',
       external: externalModules,
     });
+    if (controlPlaneOnly) {
+      // The supervisor pair is bundled together. Publish only their own files;
+      // keep main, preload, renderer and API outputs intact. This compiles artifacts
+      // only: a signed release still needs the normal packaging/rollout path.
+      for (const name of Object.keys(entryPoints)) {
+        for (const suffix of ['.js', '.js.map']) {
+          const source = path.join(tempOutDir, name + suffix);
+          const target = path.join(outDir, name + suffix);
+          if (fs.existsSync(source)) fs.renameSync(source, target);
+          else if (suffix === '.js.map') fs.rmSync(target, { force: true });
+        }
+      }
+      fs.rmSync(tempOutDir, { recursive: true, force: true });
+      console.log(`[build-control-plane] Wrote supervisor bundles to ${outDir}`);
+      return;
+    }
     await esbuild.build({
       entryPoints: { 'persistent-desktop-publisher-renderer': publisherRendererEntry },
       bundle: true,
