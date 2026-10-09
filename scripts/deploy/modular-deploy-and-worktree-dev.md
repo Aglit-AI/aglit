@@ -220,7 +220,9 @@ Evidence: `/private/tmp/aglit-host-guest-memory-sample-20261009.json`,
 ## Deferred cleanup receipts and Windows baseline
 
 A fresh authenticated Eglit observation found an active `890afceeb356` build
-with matching main/remote generation IDs, but capture readiness was false.
+with matching main/remote generation IDs. Its capture flag was false; the legacy
+Windows implementation does not maintain that Darwin-oriented flag, so this
+was not proof of failed capture.
 Its cleanup receipt still reported pending after every retired generation ID
 had entered the verified list. This is baseline evidence, not a new rollout.
 The periodic reaper now completes such receipts after checking each canonical
@@ -241,7 +243,8 @@ Iris initially rejected a stale SDK profile. Retrying with the existing runtime
 profile authenticated successfully without copying or changing credentials.
 Fresh main/remote health identified the same `890afceeb356` build and exact
 active generation; its cleanup receipt was complete, but capture readiness was
-also false. Its company host had no source manifest/dependencies at the inspected
+also false under that legacy implementation, leaving actual capture unverified.
+Its company host had no source manifest/dependencies at the inspected
 trusted-build path. Evidence:
 `/private/tmp/aglit-iris-serving-inventory-profile-retry-20261009.json`.
 
@@ -303,6 +306,29 @@ Focused execution covered the actual proxy with temporary owned HTTP listeners,
 actual reaper retention gates and classifier exclusions. Temporary listeners and
 sockets were closed. No production process was stopped, and no live RAM saving
 or old-generation retirement is claimed before deployment and fresh measurement.
+
+## Windows serving capture proof and build capacity
+
+The legacy Windows helper-readiness method returned without capturing a frame;
+its false generation capture flag did not establish capture failure. Windows
+readiness now takes one native display PNG through the existing bounded
+CopyFromScreen fallback in the serving interactive runtime. Permission, native
+capture failure, empty/wrong-format output and timeout reject readiness. The
+readiness route requires a loopback transport peer, actual Host and client-visible
+host; forwarding claims cannot authorize native capture. The native child retains
+its ten-second watchdog and temporary-file cleanup. The
+supervisor probes the exact generation and marks readiness only after success;
+serving completion still requires endpoint/build identity and publisher checks.
+This does not replace post-deploy WebRTC/input/product QA.
+
+A bounded trusted Windows host inventory found no full or fast resource artifact
+in the four supported/known release paths, including plain-file app baselines.
+Available physical memory was 4,704,174,080 bytes (4.38 GiB) on a 34,191,163,392-byte
+host, below the normal 20% reserve plus 2 GiB finite-build budget. No source was
+synced, existing checkout modified, VM resized or Windows build started. Evidence:
+`/private/tmp/aglit-windows-artifact-inventory-20261009.json`.
+Fresh signed/native builds, Windows adapter integration and actual device capture
+and deployment measurements remain outstanding.
 
 ## Next measurements and implementation
 

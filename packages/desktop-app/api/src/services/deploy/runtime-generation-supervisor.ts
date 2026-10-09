@@ -5262,6 +5262,16 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private async verifyDesktopCaptureReadyAfterPromotion(id: string): Promise<void> {
+    if (process.platform === 'win32') {
+      const generation = this.state.generations[id];
+      if (!generation) throw new Error(`Generation not found: ${id}`);
+      this.clearDesktopCaptureReady(generation, 'requiring a native Windows display frame');
+      if (!(await this.probeGenerationDesktopCaptureReady(generation, DESKTOP_CAPTURE_READY_VERIFY_TIMEOUT_MS))) {
+        throw new Error(`Generation ${id} could not capture a Windows display frame after promotion`);
+      }
+      this.markDesktopCaptureReady(id);
+      return;
+    }
     if (process.platform !== 'darwin') {
       return;
     }

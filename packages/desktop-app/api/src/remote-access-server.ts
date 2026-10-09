@@ -2776,18 +2776,17 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     const continuity = getCandidateChatEventReadiness();
     res.status(continuity === 'pending' || continuity === 'failed' ? 503 : 200).end();
   });
+  const isLocalRequest = (r: any) => {
+    const ra = String(r.socket?.remoteAddress || '');
+    const localSocket = ra === '127.0.0.1' || ra === '::1' || ra === '::ffff:127.0.0.1';
+    // Never trust client-controlled forwarding headers as proof of locality. Requiring both the
+    // transport peer and the client-visible host to be loopback keeps these metadata-bearing
+    // generation-control routes unreachable through the public tunnel.
+    return localSocket && isLoopbackRequestHost({ host: r.headers?.host }) && isLoopbackRequestHost(r.headers);
+  };
+
   app.get('/__aglit/runtime/desktop-capture-ready', async (req: any, res: any) => {
-    const remoteAddress = String(req.socket?.remoteAddress || '');
-    const forwardedFor = String(req.headers?.['x-forwarded-for'] || '');
-    const isLoopback =
-      remoteAddress === '127.0.0.1' ||
-      remoteAddress === '::1' ||
-      remoteAddress === '::ffff:127.0.0.1' ||
-      forwardedFor === '127.0.0.1' ||
-      forwardedFor === '::1';
-    if (!isLoopback) {
-      return res.status(404).json({ error: 'Not Found' });
-    }
+    if (!isLocalRequest(req)) return res.status(404).json({ error: 'Not Found' });
 
     try {
       const timeoutMsRaw = Number.parseInt(String(req.query?.timeoutMs || ''), 10);
@@ -2816,14 +2815,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // These allow the supervisor to migrate active remote session state (including the
   // server ECDH private key material) from the previous generation to the new active one
   // during the swap grace. The new gen continues live remote-access E2E sessions.
-  const isLocalRequest = (r: any) => {
-    const ra = String(r.socket?.remoteAddress || '');
-    const localSocket = ra === '127.0.0.1' || ra === '::1' || ra === '::ffff:127.0.0.1';
-    // Never trust client-controlled forwarding headers as proof of locality. Requiring both the
-    // transport peer and the client-visible host to be loopback keeps these metadata-bearing
-    // generation-control routes unreachable through the public tunnel.
-    return localSocket && isLoopbackRequestHost(r.headers);
-  };
+
 
   app.get('/__aglit/runtime/export-active-remote-sessions', (req: any, res: any) => {
     if (!isLocalRequest(req)) return res.status(404).json({ error: 'Not Found' });
