@@ -11,7 +11,7 @@ let mockRemoteScopeDeviceId: string | null = 'device-test';
 const mockOpenChats: Array<{ sessionId: string; deviceId: string; agentId: string }> = [];
 const mockScopedConversationLookup = jest.fn();
 const mockScopedRequest = jest.fn<
-  (scope: { deviceId: string }, path: string, method: string, body: unknown) => Promise<unknown>
+  (scope: { deviceId: string }, path: string, method: string, body: unknown, options?: { sessionId?: string; timeoutMs?: number; cache?: RequestCache }) => Promise<unknown>
 >(async () => ({ success: true, result: { success: true } }));
 
 const mockSecurity = {
@@ -1260,6 +1260,24 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     expect(startCalls).toHaveLength(1);
     expect(first).toEqual(second);
     expect(second).toEqual(immediateFollowUp);
+  });
+
+  it('authenticates a fresh chat permission read against the chat runtime generation', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis.crypto, 'subtle');
+    Object.defineProperty(globalThis.crypto, 'subtle', { configurable: true, value: {} });
+    try {
+      await new RuntimeAPI({ context: 'remote', agentId: 'agent-test' }).getChat(
+        'retained-runtime-chat', 'agent-test', { includeMessages: false }, 'device-test',
+        { revalidateAuthorization: true, timeoutMs: 8000 }
+      );
+      expect(mockScopedRequest).toHaveBeenCalledWith(
+        { deviceId: 'device-test' }, expect.stringContaining('/chats/retained-runtime-chat?'),
+        'GET', undefined, { sessionId: 'retained-runtime-chat', cache: 'no-store', timeoutMs: 8000 }
+      );
+    } finally {
+      if (descriptor) Object.defineProperty(globalThis.crypto, 'subtle', descriptor);
+      else delete (globalThis.crypto as any).subtle;
+    }
   });
 
   it('coalesces identical bounded chat reads across mounted surfaces', async () => {
