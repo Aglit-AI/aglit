@@ -245,6 +245,32 @@ also false. Its company host had no source manifest/dependencies at the inspecte
 trusted-build path. Evidence:
 `/private/tmp/aglit-iris-serving-inventory-profile-retry-20261009.json`.
 
+## Serving completion protocol
+
+The private loopback deployment OpenAPI contract lives in
+`packages/types/schema/deployment-control.openapi.yaml`; generate its types with
+`node scripts/sync/sync-deployment-control-api.js` (also part of types interface
+generation). It is intentionally separate from public/remote proxy clients.
+
+A controller advertising `servingDeploymentCompletionVersion: 1` accepts
+`completion: "serving"` on the existing authenticated promote endpoint. Omitted
+completion or `"cleanup"` preserves the synchronous retirement gate. Prepare
+requests reject completion and all lifecycle requests reject unknown fields.
+After publisher reconciliation, serving mode checks candidate execution/routing,
+capture-owner readiness, stable routing and the live main endpoint's exact
+generation/commit/fingerprint against the immutable bundle. It persists a
+generation-bound `deployServing` proof before returning. Unready capture or
+publisher, identity drift, active-generation replacement and failed durability
+remain failures. This proof never changes the independent cleanup receipt or
+authorizes deletion of an old owner.
+
+The normal reaper completes pending cleanup after verified retirement and live
+routing checks. Publisher reconciliation is awaited before serving completion;
+the request does not leave promotion work running when a controller handoff
+starts. Existing adapters do not yet negotiate the new mode, so no deploy timing
+reduction is claimed for this contract alone. It needs fresh signed artifacts,
+adapter capability negotiation and per-device serving/resource measurements.
+
 ## Next measurements and implementation
 
 - Mac phase events identify payload creation, baseline/preflight, guest staging,
