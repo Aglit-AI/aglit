@@ -7,13 +7,14 @@ export type VerifiedNotificationSource = {
   role: 'ic' | 'manager';
   agentId: string;
   deviceId: string;
+  teamIds: string[];
+  companyId?: string;
   manager?: { employeeId: string; agentId: string; deviceId: string };
 };
 
 /** Only call with device identity obtained from consolidated signature authentication. */
 export function resolveVerifiedNotificationSource(
   verifiedDeviceId: string | undefined,
-  workspaceId: string | undefined,
   agentId?: string
 ): VerifiedNotificationSource | undefined {
   if (!verifiedDeviceId) return undefined;
@@ -29,13 +30,9 @@ export function resolveVerifiedNotificationSource(
         )
       )
     : matches;
-  const workspace = workspaceId
-    ? scopedMatches.find(row => row.workspaceId === workspaceId)
-    : scopedMatches.length === 1
-      ? scopedMatches[0]
-      : undefined;
+  const workspace = scopedMatches.length === 1 ? scopedMatches[0] : undefined;
   if (matches.length && !workspace)
-    throw new Error('Notification workspace does not match the authenticated device');
+    throw new Error('Notification agent is not uniquely assigned to the authenticated device');
   if (!workspace) return undefined;
   const assignments: EmployeeDeviceAssignment[] = workspace.deviceAssignments;
   validateEmployeeManagement(assignments);
@@ -49,6 +46,13 @@ export function resolveVerifiedNotificationSource(
     role: isManager ? 'manager' : 'ic',
     agentId: actor.agentId,
     deviceId: actor.primaryLaptopDeviceId,
+    companyId: workspace.companyId,
+    teamIds: (workspace.employeeTeams ?? [])
+      .filter(
+        team =>
+          team.managerDeviceId === verifiedDeviceId || team.icDeviceIds.includes(verifiedDeviceId)
+      )
+      .map(team => team.id),
     ...(manager
       ? {
           manager: {

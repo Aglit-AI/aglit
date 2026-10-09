@@ -30,7 +30,8 @@ export type PushNotificationManagementWorkerDependencies = {
   resolveAuthorizedNotificationRecipients: (
     env: unknown,
     authenticatedUser: AuthenticatedUserLike,
-    recipientEmails?: string[] | null
+    recipientEmails?: string[] | null,
+    source?: { deviceId: string; agentId?: string }
   ) => Promise<Array<{ userId: string; email: string }>>;
   resolveFcmServiceAccount: (env: unknown) => unknown | null;
   resolveWebPushPublicKey: (env: unknown) => string | null;
@@ -768,7 +769,10 @@ export const createPushNotificationManagementWorker = (
       const recipients = await deps.resolveAuthorizedNotificationRecipients(
         c.env,
         authenticatedUser ?? { id: userId },
-        recipientEmails
+        recipientEmails,
+        (c as Context).get('managedDeviceAuth')?.ok === true
+          ? { deviceId: (c as Context).get('managedDeviceAuth').deviceId }
+          : undefined
       );
       if (recipientEmails.length > 0 && recipients.length === 0) {
         return c.json({ success: false, error: 'No authorized recipients resolved' }, 403);
@@ -988,24 +992,29 @@ export const createPushNotificationManagementWorker = (
         | { ok?: boolean; deviceId?: string }
         | undefined;
       const verifiedDeviceId = verifiedDevice?.ok === true ? verifiedDevice.deviceId : undefined;
+      const payloads = [
+        body.payload,
+        ...(body.perDevicePayloads ?? []).map(entry => entry.payload),
+      ].filter((payload): payload is PushNotificationPayload => Boolean(payload));
+      if (new Set(payloads.map(payload => payload.data?.agentId ?? '')).size > 1) {
+        return c.json(
+          { success: false, error: 'Notification payloads must use the same source agent' },
+          400
+        );
+      }
       // Validate every source scope before asset writes, audit persistence, or delivery.
       try {
         for (const payload of [
           body.payload,
           ...(body.perDevicePayloads ?? []).map(entry => entry.payload),
         ]) {
-          if (payload)
-            resolveVerifiedNotificationSource(
-              verifiedDeviceId,
-              payload.data?.workspaceId,
-              payload.data?.agentId
-            );
+          if (payload) resolveVerifiedNotificationSource(verifiedDeviceId, payload.data?.agentId);
         }
       } catch {
         return c.json(
           {
             success: false,
-            error: 'Notification source workspace is not authorized',
+            error: 'Notification agent is not assigned to the authenticated device',
           },
           403
         );
@@ -1015,7 +1024,13 @@ export const createPushNotificationManagementWorker = (
       const recipients = await deps.resolveAuthorizedNotificationRecipients(
         c.env,
         authenticatedUser ?? { id: userId },
-        recipientEmails
+        recipientEmails,
+        verifiedDeviceId
+          ? {
+              deviceId: verifiedDeviceId,
+              agentId: (body.payload ?? body.perDevicePayloads?.[0]?.payload)?.data?.agentId,
+            }
+          : undefined
       );
       if (recipientEmails.length > 0 && recipients.length === 0) {
         return c.json({ success: false, error: 'No authorized recipients resolved' }, 403);
@@ -1252,7 +1267,6 @@ export const createPushNotificationManagementWorker = (
         const preferenceCategory = resolvePushPreferenceCategory(payloadForDevice);
         const source = resolveVerifiedNotificationSource(
           verifiedDeviceId,
-          payloadForDevice.data?.workspaceId,
           payloadForDevice.data?.agentId
         );
         const disabled =
