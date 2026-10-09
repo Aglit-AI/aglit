@@ -3740,7 +3740,8 @@ fi
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
 ''',
-        timeout=30,
+        # Deep signature verification reads the full bundle, not just metadata.
+        timeout=GUEST_SIGN_TIMEOUT_SECONDS if not sign_staged_app else 30,
     )
 
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
@@ -8756,7 +8757,8 @@ if [ {q('1' if sign_staged_app else '0')} != "1" ]; then
   codesign --verify --deep --strict "$stage_app"
 fi
 ''',
-        timeout=30,
+        # Deep signature verification reads the full bundle, not just metadata.
+        timeout=GUEST_SIGN_TIMEOUT_SECONDS if not sign_staged_app else 30,
     )
 
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
