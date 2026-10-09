@@ -1,10 +1,10 @@
+import type { DurableObjectState } from '@cloudflare/workers-types';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { Context, MiddlewareHandler, Next } from 'hono';
 
+import { UserNotificationEventState } from '../notification-event-state';
 import { createPushNotificationManagementWorker } from '../push-notification-management-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
-import { UserNotificationEventState } from '../notification-event-state';
-import type { DurableObjectState } from '@cloudflare/workers-types';
 
 type SendAPNsNotification = (
   env: unknown,
@@ -221,6 +221,76 @@ describe('createPushNotificationManagementWorker', () => {
       APNS_TEAM_ID: 'test-team-id',
     };
   });
+
+  it('delivers Miki todo completion using the signed device and canonical agent assignment', async () => {
+    const send = jest.fn<SendAPNsNotification>(async () => ({ success: true }));
+    const app = createTestApp(send, async (c: Context, next: Next) => {
+      c.set('authenticatedUser', { id: 'user-1', email: 'user@example.com' });
+      c.set('managedDeviceAuth', { ok: true, deviceId: '9ebc83c5d85d7b0e' });
+      await next();
+    });
+    await env.PUSH_DEVICES.put('push-user-devices:user-1', JSON.stringify(['phone-1']));
+    await env.PUSH_DEVICES.put(
+      'push-device:user-1:phone-1',
+      JSON.stringify({
+        deviceId: 'phone-1',
+        userEmail: 'user@example.com',
+        pushToken: 'token-1',
+        platform: 'ios',
+        service: 'apns',
+        status: 'active',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      })
+    );
+    const response = await app.request(
+      '/me/push/send',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          payload: {
+            type: 'todo_completed',
+            title: 'Miki finished todo',
+            body: 'Original validation completed',
+            data: {
+              agentId: 'aglit-miki-agent',
+              sessionId: '66a00bd7-7862-40ea-8a06-e96dc4d2b46d',
+            },
+          },
+        }),
+      },
+      env
+    );
+    expect(response.status).toBe(200);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([undefined, 'forged-agent', 'aglit-agle-agent'])(
+    'rejects ambiguous or foreign Miki agent %s before delivery',
+    async agentId => {
+      const send = jest.fn<SendAPNsNotification>(async () => ({ success: true }));
+      const app = createTestApp(send, async (c: Context, next: Next) => {
+        c.set('authenticatedUser', { id: 'user-1', email: 'user@example.com' });
+        c.set('managedDeviceAuth', { ok: true, deviceId: '9ebc83c5d85d7b0e' });
+        await next();
+      });
+      const response = await app.request(
+        '/me/push/send',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            payload: { type: 'todo_completed', title: 'Todo', body: 'Done', data: { agentId } },
+          }),
+        },
+        env
+      );
+      expect(response.status).toBe(403);
+      expect(send).not.toHaveBeenCalled();
+      expect(await env.PUSH_DEVICES.get('push-notification-audit-fallback:user-1')).toBeNull();
+    }
+  );
 
   it('defaults email notifications off and persists user-global updates', async () => {
     const app = createTestApp();
