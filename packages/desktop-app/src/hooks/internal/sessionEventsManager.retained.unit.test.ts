@@ -7,7 +7,7 @@ import * as connectionDispatch from './sessionConnectionStateDispatch';
 import * as notificationThrottle from './sessionNotificationThrottle';
 
 type Manager = typeof import('./sessionEventsManager').sessionEventsManager;
-const scope = { deviceId: 'device-a',  };
+const scope = { deviceId: 'device-a' };
 
 // Compile only this Vite module, replacing its debug-only import.meta environment.
 // This keeps the real transport and lease implementation under test in CommonJS Jest.
@@ -131,6 +131,53 @@ describe('retained session event streams', () => {
     expect(manager.isTracking('session')).toBe(false);
   });
 
+  it.each([401, 403, 404])(
+    'stops automatic reconnect after HTTP %s and permits explicit recovery',
+    async status => {
+      const fetchMock = fetch as jest.Mock;
+      const before = fetchMock.mock.calls.length;
+      fetchMock.mockResolvedValueOnce({ ok: false, status, body: null });
+      const release = manager.retainSession('denied-session', 'agent', scope);
+      await settle();
+      expect(manager.getConnectionState('denied-session')).toBe('disconnected');
+      await manager.subscribeToSession('denied-session', 'agent', scope);
+      jest.advanceTimersByTime(120_000);
+      await settle();
+      expect(fetchMock.mock.calls.length - before).toBe(1);
+      await manager.forceReconnect('denied-session', 'agent');
+      await settle();
+      expect(streams).toHaveLength(1);
+      expect(manager.getConnectionState('denied-session')).toBe('connected');
+      expect(urls).toHaveBeenLastCalledWith('denied-session', 'agent', scope);
+      release();
+    }
+  );
+
+  it('stops reconnect when the runtime transport throws an authorization error', async () => {
+    const fetchMock = fetch as jest.Mock;
+    const before = fetchMock.mock.calls.length;
+    fetchMock.mockRejectedValueOnce(Object.assign(new Error('Denied'), { status: 403 }));
+    const release = manager.retainSession('denied-session', 'agent', scope);
+    await settle();
+    jest.advanceTimersByTime(120_000);
+    await settle();
+    expect(fetchMock.mock.calls.length - before).toBe(1);
+    expect(manager.getConnectionState('denied-session')).toBe('disconnected');
+    release();
+  });
+
+  it('still reconnects after a temporary server failure', async () => {
+    (fetch as jest.Mock).mockResolvedValueOnce({ ok: false, status: 503, body: null });
+    const release = manager.retainSession('temporary-session', 'agent', scope);
+    await settle();
+    expect(manager.getConnectionState('temporary-session')).toBe('reconnecting');
+    jest.advanceTimersByTime(1000);
+    await settle();
+    expect(streams).toHaveLength(1);
+    expect(manager.getConnectionState('temporary-session')).toBe('connected');
+    release();
+  });
+
   it('preserves an existing subscription after the view releases it', async () => {
     await manager.subscribeToSession('session', 'agent', scope);
     const release = manager.retainSession('session', 'agent', scope);
@@ -173,7 +220,10 @@ describe('retained session event streams', () => {
       role: 'system',
       content: 'User paused this task',
       timestamp: '2026-10-07T17:00:00.000Z',
-      metadata: { source: 'task_lifecycle', taskLifecycle: { action: 'paused', actorLabel: 'User', eventId: 'stop' } },
+      metadata: {
+        source: 'task_lifecycle',
+        taskLifecycle: { action: 'paused', actorLabel: 'User', eventId: 'stop' },
+      },
     };
     streams[0].emit({ type: 'message_added', message });
     await settle();
