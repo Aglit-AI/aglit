@@ -11,7 +11,7 @@ const argv = process.argv.slice(2);
 const separator = argv.indexOf('--');
 if (separator < 0 || separator === argv.length - 1) {
   console.error(
-    'Usage: with-heavy-deploy-lease.js [--label name] [--wait-ms ms] -- command [args]'
+    'Usage: with-heavy-deploy-lease.js [--label name] [--wait-ms ms] [--maintenance-script deploy.js] -- command [args]'
   );
   process.exit(2);
 }
@@ -22,6 +22,7 @@ function option(name, fallback) {
 }
 
 const label = option('--label', 'heavy-deploy');
+const maintenanceScript = option('--maintenance-script', '');
 const waitMs = Number(option('--wait-ms', process.env.AGLIT_HEAVY_DEPLOY_WAIT_MS || 7200000));
 const staleMs = Number(process.env.AGLIT_HEAVY_DEPLOY_STALE_MS || 21600000);
 const pollMs = Math.max(100, Number(process.env.AGLIT_HEAVY_DEPLOY_POLL_MS || 5000));
@@ -207,6 +208,30 @@ async function main() {
     os.setPriority(Math.max(os.getPriority(), os.constants.priority.PRIORITY_LOW));
   } catch (error) {
     console.warn(`[HeavyDeployLease] Could not lower build priority: ${error.code || error.message}`);
+  }
+  if (maintenanceScript && process.env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1' &&
+      process.env.AGLIT_DEPLOY_STARTUP_CLEANUP_DONE !== '1' &&
+      !commandArgs.some(arg => ['--help', '-h', '--dry-run', '-n', '--scan-only', '--skip-startup-cleanup'].includes(arg))) {
+    const scriptPath = path.resolve(maintenanceScript);
+    // Never pass an unknown option to an old deployer: historical versions
+    // ignore unknown flags and could start a real release instead of cleanup.
+    if (!fs.readFileSync(scriptPath, 'utf8').includes("args.includes('--cleanup-only')")) {
+      throw new Error('Deploy maintenance entrypoint is unavailable in this tooling revision.');
+    }
+    console.log('[HeavyDeployLease] Running locked deploy cleanup before build-memory admission.');
+    await new Promise((resolve, reject) => {
+      child = spawn(process.execPath, [scriptPath, '--cleanup-only'], {
+        cwd: process.cwd(), env: process.env, stdio: 'inherit', windowsHide: true,
+        detached: process.platform !== 'win32',
+      });
+      child.once('error', reject);
+      child.once('exit', (code, signal) => {
+        child = undefined;
+        if (code === 0) resolve();
+        else reject(new Error(`Deploy cleanup exited ${signal || code}; no build started.`));
+      });
+    });
+    process.env.AGLIT_DEPLOY_STARTUP_CLEANUP_DONE = '1';
   }
   // Cap Go (esbuild), Rayon (SWC), and Node's background thread pool only
   // for the build process tree. The serving runtime keeps its own CPU budget.
