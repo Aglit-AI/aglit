@@ -295,7 +295,6 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).toContain('Automatic recovery will retry the secure stream');
     expect(newChatPageSource).toContain('aria-label="Failed stream context"');
     expect(newChatPageSource).toContain("{ label: 'Device', value: deviceId?.trim() }");
-    expect(newChatPageSource).toContain("{ label: 'Workspace', value: workspaceId?.trim() }");
     expect(newChatPageSource).toContain("{ label: 'Session', value: failureSessionId?.trim() }");
     expect(newChatPageSource).toContain('void handleConfiguredStreamAction(');
     expect(newChatPageSource).toContain("setDesktopStreamStartState('error');");

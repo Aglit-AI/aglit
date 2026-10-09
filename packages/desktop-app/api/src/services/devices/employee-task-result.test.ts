@@ -35,7 +35,6 @@ const reference = {
     employeeId: 'employee',
     sourceDeviceId: 'manager-device',
     targetDeviceId: 'employee-device',
-    workspaceId: 'workspace',
     agentId: 'employee-agent',
     originSessionId: 'manager-session',
     employeeTaskId: 'et-child',
@@ -46,7 +45,6 @@ const manager = {
   id: 'et-child',
   parentTaskId: 'manager-task',
   ticketId: 'AGLE-42',
-  workspaceId: 'workspace',
   delegatedExecution: {
     role: 'manager', managerEmployeeId: 'manager', managerDeviceId: 'manager-device',
     managerAgentId: 'manager-agent', employeeId: 'employee', employeeDeviceId: 'employee-device',
@@ -77,7 +75,6 @@ test('employee task, run, session and ticket remain scoped to the employee devic
   assert.deepEqual(output._meta?.task, {
     taskId: 'et-child',
     ticketId: 'AGLE-42',
-    workspaceId: 'workspace',
     deviceId: 'manager-device',
     agentId: 'manager-agent',
     sessionId: 'manager-session',
@@ -95,11 +92,10 @@ test('employee task, run, session and ticket remain scoped to the employee devic
   assert.equal(output.content, input.content);
 });
 
-test('mismatched manager task and workspace fail closed', () => {
+test('mismatched manager task fails closed', () => {
   const input: CallToolResult = { content: [] };
   for (const change of [
     { id: 'manager-task' },
-    { workspaceId: 'other-workspace' },
   ]) {
     assert.throws(
       () => scopeEmployeeTaskResult(input, reference, { ...manager, ...change }, 'manager-agent'),

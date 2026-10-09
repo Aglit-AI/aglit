@@ -4,6 +4,7 @@ import { Alert, Platform } from 'react-native';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as SecureStore from 'expo-secure-store';
+import { ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY } from '../../config/mobileAppConstants';
 
 import {
   buildNativeFacebookOAuthAuthorizeUrl,
@@ -237,6 +238,7 @@ export function useAuthSession(props: any) {
       setHasSession(false);
       await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
       await SecureStore.deleteItemAsync(USER_EMAIL_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY);
       await SecureStore.deleteItemAsync(OAUTH_PROVIDER_STORAGE_KEY);
       await SecureStore.deleteItemAsync(PUBLIC_SESSION_ID_STORAGE_KEY);
       await SecureStore.deleteItemAsync(CSRF_TOKEN_STORAGE_KEY);

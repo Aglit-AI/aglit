@@ -34,39 +34,6 @@ export type ToolTimelineEvent = {
   data?: ToolEventData;
 };
 
-const TERMINAL_SYSTEM_ACTIONS = new Set(['speak', 'respond_to_user', 'request_clarification']);
-
-const isTerminalSystemToolEvent = (
-  toolData: ToolEventData,
-  previous?: ToolExecutionRecord
-): boolean => {
-  const metadata =
-    toolData.metadata && typeof toolData.metadata === 'object' ? toolData.metadata : {};
-  const resolvedToolId =
-    (typeof metadata.resolvedToolId === 'string' && metadata.resolvedToolId) ||
-    toolData.toolName ||
-    toolData.name ||
-    previous?.presentation?.resolvedToolId ||
-    previous?.toolName ||
-    '';
-  const args =
-    toolData.arguments ??
-    toolData.args ??
-    toolData.input ??
-    toolData.parameters ??
-    previous?.arguments ??
-    {};
-  const action =
-    (typeof args.action === 'string' && args.action) ||
-    (typeof toolData.action === 'string' && toolData.action) ||
-    (typeof metadata.action === 'string' && metadata.action) ||
-    '';
-  return (
-    resolvedToolId.trim().toLowerCase() === 'p1_system' &&
-    TERMINAL_SYSTEM_ACTIONS.has(action.trim().toLowerCase())
-  );
-};
-
 type UseToolTimelineEventsParams = {
   hideToolEvents: boolean;
   updateToolExecutionRecord: (
@@ -139,11 +106,6 @@ export const useToolTimelineEvents = (params: UseToolTimelineEventsParams) => {
               ? (toolData.toolExecutionContext as Record<string, JsonValue>)
               : null;
           metadata.isExecuting = true;
-          const isTerminalSystemAction = isTerminalSystemToolEvent(toolData, previous);
-          const hiddenFromConversation =
-            !isTerminalSystemAction &&
-            (metadata.hiddenFromConversation === true ||
-              metadata.hidden_from_conversation === true);
           const toolNameWithFallback = resolvedToolName || previous?.toolName || 'tool';
           const displayNameWithFallback = previous?.displayName || resolvedDisplayName;
           const priorPresentation = previous?.presentation;
@@ -190,9 +152,6 @@ export const useToolTimelineEvents = (params: UseToolTimelineEventsParams) => {
               ...(resolvedToolId ? { resolvedToolId } : {}),
               status: 'executing' as const,
             },
-            hiddenFromConversation: isTerminalSystemAction
-              ? false
-              : hiddenFromConversation || previous?.hiddenFromConversation === true,
             requiresApproval: isUserInitiated
               ? false
               : requiresApprovalRuntime || previous?.requiresApproval === true,
@@ -259,11 +218,6 @@ export const useToolTimelineEvents = (params: UseToolTimelineEventsParams) => {
             }
           }
           mergedMetadata.isExecuting = false;
-          const isTerminalSystemAction = isTerminalSystemToolEvent(toolData, previous);
-          const hiddenFromConversation =
-            !isTerminalSystemAction &&
-            (mergedMetadata.hiddenFromConversation === true ||
-              mergedMetadata.hidden_from_conversation === true);
 
           const reportedResult =
             toolData.result && typeof toolData.result === 'object'
@@ -400,9 +354,6 @@ export const useToolTimelineEvents = (params: UseToolTimelineEventsParams) => {
             isError: nextIsError,
             timestamp: eventTimestamp,
             metadata: mergedMetadata,
-            hiddenFromConversation: isTerminalSystemAction
-              ? false
-              : hiddenFromConversation || baseRecord.hiddenFromConversation === true,
             toolExecutionContext: {
               ...(eventExecutionContext ?? {}),
               ...(baseRecord.toolExecutionContext ?? {}),

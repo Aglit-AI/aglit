@@ -57,6 +57,7 @@ import {
   type NormalizedProofBoundingBox,
 } from '../../proof-image-quality';
 import { resolveProofMedia } from '../../proof-media-service';
+import { formatReplyMarkupError, validateReplyMarkup } from '../../reply-markup-validation';
 import type { AgentLearningService } from '../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import {
@@ -75,7 +76,6 @@ import {
 } from '../../../agent/paused-tool-service';
 import {
   ChatHistoryService,
-  isContinuationSessionTitle,
   readSessionConfig,
   type SessionConfigPayload,
   updateSessionAgentMode,
@@ -182,7 +182,6 @@ import { requireBiometricToolApproval } from './tools/biometric-approval';
 import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
 import { WaitTool } from './tools/wait-tool';
-import { getAgentWorkspaceId, resolveWorkspaceScope } from './tools/workspace-scope';
 // Debug tools
 import { CameraCaptureService } from '../../../core/camera/camera-capture-service';
 import { RemoteCameraService } from '../../../core/camera/remote-camera-service';
@@ -2185,6 +2184,11 @@ export class SystemToolsProvider {
         };
       }
 
+      const markupError = await validateReplyMarkup(resolvedFinalMessage);
+      if (markupError) {
+        return this.createErrorResult(formatReplyMarkupError(markupError));
+      }
+
       const normalizedAttachments = this.normalizeRespondToUserAttachments(
         attachmentsInput,
         context
@@ -2401,10 +2405,6 @@ export class SystemToolsProvider {
                 entry.role === 'assistant' &&
                 typeof entry.content === 'string' &&
                 entry.hidden !== true &&
-                entry.hidden_from_conversation !== true &&
-                entry.hiddenFromConversation !== true &&
-                entryMetadata.hiddenFromConversation !== true &&
-                entryMetadata.hidden_from_conversation !== true &&
                 entryMetadata.messageType === 'message';
               const previousProof =
                 entryMetadata.proof && typeof entryMetadata.proof === 'object'
@@ -2452,7 +2452,6 @@ export class SystemToolsProvider {
               role: 'assistant',
               content: resolvedFinalMessage.trim(),
               timestamp: new Date().toISOString(),
-              hiddenFromConversation: hideFinalMessageInConversation ? true : undefined,
               metadata: {
                 messageType: 'message', // Final answer from respond_to_user tool (not a 'thought')
                 source: 'respond_to_user',
@@ -2484,7 +2483,6 @@ export class SystemToolsProvider {
                     ? normalizedAttachments.uiAttachments
                     : undefined,
                 bugs,
-                ...(hideFinalMessageInConversation ? { hiddenFromConversation: true } : {}),
               },
             };
             try {
@@ -4596,8 +4594,7 @@ export class SystemToolsProvider {
     const executionMetadata = context?.metadata ?? {};
     const isBackgroundTaskExecution =
       typeof executionMetadata.taskId === 'string' ||
-      typeof executionMetadata.taskRunId === 'string' ||
-      executionMetadata.hiddenFromConversation === true;
+      typeof executionMetadata.taskRunId === 'string';
     if (isBackgroundTaskExecution) {
       return {
         content: [
@@ -5329,34 +5326,12 @@ export class SystemToolsProvider {
     let linkedTicketId: string | undefined;
     let linkedTicketNumber: number | undefined;
     const sessionConfig = readSessionConfig(sessionPath);
-    const sessionWorkspaceId =
-      typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim()
-        ? sessionConfig.workspaceId.trim()
-        : undefined;
-    let workspaceId = sessionWorkspaceId;
-    if (!workspaceId) {
-      const workspaceScope = await resolveWorkspaceScope(
-        container.resolve(FileStorageManager),
-        {},
-        context
-      );
-      const contextAgent = await this.agentService.getAgent(agentId).catch(() => null);
-      const agentWorkspaceId =
-        workspaceScope.workspaceIdSource === 'default'
-          ? getAgentWorkspaceId(contextAgent, workspaceScope.defaultWorkspaceId)
-          : undefined;
-      workspaceId =
-        agentWorkspaceId &&
-        (!workspaceScope.workspaceId || agentWorkspaceId !== workspaceScope.defaultWorkspaceId)
-          ? agentWorkspaceId
-          : workspaceScope.workspaceId;
-    }
+    const appliedTitle = (await updateSessionTitle(sessionPath, title)) ?? title;
     if (createTask) {
       const taskMetadata = await this.taskService.ensureTaskForChatSession({
         sessionId,
         agentId,
-        title,
-        workspaceId,
+        title: appliedTitle,
         requestedByEmail:
           typeof sessionConfig?.remoteAuth?.userEmail === 'string'
             ? sessionConfig.remoteAuth.userEmail
@@ -5365,40 +5340,22 @@ export class SystemToolsProvider {
       linkedTaskId = taskMetadata?.taskId;
       linkedTicketId = taskMetadata?.ticketId;
       linkedTicketNumber = taskMetadata?.ticketNumber;
-      workspaceId = taskMetadata?.workspaceId ?? workspaceId;
     } else {
       const linkedTask = await this.taskService.resolveTaskBySessionId(sessionId);
       linkedTaskId = linkedTask?.id;
       linkedTicketId = linkedTask?.ticketId;
       linkedTicketNumber = linkedTask?.ticketNumber;
-      workspaceId = linkedTask?.workspaceId ?? workspaceId;
     }
 
     const configPath = path.join(sessionPath, 'session-config.json');
     await writeSessionConfigFile(configPath, {
       ...(sessionConfig ?? {}),
-      ...(workspaceId ? { workspaceId } : {}),
       ...(linkedTaskId ? { taskId: linkedTaskId } : {}),
       ...(linkedTicketId ? { ticketId: linkedTicketId } : {}),
       ...(linkedTicketNumber ? { ticketNumber: linkedTicketNumber } : {}),
       updatedAt: new Date().toISOString(),
     });
 
-    const existingTitle =
-      typeof sessionConfig?.title === 'string' ? sessionConfig.title.trim() : '';
-    const alreadyLinked = Boolean(
-      linkedTaskId ||
-      (typeof sessionConfig?.taskId === 'string' && sessionConfig.taskId.trim()) ||
-      (typeof sessionConfig?.ticketId === 'string' && sessionConfig.ticketId.trim())
-    );
-    const keepExistingTitle =
-      Boolean(existingTitle) &&
-      (sessionConfig?.titleSource === 'user' ||
-        (isContinuationSessionTitle(title) && !isContinuationSessionTitle(existingTitle)) ||
-        (!createTask && alreadyLinked && !isContinuationSessionTitle(existingTitle)));
-    const appliedTitle = keepExistingTitle
-      ? existingTitle
-      : ((await updateSessionTitle(sessionPath, title)) ?? title);
     setSessionTitle(sessionId, appliedTitle);
     await this.taskService
       .syncChatSessionTaskMetadata(sessionId, { title: appliedTitle })

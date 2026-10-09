@@ -2,7 +2,6 @@ export interface EmployeeTaskReferenceShape {
   delegation: {
     employeeId: string;
     employeeTaskId: string;
-    workspaceId: string;
     originSessionId: string;
     requestId?: string;
     canonicalTicketId?: string;
@@ -122,7 +121,6 @@ export function findRecentDuplicateCreation<T extends EmployeeTaskReferenceShape
   references: readonly T[],
   input: {
     employeeId: string;
-    workspaceId: string;
     originSessionId: string;
     requestId: string;
     name: string;
@@ -134,7 +132,6 @@ export function findRecentDuplicateCreation<T extends EmployeeTaskReferenceShape
       const reference = candidate.reference;
       const updatedAt = Date.parse(reference.updatedAt);
       return (
-        reference.delegation.workspaceId === input.workspaceId &&
         reference.delegation.originSessionId === input.originSessionId &&
         reference.delegation.requestId === input.requestId &&
         Number.isFinite(updatedAt) &&

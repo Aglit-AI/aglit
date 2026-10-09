@@ -55,11 +55,12 @@ export async function listManagedEmployees(
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, {}, context);
   if (!workspace.workspaceId) throw new Error('Employee discovery requires a company pack');
-  if (workspace.workspaceIdSource !== 'session') {
-    throw new Error('Employee discovery requires the existing authenticated team session');
-  }
   const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
+  const assignments = await getManagedWorkspaceDeviceAssignments(
+    storage,
+    workspace.workspaceId,
+    sourceDeviceId
+  );
   if (assignments.length === 0)
     return { success: true, action: 'list', self: null, employees: [], teammates: [] };
   const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
@@ -112,7 +113,6 @@ export async function listManagedEmployees(
         filename.slice(0, -5)
       );
       if (
-        reference.delegation.workspaceId !== workspace.workspaceId ||
         reference.delegation.managerEmployeeId !== self.employeeId ||
         reference.delegation.sourceDeviceId !== sourceDeviceId
       )
@@ -171,7 +171,6 @@ export async function listManagedEmployees(
               .filter(
                 reference =>
                   reference.delegation.employeeId === report.employeeId &&
-                  reference.delegation.workspaceId === workspace.workspaceId &&
                   reference.delegation.managerEmployeeId === self.employeeId
               )
               .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -224,7 +223,11 @@ export async function getManagedEmployeeComputerLoad(
   const workspace = await resolveWorkspaceScope(storage, {}, context);
   if (!workspace.workspaceId) throw new Error('Employee load requires a company pack');
   const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
+  const assignments = await getManagedWorkspaceDeviceAssignments(
+    storage,
+    workspace.workspaceId,
+    sourceDeviceId
+  );
   const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   if (!self) throw new Error('The current agent is not assigned to this employee laptop');
   const employee = assignments.find(

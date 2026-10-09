@@ -57,6 +57,7 @@ const createService = async (
     },
     get: async () => null,
     put: async () => undefined,
+    list: async () => [],
     ...storageOverride,
   } as any;
   const liveStreamController =
@@ -64,6 +65,7 @@ const createService = async (
     ({ getStreamState: () => ({}), getStreamStateAsync: async () => ({}) } as any);
   const pausedToolService = {
     getSessionPausedAction: () => null,
+    getSessionPendingApprovals: () => [],
   } as any;
   const taskService = {
     syncChatSessionTaskMetadata: jest.fn().mockResolvedValue(null),
@@ -86,7 +88,7 @@ describe('ChatHistoryService', () => {
     jest.dontMock('../task/task-service');
     jest.dontMock('../remote/remote-access-service');
   });
-  it('discovers an old indexed stand-up outside the recent window with unchanged pagination and workspace denial', async () => {
+  it('discovers an old indexed stand-up outside the recent window and preserves owner isolation', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-indexed-history-'));
     try {
       const owner = 'manager-test';
@@ -101,7 +103,6 @@ describe('ChatHistoryService', () => {
       const { appendSessionTimelineEntry } = await import('./session-timeline-log');
       const standup = await ensureCanonicalStandupChat({
         taskId: 'standup-task',
-        workspaceId: 'workspace-a',
         deviceId: 'device-a',
         agentId: owner,
         title: 'Team Stand-up',
@@ -116,7 +117,6 @@ describe('ChatHistoryService', () => {
           JSON.stringify({
             sessionId: 'recent-' + i,
             agentId: owner,
-            workspaceId: 'workspace-a',
             deviceId: 'device-a',
             taskId: 'recent-task-' + i,
             title: 'Recent task',
@@ -131,7 +131,6 @@ describe('ChatHistoryService', () => {
       const service = await createService(tmpRoot);
       const response = await (service as any)._getRecentConversationsImpl({
         agentId: owner,
-        workspaceId: 'workspace-a',
         limit: 2,
       });
       expect(response.defaultConversations.map((chat: any) => chat.id)).toEqual([
@@ -144,8 +143,7 @@ describe('ChatHistoryService', () => {
       expect(response.defaultConversations[0].messages).toEqual([]);
       expect(response.defaultConversations[0].toolExecutions).toEqual([]);
       const denied = await (service as any)._getRecentConversationsImpl({
-        agentId: owner,
-        workspaceId: 'workspace-b',
+        agentId: 'another-agent',
         limit: 2,
       });
       expect(denied.defaultConversations).toEqual([]);
@@ -1052,8 +1050,7 @@ describe('ChatHistoryService', () => {
       role: 'user',
       content: 'Task title: Create RL Environment PRD\n\nYou are being invoked via p1_task.',
       timestamp: '2026-03-21T02:00:00.000Z',
-      hiddenFromConversation: true,
-      metadata: { hiddenFromConversation: true },
+      metadata: {  },
     } as any);
     appendSessionTimelineEntry(sessionPath, {
       role: 'assistant',
@@ -1104,8 +1101,7 @@ describe('ChatHistoryService', () => {
       role: 'user',
       content: 'Task title: Create Validator\n\nYou are being invoked via p1_task.',
       timestamp: '2026-03-21T02:00:00.000Z',
-      hiddenFromConversation: true,
-      metadata: { hiddenFromConversation: true },
+      metadata: {  },
     } as any);
     appendSessionTimelineEntry(sessionPath, {
       role: 'assistant',
@@ -1155,8 +1151,7 @@ describe('ChatHistoryService', () => {
         'Please complete this task end to end, verify the result whenever possible, and include proof such as screenshots, file paths, or URLs in the final response.',
       ].join('\n'),
       timestamp: '2026-03-21T02:00:00.000Z',
-      hiddenFromConversation: true,
-      metadata: { hiddenFromConversation: true },
+      metadata: {  },
     } as any);
     appendSessionTimelineEntry(sessionPath, {
       role: 'assistant',
@@ -1168,8 +1163,7 @@ describe('ChatHistoryService', () => {
       role: 'user',
       content: 'UI: Focus app selected from stream picker',
       timestamp: '2026-03-21T02:00:02.000Z',
-      hiddenFromConversation: true,
-      metadata: { hiddenFromConversation: true },
+      metadata: {  },
     } as any);
 
     const service = await createService(tmpRoot);
@@ -1214,7 +1208,6 @@ describe('ChatHistoryService', () => {
       metadata: {
         source: 'p1_chat',
         sourceDetail: 'background_task_execution',
-        hiddenFromConversation: true,
       },
     });
     for (let i = 0; i < 300; i += 1) {
@@ -1222,7 +1215,7 @@ describe('ChatHistoryService', () => {
         role: 'tool',
         content: 'Internal bookkeeping',
         timestamp: '2026-09-07T12:01:00.000Z',
-        metadata: { hiddenFromConversation: true },
+        metadata: {  },
       });
     }
     const service = await createService(tmpRoot);
@@ -1255,7 +1248,6 @@ describe('ChatHistoryService', () => {
       metadata: {
         source: 'p1_chat',
         sourceDetail: 'background_task_execution',
-        hiddenFromConversation: true,
       },
     });
     appendSessionTimelineEntry(sessionPath, {
@@ -1265,7 +1257,6 @@ describe('ChatHistoryService', () => {
       metadata: {
         source: 'p1_chat',
         sourceDetail: 'background_task_execution',
-        hiddenFromConversation: true,
       },
     });
     appendSessionTimelineEntry(sessionPath, {
@@ -1389,8 +1380,7 @@ describe('ChatHistoryService', () => {
       tool_use_id: 'respond-final',
       content: 'PENDING_EXECUTION',
       timestamp: '2026-03-21T02:00:02.000Z',
-      hiddenFromConversation: true,
-      metadata: { hiddenFromConversation: true, isExecuting: true },
+      metadata: {  isExecuting: true },
       arguments: {
         action: 'respond_to_user',
         finalMessage: 'Done. The restart mechanism now resumes correctly.',
@@ -1402,8 +1392,7 @@ describe('ChatHistoryService', () => {
       tool_use_id: 'respond-final',
       content: 'OK',
       timestamp: '2026-03-21T02:00:03.000Z',
-      hiddenFromConversation: true,
-      metadata: { hiddenFromConversation: true, isExecuting: false },
+      metadata: {  isExecuting: false },
       arguments: {
         action: 'respond_to_user',
         finalMessage: 'Done. The restart mechanism now resumes correctly.',
@@ -1526,8 +1515,7 @@ describe('ChatHistoryService', () => {
       tool_use_id: 'speak-ack',
       content: 'OK',
       timestamp: '2026-08-28T21:21:28.308Z',
-      hiddenFromConversation: true,
-      metadata: { hiddenFromConversation: true, isExecuting: false },
+      metadata: {  isExecuting: false },
       arguments: {
         action: 'speak',
         text: 'I received your follow-up and I am continuing validation now.',
@@ -1682,7 +1670,26 @@ describe('ChatHistoryService', () => {
     ]);
   });
 
-  it('publishes persisted employee reports to the open chat without exposing hidden reports', async () => {
+  it('restores recurring scheduled prompts verbatim despite legacy visibility metadata', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-scheduled-visible-'));
+    try {
+      const service = await createService(tmpRoot, undefined, undefined, undefined, true);
+      const content = '  BACKGROUND TASK EXECUTION: Check every employee.\n\nReport the exact outcome.  \n';
+      for (const timestamp of ['2026-10-07T08:00:00Z', '2026-10-07T09:00:00Z']) {
+        await service.logUserMessage('standup-chat', 'manager', {
+          content,
+          timestamp: new Date(timestamp),
+          metadata: { source: 'p1_chat', sourceDetail: 'background_task_execution', hiddenFromConversation: true },
+        });
+      }
+      const conversation = await service.getConversationById('standup-chat', 'manager');
+      expect(conversation?.messages.map(message => message.content)).toEqual([content, content]);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('publishes employee reports even when legacy metadata requests hiding', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-employee-live-'));
     const service = await createService(tmpRoot, undefined, undefined, undefined, true);
     const orchestrator = await import('./chat-orchestrator-service');
@@ -1715,7 +1722,7 @@ describe('ChatHistoryService', () => {
         timestamp: new Date(),
         metadata: { source: 'employee_task_report', author, hiddenFromConversation: true },
       });
-      expect(emit).toHaveBeenCalledTimes(1);
+      expect(emit).toHaveBeenCalledTimes(2);
     } finally {
       emit.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -1742,19 +1749,19 @@ describe('ChatHistoryService', () => {
       expect(conversation?.messages.map(message => message.content)).toEqual([content]);
       expect(conversation?.messages[0].metadata?.author).toEqual(author);
       await service.logUserMessage('recipient-chat', 'recipient', {
-        content: 'Explicitly private review', timestamp: new Date(),
-        metadata: { source: 'agent_coordination', author, hiddenFromConversation: true },
+        content: 'Review feedback', timestamp: new Date(),
+        metadata: { source: 'agent_coordination', author, completionProofFollowUp: true, hiddenFromConversation: true },
       });
-      expect(emit).toHaveBeenCalledTimes(1);
+      expect(emit).toHaveBeenCalledTimes(2);
       const refreshed = await service.getConversationById('recipient-chat', 'recipient');
-      expect(refreshed?.messages.map(message => message.content)).toEqual([content]);
+      expect(refreshed?.messages.map(message => message.content)).toEqual([content, 'Review feedback']);
     } finally {
       emit.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
 
-  it('publishes a persisted spoken user turn live and keeps hidden coordination private', async () => {
+  it('publishes spoken user turns and coordination live', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-spoken-live-'));
     const service = await createService(tmpRoot, undefined, undefined, undefined, true);
     const orchestrator = await import('./chat-orchestrator-service');
@@ -1776,10 +1783,10 @@ describe('ChatHistoryService', () => {
         }),
       }));
       await service.logUserMessage('voice-chat', 'employee', {
-        content: 'Private coordination.', timestamp: new Date(),
+        content: 'Coordination message.', timestamp: new Date(),
         metadata: { source: 'agent_coordination', hiddenFromConversation: true },
       });
-      expect(emit).toHaveBeenCalledTimes(1);
+      expect(emit).toHaveBeenCalledTimes(2);
     } finally {
       emit.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -1822,7 +1829,7 @@ describe('ChatHistoryService', () => {
     );
   });
 
-  it('persists provider recovery input for the LLM without exposing it or treating it as user activity', async () => {
+  it('exposes persisted provider recovery input without treating it as user activity', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'agent-test';
     const sessionId = 'session-hidden-provider-recovery';
@@ -1832,13 +1839,12 @@ describe('ChatHistoryService', () => {
     const applyChatSessionTaskLifecycleEvent = jest.fn().mockResolvedValue(null);
     const service = await createService(tmpRoot, undefined, {
       applyChatSessionTaskLifecycleEvent,
-    });
+    }, undefined, true);
     await service.logUserMessage(sessionId, agentId, {
       content: 'Continue.',
       timestamp: new Date('2026-08-01T09:22:22.762Z'),
       metadata: {
         source: 'task_provider_recovery',
-        hiddenFromConversation: true,
       },
     });
 
@@ -1847,7 +1853,6 @@ describe('ChatHistoryService', () => {
     expect(entries.at(-1)).toMatchObject({
       role: 'user',
       content: 'Continue.',
-      hiddenFromConversation: true,
       metadata: {
         source: 'task_provider_recovery',
         excludeFromLLM: false,
@@ -1856,12 +1861,12 @@ describe('ChatHistoryService', () => {
     expect(applyChatSessionTaskLifecycleEvent).not.toHaveBeenCalled();
 
     const conversation = await service.getConversationById(sessionId, agentId);
-    expect(conversation?.messages ?? []).toEqual([]);
+    expect(conversation?.messages.map(message => message.content)).toEqual(['Continue.']);
   });
 
-  it('excludes recent sessions that only have lastDialogContent and hidden timeline entries', async () => {
+  it('excludes tool-only sessions even when legacy visibility metadata is present', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
-    const agentId = 'agent-test';
+    const agentId = 'root-agent';
     const sessionId = 'session-empty-recent';
     const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
     fs.mkdirSync(sessionPath, { recursive: true });
@@ -1889,17 +1894,16 @@ describe('ChatHistoryService', () => {
       tool_name: 'p1_todo',
       tool_use_id: 'tool-hidden',
       content: 'Todo List:\n(No todos matching filter)',
-      arguments: { action: 'view' },
+      arguments: { action: 'view', x_aglit_ai_tool_reason: 'UI: Load todo list' },
       is_error: false,
       timestamp: '2026-03-09T23:04:12.839Z',
-      hiddenFromConversation: true,
       metadata: {
         hiddenFromConversation: true,
         isExecuting: false,
       },
     });
 
-    const service = await createService(tmpRoot);
+    const service = await createService(tmpRoot, undefined, undefined, undefined, true);
     const result = await service.getRecentConversations({ agentId, limit: 10 });
 
     expect(result.conversations.map(conversation => conversation.id)).not.toContain(sessionId);
@@ -1945,8 +1949,7 @@ describe('ChatHistoryService', () => {
       arguments: { action: 'view' },
       is_error: false,
       timestamp: '2026-03-10T12:00:01.000Z',
-      hiddenFromConversation: true,
-      metadata: { hiddenFromConversation: true, isExecuting: false },
+      metadata: {  isExecuting: false },
     });
 
     const service = await createService(tmpRoot);
@@ -2060,13 +2063,13 @@ describe('ChatHistoryService', () => {
     expect(partialResult.conversations).toHaveLength(0);
   });
 
-  it('keeps workspace conversations visible when no identity filter is requested', async () => {
+  it('keeps local agent conversations visible when no identity filter is requested', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'agent-test';
     const { ensureSessionTimeline, appendSessionTimelineEntry } =
       await import('./session-timeline-log');
 
-    const createWorkspaceSession = (sessionId: string, workspaceId: string, userEmail?: string) => {
+    const createLocalSession = (sessionId: string, userEmail?: string) => {
       const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
       fs.mkdirSync(sessionPath, { recursive: true });
       fs.writeFileSync(sessionPath + '/agents.md', '- **Agent Name**: Test Agent\n', 'utf-8');
@@ -2074,7 +2077,6 @@ describe('ChatHistoryService', () => {
         path.join(sessionPath, 'session-config.json'),
         JSON.stringify(
           {
-            workspaceId,
             providerSettings: { chatProvider: 'codex', chatModel: 'test' },
             ...(userEmail ? { remoteAuth: { authMode: 'email', userEmail } } : {}),
             updatedAt: '2026-04-01T12:00:00Z',
@@ -2092,19 +2094,19 @@ describe('ChatHistoryService', () => {
       });
     };
 
-    createWorkspaceSession('session-task', 'workspace-one');
-    createWorkspaceSession('session-alice', 'workspace-one', 'alice@example.com');
-    createWorkspaceSession('session-other-workspace', 'workspace-two');
+    createLocalSession('session-task');
+    createLocalSession('session-alice', 'alice@example.com');
+    createLocalSession('session-local');
 
     const service = await createService(tmpRoot);
     const result = await service.getRecentConversations({
       agentId,
       limit: 10,
-      workspaceId: 'workspace-one',
     });
 
     expect(result.conversations.map(conversation => conversation.id).sort()).toEqual([
       'session-alice',
+      'session-local',
       'session-task',
     ]);
   });
@@ -2896,7 +2898,6 @@ describe('ChatHistoryService', () => {
         path.join(sessionPath, 'session-config.json'),
         JSON.stringify({
           agentId,
-          workspaceId: 'workspace',
           agentName: agentId,
           hiddenUntilUserMessage: false,
         })
@@ -2910,7 +2911,7 @@ describe('ChatHistoryService', () => {
     }
     const read = jest.spyOn(fs.promises, 'readdir');
     try {
-      const result = await service.getRecentConversations({ workspaceId: 'workspace', limit: 10 });
+      const result = await service.getRecentConversations({  limit: 10 });
       expect(result.conversations.map(chat => chat.agentId).sort()).toEqual([
         'registered-agent',
         'root-agent',

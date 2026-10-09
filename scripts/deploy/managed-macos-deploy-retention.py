@@ -16,6 +16,8 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
+import urllib.parse
 
 
 GENERATION = re.compile(r"deploy-\d{8}-\d{6}-[A-Za-z0-9._-]+$")
@@ -190,12 +192,412 @@ def immutable_generation_id(root, app_path):
     return None
 
 
+def signed_bundle_identity(app):
+    subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)],
+                   capture_output=True, text=True, check=True, timeout=120)
+    result = subprocess.run(['/usr/bin/codesign', '-d', '--verbose=4', str(app)],
+                            capture_output=True, text=True, check=True, timeout=30)
+    fields = dict(line.split('=', 1) for line in result.stderr.splitlines() if '=' in line)
+    if fields.get('TeamIdentifier') != '8DVJD3J343' or not fields.get('CDHash'):
+        raise RuntimeError('Recovery payload does not have the managed signing identity')
+    return {'cdHash': fields['CDHash'], 'archiveSha256': file_digest(
+        app / 'Contents/Resources/app.asar')}
+
+
+def controller_bundle_identity(app):
+    """Bind a signed controller copy to its actual owner, service and worker bytes."""
+    app = Path(app)
+    archive = app / 'Contents/Resources/app.asar'
+    if (not app.is_absolute() or app.resolve() != app or archive.resolve() != archive
+            or not archive.is_file() or archive.stat().st_size == 0):
+        raise RuntimeError('Controller source archive is missing or symlinked')
+    identity = signed_bundle_identity(app)
+    roots = [app / 'Contents/Resources' / name / 'dist-electron/desktop-app'
+             for name in ('app.asar.unpacked', 'app')]
+    artifact_root = next((p for p in roots if (p / 'build-info.json').is_file()), None)
+    if artifact_root is None:
+        raise RuntimeError('Controller source manifest is unavailable')
+    manifest = artifact_root / 'build-info.json'
+    if manifest.resolve() != manifest:
+        raise RuntimeError('Controller manifest must not contain symlink ancestors')
+    build = json.loads(manifest.read_bytes())
+    if (not build.get('buildId') or not build.get('fingerprint')
+            or not re.fullmatch(r'[0-9a-f]{40}', str(build.get('gitCommit', '')))
+            or build.get('dirty') is not False or not isinstance(build.get('files'), list)):
+        raise RuntimeError('Controller source manifest is incomplete or dirty')
+    for name in ('electron/runtime-supervisor.js', 'electron/runtime-generation-supervisor.js',
+                 'api/src/services/core/sqlite-storage-worker.cjs',
+                 'api/src/services/core/sqlite-task-list-index.cjs'):
+        entries = [entry for entry in build['files']
+                   if isinstance(entry, dict) and entry.get('path') == name]
+        artifact = artifact_root / name
+        if (len(entries) != 1 or artifact.resolve() != artifact or not artifact.is_file()
+                or file_digest(artifact) != entries[0].get('sha256')):
+            raise RuntimeError('Controller artifact manifest mismatch: ' + name)
+    return {**identity, 'manifestSha256': file_digest(manifest)}
+
+
+def clone_controller_bundle(source, destination):
+    # Same-volume APFS cloning preserves the signed bundle without an extra full copy.
+    subprocess.run(['/bin/cp', '-cR', str(source), str(destination)],
+                   capture_output=True, text=True, check=True, timeout=900)
+
+
+def prepare_controller_payload(root, source, *, verify=controller_bundle_identity,
+                               copy=clone_controller_bundle):
+    """Prepare an immutable controller owner outside disposable serving generations.
+
+    Caller holds the retention lock. This never restarts an owner, changes a launcher,
+    clears sessions/approvals, removes source generations or finalizes cleanup.
+    """
+    root, source = Path(root).absolute(), Path(source)
+    if root.resolve() != root or source.resolve() != source or not source.is_dir():
+        raise RuntimeError('Controller payload requires canonical source and storage')
+    if contains_session_data(source):
+        raise RuntimeError('Controller source contains session data; refusing runtime copy')
+    identity = verify(source)
+    digest = identity.get('manifestSha256', '')
+    if not re.fullmatch(r'[0-9a-f]{64}', digest):
+        raise RuntimeError('Controller manifest identity is invalid')
+    directory = root / 'controllers' / digest
+    if directory.resolve() != directory:
+        raise RuntimeError('Controller storage must not contain symlink ancestors')
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    destination = directory / 'Aglit AI.app'
+    if directory.exists():
+        if verify(destination) != identity or verify(source) != identity:
+            raise RuntimeError('Existing controller payload differs from verified source')
+        return str(destination)
+    temporary = directory.with_name('.copy-' + digest + '-' + str(os.getpid()))
+    if temporary.exists() or temporary.is_symlink():
+        raise RuntimeError('Controller copy already exists; inspect before retrying')
+    temporary.mkdir()
+    try:
+        copied = temporary / 'Aglit AI.app'
+        copy(source, copied)
+        if verify(copied) != identity or verify(source) != identity:
+            raise RuntimeError('Controller payload changed during copy')
+        os.rename(temporary, directory)
+    finally:
+        if temporary.exists():
+            shutil.rmtree(temporary)
+    return str(destination)
+
+
+def read_supervisor_status(port):
+    config = json.loads((Path.home() / 'Library/Application Support/Aglit AI/ipc/sdk-ipc.json').read_text())
+    token = config.get('token')
+    base = config.get('httpBaseUrl') or ''
+    parsed = urllib.parse.urlparse(base)
+    if (not token or parsed.scheme != 'http'
+            or parsed.hostname not in ('127.0.0.1', 'localhost', '::1')
+            or parsed.username or parsed.password or parsed.query or parsed.fragment):
+        raise RuntimeError('Local authenticated supervisor transport is unavailable')
+    request = urllib.request.Request(urllib.parse.urljoin(base, '__aglit/deploy/status'),
+                                    headers={'x-aglit-sdk-authorization': token})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        return json.load(response)
+
+
+def recover_stale_markers(root, slug, app_path, status, expected_id, *,
+                          get_status, verify=signed_bundle_identity):
+    """Recover deleted legacy markers using a verified copy of the healthy active app.
+
+    This changes restart metadata only. It never signals a process, deletes a generation,
+    clears a pin or substitutes a pending cleanup receipt. Caller holds the retention lock.
+    """
+    root, app_path = Path(root).absolute(), Path(app_path)
+    verified_cleanup(status, expected_id, app_path)
+    if (root.resolve() != root or not re.fullmatch(r'[A-Za-z0-9._-]+', slug)):
+        raise RuntimeError('Marker recovery requires canonical storage and marker scope')
+    markers = [root / group / (slug + '.app-path') for group in ('current', 'rollback')]
+    stale = []
+    disappeared_ids = set()
+    deleted_marker = False
+    for marker in markers:
+        if marker.is_symlink() or marker.parent.resolve() != marker.parent:
+            raise RuntimeError('Recovery markers must not contain symlinks')
+        if marker.exists():
+            previous = Path(marker.read_text().strip())
+            if previous.exists():
+                continue
+            previous_id = immutable_generation_id(root, previous)
+            if not previous_id:
+                raise RuntimeError('Missing marker is not an immutable managed generation')
+            disappeared_ids.add(previous_id)
+            deleted_marker = True
+        stale.append(marker)
+    # First-time installs and a valid independent rollback use the existing writer.
+    # Recovery is only for previously recorded payloads that have actually disappeared.
+    if not deleted_marker or markers[1] not in stale:
+        return None
+    if not disappeared_ids.issubset(verified_cleanup(status, expected_id, app_path)):
+        raise RuntimeError('Disappeared marker lacks exact verified retirement evidence')
+    active = status['supervisor']['generations'][expected_id]
+    health = active.get('lastHealth') or {}
+    if (immutable_generation_id(root, app_path) != expected_id
+            or app_path.resolve() != app_path
+            or any(health.get(key) is not True for key in ('ok', 'mainOk', 'remoteOk'))):
+        raise RuntimeError('Marker recovery requires the exact healthy immutable active app')
+    def assert_current():
+        fresh = get_status()
+        retired = verified_cleanup(fresh, expected_id, app_path)
+        if not disappeared_ids.issubset(retired):
+            raise RuntimeError('Disappeared marker lacks exact verified retirement evidence')
+        health = fresh['supervisor']['generations'][expected_id].get('lastHealth') or {}
+        if any(health.get(key) is not True for key in ('ok', 'mainOk', 'remoteOk')):
+            raise RuntimeError('Active recovery source is no longer healthy')
+    assert_current()
+    identity = verify(app_path)
+    recovery = root / 'recovery' / expected_id
+    if recovery.resolve() != recovery:
+        raise RuntimeError('Recovery storage must not contain symlink ancestors')
+    recovery.mkdir(parents=True, exist_ok=True)
+    snapshot = recovery / 'Aglit AI.app'
+    if snapshot.is_symlink():
+        raise RuntimeError('Recovery payload must not be a symlink')
+    if not snapshot.exists():
+        temporary = recovery / ('.copy-' + str(os.getpid()))
+        if temporary.exists() or temporary.is_symlink():
+            raise RuntimeError('Recovery copy is already present; inspect it before retrying')
+        try:
+            shutil.copytree(app_path, temporary, symlinks=True)
+            if verify(temporary) != identity or verify(app_path) != identity:
+                raise RuntimeError('Recovery payload changed while copying')
+            os.rename(temporary, snapshot)
+        finally:
+            if temporary.exists():
+                shutil.rmtree(temporary)
+    if verify(snapshot) != identity:
+        raise RuntimeError('Existing recovery payload differs from the active app')
+    assert_current()
+    atomic_write(recovery / 'receipt.json', json.dumps(
+        {'generationId': expected_id, 'sourceAppPath': str(app_path), **identity}).encode())
+    # Commit independent rollback first. These are individually atomic writes, not
+    # a cross-file transaction: a failure leaves current unchanged and rollback safe.
+    # The ordinary writer validates this rollback and can finish current on retry.
+    for marker in reversed(stale):
+        assert_current()
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        target = app_path if marker.parent.name == 'current' else snapshot
+        atomic_write(marker, (str(target) + '\n').encode())
+    return str(snapshot)
+
+
+def repair_missing_rollback(root, slug, status, expected_id, *,
+                            get_status, verify=signed_bundle_identity):
+    """Restore only an independently signed restart copy; never finalize promotion.
+
+    A historical receipt may verify this one deleted payload while other retirements
+    remain pending. Current, cleanup receipts, processes and generations are untouched.
+    Caller holds the retention lock and supplies authenticated live status.
+    """
+    root = Path(root).absolute()
+    if root.resolve() != root or not re.fullmatch(r'[A-Za-z0-9._-]+', slug):
+        raise RuntimeError('Rollback repair requires canonical storage and marker scope')
+    rollback = root / 'rollback' / (slug + '.app-path')
+    if rollback.is_symlink() or rollback.parent.resolve() != rollback.parent or not rollback.is_file():
+        raise RuntimeError('Rollback repair requires an existing regular marker')
+    original = rollback.read_bytes()
+    missing = Path(original.decode().strip())
+    missing_id = immutable_generation_id(root, missing)
+    if (not missing_id or missing.parent.exists() or missing.parent.is_symlink()
+            or missing.parent.parent.resolve() != missing.parent.parent):
+        raise RuntimeError('Rollback payload is not an entirely disappeared immutable generation')
+
+    def assert_source(value):
+        supervisor = (value or {}).get('supervisor') or {}
+        generations = supervisor.get('generations') or {}
+        active = generations.get(expected_id) or {}
+        app = Path(active.get('appPath') or '')
+        health = active.get('lastHealth') or {}
+        if (supervisor.get('activeGenerationId') != expected_id or active.get('status') != 'ready'
+                or not immutable_generation_id(root, app) or app.resolve() != app
+                or any(health.get(key) is not True for key in ('ok', 'mainOk', 'remoteOk'))):
+            raise RuntimeError('Rollback repair requires the exact healthy immutable active app')
+        proved = any(
+            missing_id in (generation.get('deployCleanup') or {}).get('generationIds', [])
+            and missing_id in (generation.get('deployCleanup') or {}).get('verifiedGenerationIds', [])
+            for generation in generations.values())
+        if not proved:
+            raise RuntimeError('Disappeared rollback lacks verified retirement evidence')
+        if rollback.read_bytes() != original or missing.parent.exists() or missing.parent.is_symlink():
+            raise RuntimeError('Rollback state changed during repair')
+        return app
+
+    app = assert_source(status)
+    if assert_source(get_status()) != app:
+        raise RuntimeError('Active recovery source changed')
+    identity = verify(app)
+    generation_id = immutable_generation_id(root, app)
+    recovery = root / 'recovery' / generation_id
+    if recovery.resolve() != recovery:
+        raise RuntimeError('Recovery storage must not contain symlink ancestors')
+    recovery.mkdir(parents=True, exist_ok=True)
+    snapshot = recovery / 'Aglit AI.app'
+    if snapshot.is_symlink():
+        raise RuntimeError('Recovery payload must not be a symlink')
+    if not snapshot.exists():
+        temporary = recovery / ('.copy-' + str(os.getpid()))
+        if temporary.exists() or temporary.is_symlink():
+            raise RuntimeError('Recovery copy already exists; inspect before retrying')
+        try:
+            shutil.copytree(app, temporary, symlinks=True)
+            if verify(temporary) != identity or verify(app) != identity:
+                raise RuntimeError('Recovery payload changed while copying')
+            os.rename(temporary, snapshot)
+        finally:
+            if temporary.exists():
+                shutil.rmtree(temporary)
+    if verify(snapshot) != identity or assert_source(get_status()) != app:
+        raise RuntimeError('Recovery source or signed snapshot changed')
+    atomic_write(recovery / 'receipt.json', json.dumps({
+        'generationId': generation_id, 'sourceGenerationId': expected_id,
+        'sourceAppPath': str(app), 'replacedRollbackGenerationId': missing_id,
+        **identity}).encode())
+    if assert_source(get_status()) != app or verify(app) != identity:
+        raise RuntimeError('Active recovery source changed before marker commit')
+    atomic_write(rollback, (str(snapshot) + '\n').encode())
+    return str(snapshot)
+
+
+def record_routed_current(root, slug, app_path, expected_id, *, get_status,
+                          prepare=prepare_controller_payload):
+    """Persist a routed launch without waiting for health or retirement maintenance."""
+    root, app = Path(root).absolute(), Path(app_path)
+    if (root.resolve() != root or not re.fullmatch(r'[A-Za-z0-9._-]+', slug)
+            or immutable_generation_id(root, app) != expected_id or app.resolve() != app):
+        raise RuntimeError('Routed selection requires canonical generation and marker scope')
+    current = root / 'current' / (slug + '.app-path')
+    rollback = root / 'rollback' / (slug + '.app-path')
+    for marker in (current, rollback):
+        if marker.is_symlink() or marker.parent.resolve() != marker.parent:
+            raise RuntimeError('Routed markers must not contain symlinks')
+        marker.parent.mkdir(parents=True, exist_ok=True)
+    original = current.read_bytes() if current.exists() else None
+    def assert_routed():
+        status = get_status().get('supervisor') or {}
+        active = (status.get('generations') or {}).get(expected_id) or {}
+        if (status.get('activeGenerationId') != expected_id or active.get('appPath') != str(app)
+                or active.get('status') in ('stopped', 'failed')):
+            raise RuntimeError('Requested generation is not the actual routed launch')
+        if (current.read_bytes() if current.exists() else None) != original:
+            raise RuntimeError('Current restart marker changed during launch recording')
+    assert_routed()
+    previous = Path(original.decode().strip()) if original else app
+    if previous != app and not immutable_generation_id(root, previous):
+        raise RuntimeError('Previous restart selection is not an immutable managed generation')
+    # A stable independently verified copy remains usable after retired directories disappear.
+    restart = prepare(root, previous if previous.exists() else app)
+    assert_routed()
+    atomic_write(rollback, (str(restart) + '\n').encode())
+    atomic_write(current, (str(app) + '\n').encode())
+    return str(restart)
+
+
+def reconcile_missing_legacy_markers(root, slug, status, expected_id, *,
+                                     get_status, verify=signed_bundle_identity):
+    """Repair absent historical restart selections after an exact completed promotion.
+
+    Historical retirement receipts may no longer exist. This explicit maintenance
+    operation only repairs markers for entirely absent immutable bundles; it never
+    deletes a payload, changes cleanup receipts or retires a process.
+    """
+    root = Path(root).absolute()
+    if root.resolve() != root or not re.fullmatch(r'[A-Za-z0-9._-]+', slug):
+        raise RuntimeError('Legacy reconciliation requires canonical marker scope')
+    active = (status.get('supervisor') or {}).get('generations', {}).get(expected_id) or {}
+    app = Path(active.get('appPath') or '')
+    originals = {}
+    absent = set()
+    for group in ('current', 'rollback'):
+        marker = root / group / (slug + '.app-path')
+        if marker.is_symlink() or marker.parent.resolve() != marker.parent or not marker.is_file():
+            raise RuntimeError('Legacy reconciliation requires existing regular markers')
+        originals[marker] = marker.read_bytes()
+        payload = Path(originals[marker].decode().strip())
+        if payload.exists():
+            if group == 'current' and payload != app:
+                raise RuntimeError('Legacy current selection still exists; use normal promotion')
+            if group == 'rollback':
+                validate_rollback_payload(root, marker, app, set())
+            continue
+        if (not immutable_generation_id(root, payload) or payload.parent.exists()
+                or payload.parent.is_symlink() or payload.parent.parent.resolve() != payload.parent.parent):
+            raise RuntimeError('Legacy payload is not an entirely absent immutable generation')
+        absent.add(marker)
+
+    def assert_source(value):
+        verified_cleanup(value, expected_id, app)
+        generation = value['supervisor']['generations'][expected_id]
+        health = generation.get('lastHealth') or {}
+        if (immutable_generation_id(root, app) != expected_id or app.resolve() != app
+                or any(health.get(key) is not True for key in ('ok', 'mainOk', 'remoteOk'))):
+            raise RuntimeError('Legacy reconciliation requires the exact healthy immutable active app')
+        for marker, original in originals.items():
+            if marker.is_symlink() or marker.read_bytes() != original:
+                raise RuntimeError('Legacy marker changed during reconciliation')
+            payload = Path(original.decode().strip())
+            if marker in absent and (payload.exists() or payload.parent.exists()):
+                raise RuntimeError('Legacy payload reappeared during reconciliation')
+    assert_source(status)
+    assert_source(get_status())
+    identity = verify(app)
+    rollback = root / 'rollback' / (slug + '.app-path')
+    if not Path(originals[rollback].decode().strip()).exists():
+        identity = verify(app)
+        recovery = root / 'recovery' / expected_id
+        if recovery.resolve() != recovery:
+            raise RuntimeError('Recovery storage must not contain symlinks')
+        recovery.mkdir(parents=True, exist_ok=True)
+        snapshot = recovery / 'Aglit AI.app'
+        if snapshot.is_symlink():
+            raise RuntimeError('Recovery payload must not be a symlink')
+        if not snapshot.exists():
+            temporary = recovery / ('.copy-' + str(os.getpid()))
+            if temporary.exists() or temporary.is_symlink():
+                raise RuntimeError('Recovery copy already exists')
+            try:
+                shutil.copytree(app, temporary, symlinks=True)
+                if verify(temporary) != identity or verify(app) != identity:
+                    raise RuntimeError('Signed recovery source changed')
+                os.rename(temporary, snapshot)
+            finally:
+                if temporary.exists():
+                    shutil.rmtree(temporary)
+        if verify(snapshot) != identity or verify(app) != identity:
+            raise RuntimeError('Independent signed recovery payload failed verification')
+        assert_source(get_status())
+        atomic_write(recovery / 'receipt.json', json.dumps({
+            'generationId': expected_id, 'sourceGenerationId': expected_id,
+            'sourceAppPath': str(app), 'legacyMarkerReconciliation': True, **identity}).encode())
+        assert_source(get_status())
+        atomic_write(rollback, (str(snapshot) + '\n').encode())
+        originals[rollback] = rollback.read_bytes()
+        absent.discard(rollback)
+    assert_source(get_status())
+    atomic_write(root / 'current' / (slug + '.app-path'), (str(app) + '\n').encode())
+    return str(app)
+
+
 def validate_rollback_payload(root, rollback, app_path, retired_ids):
     if not rollback.is_file() or rollback.is_symlink():
         raise RuntimeError("Independent verified rollback marker is missing or invalid")
     payload = Path(rollback.read_text().strip())
     generation_id = immutable_generation_id(root, payload)
     archive = payload / "Contents/Resources/app.asar"
+    recovery_root = root / 'recovery'
+    if payload.parent.parent == recovery_root and GENERATION.fullmatch(payload.parent.name):
+        receipt = payload.parent / 'receipt.json'
+        if (payload.name != 'Aglit AI.app' or payload.resolve() != payload
+                or receipt.is_symlink() or not receipt.is_file()):
+            raise RuntimeError('Independent recovery payload is invalid')
+        saved = json.loads(receipt.read_text())
+        identity = signed_bundle_identity(payload)
+        if (saved.get('generationId') != payload.parent.name
+                or any(saved.get(key) != value for key, value in identity.items())):
+            raise RuntimeError('Independent recovery payload failed verification')
+        return
     if (not generation_id or payload == app_path or generation_id in retired_ids
             or payload.resolve() != payload or archive.resolve() != archive
             or not archive.is_file() or archive.stat().st_size == 0):
@@ -299,6 +701,45 @@ def current_references(root):
         if not archive.is_file() or archive.stat().st_size == 0:
             raise RuntimeError('Selected deployment archive is missing or empty: ' + str(archive))
         values.extend((value, str(Path(value).resolve())))
+    # A deliberately paused controller still needs its selected restart payload.
+    launcher = Path.home() / 'Library/LaunchAgents/ai.aglit.desktop.managed.plist'
+    if launcher.exists() or launcher.is_symlink():
+        if launcher.is_symlink() or launcher.resolve() != launcher:
+            raise RuntimeError('Controller launcher must not contain symlink ancestors')
+        configuration = plistlib.loads(launcher.read_bytes())
+        arguments = configuration.get('ProgramArguments') if isinstance(configuration, dict) else None
+        if (not isinstance(arguments, list) or not arguments
+                or not isinstance(arguments[0], str)):
+            raise RuntimeError('Controller launcher has no selected executable')
+        selected = Path(arguments[0])
+        if (not selected.is_absolute() or selected.parts[-3:] != ('Contents', 'MacOS', 'Aglit AI')
+                or selected.resolve() != selected or not selected.is_file()):
+            raise RuntimeError('Controller launcher selected executable is invalid or symlinked')
+        app = selected.parents[2]
+        if app.is_relative_to(root):
+            relative = app.relative_to(root).parts
+            known = (
+                len(relative) == 3 and relative[2] == 'Aglit AI.app'
+                and ((relative[0] == 'generations' and GENERATION.fullmatch(relative[1]))
+                     or (relative[0] == 'controllers' and re.fullmatch(r'[0-9a-f]{64}', relative[1])))
+            ) or (
+                len(relative) == 2 and relative[0] == 'backups'
+                and relative[1].startswith('Aglit AI-') and relative[1].endswith('.app')
+                and GENERATION.fullmatch(relative[1][len('Aglit AI-'):-len('.app')])
+            ) or (
+                len(relative) == 2 and relative[1] == 'Aglit AI.app'
+                and relative[0].endswith('.stage') and GENERATION.fullmatch(relative[0][:-len('.stage')])
+            )
+            if not known:
+                raise RuntimeError('Controller launcher selects an unknown managed bundle')
+        elif app.name != 'Aglit AI.app':
+            raise RuntimeError('Controller launcher selects an invalid canonical bundle')
+        archive = app / 'Contents/Resources/app.asar'
+        if (archive.resolve() != archive or not archive.is_file() or archive.stat().st_size == 0):
+            raise RuntimeError('Controller launcher selected archive is missing, empty or symlinked')
+        # Protect exactly the restart bundle, including legacy generations/backups
+        # when a genuine pause leaves no process inventory. Never protect the root.
+        values.append(str(selected))
     return "\n".join(values)
 
 
@@ -334,6 +775,18 @@ def prune(root, *, apply=False, keep=1, min_age_seconds=3600, homes=None,
     )
     newest = set(candidates[:keep]) if source_audit is None else set()
     if source_audit is not None or include_retired_artifacts:
+        controllers = root / 'controllers'
+        if controllers.resolve() != controllers:
+            raise RuntimeError('Controller storage must not contain symlink ancestors')
+        controller_candidates = sorted(
+            (p for p in controllers.iterdir()
+             if not p.is_symlink() and p.is_dir() and re.fullmatch(r'[0-9a-f]{64}', p.name)),
+            key=lambda p: p.stat().st_mtime, reverse=True,
+        ) if controllers.exists() else []
+        # Keep the newest prepared restart copy even before its launcher is committed.
+        # Older copies use the same launcher, live process/open-file and session guards.
+        newest.update(controller_candidates[:keep])
+        candidates.extend(controller_candidates)
         retained_paths = list(generations.iterdir()) + list((root / 'backups').glob('*')) + list(root.glob('deploy-*.stage'))
         if any(p.is_symlink() for p in retained_paths):
             raise RuntimeError('Symlinked retained artifact; refusing cleanup')
@@ -494,10 +947,19 @@ def scheduled_collection(root, collect):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--deploy-root", default="/Applications/.aglit-deploys")
+    parser.add_argument("--reconcile-missing-legacy-markers", action="store_true",
+                        help="Repair entirely absent historical restart selections after completed promotion")
+    parser.add_argument("--record-routed-app", help="Persist exact routed launch without waiting for cleanup")
     parser.add_argument("--record-current-app", help="Record an already verified promotion without pruning")
+    parser.add_argument('--prepare-controller-app', help='Verify and clone a stable controller outside serving generations')
     parser.add_argument("--slug", help="Guest marker slug for --record-current-app")
     parser.add_argument("--promotion-status-base64", help="Verified supervisor status for marker reconciliation")
     parser.add_argument("--expected-active-id", help="Exact requested generation for marker reconciliation")
+    parser.add_argument('--recover-stale-markers', action='store_true',
+                        help='Preserve a signed active recovery snapshot before repairing deleted markers')
+    parser.add_argument('--supervisor-port', type=int, default=49118)
+    parser.add_argument('--repair-missing-rollback', action='store_true',
+                        help='Restore only a signed rollback copy from authenticated live retirement evidence')
     parser.add_argument("--apply", action="store_true", help="Delete eligible bundles; default is dry run")
     parser.add_argument("--keep", type=int, default=1)
     parser.add_argument("--min-age-seconds", type=int, default=3600)
@@ -514,7 +976,36 @@ def main():
         help="Allow collection while the guest deploy lock is held (pre-stage reclaim only)",
     )
     args = parser.parse_args()
-    if args.promotion_status_base64 or args.expected_active_id:
+    if args.record_routed_app:
+        if (not args.slug or not args.expected_active_id or args.record_current_app
+                or args.promotion_status_base64 or args.recover_stale_markers or args.apply
+                or args.prepare_controller_app or args.repair_missing_rollback or args.scheduled
+                or args.during_deploy or args.demo_source_audit_base64 or args.include_retired_artifacts
+                or args.install_schedule_source_base64 or args.reconcile_missing_legacy_markers):
+            parser.error('Routed recording requires slug and exact active ID and cannot prune')
+    if args.reconcile_missing_legacy_markers:
+        if (not args.slug or not args.expected_active_id or args.record_current_app
+                or args.promotion_status_base64 or args.recover_stale_markers or args.apply
+                or args.prepare_controller_app or args.repair_missing_rollback or args.scheduled
+                or args.during_deploy or args.demo_source_audit_base64 or args.include_retired_artifacts
+                or args.install_schedule_source_base64):
+            parser.error("Legacy reconciliation requires slug and exact active ID and cannot prune")
+    if args.prepare_controller_app and any((args.record_current_app, args.slug,
+            args.promotion_status_base64, args.expected_active_id, args.recover_stale_markers,
+            args.repair_missing_rollback, args.apply, args.scheduled, args.during_deploy,
+            args.demo_source_audit_base64, args.include_retired_artifacts,
+            args.install_schedule_source_base64)):
+        parser.error('Controller preparation cannot promote, repair markers or prune')
+    if args.repair_missing_rollback:
+        if (not args.slug or not args.expected_active_id or args.record_current_app
+                or args.promotion_status_base64 or args.recover_stale_markers or args.apply
+                or args.scheduled or args.during_deploy or args.demo_source_audit_base64
+                or args.include_retired_artifacts or args.install_schedule_source_base64):
+            parser.error('Rollback-only repair requires slug and expected ID and cannot promote or prune')
+    if args.recover_stale_markers and not (args.record_current_app and args.promotion_status_base64
+                                          and args.expected_active_id):
+        parser.error('Marker recovery requires exact verified promotion status and current app')
+    if not (args.repair_missing_rollback or args.reconcile_missing_legacy_markers or args.record_routed_app) and (args.promotion_status_base64 or args.expected_active_id):
         if (not args.record_current_app or not args.promotion_status_base64
                 or not args.expected_active_id):
             parser.error("Promotion receipt and expected ID require --record-current-app and each other")
@@ -540,14 +1031,39 @@ def main():
         scheduled_collection(root, collect)
         return
     with (root / ".generation-retention.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(lock, fcntl.LOCK_EX if args.record_routed_app else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.record_routed_app:
+            print(json.dumps({'restartAppPath': record_routed_current(
+                root, args.slug, args.record_routed_app, args.expected_active_id,
+                get_status=lambda: read_supervisor_status(args.supervisor_port))}))
+            return
+        if args.reconcile_missing_legacy_markers:
+            get_status = lambda: read_supervisor_status(args.supervisor_port)
+            print(json.dumps({"reconciledAppPath": reconcile_missing_legacy_markers(
+                root, args.slug, get_status(), args.expected_active_id, get_status=get_status)}))
+            return
+        if args.prepare_controller_app:
+            print(json.dumps({'controllerAppPath': prepare_controller_payload(
+                root, args.prepare_controller_app)}))
+            return
         if args.record_current_app:
+            # Promotion still requires the original exact complete cleanup receipt.
             if not args.slug or args.apply or args.during_deploy or args.demo_source_audit_base64 or args.include_retired_artifacts:
                 parser.error("--record-current-app requires --slug and cannot prune")
             status = (json.loads(base64.b64decode(args.promotion_status_base64, validate=True))
                       if args.promotion_status_base64 else None)
+            if args.recover_stale_markers:
+                recover_stale_markers(root, args.slug, args.record_current_app,
+                                      status, args.expected_active_id,
+                                      get_status=lambda: read_supervisor_status(args.supervisor_port))
             record_current(root, args.slug, args.record_current_app,
                            promotion_status=status, expected_active_id=args.expected_active_id)
+            return
+        if args.repair_missing_rollback:
+            get_status = lambda: read_supervisor_status(args.supervisor_port)
+            snapshot = repair_missing_rollback(root, args.slug, get_status(),
+                                               args.expected_active_id, get_status=get_status)
+            print(json.dumps({'rollbackSnapshot': snapshot, 'promotionFinalized': False}))
             return
         source_audit = None
         if args.demo_source_audit_base64:

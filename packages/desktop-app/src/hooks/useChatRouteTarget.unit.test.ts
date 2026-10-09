@@ -3,7 +3,6 @@ import { useChatRouteTarget } from './useChatRouteTarget';
 import type { ChatRouteTarget } from '../utils/chatRouteTarget';
 
 const target = {
-  workspaceId: 'workspace-a',
   deviceId: 'employee',
   agentId: 'original-agent',
   sessionId: 'original-chat',
@@ -73,3 +72,167 @@ describe('useChatRouteTarget', () => {
     expect(apply).not.toHaveBeenCalled();
   });
 });
+
+const mobileState = (state: string) => {
+  (window as any).__AGLIT_MOBILE_APP_STATE__ = state;
+  window.dispatchEvent(new CustomEvent('aglitMobileAppStateChange', { detail: { state } }));
+};
+it('keeps an early failed read loading until bootstrap can provide authenticated context', async () => {
+  const resolve = jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(target);
+  const apply = jest.fn();
+  const hook = renderHook(
+    ({ authenticated }) =>
+      useChatRouteTarget('same-account-route', true, resolve, apply, !authenticated),
+    { initialProps: { authenticated: false } }
+  );
+  await act(async () => {});
+  expect(hook.result.current).toBe('loading');
+  expect(apply).not.toHaveBeenCalled();
+  hook.rerender({ authenticated: true });
+  await waitFor(() => expect(hook.result.current).toBe('ready'));
+  expect(apply).toHaveBeenCalledTimes(1);
+});
+
+it('retains a freshly authorized chat when authentication bootstrap completes', async () => {
+  const resolve = jest.fn(async () => target);
+  const apply = jest.fn();
+  const hook = renderHook(
+    ({ authenticated }) =>
+      useChatRouteTarget('same-account-route', true, resolve, apply, !authenticated),
+    { initialProps: { authenticated: false } }
+  );
+  await waitFor(() => expect(hook.result.current).toBe('ready'));
+  hook.rerender({ authenticated: true });
+  await act(async () => {});
+  expect(hook.result.current).toBe('ready');
+  expect(resolve).toHaveBeenCalledTimes(1);
+  expect(apply).toHaveBeenCalledTimes(1);
+});
+
+it('hides an authorized chat immediately if authentication is lost and requires another fresh read', async () => {
+  const resolve = jest
+    .fn()
+    .mockResolvedValueOnce(target)
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(null);
+  const apply = jest.fn();
+  const hook = renderHook(
+    ({ authenticated }) =>
+      useChatRouteTarget('same-account-route', true, resolve, apply, !authenticated),
+    { initialProps: { authenticated: true } }
+  );
+  await waitFor(() => expect(hook.result.current).toBe('ready'));
+  hook.rerender({ authenticated: false });
+  expect(hook.result.current).toBe('loading');
+  await act(async () => {});
+  hook.rerender({ authenticated: true });
+  await waitFor(() => expect(hook.result.current).toBe('unavailable'));
+  expect(resolve).toHaveBeenCalledTimes(3);
+  expect(apply).toHaveBeenCalledTimes(1);
+});
+
+it('bounds an early failed read if authenticated bootstrap never arrives', async () => {
+  jest.useFakeTimers();
+  try {
+    const resolve = jest.fn(async () => {
+      throw new Error('Credentials not restored');
+    });
+    const apply = jest.fn();
+    const hook = renderHook(() => useChatRouteTarget('cold', true, resolve, apply, true));
+    await act(async () => {});
+    expect(hook.result.current).toBe('loading');
+    act(() => jest.advanceTimersByTime(20_000));
+    expect(hook.result.current).toBe('unavailable');
+    expect(apply).not.toHaveBeenCalled();
+    hook.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+afterEach(() => {
+  delete (window as any).__AGLIT_MOBILE_APP_STATE__;
+});
+it('retries a failed original chat on native foreground without a reload', async () => {
+  const resolve = jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(target);
+  const apply = jest.fn();
+  const hook = renderHook(() => useChatRouteTarget('original-route', true, resolve, apply));
+  await waitFor(() => expect(hook.result.current).toBe('unavailable'));
+  act(() => mobileState('background'));
+  act(() => mobileState('active'));
+  await waitFor(() => expect(hook.result.current).toBe('ready'));
+  expect(resolve).toHaveBeenCalledTimes(2);
+  expect(apply).toHaveBeenCalledWith(target);
+});
+it('preserves a ready chat on resume and ignores duplicate active bridge updates', async () => {
+  const resolve = jest.fn(async () => target);
+  const apply = jest.fn();
+  const hook = renderHook(() => useChatRouteTarget('original-route', true, resolve, apply));
+  await waitFor(() => expect(hook.result.current).toBe('ready'));
+  act(() => mobileState('background'));
+  act(() => mobileState('active'));
+  act(() => mobileState('active'));
+  expect(hook.result.current).toBe('ready');
+  expect(resolve).toHaveBeenCalledTimes(1);
+});
+it('does not authorize a still-denied chat after foreground recovery', async () => {
+  const resolve = jest.fn(async () => null);
+  const apply = jest.fn();
+  const hook = renderHook(() => useChatRouteTarget('original-route', true, resolve, apply));
+  await waitFor(() => expect(hook.result.current).toBe('unavailable'));
+  act(() => mobileState('background'));
+  act(() => mobileState('active'));
+  await waitFor(() => expect(resolve).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(hook.result.current).toBe('unavailable'));
+  expect(apply).not.toHaveBeenCalled();
+});
+
+it('discards a suspended read when foreground starts a fresh read', async () => {
+  const old = deferred();
+  const resolve = jest
+    .fn()
+    .mockImplementationOnce(() => old.promise)
+    .mockResolvedValueOnce(target);
+  const apply = jest.fn();
+  const hook = renderHook(() => useChatRouteTarget('original-route', true, resolve, apply));
+  act(() => mobileState('background'));
+  act(() => mobileState('active'));
+  await waitFor(() => expect(hook.result.current).toBe('ready'));
+  await act(async () => old.finish(null));
+  expect(hook.result.current).toBe('ready');
+  expect(apply).toHaveBeenCalledTimes(1);
+});
+
+it('recovers when queued native background and foreground events arrive in one batch', async () => {
+  const resolve = jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(target);
+  const apply = jest.fn();
+  const hook = renderHook(() => useChatRouteTarget('original-route', true, resolve, apply));
+  await waitFor(() => expect(hook.result.current).toBe('unavailable'));
+  act(() => {
+    mobileState('background');
+    mobileState('active');
+  });
+  await waitFor(() => expect(hook.result.current).toBe('ready'));
+  expect(resolve).toHaveBeenCalledTimes(2);
+});
+
+it.each([true, false])(
+  'bounds a stalled route or missing bootstrap (ready=%s) and ignores a late result',
+  async ready => {
+    jest.useFakeTimers();
+    try {
+      const pending = deferred();
+      const resolve = jest.fn(() => pending.promise);
+      const apply = jest.fn();
+      const hook = renderHook(() => useChatRouteTarget('stalled-route', ready, resolve, apply));
+      expect(hook.result.current).toBe('loading');
+      act(() => jest.advanceTimersByTime(20_000));
+      expect(hook.result.current).toBe('unavailable');
+      await act(async () => pending.finish(target));
+      expect(hook.result.current).toBe('unavailable');
+      expect(apply).not.toHaveBeenCalled();
+      hook.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  }
+);

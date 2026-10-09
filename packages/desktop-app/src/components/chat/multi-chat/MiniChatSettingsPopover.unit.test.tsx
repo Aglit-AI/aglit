@@ -6,11 +6,12 @@ const mockExecute = jest.fn();
 const mockUpdate = jest.fn();
 const mockNavigate = jest.fn();
 let mockStreams: any = {};
+let mockKind = 'chat';
 jest.mock('../../../hooks/useChatSettingsIdentity', () => ({
   useChatSettingsIdentity: () => ({
-    kind: 'chat',
-    label: 'Chat',
-    settingsLabel: 'Chat settings',
+    kind: mockKind,
+    label: mockKind[0].toUpperCase() + mockKind.slice(1),
+    settingsLabel: `${mockKind[0].toUpperCase() + mockKind.slice(1)} settings`,
     taskId: '',
   }),
 }));
@@ -38,7 +39,13 @@ jest.mock('../../../stores/webChatDockStore', () => ({
   useWebChatDockStore: (selector: any) => selector({ updateChat: jest.fn() }),
 }));
 jest.mock('../../Dialog', () => ({
-  Dialog: ({ isOpen, children }: any) => (isOpen ? <div>{children}</div> : null),
+  Dialog: ({ isOpen, children, onClose }: any) =>
+    isOpen ? (
+      <div>
+        <button onClick={onClose}>Close settings</button>
+        {children}
+      </div>
+    ) : null,
 }));
 jest.mock('../../shared/SecureMedia', () => ({ SecureImage: () => null }));
 jest.mock('../TaskProjectSettingsCard', () => ({ TaskProjectSettingsCard: () => null }));
@@ -52,7 +59,9 @@ jest.mock('../dialog/ActivityStreamDialog', () => ({
       </div>
     ) : null,
 }));
-jest.mock('./ChatNameEditor', () => ({ ChatNameEditor: () => null }));
+jest.mock('./ChatNameEditor', () => ({
+  ChatNameEditor: () => <input aria-label="Contextual name" />,
+}));
 jest.mock('./streamAuditNavigation', () => ({
   openStreamAuditTarget: (input: any) => mockNavigate(input),
 }));
@@ -60,7 +69,6 @@ const chat = {
   sessionId: 'session',
   agentId: 'owner',
   deviceId: 'device',
-  workspaceId: 'workspace',
   title: 'Chat',
   participants: [],
 };
@@ -77,6 +85,7 @@ const open = () => {
 describe('chat approval settings', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockKind = 'chat';
     mockStreams = {};
     mockConversation = {
       agentId: 'owner',
@@ -85,6 +94,29 @@ describe('chat approval settings', () => {
     };
     mockExecute.mockResolvedValue({ success: true, data: { agent: {} } });
   });
+  it.each(['chat', 'task', 'project'])(
+    'opens %s naming in its contextual tab and resets on reopening',
+    async kind => {
+      mockKind = kind;
+      const label = kind[0].toUpperCase() + kind.slice(1);
+      const view = render(
+        <MiniChatSettingsPopover chat={chat} buttonClassName="">
+          {chat.title}
+        </MiniChatSettingsPopover>
+      );
+      fireEvent.click(view.getByRole('button', { name: `${label} settings` }));
+      expect(view.getByRole('button', { name: label })).toHaveAttribute('aria-current', 'page');
+      expect(view.getByRole('textbox', { name: 'Contextual name' })).toBeInTheDocument();
+      expect(view.queryByRole('button', { name: 'Name' })).not.toBeInTheDocument();
+      fireEvent.click(view.getByRole('button', { name: 'Participants' }));
+      expect(view.queryByRole('textbox', { name: 'Contextual name' })).not.toBeInTheDocument();
+      fireEvent.click(view.getByRole('button', { name: 'Close settings' }));
+      fireEvent.click(view.getByRole('button', { name: `${label} settings` }));
+      expect(view.getByRole('button', { name: label })).toHaveAttribute('aria-current', 'page');
+      expect(view.getByRole('textbox', { name: 'Contextual name' })).toBeInTheDocument();
+      await waitFor(() => expect(mockExecute).toHaveBeenCalled());
+    }
+  );
   it('opens chat settings from the title trigger', async () => {
     const view = render(
       <MiniChatSettingsPopover chat={chat} buttonClassName="">
@@ -106,7 +138,11 @@ describe('chat approval settings', () => {
       session: { tab: { streamId: 'tab', type: 'browser', displayName: 'Live tab', frames: [] } },
     };
     mockNavigate.mockImplementation(input => input.onOpening());
-    const view = render(<MiniChatSettingsPopover chat={chat} buttonClassName="" />);
+    const view = render(
+      <MiniChatSettingsPopover chat={chat} buttonClassName="">
+        {chat.title}
+      </MiniChatSettingsPopover>
+    );
     fireEvent.click(view.getByRole('button', { name: 'Chat settings' }));
     fireEvent.click(view.getByRole('button', { name: 'Audit history' }));
     fireEvent.click(view.getByRole('button', { name: /Live tab/ }));
@@ -124,7 +160,11 @@ describe('chat approval settings', () => {
       session: { tab: { streamId: 'tab', type: 'browser', displayName: 'Saved tab', frames: [] } },
     };
     mockNavigate.mockImplementation(input => input.onOpening());
-    const view = render(<MiniChatSettingsPopover chat={chat} buttonClassName="" />);
+    const view = render(
+      <MiniChatSettingsPopover chat={chat} buttonClassName="">
+        {chat.title}
+      </MiniChatSettingsPopover>
+    );
     fireEvent.click(view.getByRole('button', { name: 'Chat settings' }));
     fireEvent.click(view.getByRole('button', { name: 'Audit history' }));
     fireEvent.click(view.getByRole('button', { name: /Saved tab/ }));

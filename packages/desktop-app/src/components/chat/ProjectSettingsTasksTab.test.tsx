@@ -24,7 +24,6 @@ const props = {
   projectId: 'project',
   agentId: 'owner',
   deviceId: 'device',
-  workspaceId: 'workspace',
   onClose: jest.fn(),
 };
 const task = {
@@ -46,7 +45,6 @@ describe('project Tasks tab', () => {
     expect(mockUseTasks).toHaveBeenCalledWith({
       agentId: 'owner',
       deviceId: 'device',
-      workspaceId: 'workspace',
       live: true,
     });
     expect(mockBoardProps).toMatchObject({ showActions: false, hydrateConversations: false });

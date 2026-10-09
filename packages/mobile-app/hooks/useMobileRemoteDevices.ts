@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+import { createDeviceMetadataRefresher } from '@aglit-ai/types/device-metadata-refresh';
 import type {
   PublicApiDeviceListResponse,
   RemoteDesktopDevice as PublicApiRemoteDesktopDevice,
@@ -93,6 +95,11 @@ const normalizeDeviceSpecs = (value: unknown): RemoteDesktopDevice['specs'] => {
     ...(normalizePositiveNumber(record.storageGb)
       ? { storageGb: normalizePositiveNumber(record.storageGb) }
       : {}),
+    ...(typeof record.storageFreeGb === 'number' &&
+    Number.isFinite(record.storageFreeGb) &&
+    record.storageFreeGb >= 0
+      ? { storageFreeGb: record.storageFreeGb }
+      : {}),
   };
   return Object.keys(specs).length > 0 ? specs : undefined;
 };
@@ -124,7 +131,6 @@ const normalizeAgentEmailBoxes = (value: unknown): RemoteDesktopDevice['agentEma
   return boxes.length > 0 ? boxes : undefined;
 };
 
-
 const normalizeRemoteDesktopDevice = (
   device: PublicApiRemoteDesktopDevice | RemoteDesktopDevice | null | undefined
 ): RemoteDesktopDevice | null => {
@@ -141,6 +147,12 @@ const normalizeRemoteDesktopDevice = (
   return {
     deviceId,
     deviceName: normalizeDeviceName(device?.deviceName, deviceId),
+    ...(device?.employeeTeam &&
+    typeof device.employeeTeam.id === 'string' &&
+    typeof device.employeeTeam.name === 'string' &&
+    (device.employeeTeam.role === 'Manager' || device.employeeTeam.role === 'IC')
+      ? { employeeTeam: device.employeeTeam }
+      : {}),
     agentEmailBoxes: normalizeAgentEmailBoxes(
       (device as { agentEmailBoxes?: unknown } | null | undefined)?.agentEmailBoxes
     ),
@@ -368,8 +380,17 @@ export function useMobileRemoteDevices(props: any) {
       setRemoteDevicesLoaded(false);
       return;
     }
-    void loadRemoteDevices();
-  }, [hasSession, loadRemoteDevices, refreshKey, remoteAuthBootstrapReady]);
+    if (!publicAuthReady || !remoteAuthBootstrapReady) return;
+    const refresher = createDeviceMetadataRefresher(loadRemoteDevices);
+    const subscription = AppState.addEventListener('change', state =>
+      refresher.setActive(state === 'active')
+    );
+    refresher.setActive(AppState.currentState === 'active');
+    return () => {
+      subscription.remove();
+      refresher.stop();
+    };
+  }, [hasSession, loadRemoteDevices, refreshKey, publicAuthReady, remoteAuthBootstrapReady]);
 
   return {
     remoteDevices,

@@ -1,25 +1,26 @@
-import type { Context, MiddlewareHandler } from 'hono';
-import { Hono } from 'hono';
-import {
-  disabledNotificationPreference,
-  resolveVerifiedNotificationSource,
-} from './notification-preference-policy';
 import type {
   APNsEnvironment,
   DeviceRegistrationRequest,
   PushNotificationAuditAttempt,
+  PushNotificationAuditAttention,
   PushNotificationAuditOutcome,
   PushNotificationAuditRecord,
-  PushNotificationAuditAttention,
   PushNotificationPayload,
   RegisteredPushDevice,
 } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
+import type { Context, MiddlewareHandler } from 'hono';
+import { Hono } from 'hono';
+
 import {
-  notificationEventStub,
   NOTIFICATION_AUDIT_FALLBACK_PREFIX,
   type NotificationEventEnv,
+  notificationEventStub,
 } from './notification-event-state';
+import {
+  disabledNotificationPreference,
+  resolveVerifiedNotificationSource,
+} from './notification-preference-policy';
 
 export type PushNotificationManagementWorkerDependencies = {
   requireAuth: MiddlewareHandler;
@@ -29,7 +30,8 @@ export type PushNotificationManagementWorkerDependencies = {
   resolveAuthorizedNotificationRecipients: (
     env: unknown,
     authenticatedUser: AuthenticatedUserLike,
-    recipientEmails?: string[] | null
+    recipientEmails?: string[] | null,
+    source?: { deviceId: string; agentId?: string }
   ) => Promise<Array<{ userId: string; email: string }>>;
   resolveFcmServiceAccount: (env: unknown) => unknown | null;
   resolveWebPushPublicKey: (env: unknown) => string | null;
@@ -177,8 +179,7 @@ const projectNotificationAttention = (
   const agentId = readNonEmptyString(data.agentId);
   const sessionId = readNonEmptyString(data.sessionId);
   const deviceId = readNonEmptyString(data.deviceId);
-  const workspaceId = readNonEmptyString(data.workspaceId);
-  if (!agentId || !sessionId || !deviceId || !workspaceId) return undefined;
+  if (!agentId || !sessionId || !deviceId) return undefined;
   if (
     payload.type !== 'task_created' &&
     payload.type !== 'task_updated' &&
@@ -191,7 +192,6 @@ const projectNotificationAttention = (
     agentId,
     sessionId,
     deviceId,
-    workspaceId,
   };
   for (const key of [
     'eventId',
@@ -769,7 +769,10 @@ export const createPushNotificationManagementWorker = (
       const recipients = await deps.resolveAuthorizedNotificationRecipients(
         c.env,
         authenticatedUser ?? { id: userId },
-        recipientEmails
+        recipientEmails,
+        (c as Context).get('managedDeviceAuth')?.ok === true
+          ? { deviceId: (c as Context).get('managedDeviceAuth').deviceId }
+          : undefined
       );
       if (recipientEmails.length > 0 && recipients.length === 0) {
         return c.json({ success: false, error: 'No authorized recipients resolved' }, 403);
@@ -914,14 +917,24 @@ export const createPushNotificationManagementWorker = (
       return c.json({ success: false, error: 'Missing authentication data' }, 403);
     }
     const body = await c.req.json<{ preferences?: unknown }>().catch(() => null);
-    if (!body || Object.keys(body).some(key => key !== 'preferences') ||
-      !body.preferences || typeof body.preferences !== 'object' || Array.isArray(body.preferences)) {
+    if (
+      !body ||
+      Object.keys(body).some(key => key !== 'preferences') ||
+      !body.preferences ||
+      typeof body.preferences !== 'object' ||
+      Array.isArray(body.preferences)
+    ) {
       return c.json({ success: false, error: 'Expected a preferences object' }, 400);
     }
     const updates = body.preferences as Record<string, unknown>;
-    if (!Object.keys(updates).length || Object.entries(updates).some(([key, value]) =>
-      !Object.prototype.hasOwnProperty.call(DEFAULT_PUSH_NOTIFICATION_PREFERENCES, key) ||
-      typeof value !== 'boolean')) {
+    if (
+      !Object.keys(updates).length ||
+      Object.entries(updates).some(
+        ([key, value]) =>
+          !Object.prototype.hasOwnProperty.call(DEFAULT_PUSH_NOTIFICATION_PREFERENCES, key) ||
+          typeof value !== 'boolean'
+      )
+    ) {
       return c.json({ success: false, error: 'Unknown preference or non-boolean value' }, 400);
     }
     const pushDevices = (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES;
@@ -979,20 +992,29 @@ export const createPushNotificationManagementWorker = (
         | { ok?: boolean; deviceId?: string }
         | undefined;
       const verifiedDeviceId = verifiedDevice?.ok === true ? verifiedDevice.deviceId : undefined;
+      const payloads = [
+        body.payload,
+        ...(body.perDevicePayloads ?? []).map(entry => entry.payload),
+      ].filter((payload): payload is PushNotificationPayload => Boolean(payload));
+      if (new Set(payloads.map(payload => payload.data?.agentId ?? '')).size > 1) {
+        return c.json(
+          { success: false, error: 'Notification payloads must use the same source agent' },
+          400
+        );
+      }
       // Validate every source scope before asset writes, audit persistence, or delivery.
       try {
         for (const payload of [
           body.payload,
           ...(body.perDevicePayloads ?? []).map(entry => entry.payload),
         ]) {
-          if (payload)
-            resolveVerifiedNotificationSource(verifiedDeviceId, payload.data?.workspaceId);
+          if (payload) resolveVerifiedNotificationSource(verifiedDeviceId, payload.data?.agentId);
         }
       } catch {
         return c.json(
           {
             success: false,
-            error: 'Notification source workspace is not authorized',
+            error: 'Notification agent is not assigned to the authenticated device',
           },
           403
         );
@@ -1002,7 +1024,13 @@ export const createPushNotificationManagementWorker = (
       const recipients = await deps.resolveAuthorizedNotificationRecipients(
         c.env,
         authenticatedUser ?? { id: userId },
-        recipientEmails
+        recipientEmails,
+        verifiedDeviceId
+          ? {
+              deviceId: verifiedDeviceId,
+              agentId: (body.payload ?? body.perDevicePayloads?.[0]?.payload)?.data?.agentId,
+            }
+          : undefined
       );
       if (recipientEmails.length > 0 && recipients.length === 0) {
         return c.json({ success: false, error: 'No authorized recipients resolved' }, 403);
@@ -1239,9 +1267,10 @@ export const createPushNotificationManagementWorker = (
         const preferenceCategory = resolvePushPreferenceCategory(payloadForDevice);
         const source = resolveVerifiedNotificationSource(
           verifiedDeviceId,
-          payloadForDevice.data?.workspaceId
+          payloadForDevice.data?.agentId
         );
-        const disabled = disabledNotificationPreference(preferences, source, payloadForDevice.type) ??
+        const disabled =
+          disabledNotificationPreference(preferences, source, payloadForDevice.type) ??
           (!preferences[preferenceCategory] ? preferenceCategory : undefined);
         if (disabled) {
           const reason = `preference_disabled:${disabled}`;

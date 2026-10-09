@@ -2,7 +2,6 @@ import { typedApi } from '@/api/desktop-api';
 import { runtimeAPI } from '@/api/runtime-api';
 import { getRemoteDeviceId } from '@/config/api';
 import { getRemoteRuntime } from '@/config/remote-runtime';
-import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
 import { useWorkspaceAccessStore } from '@/stores/workspaceAccessStore';
 import { useEffect, useMemo, useState } from 'react';
 import { RuntimeApiEndpoint, buildWorkspaceReferenceResourcesPath } from '@aglit-ai/types';
@@ -124,7 +123,6 @@ const normalizeResources = (
 export const useWorkspaceReferenceResources = (workspaceId: string | null | undefined) => {
   const normalizedWorkspaceId = normalizeReferenceWorkspaceId(workspaceId);
   const remoteRuntime = getRemoteRuntime();
-  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const bootstrapResources = useMemo(
     () =>
@@ -147,7 +145,7 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
       ? String(activeAccess.activatedAt)
       : '';
   const hasResolvedRemoteWorkspaceAccess = shouldApplyScopeFilters
-    ? Boolean(normalizedWorkspaceId && (!remoteScopeWorkspaceId || remoteRuntime.authReady))
+    ? Boolean(normalizedWorkspaceId && remoteRuntime.authReady)
     : true;
   const companyId = shouldApplyScopeFilters ? toTrimmedString(activeAccess?.companyId) : undefined;
   const organizationId = shouldApplyScopeFilters
@@ -182,7 +180,6 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
         elapsedMs: getElapsedMs(requestStartedAt),
         workspaceId: normalizedWorkspaceId,
         remoteRuntimeEnabled: remoteRuntime.enabled,
-        remoteScopeWorkspaceId,
         authReady: remoteRuntime.authReady,
         cacheKey,
         ...details,
@@ -329,7 +326,6 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
     organizationId,
     remoteRuntime.authReady,
     remoteRuntime.enabled,
-    remoteScopeWorkspaceId,
     shouldUseBootstrapOnly,
     teamId,
   ]);

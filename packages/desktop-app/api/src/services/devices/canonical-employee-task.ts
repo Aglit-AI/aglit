@@ -100,7 +100,6 @@ export async function ensureCanonicalManagerTask(
     : reference.projectTaskId ?? undefined;
   const key = JSON.stringify([
     scope.sourceDeviceId,
-    scope.workspaceId,
     scope.employeeTaskId,
     parentTaskId,
     managerAgentId,
@@ -127,7 +126,6 @@ export async function ensureCanonicalManagerTask(
       const parent = await tasks.getTaskForExecution(id);
       if (
         !parent ||
-        parent.workspaceId !== scope.workspaceId ||
         (parent.sequence.tool.config as { agentId?: string }).agentId !== managerAgentId
       ) {
         throw new Error('Canonical delegation parent does not belong to the manager');
@@ -140,7 +138,6 @@ export async function ensureCanonicalManagerTask(
     let task = await tasks.getTaskForExecution(scope.employeeTaskId);
     if (task) {
       if (
-        task.workspaceId !== scope.workspaceId ||
         !task.delegatedExecution ||
         Object.entries(delegatedTaskExecution(scope, managerAgentId, 'manager')).some(
           ([field, value]) =>
@@ -170,7 +167,6 @@ export async function ensureCanonicalManagerTask(
           input.name ?? snapshot?.name ?? reference.handoff?.task_name ?? 'Delegated task'
         ),
         description: String(input.description ?? snapshot?.description ?? ''),
-        workspaceId: scope.workspaceId,
         ...(parentTaskId ? { parentTaskId } : {}),
         requestedByEmail: scope.requestedByEmail,
         categories: Array.isArray(input.categories)
@@ -237,6 +233,24 @@ export async function syncCanonicalManagerTaskResult(
   reference: EmployeeTaskReference,
   managerAgentId: string
 ): Promise<Task> {
+  const evidenceSnapshot = reference.latestResult?.task as Partial<Task> | undefined;
+  if (evidenceSnapshot?.acceptanceEvidence !== undefined) {
+    // Reject the whole evidence response before ensure/link/update can mutate the manager.
+    const current = await tasks.getTaskForLifecycle(reference.delegation.employeeTaskId);
+    if (!current || reference.latestResult?.success !== true || reference.latestResult?.action !== 'get' ||
+        evidenceSnapshot.id !== current.id ||
+        (evidenceSnapshot.sequence?.tool?.config as { agentId?: string } | undefined)?.agentId !== reference.delegation.agentId ||
+        !evidenceSnapshot.delegatedExecution ||
+        Object.entries(delegatedTaskExecution(reference.delegation, managerAgentId, 'employee'))
+          .some(([field, value]) => evidenceSnapshot.delegatedExecution![field as keyof NonNullable<Task['delegatedExecution']>] !== value) ||
+        !current.delegatedExecution ||
+        Object.entries(delegatedTaskExecution(reference.delegation, managerAgentId, 'manager'))
+          .some(([field, value]) => current.delegatedExecution![field as keyof NonNullable<Task['delegatedExecution']>] !== value))
+      throw new Error('Acceptance evidence requires an existing authenticated canonical delegation');
+    const runScope = employeeOutcomeRunScope(current.id, reference.latestResult ?? {});
+    await tasks.recordDelegatedAcceptanceEvidence(current, evidenceSnapshot.acceptanceEvidence,
+      runScope.runId, runScope.sessionId);
+  }
   let task = await ensureCanonicalManagerTask(tasks, reference, managerAgentId);
   const outcome = reference.latestResult ?? {};
   const observedScope = employeeOutcomeRunScope(task.id, outcome);
@@ -280,8 +294,7 @@ export async function syncCanonicalManagerTaskResult(
   // dispatch or replace the original creation receipt.
   if (
     outcome.success === true &&
-    snapshot?.id === task.id &&
-    snapshot.workspaceId === task.workspaceId
+    snapshot?.id === task.id
   ) {
     task = await tasks.updateTask(task.id, {
       ...(typeof snapshot.name === 'string' ? { name: snapshot.name } : {}),
@@ -292,7 +305,6 @@ export async function syncCanonicalManagerTaskResult(
   }
   if (
     snapshot?.id === task.id &&
-    snapshot.workspaceId === task.workspaceId &&
     ['draft', 'active', 'paused'].includes(String(snapshot.status)) &&
     task.status !== 'completed'
   ) {
@@ -341,7 +353,6 @@ export async function migrateCanonicalManagerTaskReceipts(
         );
         const scope = reference.delegation;
         if (
-          scope.workspaceId !== workspaceId ||
           scope.managerEmployeeId !== manager.employeeId ||
           scope.sourceDeviceId !== deviceId ||
           !reports.some(

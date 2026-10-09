@@ -52,7 +52,6 @@ interface SessionDetailsTabProps {
   onDeleteChat?: () => void;
   deleteDisabled?: boolean;
   deviceId?: string | null;
-  workspaceId?: string | null;
 }
 
 export const SessionDetailsTab = memo(function SessionDetailsTab({
@@ -67,7 +66,6 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
   onDeleteChat,
   deleteDisabled = false,
   deviceId,
-  workspaceId,
 }: SessionDetailsTabProps) {
   const { t } = useTypedTranslation();
   const currentSession = useSessionConversationStore(
@@ -177,7 +175,6 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
             sessionId={displaySessionId}
             agentId={currentSession.agentId}
             deviceId={deviceId}
-            workspaceId={workspaceId}
           />
         </>
       ) : null}

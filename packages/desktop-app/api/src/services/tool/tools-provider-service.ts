@@ -1,8 +1,14 @@
 import { CallToolResult } from '@aglit-ai/types';
+import {
+  withTaskLifecycleActor,
+  resolveTaskLifecycleActor,
+  type TaskLifecycleActor,
+} from '../chat/task-lifecycle-context';
 import { isInternalQueuedMessageSource } from '../chat/hidden-user-message-projection';
 import { container, inject, singleton, delay } from 'tsyringe';
 
 import { perfLog } from '../../utils/perf-log';
+import { runWithLoggingContext } from '../../utils/logging-context';
 import { attachSessionResourceLink } from './session-resource-links';
 import { buildPendingUserMessageNotice } from './pending-user-message-notice';
 import { StreamStateRepository } from '../live-stream/stream-state-repository';
@@ -134,17 +140,13 @@ const shouldInjectPendingUserMessages = (
     return false;
   }
 
-  const hiddenFromConversation =
-    context.hiddenFromConversation === true ||
-    (context.metadata as Record<string, unknown> | undefined)?.hiddenFromConversation === true ||
-    (args as Record<string, unknown> | undefined)?.hiddenFromConversation === true;
   const userInitiatedUiAction = args?.__userInitiated === true;
 
   // Queued user messages are model input. Hidden UI startup/refresh tools such as
   // todo loading, stream metadata upserts, and browser-stream bootstrapping should
   // never consume them, otherwise the message disappears into a hidden tool result
   // before the active provider turn can respond.
-  if (hiddenFromConversation || userInitiatedUiAction) {
+  if (userInitiatedUiAction) {
     return false;
   }
 
@@ -526,6 +528,22 @@ export class ToolsProviderService {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    return runWithLoggingContext(
+      {
+        sessionId: context ? (context.sessionId ?? '') : undefined,
+        agentId: context ? (context.agentId ?? '') : undefined,
+        taskId: context ? (context.taskId ?? '') : undefined,
+        userId: context ? (context.userId ?? '') : undefined,
+      },
+      () => this.executeToolWithLoggingContext(toolId, args, context)
+    );
+  }
+
+  private async executeToolWithLoggingContext(
+    toolId: string,
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     this.ensureDependencyInjection();
 
     // Parse the tool ID to extract provider information
@@ -580,7 +598,7 @@ export class ToolsProviderService {
         content: [
           {
             type: 'text',
-            text: 'Tool skipped: new user input is being delivered to the native conversation.',
+            text: 'Tool skipped: new user input is being delivered to the native conversation. [SYSTEM HINT] Once the user follow-up arrives, use p1_system with action="speak" to acknowledge it before any other tool or extended reasoning. Keep the acknowledgment to one short sentence, then continue following the latest direction.',
           },
         ],
         _meta: {
@@ -786,11 +804,23 @@ export class ToolsProviderService {
 
     try {
       // Execute the tool through the appropriate provider adapter
-      let result = await entry.adapter.executeTool(
-        entry.descriptor.originalId,
-        toolId,
-        args,
-        enrichedContext
+      let lifecycleActor: TaskLifecycleActor | undefined;
+      if (
+        (toolId === 'p1_task' &&
+          ['create', 'clone', 'update', 'pause_until'].includes(args.action)) ||
+        (toolId === 'p1_employee' &&
+          ['create', 'update', 'pause_until', 'run'].includes(args.action)) ||
+        (toolId === 'p1_system' &&
+          ['respond_to_user', 'stop_session', 'set_chat_title'].includes(args.action))
+      ) {
+        lifecycleActor = await resolveTaskLifecycleActor(
+          enrichedContext,
+          async agentId =>
+            (await this.agentManagementService.getAgent(agentId).catch(() => null))?.name
+        );
+      }
+      let result = await withTaskLifecycleActor(lifecycleActor, () =>
+        entry.adapter.executeTool(entry.descriptor.originalId, toolId, args, enrichedContext)
       );
 
       // Inject executionId into _meta from context.id for annotation correlation
@@ -918,8 +948,6 @@ export class ToolsProviderService {
             },
           };
         }
-
-
       }
 
       // Tool implementations may retain the model-supplied reason for approvals and internal
@@ -986,7 +1014,6 @@ export class ToolsProviderService {
         for (const message of coordinationMessages) {
           this.pendingUserMessageService.queue(enrichedContext.sessionId, message, {
             source: 'agent_coordination',
-            hiddenFromConversation: true,
           });
         }
       }

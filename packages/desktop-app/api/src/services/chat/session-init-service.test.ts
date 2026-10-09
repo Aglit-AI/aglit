@@ -360,7 +360,6 @@ describe('initializeAgentSession', () => {
 
     await writeSessionConfig(root, 'agent-remote-desktop', 'desktop-session-older', {
       providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.4' },
-      workspaceId: 'workspace-123',
       context: 'remote-desktop',
       remotelyInitiated: true,
       createdAt: '2026-05-11T10:00:00.000Z',
@@ -368,7 +367,6 @@ describe('initializeAgentSession', () => {
     });
     await writeSessionConfig(root, 'agent-remote-desktop', 'desktop-session-newer', {
       providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
-      workspaceId: 'workspace-123',
       context: 'remote-desktop',
       remotelyInitiated: true,
       createdAt: '2026-05-12T10:00:00.000Z',
@@ -377,7 +375,6 @@ describe('initializeAgentSession', () => {
     });
     await writeSessionConfig(root, 'agent-remote-desktop', 'ignored-non-desktop', {
       providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
-      workspaceId: 'workspace-123',
       context: 'write an email',
       remotelyInitiated: true,
       createdAt: '2026-05-12T12:00:00.000Z',
@@ -387,7 +384,6 @@ describe('initializeAgentSession', () => {
     const result = await initializeAgentSession(
       {
         agentId: 'agent-remote-desktop',
-        workspaceId: 'workspace-123',
         context: 'remote-desktop',
         remotelyInitiated: true,
       },
@@ -421,7 +417,6 @@ describe('initializeAgentSession', () => {
 
     await writeSessionConfig(root, 'agent-remote-desktop-tools', 'stale-desktop-session', {
       providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
-      workspaceId: 'workspace-tools',
       context: 'remote-desktop',
       remotelyInitiated: true,
       createdAt: '2026-05-12T10:00:00.000Z',
@@ -432,7 +427,6 @@ describe('initializeAgentSession', () => {
     const result = await initializeAgentSession(
       {
         agentId: 'agent-remote-desktop-tools',
-        workspaceId: 'workspace-tools',
         context: 'remote-desktop',
         remotelyInitiated: true,
       },
@@ -472,7 +466,6 @@ describe('initializeAgentSession', () => {
     const result = await initializeAgentSession(
       {
         agentId: 'agent-remote-desktop-cold',
-        workspaceId: 'workspace-456',
         context: 'remote-desktop',
         remotelyInitiated: true,
       },
@@ -490,7 +483,6 @@ describe('initializeAgentSession', () => {
       'agent-remote-desktop-cold',
       result.body.sessionId
     );
-    expect(sessionConfig.workspaceId).toBe('workspace-456');
     expect(sessionConfig.context).toBe('remote-desktop');
     expect(sessionConfig.remotelyInitiated).toBe(true);
   });
@@ -820,241 +812,5 @@ describe('initializeAgentSession', () => {
 
     const sessionConfig = await readSessionConfig(root, 'agent-copilot', result.body.sessionId);
     expect(sessionConfig.providerSettings.chatProvider).toBe('copilot');
-  });
-
-  describe('authenticated acquisition scope', () => {
-    const human = { authMode: 'email' as const, userEmail: 'owner@example.test' };
-    const other = { authMode: 'email' as const, userEmail: 'other@example.test' };
-    const params = {
-      agentId: 'agent-1',
-      workspaceId: 'workspace-1',
-      context: 'remote-desktop',
-      remotelyInitiated: true,
-    };
-    const seed = async (remoteAuth: any = human, extra: Record<string, any> = {}) => {
-      await writeSessionConfig(root, 'agent-1', 'existing-desktop', {
-        workspaceId: 'workspace-1',
-        context: 'remote-desktop',
-        remotelyInitiated: true,
-        remoteAuth,
-        title: 'Keep my title',
-        titleSource: 'user',
-        customField: 'keep',
-        providerSettings: { chatProvider: 'claude', chatModel: 'claude-3-7-sonnet' },
-        ...extra,
-      });
-    };
-    afterEach(() => jest.restoreAllMocks());
-
-    it('persists current authenticated scope before same-human reuse succeeds', async () => {
-      await seed(human, { taskId: 'legacy-task' });
-      const currentAuth = { ...human, authMode: 'user' as const };
-      const result = await initializeAgentSession(
-        { ...params, remoteAuth: currentAuth },
-        createDeps() as any
-      );
-      expect(result.status).toBe(200);
-      expect(result.body.sessionId).toBe('existing-desktop');
-      const config = await readSessionConfig(root, 'agent-1', result.body.sessionId);
-      expect(config.remoteAuth).toEqual(currentAuth);
-      expect(config.workspaceId).toBe('workspace-1');
-      expect(config.title).toBe('Keep my title');
-      expect(config.customField).toBe('keep');
-      expect(config.taskId).toBeUndefined();
-    });
-
-    it.each([
-      ['different human', other],
-      ['absent human', undefined],
-      ['API key with claimed email', { authMode: 'api_key', userEmail: human.userEmail }],
-    ])('isolates an existing human inbox from %s acquisition', async (_label, remoteAuth) => {
-      await seed();
-      const result = await initializeAgentSession(
-        { ...params, remoteAuth: remoteAuth as any },
-        createDeps() as any
-      );
-      expect(result.status).toBe(200);
-      expect(result.body.sessionId).not.toBe('existing-desktop');
-      expect((await readSessionConfig(root, 'agent-1', 'existing-desktop')).remoteAuth).toEqual(
-        human
-      );
-      const config = await readSessionConfig(root, 'agent-1', result.body.sessionId);
-      expect(config.remoteAuth).toEqual(remoteAuth);
-    });
-
-    it('does not grant a human an unbound existing inbox', async () => {
-      await seed(undefined, { remoteAuth: undefined });
-      const result = await initializeAgentSession(
-        { ...params, remoteAuth: human },
-        createDeps() as any
-      );
-      expect(result.status).toBe(200);
-      expect(result.body.sessionId).not.toBe('existing-desktop');
-      expect(
-        (await readSessionConfig(root, 'agent-1', 'existing-desktop')).remoteAuth
-      ).toBeUndefined();
-      expect((await readSessionConfig(root, 'agent-1', result.body.sessionId)).remoteAuth).toEqual(
-        human
-      );
-    });
-
-    it('does not reuse another workspace for the same human', async () => {
-      await seed();
-      const result = await initializeAgentSession(
-        { ...params, workspaceId: 'workspace-2', remoteAuth: human },
-        createDeps() as any
-      );
-      expect(result.status).toBe(200);
-      expect(result.body.sessionId).not.toBe('existing-desktop');
-      expect((await readSessionConfig(root, 'agent-1', result.body.sessionId)).workspaceId).toBe(
-        'workspace-2'
-      );
-    });
-
-    it('preserves metadata-free local/public inbox reuse without credential scope', async () => {
-      await seed(undefined, { remoteAuth: undefined });
-      const result = await initializeAgentSession(params, createDeps() as any);
-      expect(result.status).toBe(200);
-      expect(result.body.sessionId).toBe('existing-desktop');
-      expect(
-        (await readSessionConfig(root, 'agent-1', result.body.sessionId)).remoteAuth
-      ).toBeUndefined();
-    });
-
-    it('persists authenticated metadata on an unbound warm session without inventing workspace scope', async () => {
-      await writeSessionConfig(root, 'agent-1', 'warm-scope', { customField: 'keep' });
-      const deps = createDeps({
-        reserveWarmSession: jest.fn().mockResolvedValue({ sessionId: 'warm-scope' }),
-      });
-      const result = await initializeAgentSession(
-        { agentId: 'agent-1', remoteAuth: human },
-        deps as any
-      );
-      expect(result.status).toBe(200);
-      expect(result.body.sessionId).toBe('warm-scope');
-      const config = await readSessionConfig(root, 'agent-1', 'warm-scope');
-      expect(config.remoteAuth).toEqual(human);
-      expect(config.workspaceId).toBeUndefined();
-      expect(config.customField).toBe('keep');
-    });
-
-    it.each([
-      ['different human', other],
-      ['absent human', undefined],
-    ])('does not lend a bound warm session to %s', async (_label, remoteAuth) => {
-      await writeSessionConfig(root, 'agent-1', 'warm-scope', { remoteAuth: human });
-      const deps = createDeps({
-        reserveWarmSession: jest.fn().mockResolvedValue({ sessionId: 'warm-scope' }),
-      });
-      const result = await initializeAgentSession(
-        { agentId: 'agent-1', remoteAuth: remoteAuth as any },
-        deps as any
-      );
-      expect(result.status).toBe(200);
-      expect(result.body.sessionId).not.toBe('warm-scope');
-      expect((await readSessionConfig(root, 'agent-1', 'warm-scope')).remoteAuth).toEqual(human);
-    });
-
-    it('fails warm acquisition when its config is missing', async () => {
-      const deps = createDeps({
-        reserveWarmSession: jest.fn().mockResolvedValue({ sessionId: 'missing-warm' }),
-      });
-      const result = await initializeAgentSession(
-        { agentId: 'agent-1', remoteAuth: human },
-        deps as any
-      );
-      expect(result.status).toBe(500);
-      expect(result.body.success).toBe(false);
-    });
-
-    it.each(['warm', 'reuse'])(
-      'fails %s acquisition when durable scope write fails',
-      async mode => {
-        if (mode === 'reuse') await seed();
-        else await writeSessionConfig(root, 'agent-1', 'warm-scope', {});
-        jest
-          .spyOn(sessionConfigUtils, 'patchSessionConfigFile')
-          .mockRejectedValueOnce(new Error('durable write failed'));
-        const deps = createDeps({
-          reserveWarmSession: jest.fn().mockResolvedValue({ sessionId: 'warm-scope' }),
-        });
-        const result = await initializeAgentSession(
-          mode === 'reuse'
-            ? { ...params, remoteAuth: human }
-            : { agentId: 'agent-1', remoteAuth: human },
-          deps as any
-        );
-        expect(result.status).toBe(500);
-        expect(result.body.success).toBe(false);
-      }
-    );
-
-    it.each(['principal', 'workspace', 'missing config'])(
-      'rechecks %s inside the config queue',
-      async change => {
-        await seed();
-        const realPatch = sessionConfigUtils.patchSessionConfigFile;
-        jest
-          .spyOn(sessionConfigUtils, 'patchSessionConfigFile')
-          .mockImplementationOnce(async (configPath, callback) => {
-            if (change === 'missing config') await fsPromises.unlink(configPath);
-            else
-              await realPatch(configPath, () =>
-                change === 'principal' ? { remoteAuth: other } : { workspaceId: 'workspace-other' }
-              );
-            await realPatch(configPath, callback);
-          });
-        const result = await initializeAgentSession(
-          { ...params, remoteAuth: human },
-          createDeps() as any
-        );
-        expect(result.status).toBe(500);
-        expect(result.body.success).toBe(false);
-        if (change !== 'missing config') {
-          const config = await readSessionConfig(root, 'agent-1', 'existing-desktop');
-          if (change === 'principal') expect(config.remoteAuth).toEqual(other);
-          else expect(config.workspaceId).toBe('workspace-other');
-        }
-      }
-    );
-
-    it('preserves current concurrent fields in the queued scope merge', async () => {
-      await seed();
-      const realPatch = sessionConfigUtils.patchSessionConfigFile;
-      jest
-        .spyOn(sessionConfigUtils, 'patchSessionConfigFile')
-        .mockImplementationOnce(async (configPath, callback) => {
-          await realPatch(configPath, () => ({
-            customField: 'updated concurrently',
-            title: 'Concurrent title',
-            titleSource: 'user',
-          }));
-          await realPatch(configPath, callback);
-        });
-      const result = await initializeAgentSession(
-        { ...params, remoteAuth: human },
-        createDeps() as any
-      );
-      expect(result.status).toBe(200);
-      const config = await readSessionConfig(root, 'agent-1', result.body.sessionId);
-      expect(config.customField).toBe('updated concurrently');
-      expect(config.title).toBe('Concurrent title');
-    });
-
-    it('keeps cold authenticated scope durable and metadata-free cold scope absent', async () => {
-      const authenticated = await initializeAgentSession(
-        { ...params, remoteAuth: human },
-        createDeps() as any
-      );
-      expect(authenticated.status).toBe(200);
-      const config = await readSessionConfig(root, 'agent-1', authenticated.body.sessionId);
-      expect(config.remoteAuth).toEqual(human);
-      expect(config.workspaceId).toBe('workspace-1');
-      const local = await initializeAgentSession({ agentId: 'agent-1' }, createDeps() as any);
-      expect(local.status).toBe(200);
-      expect(
-        (await readSessionConfig(root, 'agent-1', local.body.sessionId)).remoteAuth
-      ).toBeUndefined();
-    });
   });
 });

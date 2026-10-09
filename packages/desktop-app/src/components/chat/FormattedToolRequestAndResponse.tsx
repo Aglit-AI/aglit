@@ -26,7 +26,6 @@ import { resolveToolDetailExecution } from './shared/toolDetailExecution';
 import {
   AppOpenRequestPreview,
   AppOpenResponsePreview,
-  AppViewPreview,
   BrowserCheckDownloadProgressPreview,
   BrowserDownloadPreview,
   BrowserJavaScriptPreview,
@@ -39,8 +38,8 @@ import {
   getLanguageFromPath,
 } from './tool-previews';
 import { BrowserActionPreview } from './tool-previews/BrowserActionPreview';
-import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
 import { EmployeeActionPreview } from './tool-previews/EmployeeActionPreview';
+import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
 import {
   StandardVisualActionPreview,
@@ -239,6 +238,7 @@ import {
   isTaskAssignment,
 } from './tools/response/system/TaskAssignmentPreview';
 import { extractTypedOutput } from './tools/shared';
+import { TaskMessagePreview, isTaskMessage } from './tools/response/system/TaskMessagePreview';
 import { useVisibleFilePreviewExecution } from './useVisibleFilePreviewExecution';
 import {
   computeClickOverlay,
@@ -1012,6 +1012,10 @@ function FormattedToolRequestAndResponseComponent({
         resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
       />
     );
+  }
+  if (isTaskMessage(execution)) {
+    return <TaskMessagePreview args={args} result={result}
+      _meta={componentPreviewMeta} isError={execution.isError} />;
   }
   // Persisted histories can contain retired tool identifiers.
   switch (typedToolId as TypedToolId | 'p1_custom') {
@@ -2420,11 +2424,6 @@ function FormattedToolRequestAndResponseComponent({
             response={showResponse}
             agentId={executionAgentId}
             sessionId={executionSessionId}
-            workspaceId={
-              typeof execution.metadata?.workspaceId === 'string'
-                ? execution.metadata.workspaceId
-                : undefined
-            }
             deviceId={
               typeof execution.metadata?.deviceId === 'string'
                 ? execution.metadata.deviceId
@@ -2479,11 +2478,6 @@ function FormattedToolRequestAndResponseComponent({
             response={showResponse}
             agentId={executionAgentId}
             sessionId={executionSessionId}
-            workspaceId={
-              typeof execution.metadata?.workspaceId === 'string'
-                ? execution.metadata.workspaceId
-                : undefined
-            }
             deviceId={
               typeof execution.metadata?.deviceId === 'string'
                 ? execution.metadata.deviceId

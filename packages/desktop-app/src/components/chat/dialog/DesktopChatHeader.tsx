@@ -36,6 +36,8 @@ import {
   HomeAgentSettingsDialogs,
 } from '../../home/HomeAgentSettingsDialogs';
 import { stripPastedTags } from '../PastedContentInput';
+import { ChatHeaderStar } from '../shared/ChatHeaderStar';
+import { HoverScrollTitle } from '../shared/HoverScrollTitle';
 import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ProjectHeaderIcon } from '../shared/ProjectHeaderIcon';
 import { AgentMemoryDialog } from './AgentMemoryDialog';
@@ -56,6 +58,7 @@ type DesktopChatHeaderBarProps = {
   variant?: 'default' | 'publicChat' | 'windowed';
   onBack?: (() => void) | null;
   chatTitle?: string;
+  headerStar?: React.ReactNode;
   project?: PersistedTaskPresentationMetadata['project'];
   taskIcon?: PersistedTaskPresentationMetadata['icon'];
   onOpenProject?: () => void;
@@ -99,6 +102,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   variant = 'default',
   onBack,
   chatTitle,
+  headerStar,
   project,
   taskIcon,
   onOpenProject,
@@ -470,7 +474,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 title={headerMetadataTitle || undefined}
               >
                 {project?.isSelf ? <ProjectHeaderIcon project={project} /> : taskIcon ? <TaskHeaderIcon icon={taskIcon} /> : null}
-                <span className="min-w-0 truncate">{subtitleText}</span>
+                {isWindowed ? <HoverScrollTitle className="flex-1">{subtitleText}</HoverScrollTitle> : <span className="min-w-0 truncate">{subtitleText}</span>}
                 {normalizedTaskId ? (
                   <>
                     {project && !project.isSelf ? (
@@ -491,6 +495,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
         </div>
 
         <div className="flex items-center gap-2">
+          {headerStar}
           {/* Memory button */}
           {showMemoryButton ? (
             <button
@@ -708,6 +713,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
 type DesktopChatHeaderProps = Omit<DesktopChatHeaderBarProps, 'showDeveloperControls'> & {
   agentId: string;
   sessionId?: string | null;
+  deviceId?: string | null;
   isVoiceMode?: boolean;
   onAutopilotToggle?: (enabled: boolean) => void;
   /** External handler for opening settings - allows opening before session exists */
@@ -741,6 +747,7 @@ export function DesktopChatHeader({
   onExpand,
   onAgentClick,
   sessionId,
+  deviceId,
   isVoiceMode = false,
   onOpenSettings: externalOpenSettings,
   onReportIssue,
@@ -948,6 +955,9 @@ export function DesktopChatHeader({
   return (
     <>
       <DesktopChatHeaderBar
+        headerStar={variant === 'windowed' ? <ChatHeaderStar title={chatTitle || 'chat'}
+          deviceId={deviceId} agentId={agentId} sessionId={sessionId}
+          defaultStarred={(currentSession?.sessionContext ?? initialSession?.sessionContext)?.defaultStarred === true} /> : undefined}
         agent={agent}
         resolvedAgentName={resolvedAgentName ?? agent?.name ?? agentId}
         allowSessionActions={allowSessionActions}

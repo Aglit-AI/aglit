@@ -15,6 +15,7 @@ const path = require('path');
 const os = require('os');
 const { resolveDesktopReleaseStorage, stageR2DesktopRelease } = require('../../../scripts/deploy/desktop-release-storage.cjs');
 const { hasReleaseArtifacts } = require('../../../scripts/deploy/release-artifact-retention.cjs');
+const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const {
   assertGeneratedOutputsExcludedFromGit,
   knownDeployDeveloperCaches,
@@ -1665,6 +1666,12 @@ function signManagedMacBundleForTcc(appPath) {
 }
 
 function refreshManagedMacNativeArtifactManifest(appPath) {
+  // Deep signing may change helpers. Refresh an existing compatibility copy before
+  // the final outer seal so guest reconstruction copies the exact signed bytes.
+  const compatibilityBin = path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked', 'bin');
+  const compatibilityUpdated = fs.existsSync(compatibilityBin)
+    ? synchronizeManagedMacCompatibilityBin(appPath)
+    : false;
   const nativeRoot = path.join(
     appPath,
     'Contents',
@@ -1674,7 +1681,7 @@ function refreshManagedMacNativeArtifactManifest(appPath) {
     'desktop-app'
   );
   const buildInfoPath = path.join(nativeRoot, 'build-info.json');
-  if (!fs.existsSync(buildInfoPath)) return false;
+  if (!fs.existsSync(buildInfoPath)) return compatibilityUpdated;
   const buildInfo = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
   const requiredPaths = [
     'bin/screen-capture-helper',
@@ -1699,7 +1706,7 @@ function refreshManagedMacNativeArtifactManifest(appPath) {
       );
     })
   )
-    return false;
+    return compatibilityUpdated;
   buildInfo.files = [
     ...files.filter(entry => !requiredPaths.includes(entry.path)),
     ...nativeFiles,
@@ -4006,8 +4013,8 @@ function buildManagedMacBundleArtifacts({
     log(`Building Electron main because the existing output is invalid: ${error.message}`);
   }
   if (!electronMainReady || shouldRunManagedDesktopTarget('build-electron', changedFiles)) {
-    run('AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 pnpm run build:electron:raw', {
-      env,
+    run('pnpm run build:electron:raw', {
+      env: { ...env, AGLIT_SKIP_ELECTRON_TYPE_CHECK: '1' },
       cwd: DESKTOP_APP_DIR,
     });
   } else {
@@ -4823,9 +4830,9 @@ function buildManagedFastPathArtifacts({
     );
     removeManagedBuildOutput('desktop API dist output', path.join(DESKTOP_APP_DIR, 'api', 'dist'));
     run(
-      'AGLIT_SKIP_API_DECLARATIONS=1 AGLIT_BUILD_API_DIRECT_TO_DIST_ELECTRON=1 pnpm run build:api:raw',
+      'pnpm run build:api:raw',
       {
-        env,
+        env: { ...env, AGLIT_SKIP_API_DECLARATIONS: '1', AGLIT_BUILD_API_DIRECT_TO_DIST_ELECTRON: '1' },
         cwd: DESKTOP_APP_DIR,
       }
     );
@@ -4860,8 +4867,8 @@ function buildManagedFastPathArtifacts({
       'managed Electron build output',
       path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'electron')
     );
-    run('AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 pnpm run build:electron:raw', {
-      env,
+    run('pnpm run build:electron:raw', {
+      env: { ...env, AGLIT_SKIP_ELECTRON_TYPE_CHECK: '1' },
       cwd: DESKTOP_APP_DIR,
     });
   } else {
@@ -5925,6 +5932,16 @@ function overlayManagedMacRuntimeResources(deltaApp, sealedApp) {
   }
 }
 
+function synchronizeManagedMacCompatibilityBin(appPath) {
+  const unpacked = path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked');
+  const canonical = path.join(unpacked, 'dist-electron', 'desktop-app', 'bin');
+  if (!fs.existsSync(canonical)) return false;
+  const compatibility = path.join(unpacked, 'bin');
+  fs.rmSync(compatibility, { recursive: true, force: true });
+  fs.cpSync(canonical, compatibility, { recursive: true, verbatimSymlinks: true });
+  return true;
+}
+
 function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
   const baselineApp = resolveSignedManagedMacBaselineApp();
   if (!baselineApp || !fs.existsSync(unpackedDeltaAppPath)) {
@@ -5952,6 +5969,9 @@ function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
   }
   overlayManagedMacRuntimeResources(unpackedDeltaAppPath, sealedApp);
   rewriteExternalResourceSymlinks(sealedApp);
+  // Older controllers attest helpers at this root. Include it before signing;
+  // adding it only in the guest invalidates the deployer-sealed resource closure.
+  synchronizeManagedMacCompatibilityBin(sealedApp);
   if (!signManagedMacBundleForTcc(sealedApp)) {
     fs.rmSync(sealedApp, { recursive: true, force: true });
     return null;
@@ -6021,7 +6041,8 @@ async function prepareManagedMacFastPayload({
       log(
         'Managed macOS runtime delta is missing a required Electron entry or SQLite worker; building the required Electron runtime.'
       );
-      run('AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 pnpm run build:electron', {
+      run('pnpm run build:electron', {
+        env: { ...process.env, AGLIT_SKIP_ELECTRON_TYPE_CHECK: '1' },
         cwd: DESKTOP_APP_DIR,
         stdio: 'inherit',
       });
@@ -6430,14 +6451,15 @@ function materializeNpmPackageFromSpec({ packageName, spec, tempRoots }) {
 
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-runtime-package-'));
   tempRoots.push(tempRoot);
-  const packResult = spawnSync('npm', ['pack', npmTarget, '--pack-destination', tempRoot], {
+  const npm = nativePackageManager('npm');
+  const packResult = spawnSync(npm.executable, [...npm.args, 'pack', npmTarget, '--pack-destination', tempRoot], {
     cwd: REPO_ROOT,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (packResult.status !== 0) {
     throw new Error(
-      `Failed to download runtime package ${packageName} (${npmTarget}):\n${packResult.stderr || packResult.stdout}`
+      `Failed to download runtime package ${packageName} (${npmTarget}):\n${packResult.error?.message || packResult.stderr || packResult.stdout}`
     );
   }
 
@@ -10752,6 +10774,8 @@ function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
     'scripts/deploy/managed-macos-tcc.py',
     'scripts/deploy/managed-chrome-extension-version.cjs',
     'scripts/deploy/release-artifact-retention.cjs',
+    ...(spawnSync('git', ['cat-file', '-e', `${revision}:scripts/deploy/native-package-manager.cjs`], { cwd: repoRoot, stdio: 'ignore' }).status === 0
+      ? ['scripts/deploy/native-package-manager.cjs'] : []),
     'scripts/deploy/managed-macos-deploy-retention.py',
     'scripts/deploy/managed-production-access.cjs',
     'scripts/deploy/cloudflare-deploy-auth.cjs',
@@ -11032,7 +11056,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
 
     log(`Materialized committed deploy source ${sourceCommit} at ${sourceRoot}.`);
     log(`Committed-source manifest: ${manifestPath}`);
-    const pnpmExecutable = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+    const pnpm = nativePackageManager('pnpm');
     const canUseScopedRuntimeOnlyBuild =
       args.includes('--managed-unpacked-runtime-only') &&
       isManagedUnpackedRuntimeOnlyEligible(changedFiles);
@@ -11057,8 +11081,9 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       fs.rmSync(disposableStoreRoot, { recursive: true, force: true });
       try {
         execFileSync(
-          pnpmExecutable,
+          pnpm.executable,
           [
+            ...pnpm.args,
             'install',
             '--prefer-offline',
             '--frozen-lockfile',
@@ -11441,8 +11466,8 @@ async function main() {
     }
 
     if (managedRollout) {
-      if (process.platform !== 'darwin') {
-        error('Managed rollout is currently supported only from macOS.');
+      if (!supportsManagedDeploymentEntry({ platform: process.platform, buildOnly, managedOs })) {
+        error('Managed rollout requires macOS; native Windows supports --build-only --os win.');
         process.exit(1);
       }
       pruneStaleManagedDesktopBuildCaches();
@@ -12029,12 +12054,21 @@ function releaseLocalHeavyDeployLease(env = process.env) {
   return true;
 }
 
+// Producing a Windows payload on its native trusted builder has no live rollout side effects.
+function supportsManagedDeploymentEntry({ platform, buildOnly, managedOs }) {
+  return platform === 'darwin' || (platform === 'win32' && buildOnly === true && managedOs === 'win');
+}
+
 module.exports = {
+  supportsManagedDeploymentEntry,
+  prepareManagedWindowsFastPayload,
   findLatestCompletedCommittedSourceCommit,
   managedDeviceKvSyncArgs,
   releaseLocalHeavyDeployLease,
   stageManagedWindowsCodexRuntime,
   overlayManagedMacRuntimeResources,
+  synchronizeManagedMacCompatibilityBin,
+  signManagedMacBundleForTcc,
   verifyManagedBundleIsolation,
   main,
   runChecks,

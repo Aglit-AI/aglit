@@ -6,10 +6,6 @@ import { isDesktopStream, useLiveStreamStore } from '../../../stores/liveStreamS
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import {
-  asRecord,
-  ensureDate,
-  insertMessageByTimestamp,
-  insertSessionEventByTimestamp,
   normalizeConversationToolExecutions,
   sanitizeBugReportPayload,
 } from './chatDialogStateHelpers';
@@ -50,195 +46,18 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
     hydrateSessionLiveStreams,
     windowed,
     isSyntheticFillerOutput,
-    clearSlowTextFillers,
-    sessionEventsRef,
-    sessionContextRef,
-    rebuildConversationFromEvents,
   } = params as any;
-
-  const isAssistantThoughtMessage = useCallback(
-    (message: SessionMessage | undefined | null): boolean => {
-      if (!message || message.role !== 'assistant') {
-        return false;
-      }
-      if (message.messageType === 'thought') {
-        return true;
-      }
-      const metadata = asRecord(message.metadata);
-      const metadataMessageType =
-        typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
-      return metadataMessageType === 'thought' || metadata?.isReasoning === true;
-    },
-    [asRecord]
-  );
-
-  const hasFinalAssistantMessage = useCallback(
-    (messages: SessionMessage[] | undefined, finalText: string): boolean => {
-      if (!messages || messages.length === 0) {
-        return false;
-      }
-      return messages.some(message => {
-        if (!message || message.role !== 'assistant') {
-          return false;
-        }
-        if (typeof message.content !== 'string' || message.content.trim() !== finalText) {
-          return false;
-        }
-        return !isAssistantThoughtMessage(message);
-      });
-    },
-    [isAssistantThoughtMessage]
-  );
-
-  const appendFinalAssistantMessage = useCallback(
-    (
-      trackedSessionId: string,
-      finalText: string,
-      timestampValue?: unknown,
-      attachments?: SessionMessage['attachments']
-    ): void => {
-      const trimmedFinal = finalText.trim();
-      if (!trimmedFinal) {
-        return;
-      }
-      clearSlowTextFillers();
-      const finalTimestamp =
-        timestampValue instanceof Date ||
-        typeof timestampValue === 'string' ||
-        typeof timestampValue === 'number'
-          ? ensureDate(timestampValue)
-          : new Date();
-      const finalAssistantMessage: SessionMessage = {
-        role: 'assistant',
-        content: trimmedFinal,
-        timestamp: finalTimestamp,
-        id: crypto.randomUUID(),
-        messageType: 'message',
-        ...(Array.isArray(attachments) && attachments.length > 0 ? { attachments } : {}),
-        metadata: { fromRespondToUserTool: true },
-      };
-
-      const existingEvents = sessionEventsRef.current[trackedSessionId] ?? [];
-      const existingAssistantEventIndex = existingEvents.findIndex((eventEntry: any) => {
-        if (eventEntry.kind !== 'message') {
-          return false;
-        }
-        const eventMessage = eventEntry.message as SessionMessage | undefined;
-        return (
-          eventMessage?.role === 'assistant' &&
-          typeof eventMessage.content === 'string' &&
-          eventMessage.content.trim() === trimmedFinal
-        );
-      });
-      const alreadyInEvents =
-        existingAssistantEventIndex >= 0 &&
-        hasFinalAssistantMessage(
-          [existingEvents[existingAssistantEventIndex]?.message as SessionMessage],
-          trimmedFinal
-        );
-      const alreadyInSession = hasFinalAssistantMessage(currentSession?.messages, trimmedFinal);
-      const promoteExistingAssistantMessage = (message: SessionMessage | undefined | null) => {
-        if (!message || message.role !== 'assistant') {
-          return message;
-        }
-        if (typeof message.content !== 'string' || message.content.trim() !== trimmedFinal) {
-          return message;
-        }
-        const metadata = asRecord(message.metadata);
-        return {
-          ...message,
-          timestamp: finalTimestamp,
-          messageType: 'message',
-          ...(Array.isArray(attachments) && attachments.length > 0 ? { attachments } : {}),
-          metadata: {
-            ...(metadata ?? {}),
-            messageType: 'message',
-            fromRespondToUserTool: true,
-          },
-        } satisfies SessionMessage;
-      };
-
-      if (existingAssistantEventIndex >= 0 && !alreadyInEvents) {
-        const updatedEvents = [...existingEvents];
-        updatedEvents[existingAssistantEventIndex] = {
-          ...updatedEvents[existingAssistantEventIndex],
-          timestamp: finalTimestamp,
-          message: promoteExistingAssistantMessage(
-            updatedEvents[existingAssistantEventIndex]?.message as SessionMessage
-          ),
-        };
-        sessionEventsRef.current[trackedSessionId] = updatedEvents;
-        if (sessionContextRef.current[trackedSessionId]) {
-          rebuildConversationFromEvents(trackedSessionId);
-          return;
-        }
-
-        setCurrentSession((prev: any) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
-            messages: (prev.messages ?? []).map((message: SessionMessage) =>
-              promoteExistingAssistantMessage(message)
-            ),
-            lastActivity: new Date(),
-          };
-        });
-        return;
-      }
-
-      if (alreadyInEvents || alreadyInSession) {
-        return;
-      }
-
-      const messageEvent: any = {
-        kind: 'message' as const,
-        timestamp: finalTimestamp,
-        message: finalAssistantMessage,
-      };
-      sessionEventsRef.current[trackedSessionId] = insertSessionEventByTimestamp(
-        existingEvents,
-        messageEvent
-      );
-      if (sessionContextRef.current[trackedSessionId]) {
-        rebuildConversationFromEvents(trackedSessionId);
-        return;
-      }
-
-      setCurrentSession((prev: any) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          messages: insertMessageByTimestamp(prev.messages ?? [], finalAssistantMessage),
-          lastActivity: new Date(),
-        };
-      });
-    },
-    [
-      clearSlowTextFillers,
-      currentSession?.messages,
-      ensureDate,
-      hasFinalAssistantMessage,
-      insertMessageByTimestamp,
-      insertSessionEventByTimestamp,
-      rebuildConversationFromEvents,
-      setCurrentSession,
-    ]
-  );
 
   const handleSessionTerminalEvent = useCallback(
     (event: any, trackedSessionId: string): boolean => {
       if (event.type === 'session_finalized') {
         const finalMessage = (event as any)?.finalMessage;
-        const finalAttachments = Array.isArray((event as any)?.attachments)
-          ? ((event as any)?.attachments as SessionMessage['attachments'])
-          : undefined;
         const followUpSuggestions = (event as any)?.followUpSuggestions as string[] | undefined;
         const bugReports = sanitizeBugReportPayload((event as any)?.bugs);
-        const hiddenFromConversation = (event as any)?.hiddenFromConversation === true;
         const hasFinalMessage =
           typeof finalMessage === 'string' &&
           finalMessage.trim().length > 0 &&
-          !hiddenFromConversation;
+          true;
         if (ENABLE_SESSION_DEBUG_LOGS) {
           sessionDebugLog(() => [
             '✅ [ChatDialogController] session_finalized:',
@@ -246,19 +65,12 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
               sessionId: trackedSessionId,
               hasFinalMessage,
               followUpCount: Array.isArray(followUpSuggestions) ? followUpSuggestions.length : 0,
-              hiddenFromConversation,
             },
           ]);
         }
 
-        if (hasFinalMessage) {
-          appendFinalAssistantMessage(
-            trackedSessionId,
-            finalMessage.trim(),
-            (event as any)?.timestamp ?? Date.now(),
-            finalAttachments
-          );
-        }
+        // Finalization changes lifecycle and reply metadata. The persisted message is
+        // delivered by message_added/history; creating a row here invents a second ID.
         const normalizedSuggestions = Array.isArray(followUpSuggestions)
           ? followUpSuggestions.filter(
               (s): s is string => typeof s === 'string' && s.trim().length > 0
@@ -583,7 +395,6 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
     },
     [
       agentId,
-      appendFinalAssistantMessage,
       currentSession,
       handleStreamRef,
       hydrateSession,
@@ -593,7 +404,6 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
       markSessionEnded,
       normalizeConversationToolExecutions,
       pendingToolApproval,
-      rebuildConversationFromEvents,
       refreshQueuedMessages,
       resolvedAgent?.id,
       sanitizeBugReportPayload,
@@ -606,7 +416,6 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
   );
 
   return {
-    appendFinalAssistantMessage,
     handleSessionTerminalEvent,
   };
 };

@@ -7,7 +7,6 @@ export async function openStreamAuditTarget({
   stream,
   agentId,
   sessionId,
-  workspaceId,
   deviceId,
   onOpening,
   onFocused,
@@ -18,7 +17,6 @@ export async function openStreamAuditTarget({
   stream: LiveStream;
   agentId?: string | null;
   sessionId?: string | null;
-  workspaceId?: string | null;
   deviceId?: string | null;
   onOpening?: () => void;
   onFocused: () => void;
@@ -43,7 +41,6 @@ export async function openStreamAuditTarget({
       stream,
       agentId,
       sessionId,
-      workspaceId,
       deviceId,
     });
     if (focused) onFocused();

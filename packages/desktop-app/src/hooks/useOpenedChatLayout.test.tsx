@@ -19,7 +19,6 @@ const a = {
   sessionId: 'chat-a',
   agentId: 'agent',
   deviceId: 'device',
-  workspaceId: 'team',
   title: 'A',
   participants: [],
 };

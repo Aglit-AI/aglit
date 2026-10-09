@@ -12,6 +12,8 @@ import {
   ResponsiveOverlaySurface,
 } from './ResponsiveOverlay';
 
+import { OverlayLayerContext } from './overlayLayer';
+
 type DialogVariant = 'default' | 'chromeless' | 'floating-window';
 
 type DialogLayoutContextValue = {
@@ -92,11 +94,13 @@ export const Dialog = memo(function Dialog({
   fullScreenOnCompact = false,
 }: DialogProps) {
   const { t } = useTypedTranslation();
+  const parentZIndex = useContext(OverlayLayerContext);
+  const resolvedZIndex = Math.max(zIndex, parentZIndex + 1);
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() => ({
     width: typeof window === 'undefined' ? 1440 : window.innerWidth,
     height: typeof window === 'undefined' ? 900 : window.innerHeight,
   }));
-  useEscapeToClose(isOpen, onClose, zIndex);
+  useEscapeToClose(isOpen, onClose, resolvedZIndex);
 
   // Prevent body scroll while dialog is open
   useEffect(() => {
@@ -245,7 +249,10 @@ export const Dialog = memo(function Dialog({
       <div
         data-dialog-root="true"
         className={`fixed inset-0 ${mobilePage ? 'bg-white' : `animate-fade-in-up ${overlayBaseClasses}`} ${overlayClassName ?? ''}`}
-        style={{ zIndex, backgroundColor: mobilePage ? '#ffffff' : undefined }}
+        style={{
+          zIndex: resolvedZIndex,
+          backgroundColor: mobilePage ? '#ffffff' : undefined,
+        }}
         // Keep gesture completion events available to document-level listeners
         // (canvas drawing, text editing, drag handles). Clicks remain isolated.
         onPointerDown={event => event.stopPropagation()}

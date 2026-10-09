@@ -39,7 +39,6 @@ const createManagedSkillFixturePackage = (): string => {
     path.join(defaultsRoot, 'metadata.json'),
     JSON.stringify(
       {
-        workspaceId: 'ws_fixture',
         slug: 'fixture-aglit',
         version: '1.0.0',
         displayName: 'Fixture Aglit',
@@ -727,7 +726,6 @@ describe('global-skills-service seed skills', () => {
       expect(employee?.extendedSystemPrompt).toContain('Shared fixture observation.');
       expect(managed?.managedSource).toEqual(
         expect.objectContaining({
-          workspaceId: 'ws_fixture',
           resourceType: 'skill',
         })
       );

@@ -1,8 +1,12 @@
+import { createHash } from 'node:crypto';
 import { ParticipantViewedUpdates, ViewedUpdateConflict } from './participant-viewed-updates';
+
+jest.mock('../tool/first-party-providers/system/tools/workspace-scope', () => ({
+  getConfiguredTeamId: jest.fn(async () => 'configured-team'),
+}));
 
 const scope = {
   deviceId: 'device-a',
-  workspaceId: 'workspace-a',
   agentId: 'agent-a',
   sessionId: 'session-a',
 };
@@ -104,7 +108,7 @@ describe('participant viewed updates', () => {
     }
   });
 
-  it.each(['deviceId', 'workspaceId', 'agentId', 'sessionId'] as const)(
+  it.each(['deviceId', 'agentId', 'sessionId'] as const)(
     'isolates %s receipts',
     async key => {
       const service = new ParticipantViewedUpdates(makeStorage());
@@ -119,9 +123,29 @@ describe('participant viewed updates', () => {
   it('rejects absent participant and incomplete scope', async () => {
     const service = new ParticipantViewedUpdates(makeStorage());
     await expect(service.read(scope, '')).rejects.toThrow('Authenticated participant');
-    await expect(service.read({ ...scope, workspaceId: '' }, 'a@example.com')).rejects.toThrow(
+    await expect(service.read({ ...scope, deviceId: '' }, 'a@example.com')).rejects.toThrow(
       'Explicit chat scope'
     );
+  });
+
+  it('adopts historical receipts and later updates without acknowledging another participant', async () => {
+    const seed = makeStorage();
+    const first = new ParticipantViewedUpdates(seed);
+    const revision = await first.recordUpdate(scope, update);
+    await first.interact(scope, 'a@example.com', 'close', revision);
+    const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+    const current = `chat-viewed-updates/${digest([scope.deviceId, scope.agentId, scope.sessionId])}`;
+    const historical = `chat-viewed-updates/${digest([scope.deviceId, 'configured-team', scope.agentId, scope.sessionId])}`;
+    const storage = Object.assign(makeStorage(new Map(
+      [...seed.rows].map(([key, value]) => [key.replace(current, historical), value])
+    )), { getFullFilePath: () => '/configured-storage' });
+    const restored = new ParticipantViewedUpdates(storage);
+    expect(await restored.read(scope, 'a@example.com')).toMatchObject({ viewed: true, closed: true });
+    expect(await restored.read(scope, 'b@example.com')).toMatchObject({ viewed: false, closed: false });
+    await first.recordUpdate(scope, { id: 'later-reply', occurredAt: '2026-09-10T12:03:00.000Z' });
+    for (const [key, value] of seed.rows) storage.rows.set(key.replace(current, historical), value);
+    expect(await restored.read(scope, 'a@example.com')).toMatchObject({ viewed: false, closed: false });
+    expect([...storage.rows.keys()].some(key => key.startsWith(current))).toBe(true);
   });
 
   it('does not acknowledge a new revision arriving during receipt persistence', async () => {

@@ -1,8 +1,10 @@
 import { runtimeAPI, type PendingToolApprovalResponse } from '../api/runtime-api';
+import type { ApprovalOwnerScope } from '../api/sessionRequestScope';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { executeTool, type ToolExecutionResult } from '../hooks/useToolsAPI';
 
 type ApprovePendingToolOptions = {
+  ownerScope?: ApprovalOwnerScope;
   toolExecutionId: string;
   agentId?: string;
   sessionId?: string;
@@ -12,6 +14,7 @@ type ApprovePendingToolOptions = {
 };
 
 type RejectPendingToolOptions = {
+  ownerScope?: ApprovalOwnerScope;
   toolExecutionId: string;
   agentId?: string;
   sessionId?: string;
@@ -62,6 +65,7 @@ export async function approvePendingToolRequest(
         sessionId,
         manualActionId,
         reason,
+        ...(options.ownerScope ? { ownerScope: options.ownerScope } : {}),
       })
     );
     return response;
@@ -88,7 +92,12 @@ export async function rejectPendingToolRequest(
 
   if (isRemoteApprovalContext()) {
     await executeIdempotentRemoteApproval(() =>
-      runtimeAPI.rejectPendingTool(toolExecutionId, { agentId, sessionId, reason })
+      runtimeAPI.rejectPendingTool(toolExecutionId, {
+        agentId,
+        sessionId,
+        reason,
+        ...(options.ownerScope ? { ownerScope: options.ownerScope } : {}),
+      })
     );
     return { success: true };
   }
@@ -112,8 +121,9 @@ export async function approveAllPendingToolsRequest(
   const { agentId, sessionId, reason, skipTouchId } = options;
 
   if (isRemoteApprovalContext()) {
-    await runtimeAPI.approveAllPendingTools(sessionId, { agentId, reason, skipTouchId });
-    return { success: true };
+    return executeIdempotentRemoteApproval(() =>
+      runtimeAPI.approveAllPendingTools(sessionId, { agentId, reason, skipTouchId })
+    );
   }
 
   return executeTool({

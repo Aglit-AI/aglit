@@ -28,15 +28,15 @@ if (typeof globalThis.TransformStream === 'undefined' && streamWeb.TransformStre
   (globalThis as any).TransformStream = streamWeb.TransformStream;
 }
 
-import { resolveWorkspaceChatHistoryUserEmailFilter } from './chats-router';
+import { resolveTeamChatHistoryUserEmailFilter } from './chats-router';
 
-describe('resolveWorkspaceChatHistoryUserEmailFilter', () => {
+describe('resolveTeamChatHistoryUserEmailFilter', () => {
   it.each(['creator@example.com', 'authorized-member@example.com'])(
-    'omits creator filtering for workspace history requested by %s',
+    'omits creator filtering for authorized team history requested by %s',
     remoteAuthUserEmail => {
       expect(
-        resolveWorkspaceChatHistoryUserEmailFilter({
-          workspaceId: 'workspace-1',
+        resolveTeamChatHistoryUserEmailFilter({
+          authorizedTeamScope: true,
           remoteAuthUserEmail,
         })
       ).toBeUndefined();
@@ -45,16 +45,16 @@ describe('resolveWorkspaceChatHistoryUserEmailFilter', () => {
 
   it('preserves creator isolation for unscoped chat history', () => {
     expect(
-      resolveWorkspaceChatHistoryUserEmailFilter({
+      resolveTeamChatHistoryUserEmailFilter({
         remoteAuthUserEmail: ' Creator@Example.com ',
       })
     ).toBe('creator@example.com');
   });
 
-  it.each(['', '   '])('keeps creator filtering for an empty workspace %j', workspaceId => {
+  it('keeps creator filtering without authorized team scope', () => {
     expect(
-      resolveWorkspaceChatHistoryUserEmailFilter({
-        workspaceId,
+      resolveTeamChatHistoryUserEmailFilter({
+        authorizedTeamScope: false,
         remoteAuthUserEmail: ' Creator@Example.com ',
       })
     ).toBe('creator@example.com');

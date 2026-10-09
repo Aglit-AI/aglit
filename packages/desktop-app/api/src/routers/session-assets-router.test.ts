@@ -47,11 +47,114 @@ jest.mock('mime', () => ({
 
 const request = require('supertest') as any;
 
+const readAsset = (app: express.Express, reference: string, options: Record<string, string | number> = {}) => {
+  const query = new URLSearchParams(Object.entries(options).map(([key, value]) => [key, String(value)])).toString();
+  return request(app).post('/session-assets/read').send({ reference: reference + (query ? `?${query}` : '') });
+};
+
 const { createSessionAssetsRouter } = require('./session-assets-router') as {
   createSessionAssetsRouter: typeof import('./session-assets-router').createSessionAssetsRouter;
 };
 
 describe('session-assets-router host-file text serving', () => {
+  it('serves only the authorized employee preview when a migrated session has two recorded owners', async () => {
+    const { parseSessionAssetReference } = require('@aglit-ai/types');
+    const { decryptRemoteSessionPayload } = require('@aglit-ai/crypto/remote-session-crypto');
+    const key = Buffer.alloc(32, 17);
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'migrated-preview-'));
+    try {
+      for (const agentId of ['root-agent', 'aglit-mike-agent']) {
+        const session = path.join(tempRoot, 'agents', agentId, 'sessions', 'standup');
+        fs.mkdirSync(path.join(session, 'proofs'), { recursive: true });
+        fs.writeFileSync(path.join(session, 'session-config.json'), JSON.stringify({ agentId }));
+        fs.writeFileSync(path.join(session, 'proofs', 'frame.png'), `${agentId}-preview`);
+      }
+      const reference = '/session-assets/aglit-mike-agent/standup/proofs/frame.png';
+      const app = express();
+      app.use(express.json());
+      app.use((req: any, _res, next) => {
+        req.encryptionKey = key;
+        req.authorizedAssetRead = parseSessionAssetReference(reference);
+        next();
+      });
+      app.use('/assets', createSessionAssetsRouter({ storageManager: {
+        userDataPath: tempRoot, getFullFilePath: (parts: string[]) => path.join(tempRoot, ...parts),
+      } as any }, { prefix: 'assets', mode: 'rest', vmProxyDefault: false, requireEncryptedRead: true }));
+      const response = await request(app).post('/assets/read').send({ reference });
+      expect(response.status).toBe(200);
+      expect(response.headers['content-type']).toContain('application/json');
+      const plain = decryptRemoteSessionPayload(key, response.body);
+      expect(Buffer.from(plain.data, 'base64').toString()).toBe('aglit-mike-agent-preview');
+      const mismatch = await request(app).post('/assets/read').send({ reference, agentId: 'root-agent' });
+      expect(mismatch.status).toBe(400);
+    } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+  });
+  it('retires filename-bearing GET and signed URLs without reading the file', async () => {
+    const app = express();
+    const storageManager = { userDataPath: '/unavailable', getFullFilePath: jest.fn() } as any;
+    app.use('/session-assets', createSessionAssetsRouter({ storageManager }, { prefix: 'session-assets', mode: 'rest', vmProxyDefault: false }));
+    for (const suffix of ['', '?signature=old&nonce=old&timestamp=old']) {
+      const response = await request(app).get('/session-assets/agent/chat/secret.txt' + suffix);
+      expect(response.status).toBe(410);
+      expect(response.body.error).toBe('asset_url_retired');
+      const head = await request(app).head('/session-assets/agent/chat/secret.txt' + suffix);
+      expect(head.status).toBe(410);
+    }
+    expect(storageManager.getFullFilePath).not.toHaveBeenCalled();
+  });
+
+  it('rejects unencrypted or unauthorized remote reads before file access', async () => {
+    const app = express();
+    app.use(express.json());
+    const storageManager = { userDataPath: '/unavailable', getFullFilePath: jest.fn() } as any;
+    app.use('/assets', createSessionAssetsRouter({ storageManager }, { prefix: 'assets', mode: 'rest', vmProxyDefault: false, requireEncryptedRead: true }));
+    const response = await request(app).post('/assets/read').send({ reference: '/session-assets/agent/chat/secret.txt' });
+    expect(response.status).toBe(401);
+    expect(storageManager.getFullFilePath).not.toHaveBeenCalled();
+  });
+
+  it('encrypts bytes and filename together and serves only JSON on the wire', async () => {
+    const { parseSessionAssetReference } = require('@aglit-ai/types');
+    const { decryptRemoteSessionPayload } = require('@aglit-ai/crypto/remote-session-crypto');
+    const key = Buffer.alloc(32, 17);
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'encrypted-asset-'));
+    try {
+      const file = path.join(tempRoot, 'agents', 'agent', 'sessions', 'chat', 'secret.txt');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, 'private contents');
+      const app = express();
+      app.use(express.json());
+      // The production consolidated middleware supplies this verified scope and derived key.
+      app.use((req: any, _res, next) => {
+        req.encryptionKey = key;
+        req.authorizedAssetRead = parseSessionAssetReference('/session-assets/agent/chat/secret.txt');
+        next();
+      });
+      app.use('/assets', createSessionAssetsRouter({ storageManager: {
+        userDataPath: tempRoot, getFullFilePath: (parts: string[]) => path.join(tempRoot, ...parts),
+      } as any }, { prefix: 'assets', mode: 'rest', vmProxyDefault: false, requireEncryptedRead: true }));
+      const response = await request(app).post('/assets/read').send({ reference: '/session-assets/agent/chat/secret.txt' });
+      expect(response.status).toBe(200);
+      expect(response.headers['content-type']).toContain('application/json');
+      expect(response.headers['content-disposition']).toBeUndefined();
+      expect(response.text).not.toContain('secret.txt');
+      expect(response.text).not.toContain('private contents');
+      const plain = decryptRemoteSessionPayload(key, response.body);
+      expect(plain.filename).toBe('secret.txt');
+      expect(Buffer.from(plain.data, 'base64').toString()).toBe('private contents');
+      expect(() => decryptRemoteSessionPayload(Buffer.alloc(32, 18), response.body)).toThrow();
+    } finally { fs.rmSync(tempRoot, { recursive: true, force: true }); }
+  });
+
+  it('rejects unknown asset inputs rather than reading a host file', async () => {
+    const app = express();
+    app.use(express.json());
+    const storageManager = { userDataPath: '/unavailable', getFullFilePath: jest.fn() } as any;
+    app.use('/assets', createSessionAssetsRouter({ storageManager }, { prefix: 'assets', mode: 'rest', vmProxyDefault: false }));
+    const response = await request(app).post('/assets/read').send({ reference: '/session-assets/agent/chat/secret.txt', unexpected: true });
+    expect(response.status).toBe(400);
+    expect(storageManager.getFullFilePath).not.toHaveBeenCalled();
+  });
   it.each([true, false])(
     'never captures cached desktop previews (persisted=%s)',
     async persisted => {
@@ -76,6 +179,7 @@ describe('session-assets-router host-file text serving', () => {
         }
         const captureLatestDeviceFrame = jest.fn(async () => Buffer.from('unexpected-capture'));
         const app = express();
+    app.use(express.json());
         app.use(
           '/session-assets',
           createSessionAssetsRouter(
@@ -83,10 +187,8 @@ describe('session-assets-router host-file text serving', () => {
             { prefix: 'session-assets', mode: 'rest', vmProxyDefault: false }
           )
         );
-        const response = await request(app)
-          .get('/session-assets/root-agent/device-latest-frame/desktop/latest.png')
-          .set('x-aglit-vm-proxy', '1')
-          .query({ captureMode: 'cached' });
+        const response = await readAsset(app, '/session-assets/root-agent/device-latest-frame/desktop/latest.png', { captureMode: 'cached' })
+          .set('x-aglit-vm-proxy', '1');
         expect(response.status).toBe(persisted ? 200 : 404);
         expect(captureLatestDeviceFrame).not.toHaveBeenCalled();
         if (persisted) {
@@ -95,10 +197,8 @@ describe('session-assets-router host-file text serving', () => {
         } else {
           expect(fs.existsSync(framePath)).toBe(false);
         }
-        const invalid = await request(app)
-          .get('/session-assets/root-agent/device-latest-frame/desktop/latest.png')
-          .set('x-aglit-vm-proxy', '1')
-          .query({ captureMode: 'cachedd' });
+        const invalid = await readAsset(app, '/session-assets/root-agent/device-latest-frame/desktop/latest.png', { captureMode: 'cachedd' })
+          .set('x-aglit-vm-proxy', '1');
         expect(invalid.status).toBe(400);
         expect(captureLatestDeviceFrame).not.toHaveBeenCalled();
       } finally {
@@ -118,6 +218,7 @@ describe('session-assets-router host-file text serving', () => {
     } as any;
 
     const app = express();
+    app.use(express.json());
     app.use(
       '/session-assets',
       createSessionAssetsRouter(
@@ -130,10 +231,8 @@ describe('session-assets-router host-file text serving', () => {
       )
     );
 
-    const response = await request(app)
-      .get('/session-assets/sessions/test-session/host-file')
-      .set('x-aglit-vm-proxy', '1')
-      .query({ path: sourceFilePath });
+    const response = await readAsset(app, '/session-assets/sessions/test-session/host-file', { path: sourceFilePath })
+      .set('x-aglit-vm-proxy', '1');
 
     expect(response.status).toBe(200);
     expect(String(response.headers['content-type'] || '')).toContain('text/plain');
@@ -149,6 +248,7 @@ describe('session-assets-router host-file text serving', () => {
     const captureLatestDeviceFrame = jest.fn(async () => Buffer.from('png-bytes'));
 
     const app = express();
+    app.use(express.json());
     app.use(
       '/session-assets',
       createSessionAssetsRouter(
@@ -161,10 +261,8 @@ describe('session-assets-router host-file text serving', () => {
       )
     );
 
-    const currentResponse = await request(app)
-      .get('/session-assets/sessions/device-latest-frame/desktop/latest.png')
-      .set('x-aglit-vm-proxy', '1')
-      .query({ agentId: 'root-agent' });
+    const currentResponse = await readAsset(app, '/session-assets/sessions/device-latest-frame/desktop/latest.png', { agentId: 'root-agent' })
+      .set('x-aglit-vm-proxy', '1');
     expect(currentResponse.status).toBe(200);
     expect(String(currentResponse.headers['content-type'] || '')).toContain('image/png');
     expect(String(currentResponse.headers['x-aglit-device-latest-frame'] || '')).toBe(
@@ -198,6 +296,7 @@ describe('session-assets-router host-file text serving', () => {
     fs.writeFileSync(path.join(owned, 'session-config.json'), JSON.stringify({ agentId }));
     fs.writeFileSync(path.join(legacy, 'proofs', 'final.png'), 'actual-proof');
     const app = express();
+    app.use(express.json());
     app.use(
       '/session-assets',
       createSessionAssetsRouter(
@@ -211,8 +310,7 @@ describe('session-assets-router host-file text serving', () => {
       )
     );
     const base = `/session-assets/${agentId}/${sessionId}/proofs/`;
-    const response = await request(app)
-      .get(base + 'final.png')
+    const response = await readAsset(app, base + 'final.png')
       .set('x-aglit-vm-proxy', '1');
     expect(response.status).toBe(200);
     expect(response.body.toString()).toBe('actual-proof');
@@ -220,8 +318,7 @@ describe('session-assets-router host-file text serving', () => {
       'actual-proof'
     );
     for (let i = 0; i < 2; i++) {
-      const missing = await request(app)
-        .get(base + 'missing.png')
+      const missing = await readAsset(app, base + 'missing.png')
         .set('x-aglit-vm-proxy', '1');
       expect(missing.status).toBe(404);
       expect(missing.headers['retry-after']).toBeUndefined();
@@ -252,6 +349,7 @@ describe('session-assets-router host-file text serving', () => {
       getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
     } as any;
     const app = express();
+    app.use(express.json());
     app.use(
       '/session-assets',
       createSessionAssetsRouter(
@@ -260,10 +358,8 @@ describe('session-assets-router host-file text serving', () => {
       )
     );
 
-    const response = await request(app)
-      .get(`/session-assets/${agentId}/${sessionId}/proofs/final.png`)
-      .set('x-aglit-vm-proxy', '1')
-      .query({ maxRetries: 1 });
+    const response = await readAsset(app, `/session-assets/${agentId}/${sessionId}/proofs/final.png`, { maxRetries: 1 })
+      .set('x-aglit-vm-proxy', '1');
 
     expect(response.status).toBe(200);
     expect(response.body.toString()).toBe('scoped-proof');
@@ -286,6 +382,7 @@ describe('session-assets-router host-file text serving', () => {
       getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
     } as any;
     const app = express();
+    app.use(express.json());
     app.use(
       '/session-assets',
       createSessionAssetsRouter(
@@ -294,18 +391,14 @@ describe('session-assets-router host-file text serving', () => {
       )
     );
 
-    const response = await request(app)
-      .get(`/session-assets/sessions/${sessionId}/proofs/final.png`)
-      .set('x-aglit-vm-proxy', '1')
-      .query({ maxRetries: 1 });
+    const response = await readAsset(app, `/session-assets/sessions/${sessionId}/proofs/final.png`, { maxRetries: 1 })
+      .set('x-aglit-vm-proxy', '1');
 
     expect(response.status).toBe(200);
     expect(response.body.toString()).toBe('owned-proof');
 
-    const obsoleteScopedResponse = await request(app)
-      .get(`/session-assets/root-agent/${sessionId}/proofs/final.png`)
-      .set('x-aglit-vm-proxy', '1')
-      .query({ maxRetries: 1 });
+    const obsoleteScopedResponse = await readAsset(app, `/session-assets/root-agent/${sessionId}/proofs/final.png`, { maxRetries: 1 })
+      .set('x-aglit-vm-proxy', '1');
 
     expect(obsoleteScopedResponse.status).toBe(200);
     expect(obsoleteScopedResponse.body.toString()).toBe('owned-proof');
@@ -332,6 +425,7 @@ describe('session-assets-router host-file text serving', () => {
       getFullFilePath: (segments: string[]) => path.join(devRoot, ...segments),
     } as any;
     const app = express();
+    app.use(express.json());
     app.use(
       '/session-assets',
       createSessionAssetsRouter(
@@ -340,10 +434,8 @@ describe('session-assets-router host-file text serving', () => {
       )
     );
 
-    const response = await request(app)
-      .get(`/session-assets/sessions/${sessionId}/desktop/recording.mov`)
-      .set('x-aglit-vm-proxy', '1')
-      .query({ maxRetries: 1 });
+    const response = await readAsset(app, `/session-assets/sessions/${sessionId}/desktop/recording.mov`, { maxRetries: 1 })
+      .set('x-aglit-vm-proxy', '1');
 
     expect(response.status).toBe(200);
     expect(response.body.toString()).toBe('production-recording');
@@ -364,6 +456,7 @@ describe('session-assets-router host-file text serving', () => {
       getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
     } as any;
     const app = express();
+    app.use(express.json());
     app.use(
       '/session-assets',
       createSessionAssetsRouter(
@@ -372,10 +465,8 @@ describe('session-assets-router host-file text serving', () => {
       )
     );
 
-    const response = await request(app)
-      .get(`/session-assets/requesting-agent/${sessionId}/proofs/final.png`)
-      .set('x-aglit-vm-proxy', '1')
-      .query({ maxRetries: 1 });
+    const response = await readAsset(app, `/session-assets/requesting-agent/${sessionId}/proofs/final.png`, { maxRetries: 1 })
+      .set('x-aglit-vm-proxy', '1');
 
     expect(response.status).toBe(200);
     expect(response.body.toString()).toBe('other-agent-proof');
@@ -390,6 +481,7 @@ describe('session-assets-router host-file text serving', () => {
       getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
     } as any;
     const app = express();
+    app.use(express.json());
     app.use(
       '/session-assets',
       createSessionAssetsRouter(
@@ -399,8 +491,7 @@ describe('session-assets-router host-file text serving', () => {
     );
 
     const startedAt = Date.now();
-    const response = await request(app)
-      .get(`/session-assets/${agentId}/${sessionId}/live-streams/desktop/latest.png`)
+    const response = await readAsset(app, `/session-assets/${agentId}/${sessionId}/live-streams/desktop/latest.png`)
       .set('x-aglit-vm-proxy', '1');
     const elapsedMs = Date.now() - startedAt;
 
@@ -418,6 +509,7 @@ describe('session-assets-router host-file text serving', () => {
       getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
     } as any;
     const app = express();
+    app.use(express.json());
     app.use(
       '/session-assets',
       createSessionAssetsRouter(
@@ -427,8 +519,7 @@ describe('session-assets-router host-file text serving', () => {
     );
 
     const startedAt = Date.now();
-    const response = await request(app)
-      .get(`/session-assets/${agentId}/${sessionId}/proofs/final.png`)
+    const response = await readAsset(app, `/session-assets/${agentId}/${sessionId}/proofs/final.png`)
       .set('x-aglit-vm-proxy', '1');
     const elapsedMs = Date.now() - startedAt;
 
@@ -481,6 +572,7 @@ describe('session-assets-router host-file text serving', () => {
       getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
     } as any;
     const app = express();
+    app.use(express.json());
     app.use(
       '/session-assets',
       createSessionAssetsRouter(
@@ -489,8 +581,7 @@ describe('session-assets-router host-file text serving', () => {
       )
     );
 
-    const response = await request(app)
-      .get(`/session-assets/sessions/${sessionId}/live-streams/state.json`)
+    const response = await readAsset(app, `/session-assets/sessions/${sessionId}/live-streams/state.json`)
       .set('x-aglit-vm-proxy', '1');
 
     expect(response.status).toBe(200);
@@ -538,6 +629,7 @@ describe('session-assets-router host-file text serving', () => {
       getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
     } as any;
     const app = express();
+    app.use(express.json());
     app.use(
       '/session-assets',
       createSessionAssetsRouter(
@@ -546,8 +638,7 @@ describe('session-assets-router host-file text serving', () => {
       )
     );
 
-    const response = await request(app)
-      .get(`/session-assets/sessions/${sessionId}/live-streams/state.json`)
+    const response = await readAsset(app, `/session-assets/sessions/${sessionId}/live-streams/state.json`)
       .set('x-aglit-vm-proxy', '1');
 
     expect(response.status).toBe(200);
@@ -586,6 +677,7 @@ describe('session-assets-router host-file text serving', () => {
       getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
     } as any;
     const app = express();
+    app.use(express.json());
     app.use(
       '/session-assets',
       createSessionAssetsRouter(
@@ -594,8 +686,7 @@ describe('session-assets-router host-file text serving', () => {
       )
     );
 
-    const response = await request(app)
-      .get(`/session-assets/sessions/${sessionId}/live-streams/state.json`)
+    const response = await readAsset(app, `/session-assets/sessions/${sessionId}/live-streams/state.json`)
       .set('x-aglit-vm-proxy', '1');
 
     expect(response.status).toBe(200);

@@ -1989,26 +1989,26 @@ export class RemoteSessionService {
           continue;
         }
 
-        const gainedEncryptionMaterial =
-          (!existing.encryptionPublicKey && !!session.encryptionPublicKey) ||
-          (!existing.encryptionServerPublicKey && !!session.encryptionServerPublicKey) ||
-          (!existing.encryptionServerPrivateKey && !!session.encryptionServerPrivateKey);
+        const encryptionChanged =
+          existing.encryptionPublicKey !== session.encryptionPublicKey ||
+          existing.encryptionServerPublicKey !== session.encryptionServerPublicKey ||
+          existing.encryptionServerPrivateKey !== session.encryptionServerPrivateKey ||
+          existing.encryptionKeyAlgorithm !== session.encryptionKeyAlgorithm;
         if (
-          session.status === 'active' &&
-          (gainedEncryptionMaterial || existing.status !== session.status)
+          existing.tokenHash !== session.tokenHash ||
+          existing.userEmail !== session.userEmail ||
+          existing.deviceFingerprint !== session.deviceFingerprint ||
+          existing.status !== session.status ||
+          existing.signingPublicKey !== session.signingPublicKey ||
+          existing.signingKeyAlgorithm !== session.signingKeyAlgorithm ||
+          encryptionChanged
         ) {
-          this.sessions.set(session.sessionId, {
-            ...existing,
-            ...session,
-            encryptionPublicKey: existing.encryptionPublicKey || session.encryptionPublicKey,
-            encryptionServerPublicKey:
-              existing.encryptionServerPublicKey || session.encryptionServerPublicKey,
-            encryptionServerPrivateKey:
-              existing.encryptionServerPrivateKey || session.encryptionServerPrivateKey,
-            encryptionKeyAlgorithm:
-              existing.encryptionKeyAlgorithm || session.encryptionKeyAlgorithm,
-          });
-          this.clearEncryptionKeyForSession(session.sessionId);
+          // A peer can rotate an existing record, not only create one. The durable
+          // credentials are authoritative, including revocation and key replacement.
+          this.sessions.set(session.sessionId, session);
+          if (encryptionChanged || session.status !== 'active') {
+            this.clearEncryptionKeyForSession(session.sessionId);
+          }
         }
       }
       // Also refresh device keys (primary E2E material, device-based not sessionId-based)
@@ -2038,8 +2038,16 @@ export class RemoteSessionService {
     if (!deviceKeys || deviceKeys.length === 0) return;
     for (const dk of deviceKeys) {
       if (!dk || !dk.deviceFingerprint || !dk.encryptionServerPrivateKey) continue;
-      if (!this.deviceKeys.has(dk.deviceFingerprint)) {
+      const existing = this.deviceKeys.get(dk.deviceFingerprint);
+      if (
+        !existing ||
+        existing.encryptionPublicKey !== dk.encryptionPublicKey ||
+        existing.encryptionServerPublicKey !== dk.encryptionServerPublicKey ||
+        existing.encryptionServerPrivateKey !== dk.encryptionServerPrivateKey ||
+        existing.encryptionKeyAlgorithm !== dk.encryptionKeyAlgorithm
+      ) {
         this.deviceKeys.set(dk.deviceFingerprint, { ...dk });
+        this.clearEncryptionKeyForDevice(dk.deviceFingerprint);
       }
     }
   }

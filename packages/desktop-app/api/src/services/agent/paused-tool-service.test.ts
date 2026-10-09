@@ -110,6 +110,31 @@ describe('PausedToolService pending-approval session sync', () => {
     expect(service.getPendingApproval('approval-b')?.status).toBe('pending');
   });
 
+  it('lists grouped native approvals and retains remaining requests after one decision', async () => {
+    const { storage } = createStorageMock();
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+    service.registerPendingApproval(
+      buildEntry({ id: 'group-a', requestedAt: new Date(Date.now() - 1000).toISOString() })
+    );
+    service.registerPendingApproval(
+      buildEntry({ id: 'group-b', requestedAt: new Date().toISOString() })
+    );
+    service.registerPendingApproval(buildEntry({ id: 'manual', pausedType: 'manual' }));
+    service.registerPendingApproval(buildEntry({ id: 'other-chat', sessionId: 'other-session' }));
+    expect(service.getSessionPendingApprovals('session-1').map(entry => entry.id)).toEqual([
+      'group-a',
+      'group-b',
+    ]);
+    service.resolvePendingApproval('group-a', { status: 'approved' });
+    expect(service.getSessionPendingApprovals('session-1').map(entry => entry.id)).toEqual([
+      'group-b',
+    ]);
+    service.resolvePendingApproval('group-b', { status: 'rejected' });
+    expect(service.getSessionPendingApprovals('session-1')).toEqual([]);
+    expect(service.getPendingApproval('other-chat')?.status).toBe('pending');
+  });
+
   it('sets session pending=false when the last pending approval resolves', async () => {
     const { storage } = createStorageMock();
     const service = new PausedToolService(storage as any);
@@ -414,6 +439,47 @@ describe('PausedToolService pending-approval session sync', () => {
     ]);
   });
 
+  it.each([
+    { approvalStatus: 'cancelled', status: 'pending' },
+    { approvalStatus: 'expired', status: 'pending' },
+    { approvalStatus: 'pending', status: 'cancelled' },
+    { approvalStatus: 'pending', status: 'expired' },
+  ])('aborts all waiters after durable terminal state %j', async metadata => {
+    jest.useFakeTimers();
+    try {
+      const { storage } = createStorageMock();
+      const service = new PausedToolService(storage as any);
+      await service.ensureStorageLoaded();
+      const entry = buildEntry({ executionOwnerPid: process.pid });
+      service.registerPendingApproval(entry);
+      service.registerPendingApproval(buildEntry({ id: 'unrelated-approval' }));
+      const record = { metadata: { approvalStatus: 'pending', status: 'pending' } };
+      jest.spyOn(service as any, 'readApprovalToolUseRecord').mockReturnValue({
+        filePath: '/fixture/approval.json',
+        record,
+      });
+      const owner = service.waitForApprovalResolution(entry.id);
+      const dependency = service.waitForApprovalResolution(entry.id, {
+        pollerKind: 'dependency_waiter',
+      });
+      await jest.advanceTimersByTimeAsync(500);
+      expect(service.hasExecutionOwnerPoller(entry.id)).toBe(true);
+      expect(service.getPendingApproval(entry.id)?.status).toBe('pending');
+      record.metadata = metadata;
+      await jest.advanceTimersByTimeAsync(500);
+      await expect(Promise.all([owner, dependency])).resolves.toEqual([
+        { status: 'aborted' },
+        { status: 'aborted' },
+      ]);
+      expect(service.getPendingApproval(entry.id)).toBeUndefined();
+      expect(service.getPendingApproval('unrelated-approval')?.status).toBe('pending');
+      expect(service.hasActivePoller(entry.id)).toBe(false);
+      expect((service as any).approvalResolvers.size).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('does not register a waiter for an already-disconnected caller', async () => {
     const { storage } = createStorageMock();
     const service = new PausedToolService(storage as any);
@@ -421,9 +487,12 @@ describe('PausedToolService pending-approval session sync', () => {
     service.registerPendingApproval(buildEntry());
     const controller = new AbortController();
     controller.abort();
-    await expect(service.waitForApprovalResolution('approval-1', {
-      pollerKind: 'dependency_waiter', abortSignal: controller.signal,
-    })).resolves.toEqual({ status: 'aborted' });
+    await expect(
+      service.waitForApprovalResolution('approval-1', {
+        pollerKind: 'dependency_waiter',
+        abortSignal: controller.signal,
+      })
+    ).resolves.toEqual({ status: 'aborted' });
     expect(service.hasActivePoller('approval-1')).toBe(false);
     expect((service as any).approvalResolvers.size).toBe(0);
     expect(service.getPendingApproval('approval-1')?.status).toBe('pending');
@@ -893,7 +962,7 @@ describe('PausedToolService pending-approval session sync', () => {
     try {
       await service.ensureStorageLoaded();
       const entries = await service.rehydratePendingApprovalsForSession(sessionId);
-      expect(entries.map((entry) => entry.id)).toEqual(['owned-approval']);
+      expect(entries.map(entry => entry.id)).toEqual(['owned-approval']);
       expect(entries[0].sessionPath).toBe(path.dirname(toolUsePath));
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });

@@ -1,7 +1,7 @@
 import type { SessionConversation } from '@aglit-ai/types';
 
 let mockAccount = 'email:allen@aglit.ai';
-let mockSelection = { enabled: true, deviceId: 'device-a', workspaceId: 'team-a' };
+let mockSelection = { enabled: true, deviceId: 'device-a',  };
 const mockChats: Array<Record<string, string>> = [];
 let mockScopeListener: (state: typeof mockSelection, previous: typeof mockSelection) => void;
 let mockAccountListener: (
@@ -37,12 +37,11 @@ import {
 
 const a = {
   deviceId: 'device-a',
-  workspaceId: 'team-a',
   agentId: 'agent-a',
   sessionId: 'collision',
 };
 const b = { ...a, deviceId: 'device-b' };
-const c = { ...a, workspaceId: 'team-b' };
+const c = { ...a, agentId: 'agent-c' };
 const conversation = (scope: typeof a, content: string): SessionConversation =>
   ({
     id: scope.sessionId,
@@ -52,14 +51,14 @@ const conversation = (scope: typeof a, content: string): SessionConversation =>
     sessionPath: '/sessions/collision',
     startTime: new Date(),
     lastActivity: new Date(),
-    sessionContext: { deviceId: scope.deviceId, workspaceId: scope.workspaceId },
+    sessionContext: { deviceId: scope.deviceId,  },
     messages: [{ id: content, role: 'assistant', content, timestamp: new Date() }],
     toolExecutions: [],
   }) as SessionConversation;
 
 beforeEach(() => {
   mockAccount = 'email:allen@aglit.ai';
-  mockSelection = { enabled: true, deviceId: 'device-a', workspaceId: 'team-a' };
+  mockSelection = { enabled: true, deviceId: 'device-a',  };
   mockChats.splice(0, mockChats.length, a, b, c);
   window.sessionStorage.clear();
   useSessionConversationStore.setState({ conversations: {}, hydratedAtBySessionId: {} });
@@ -100,7 +99,7 @@ it('shows the first launch turn in its exact scope before any hydration or model
 it('keeps independent transcripts when colliding employee/team responses arrive after selection changes', () => {
   const store = useSessionConversationStore.getState();
   store.updateConversation(a.sessionId, conversation(a, 'A'));
-  mockSelection = { enabled: true, deviceId: 'device-b', workspaceId: 'team-a' };
+  mockSelection = { enabled: true, deviceId: 'device-b',  };
   store.updateConversation(b.sessionId, conversation(b, 'B'));
   store.updateConversation(c.sessionId, conversation(c, 'C delayed'));
   store.updateConversation(a.sessionId, conversation(a, 'A delayed'));
@@ -147,7 +146,7 @@ it('clears snapshots on account switch and reloads only the account-scoped cache
 
 it('rejects delayed hydration for an unowned scope after selection changes', () => {
   mockChats.splice(0, mockChats.length);
-  mockSelection = { enabled: true, deviceId: 'device-b', workspaceId: 'team-a' };
+  mockSelection = { enabled: true, deviceId: 'device-b',  };
   useSessionConversationStore.getState().updateConversation(a.sessionId, conversation(a, 'stale'));
   expect(useSessionConversationStore.getState().getConversation(a.sessionId, a)).toBeNull();
 });
@@ -180,7 +179,7 @@ it('resolves a cached employee owner only from exact scope and refuses agent amb
   };
   expect(selectEmployeeConversation(values, a.sessionId, a)?.agentId).toBe(a.agentId);
   expect(
-    selectEmployeeConversation(values, a.sessionId, { ...a, workspaceId: 'unknown' })
+    selectEmployeeConversation(values, a.sessionId, { deviceId: 'unknown-device' })
   ).toBeNull();
   expect(
     selectEmployeeConversation(
@@ -201,7 +200,7 @@ it('rejects a cache row indexed under the wrong session identity', () => {
 
 it('removes the bare alias for colliding owners and cannot recreate it on later hydration', () => {
   mockChats.splice(0, mockChats.length);
-  mockSelection = { enabled: false, deviceId: 'device-a', workspaceId: 'team-a' };
+  mockSelection = { enabled: false, deviceId: 'device-a',  };
   const store = useSessionConversationStore.getState();
   useSessionConversationStore.setState({
     conversations: { collision: conversation(a, 'Legacy A') },
@@ -218,7 +217,7 @@ it('removes the bare alias for colliding owners and cannot recreate it on later 
 });
 
 it('prunes an outgoing employee alias on selection change while retaining its scoped transcript', () => {
-  mockSelection = { enabled: false, deviceId: 'device-a', workspaceId: 'team-a' };
+  mockSelection = { enabled: false, deviceId: 'device-a',  };
   mockChats.splice(0, mockChats.length, a);
   const store = useSessionConversationStore.getState();
   store.updateConversation(a.sessionId, conversation(a, 'A'));
@@ -226,7 +225,7 @@ it('prunes an outgoing employee alias on selection change while retaining its sc
     'A'
   );
   const previous = mockSelection;
-  mockSelection = { enabled: true, deviceId: 'device-b', workspaceId: 'team-b' };
+  mockSelection = { enabled: true, deviceId: 'device-b',  };
   // The getter denies a mismatched alias even before the selection subscription prunes it.
   expect(store.getConversation(a.sessionId)).toBeNull();
   mockScopeListener(mockSelection, previous);
@@ -255,7 +254,7 @@ it('denies a bare alias for colliding agents on the same device and team', () =>
 });
 
 it('removes the alias immediately when a colliding dock identity opens before hydration', () => {
-  mockSelection = { enabled: false, deviceId: 'device-a', workspaceId: 'team-a' };
+  mockSelection = { enabled: false, deviceId: 'device-a',  };
   mockChats.splice(0, mockChats.length, a);
   const store = useSessionConversationStore.getState();
   store.updateConversation(a.sessionId, conversation(a, 'A'));

@@ -1,13 +1,19 @@
 /** @jest-environment node */
-import 'reflect-metadata';
+import { spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { spawnSync } from 'child_process';
-import { createCodexPendingMcpGuard } from './codex-pending-mcp-guard';
+import 'reflect-metadata';
+
 import { DurablePendingUserMessageStore } from '../chat/pending-user-message-service';
 import { CodexAdapter } from './adapters/codex-adapter';
 import { CodexNativeConversation } from './codex-native-invocation';
+import { createCodexPendingMcpGuard } from './codex-pending-mcp-guard';
+import {
+  FOLLOW_UP_CONTINUATION_PROMPT,
+  NATIVE_MAILBOX_CONTINUATION_PROMPT,
+  NATIVE_MAILBOX_RECOVERY_PROMPT,
+} from '../chat/native-mailbox-continuation';
 
 const original =
   "Make sure the task rehaul also makes it easy to initalizeProject instead of intialize task btw. Ideally there's ana ction to also mark as subtask. Though just curious-- is it doing it on the p1_employee or p1_task tool...? Or both?";
@@ -31,31 +37,57 @@ describe('native user-message delivery', () => {
       resume?: string;
       developerInstructions?: string;
       message?: string;
+      legacy?: boolean;
+      imagePath?: string;
+      prompt?: string;
     } = {}
   ) => {
     const store = new DurablePendingUserMessageStore(dir);
     const message = options.message ?? original;
     store.setNativeUserInput('mike', true);
-    store.queue('mike', { message, idempotencyKey: 'allen-1', queuedAt: 1 });
+    store.queue('mike', {
+      message,
+      idempotencyKey: options.legacy ? undefined : 'allen-1',
+      queuedAt: 1,
+    });
     const requests: any[] = [];
     const events: any[] = [];
     const finish = jest.fn();
     const conversation = new CodexNativeConversation({
       sessionId: 'mike',
       input: {
-        prompt: 'Continue task',
+        prompt:
+          options.prompt ?? (options.resume ? FOLLOW_UP_CONTINUATION_PROMPT : 'Continue task'),
         resumeSessionId: options.resume,
         developerInstructions: options.developerInstructions,
+        imagePath: options.imagePath,
       },
       mailbox: store,
+      history: {
+        capture: () => ({
+          threadId: 'thread-1',
+          rolloutPath: '/synthetic/thread-1.jsonl',
+          cursor: '0',
+          fileIdentity: { dev: 1, ino: 1 },
+        }),
+        read: async () => ({ data: [], nextCursor: null }),
+      },
       emit: event => events.push(event),
       finish,
       write: request => {
         requests.push(request);
         if (!request.method || !request.id) return;
         let result: any = {};
-        if (request.method.startsWith('thread/')) {
-          result = { thread: { id: 'thread-1', turns: options.history ?? [] } };
+        if (request.method === 'thread/items/list') {
+          result = { data: [], nextCursor: null };
+        } else if (request.method.startsWith('thread/')) {
+          result = {
+            thread: {
+              id: 'thread-1',
+              path: '/synthetic/thread-1.jsonl',
+              turns: options.history ?? [],
+            },
+          };
         } else if (request.method === 'turn/start') result = { turn: { id: 'turn-1' } };
         else if (request.method === 'turn/steer') result = { turnId: 'turn-1' };
         queueMicrotask(() => conversation.receive({ id: request.id, result }));
@@ -64,6 +96,55 @@ describe('native user-message delivery', () => {
     conversations.push(conversation);
     return { store, conversation, requests, events, finish, message };
   };
+
+  it('publishes sanitized retry progress without finishing and still accepts a later response', async () => {
+    const { conversation, events, finish } = setup();
+    await conversation.start();
+    conversation.receive({
+      method: 'error',
+      params: {
+        willRetry: true,
+        error: {
+          message:
+            'stream disconnected before completion: Internal server error private-request-secret',
+        },
+      },
+    });
+    conversation.receive({
+      method: 'error',
+      params: { willRetry: true, error: { message: 'retry again' } },
+    });
+    const progress = events.filter(event => event.type === 'item.completed');
+    expect(progress).toHaveLength(2);
+    expect(progress[0].item.type).toBe('agent_message');
+    expect(progress[0].item.phase).toBeUndefined();
+    expect(progress[0].item.text).toContain('Internal server error');
+    expect(progress[1].item.id).not.toBe(progress[0].item.id);
+    expect(JSON.stringify(events)).not.toContain('private-request-secret');
+    expect(finish).not.toHaveBeenCalled();
+    conversation.receive({
+      method: 'item/completed',
+      params: {
+        item: {
+          id: 'reply',
+          type: 'agentMessage',
+          text: 'Work resumed',
+          phase: 'commentary',
+        },
+      },
+    });
+    expect(events.some(event => event.item?.text === 'Work resumed')).toBe(true);
+    conversation.receive({
+      method: 'error',
+      params: {
+        willRetry: false,
+        error: { message: 'stream retries exhausted' },
+      },
+    });
+    expect(finish).toHaveBeenCalledWith(true);
+    expect(events.some(event => event.type === 'turn.failed')).toBe(true);
+    expect(events.some(event => event.type === 'turn.completed')).toBe(false);
+  });
 
   it.each([undefined, '', '  Role: Agle\nTask: preserve canonical task and history\n'])(
     'passes complete regenerated developer instructions to the existing thread (%s)',
@@ -90,6 +171,7 @@ describe('native user-message delivery', () => {
       expect(requests.filter(request => request.method === 'thread/resume')).toHaveLength(1);
       expect(requests.find(request => request.method === 'thread/resume').params).toEqual({
         threadId: 'existing-thread',
+        excludeTurns: true,
         developerInstructions: complete,
       });
       expect(requests.some(request => request.method === 'thread/start')).toBe(false);
@@ -101,12 +183,79 @@ describe('native user-message delivery', () => {
     await conversation.start();
     expect(requests.find(request => request.method === 'thread/resume').params).toEqual({
       threadId: 'existing-thread',
+      excludeTurns: true,
     });
     expect(requests.some(request => request.method === 'thread/start')).toBe(false);
   });
 
+  it.each([
+    FOLLOW_UP_CONTINUATION_PROMPT,
+    NATIVE_MAILBOX_CONTINUATION_PROMPT,
+    NATIVE_MAILBOX_RECOVERY_PROMPT,
+  ])(
+    'starts a resumed inference with the oldest actual request, then steers later requests in FIFO order (%s)',
+    async prompt => {
+      const { conversation, requests, store } = setup({ resume: 'thread-1', prompt });
+      store.queue('mike', { message: 'Second request', idempotencyKey: 'allen-2', queuedAt: 2 });
+      await conversation.start();
+      const turns = requests.filter(request => request.method.startsWith('turn/'));
+      expect(turns.map(request => request.method)).toEqual(['turn/start', 'turn/steer']);
+      expect(turns.map(request => request.params.clientUserMessageId)).toEqual([
+        'allen-1',
+        'allen-2',
+      ]);
+      expect(turns.map(request => request.params.input)).toEqual([
+        [{ type: 'text', text: original, text_elements: [] }],
+        [{ type: 'text', text: 'Second request', text_elements: [] }],
+      ]);
+      expect(turns[1].params.expectedTurnId).toBe('turn-1');
+      // Polling/retry cannot resubmit or acknowledge without exact persistence.
+      await conversation.deliverFollowUps();
+      expect(requests.filter(request => request.method.startsWith('turn/'))).toHaveLength(2);
+      expect(store.peekNativeUserEntries('mike')).toHaveLength(2);
+      conversation.receive({
+        method: 'item/completed',
+        params: {
+          item: { type: 'userMessage', clientId: 'allen-1', content: turns[0].params.input },
+        },
+      });
+      expect(store.peekNativeUserEntries('mike').map(entry => entry.idempotencyKey)).toEqual([
+        'allen-2',
+      ]);
+    }
+  );
+
+  it('preserves explicit resumed image input before delivering queued text', async () => {
+    const { conversation, requests } = setup({
+      resume: 'thread-1',
+      imagePath: '/tmp/image.png',
+      prompt: 'Continue task',
+    });
+    await conversation.start();
+    const turns = requests.filter(request => request.method.startsWith('turn/'));
+    expect(turns[0].params.input).toEqual([
+      { type: 'text', text: 'Continue task', text_elements: [] },
+      { type: 'localImage', path: '/tmp/image.png' },
+    ]);
+    expect(turns[1].params.clientUserMessageId).toBe('allen-1');
+  });
+
+  it('preserves a real resumed request before steering queued follow-ups', async () => {
+    const { conversation, requests } = setup({ resume: 'thread-1', prompt: 'Review the code' });
+    await conversation.start();
+    const turns = requests.filter(request => request.method.startsWith('turn/'));
+    expect(turns.map(request => request.method)).toEqual(['turn/start', 'turn/steer']);
+    expect(turns[0].params.input).toEqual([
+      { type: 'text', text: 'Review the code', text_elements: [] },
+    ]);
+    expect(turns[0].params.clientUserMessageId).toBeUndefined();
+    expect(turns[1].params.clientUserMessageId).toBe('allen-1');
+  });
+
   it('keeps new thread creation on its generated-config path', async () => {
-    const { conversation, requests } = setup({ developerInstructions: 'Complete generated text' });
+    const { conversation, requests } = setup({
+      developerInstructions: 'Complete generated text',
+    });
     await conversation.start();
     expect(requests.filter(request => request.method === 'thread/start')).toHaveLength(1);
     expect(requests.find(request => request.method === 'thread/start').params).toEqual({
@@ -154,7 +303,10 @@ describe('native user-message delivery', () => {
         cwd: dir,
         guard,
         input: { prompt: original },
-        mailbox: { peekNativeUserEntries: () => [], acknowledgeNativeUserEntry: jest.fn() },
+        mailbox: {
+          peekNativeUserEntries: () => [],
+          acknowledgeNativeUserEntry: jest.fn(),
+        },
         emit: jest.fn(),
         finish,
         write: request => {
@@ -228,7 +380,10 @@ describe('native user-message delivery', () => {
         matcher: '.*',
         stopGuard,
       },
-      mailbox: { peekNativeUserEntries: () => [], acknowledgeNativeUserEntry: jest.fn() },
+      mailbox: {
+        peekNativeUserEntries: () => [],
+        acknowledgeNativeUserEntry: jest.fn(),
+      },
       write: jest.fn(),
       emit: jest.fn(),
       finish: jest.fn(),
@@ -292,6 +447,26 @@ describe('native user-message delivery', () => {
     expect(store.hasPending('mike')).toBe(false);
   });
 
+  it('delivers a legacy follow-up without failing and acknowledges the recovered identity', async () => {
+    const { store, conversation, requests, finish } = setup({ legacy: true });
+    await conversation.start();
+    expect(finish).not.toHaveBeenCalled();
+    const steer = requests.find(request => request.method === 'turn/steer');
+    expect(steer.params.clientUserMessageId).toEqual(expect.any(String));
+    expect(store.hasPending('mike')).toBe(true);
+    conversation.receive({
+      method: 'item/completed',
+      params: {
+        item: {
+          type: 'userMessage',
+          clientId: steer.params.clientUserMessageId,
+          content: [{ type: 'text', text: original, text_elements: [] }],
+        },
+      },
+    });
+    expect(store.hasPending('mike')).toBe(false);
+  });
+
   it('fails closed on a clipped native confirmation and retains the full original for recovery', async () => {
     const { store, conversation, finish, events } = setup();
     await conversation.start();
@@ -338,6 +513,14 @@ describe('native user-message delivery', () => {
     expect(requests.some(request => request.method === 'thread/resume')).toBe(true);
     expect(requests.some(request => request.method === 'turn/steer')).toBe(false);
     expect(store.hasPending('mike')).toBe(false);
+    expect(
+      requests.filter(request => request.method === 'turn/start').map(request => request.params)
+    ).toEqual([
+      {
+        threadId: 'thread-1',
+        input: [{ type: 'text', text: FOLLOW_UP_CONTINUATION_PROMPT, text_elements: [] }],
+      },
+    ]);
   });
 
   it('preserves native file activity and usage events for the existing UI adapter', async () => {
@@ -360,7 +543,11 @@ describe('native user-message delivery', () => {
           id: 'edit-1',
           type: 'fileChange',
           changes: [
-            { path: '/tmp/source.ts', kind: { type: 'update', move_path: null }, diff: 'diff' },
+            {
+              path: '/tmp/source.ts',
+              kind: { type: 'update', move_path: null },
+              diff: 'diff',
+            },
           ],
         },
       },
@@ -386,7 +573,11 @@ describe('native user-message delivery', () => {
 
   it('keeps employee coordination on the tool channel and human messages ordered in the native outbox', async () => {
     const { store, conversation, requests } = setup();
-    store.queue('mike', { message: 'Employee update', source: 'agent_coordination', queuedAt: 2 });
+    store.queue('mike', {
+      message: 'Employee update',
+      source: 'agent_coordination',
+      queuedAt: 2,
+    });
     store.queue('mike', {
       message: 'Second human message',
       idempotencyKey: 'allen-2',

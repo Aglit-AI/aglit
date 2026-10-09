@@ -121,26 +121,4 @@ describe('authenticated mobile shell layout', () => {
     expect(appSource).toContain("normalized.startsWith('stream-only-')");
   });
 
-  it('does not restore a persisted chat session onto the new-chat landing', () => {
-    const appSource = fs.readFileSync(path.resolve(__dirname, 'App.tsx'), 'utf8');
-    const constantsSource = fs.readFileSync(
-      path.resolve(__dirname, 'config/mobileAppConstants.ts'),
-      'utf8'
-    );
-    const initialLinkHydration = appSource.slice(
-      appSource.indexOf('void Linking.getInitialURL()'),
-      appSource.indexOf('setInitialLinkHydrationReady(true)')
-    );
-
-    expect(constantsSource).toContain('ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY');
-    expect(appSource).toContain('const preservedSessionId =');
-    expect(appSource).toContain('previousScopedTarget.sessionId');
-    expect(appSource).toContain('persistScopedMobileChatTarget(nextScopedChatTarget);');
-    expect(appSource).toContain('await openScopedChatUrl(initialUrl)');
-    expect(initialLinkHydration).not.toContain('parsePersistedScopedMobileChatTarget');
-    expect(initialLinkHydration).not.toContain('openScopedChatTarget(restoredTarget)');
-    expect(appSource.indexOf('await openScopedChatUrl(initialUrl)')).toBeLessThan(
-      appSource.indexOf('setInitialLinkHydrationReady(true)')
-    );
-  });
 });

@@ -3,8 +3,8 @@
  * ChatTool Unit Tests
  *
  * Tests the chat tool functionality including:
- * - Hidden mode for ephemeral LLM calls (no session files created)
- * - Send message routing (new session vs follow-up vs hidden)
+ * - Rejection of unrecorded message dispatch
+ * - Send message routing (new session vs follow-up)
  * - Error handling
  *
  * To run:
@@ -19,6 +19,7 @@ import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 import { employeeReportContext } from '../../../../chat/employee-report-context';
 import { withTaskContinuationAuthor } from '../../../../chat/task-continuation-author';
+import { withScheduledTaskDispatch } from '../../../../chat/scheduled-task-dispatch';
 
 (globalThis as { ReadableStream?: typeof ReadableStream }).ReadableStream ??= ReadableStream;
 (globalThis as { MessageChannel?: typeof MessageChannel }).MessageChannel ??= MessageChannel;
@@ -53,6 +54,18 @@ jest.mock('../../../../remote/remote-access-service', () => ({
   RemoteAccessService: class {},
 }));
 
+// Task persistence and caller-origin lookup are service boundaries, not part of
+// this chat delivery fixture. Keep it independent of workspace/hardware boot.
+jest.mock('../../../../task/task-service', () => ({
+  TaskService: class TaskService {},
+}));
+jest.mock('../../../../task/task-scheduler-service', () => ({
+  TaskSchedulerService: class TaskSchedulerService {},
+}));
+jest.mock('../../../../chat/message-origin-runtime', () => ({
+  resolveMessageOrigin: jest.fn().mockResolvedValue(undefined),
+}));
+
 jest.mock('../../../../../utils/base-router', () => ({
   BaseRouter: class MockBaseRouter {
     router = { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn() };
@@ -76,12 +89,13 @@ const mockSessionTodoService = {
   checkCanFinalize: jest.fn().mockResolvedValue({ canFinalize: true }),
 };
 const mockTaskService = {
+  getTaskForLifecycle: jest.fn().mockResolvedValue(null),
+  resolveTaskByTicketId: jest.fn().mockResolvedValue(null),
   getTaskForExecution: jest.fn().mockResolvedValue(null),
   resolveTaskBySessionId: jest.fn().mockResolvedValue(null),
   ensureTaskForChatSession: jest.fn(async (params: any) => ({
     taskId: params.taskId || `task-${params.sessionId}`,
     taskSequenceId: 'AGLE-TEST',
-    workspaceId: params.workspaceId || null,
   })),
 };
 const mockTaskSchedulerService = {
@@ -125,6 +139,9 @@ jest.mock('tsyringe', () => ({
       if (token?.name === 'TaskService' || token === 'TaskService') {
         return mockTaskService;
       }
+      if (token?.name === 'RemoteAccessService') {
+        return { getRegisteredDeviceId: jest.fn().mockResolvedValue('registered-device') };
+      }
       if (token?.name === 'TaskEmailRelayService' || token === 'TaskEmailRelayService') {
         return mockEmailRelayService;
       }
@@ -155,6 +172,15 @@ jest.mock('../../../../task/task-email-relay-service', () => ({
 }));
 jest.mock('../../../../task/task-scheduler-service', () => ({
   TaskSchedulerService: class TaskSchedulerService {},
+}));
+jest.mock('../../../../task/task-service', () => ({
+  TaskService: class TaskService {},
+}));
+jest.mock('../../../../agent/system/root-agent', () => ({ ROOT_AGENT_ID: 'root-agent' }));
+jest.mock('../../../../workspace/workspace-service', () => ({
+  WorkspaceService: class WorkspaceService {},
+  listPackageReferences: jest.fn().mockResolvedValue([]),
+  getManagedWorkspaceDeviceAssignments: jest.fn().mockResolvedValue([]),
 }));
 jest.mock('../../../../voice/voice-stt-service', () => ({
   writeWavFile: jest.fn(),
@@ -513,6 +539,54 @@ describe('ChatTool', () => {
     jest.restoreAllMocks();
   });
 
+  describe('task chat selectors', () => {
+    beforeEach(() => {
+      jest.spyOn(chatTool, 'resolveExistingSession').mockReturnValue(null);
+      jest.spyOn(require('./workspace-scope'), 'getConfiguredTeamId').mockResolvedValue('configured-team');
+      jest.spyOn(chatTool, 'resolveTaskService').mockReturnValue({
+        getTaskForLifecycle: jest.fn(async (id: string) => id === 'task' ? {
+          id: 'task',  chatSessionId: 'original-session',
+          sequence: { tool: { config: { agentId: 'test-agent' } } },
+        } : null),
+        resolveTaskByTicketId: jest.fn(async () => null),
+      });
+      jest.spyOn(chatTool, 'assertSessionExists').mockReturnValue(TEST_SESSION_PATH);
+    });
+
+    it('routes get by task_id to the bound session and owner', async () => {
+      const result = await chatTool.execute({ action: 'get', task_id: 'task' });
+      expect(result.isError).toBe(false);
+      expect(mockChatHistoryTool.execute).toHaveBeenCalledWith(expect.objectContaining({
+        action: 'get', task_id: 'task', session_id: 'original-session', agent_id: 'test-agent',
+      }), undefined);
+      expect(mockSessionManager.createSession).not.toHaveBeenCalled();
+    });
+
+    it('normalizes a task UUID in session_id before message dispatch', async () => {
+      const send = jest.spyOn(chatTool, 'sendMessage').mockResolvedValue({ isError: false, content: [] });
+      await chatTool.execute({ action: 'send_message', session_id: 'task', message: 'Follow up' });
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({
+        session_id: 'original-session', agent_id: 'test-agent', message: 'Follow up',
+      }), undefined);
+      expect(mockSessionManager.createSession).not.toHaveBeenCalled();
+    });
+
+    it('rejects a missing bound session before any dispatch', async () => {
+      jest.spyOn(chatTool, 'assertSessionExists').mockImplementation(() => { throw new Error('Missing bound chat'); });
+      const send = jest.spyOn(chatTool, 'sendMessage');
+      const result = await chatTool.execute({ action: 'send_message', task_id: 'task', message: 'Follow up' });
+      expect(result.isError).toBe(true);
+      expect(send).not.toHaveBeenCalled();
+      expect(mockSessionManager.createSession).not.toHaveBeenCalled();
+    });
+
+    it('rejects conflicting task and session selectors before history actions', async () => {
+      const result = await chatTool.execute({ action: 'get', task_id: 'task', session_id: 'another-chat' });
+      expect(result.isError).toBe(true);
+      expect(mockChatHistoryTool.execute).not.toHaveBeenCalled();
+    });
+  });
+
   it('derives delegated task titles from the embedded user request', () => {
     const title = chatTool.deriveTaskChatTitle(
       [
@@ -571,12 +645,11 @@ describe('ChatTool', () => {
         metadata: expect.objectContaining({ source: 'manager_task_follow_up', author }),
       })
     );
-    const logged = mockLogUserMessage.mock.calls.at(-1)?.[2];
-    expect(logged.metadata.hiddenFromConversation).toBeUndefined();
+    expect(mockLogUserMessage.mock.calls.at(-1)?.[2].content).toBe('Report the remaining validation result.');
     expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
       'test-session-123',
       expect.stringContaining('Report the remaining validation result.'),
-      expect.objectContaining({ hiddenFromConversation: true, source: 'agent_coordination' })
+      expect.objectContaining({  source: 'agent_coordination' })
     );
     expect(context.agentId).toBe('test-agent');
     expect(context.sessionId).toBe('test-session-123');
@@ -609,6 +682,34 @@ describe('ChatTool', () => {
         metadata: { userInitiated: true },
       })
     ).resolves.toEqual({});
+  });
+
+  it('attributes scheduler launch to its registered agent and canonical task run', async () => {
+    mockAgentService.getAgent.mockResolvedValue({ id: 'test-agent', name: 'Agle' });
+    const context = withScheduledTaskDispatch(
+      { sessionId: 'hidden', metadata: { taskId: 'original-task', taskRunId: 'run' } },
+      {
+        id: 'original-task', name: 'Diagnose Chrome native host disconnection',
+        ticketId: 'AGLI-2717', kind: 'task',
+      } as any,
+      'test-agent',
+      'scheduled-task-session'
+    );
+    await expect(chatTool.getMessageAuthorMetadata('test-agent', context, 'scheduled-task-session'))
+      .resolves.toEqual({ author: {
+        kind: 'agent', id: 'test-agent', displayName: 'Agle',
+        origin: {
+          agentId: 'test-agent', sessionId: 'scheduled-task-session', deviceId: 'registered-device',
+          kind: 'task', title: 'Diagnose Chrome native host disconnection',
+          taskId: 'original-task', ticketId: 'AGLI-2717',
+        },
+      } });
+    // Serializable task IDs alone are not scheduler provenance.
+    await expect(chatTool.getMessageAuthorMetadata('test-agent', JSON.parse(JSON.stringify(context))))
+      .resolves.toEqual({});
+    const manager = { kind: 'agent' as const, id: 'manager', displayName: 'Mike', role: 'manager' };
+    await expect(chatTool.getMessageAuthorMetadata('test-agent', withTaskContinuationAuthor(context, manager)))
+      .resolves.toEqual({ author: manager });
   });
 
   it('notifies for an agent message to another chat but not a user message', async () => {
@@ -783,7 +884,6 @@ describe('ChatTool', () => {
               taskId: 'sender-task',
               taskRunId: 'sender-run',
               taskRunOwnerId: 'sender-owner',
-              hiddenFromConversation: true,
             },
           }
         );
@@ -800,223 +900,35 @@ describe('ChatTool', () => {
         expect(mockLogUserMessage).toHaveBeenCalledWith(
           'test-session-123', 'test-agent', attributedMessage
         );
-        expect(mockLogUserMessage.mock.calls.at(-1)?.[2].metadata.hiddenFromConversation).toBeUndefined();
         expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
           'test-session-123',
           expect.stringContaining('The shared verification slot is ready.'),
-          expect.objectContaining({ source: 'agent_coordination', hiddenFromConversation: true })
+          expect.objectContaining({ source: 'agent_coordination' })
         );
       }
     );
   });
 
-  describe('hidden mode', () => {
-    it('should detect hidden session_id and route to invokeHidden', async () => {
-      // Set up mock to return a successful response
-      mockInvokeSessionHidden.mockResolvedValue({
-        success: true,
-        response: 'This is the LLM response',
-      });
-
-      const result: CallToolResult = await chatTool.execute(
-        {
+  describe('unrecorded chat rejection', () => {
+    it.each([
+      { session_id: 'hidden' },
+      { create_session_id: 'hidden' },
+      { hidden: true },
+    ])('rejects %j without model dispatch or session creation', async input => {
+      const create = jest.spyOn(chatTool as any, 'createNewSession');
+      try {
+        const result = await chatTool.execute({
           action: 'send_message',
-          message: 'What is the weather?',
-          session_id: 'hidden',
+          message: 'Research this.',
           agent_id: 'test-agent',
-        },
-        { agentId: 'root-agent' }
-      );
-
-      // Verify invokeSessionHidden was called
-      expect(mockInvokeSessionHidden).toHaveBeenCalledTimes(1);
-      expect(mockInvokeSessionHidden).toHaveBeenCalledWith(
-        expect.objectContaining({
-          provider: 'gemini',
-          agentId: 'test-agent',
-          query: 'What is the weather?',
-          model: 'gemini-2.0-flash',
-          disableTools: true,
-        })
-      );
-
-      // Verify response
-      expect(result.isError).toBe(false);
-      expect(result.content).toEqual([{ type: 'text', text: 'This is the LLM response' }]);
-      expect((result as any)._meta?.hidden).toBe(true);
-    });
-
-    it('should return error when hidden invocation fails', async () => {
-      mockInvokeSessionHidden.mockResolvedValue({
-        success: false,
-      });
-
-      const result: CallToolResult = await chatTool.execute(
-        {
-          action: 'send_message',
-          message: 'Test message',
-          session_id: 'hidden',
-          agent_id: 'test-agent',
-        },
-        { agentId: 'root-agent' }
-      );
-
-      expect(result.isError).toBe(true);
-      expect(result.content[0]).toMatchObject({
-        type: 'text',
-        text: expect.stringContaining('failed'),
-      });
-    });
-
-    it('should return error when hidden invocation has no response', async () => {
-      mockInvokeSessionHidden.mockResolvedValue({
-        success: true,
-        response: undefined,
-      });
-
-      const result: CallToolResult = await chatTool.execute(
-        {
-          action: 'send_message',
-          message: 'Test message',
-          session_id: 'hidden',
-          agent_id: 'test-agent',
-        },
-        { agentId: 'root-agent' }
-      );
-
-      expect(result.isError).toBe(true);
-      expect(result.content[0]).toMatchObject({
-        type: 'text',
-        text: expect.stringContaining('no response'),
-      });
-    });
-
-    it('should handle exceptions in hidden invocation', async () => {
-      mockInvokeSessionHidden.mockRejectedValue(new Error('Network error'));
-
-      const result: CallToolResult = await chatTool.execute(
-        {
-          action: 'send_message',
-          message: 'Test message',
-          session_id: 'hidden',
-          agent_id: 'test-agent',
-        },
-        { agentId: 'root-agent' }
-      );
-
-      expect(result.isError).toBe(true);
-      expect(result.content[0]).toMatchObject({
-        type: 'text',
-        text: expect.stringContaining('Network error'),
-      });
-    });
-
-    it('should use the hidden session ID for hidden mode', async () => {
-      mockInvokeSessionHidden.mockResolvedValue({
-        success: true,
-        response: 'OK',
-      });
-
-      await chatTool.execute(
-        {
-          action: 'send_message',
-          message: 'Test',
-          session_id: 'hidden',
-          agent_id: 'test-agent',
-        },
-        { agentId: 'root-agent' }
-      );
-
-      // Verify the sessionId passed to invokeSessionHidden is 'hidden'
-      const call = mockInvokeSessionHidden.mock.calls[0][0] as { sessionId: string };
-      expect(call.sessionId).toBe('hidden');
-    });
-
-    it('passes an explicit proof image to the hidden no-tools invocation', async () => {
-      mockInvokeSessionHidden.mockResolvedValue({ success: true, response: 'OK' });
-
-      await chatTool.execute(
-        {
-          action: 'send_message',
-          message: 'Inspect this proof',
-          session_id: 'hidden',
-          agent_id: 'test-agent',
-          image_attachment: {
-            path: '/tmp/proof.png',
-            mime_type: 'image/png',
-          },
-        },
-        { agentId: 'root-agent' }
-      );
-
-      expect(mockInvokeSessionHidden).toHaveBeenCalledWith(
-        expect.objectContaining({
-          disableTools: true,
-          imageAttachment: { path: '/tmp/proof.png', mimeType: 'image/png' },
-        })
-      );
-    });
-
-    it('should disable tools for codex hidden invocations', async () => {
-      mockAgentService.getAgent.mockResolvedValueOnce({
-        ...mockAgentConfig,
-        providerSettings: {
-          chatProvider: 'codex',
-          chatModel: 'gpt-5',
-        },
-      });
-      mockInvokeSessionHidden.mockResolvedValue({
-        success: true,
-        response: 'OK',
-      });
-
-      await chatTool.execute(
-        {
-          action: 'send_message',
-          message: 'summarize this',
-          session_id: 'hidden',
-          agent_id: 'test-agent',
-        },
-        { agentId: 'root-agent' }
-      );
-
-      expect(mockInvokeSessionHidden).toHaveBeenCalledWith(
-        expect.objectContaining({
-          provider: 'codex',
-          disableTools: true,
-        })
-      );
-    });
-
-    it('should disable tools for claude hidden invocations', async () => {
-      mockAgentService.getAgent.mockResolvedValueOnce({
-        ...mockAgentConfig,
-        providerSettings: {
-          chatProvider: 'claude',
-          chatModel: 'claude-sonnet-4-20250514',
-        },
-      });
-      mockInvokeSessionHidden.mockResolvedValue({
-        success: true,
-        response: 'OK',
-      });
-
-      await chatTool.execute(
-        {
-          action: 'send_message',
-          message: 'summarize this',
-          session_id: 'hidden',
-          agent_id: 'test-agent',
-        },
-        { agentId: 'root-agent' }
-      );
-
-      expect(mockInvokeSessionHidden).toHaveBeenCalledWith(
-        expect.objectContaining({
-          provider: 'claude',
-          disableTools: true,
-        })
-      );
+          ...input,
+        } as any, { agentId: 'root-agent' });
+        expect(result.isError).toBe(true);
+        expect(mockInvokeSessionHidden).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+      } finally {
+        create.mockRestore();
+      }
     });
   });
 
@@ -1141,7 +1053,12 @@ describe('ChatTool', () => {
             message: 'Preserve active chats during deployment.',
             completion_mode: 'queued',
           } as any,
-          { sessionId: 'hidden', metadata: { taskId: 'original-task', taskRunId: 'original-run' } }
+          withScheduledTaskDispatch(
+            { sessionId: 'hidden', metadata: { taskId: 'original-task', taskRunId: 'original-run' } },
+            { id: 'original-task', name: 'Preserve active chats', ticketId: 'AGLI-2717' } as any,
+            'test-agent',
+            'scheduled-task-session'
+          )
         );
         expect(result.isError).toBe(false);
         expect(append).toHaveBeenCalledWith(
@@ -1149,11 +1066,16 @@ describe('ChatTool', () => {
           expect.objectContaining({
             role: 'user',
             content: 'Preserve active chats during deployment.',
-            metadata: expect.objectContaining({ sourceDetail: 'background_task_execution' }),
+            metadata: expect.objectContaining({
+              sourceDetail: 'background_task_execution',
+              author: expect.objectContaining({
+                kind: 'agent', id: 'test-agent',
+                origin: expect.objectContaining({ ticketId: 'AGLI-2717', taskId: 'original-task', sessionId: 'scheduled-task-session' }),
+              }),
+            }),
           }),
           expect.objectContaining({ sessionId: 'scheduled-task-session' })
         );
-        expect(append.mock.calls[0][1].metadata?.hiddenFromConversation).not.toBe(true);
       } finally {
         schedule.mockRestore();
         append.mockRestore();
@@ -1205,7 +1127,6 @@ describe('ChatTool', () => {
           }),
           expect.objectContaining({ agentId: 'test-agent', sessionId: 'authored-task-session' })
         );
-        expect(append.mock.calls[0][1].metadata?.hiddenFromConversation).not.toBe(true);
         expect(schedule).toHaveBeenCalledWith(
           expect.objectContaining({
             agentId: 'test-agent',
@@ -1467,7 +1388,6 @@ describe('ChatTool', () => {
           message: 'Debug the mobile app login flow on the connected iPhone',
           create_session_id: 'aglit-mobile-qa-session',
           agent_id: 'test-agent',
-          workspace_id: '5c380cb04542b8c3a1d56ae108cd7c7d',
           await_response: false,
         } as any,
         { agentId: 'root-agent', sessionId: 'root-session-without-workspace' }
@@ -1478,12 +1398,10 @@ describe('ChatTool', () => {
         expect.objectContaining({
           sessionId: 'aglit-mobile-qa-session',
           agentId: 'test-agent',
-          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
         })
       );
       expect(result._meta?.task).toEqual(
         expect.objectContaining({
-          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
         })
       );
 
@@ -1526,7 +1444,6 @@ describe('ChatTool', () => {
         ...mockAgentConfig,
         managedSource: {
           type: 'workspace',
-          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
         },
       } as AgentConfig);
       const scheduleSpy = jest
@@ -1549,12 +1466,10 @@ describe('ChatTool', () => {
         expect.objectContaining({
           sessionId: 'aglit-managed-agent-session',
           agentId: 'test-agent',
-          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
         })
       );
       expect(result._meta?.task).toEqual(
         expect.objectContaining({
-          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
         })
       );
 
@@ -3003,7 +2918,6 @@ describe('ChatTool', () => {
       async (_name, parentEmail, sessionEmail, childEmail, expected) => {
         mockTaskService.resolveTaskBySessionId.mockResolvedValueOnce({
           id: 'parent-task',
-          workspaceId: 'workspace',
           requestedByEmail: parentEmail,
         });
         jest
@@ -3424,7 +3338,6 @@ describe('ChatTool', () => {
         mockHasSessionTimelineEntries.mockReturnValue(true);
         mockTaskService.getTaskForExecution.mockResolvedValueOnce({
           id: 'employee-task',
-          workspaceId: 'workspace',
           status,
           resolution: status === 'completed' ? 'completed' : undefined,
           delegatedExecution: {
@@ -3451,7 +3364,6 @@ describe('ChatTool', () => {
               author: { kind: 'agent', id: 'employee', displayName: 'Employee' },
               report: {
                 taskId: 'employee-task',
-                workspaceId: 'workspace',
                 sourceSessionId: 'employee-chat',
                 status: 'completed',
               },
@@ -3482,11 +3394,10 @@ describe('ChatTool', () => {
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
         'test-session-123',
         'Please do this next.',
-        {
-          displayMessage: 'Use the WIP base.',
-          hiddenFromConversation: false,
+        expect.objectContaining({
+          displayMessage: 'Please do this next.',
           source: 'queued_user_message',
-        }
+        })
       );
       expect(clearFinalizedFlag).toHaveBeenCalledWith('test-session-123');
       expect(clearClarificationFlag).toHaveBeenCalledWith('test-session-123');
@@ -3515,8 +3426,7 @@ describe('ChatTool', () => {
         {
           agentId: 'test-agent',
           sessionId: 'test-session-123',
-          hiddenFromConversation: true,
-          metadata: { hiddenFromConversation: true },
+          metadata: {  },
         }
       );
 
@@ -3525,7 +3435,6 @@ describe('ChatTool', () => {
         'test-session-123',
         'Use this before the next terminal call.',
         expect.objectContaining({
-          hiddenFromConversation: false,
           source: 'queued_user_message',
         })
       );
@@ -3544,10 +3453,8 @@ describe('ChatTool', () => {
           id: 'native-voice-transcript',
           agentId: 'test-agent',
           sessionId: 'test-session-123',
-          hiddenFromConversation: true,
           metadata: {
             userInitiated: true,
-            hiddenFromConversation: true,
             remoteAuth: { userEmail: 'app-review@aglit.ai' },
           },
         }
@@ -3559,7 +3466,6 @@ describe('ChatTool', () => {
         expect.stringContaining('The purple lighthouse has seven windows.'),
         expect.objectContaining({
           displayMessage: 'The purple lighthouse has seven windows.',
-          hiddenFromConversation: false,
           source: 'queued_user_message',
         })
       );
@@ -3596,8 +3502,7 @@ describe('ChatTool', () => {
         {
           agentId: 'test-agent',
           sessionId: 'test-session-123',
-          hiddenFromConversation: true,
-          metadata: { hiddenFromConversation: true },
+          metadata: {  },
         }
       );
 
@@ -3661,7 +3566,6 @@ describe('ChatTool', () => {
         'Use the WIP base.',
         {
           displayMessage: 'Use the WIP base.',
-          hiddenFromConversation: false,
           source: 'queued_user_message',
         }
       );
@@ -3762,7 +3666,6 @@ describe('ChatTool', () => {
         {
           displayMessage:
             'Continue the existing recovery. Restore the authorized credential session.',
-          hiddenFromConversation: false,
           source: 'queued_user_message',
         }
       );
@@ -3859,7 +3762,7 @@ describe('ChatTool', () => {
       expect(mockPendingUserMessageService.queue).not.toHaveBeenCalled();
     });
 
-    it('should trim whitespace from message', async () => {
+    it('preserves verbatim whitespace in queued messages', async () => {
       const result: CallToolResult = await chatTool.execute(
         {
           action: 'queue_message',
@@ -3872,11 +3775,11 @@ describe('ChatTool', () => {
       expect(result.isError).toBe(false);
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
         'test-session-123',
-        'Hello world',
-        {
-          hiddenFromConversation: false,
+        '  Hello world  ',
+        expect.objectContaining({
+          displayMessage: '  Hello world  ',
           source: 'queued_user_message',
-        }
+        })
       );
     });
 
@@ -3909,7 +3812,6 @@ describe('ChatTool', () => {
         'context-session-456',
         'Context session message',
         {
-          hiddenFromConversation: false,
           source: 'queued_user_message',
         }
       );
@@ -3933,7 +3835,6 @@ describe('ChatTool', () => {
         'task-session-123',
         'Use gmail.com',
         {
-          hiddenFromConversation: false,
           source: 'queued_user_message',
         }
       );
@@ -4100,7 +4001,6 @@ describe('ChatTool', () => {
         'task-session-123',
         'Continue the task.',
         {
-          hiddenFromConversation: false,
           source: 'queued_user_message',
         }
       );
@@ -4116,7 +4016,6 @@ describe('ChatTool', () => {
       const originalEntry = {
         message: 'Continue from the mini chat.',
         displayMessage: 'Continue from the mini chat.',
-        hiddenFromConversation: false,
         source: 'queued_user_message',
         idempotencyKey: 'client-message-1',
         queuedAt: 123,
@@ -4159,7 +4058,6 @@ describe('ChatTool', () => {
         'Continue from the mini chat.',
         {
           displayMessage: 'Continue from the mini chat.',
-          hiddenFromConversation: false,
           source: 'queued_user_message',
           idempotencyKey: 'client-message-1',
         }
@@ -4213,7 +4111,6 @@ describe('ChatTool', () => {
         {
           agentId: 'test-agent',
           sessionId: 'recovered-task-session',
-          hiddenFromConversation: true,
           metadata: { recoveredProviderRestart: true },
         }
       );
@@ -4223,7 +4120,6 @@ describe('ChatTool', () => {
         'recovered-task-session',
         'Continue.',
         expect.objectContaining({
-          hiddenFromConversation: true,
           source: 'task_provider_recovery',
         })
       );
@@ -4234,11 +4130,10 @@ describe('ChatTool', () => {
           content: 'Continue.',
           metadata: {
             source: 'task_provider_recovery',
-            hiddenFromConversation: true,
           },
         })
       );
-      expect(result._meta).toMatchObject({ hiddenFromConversation: true });
+      expect(result._meta).toMatchObject({ action: 'queue_message' });
 
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });

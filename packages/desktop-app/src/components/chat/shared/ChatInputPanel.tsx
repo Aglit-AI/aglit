@@ -429,8 +429,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     setQueueDialogOpen(false);
   }, [sessionId]);
   const isInlineLayout = layout === 'inline';
+  // A sub-16px editable field makes iPhone Safari zoom and clip the action buttons.
   const textareaBaseClasses =
-    'chat-input-textarea-theme min-w-0 flex-1 rounded-xl border text-sm leading-5 resize-none transition-colors pointer-events-auto focus:outline-none';
+    'chat-input-textarea-theme min-w-0 flex-1 rounded-xl border text-base sm:text-sm leading-5 resize-none transition-colors pointer-events-auto focus:outline-none';
   const hasContent = followUpMessage.trim().length > 0;
   const textareaSizeClasses = hasContent
     ? isInlineLayout

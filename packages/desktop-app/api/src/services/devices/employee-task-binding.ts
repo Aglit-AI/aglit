@@ -20,7 +20,6 @@ export function isEmployeeContinuationRecoveryMatch(
     'employeeId',
     'sourceDeviceId',
     'targetDeviceId',
-    'workspaceId',
     'agentId',
     'employeeTaskId',
   ] as const;
@@ -36,7 +35,7 @@ export function isEmployeeContinuationRecoveryMatch(
 /** Used by consolidated device authentication before admitting any task operation. */
 export function assertEmployeeTaskBinding(
   task: Task | null,
-  scope: Pick<EmployeeTaskDelegation, 'employeeTaskId' | 'workspaceId' | 'agentId'>,
+  scope: Pick<EmployeeTaskDelegation, 'employeeTaskId' | 'agentId'>,
   action: string
 ): void {
   if (!task) {
@@ -47,7 +46,6 @@ export function assertEmployeeTaskBinding(
   const taskAgentId = getTaskDefinitionAgentId(task) ?? config.agentId;
   if (
     task.id !== scope.employeeTaskId ||
-    task.workspaceId !== scope.workspaceId ||
     taskAgentId !== scope.agentId
   ) {
     throw new Error('Employee task ownership does not match the authenticated teammate');

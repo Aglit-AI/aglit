@@ -474,16 +474,17 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: true
+              $ref: runtime-api.openapi.yaml#/paths/~1system~1remote-desktop~1realtime~1publisher~1orchestrate/post/requestBody/content/application~1json/schema
       responses:
-        '200':
-          description: Authenticated control result
+        '202':
+          description: Authenticated publisher orchestration accepted
           content:
             application/json:
               schema:
                 type: object
                 additionalProperties: true
+        '400':
+          description: Invalid publisher orchestration; no publisher side effects
         '401':
           description: Missing or invalid local SDK authorization; no control metadata exposed
         '409':
@@ -764,7 +765,7 @@ paths:
                     type: string
                   timestamp:
                     type: string
-  
+
   /system/cli-auth-status:
     get:
       operationId: getCliAuthStatus
@@ -817,7 +818,7 @@ paths:
                     type: array
                     items:
                       type: string
-  
+
   # --------------------------------------------------------------------------
   # SYSTEM - Settings
   # --------------------------------------------------------------------------
@@ -874,7 +875,7 @@ paths:
                         type: boolean
                       agentLearningEnabled:
                         type: boolean
-  
+
     put:
       operationId: updateSystemSettings
       summary: Update system settings
@@ -938,7 +939,7 @@ paths:
                         type: boolean
                       providerSettings:
                         type: object
-  
+
   /system/settings/llm-provider:
     put:
       operationId: updateLlmProvider
@@ -970,7 +971,7 @@ paths:
                     type: string
                   providerSettings:
                     type: object
-  
+
   /system/settings/anywhere-access:
     put:
       operationId: updateAnywhereAccess
@@ -1006,7 +1007,7 @@ paths:
                     type: string
                   requireTwoFactor:
                     type: boolean
-  
+
   /user/settings/local-guest:
     get:
       operationId: getLocalGuestSetup
@@ -1152,7 +1153,7 @@ paths:
                         type: string
                       updatedAt:
                         type: string
-  
+
     put:
       operationId: updateUserSettings
       summary: Update user settings
@@ -1225,7 +1226,7 @@ paths:
                         type: string
                       publicUrl:
                         type: string
-  
+
   /system/user-settings/setup-status:
     get:
       operationId: getSetupStatus
@@ -1244,7 +1245,7 @@ paths:
                     type: boolean
                   hasCompletedSetup:
                     type: boolean
-  
+
   # --------------------------------------------------------------------------
   # SYSTEM - Security / Remote Sessions
   # --------------------------------------------------------------------------
@@ -1268,7 +1269,7 @@ paths:
                     type: boolean
                   summary:
                     $ref: '#/components/schemas/RemoteSessionSummary'
-  
+
     delete:
       operationId: revokeAllRemoteSessions
       summary: Revoke all remote sessions
@@ -1286,7 +1287,7 @@ paths:
                     type: boolean
                   summary:
                     $ref: '#/components/schemas/RemoteSessionSummary'
-  
+
   /system/security/remote-sessions/{sessionId}:
     delete:
       operationId: revokeRemoteSession
@@ -1312,7 +1313,7 @@ paths:
                     type: boolean
                   summary:
                     $ref: '#/components/schemas/RemoteSessionSummary'
-  
+
   /system/security/remote-sessions/stream:
     get:
       operationId: streamRemoteSessions
@@ -1326,7 +1327,7 @@ paths:
               schema:
                 type: string
       x-aglit-streaming: true
-  
+
   /system/security/remote-challenges/{challengeId}:
     delete:
       operationId: cancelRemoteChallenge
@@ -1352,7 +1353,7 @@ paths:
                     type: boolean
                   summary:
                     $ref: '#/components/schemas/RemoteSessionSummary'
-  
+
   # --------------------------------------------------------------------------
   # SYSTEM - Remote Access Control
   # --------------------------------------------------------------------------
@@ -1370,7 +1371,7 @@ paths:
                 type: object
                 required: [success]
                 additionalProperties: true
-  
+
   /system/enable-remote-mcp:
     post:
       operationId: enableRemoteMcp
@@ -1389,7 +1390,7 @@ paths:
                     type: boolean
                   timestamp:
                     type: string
-  
+
   /system/disable-remote-mcp:
     post:
       operationId: disableRemoteMcp
@@ -1408,7 +1409,7 @@ paths:
                     type: boolean
                   timestamp:
                     type: string
-  
+
   /system/emergency-kill-remote-mcp:
     post:
       operationId: emergencyKillRemoteMcp
@@ -1429,7 +1430,7 @@ paths:
                     type: string
                   emergency:
                     type: boolean
-  
+
   /system/remote-mcp-status:
     get:
       operationId: getRemoteMcpStatus
@@ -1444,7 +1445,7 @@ paths:
                 type: object
                 required: [success, timestamp]
                 additionalProperties: true
-  
+
   # --------------------------------------------------------------------------
   # SYSTEM - Agent Remote Configuration
   # --------------------------------------------------------------------------
@@ -1496,7 +1497,7 @@ paths:
                     type: string
                   userMessage:
                     type: string
-  
+
   /system/unpublish-agent:
     post:
       operationId: unpublishAgent
@@ -1527,7 +1528,7 @@ paths:
                     type: string
                   message:
                     type: string
-  
+
   # --------------------------------------------------------------------------
   # SYSTEM - General Operations
   # --------------------------------------------------------------------------
@@ -1551,7 +1552,7 @@ paths:
                     type: string
                   timestamp:
                     type: string
-  
+
   /system/installation-info:
     get:
       operationId: getInstallationInfo
@@ -1605,7 +1606,7 @@ paths:
                         additionalProperties:
                           type: string
                           nullable: true
-  
+
   /system/open-external:
     post:
       operationId: openExternal
@@ -1636,7 +1637,7 @@ paths:
                     type: string
                   url:
                     type: string
-  
+
   /system/open-tool-directory:
     post:
       operationId: openToolDirectory
@@ -1667,7 +1668,7 @@ paths:
                     type: string
                   path:
                     type: string
-  
+
   # --------------------------------------------------------------------------
   # SYSTEM - Backups
   # --------------------------------------------------------------------------
@@ -1698,7 +1699,7 @@ paths:
                     items:
                       type: object
                       additionalProperties: true
-  
+
   /system/backups/{provider}/restore:
     post:
       operationId: restoreProviderBackup
@@ -1735,7 +1736,7 @@ paths:
                     type: string
                   configPath:
                     type: string
-  
+
   # --------------------------------------------------------------------------
   # SYSTEM - Setup
   # --------------------------------------------------------------------------
@@ -1761,7 +1762,7 @@ paths:
                     properties:
                       exists:
                         type: boolean
-  
+
   /system/setup/providers/{providerId}/login-terminal:
     post:
       operationId: openProviderLoginTerminal
@@ -1811,7 +1812,7 @@ paths:
                         type: string
                   error:
                     type: string
-  
+
   /system/setup/terminal/{windowId}/input:
     post:
       operationId: sendSetupTerminalInput
@@ -1848,7 +1849,7 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '500':
           $ref: '#/components/responses/ServerError'
-  
+
   /system/setup/terminal/{windowId}/resize:
     post:
       operationId: resizeSetupTerminal
@@ -1887,7 +1888,7 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '500':
           $ref: '#/components/responses/ServerError'
-  
+
   /system/mcp/{provider}/aglit:
     delete:
       operationId: removeMcpAglitConfig
@@ -1917,7 +1918,7 @@ paths:
                     type: integer
                   error:
                     type: string
-  
+
   /system/setup-claude-cli:
     post:
       operationId: setupClaudeCli
@@ -1938,7 +1939,7 @@ paths:
                     type: string
                   command:
                     type: string
-  
+
   /system/setup-codex-cli:
     post:
       operationId: setupCodexCli
@@ -1959,7 +1960,7 @@ paths:
                     type: string
                   command:
                     type: string
-  
+
   # --------------------------------------------------------------------------
   # SYSTEM - Chrome AppleScript Setup (macOS)
   # --------------------------------------------------------------------------
@@ -1983,7 +1984,7 @@ paths:
                   jsAccessEnabled:
                     type: boolean
                     description: Whether JavaScript from Apple Events is enabled
-  
+
   /system/chrome-js-access-setup:
     post:
       operationId: setupChromeJsAccess
@@ -2002,7 +2003,7 @@ paths:
                     type: boolean
                   error:
                     type: string
-  
+
   /system/chrome-extension-status:
     get:
       operationId: getChromeExtensionStatus
@@ -2065,7 +2066,7 @@ paths:
                   userScriptsLastError:
                     type: string
                     description: Last user scripts error message, if any
-  
+
   /system/chrome-extension-install:
     post:
       operationId: installChromeExtension
@@ -2084,7 +2085,7 @@ paths:
                     type: boolean
                   error:
                     type: string
-  
+
   /system/chrome-extension-ensure:
     post:
       operationId: ensureChromeExtensionBundle
@@ -2111,7 +2112,7 @@ paths:
                     type: boolean
                   extensionPath:
                     type: string
-  
+
   /system/chrome-extension-open-page:
     post:
       operationId: openChromeExtensionPage
@@ -2130,7 +2131,7 @@ paths:
                     type: boolean
                   error:
                     type: string
-  
+
   /system/chrome-extension-download:
     post:
       operationId: downloadChromeExtensionBundle
@@ -2153,7 +2154,7 @@ paths:
                     type: string
                   error:
                     type: string
-  
+
   /system/backups/{provider}/restore-from-content:
     post:
       operationId: restoreBackupFromContent
@@ -2184,7 +2185,7 @@ paths:
                 properties:
                   success:
                     type: boolean
-  
+
   /system/connectors/{providerId}/launch-terminal:
     post:
       operationId: launchConnectorTerminal
@@ -2214,7 +2215,7 @@ paths:
                     type: boolean
                   windowId:
                     type: string
-  
+
   /system/read-tool-file:
     post:
       operationId: readToolFile
@@ -2244,7 +2245,7 @@ paths:
                     type: boolean
                   content:
                     type: string
-  
+
   /system/write-tool-file:
     post:
       operationId: writeToolFile
@@ -2274,7 +2275,7 @@ paths:
                 properties:
                   success:
                     type: boolean
-  
+
   /system/setup/dependencies:
     get:
       operationId: getSetupDependencies
@@ -2312,7 +2313,7 @@ paths:
                             type: integer
                           allRequiredInstalled:
                             type: boolean
-  
+
   /system/setup/dependencies/install-all:
     post:
       operationId: installAllDependencies
@@ -2336,7 +2337,7 @@ paths:
                     type: boolean
                   installId:
                     type: string
-  
+
   /system/traffic-light-hover:
     post:
       operationId: handleTrafficLightHover
@@ -2363,7 +2364,7 @@ paths:
                 properties:
                   success:
                     type: boolean
-  
+
   # --------------------------------------------------------------------------
   # DESKTOP SESSIONS
   # --------------------------------------------------------------------------
@@ -2391,7 +2392,7 @@ paths:
                           type: string
                         createdAt:
                           type: string
-  
+
     post:
       operationId: createDesktopSession
       summary: Create a desktop session
@@ -2417,7 +2418,7 @@ paths:
                 properties:
                   success:
                     type: boolean
-  
+
   /desktop-sessions/capture-window:
     post:
       operationId: captureDesktopWindow
@@ -2457,7 +2458,7 @@ paths:
                         type: number
                       height:
                         type: number
-  
+
   /desktop-sessions/running-applications:
     get:
       operationId: getRunningApplications
@@ -2477,7 +2478,7 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/ApplicationInfo'
-  
+
   # --------------------------------------------------------------------------
   # TERMINAL SESSIONS
   # --------------------------------------------------------------------------
@@ -2510,7 +2511,7 @@ paths:
                     type: boolean
                   windowId:
                     type: string
-  
+
   # --------------------------------------------------------------------------
   # REMOTE ACCESS
   # --------------------------------------------------------------------------
@@ -2546,7 +2547,7 @@ paths:
                     type: string
                   tunnelUrl:
                     type: string
-  
+
   /remote-access/unpublish:
     post:
       operationId: unpublishRemoteAccess
@@ -2575,7 +2576,7 @@ paths:
                     type: boolean
                   message:
                     type: string
-  
+
   /remote-access/agent/{agentId}/temp-url:
     get:
       operationId: getRemoteAccessTempUrl
@@ -2611,7 +2612,7 @@ paths:
                     nullable: true
                   status:
                     type: string
-  
+
   /remote-access/agent/{agentId}/chat-config:
     get:
       operationId: getRemoteAccessChatConfig
@@ -2649,7 +2650,7 @@ paths:
                       customThemeCss:
                         type: string
                         nullable: true
-  
+
     put:
       operationId: updateRemoteAccessChatConfig
       summary: Update chat configuration for remote access
@@ -4106,9 +4107,6 @@ components:
               type: string
             progressToken:
               type: string
-            hiddenFromConversation:
-              type: boolean
-              description: When true, tool execution will not be logged to the session timeline
         profiles:
           type: object
           description: Optional profile overrides
@@ -4140,6 +4138,10 @@ components:
       properties:
         streamId:
           type: string
+        registeredDeviceId:
+          type: string
+          minLength: 1
+          description: Backend-resolved assigned screen target. Routing context only; viewers must authorize it in the chat workspace.
         appId:
           type: string
         appName:
@@ -5326,6 +5328,11 @@ components:
         pausedAction:
           type: object
           nullable: true
+        pendingApprovals:
+          type: array
+          description: Unresolved native tool approvals in this authorized conversation.
+          items:
+            type: object
         sessionContext:
           type: object
           additionalProperties: true
@@ -5971,8 +5978,6 @@ components:
           type: string
         agentId:
           type: string
-        workspaceId:
-          type: string
     TaskRunExecution:
       type: object
       additionalProperties: false
@@ -5998,12 +6003,11 @@ components:
     CanonicalProgressScope:
       type: object
       additionalProperties: false
-      required: [taskId, workspaceId, revision, capturedAt, basis, itemIds]
+      required: [taskId, revision, capturedAt, basis, itemIds]
       properties:
-        taskId: {type: string, minLength: 1}
-        workspaceId: {type: string, minLength: 1}
-        revision: {type: string, minLength: 1}
-        capturedAt: {type: string, format: date-time}
+        taskId: { type: string, minLength: 1 }
+        revision: { type: string, minLength: 1 }
+        capturedAt: { type: string, format: date-time }
         basis:
           type: string
           enum: [original_acceptance_todos, accepted_canonical_deliverables]
@@ -6011,34 +6015,61 @@ components:
           type: array
           maxItems: 1000
           uniqueItems: true
-          items: {type: string, minLength: 1}
-        sessionId: {type: string}
-        agentId: {type: string}
-        scopeEvidenceId: {type: string}
-        capturedByAgentId: {type: string}
+          items: { type: string, minLength: 1 }
+        sessionId: { type: string }
+        agentId: { type: string }
+        scopeEvidenceId: { type: string }
+        capturedByAgentId: { type: string }
+    DelegatedAcceptanceEvidence:
+      type: object
+      additionalProperties: false
+      required: [teamId, taskId, agentId, deviceId, managerAgentId, sessionId, runId, observedAt, scope, items]
+      description: Response-only original acceptance evidence from an authenticated employee detail read. Immutable scope; never caller-authored progress or manager acceptance.
+      properties:
+        teamId: { type: string, minLength: 1, maxLength: 256 }
+        taskId: { type: string, minLength: 1, maxLength: 256 }
+        agentId: { type: string, minLength: 1, maxLength: 256 }
+        deviceId: { type: string, minLength: 1, maxLength: 256 }
+        managerAgentId: { type: string, minLength: 1, maxLength: 256 }
+        sessionId: { type: string, minLength: 1, maxLength: 256 }
+        runId: { type: string, minLength: 1, maxLength: 256 }
+        observedAt: { type: string, format: date-time }
+        scope:
+          $ref: '#/components/schemas/CanonicalProgressScope'
+        items:
+          type: array
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, status, updatedAt]
+            properties:
+              id: { type: string, minLength: 1, maxLength: 256 }
+              status: { type: string, enum: [pending, in_progress, processing, completed, cancelled] }
+              updatedAt: { type: string, format: date-time }
     CanonicalDeliveryReview:
       type: object
       additionalProperties: false
-      required: [taskId, workspaceId, acceptedByAgentId, acceptedAt, evidenceId, decision]
+      required: [taskId, acceptedByAgentId, acceptedAt, evidenceId, decision]
       properties:
-        taskId: {type: string, minLength: 1}
-        workspaceId: {type: string, minLength: 1}
-        acceptedByAgentId: {type: string, minLength: 1}
-        acceptedAt: {type: string, format: date-time}
-        evidenceId: {type: string, minLength: 1}
+        taskId: { type: string, minLength: 1 }
+        acceptedByAgentId: { type: string, minLength: 1 }
+        acceptedAt: { type: string, format: date-time }
+        evidenceId: { type: string, minLength: 1 }
         decision:
           type: string
           enum: [pending, accepted, rejected]
-        deployedAt: {type: string, format: date-time}
-        deploymentRecordedAt: {type: string, format: date-time}
-        deploymentEvidenceId: {type: string, minLength: 1}
+        deployedAt: { type: string, format: date-time }
+        deploymentRecordedAt: { type: string, format: date-time }
+        deploymentEvidenceId: { type: string, minLength: 1 }
         deploymentState:
           type: string
           enum: [deployed, not_deployed]
     ProgressMeasure:
       type: object
       additionalProperties: false
-      required: [percentageComplete, completed, total, basis, reason, asOf, sourceAsOf, scopeRevision]
+      required:
+        [percentageComplete, completed, total, basis, reason, asOf, sourceAsOf, scopeRevision]
       properties:
         percentageComplete:
           type: [number, 'null']
@@ -6053,7 +6084,14 @@ components:
           minimum: 0
         basis:
           type: string
-          enum: [original_acceptance_todos, accepted_canonical_deliverables, implementation, review, deployment]
+          enum:
+            [
+              original_acceptance_todos,
+              accepted_canonical_deliverables,
+              implementation,
+              review,
+              deployment,
+            ]
         reason:
           type: [string, 'null']
           description: Machine-readable explanation when percentageComplete is unavailable.
@@ -6071,7 +6109,20 @@ components:
     WorkProgress:
       type: object
       additionalProperties: false
-      required: [percentageComplete, completed, total, basis, reason, asOf, sourceAsOf, scopeRevision, implementation, review, deployment]
+      required:
+        [
+          percentageComplete,
+          completed,
+          total,
+          basis,
+          reason,
+          asOf,
+          sourceAsOf,
+          scopeRevision,
+          implementation,
+          review,
+          deployment,
+        ]
       properties:
         percentageComplete:
           type: [number, 'null']
@@ -6086,7 +6137,14 @@ components:
           minimum: 0
         basis:
           type: string
-          enum: [original_acceptance_todos, accepted_canonical_deliverables, implementation, review, deployment]
+          enum:
+            [
+              original_acceptance_todos,
+              accepted_canonical_deliverables,
+              implementation,
+              review,
+              deployment,
+            ]
         reason:
           type: [string, 'null']
           description: Machine-readable explanation when percentageComplete is unavailable.
@@ -6112,6 +6170,9 @@ components:
       additionalProperties: true
       required: [id, name, status, trigger, sequence, createdAt, updatedAt]
       properties:
+        acceptanceEvidence:
+          readOnly: true
+          $ref: '#/components/schemas/DelegatedAcceptanceEvidence'
         percentageComplete:
           type: [number, 'null']
           readOnly: true
@@ -6173,16 +6234,13 @@ components:
           type: string
         ticketId:
           type: string
-          description: Stable workspace ticket identifier for this task, for example AGLE-1.
+          description: Stable team ticket identifier for this task, for example AGLE-1.
         ticketNumber:
           type: integer
-          description: Monotonic workspace-local ticket number used to build ticketId.
+          description: Monotonic team-local ticket number used to build ticketId.
         delegatedExecution:
           readOnly: true
           $ref: '#/components/schemas/DelegatedTaskExecution'
-        workspaceId:
-          type: string
-          description: Workspace that owns the task and its ticket counter.
         chatSessionId:
           type: string
           description: Chat session mapped to this task, when the task represents a chat.
@@ -6398,9 +6456,6 @@ components:
           type: boolean
         systemTaskKey:
           type: string
-        workspaceId:
-          type: string
-          description: Workspace that owns the task and its ticket counter.
         chatSessionId:
           type: string
           description: Chat session mapped to this task, when the task represents a chat.
@@ -6493,9 +6548,6 @@ components:
           type: boolean
         systemTaskKey:
           type: string
-        workspaceId:
-          type: string
-          description: Workspace that owns the task and its ticket counter.
         chatSessionId:
           type: string
           nullable: true

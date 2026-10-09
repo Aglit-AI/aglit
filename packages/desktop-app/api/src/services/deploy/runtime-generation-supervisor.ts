@@ -30,7 +30,7 @@ import { protectUpgradeSocket } from './upgrade-socket-lifecycle';
 import { isRetiredGenerationProfile } from './generation-profile-retention';
 import {
   assertGenerationPathDeleted,
-  assertGenerationPortClosed,
+  assertGenerationPortRetired,
   waitForVerifiedGenerationRetirement,
 } from './verified-generation-retirement';
 import { isGenerationElectronHelperCommand } from './runtime-generation-electron-helper';
@@ -51,6 +51,7 @@ import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-clou
 import { FileStorageManager } from '../core/file-storage-manager';
 import { publishLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
 import { hasValidLocalSdkHttpAuthorization } from '../sdk/local-sdk-authorization';
+import { parsePersistentPublisherOrchestrationRequest } from '../remote/persistent-publisher-orchestrator';
 import { getDesktopBuildInfo } from '../../build-info';
 import {
   DEFAULT_SUPERVISOR_MAX_CONNECTIONS,
@@ -206,7 +207,6 @@ export type SupervisorOptions = {
       streamId: string;
       streamType: 'desktop' | 'app' | 'browser';
       sessionId: string;
-      workspaceId: string;
       appId?: string;
       appName?: string;
       windowId?: string;
@@ -1474,10 +1474,13 @@ const ORPHAN_GENERATION_PROFILE_REAP_INTERVAL_MS = 15 * 60 * 1000;
 let lastOrphanGenerationProfileReapAt = 0;
 
 const removePathRecursive = async (targetPath: string): Promise<void> => {
+  // Bundle retirement must remove physical app.asar files, not traverse Electron's
+  // virtual archive directories. Copying bundles uses this same unpatched boundary.
+  const diskFs: typeof fs = process.versions.electron ? require('original-fs') : fs;
   let lastError: unknown = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      await fs.promises.rm(targetPath, { recursive: true, force: true });
+      await diskFs.promises.rm(targetPath, { recursive: true, force: true });
       return;
     } catch (error) {
       lastError = error;
@@ -6085,13 +6088,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return;
     }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/publisher/orchestrate`) {
-      const body = await readRequestBody(req);
-      const required = ['agentId', 'deviceId', 'streamId', 'sessionId', 'workspaceId'] as const;
-      if (
-        !this.options.persistentPublisherLifecycle?.orchestrate ||
-        required.some(key => typeof body[key] !== 'string' || !body[key].trim()) ||
-        !['desktop', 'app', 'browser'].includes(String(body.streamType))
-      ) {
+      const body = parsePersistentPublisherOrchestrationRequest(await readRequestBody(req));
+      if (!this.options.persistentPublisherLifecycle?.orchestrate || !body) {
         jsonResponse(res, 400, {
           success: false,
           error: 'Invalid publisher orchestration',
@@ -6120,36 +6118,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         });
         return;
       }
-      const requestedWorkspaceId = String(body.workspaceId).trim();
-      const managedWorkspaceIds = new Set(
-        (process.env.AGLIT_MANAGED_WORKSPACE_IDS || '')
-          .split(',')
-          .map(value => value.trim())
-          .filter(Boolean)
-      );
-      if (managedWorkspaceIds.size > 0 && !managedWorkspaceIds.has(requestedWorkspaceId)) {
-        console.warn(
-          '[DeploySupervisor] Rejecting persistent publisher orchestration outside the managed workspace scope',
-          {
-            requestedWorkspaceId,
-            managedWorkspaceIds: Array.from(managedWorkspaceIds),
-          }
-        );
-        jsonResponse(res, 409, {
-          success: false,
-          error: 'publisher_workspace_scope_mismatch',
-          requestedWorkspaceId,
-          managedWorkspaceIds: Array.from(managedWorkspaceIds),
-        });
-        return;
-      }
       const orchestration = {
         agentId: String(body.agentId).trim(),
         deviceId: requestedDeviceId,
         streamId: String(body.streamId).trim(),
         streamType: body.streamType as 'desktop' | 'app' | 'browser',
         sessionId: String(body.sessionId).trim(),
-        workspaceId: requestedWorkspaceId,
         ...(typeof body.displayId === 'number' && Number.isFinite(body.displayId)
           ? { displayId: body.displayId }
           : {}),
@@ -7300,8 +7274,34 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (this.state.activeGenerationId === generation.id || isPidAlive(generation.pid)) {
       throw new Error(`Generation ${generation.id} is still serving`);
     }
-    await assertGenerationPortClosed(generation.mainPort);
-    await assertGenerationPortClosed(generation.remotePort);
+    for (const port of [generation.mainPort, generation.remotePort]) {
+      await assertGenerationPortRetired(port, async () => {
+        const replacement = Object.values(this.state.generations).find(
+          candidate =>
+            candidate.id !== generation.id &&
+            (candidate.mainPort === port || candidate.remotePort === port) &&
+            this.isGenerationRoutable(candidate) &&
+            isPidAlive(candidate.pid)
+        );
+        if (!replacement) return false;
+        const health = await this.checkGenerationHealth(replacement, { recoveryMode: 'none' });
+        const identifiesReplacement =
+          (replacement.mainPort === port &&
+            health.mainOk &&
+            health.mainGenerationId === replacement.id) ||
+          (replacement.remotePort === port &&
+            health.remoteOk &&
+            health.remoteGenerationId === replacement.id);
+        return Boolean(
+          identifiesReplacement &&
+            this.state.generations[replacement.id] === replacement &&
+            this.isGenerationRoutable(replacement) &&
+            isPidAlive(replacement.pid) &&
+            this.state.activeGenerationId !== generation.id &&
+            !isPidAlive(generation.pid)
+        );
+      });
+    }
     if (generation.developmentEntryPath) return; // Isolated local build removal follows below.
     const generationsRoot = path.join(resolveDeployRootForAppPath(this.appPath), 'generations');
     const generationRoot = path.join(generationsRoot, safeGenerationLogName(generation.id));

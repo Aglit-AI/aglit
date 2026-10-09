@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -13,7 +14,6 @@ describe('task intro recipient inbox', () => {
   const input = {
     taskId: 'email-milly-task',
     agentId: 'aglit-milly-agent',
-    workspaceId: 'demo-workspace',
     recipientEmail: 'allen@aglit.ai',
   };
   beforeEach(() => {
@@ -32,7 +32,6 @@ describe('task intro recipient inbox', () => {
         path.join(dir, 'session-config.json'),
         JSON.stringify({
           agentId: params.agentId,
-          workspaceId: params.workspaceId,
           hiddenUntilUserMessage: true,
         })
       );
@@ -58,7 +57,6 @@ describe('task intro recipient inbox', () => {
     expect(initializeAgentSession).toHaveBeenCalledWith(
       {
         agentId: input.agentId,
-        workspaceId: input.workspaceId,
         context: 'email-intro',
         userInitiated: false,
         remotelyInitiated: false,
@@ -73,8 +71,46 @@ describe('task intro recipient inbox', () => {
       })
     );
     expect(configFor(sessionId).remoteAuth).toBeUndefined();
+    expect(Object.keys(configFor(sessionId)).sort()).toEqual(['agentId', 'deviceId', 'emailIntro', 'hiddenUntilUserMessage']);
     expect(configFor(sessionId).participantEmails).toBeUndefined();
     expect(configFor(sessionId).taskId).toBeUndefined();
+  });
+
+  it('reuses a delivered inbox from a previous index key', async () => {
+    const sessionId = await getOrCreateTaskIntroSession(input, deps);
+    const dir = path.join(tempRoot, 'task-email-intros');
+    const current = fs.readdirSync(dir)[0];
+    const legacyKey = crypto.createHash('sha256').update(JSON.stringify([
+      'previous-index-prefix', input.agentId, input.taskId, input.recipientEmail,
+    ])).digest('hex');
+    const legacyPath = path.join(dir, `${legacyKey}.json`);
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, current), 'utf8'));
+    fs.unlinkSync(path.join(dir, current));
+    fs.writeFileSync(legacyPath, JSON.stringify(saved));
+    expect(await getOrCreateTaskIntroSession(input, deps)).toBe(sessionId);
+    expect(initializeAgentSession).toHaveBeenCalledTimes(1);
+    for (const name of fs.readdirSync(dir)) {
+      expect(JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'))).toEqual({ status: 'ready', ...input, sessionId });
+    }
+    expect(configFor(sessionId).emailIntro.recipientEmail).toBe(input.recipientEmail);
+  });
+
+  it('does not create an inbox when an old matching claim is unconfirmed', async () => {
+    const dir = path.join(tempRoot, 'task-email-intros');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, `${'a'.repeat(64)}.json`), JSON.stringify({
+      status: 'creating', ...input,
+    }));
+    await expect(getOrCreateTaskIntroSession(input, deps)).rejects.toThrow('pending or unconfirmed');
+    expect(initializeAgentSession).not.toHaveBeenCalled();
+  });
+
+  it('rejects a saved inbox whose authenticated recipient changed', async () => {
+    const sessionId = await getOrCreateTaskIntroSession(input, deps);
+    const configPath = path.join(tempRoot, 'agents', input.agentId, 'sessions', sessionId, 'session-config.json');
+    fs.writeFileSync(configPath, JSON.stringify({ ...configFor(sessionId), remoteAuth: { userEmail: 'other@example.com' } }));
+    await expect(getOrCreateTaskIntroSession(input, deps)).rejects.toThrow('expected empty');
+    expect(initializeAgentSession).toHaveBeenCalledTimes(1);
   });
 
   it('keeps two recipient inboxes separate', async () => {
@@ -96,7 +132,6 @@ describe('task intro recipient inbox', () => {
         path.join(dir, 'session-config.json'),
         JSON.stringify({
           agentId: input.agentId,
-          workspaceId: input.workspaceId,
           remoteAuth: { userEmail: 'other@example.com' },
         })
       );

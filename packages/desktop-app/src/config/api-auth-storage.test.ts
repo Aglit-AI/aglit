@@ -7,7 +7,7 @@ describe('public runtime auth storage', () => {
   });
 
   test('persists scoped public API keys for workspace-scoped pages', () => {
-    window.history.replaceState({}, '', '/devices/device_demo_123/chats?workspaceId=ws_demo_123');
+    window.history.replaceState({}, '', "/devices/device_demo_123/chats");
 
     setPublicRuntimeApiKey('sk_workspace_123');
 
@@ -18,7 +18,7 @@ describe('public runtime auth storage', () => {
     window.history.replaceState(
       {},
       '',
-      '/devices/device_demo_123/chats?workspaceId=ws_demo_123&apiKey=sk_workspace_from_url'
+      "/devices/device_demo_123/chats?apiKey=sk_workspace_from_url"
     );
 
     expect(getPublicRuntimeApiKey()).toBe('sk_workspace_from_url');

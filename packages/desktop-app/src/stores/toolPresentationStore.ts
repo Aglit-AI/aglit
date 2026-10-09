@@ -195,7 +195,9 @@ export const resolveToolPresentationModel = ({
   const displayName = legacyCompatiblePresentation.displayName;
   const persistedActionLabel = legacyCompatiblePresentation.actionLabel;
   const icon = normalizeOptionalString(presentation.appIcon);
-  const approvalRequest = pendingApproval ? resolvePendingApprovalRequest(pendingApproval) : null;
+  const approvalRequest = pendingApproval
+    ? resolvePendingApprovalRequest(pendingApproval)
+    : normalizeOptionalString(normalizedExecution.arguments?.x_aglit_ai_approval_request);
   const reason = pendingApproval
     ? resolvePendingToolReason(pendingApproval)
     : resolveToolReason(normalizedExecution);
@@ -206,8 +208,7 @@ export const resolveToolPresentationModel = ({
   const operationLabel =
     persistedActionLabel &&
     reason &&
-    persistedActionLabel.toLowerCase() === reason.trim().toLowerCase() &&
-    canonicalSchemaActionLabel
+    persistedActionLabel.toLowerCase() === reason.trim().toLowerCase()
       ? canonicalSchemaActionLabel
       : (persistedActionLabel ?? canonicalSchemaActionLabel);
   const actionTitle = operationLabel ?? displayName;

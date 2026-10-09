@@ -10,7 +10,9 @@ jest.mock('../../hooks/useDocumentVisibility', () => ({
   useDocumentVisibility: () => mockDocumentVisible,
 }));
 jest.mock('../shared/SecureMedia', () => ({
-  SecureImage: ({ src }: { src: string }) => <img data-testid="secure-preview" src={src} alt="" />,
+  SecureImage: ({ src, loading }: { src: string; loading?: 'eager' | 'lazy' }) => (
+    <img data-testid="secure-preview" src={src} loading={loading} alt="" />
+  ),
 }));
 jest.mock('../chat/live-stream/StreamPreviewThumbnailFrame', () => ({
   StreamPreviewThumbnailFrame: ({ children }: { children: React.ReactNode }) => (
@@ -23,7 +25,7 @@ jest.mock('../chat/shared/DesktopPlatformIcon', () => ({
 }));
 
 const latestFrame =
-  '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?agentId=root-agent&deviceId=employee-1&workspaceId=demo&devicePreviewVersion=stored-frame';
+  "/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?agentId=root-agent&deviceId=employee-1&devicePreviewVersion=stored-frame";
 const previewSources = () =>
   screen.queryAllByTestId('secure-preview').map(image => image.getAttribute('src'));
 const devices = Array.from({ length: 10 }, (_, index) => ({
@@ -31,7 +33,7 @@ const devices = Array.from({ length: 10 }, (_, index) => ({
   deviceName: `Employee ${index + 1}`,
   lastDesktopFrameUrl: latestFrame,
   lastDesktopFrameUpdatedAt: 'stored-frame',
-  managedWorkspaces: [{ workspaceId: 'demo' }],
+  managedWorkspaces: [{ }],
 }));
 
 beforeEach(() => {
@@ -41,23 +43,25 @@ beforeEach(() => {
 });
 afterEach(() => jest.useRealTimers());
 
-it('refreshes employee images together without changing the device/workspace binding', () => {
+it('refreshes employee images together without changing the device and agent binding', () => {
   const view = render(
     <>
       <EmployeeStreamThumbnail src={latestFrame} />
       <EmployeeStreamThumbnail src={latestFrame} />
-      <EmployeeDesktopPreviewPrefetch devices={devices.slice(0, 1)} workspaceId="demo" />
+      <EmployeeDesktopPreviewPrefetch devices={devices.slice(0, 1)} />
     </>
   );
   const original = previewSources();
   expect(new Set(original).size).toBe(1);
+  const images = screen.queryAllByTestId('secure-preview');
+  expect(images.slice(0, 2).map(image => image.getAttribute('loading'))).toEqual(['eager', 'eager']);
+  expect(images[2].getAttribute('loading')).toBeNull();
   act(() => jest.advanceTimersByTime(EMPLOYEE_PREVIEW_REFRESH_INTERVAL_MS));
   const refreshed = previewSources();
   expect(new Set(refreshed).size).toBe(1);
   expect(refreshed[0]).not.toBe(original[0]);
   const url = new URL(refreshed[0]!, 'http://localhost');
   expect(url.searchParams.get('deviceId')).toBe('employee-1');
-  expect(url.searchParams.get('workspaceId')).toBe('demo');
   expect(url.searchParams.get('agentId')).toBe('root-agent');
   expect(url.searchParams.get('devicePreviewVersion')).toBe('stored-frame');
   view.unmount();
@@ -90,11 +94,11 @@ it('keeps immutable session images unchanged and does not poll without a latest 
 });
 
 it('bounds prefetch to eight employee frames and removes it while the app is hidden', () => {
-  const view = render(<EmployeeDesktopPreviewPrefetch devices={devices} workspaceId="demo" />);
+  const view = render(<EmployeeDesktopPreviewPrefetch devices={devices} />);
   expect(previewSources()).toHaveLength(8);
   expect(jest.getTimerCount()).toBe(1);
   mockDocumentVisible = false;
-  view.rerender(<EmployeeDesktopPreviewPrefetch devices={devices} workspaceId="demo" />);
+  view.rerender(<EmployeeDesktopPreviewPrefetch devices={devices} />);
   expect(previewSources()).toEqual([]);
   expect(jest.getTimerCount()).toBe(0);
   view.unmount();

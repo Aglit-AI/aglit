@@ -11,19 +11,16 @@ describe('remote resource cache keys', () => {
       remoteEnabled: true,
       authEpoch: 2,
       deviceId: 'device-a',
-      workspaceId: 'workspace-a',
     });
     const nextWorkspaceScope = buildAgentCacheScope({
       remoteEnabled: true,
       authEpoch: 2,
       deviceId: 'device-a',
-      workspaceId: 'workspace-b',
     });
     const nextAccountScope = buildAgentCacheScope({
       remoteEnabled: true,
       authEpoch: 3,
       deviceId: 'device-a',
-      workspaceId: 'workspace-a',
     });
 
     expect(buildAgentListQueryKey(firstScope)).not.toEqual(
@@ -43,7 +40,6 @@ describe('remote resource cache keys', () => {
         remoteEnabled: false,
         authEpoch: 99,
         deviceId: 'ignored-device',
-        workspaceId: 'ignored-workspace',
       })
     ).toEqual(['local']);
   });
@@ -53,7 +49,6 @@ describe('remote resource cache keys', () => {
       remoteEnabled: true,
       authEpoch: 4,
       deviceId: 'device-a',
-      workspaceId: 'workspace-a',
       includeAllRemoteReferences: false,
       sourceMode: 'code',
     };

@@ -45,7 +45,6 @@ describe('persistent desktop publisher process readiness', () => {
     const current = {
       agentId: 'agent-1',
       deviceId: 'device-1',
-      workspaceId: 'workspace-1',
       sessionId: 'chat-1',
       streamId: 'display-1',
       streamType: 'desktop' as const,
@@ -57,7 +56,6 @@ describe('persistent desktop publisher process readiness', () => {
         ...current,
         sessionId: 'chat-2',
         agentId: 'agent-2',
-        workspaceId: 'workspace-2',
       })
     ).toBe(true);
     expect(
@@ -78,7 +76,6 @@ describe('persistent desktop publisher process readiness', () => {
     const request = {
       agentId: 'agent-1',
       deviceId: 'device-1',
-      workspaceId: 'workspace-1',
       sessionId: 'chat-1',
       streamId: 'display-1',
       streamType: 'desktop' as const,

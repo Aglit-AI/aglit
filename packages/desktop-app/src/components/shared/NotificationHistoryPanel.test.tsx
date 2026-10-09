@@ -126,7 +126,6 @@ describe('NotificationHistoryPanel', () => {
         agentId: 'agent',
         sessionId: 'session',
         deviceId: 'device',
-        workspaceId: 'workspace',
       },
     });
     const onOpen = jest.fn();

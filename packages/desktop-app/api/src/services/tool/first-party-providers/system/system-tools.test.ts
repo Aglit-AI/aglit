@@ -327,6 +327,34 @@ function createProviderWithStubs(options?: {
   ) as TestSystemToolsProvider;
 }
 
+describe('SystemToolsProvider reply markup validation', () => {
+  it.each([
+    ['math', '\\frac{a}', 'x^2'],
+    ['mermaid', 'sequenceDiagram\nAlice broken', 'sequenceDiagram\nAlice->>Bob: hello'],
+  ])('rejects invalid %s before reply side effects and permits a corrected retry', async (kind, invalid, valid) => {
+    const getAgent = jest.fn().mockResolvedValue(null);
+    const provider = createProviderWithStubs({ agentService: { getAgent } });
+    // Stop at the next existing guard so this boundary check cannot deliver a test reply.
+    const attachments = jest.spyOn(provider as any, 'normalizeRespondToUserAttachments')
+      .mockReturnValue({ error: 'Reached attachment validation' });
+    const fence = (value: string) => '~~~' + kind + '\n' + value + '\n~~~';
+    const rejected = await provider.executeTool('p1_system', {
+      action: 'respond_to_user', finalMessage: fence(invalid),
+    });
+    expect(rejected.isError).toBe(true);
+    expect(JSON.stringify(rejected.content)).toContain('Invalid ' + kind + ' markup');
+    expect(attachments).not.toHaveBeenCalled();
+    expect(getAgent).not.toHaveBeenCalled();
+
+    const corrected = await provider.executeTool('p1_system', {
+      action: 'respond_to_user', finalMessage: fence(valid),
+    });
+    expect(JSON.stringify(corrected.content)).toContain('Reached attachment validation');
+    expect(attachments).toHaveBeenCalledTimes(1);
+    expect(getAgent).not.toHaveBeenCalled();
+  });
+});
+
 describe('SystemToolsProvider completion proof follow-up', () => {
   it('passes a scoped proof recording to task verification', async () => {
     const provider = createProviderWithStubs();
@@ -459,7 +487,6 @@ describe('SystemToolsProvider completion proof follow-up', () => {
       expect.objectContaining({
         agentId: 'source-agent',
         sessionId: 'source-session',
-        hiddenFromConversation: false,
         metadata: expect.objectContaining({
           completionProofFollowUp: true,
           userInitiated: true,
@@ -1804,7 +1831,7 @@ describe('SystemToolsProvider approval gating', () => {
       taskService: {
         resolveTaskBySessionId: jest
           .fn()
-          .mockResolvedValue({ id: 'parent', workspaceId: 'workspace' }),
+          .mockResolvedValue({ id: 'parent',  }),
         listTasks: jest.fn().mockResolvedValue([
           {
             id: 'child',
@@ -2206,7 +2233,7 @@ describe('SystemToolsProvider approval gating', () => {
         taskService: {
           resolveTaskBySessionId: jest
             .fn()
-            .mockResolvedValue({ id: 'manager-task', workspaceId: 'workspace' }),
+            .mockResolvedValue({ id: 'manager-task',  }),
           listTasks: jest.fn().mockResolvedValue([
             {
               id: 'employee-task',
@@ -2307,7 +2334,7 @@ describe('SystemToolsProvider approval gating', () => {
       const release = jest
         .spyOn(chatOrchestrator, 'releaseProviderInvocationsForSession')
         .mockResolvedValue({ success: true, errors: [] });
-      const task = { id: 'unfinished-task', status: taskStatus, workspaceId: 'workspace' };
+      const task = { id: 'unfinished-task', status: taskStatus,  };
       const checkCanFinalize = jest.fn().mockResolvedValue({ canFinalize: false });
       const listTasks = jest.fn().mockResolvedValue([{ id: 'unfinished-child', status: 'active' }]);
       const applyChatSessionTaskLifecycleEvent = jest.fn().mockResolvedValue(undefined);
@@ -3634,7 +3661,7 @@ describe('SystemToolsProvider approval gating', () => {
       fs.writeFileSync(
         path.join(topLevelSessionDir, 'session-config.json'),
         JSON.stringify(
-          { createdAt: new Date().toISOString(), title: 'Old top-level title' },
+          { createdAt: new Date().toISOString(), title: 'New chat' },
           null,
           2
         ),
@@ -3683,6 +3710,68 @@ describe('SystemToolsProvider approval gating', () => {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it.each([false, true])(
+    'preserves an unlinked resumed title and task metadata (createTask=%s)',
+    async createTask => {
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'preserve-resume-title-'));
+      const sessionId = 'session-resumed-title';
+      const sessionDir = path.join(tmpRoot, 'sessions', sessionId);
+      const title = 'Investigate stopped sessions';
+      const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+      const ensureTaskForChatSession = jest
+        .fn()
+        .mockResolvedValue({ taskId: 'task-existing', workspaceId: 'workspace-current' });
+      const syncChatSessionTaskMetadata = jest.fn().mockResolvedValue(null);
+      try {
+        fs.mkdirSync(sessionDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(sessionDir, 'session-config.json'),
+          JSON.stringify({
+            title,
+            titleSource: 'agent',
+            workspaceId: 'workspace-current',
+          })
+        );
+        const provider = createProviderWithStubs({
+          taskService: {
+            ensureTaskForChatSession,
+            syncChatSessionTaskMetadata,
+            resolveTaskBySessionId: jest.fn().mockResolvedValue(null),
+          },
+        });
+        const result = await provider.executeTool(
+          'p1_system',
+          {
+            action: 'set_chat_title',
+            title: 'Rejected by user',
+            createTask,
+          },
+          {
+            id: 'exec-resume-title',
+            sessionId,
+            agentId: 'root-agent',
+            metadata: {
+              sessionPath: sessionDir,
+              conversationSessionPath: sessionDir,
+            },
+          } as any
+        );
+        expect(result.isError).toBe(false);
+        expect(parseToolJson<any>(result)).toMatchObject({ title, createTask });
+        expect(
+          JSON.parse(fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf-8')).title
+        ).toBe(title);
+        expect(syncChatSessionTaskMetadata).toHaveBeenCalledWith(sessionId, { title });
+        if (createTask)
+          expect(ensureTaskForChatSession).toHaveBeenCalledWith(expect.objectContaining({ title }));
+        else expect(ensureTaskForChatSession).not.toHaveBeenCalled();
+      } finally {
+        userDataSpy.mockRestore();
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      }
+    }
+  );
 
   it('preserves a linked task title when a later invocation sets Continue...', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `preserve-linked-title-${Date.now()}-`));
@@ -3837,7 +3926,6 @@ describe('SystemToolsProvider approval gating', () => {
       taskId: 'task-explicit',
       ticketId: 'AGLE-42',
       ticketNumber: 42,
-      workspaceId: 'workspace-current',
     });
     const syncChatSessionTaskMetadata = jest.fn().mockResolvedValue(null);
 
@@ -3845,7 +3933,7 @@ describe('SystemToolsProvider approval gating', () => {
       fs.mkdirSync(sessionDir, { recursive: true });
       fs.writeFileSync(
         path.join(sessionDir, 'session-config.json'),
-        JSON.stringify({ workspaceId: 'workspace-current' }),
+        JSON.stringify({  }),
         'utf-8'
       );
       const provider = createProviderWithStubs({
@@ -3873,7 +3961,6 @@ describe('SystemToolsProvider approval gating', () => {
           sessionId,
           agentId: 'root-agent',
           title: 'Ship notification repair',
-          workspaceId: 'workspace-current',
         })
       );
       expect(parseToolJson<any>(result)).toMatchObject({
@@ -3893,7 +3980,6 @@ describe('SystemToolsProvider approval gating', () => {
       expect(
         JSON.parse(fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf-8'))
       ).toMatchObject({
-        workspaceId: 'workspace-current',
         taskId: 'task-explicit',
         ticketId: 'AGLE-42',
         ticketNumber: 42,

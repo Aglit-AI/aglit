@@ -145,13 +145,6 @@ components:
         schema:
           type: string
         description: Canonical remote device identifier for machine-scoped remote access routes.
-      RemoteWorkspaceIdQuery:
-        name: workspaceId
-        in: query
-        required: false
-        schema:
-          type: string
-        description: Workspace reference identifier used to scope remote workspace session history.
   schemas:
     EmployeeFileTransferReceipt:
       $ref: runtime-api.openapi.yaml#/components/schemas/EmployeeFileTransferReceipt
@@ -541,7 +534,6 @@ paths:
                   recipientEmail,
                   deviceId,
                   agentId,
-                  workspaceId,
                   sessionId,
                   invitationId,
                   inviterEmail,
@@ -555,7 +547,6 @@ paths:
                 recipientEmail: { type: string, format: email }
                 deviceId: { type: string }
                 agentId: { type: string }
-                workspaceId: { type: string }
                 sessionId: { type: string, format: uuid }
                 invitationId: { type: string, format: uuid }
                 inviterEmail: { type: string, format: email }
@@ -578,7 +569,6 @@ paths:
                       recipientEmail: { type: string }
                       deviceId: { type: string }
                       agentId: { type: string }
-                      workspaceId: { type: string }
                       sessionId: { type: string }
                       taskId: { type: string }
                       ticketId: { type: string }
@@ -589,6 +579,9 @@ paths:
         '403': { description: Approved private worker signature or canonical target required }
         '409': { description: Conflicting persisted conversation }
         '503': { description: Runtime persistence unavailable }
+  /assets/read:
+    $ref: runtime-api.openapi.yaml#/paths/~1assets~1read
+
   /session-assets/{agentId}/{sessionId}/{assetPath}:
     $ref: runtime-api.openapi.yaml#/paths/~1session-assets~1{agentId}~1{sessionId}~1{assetPath}
   /notification-assets/{assetId}:
@@ -614,7 +607,6 @@ paths:
           schema:
             type: string
         - $ref: '#/components/parameters/RemoteDeviceIdQuery'
-        - $ref: '#/components/parameters/RemoteWorkspaceIdQuery'
       responses:
         '200':
           description: Device-encrypted notification attachment envelope
@@ -1845,7 +1837,6 @@ paths:
         - Streaming
       parameters:
         - $ref: '#/components/parameters/RemoteDeviceIdQuery'
-        - $ref: '#/components/parameters/RemoteWorkspaceIdQuery'
       responses:
         '200':
           description: SSE stream
@@ -1858,12 +1849,11 @@ paths:
   /chats:
     get:
       operationId: listChats
-      summary: List all chats
+      summary: List an authorized page of chats
       tags:
         - Management
       parameters:
         - $ref: '#/components/parameters/RemoteDeviceIdQuery'
-        - $ref: '#/components/parameters/RemoteWorkspaceIdQuery'
         - name: agentId
           in: query
           schema:
@@ -1874,7 +1864,9 @@ paths:
           in: query
           schema:
             type: integer
-            default: 50
+            minimum: 1
+            maximum: 100
+            default: 20
         - name: offset
           in: query
           schema:
@@ -1886,6 +1878,11 @@ paths:
             type: string
             format: email
             description: Filter chats to sessions launched by this authenticated remote user email
+        - name: includeHidden
+          in: query
+          schema:
+            type: boolean
+            default: false
       responses:
         '200':
           description: List of chats
@@ -1897,6 +1894,7 @@ paths:
                   success:
                     type: boolean
                   sessions:
+                    deprecated: true
                     type: array
                     items:
                       type: object
@@ -1931,23 +1929,34 @@ paths:
                         - agentId
                   total:
                     type: integer
+                    deprecated: true
+                  summaries:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, agentId]
+                      additionalProperties: true
+                      properties:
+                        id:
+                          type: string
+                        agentId:
+                          type: string
+                  totalCount:
+                    type: integer
+                    minimum: 0
+                  hasMore:
+                    type: boolean
                 required:
                   - success
-                  - sessions
+                  - summaries
+                  - totalCount
+                  - hasMore
   /agents:
     get:
       operationId: listAgents
       summary: List available agents
       tags:
         - Agents
-      parameters:
-        - name: workspaceId
-          in: query
-          required: true
-          description: Workspace scope to list agents for. Use a concrete workspace ID, or reserved scopes `personal` and `all`.
-          schema:
-            type: string
-            minLength: 1
       responses:
         '200':
           description: List of agents

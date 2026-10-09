@@ -3,6 +3,8 @@ import { type ReactNode, useLayoutEffect } from 'react';
 import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
 import type { MiniChatDescriptor } from '../../../stores/webChatDockStore';
 
+jest.mock('../shared/ChatHeaderStar', () => ({ ChatHeaderStar: () => null }));
+
 export const mockDock: {
   mockViewedUpdate: { viewed: boolean; canClose: boolean; closed: boolean } | undefined;
   mockDialogMountCount: number;
@@ -151,7 +153,7 @@ jest.mock('../../../stores/agentStore', () => ({
 
 jest.mock('../../../stores/sessionConversationStore', () => ({
   scopedConversationKey: (id: string, scope: MiniChatDescriptor) =>
-    JSON.stringify([scope.deviceId ?? null, scope.workspaceId ?? null, scope.agentId, id]),
+    JSON.stringify([scope.deviceId ?? null, scope.agentId, id]),
   selectScopedConversation: (values: Record<string, unknown>, id: string) => values[id] ?? null,
   useSessionConversationStore: Object.assign(
     (selector: (state: unknown) => unknown) =>
@@ -184,7 +186,6 @@ jest.mock('../../../stores/webChatDockStore', () => ({
   miniChatIdentityKey: (scope: MiniChatDescriptor) =>
     JSON.stringify([
       scope.deviceId ?? null,
-      scope.workspaceId ?? null,
       scope.agentId,
       scope.sessionId,
     ]),
@@ -204,7 +205,6 @@ export const chat: MiniChatDescriptor = {
   title: 'Persistent stream chat',
   hasExplicitTitle: true,
   participants: [{ id: 'agent-1', name: 'Agent' }],
-  workspaceId: 'workspace-1',
   deviceId: 'device-1',
 };
 

@@ -10,7 +10,7 @@ export function getMessageOriginLink(message: { metadata?: Record<string, unknow
     !['task', 'chat', 'project'].includes(origin.kind) ||
     typeof origin.title !== 'string' ||
     !origin.title.trim() ||
-    ['agentId', 'sessionId', 'deviceId', 'workspaceId'].some(
+    ['agentId', 'sessionId', 'deviceId'].some(
       key =>
         typeof origin[key as keyof MessageOrigin] !== 'string' ||
         !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(String(origin[key as keyof MessageOrigin]))
@@ -23,7 +23,7 @@ export function getMessageOriginLink(message: { metadata?: Record<string, unknow
     buildRemoteBrowserRoutePath('deviceChatSession', {
       employeeId: origin.deviceId,
       sessionId: origin.sessionId,
-    }) + `?workspaceId=${encodeURIComponent(origin.workspaceId)}`;
+    });
   const source = origin.kind === 'task' ? origin.ticketId?.trim() || origin.taskId : origin.title;
   if (!source) return null;
   return { label: `Sent from ${kind} ${source}`, href };

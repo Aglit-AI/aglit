@@ -1,0 +1,802 @@
+import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
+
+import { act } from 'react-dom/test-utils';
+
+import { describe, expect, it, jest } from '@jest/globals';
+
+import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
+import { RemoteEmployeeSelector } from './RemoteEmployeeSelector';
+import {
+  createManagedDevice,
+  createWorkspace,
+  renderEmployeeSelector,
+  renderSelector,
+} from './RemoteEmployeeSelector.test-support';
+
+jest.mock('@/config/api', () => ({
+  buildRemoteAccessViewPath: jest.fn(
+    (deviceId: string, options?: { page?: string }) =>
+      `/employees/${deviceId}/${options?.page === 'tasks' ? 'tasks' : 'chats'}`
+  ),
+}));
+
+jest.mock('@/components/shared/SecureMedia', () => ({
+  SecureImage: ({
+    src,
+    alt,
+    className,
+    draggable,
+    onLoad,
+    onError,
+  }: {
+    src: string;
+    alt?: string;
+    className?: string;
+    draggable?: boolean;
+    onLoad?: () => void;
+    onError?: () => void;
+  }) => (
+    <img
+      src={src}
+      alt={alt ?? ''}
+      className={className}
+      draggable={draggable}
+      onLoad={onLoad}
+      onError={onError}
+    />
+  ),
+}));
+
+jest.mock('@faker-js/faker', () => ({
+  en: {},
+  Faker: class MockFaker {
+    seed() {}
+    person = {
+      fullName: () => 'Test Employee',
+    };
+  },
+}));
+
+describe('RemoteEmployeeSelector employee options', () => {
+  it('shows the managed device employee without workspace assistant aliases', async () => {
+    const yelpWorkspace = createWorkspace({
+      id: '7dff83de916199e88e4d507284eba0d8',
+      label: 'Yelp',
+      slug: 'yelp-aglit',
+      companyId: 'yelp.com',
+      companyName: 'Yelp',
+      primaryAssistantName: 'Yelly',
+    });
+    const aglitWorkspace = createWorkspace({
+      id: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      label: 'Aglit',
+      slug: 'aglit-workspace',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      primaryAssistantName: 'Agle',
+    });
+    const agle = createManagedDevice({
+      deviceId: '6274c588cc041450',
+      deviceName: 'Agle',
+      tags: [],
+      managedWorkspaces: [
+        {
+          slug: yelpWorkspace.slug,
+          companyId: 'yelp.com',
+          companyName: 'Yelp',
+        },
+        {
+          slug: aglitWorkspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+
+    const { host, cleanup } = await renderEmployeeSelector({
+      devices: [agle],
+      workspaces: [yelpWorkspace, aglitWorkspace],
+      workspaceDeviceLabels: {
+        [yelpWorkspace.id]: 'Yelly',
+        [aglitWorkspace.id]: 'Agle',
+      },
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    expect(host.textContent).toContain('Other');
+    expect(host.textContent).toContain('Agle');
+    const employeeRow = host.querySelector<HTMLAnchorElement>('a[href]');
+    expect(employeeRow?.textContent).not.toContain('Yelly');
+
+    await cleanup();
+  });
+
+  it('does not treat same-company workspaces as eligible for a managed device workspace entry', async () => {
+    const salesWorkspace = createWorkspace({
+      id: 'demo-sales-workspace',
+      label: 'Demo Sales',
+      slug: 'demo-sales',
+      companyId: 'demo-company',
+      companyName: 'Demo',
+      primaryAssistantName: 'Sales Assistant',
+    });
+    const supportWorkspace = createWorkspace({
+      id: 'demo-support-workspace',
+      label: 'Demo Support',
+      slug: 'demo-support',
+      companyId: 'demo-company',
+      companyName: 'Demo',
+      primaryAssistantName: 'Support Assistant',
+    });
+    const milly = createManagedDevice({
+      deviceId: 'demo-milly-mac',
+      deviceName: 'Milly',
+      managedWorkspaces: [
+        {
+          slug: salesWorkspace.slug,
+          companyId: 'demo-company',
+          companyName: 'Demo',
+        },
+      ],
+    });
+
+    const { host, cleanup } = await renderEmployeeSelector({
+      devices: [milly],
+      workspaces: [salesWorkspace, supportWorkspace],
+      workspaceDeviceLabels: {
+        [salesWorkspace.id]: 'Sales Assistant',
+        [supportWorkspace.id]: 'Support Assistant',
+      },
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    expect(host.textContent).toContain('Other');
+    const employeeRow = host.querySelector<HTMLAnchorElement>('a[href]');
+    expect(employeeRow?.textContent).toContain('Milly');
+    expect(employeeRow?.textContent).not.toContain('Sales Assistant');
+    expect(employeeRow?.textContent).not.toContain('Support Assistant');
+    expect(employeeRow?.getAttribute('href')).toBe(`/employees/${milly.deviceId}/chats`);
+
+    await cleanup();
+  });
+
+  it('keeps slug-only managed workspace entries eligible for the matching workspace', async () => {
+    const workspace = createWorkspace({
+      id: 'workspace-id-from-reference',
+      label: 'Demo Recruiting',
+      slug: 'demo-recruiting',
+      companyId: 'demo-company',
+      companyName: 'Demo',
+      primaryAssistantName: 'Recruiting Assistant',
+    });
+    const milly = createManagedDevice({
+      deviceId: 'demo-milly-mac',
+      deviceName: 'Milly',
+      managedWorkspaces: [
+        {
+          slug: workspace.slug,
+          companyId: 'demo-company',
+          companyName: 'Demo',
+        },
+      ],
+    });
+
+    const { host, cleanup } = await renderEmployeeSelector({
+      devices: [milly],
+      workspaces: [workspace],
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    expect(host.textContent).toContain('Other');
+    const employeeRow = host.querySelector<HTMLAnchorElement>('a[href]');
+    expect(employeeRow?.textContent).toContain('Milly');
+    expect(employeeRow?.textContent).not.toContain('Recruiting Assistant');
+    expect(employeeRow?.getAttribute('href')).toBe(`/employees/${milly.deviceId}/chats`);
+
+    await cleanup();
+  });
+
+  it('uses device names when multiple managed devices share the same workspace', async () => {
+    const aglitWorkspace = createWorkspace({
+      id: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      label: 'Aglit',
+      slug: 'aglit-workspace',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      primaryAssistantName: 'Agle',
+    });
+    const agle = createManagedDevice({
+      deviceId: '6274c588cc041450',
+      deviceName: 'Agle',
+      tags: ['dev-box'],
+      managedWorkspaces: [
+        {
+          slug: aglitWorkspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+    const iris = createManagedDevice({
+      deviceId: '7ff0961a4b103a28',
+      deviceName: 'Iris',
+      tags: ['canary', 'iris'],
+      managedWorkspaces: [
+        {
+          slug: aglitWorkspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+
+    const { host, cleanup } = await renderEmployeeSelector({
+      devices: [agle, iris],
+      workspaces: [aglitWorkspace],
+      workspaceDeviceLabels: {
+        [aglitWorkspace.id]: 'Agle',
+      },
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    expect(host.textContent).toContain('Other');
+    expect(host.textContent).toContain('Agle');
+    expect(host.textContent).toContain('Iris');
+
+    await cleanup();
+  });
+
+  it('uses per-device managed workspace descriptions when devices share a workspace id', async () => {
+    const aglitWorkspace = createWorkspace({
+      id: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      label: 'Aglit',
+      slug: 'aglit-workspace',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      primaryAssistantName: 'Agle',
+      primaryAssistantShortDescription: 'Agle shared description',
+    });
+    const agle = createManagedDevice({
+      deviceId: '6274c588cc041450',
+      deviceName: 'Agle',
+      managedWorkspaces: [
+        {
+          slug: aglitWorkspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+          primaryAssistantName: 'Agle',
+          primaryAssistantShortDescription: 'Principal engineer for Aglit AI',
+        },
+      ],
+    });
+    const iris = createManagedDevice({
+      deviceId: '7ff0961a4b103a28',
+      deviceName: 'Iris',
+      managedWorkspaces: [
+        {
+          slug: aglitWorkspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+          primaryAssistantName: 'Iris',
+          primaryAssistantShortDescription: 'Customer research and product operations',
+        },
+      ],
+    });
+
+    const { host, cleanup } = await renderEmployeeSelector({
+      devices: [agle, iris],
+      workspaces: [aglitWorkspace],
+      workspaceDeviceLabels: {
+        [aglitWorkspace.id]: 'Agle',
+      },
+      workspaceDeviceDescriptions: {
+        [aglitWorkspace.id]: 'Agle description from workspace id map',
+      },
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    expect(host.textContent).toContain('Principal engineer for Aglit AI');
+    expect(host.textContent).toContain('Customer research and product operations');
+    expect(host.textContent).not.toContain('Agle description from workspace id map');
+
+    await cleanup();
+  });
+
+  it('keeps visible employee options stable while an open refresh temporarily shrinks data', async () => {
+    const workspace = createWorkspace({
+      id: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      label: 'Aglit',
+      slug: 'aglit-workspace',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      primaryAssistantName: 'Agle',
+    });
+    const agle = createManagedDevice({
+      deviceId: '6274c588cc041450',
+      deviceName: 'Agle',
+      managedWorkspaces: [
+        {
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+          primaryAssistantName: 'Agle',
+        },
+      ],
+    });
+    const iris = createManagedDevice({
+      deviceId: '7ff0961a4b103a28',
+      deviceName: 'Iris',
+      managedWorkspaces: [
+        {
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+          primaryAssistantName: 'Iris',
+        },
+      ],
+    });
+    let hangNextRefresh = false;
+    let resolveRefresh: (() => void) | null = null;
+    const onRefreshDevices = jest.fn<() => Promise<void>>(() => {
+      if (!hangNextRefresh) {
+        return Promise.resolve();
+      }
+      return new Promise<void>(resolve => {
+        resolveRefresh = resolve;
+      });
+    });
+    const selector = (devices: RemoteHeaderDeviceOption[], workspaces: AglitWorkspace[]) => (
+      <RemoteEmployeeSelector
+        devices={devices}
+        selectedDeviceId={agle.deviceId}
+        onRefreshDevices={onRefreshDevices}
+        onSelectDevice={jest.fn()}
+        workspaces={workspaces}
+        deferOpenUntilOptionsReady={true}
+      />
+    );
+
+    const { host, rerender, cleanup } = await renderSelector(selector([agle, iris], [workspace]));
+
+    hangNextRefresh = true;
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    expect(host.textContent).toContain('Agle');
+    expect(host.textContent).toContain('Iris');
+
+    await rerender(selector([agle], [workspace]));
+
+    expect(host.textContent).toContain('Other');
+    expect(host.textContent).toContain('Agle');
+    expect(host.textContent).toContain('Iris');
+
+    await act(async () => {
+      resolveRefresh?.();
+    });
+
+    expect(host.textContent).toContain('Other');
+    expect(host.textContent).toContain('Agle');
+    expect(host.textContent).not.toContain('Iris');
+
+    await cleanup();
+  });
+
+  it('refreshes employee options on opening without syncing workspaces on mount', async () => {
+    const workspace = createWorkspace({
+      id: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      label: 'Aglit',
+      slug: 'aglit-workspace',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      primaryAssistantName: 'Agle',
+    });
+    const agle = createManagedDevice({
+      deviceId: '6274c588cc041450',
+      deviceName: 'Agle',
+      managedWorkspaces: [
+        {
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+    const iris = createManagedDevice({
+      deviceId: '7ff0961a4b103a28',
+      deviceName: 'Iris',
+      managedWorkspaces: [
+        {
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+    const onRefreshDevices = jest.fn<() => Promise<void>>(() => Promise.resolve());
+    const onRefresh = jest.fn<() => Promise<void>>(() => Promise.resolve());
+
+    const { host, cleanup } = await renderEmployeeSelector({
+      devices: [agle, iris],
+      workspaces: [workspace],
+      onRefreshDevices,
+      onRefresh,
+    });
+
+    expect(onRefreshDevices).toHaveBeenCalledTimes(0);
+    expect(onRefresh).toHaveBeenCalledTimes(0);
+    expect(host.textContent).not.toContain('Iris');
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    expect(onRefreshDevices).toHaveBeenCalledTimes(1);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(
+      host.querySelector('button[aria-label="Select employee"]')?.getAttribute('aria-expanded')
+    ).toBe('true');
+    expect(host.textContent).toContain('Other');
+    expect(host.textContent).toContain('Iris');
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    expect(
+      host.querySelector('button[aria-label="Select employee"]')?.getAttribute('aria-expanded')
+    ).toBe('false');
+    expect(host.textContent).not.toContain('Iris');
+
+    await cleanup();
+  });
+
+  it('applies a background employee list update while the menu is open', async () => {
+    const workspace = createWorkspace({
+      id: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      label: 'Aglit',
+      slug: 'aglit-workspace',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      primaryAssistantName: 'Agle',
+    });
+    const agle = createManagedDevice({
+      deviceId: '6274c588cc041450',
+      deviceName: 'Agle',
+      managedWorkspaces: [
+        {
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+    const iris = createManagedDevice({
+      deviceId: '7ff0961a4b103a28',
+      deviceName: 'Iris',
+      managedWorkspaces: [
+        {
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+    const selector = (devices: RemoteHeaderDeviceOption[]) => (
+      <RemoteEmployeeSelector
+        devices={devices}
+        selectedDeviceId={agle.deviceId}
+        onSelectDevice={jest.fn()}
+        workspaces={[workspace]}
+      />
+    );
+
+    const { host, rerender, cleanup } = await renderSelector(selector([agle]));
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    expect(host.textContent).toContain('Other');
+    expect(host.textContent).toContain('Agle');
+    expect(host.textContent).not.toContain('Iris');
+
+    await rerender(selector([agle, iris]));
+
+    expect(
+      host.querySelector('button[aria-label="Select employee"]')?.getAttribute('aria-expanded')
+    ).toBe('true');
+    expect(host.textContent).toContain('Iris');
+
+    await cleanup();
+  });
+
+  it('opens immediately from cached employees while a refresh continues in the background', async () => {
+    const workspace = createWorkspace({
+      id: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      label: 'Aglit',
+      slug: 'aglit-workspace',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      primaryAssistantName: 'Agle',
+    });
+    const agle = createManagedDevice({
+      deviceId: '6274c588cc041450',
+      deviceName: 'Agle',
+      managedWorkspaces: [
+        {
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+    const iris = createManagedDevice({
+      deviceId: '7ff0961a4b103a28',
+      deviceName: 'Iris',
+      managedWorkspaces: [
+        {
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+    let resolveRefresh: (() => void) | null = null;
+    const onRefreshDevices = jest.fn<() => Promise<void>>(
+      () =>
+        new Promise<void>(resolve => {
+          resolveRefresh = resolve;
+        })
+    );
+
+    const { host, cleanup } = await renderEmployeeSelector({
+      devices: [agle, iris],
+      workspaces: [workspace],
+      onRefreshDevices,
+      deferOpenUntilOptionsReady: true,
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    expect(
+      host.querySelector('button[aria-label="Select employee"]')?.getAttribute('aria-expanded')
+    ).toBe('true');
+    expect(host.textContent).toContain('Iris');
+    expect(resolveRefresh).toEqual(expect.any(Function));
+    await act(async () => {
+      resolveRefresh?.();
+    });
+
+    await cleanup();
+  });
+
+  it('does not expose actual mailbox addresses as employee email addresses', async () => {
+    const workspace = createWorkspace({
+      id: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      label: 'Aglit',
+      slug: 'aglit-workspace',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      primaryAssistantName: 'Agle',
+      remoteAccessAllowedEmailPatterns: ['allen@aglit.ai'],
+    });
+    const agle = createManagedDevice({
+      deviceId: '6274c588cc041450',
+      deviceName: 'Agle',
+      managedWorkspaces: [
+        {
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+          remoteAccessAllowedEmailPatterns: ['allen@aglit.ai'],
+        },
+      ],
+      agentEmailBoxes: [
+        {
+          agentId: 'root-agent',
+          actualEmail: 'allen@aglit.ai',
+        },
+      ],
+    });
+
+    const { host, cleanup } = await renderEmployeeSelector({
+      devices: [agle],
+      workspaces: [workspace],
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    const optionLink = Array.from(host.querySelectorAll<HTMLAnchorElement>('a[href]')).find(link =>
+      link.textContent?.includes('Agle')
+    );
+    expect(optionLink?.title).not.toContain('can email for a response');
+    expect(optionLink?.title).not.toContain('allen@aglit.ai');
+    expect(host.textContent).not.toContain('allen@aglit.ai');
+
+    await cleanup();
+  });
+  it('selects an employee by device without a workspace callback', async () => {
+    const workspace = createWorkspace({
+      id: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      label: 'Aglit',
+      slug: 'aglit-workspace',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      primaryAssistantName: 'Agle',
+    });
+    const firstDevice = createManagedDevice({
+      deviceId: 'first-device',
+      deviceName: 'Miki',
+      managedWorkspaces: [
+        {
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+    const secondDevice = createManagedDevice({
+      deviceId: 'second-device',
+      deviceName: 'Agle',
+      managedWorkspaces: [
+        {
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+    const onSelectDevice = jest.fn<(deviceId: string) => void>();
+
+    const { host, cleanup } = await renderSelector(
+      <RemoteEmployeeSelector
+        devices={[firstDevice, secondDevice]}
+        selectedDeviceId={firstDevice.deviceId}
+        onSelectDevice={onSelectDevice}
+        workspaces={[workspace]}
+      />
+    );
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    const secondEmployeeLink = Array.from(host.querySelectorAll<HTMLAnchorElement>('a[href]')).find(
+      link => link.getAttribute('href')?.includes(`/employees/${secondDevice.deviceId}/`)
+    );
+    expect(secondEmployeeLink).toBeTruthy();
+    expect(secondEmployeeLink?.getAttribute('href')).toBe(
+      `/employees/${secondDevice.deviceId}/chats`
+    );
+
+    await act(async () => {
+      secondEmployeeLink?.click();
+    });
+
+    expect(onSelectDevice).toHaveBeenCalledTimes(1);
+    expect(onSelectDevice).toHaveBeenCalledWith(secondDevice.deviceId);
+    expect(host.textContent).toContain('Contacting Agle...');
+
+    await cleanup();
+  });
+
+  it('renders one employee row per canonical device without workspace choices', async () => {
+    const aglitWorkspace = createWorkspace({
+      id: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      label: 'Aglit AI',
+      slug: 'aglit-workspace',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      primaryAssistantName: 'Agle',
+    });
+    const meridianWorkspace = createWorkspace({
+      id: '5f8c08585cbc4ba986391f82d2c78a07',
+      label: 'Meridian AI',
+      slug: 'meridian-ai-aglit',
+      companyId: 'meridian.ai',
+      companyName: 'Meridian AI',
+      primaryAssistantName: 'Merdy',
+    });
+    const millyAglit = createManagedDevice({
+      deviceId: '6ff440cb793a8849',
+      deviceName: 'Milly',
+      managedWorkspaces: [
+        {
+          slug: aglitWorkspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+    const millyMeridian = createManagedDevice({
+      deviceId: '6ff440cb793a8849',
+      deviceName: 'Milly',
+      managedWorkspaces: [
+        {
+          slug: meridianWorkspace.slug,
+          companyId: 'meridian.ai',
+          companyName: 'Meridian AI',
+        },
+      ],
+    });
+    const { host, cleanup } = await renderEmployeeSelector({
+      devices: [millyAglit, millyMeridian],
+      workspaces: [aglitWorkspace, meridianWorkspace],
+      selectedDeviceId: millyAglit.deviceId,
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    const millyRows = Array.from(host.querySelectorAll<HTMLAnchorElement>('a[href]')).filter(link =>
+      link.textContent?.includes('Milly')
+    );
+    expect(millyRows).toHaveLength(1);
+    expect(millyRows[0]?.textContent).not.toContain('Agle');
+    expect(millyRows[0]?.textContent).not.toContain('Merdy');
+    expect(millyRows[0]?.textContent).not.toContain('Aglit AI');
+    expect(millyRows[0]?.textContent).not.toContain('Meridian AI');
+    expect(host.querySelector('[aria-label="Milly workspaces"]')).toBeNull();
+    expect(millyRows[0]?.getAttribute('href')).toBe(`/employees/${millyAglit.deviceId}/chats`);
+
+    await cleanup();
+  });
+
+  it('does not merge distinct canonical devices that share a display name', async () => {
+    const workspace = createWorkspace({
+      id: 'same-name-workspace',
+      label: 'Aglit AI',
+      slug: 'aglit-workspace',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+    });
+    const devices = [
+      createManagedDevice({ deviceId: 'milly-device-a', deviceName: 'Milly' }),
+      createManagedDevice({ deviceId: 'milly-device-b', deviceName: 'Milly' }),
+    ];
+    const { host, cleanup } = await renderEmployeeSelector({
+      devices,
+      workspaces: [workspace],
+      selectedDeviceId: devices[0].deviceId,
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    const millyRows = Array.from(host.querySelectorAll<HTMLAnchorElement>('a[href]')).filter(link =>
+      link.textContent?.includes('Milly')
+    );
+    expect(millyRows).toHaveLength(2);
+    expect(millyRows.map(link => link.getAttribute('href'))).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('/employees/milly-device-a/'),
+        expect.stringContaining('/employees/milly-device-b/'),
+      ])
+    );
+
+    await cleanup();
+  });
+});

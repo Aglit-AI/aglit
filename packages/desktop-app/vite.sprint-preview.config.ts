@@ -31,6 +31,10 @@ export default defineConfig({
         '../public-api-client/src/mobile-remote-session-client.ts'
       ),
       '@aglit-ai/public-api-client': path.resolve(__dirname, '../public-api-client/src/index.ts'),
+      '@aglit-ai/types/device-metadata-refresh': path.resolve(
+        __dirname,
+        '../types/src/device-metadata-refresh.ts'
+      ),
       '@aglit-ai/types/generated': path.resolve(__dirname, '../types/src/generated'),
       '@aglit-ai/types': path.resolve(__dirname, '../types/src/index.ts'),
       'micromark-util-symbol': path.resolve(

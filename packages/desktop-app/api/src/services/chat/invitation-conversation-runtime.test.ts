@@ -27,7 +27,6 @@ jest.mock('../../../../../public-api/src/worker/team-access-bootstrap', () => ({
     recipientEmail: 'recipient@example.net',
     deviceId: 'local',
     agentId: 'milly',
-    workspaceId: 'workspace',
   }),
 }));
 let root: string;
@@ -43,7 +42,6 @@ beforeEach(() => {
     recipientEmail: 'recipient@example.net',
     deviceId: 'local',
     agentId: 'milly',
-    workspaceId: 'workspace',
     sessionId: randomUUID(),
     invitationId: randomUUID(),
     action: 'prepare',
@@ -61,7 +59,6 @@ beforeEach(() => {
           id: 'task',
           ticketId: 'AGLI-1',
           ticketNumber: 1,
-          workspaceId: 'workspace',
           chatSessionId: input.sessionId,
         };
         return { taskId: task.id, ticketId: task.ticketId, ticketNumber: task.ticketNumber };
@@ -191,13 +188,13 @@ it('repairs a linked task without resetting its explicitly edited requester', as
 });
 it('fails closed on conflicting persisted tenant binding or task ownership', async () => {
   await prepareInvitationConversation(input, 'approver@example.net', deps);
-  task.workspaceId = 'other';
+  task.chatSessionId = 'other-session';
   await expect(prepareInvitationConversation(input, 'approver@example.net', deps)).rejects.toThrow(
     'Conflicting persisted invitation task'
   );
-  task.workspaceId = 'workspace';
+  task.chatSessionId = input.sessionId;
   await patchSessionConfigFile(path.join(sessionPath(), 'session-config.json'), () => ({
-    workspaceId: 'other',
+    deviceId: 'other-device',
   }));
   await expect(readInvitationConversation(input, deps)).rejects.toThrow(
     'Conflicting persisted invitation scope'

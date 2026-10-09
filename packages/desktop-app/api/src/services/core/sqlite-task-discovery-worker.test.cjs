@@ -19,7 +19,6 @@ test(
       id,
       name: id,
       ticketId: 'AGLI-' + id.replace(/\D/g, ''),
-      workspaceId: 'squad',
       status: 'active',
       sequence: { tool: { config: { agentId } } },
     });
@@ -54,7 +53,7 @@ test(
           operation: 'task-discovery',
           namespace: 'tasks',
           legacyPath,
-          workspaceId: 'squad',
+          teamConfigurationId: 'squad',
           agentId: 'agle',
           authorizedAgentIds: ['agle'],
           query,

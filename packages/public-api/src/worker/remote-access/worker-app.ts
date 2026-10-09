@@ -2894,6 +2894,11 @@ const removeCookiesByName = (
 const app = new Hono<{ Bindings: RemoteChatEnv; Variables: Variables }>();
 app.use('*', async (c, next) => {
   initializeInfoLogging(getRemoteEnv(c));
+  if ((c.req.method === 'GET' || c.req.method === 'HEAD') &&
+      /\/session-assets(?:\/|$)/.test(new URL(c.req.url).pathname)) {
+    c.header('Cache-Control', 'no-store');
+    return c.json({ error: 'asset_url_retired' }, 410);
+  }
   await next();
 });
 
@@ -5540,7 +5545,7 @@ export function createInvitationBootstrapRuntime(
     await authorizeTarget(actorEmail, scope);
     const origin = await resolveWorkspaceTunnelBaseUrl(
       c,
-      scope.workspaceId,
+      null,
       principal.id!,
       scope.deviceId,
       'query',
@@ -5550,7 +5555,6 @@ export function createInvitationBootstrapRuntime(
     if (typeof origin !== 'string')
       throw new TeamPolicyError('Invitation runtime unavailable', 409);
     const target = new URL(REMOTE_API_PREFIX + '/invitation-conversations', origin);
-    target.searchParams.set('workspaceId', scope.workspaceId);
     target.searchParams.set('agentId', scope.agentId);
     target.searchParams.set('deviceId', scope.deviceId);
     const body = JSON.stringify({
@@ -7007,7 +7011,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       : null);
   const requestedWorkspaceId =
     requestedWorkspaceIdFromPageEntry ||
-    trimOptionalString(url.searchParams.get('workspaceId')) ||
     resolvedWorkspaceIdFromHeader ||
     // Canonical employee URLs intentionally omit workspace metadata. Resolve the
     // employee's single registered workspace before building its authenticated
@@ -7513,7 +7516,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               }
             : scopedPublishedWorkspaceAccess;
           enriched = {
-            ...alignResolvedEmployeeAuthContext(enriched, scopedPublishedWorkspaceAccess),
+            ...alignResolvedEmployeeAuthContext(enriched, scopedPublishedWorkspaceAccess, requestedWorkspaceId ?? ''),
             aglitAccess: mergeWorkspaceAccessPayload(
               'aglitAccess' in enriched ? enriched.aglitAccess : null,
               authoritativeWorkspaceAccess,

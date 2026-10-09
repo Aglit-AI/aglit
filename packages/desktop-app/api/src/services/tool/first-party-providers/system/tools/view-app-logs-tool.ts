@@ -5,6 +5,8 @@ import * as path from 'path';
 
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
+import { matchesLogContext, parseLogContext } from '../../../../../utils/log-entry-context';
+import type { LoggingContext } from '../../../../../utils/logging-context';
 
 const DEFAULT_LINES = 100;
 const MAX_LINES = 1000;
@@ -20,7 +22,7 @@ type LogSource =
   | 'all';
 type LogLevel = 'all' | 'error' | 'warn' | 'info' | 'debug';
 
-interface LogEntry {
+interface LogEntry extends LoggingContext {
   timestamp?: string;
   level?: string;
   message: string;
@@ -123,13 +125,14 @@ function parseLogLine(line: string): LogEntry {
   }
 
   // Try bracket format: [2024-01-15 10:30:00] [INFO] message
-  const bracketMatch = line.match(/^\[([^\]]+)\]\s*\[([^\]]+)\](?:\s*\[([^\]]+)\])?\s*(.*)$/);
+  const bracketMatch = line.match(
+    /^\[(\d{4}-\d{2}-\d{2}[^\]]*)\]\s*\[(info|warn|error|debug)\]\s*(.*)$/i
+  );
   if (bracketMatch) {
     return {
       timestamp: bracketMatch[1],
       level: bracketMatch[2].toLowerCase(),
-      source: bracketMatch[3],
-      message: bracketMatch[4],
+      message: bracketMatch[3],
     };
   }
 
@@ -179,7 +182,7 @@ export class ViewAppLogsTool extends BaseTool {
 
   get description(): string {
     return `Read application logs from the Aglit AI desktop app for debugging.
-Supports filtering by source, level, time range, and search patterns.`;
+Supports filtering by source, level, time range, search patterns, and exact task, agent, user, or session IDs.`;
   }
 
   get shortDescription(): string {
@@ -201,6 +204,12 @@ Supports filtering by source, level, time range, and search patterns.`;
     const since = typeof args.since === 'string' ? parseRelativeTime(args.since) : undefined;
     const until = typeof args.until === 'string' ? parseRelativeTime(args.until) : undefined;
     const errorsOnly = args.errorsOnly === true;
+    const contextFilters = {
+      taskId: args.task_id as string | undefined,
+      agentId: args.agent_id as string | undefined,
+      userId: args.user_id as string | undefined,
+      sessionId: args.session_id as string | undefined,
+    };
 
     const effectiveLevel = errorsOnly ? 'error' : level;
     const logDir = getLogDirectory();
@@ -226,6 +235,8 @@ Supports filtering by source, level, time range, and search patterns.`;
 
           for (const line of logLines) {
             const entry = parseLogLine(line);
+            const logContext = parseLogContext(entry.message);
+            if (!matchesLogContext(logContext, contextFilters)) continue;
             entry.source = entry.source || filename;
 
             // Apply filters
@@ -246,7 +257,7 @@ Supports filtering by source, level, time range, and search patterns.`;
               if (!isNaN(entryDate.getTime()) && entryDate > until) continue;
             }
 
-            allEntries.push({ ...entry, sourceFile: filename });
+            allEntries.push({ ...entry, ...logContext, sourceFile: filename });
           }
         } catch (readError) {
           // Skip files that can't be read
@@ -268,6 +279,10 @@ Supports filtering by source, level, time range, and search patterns.`;
         level: entry.level,
         message: entry.message,
         source: entry.sourceFile,
+        sessionId: entry.sessionId,
+        taskId: entry.taskId,
+        agentId: entry.agentId,
+        userId: entry.userId,
       }));
 
       const rawText = recentEntries

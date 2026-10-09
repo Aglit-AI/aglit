@@ -248,6 +248,9 @@ test('actual EmployeeTool routes exact engineer/task/session independent of sele
       },
       '../../../../task/task-approval-oversight': service,
       '../../../tool-input-schema-validation': validation,
+      './workspace-scope': { omitRetiredWorkspaceSelectors: args => args },
+      '../../../../devices/employee-task-discovery': { listEmployeeTasks: async () => {} },
+      '../../../../devices/employee-vm-restart': { requestEmployeeVmRestart: async () => {} },
     }
   );
   const tool = new toolModule.EmployeeTool();
@@ -315,7 +318,6 @@ test('generated schemas reject unknown identity, aliases, missing exact IDs and 
     assert.equal(validation.validateGeneratedToolInput(tool, args).ok, true);
     for (const forged of [
       { role: 'manager' },
-      { workspace_id: 'other' },
       { sessionId: 'other' },
       { requestedByEmail: 'fake' },
       { skipTouchId: true },
@@ -332,7 +334,7 @@ test('generated schemas reject unknown identity, aliases, missing exact IDs and 
     false
   );
 });
-test('signed delegation parser binds snake_case approval actions to exact task and rejects peers', () => {
+test('signed delegation parser binds approval actions to exact tasks while transport remains team scoped', () => {
   for (const action of ['list_pending_approvals', 'approve_pending_tool', 'reject_pending_tool']) {
     const request = {
       method: 'tools/call',
@@ -346,21 +348,22 @@ test('signed delegation parser binds snake_case approval actions to exact task a
         params: { ...request.params, arguments: input(action, { task_id: 'other' }) },
       })
     );
-    assert.equal(contract.isEmployeePeerCoordinationAction(action), false);
+    // Transport admission does not grant manager decision eligibility.
+    assert.equal(contract.isEmployeePeerCoordinationAction(action), true);
     assert.deepEqual(contract.resolveEmployeeDelegationAssignments(delegation, assignment), {
       manager: assignment[0],
       employee: assignment[1],
     });
-    assert.equal(
+    assert.deepEqual(
       contract.resolveEmployeeDelegationAssignments(
         { ...delegation, sourceDeviceId: 'engineer-device' },
         assignment
       ),
-      null
+      { manager: assignment[1], employee: assignment[1] }
     );
     binding.assertEmployeeTaskBinding(task, delegation, action);
     assert.throws(() =>
-      binding.assertEmployeeTaskBinding({ ...task, workspaceId: 'other' }, delegation, action)
+      binding.assertEmployeeTaskBinding({ ...task, id: 'other-task' }, delegation, action)
     );
   }
 });
@@ -459,13 +462,15 @@ test('actual runtime action enforces local owner, signed manager, workspace, run
   class Storage {}
   class Paused {}
   class Management {}
-  const config = { taskId: 'task', workspaceId: 'workspace', deviceId: 'engineer-device' };
+  class Remote {}
+  const config = { taskId: 'task', agentId: 'engineer-agent', deviceId: 'engineer-device' };
   let activeTask = { ...task },
     localWorkspace = 'workspace',
     stopped = false,
     resolved = [];
   const d = deps();
   const tokens = new Map([
+    [Remote, { getRegisteredDeviceId: async () => 'engineer-device' }],
     [Storage, { getFullFilePath: segments => '/fixture/' + segments.join('/') }],
     [
       Paused,
@@ -509,7 +514,7 @@ test('actual runtime action enforces local owner, signed manager, workspace, run
     '../chat/session-lifecycle-state-service': {
       readSessionTerminalReason: () => (stopped ? 'stopped' : null),
     },
-    '../remote/remote-access-service': { getDeviceId: () => 'engineer-device' },
+    '../remote/remote-access-service': { RemoteAccessService: Remote },
     './task-definition-contract': { getTaskDefinitionAgentId: t => t.sequence.tool.config.agentId },
     '../devices/employee-task-binding': binding,
     '../devices/employee-directory': {
@@ -517,13 +522,14 @@ test('actual runtime action enforces local owner, signed manager, workspace, run
         as.find(a => a.agentId === agent && a.primaryLaptopDeviceId === device),
     },
     '../workspace/workspace-service': {
-      getManagedWorkspaceDeviceAssignments: async () => assignment,
+      getManagedWorkspaceDeviceAssignments: async () =>
+        localWorkspace === 'workspace' ? assignment : [],
     },
     '@aglit-ai/types/employee-task-delegation': contract,
     '../tool/first-party-providers/system/tools/workspace-scope': {
       resolveWorkspaceScope: async () => ({
         workspaceId: localWorkspace,
-        workspaceIdSource: 'session',
+        workspaceIdSource: 'device',
       }),
     },
     '../../utils/sanitize-tool-response': { sanitizeToolResponseForStorage: v => v },
@@ -561,13 +567,27 @@ test('actual runtime action enforces local owner, signed manager, workspace, run
       ),
       /bound/
     );
-    config.workspaceId = 'other';
+    config.deviceId = 'other-device';
     await assert.rejects(
       runtime.handleTaskApprovalAction(input(), context, tasks),
       /binding mismatch/
     );
-    config.workspaceId = 'workspace';
+    config.deviceId = 'engineer-device';
     const manager = { ...context, employeeTaskDelegation: delegation };
+    for (const changed of [
+      { sourceDeviceId: 'engineer-device' },
+      { managerEmployeeId: 'engineer' },
+    ]) {
+      await assert.rejects(
+        runtime.handleTaskApprovalAction(
+          input('approve_pending_tool'),
+          { ...manager, employeeTaskDelegation: { ...delegation, ...changed } },
+          tasks
+        ),
+        /ownership mismatch/
+      );
+      assert.equal(resolved.length, 0);
+    }
     for (const action of ['approve_pending_tool', 'reject_pending_tool'])
       assert.equal(
         (await runtime.handleTaskApprovalAction(input(action), manager, tasks)).status,
@@ -578,7 +598,7 @@ test('actual runtime action enforces local owner, signed manager, workspace, run
     await assert.rejects(
       runtime.handleTaskApprovalAction(
         input('approve_pending_tool'),
-        { ...manager, employeeTaskDelegation: { ...delegation, workspaceId: 'other' } },
+        { ...manager, employeeTaskDelegation: { ...delegation, targetDeviceId: 'other-device' } },
         tasks
       )
     );

@@ -6,7 +6,35 @@ import {
   resolveToolTimelineTimestamp,
   sortTimelineRecordsByTimestamp,
   splitGappedOriginalAsk,
+  isComposerDeliveryExecution,
 } from './timelineModel';
+
+describe('composer delivery visibility', () => {
+  it.each(['p1_chat', 'mcp__aglit__p1_chat', 'p1_chat_queue_message'])(
+    'hides UI delivery chrome for %s without removing its audit data',
+    toolId => {
+      const tool = {
+        toolId,
+        arguments: { action: 'queue_message', __userInitiated: true, message: 'Hello' },
+      } as unknown as ToolExecutionRecord;
+      expect(isComposerDeliveryExecution(tool)).toBe(true);
+      expect(tool.arguments).toEqual({
+        action: 'queue_message',
+        __userInitiated: true,
+        message: 'Hello',
+      });
+    }
+  );
+
+  it('keeps assistant queue actions visible', () => {
+    expect(
+      isComposerDeliveryExecution({
+        toolId: 'p1_chat',
+        arguments: { action: 'queue_message', message: 'Hello' },
+      } as unknown as ToolExecutionRecord)
+    ).toBe(false);
+  });
+});
 
 describe('sortTimelineRecordsByTimestamp', () => {
   it('orders records by timestamp while preserving original order for ties', () => {

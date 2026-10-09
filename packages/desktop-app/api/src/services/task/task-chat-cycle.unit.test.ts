@@ -21,7 +21,6 @@ describe('task chat planning cycle', () => {
     sequence,
     ticketId: 'AGLI-1',
     ticketNumber: 1,
-    workspaceId: 'workspace',
     chatSessionId: 'chat',
     ...overrides,
   });
@@ -44,7 +43,7 @@ describe('task chat planning cycle', () => {
     service.createDefaultSequence = jest.fn(() => sequence);
     return service;
   };
-  const params = { sessionId: 'chat', agentId: 'manager', workspaceId: 'workspace' };
+  const params = { sessionId: 'chat', agentId: 'manager',  };
   beforeEach(() => {
     jest.useFakeTimers();
     jest.setSystemTime(new Date(2026, 8, 30, 10));

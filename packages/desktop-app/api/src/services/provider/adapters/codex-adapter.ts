@@ -604,6 +604,14 @@ export class CodexAdapter implements ProviderAdapter {
       sanitizedProviderArgs.push(current);
     }
 
+    // The code-mode host carries Aglit MCP tools, including outstanding approval waits.
+    // Keep it available even when code-mode discovery/batching is disabled. Append after
+    // inherited/profile arguments so existing sessions cannot retain the broken host override.
+    sanitizedProviderArgs.push('-c', 'features.code_mode_host=true');
+    for (const feature of ['code_mode', 'code_mode_only']) {
+      sanitizedProviderArgs.push('-c', `features.${feature}=false`);
+    }
+
     const enableProviderNativeSearch = enableNativeSearchTools && !disableAllTools;
     sanitizedProviderArgs.push(
       '-c',
@@ -882,6 +890,10 @@ wire_api = "responses"
 env_key = "${escapeTomlString(aglitModelProviderEnvKey)}"
 requires_openai_auth = false
 supports_websockets = false
+# Bound inactive response streams, not tool execution or the whole agent turn.
+# Each retry is surfaced by the native conversation as persisted chat progress.
+stream_idle_timeout_ms = 180000
+stream_max_retries = 2
 http_headers = { ${attributionHeaderConfig} }
 
 `;
@@ -967,6 +979,9 @@ tools_view_image = true
 developer_instructions = ${JSON.stringify(developerInstructions)}
 
 [features]
+code_mode = false
+code_mode_host = true
+code_mode_only = false
 fast_mode = true
 apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
@@ -1824,7 +1839,6 @@ class CodexInvocationRuntime {
             type: 'session_finalized',
             finalMessage: text,
             finalMessageSource: 'provider_final_answer',
-            hiddenFromConversation: false,
             timestamp: new Date().toISOString(),
           });
         }
@@ -1843,7 +1857,6 @@ class CodexInvocationRuntime {
             type: 'session_finalized',
             finalMessage: lastAgentMessage,
             finalMessageSource: 'provider_final_answer',
-            hiddenFromConversation: false,
             timestamp: new Date().toISOString(),
           });
           return { handled: true };
@@ -2182,7 +2195,6 @@ class CodexInvocationRuntime {
         safeWrite({
           type: 'session_finalized',
           finalMessage: finalText,
-          hiddenFromConversation: false,
           timestamp: new Date().toISOString(),
         });
         this.appendStreamingOutput(finalText + '\n');

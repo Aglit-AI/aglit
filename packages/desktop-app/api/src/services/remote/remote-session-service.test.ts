@@ -228,3 +228,48 @@ describe('RemoteSessionService initialization', () => {
     expect((await migrated.getEncryptionContext(sessionId)).key.equals(rotatedExpected)).toBe(true);
   });
 });
+
+describe('RemoteSessionService peer credential refresh', () => {
+  it.each(['email', 'token'] as const)('refreshes peer-rotated credentials through %s validation without granting another email access', async mode => {
+    const storage = createMockStorageManager();
+    const writer = new RemoteSessionService(storage as any);
+    const reader = new RemoteSessionService(storage as any);
+    try {
+      const signing = generateKeyPairSync('ed25519');
+      const encryption = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+      const context = {
+        userEmail: 'developers@aglit.ai', deviceFingerprint: 'peer-refresh-device',
+        userAgent: 'jest', ipAddress: '127.0.0.1',
+        signingPublicKey: signing.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+        signingKeyAlgorithm: 'Ed25519' as const,
+        encryptionPublicKey: encryption.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+        encryptionKeyAlgorithm: 'ECDH-P256' as const,
+      };
+      const first = await writer.createSessionForAuthenticatedDevice(context);
+      const sessionId = first.session!.sessionId;
+      await reader.validateSessionToken({ userEmail: context.userEmail, sessionToken: first.sessionToken! });
+      const previousKey = (await reader.getEncryptionContext(sessionId)).key;
+      const replacement = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+      const second = await writer.createSessionForAuthenticatedDevice({ ...context,
+        encryptionPublicKey: replacement.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+      });
+      expect(second.session!.sessionId).toBe(sessionId);
+      const validated = mode === 'email'
+        ? await reader.validateSessionToken({ userEmail: context.userEmail, sessionToken: second.sessionToken! })
+        : await reader.validateSessionTokenByToken({ sessionToken: second.sessionToken! });
+      expect(validated.session?.sessionId).toBe(sessionId);
+      const actual = (await reader.getEncryptionContext(sessionId)).key;
+      expect(actual.equals((await writer.getEncryptionContext(sessionId)).key)).toBe(true);
+      expect(actual.equals(previousKey)).toBe(false);
+      await expect(reader.validateSessionToken({ userEmail: 'other@aglit.ai', sessionToken: second.sessionToken! }))
+        .resolves.toMatchObject({ session: null });
+      await writer.revokeSession(context.userEmail, sessionId);
+      await reader.validateSessionToken({ userEmail: context.userEmail, sessionToken: 'invalid-token' });
+      await expect(reader.validateSessionToken({ userEmail: context.userEmail, sessionToken: second.sessionToken! }))
+        .resolves.toMatchObject({ session: null });
+    } finally {
+      clearInterval((writer as any).nonceCleanupTimer);
+      clearInterval((reader as any).nonceCleanupTimer);
+    }
+  });
+});

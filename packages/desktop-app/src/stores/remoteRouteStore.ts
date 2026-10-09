@@ -12,7 +12,6 @@ import {
   buildCanonicalRemoteDevicePath,
   buildCanonicalRemoteDeviceViewPath,
 } from '../config/api';
-import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { detectMobileEmbed } from '../utils/mobileEmbed';
 import { useRemoteScopeStore } from './remoteScopeStore';
@@ -21,7 +20,6 @@ export type { RemoteRouteView } from '@aglit-ai/types';
 
 export type RemoteRouteState = {
   deviceId: string | null;
-  workspaceId: string | null;
   view: RemoteRouteView;
   sessionId: string | null;
   mode: ChatUIMode;
@@ -37,7 +35,6 @@ export type RemoteRouteState = {
       Pick<
         RemoteRouteState,
         | 'deviceId'
-        | 'workspaceId'
         | 'view'
         | 'sessionId'
         | 'mode'
@@ -51,7 +48,6 @@ export type RemoteRouteState = {
       Pick<
         RemoteRouteState,
         | 'deviceId'
-        | 'workspaceId'
         | 'view'
         | 'sessionId'
         | 'mode'
@@ -134,20 +130,15 @@ const trimString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-const normalizeWorkspaceId = (value: unknown): string | null => {
-  const trimmed = trimString(value);
-  if (!trimmed) {
-    return null;
-  }
-  const localReferenceMatch = /^aglref_(.+)$/i.exec(trimmed);
-  const normalized = trimString(localReferenceMatch?.[1]) || trimmed;
-  if (normalized.toLowerCase() === 'default') {
-    return null;
-  }
-  return normalized;
-};
-
 export const normalizeRemoteRouteState = (nextState: RemoteRouteSnapshot): RemoteRouteSnapshot => {
+  nextState = {
+    deviceId: nextState.deviceId,
+    view: nextState.view,
+    sessionId: nextState.sessionId,
+    mode: nextState.mode,
+    agentId: nextState.agentId,
+    sessionInitAgentId: nextState.sessionInitAgentId,
+  };
   // A concrete chat view is only valid with a durable session id. During runtime
   // generation recovery bootstrap can briefly rehydrate `/chats` without one;
   // normalize that transient state back to new-chat so the active stream/retry
@@ -161,10 +152,9 @@ export const normalizeRemoteRouteState = (nextState: RemoteRouteSnapshot): Remot
   }
   if (
     nextState.deviceId &&
-    !nextState.workspaceId &&
     (nextState.view === 'computer' || nextState.view === 'terminal')
   ) {
-    const normalizedAgentId = trimString(nextState.agentId) || ROOT_AGENT_ID;
+    const normalizedAgentId = trimString(nextState.agentId);
     const normalizedSessionInitAgentId =
       trimString(nextState.sessionInitAgentId) || normalizedAgentId;
     return {
@@ -216,7 +206,6 @@ const areRemoteRouteSnapshotsEqual = (
   right: RemoteRouteSnapshot
 ): boolean =>
   left.deviceId === right.deviceId &&
-  left.workspaceId === right.workspaceId &&
   left.view === right.view &&
   left.sessionId === right.sessionId &&
   left.mode === right.mode &&
@@ -231,7 +220,6 @@ const mergeHydratedRemoteRouteState = (
     !parsed.sessionId &&
     current.sessionId &&
     parsed.deviceId === current.deviceId &&
-    parsed.workspaceId === current.workspaceId &&
     (parsed.view === 'computer' || parsed.view === 'terminal')
   ) {
     return { ...parsed, sessionId: current.sessionId, agentId: current.agentId };
@@ -244,7 +232,6 @@ const shouldPreserveSessionInitAgentId = (
   current: RemoteRouteSnapshot
 ): boolean =>
   parsed.deviceId === current.deviceId &&
-  parsed.workspaceId === current.workspaceId &&
   parsed.view === current.view &&
   !trimString(parsed.agentId);
 
@@ -269,7 +256,6 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
   if (typeof window === 'undefined') {
     return {
       deviceId: null,
-      workspaceId: null,
       view: 'new-chat',
       sessionId: null,
       mode: 'text',
@@ -280,7 +266,6 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
 
   const url = new URL(window.location.href);
   const routeState = matchRemoteRoute(url.pathname);
-  const queryWorkspaceId = normalizeWorkspaceId(url.searchParams.get('workspaceId'));
   const queryDeviceId = trimString(url.searchParams.get('deviceId'));
   const queryView =
     normalizeRemoteRouteView(url.searchParams.get('surface')) ??
@@ -290,17 +275,8 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
     routeState.sessionId ??
     trimString(url.searchParams.get('sessionId')) ??
     trimString(url.searchParams.get('session'));
-  // History retains an explicit cross-team target for reload/back without putting
-  // internal scope in shareable URLs. It is routing context, never authorization.
-  const historyScope = window.history.state?.aglitRemoteRouteScope;
-  const historyWorkspaceId =
-    deviceId && historyScope?.deviceId === deviceId && historyScope?.sessionId === sessionId
-      ? normalizeWorkspaceId(historyScope.workspaceId)
-      : null;
   const parsed = normalizeRemoteRouteState({
     deviceId,
-    workspaceId:
-      normalizeWorkspaceId(routeState.workspaceId) ?? queryWorkspaceId ?? historyWorkspaceId,
     view: routeState.matched ? routeState.page : (queryView ?? routeState.page),
     sessionId,
     mode: url.searchParams.get('mode')?.trim().toLowerCase() === 'voice' ? 'voice' : 'text',
@@ -385,11 +361,15 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     aglitRemoteRouteScope: {
       deviceId,
       sessionId: nextState.sessionId,
-      workspaceId: normalizeWorkspaceId(nextState.workspaceId),
     },
   };
   if (nextUrl === currentPath) {
-    window.history.replaceState(currentHistoryState, '', nextUrl);
+    // Native bridge refreshes can repeat rapidly. WebKit rate-limits even
+    // same-URL history writes, so only replace when the stored scope changes.
+    const storedScope = window.history.state?.aglitRemoteRouteScope;
+    if (storedScope?.deviceId !== deviceId || storedScope?.sessionId !== nextState.sessionId) {
+      window.history.replaceState(currentHistoryState, '', nextUrl);
+    }
     writeRemoteRouteDebug('writeHistorySkipped', { replace, nextUrl, nextState });
     return;
   }
@@ -410,13 +390,11 @@ if (detectMobileEmbed()) {
   writeRemoteRouteToHistory(initialState, true);
 }
 useRemoteScopeStore.getState().setRouteScope({
-  workspaceId: initialState.workspaceId,
   deviceId: initialState.deviceId,
 });
 
 const toRemoteRouteSnapshot = (state: RemoteRouteState): RemoteRouteSnapshot => ({
   deviceId: state.deviceId,
-  workspaceId: state.workspaceId,
   view: state.view,
   sessionId: state.sessionId,
   mode: state.mode,
@@ -434,8 +412,7 @@ const shouldPreserveRemoteSurfaceChatOpen = (
   isRemoteSurfaceView(current.view) &&
   isRemoteSurfaceView(next.view) &&
   current.view === next.view &&
-  current.deviceId === next.deviceId &&
-  current.workspaceId === next.workspaceId;
+  current.deviceId === next.deviceId;
 
 export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
   ...initialState,
@@ -458,7 +435,6 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       nextState,
     });
     useRemoteScopeStore.getState().setRouteScope({
-      workspaceId: nextState.workspaceId,
       deviceId: nextState.deviceId,
     });
     if (areRemoteRouteSnapshotsEqual(currentSnapshot, nextState)) {
@@ -524,7 +500,6 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       nextState,
     });
     useRemoteScopeStore.getState().setRouteScope({
-      workspaceId: nextState.workspaceId,
       deviceId: nextState.deviceId,
     });
     if (!areRemoteRouteSnapshotsEqual(currentSnapshot, nextState)) {
@@ -555,7 +530,6 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       nextState,
     });
     useRemoteScopeStore.getState().setRouteScope({
-      workspaceId: nextState.workspaceId,
       deviceId: nextState.deviceId,
     });
     if (!areRemoteRouteSnapshotsEqual(currentSnapshot, nextState)) {

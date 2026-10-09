@@ -137,6 +137,20 @@ function harness({
     },
     require: name => {
       if (name === 'react') return react;
+      if (name === '../utils/mobileMicrophonePermission') {
+        const helper = { ...context, exports: {} };
+        const source = fs.readFileSync(
+          path.join(__dirname, '../utils/mobileMicrophonePermission.ts'),
+          'utf8'
+        );
+        vm.runInNewContext(
+          ts.transpileModule(source, {
+            compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+          }).outputText,
+          helper
+        );
+        return helper.exports;
+      }
       if (name === '../api/runtime-api') return { runtimeAPI };
       if (name === '../config/api')
         return {

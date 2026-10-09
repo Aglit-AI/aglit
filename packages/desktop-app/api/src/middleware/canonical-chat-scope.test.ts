@@ -14,8 +14,6 @@ describe('consolidated canonical chat scope', () => {
   };
   const check = () => assertCanonicalChatScope({
     userDataPath: root, sessionId: 'historical-session', authorizedAgentId: 'new-manager',
-    authorizedWorkspaceIds: new Set(['workspace-a', 'workspace-a-alias']),
-    allowWorkspaceOwnerRepair: true,
   });
   const history = (workspaceId?: string) => {
     write(['sessions', 'historical-session'], { agentId: 'original-manager', workspaceId });
@@ -24,13 +22,22 @@ describe('consolidated canonical chat scope', () => {
     });
     fs.mkdirSync(path.join(root, 'agents', 'new-manager', 'sessions', 'historical-session'), { recursive: true });
   };
-  it('preserves same-workspace canonical repair despite an empty stale-agent directory', () => {
+  it('denies another canonical owner despite matching legacy workspace metadata', () => {
     history('workspace-a');
-    expect(check).not.toThrow();
+    expect(check).toThrow('Canonical owner access denied');
+  });
+  it('requires persisted scope for asset reads instead of granting access from guessed IDs', () => {
+    const input = { userDataPath: root, sessionId: 'asset-session', authorizedAgentId: 'new-manager',
+      requirePersistedScope: true };
+    expect(() => assertCanonicalChatScope(input)).toThrow('Persisted session scope is unavailable');
+    write(['agents', 'new-manager', 'sessions', 'asset-session'], {});
+    expect(() => assertCanonicalChatScope(input)).toThrow('Persisted session owner is unavailable');
+    write(['agents', 'new-manager', 'sessions', 'asset-session'], { agentId: 'new-manager' });
+    expect(() => assertCanonicalChatScope(input)).not.toThrow();
   });
   it('rejects another workspace before a guessed session can hydrate through its canonical owner', () => {
     history('workspace-b');
-    expect(check).toThrow('Session workspace access denied');
+    expect(check).toThrow('Canonical owner access denied');
   });
   it('does not treat canonical ownership without a workspace as authorization', () => {
     history();
@@ -39,23 +46,23 @@ describe('consolidated canonical chat scope', () => {
   it('rejects conflicting owner-tree workspace even when canonical scope matches', () => {
     history('workspace-a');
     write(['agents', 'original-manager', 'sessions', 'historical-session'], {
-      agentId: 'original-manager', workspaceId: 'workspace-b',
+      agentId: 'original-manager',
     });
-    expect(check).toThrow('Session workspace access denied');
+    expect(check).toThrow('Canonical owner access denied');
   });
-  it('accepts an explicitly authorized workspace alias', () => {
+  it('denies another canonical owner despite a legacy workspace alias', () => {
     history('workspace-a-alias');
-    expect(check).not.toThrow();
+    expect(check).toThrow('Canonical owner access denied');
   });
   it('does not extend an agent credential to another canonical owner', () => {
     history('workspace-a');
     expect(() => assertCanonicalChatScope({ userDataPath: root, sessionId: 'historical-session',
-      authorizedAgentId: 'new-manager', authorizedWorkspaceIds: new Set(['workspace-a']) })).toThrow('Canonical owner access denied');
+      authorizedAgentId: 'new-manager' })).toThrow('Canonical owner access denied');
   });
   it('rejects malformed persisted scope and path traversal', () => {
     write(['sessions', 'historical-session'], []);
     expect(check).toThrow();
     expect(() => assertCanonicalChatScope({ userDataPath: root, sessionId: '../other',
-      authorizedAgentId: 'new-manager', authorizedWorkspaceIds: new Set(['workspace-a']) })).toThrow();
+      authorizedAgentId: 'new-manager' })).toThrow();
   });
 });

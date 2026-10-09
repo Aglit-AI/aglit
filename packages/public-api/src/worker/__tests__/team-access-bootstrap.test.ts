@@ -29,12 +29,10 @@ const scope = {
   recipientEmail: 'recipient@example.net',
   deviceId: 'manager',
   agentId: 'manager-agent',
-  workspaceId: 'workspace-alpha',
 };
 const catalog = [
   {
     companyId: team.companyId,
-    workspaceId: scope.workspaceId,
     employeeTeams: [{ id: team.teamId, managerDeviceId: scope.deviceId }],
     deviceAssignments: [{ agentId: scope.agentId, primaryLaptopDeviceId: scope.deviceId }],
   },
@@ -140,10 +138,9 @@ describe('invitation glue with canonical chat contract', () => {
       );
     }
   });
-  it('denies caller-selected agent/workspace/device before bridge or history access', async () => {
+  it('denies caller-selected agent/device before bridge or history access', async () => {
     for (const changed of [
       { agentId: 'other-agent' },
-      { workspaceId: 'other-workspace' },
       { deviceId: 'other-device' },
     ]) {
       const h = setup();
@@ -179,7 +176,6 @@ describe('invitation glue with canonical chat contract', () => {
       focus: false,
     });
     expect(h.calls[0]).not.toHaveProperty('session_id');
-    expect(h.calls[0]).not.toHaveProperty('workspace_id');
     expect(h.calls[0].message).toContain('not a message authored by the invited recipient');
     expect(JSON.parse(h.calls[0].context as string)).toMatchObject({
       invitationBootstrap: { ...scope, authenticatedInviterEmail: actorEmail },
@@ -362,7 +358,7 @@ describe('invitation glue with canonical chat contract', () => {
     const original = await h.run();
     const persisted = h.getPersisted();
     for (const changed of [
-      { workspaceId: 'other' },
+      { companyId: 'other-company' },
       { recipientEmail: 'other@example.net' },
       { sessionId: 'other' },
       { taskId: 'other' },

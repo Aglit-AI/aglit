@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { readDocumentVisibility, subscribeToDocumentVisibility } from './useDocumentVisibility';
 import type { ChatRouteTarget } from '../utils/chatRouteTarget';
 
 /** A changed URL/auth scope invalidates the old result synchronously, before chat can mount. */
@@ -6,33 +7,81 @@ export function useChatRouteTarget(
   key: string,
   ready: boolean,
   resolve: () => Promise<ChatRouteTarget | null>,
-  apply: (target: ChatRouteTarget) => void
+  apply: (target: ChatRouteTarget) => void,
+  awaitingAuthentication = false
 ): 'loading' | 'ready' | 'unavailable' {
-  const generation = useRef({ key, ready, revision: 0 });
-  if (generation.current.key !== key || generation.current.ready !== ready) {
-    generation.current = { key, ready, revision: generation.current.revision + 1 };
+  const wasVisible = useRef(readDocumentVisibility());
+  const [resumeRevision, setResumeRevision] = useState(0);
+  const completedRevision = useRef<number | null>(null);
+  const generation = useRef({ key, ready, awaitingAuthentication, resumeRevision, revision: 0 });
+  if (
+    generation.current.key !== key ||
+    generation.current.ready !== ready ||
+    generation.current.resumeRevision !== resumeRevision ||
+    (awaitingAuthentication && !generation.current.awaitingAuthentication)
+  ) {
+    generation.current = {
+      key,
+      ready,
+      awaitingAuthentication,
+      resumeRevision,
+      revision: generation.current.revision + 1,
+    };
   }
+  generation.current.awaitingAuthentication = awaitingAuthentication;
   const revision = generation.current.revision;
-  const [result, setResult] = useState<{ revision: number; available: boolean } | null>(null);
+  const [result, setResult] = useState<{
+    revision: number;
+    available: boolean;
+  } | null>(null);
   useEffect(() => {
-    if (!ready) return;
+    // Track delivered transitions directly: React may batch queued native background
+    // and foreground events into one render after WKWebView resumes execution.
+    return subscribeToDocumentVisibility(() => {
+      const visible = readDocumentVisibility();
+      const resumed = visible && !wasVisible.current;
+      wasVisible.current = visible;
+      // Failed/suspended loaders have no mounted chat to reconnect themselves.
+      // Healthy chats retain their drafts and approval UI across foregrounding.
+      if (resumed && ready && (result?.revision !== revision || !result.available)) {
+        setResumeRevision(value => value + 1);
+      }
+    });
+  }, [ready, result, revision]);
+  useEffect(() => {
+    // A fresh scoped read already authorized this generation. Bootstrap completion
+    // adds native context; it does not require unmounting and rereading that chat.
+    if (completedRevision.current === revision) return;
     let cancelled = false;
+    // Also bound missing bootstrap context: it must not leave a bare loader forever.
+    const deadline = setTimeout(() => {
+      cancelled = true;
+      setResult({ revision, available: false });
+    }, 20_000);
+    if (!ready) return () => clearTimeout(deadline);
     void resolve()
       .then(target => {
         if (cancelled) return;
-        if (target) apply(target);
+        // An optimistic owner read may precede native credentials. Let bootstrap
+        // revalidate it instead of briefly declaring a healthy cold chat unavailable.
+        if (!target && awaitingAuthentication) return;
+        clearTimeout(deadline);
+        if (target) {
+          completedRevision.current = revision;
+          apply(target);
+        }
         setResult({ revision, available: Boolean(target) });
       })
       .catch(() => {
-        if (!cancelled) setResult({ revision, available: false });
+        if (!cancelled && !awaitingAuthentication) {
+          clearTimeout(deadline);
+          setResult({ revision, available: false });
+        }
       });
     return () => {
       cancelled = true;
+      clearTimeout(deadline);
     };
-  }, [revision, ready, resolve, apply]);
-  return !ready || result?.revision !== revision
-    ? 'loading'
-    : result.available
-      ? 'ready'
-      : 'unavailable';
+  }, [revision, ready, resolve, apply, awaitingAuthentication]);
+  return result?.revision !== revision ? 'loading' : result.available ? 'ready' : 'unavailable';
 }

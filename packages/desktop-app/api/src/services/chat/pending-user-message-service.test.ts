@@ -37,6 +37,64 @@ describe('PendingUserMessageService', () => {
     expect(service.hasPending('native-wait')).toBe(false);
   });
 
+  it('assigns a stable identity to messages queued before native input is enabled', () => {
+    const service = new PendingUserMessageService();
+    const message = '  Follow up before provider startup  ';
+    service.queue('native-transition', message);
+    service.setNativeUserInput('native-transition', true);
+    const [entry] = service.peekNativeUserEntries('native-transition');
+    expect(entry.idempotencyKey).toEqual(expect.any(String));
+    expect(new PendingUserMessageService().peekNativeUserEntries('native-transition')[0]).toEqual(
+      entry
+    );
+    expect(() =>
+      service.acknowledgeNativeUserEntry('native-transition', entry.idempotencyKey!, 'modified')
+    ).toThrow();
+    expect(service.peekNativeUserEntries('native-transition')).toEqual([entry]);
+    service.acknowledgeNativeUserEntry('native-transition', entry.idempotencyKey!, message);
+    expect(service.hasPending('native-transition')).toBe(false);
+  });
+
+  it('recovers stable native identities for legacy durable entries across readers', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-legacy-native-'));
+    try {
+      const writer = new DurablePendingUserMessageStore(dir);
+      writer.queue('legacy', {
+        message: 'Same text',
+        source: 'first',
+        queuedAt: 1,
+      });
+      writer.queue('legacy', {
+        message: 'Same text',
+        source: 'second',
+        queuedAt: 2,
+      });
+      writer.queue('legacy', {
+        message: 'Explicit identity',
+        idempotencyKey: 'client-id',
+        queuedAt: 3,
+      });
+      writer.setNativeUserInput('legacy', true);
+      const entries = writer.peekNativeUserEntries('legacy');
+      expect(entries.map(entry => entry.idempotencyKey)).toEqual([
+        expect.any(String),
+        expect.any(String),
+        'client-id',
+      ]);
+      expect(new Set(entries.map(entry => entry.idempotencyKey)).size).toBe(3);
+      const reader = new DurablePendingUserMessageStore(dir);
+      expect(reader.peekNativeUserEntries('legacy')).toEqual(entries);
+      expect(() =>
+        reader.acknowledgeNativeUserEntry('legacy', entries[0].idempotencyKey!, 'modified')
+      ).toThrow();
+      expect(reader.peekNativeUserEntries('legacy')).toEqual(entries);
+      reader.acknowledgeNativeUserEntry('legacy', entries[0].idempotencyKey!, entries[0].message);
+      expect(writer.peekNativeUserEntries('legacy')).toEqual(entries.slice(1));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('ensureWaiter registers and clears after timeout', async () => {
     const service = new PendingUserMessageService();
     const sessionId = 'pending-waiter-test';
@@ -128,6 +186,46 @@ describe('PendingUserMessageService', () => {
         'first',
         'second',
       ]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('delivers legacy keyless native input with stable cross-generation identity and exact acknowledgement', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-native-legacy-'));
+    try {
+      const writer = new DurablePendingUserMessageStore(dir);
+      writer.queue('scheduled-standup', { message: 'Standup original message', queuedAt: 1 });
+      const reader = new DurablePendingUserMessageStore(dir);
+      const first = reader.peekNativeUserEntries('scheduled-standup')[0];
+      expect(first.idempotencyKey).toMatch(/^durable-native:/);
+      const afterRestart = new DurablePendingUserMessageStore(dir);
+      expect(afterRestart.peekNativeUserEntries('scheduled-standup')[0]).toEqual(first);
+      expect(() => afterRestart.acknowledgeNativeUserEntry('scheduled-standup', first.idempotencyKey!, 'shortened')).toThrow();
+      expect(reader.peekNativeUserEntries('scheduled-standup')).toHaveLength(1);
+      afterRestart.acknowledgeNativeUserEntry('scheduled-standup', first.idempotencyKey!, first.message);
+      expect(reader.peekNativeUserEntries('scheduled-standup')).toEqual([]);
+      writer.queue('scheduled-standup', { message: first.message, queuedAt: 2 });
+      expect(reader.peekNativeUserEntries('scheduled-standup')[0].idempotencyKey).not.toBe(first.idempotencyKey);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('tracks native submission recovery for a newly queued keyless scheduled input', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-native-scheduled-'));
+    try {
+      const store = new DurablePendingUserMessageStore(dir);
+      store.registerNativeUserDelivery('scheduled');
+      store.queue('scheduled', { message: 'Run standup', queuedAt: 1 });
+      const entry = store.peekNativeUserEntries('scheduled')[0];
+      expect(entry.nativeDelivery?.state).toBe('unsubmitted');
+      const boundary = { threadId: 'original-thread', rolloutPath: '/tmp/original-rollout.jsonl', cursor: '12', fileIdentity: { dev: 1, ino: 2 } };
+      expect(store.recordNativeUserSubmission('scheduled', entry.idempotencyKey!, entry.message, boundary)).toBe(true);
+      const restarted = new DurablePendingUserMessageStore(dir);
+      expect(restarted.peekNativeUserEntries('scheduled')[0]).toMatchObject({ idempotencyKey: entry.idempotencyKey, nativeDelivery: { state: 'submitted', boundary } });
+      restarted.acknowledgeNativeUserEntry('scheduled', entry.idempotencyKey!, entry.message);
+      expect(store.peekNativeUserEntries('scheduled')).toEqual([]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

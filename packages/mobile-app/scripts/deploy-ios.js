@@ -11,6 +11,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+const { updateAppReviewNotes } = require('./app-review-notes');
 const { resolveReleaseOutput, reserveReleaseOutput } = require('./release-output.cjs');
 const { scanZip: scanReleaseZip } = require('./security-scan-release');
 const explicitCodeSignKeychain = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN || '').trim();
@@ -2512,6 +2513,7 @@ async function submitAppStoreVersionForReview(params) {
 
   await attachBuildToVersion(token, appStoreVersion.id, processedBuild.id);
   await updateAppStoreReleaseNotes(token, appStoreVersion.id);
+  await updateAppReviewNotes(ascRequest, token, appStoreVersion.id);
 
   if (existingTargetSubmission) {
     log('Resuming existing App Store review submission...');

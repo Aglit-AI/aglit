@@ -35,8 +35,7 @@ export function useUserNotificationAttention(enabled: boolean): void {
       if (
         !attention.agentId ||
         !attention.sessionId ||
-        !attention.deviceId ||
-        !attention.workspaceId
+        !attention.deviceId
       )
         return;
       window.dispatchEvent(

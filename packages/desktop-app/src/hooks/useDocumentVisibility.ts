@@ -20,10 +20,13 @@ const hasActiveBrowserAutomationIndicator = (): boolean => {
   );
 };
 
-export const readDocumentVisibility = (): boolean =>
-  typeof document === 'undefined' ||
-  document.visibilityState !== 'hidden' ||
-  Date.now() < automationActivityLeaseExpiresAt;
+export const readDocumentVisibility = (): boolean => {
+  if (typeof document === 'undefined') return true;
+  const nativeState = (window as Window & { __AGLIT_MOBILE_APP_STATE__?: string })
+    .__AGLIT_MOBILE_APP_STATE__;
+  if (nativeState) return nativeState === 'active';
+  return document.visibilityState !== 'hidden' || Date.now() < automationActivityLeaseExpiresAt;
+};
 
 const visibilitySubscribers = new Set<() => void>();
 let removeVisibilityListeners: (() => void) | null = null;
@@ -49,6 +52,7 @@ export const subscribeToDocumentVisibility = (subscriber: () => void): (() => vo
   if (typeof document !== 'undefined' && removeVisibilityListeners === null) {
     document.addEventListener('visibilitychange', notifyVisibilitySubscribers);
     window.addEventListener('pageshow', notifyVisibilitySubscribers);
+    window.addEventListener('aglitMobileAppStateChange', notifyVisibilitySubscribers);
     window.addEventListener(BROWSER_AUTOMATION_ACTIVITY_EVENT, renewAutomationActivityLease);
     let indicatorWasActive = false;
     const observeIndicatorActivity = () => {
@@ -71,6 +75,7 @@ export const subscribeToDocumentVisibility = (subscriber: () => void): (() => vo
     removeVisibilityListeners = () => {
       document.removeEventListener('visibilitychange', notifyVisibilitySubscribers);
       window.removeEventListener('pageshow', notifyVisibilitySubscribers);
+      window.removeEventListener('aglitMobileAppStateChange', notifyVisibilitySubscribers);
       window.removeEventListener(BROWSER_AUTOMATION_ACTIVITY_EVENT, renewAutomationActivityLease);
       automationIndicatorObserver.disconnect();
       if (automationActivityLeaseTimer !== null) {

@@ -54,7 +54,7 @@ const createEmailTask = (overrides: Record<string, unknown> = {}) => {
 
 const writeBundledWorkspace = (
   root: string,
-  input: { directory: string; workspaceId: string; taskId: string; taskIdPrefix?: string }
+  input: { directory: string; taskId: string; taskIdPrefix?: string }
 ) => {
   const defaultsRoot = path.join(root, input.directory);
   for (const subdir of ['agents', 'tasks', 'tools', 'skills', 'widgets']) {
@@ -65,7 +65,6 @@ const writeBundledWorkspace = (
     path.join(defaultsRoot, 'metadata.json'),
     JSON.stringify(
       {
-        workspaceId: input.workspaceId,
         slug: input.directory,
         ...(input.taskIdPrefix ? { taskIdPrefix: input.taskIdPrefix } : {}),
         version: '1.0.0',
@@ -211,7 +210,7 @@ describe('TaskService email trigger runtime state', () => {
     const taskId = 'managed-chat-completion';
     const sessionId = 'managed-chat-completion-session';
     const bundleRoot = path.join(tempRoot, 'managed-chat-completion-workspace');
-    writeBundledWorkspace(bundleRoot, { directory: 'aglit-workspace', workspaceId: 'ws_aglit', taskId });
+    writeBundledWorkspace(bundleRoot, { directory: 'aglit-workspace',  taskId });
     const sourcePath = path.join(bundleRoot, 'aglit-workspace/tasks/tasks.json');
     const sourceBefore = fs.readFileSync(sourcePath, 'utf8');
     process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
@@ -236,7 +235,7 @@ describe('TaskService email trigger runtime state', () => {
     let sourceBefore: string | undefined;
     if (managed) {
       const bundleRoot = path.join(tempRoot, 'attention-workspace');
-      writeBundledWorkspace(bundleRoot, { directory: 'aglit-workspace', workspaceId: 'ws_aglit', taskId });
+      writeBundledWorkspace(bundleRoot, { directory: 'aglit-workspace',  taskId });
       sourcePath = path.join(bundleRoot, 'aglit-workspace/tasks/tasks.json');
       sourceBefore = fs.readFileSync(sourcePath, 'utf8');
       process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
@@ -278,12 +277,54 @@ describe('TaskService email trigger runtime state', () => {
     expect((await taskService.listTasks()).find(row => row.id === task.id)?.status).toBe('active');
   });
 
+  it('separates agent-local tickets from the configured team namespace', async () => {
+    const teamPrefix = jest.spyOn(workspaceService, 'getManagedWorkspaceTeamTicketPrefix')
+      .mockResolvedValue('AGLI');
+    try {
+      await storageManager.put('agents', 'list', [{ id: 'agle-local', name: 'Agle' }]);
+      const task = await taskService.createTask({
+        name: 'Agent-local work', status: 'paused', source: 'chat-session',
+        workspaceId: 'ws_aglit', chatSessionId: 'original-local-chat',
+        trigger: [], sequence: { tool: { id: 'local-node', type: 'call-tool',
+          config: { toolId: 'p1_chat', agentId: 'agle-local',
+            arguments: { action: 'send_message', message: 'Local work' } } } },
+      } as any);
+      expect(task.ticketId).toMatch(/^AGLE-\d+$/);
+      await storageManager.put('tasks', `task:${task.id}`, {
+        ...task, ticketId: 'AGLI-2582', ticketNumber: 2582,
+      });
+      const updated = await taskService.updateTask(task.id, { description: 'Keep local identity' });
+      expect(updated).toEqual(expect.objectContaining({
+        id: task.id, ticketId: 'AGLE-2582', ticketNumber: 2582,
+        status: 'paused', chatSessionId: 'original-local-chat',
+      }));
+      expect((updated as any).previousTicketIds).toContain('AGLI-2582');
+      expect((await taskService.resolveTaskByTicketId('AGLI-2582', 'ws_aglit'))?.id).toBe(task.id);
+      expect((await taskService.resolveTaskByTicketId('AGLE-2582'))?.id).toBe(task.id);
+
+      const taskId = `et-${'b'.repeat(40)}`;
+      const delegated = await taskService.createTask(
+        { name: 'Canonical team work', status: 'draft', workspaceId: 'ws_aglit' } as any,
+        { taskId, ticketId: 'AGLI-2582', ticketNumber: 2582,
+          delegatedExecution: { role: 'employee', managerEmployeeId: 'manager-employee',
+            managerDeviceId: 'manager-device', managerAgentId: 'manager-agent',
+            employeeId: 'employee', employeeDeviceId: 'employee-device',
+            employeeAgentId: 'employee-agent', taskId, originSessionId: 'manager-session' } }
+      );
+      expect(delegated.ticketId).toBe('AGLI-2582');
+      expect((await taskService.resolveTaskByTicketId('AGLI-2582'))?.id).toBe(taskId);
+      expect((await taskService.updateTask(taskId, { description: 'Preserve canonical ticket' })).ticketId)
+        .toBe('AGLI-2582');
+    } finally {
+      teamPrefix.mockRestore();
+    }
+  });
+
   it('lets an authenticated employee task allocate its canonical ticket', async () => {
     const taskId = `et-${'a'.repeat(40)}`;
     const task = await taskService.createTask(
       {
         name: 'Initialize delegated work',
-        workspaceId: 'ws_aglit',
         status: 'draft',
       } as any,
       {
@@ -313,7 +354,6 @@ describe('TaskService email trigger runtime state', () => {
     process.env.AGLIT_MANAGED_DEVICE_ID = 'new-workspace-manager-device';
     const task = await taskService.createTask({
       name: 'Team stand-up',
-      workspaceId: 'new-workspace',
       status: 'active',
       reportHandoffPolicy: 'hourly_persistent_chat',
       trigger: [{ type: 'time', frequency: 'hourly', startDate: '2026-10-01', timeOfDay: '09:00', timezone: 'America/Los_Angeles' }],
@@ -328,7 +368,7 @@ describe('TaskService email trigger runtime state', () => {
       ensureDirectory: false,
     });
     const config = JSON.parse(fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8'));
-    expect(config).toMatchObject({ taskId: task.id, workspaceId: 'new-workspace', sessionId: task.chatSessionId });
+    expect(config).toMatchObject({ taskId: task.id,  sessionId: task.chatSessionId });
     expect(fs.existsSync(path.join(sessionPath, 'timeline', 'manifest.json'))).toBe(true);
     expect((await taskService.getTaskForExecution(task.id, 'new-workspace'))?.chatSessionId).toBe(task.chatSessionId);
     await taskService.updateTask(task.id, { name: 'Team stand-up — Oct 1, 2026, 9:00 AM PDT' });
@@ -402,7 +442,6 @@ describe('TaskService email trigger runtime state', () => {
     const project = await taskService.createTask({
       name: 'Improve onboarding',
       kind: 'project',
-      workspaceId: 'ws_projects',
       status: 'draft',
     } as any);
     expect(project.kind).toBe('project');
@@ -424,13 +463,11 @@ describe('TaskService email trigger runtime state', () => {
     expect(projectConfig).toMatchObject({
       agentId: 'root-agent',
       taskId: project.id,
-      workspaceId: 'ws_projects',
       title: project.name,
     });
 
     const child = await taskService.createTask({
       name: 'Ship onboarding checklist',
-      workspaceId: 'ws_projects',
       parentTaskId: project.id,
     } as any);
     expect(child.parentTaskId).toBe(project.id);
@@ -447,12 +484,10 @@ describe('TaskService email trigger runtime state', () => {
     const project = await taskService.createTask({
       name: 'Improve onboarding',
       kind: 'project',
-      workspaceId: 'ws_one',
     } as any);
     await expect(
       taskService.createTask({
         name: 'Foreign child',
-        workspaceId: 'ws_two',
         parentTaskId: project.id,
       } as any)
     ).rejects.toThrow('same workspace');
@@ -462,13 +497,11 @@ describe('TaskService email trigger runtime state', () => {
     await expect(
       taskService.createTask({
         name: 'Unknown parent',
-        workspaceId: 'ws_one',
         parentTaskId: 'missing-project',
       } as any)
     ).rejects.toThrow('Parent task not found');
     const child = await taskService.createTask({
       name: 'Unassigned child',
-      workspaceId: 'ws_one',
     } as any);
     await expect(
       taskService.updateTask(child.id, { parentTaskId: 'missing-project' })
@@ -479,7 +512,6 @@ describe('TaskService email trigger runtime state', () => {
   it('persists weekly planning membership independently of execution and clears to Backlog', async () => {
     const task = await taskService.createTask({
       name: 'Plan release',
-      workspaceId: 'ws_cycles',
       cycleStartDate: '2026-09-28',
       trigger: [],
     } as any);
@@ -508,7 +540,6 @@ describe('TaskService email trigger runtime state', () => {
   it('preserves the preallocated task chat on project promotion', async () => {
     const task = await taskService.createTask({
       name: 'Plan onboarding',
-      workspaceId: 'ws_one',
     } as any);
     expect(task.chatSessionId).toBeTruthy();
     const project = await taskService.updateTask(task.id, { kind: 'project' });
@@ -537,7 +568,6 @@ describe('TaskService email trigger runtime state', () => {
   it('reuses one chat allocation for concurrent legacy Project opens', async () => {
     const task = await taskService.createTask({
       name: 'Legacy Project',
-      workspaceId: 'ws_one',
     } as any);
     await storageManager.put('tasks', `task:${task.id}`, {
       ...task,
@@ -572,14 +602,13 @@ describe('TaskService email trigger runtime state', () => {
   it('accepts only a signed external project assertion for an employee-owned task', async () => {
     const employee = await taskService.createTask({
       name: 'Employee child',
-      workspaceId: 'ws_one',
     } as any);
-    const trustedProject = { id: 'manager-project', workspaceId: 'ws_one' };
+    const trustedProject = { id: 'manager-project',  };
     await expect(
       taskService.updateTask(employee.id, { parentTaskId: trustedProject.id }, trustedProject)
     ).rejects.toThrow('Parent task not found');
     const delegated = await taskService.createTask(
-      { name: 'Delegated child', workspaceId: 'ws_one' } as any,
+      { name: 'Delegated child',  } as any,
       {
         taskId: 'et-0123456789abcdef0123456789abcdef01234567',
         delegatedExecution: {
@@ -599,7 +628,7 @@ describe('TaskService email trigger runtime state', () => {
       taskService.updateTask(
         delegated.id,
         { parentTaskId: trustedProject.id },
-        { ...trustedProject, workspaceId: 'ws_other' }
+        { ...trustedProject,  }
       )
     ).rejects.toThrow('Parent task not found');
     expect(
@@ -652,7 +681,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask(
       {
         name: 'Exact delegated task',
-        workspaceId: 'workspace',
         status: 'draft',
         trigger: [],
         sequence: {
@@ -711,7 +739,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Normalize completed run',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     const runId = 'legacy-completed-run';
     const runsDatabase = `task-runs/${task.id}`;
@@ -817,7 +844,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Converge successful run',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     const runId = 'legacy-cancelled-durable-run';
     await storageManager.taskRuntime('run.enqueue', {
@@ -853,7 +879,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Idempotent terminal run',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     const terminalRun = {
       id: 'idempotent-terminal-run',
@@ -878,7 +903,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Resume paused verification',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     const run = {
       id: 'resumed-verification-run',
@@ -930,7 +954,6 @@ describe('TaskService email trigger runtime state', () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-managed-workspaces-'));
     writeBundledWorkspace(bundleRoot, {
       directory: 'current-workspace',
-      workspaceId: 'ws_managed_current',
       taskId: 'task-current',
     });
     const currentTaskPath = path.join(bundleRoot, 'current-workspace', 'tasks', 'tasks.json');
@@ -942,7 +965,6 @@ describe('TaskService email trigger runtime state', () => {
     fs.writeFileSync(currentTaskPath, JSON.stringify(currentTemplates, null, 2), 'utf8');
     writeBundledWorkspace(bundleRoot, {
       directory: 'other-workspace',
-      workspaceId: 'ws_managed_other',
       taskId: 'task-other',
     });
     process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
@@ -1088,7 +1110,6 @@ describe('TaskService email trigger runtime state', () => {
       name: 'Explicit continuation',
       status: 'completed',
       resolution: 'completed',
-      workspaceId: 'ws_aglit',
     } as any);
     const runningRun = {
       id: 'explicit-continuation-run',
@@ -1115,7 +1136,7 @@ describe('TaskService email trigger runtime state', () => {
     const taskId = 'managed-standup-continuation';
     const bundleRoot = path.join(tempRoot, 'managed-continuation-workspace');
     writeBundledWorkspace(bundleRoot, {
-      directory: 'aglit-workspace', workspaceId: 'ws_aglit', taskId,
+      directory: 'aglit-workspace',  taskId,
     });
     process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
     process.env.AGLIT_MANAGED_DEVICE = '1';
@@ -1162,7 +1183,6 @@ describe('TaskService email trigger runtime state', () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-agent-ticket-'));
     writeBundledWorkspace(bundleRoot, {
       directory: 'maya-agent',
-      workspaceId: 'ws_aglit',
       taskId: 'managed-smoke-task',
       taskIdPrefix: 'WRNG',
     });
@@ -1174,7 +1194,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Agent fallback ticket',
       status: 'active',
-      workspaceId: 'ws_aglit',
       sequence: {
         tool: {
           id: 'node-1',
@@ -1195,7 +1214,6 @@ describe('TaskService email trigger runtime state', () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-ticket-workspaces-'));
     writeBundledWorkspace(bundleRoot, {
       directory: 'aglit-workspace',
-      workspaceId: 'ws_aglit',
       taskId: 'managed-smoke-task',
       taskIdPrefix: 'AGLE',
     });
@@ -1209,7 +1227,6 @@ describe('TaskService email trigger runtime state', () => {
         taskService.createTask({
           name: `Concurrent task ${index + 1}`,
           status: 'active',
-          workspaceId: 'ws_aglit',
         } as any)
       )
     );
@@ -1230,7 +1247,6 @@ describe('TaskService email trigger runtime state', () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-demo-ticket-'));
     writeBundledWorkspace(bundleRoot, {
       directory: 'aglit-workspace',
-      workspaceId: 'ws_aglit',
       taskId: 'managed-smoke-task',
       taskIdPrefix: 'AGLI',
     });
@@ -1245,7 +1261,6 @@ describe('TaskService email trigger runtime state', () => {
       const old = createEmailTask({
         id: 'brian-arkansas',
         name: 'Arkansas tax permit portal QA',
-        workspaceId: 'ws_aglit',
         ticketId: 'AGLI-10',
         ticketNumber: 10,
         sequence: {
@@ -1274,7 +1289,6 @@ describe('TaskService email trigger runtime state', () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-ticket-prefixes-'));
     writeBundledWorkspace(bundleRoot, {
       directory: 'aglit-workspace',
-      workspaceId: 'ws_aglit',
       taskId: 'managed-smoke-task',
       taskIdPrefix: 'AGLE',
     });
@@ -1288,7 +1302,6 @@ describe('TaskService email trigger runtime state', () => {
       name: 'Task created through another workspace counter',
       description: '',
       status: 'active',
-      workspaceId: 'ws_other',
       ticketId: 'TASK-41',
       ticketNumber: 41,
       trigger: [],
@@ -1300,7 +1313,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Next Agle task',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
 
     expect((task as any).ticketId).toBe('TASK-42');
@@ -1311,7 +1323,6 @@ describe('TaskService email trigger runtime state', () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-legacy-ticket-prefixes-'));
     writeBundledWorkspace(bundleRoot, {
       directory: 'aglit-workspace',
-      workspaceId: 'ws_aglit',
       taskId: 'managed-smoke-task',
       taskIdPrefix: 'AGLE',
     });
@@ -1325,7 +1336,6 @@ describe('TaskService email trigger runtime state', () => {
       name: 'Legacy task missing numeric ticket field',
       description: '',
       status: 'active',
-      workspaceId: 'ws_other',
       ticketId: 'TASK-41',
       trigger: [],
       sequence: { tool: {} },
@@ -1336,7 +1346,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Next Agle task after legacy record',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
 
     expect((task as any).ticketId).toBe('TASK-42');
@@ -1347,7 +1356,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Fix mobile employee switch remote-session decrypt state',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
 
     expect(task.status).toBe('active');
@@ -1368,7 +1376,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Validate tax certificate portals',
       status: 'active',
-      workspaceId: 'ws_thrshld',
       requestedByEmail: '  Allen@Aglit.AI  ',
     } as any);
 
@@ -1379,7 +1386,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Coordinate canary deploy review',
       status: 'active',
-      workspaceId: 'ws_aglit',
       requestedByEmail: '  Allen@Aglit.AI  ',
       allowedNotificationRecipientEmails: [
         'allen@aglit.ai',
@@ -1401,7 +1407,6 @@ describe('TaskService email trigger runtime state', () => {
       taskService.createTask({
         name: 'Route completion notifications',
         status: 'active',
-        workspaceId: 'ws_aglit',
         allowedNotificationRecipientEmails: ['allen@aglit.ai'],
       } as any)
     ).rejects.toThrow(
@@ -1413,7 +1418,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Relaunch stalled Iris task',
       status: 'active',
-      workspaceId: 'ws_thrshld',
       trigger: [{ type: 'manual' }],
     } as any);
     const attachLatestRun = jest
@@ -1428,7 +1432,6 @@ describe('TaskService email trigger runtime state', () => {
     const taskId = 'legacy-lifecycle-task';
     const legacyTask = createEmailTask({
       id: taskId,
-      workspaceId: 'ws_aglit',
       sequence: { steps: [] },
     });
     await storageManager.put('tasks', `task:${taskId}`, legacyTask);
@@ -1449,7 +1452,6 @@ describe('TaskService email trigger runtime state', () => {
       name: 'Validate mobile notifications',
       description: 'Confirm the physical iPhone receives task progression updates.',
       status: 'active',
-      workspaceId: 'ws_aglit',
       trigger: [{ type: 'manual' }],
       sequence: {
         tool: {
@@ -1481,7 +1483,6 @@ describe('TaskService email trigger runtime state', () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-bundled-execution-task-'));
     writeBundledWorkspace(bundleRoot, {
       directory: 'thrshld-ai-aglit-workspace',
-      workspaceId: 'ws_thrshld',
       taskId: 'thrshld-tax-smoke',
     });
     const taskFile = path.join(bundleRoot, 'thrshld-ai-aglit-workspace', 'tasks', 'tasks.json');
@@ -1497,7 +1498,6 @@ describe('TaskService email trigger runtime state', () => {
       taskService.getTaskForExecution('thrshld-tax-smoke', 'ws_thrshld')
     ).resolves.toMatchObject({
       id: 'thrshld-tax-smoke',
-      workspaceId: 'ws_thrshld',
       name: 'thrshld-tax-smoke',
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
@@ -1508,7 +1508,6 @@ describe('TaskService email trigger runtime state', () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-hourly-report-scope-'));
     writeBundledWorkspace(bundleRoot, {
       directory: 'manager-workspace',
-      workspaceId: 'ws_manager_report',
       taskId: 'manager-hourly-report',
     });
     const taskFile = path.join(bundleRoot, 'manager-workspace', 'tasks', 'tasks.json');
@@ -1530,7 +1529,6 @@ describe('TaskService email trigger runtime state', () => {
       .mockImplementation(async (task: any) => task);
     await expect(taskService.getTaskForExecution('manager-hourly-report')).resolves.toMatchObject({
       id: 'manager-hourly-report',
-      workspaceId: 'ws_manager_report',
       reportHandoffPolicy: 'hourly_persistent_chat',
     });
     expect(provision).toHaveBeenCalledTimes(1);
@@ -1541,7 +1539,6 @@ describe('TaskService email trigger runtime state', () => {
     const taskId = `et-${'a'.repeat(40)}`;
     const manager = createEmailTask({
       id: taskId,
-      workspaceId: 'ws_manager',
       delegatedExecution: {
         role: 'manager',
         taskId,
@@ -1569,7 +1566,6 @@ describe('TaskService email trigger runtime state', () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-delegation-collision-'));
     writeBundledWorkspace(bundleRoot, {
       directory: 'employee-workspace',
-      workspaceId: 'ws_employee',
       taskId,
     });
     const taskFile = path.join(bundleRoot, 'employee-workspace', 'tasks', 'tasks.json');
@@ -1705,7 +1701,6 @@ describe('TaskService email trigger runtime state', () => {
     const taskId = 'cached-task';
     writeBundledWorkspace(bundleRoot, {
       directory,
-      workspaceId: 'ws_cached',
       taskId,
     });
     process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
@@ -1723,8 +1718,8 @@ describe('TaskService email trigger runtime state', () => {
       String(filePath).endsWith(path.join(directory, 'tasks', 'tasks.json'))
     ).length;
 
-    expect(first).toMatchObject({ id: taskId, name: taskId, workspaceId: 'ws_first' });
-    expect(second).toMatchObject({ id: taskId, name: taskId, workspaceId: 'ws_second' });
+    expect(first).toMatchObject({ id: taskId, name: taskId,  });
+    expect(second).toMatchObject({ id: taskId, name: taskId,  });
     expect(second).not.toBe(first);
     expect(readsAfterColdLookup).toBe(1);
     expect(readsAfterWarmLookup).toBe(readsAfterColdLookup);
@@ -1759,7 +1754,6 @@ describe('TaskService email trigger runtime state', () => {
     process.env.AGLIT_DEPLOY_GENERATION_ID = 'generation-b';
     await expect(taskService.getTaskForExecution(taskId, 'ws_cached')).resolves.toMatchObject({
       name: 'task from generation b',
-      workspaceId: 'ws_cached',
     });
   });
 
@@ -1767,7 +1761,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Retry interrupted deployment',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     await taskService.updateTask(task.id, {
       status: 'completed',
@@ -1798,7 +1791,6 @@ describe('TaskService email trigger runtime state', () => {
       sessionId: 'agle-owned-chat-session',
       agentId: 'aglit-agle-agent',
       agentName: 'Agle',
-      workspaceId: 'ws_aglit',
       title: 'Restore mobile new-chat stream',
     });
 
@@ -1815,14 +1807,12 @@ describe('TaskService email trigger runtime state', () => {
       chatSessionId: 'scheduled-chat-session',
       name: 'Fix focused live stream selection',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
 
     const metadata = await taskService.ensureTaskForChatSession({
       taskId: sourceTask.id,
       sessionId: 'scheduled-chat-session',
       agentId: 'aglit-agle-agent',
-      workspaceId: 'ws_aglit',
       title: 'Fix focused live stream selection',
     });
 
@@ -1830,7 +1820,6 @@ describe('TaskService email trigger runtime state', () => {
       expect.objectContaining({
         taskId: sourceTask.id,
         ticketId: (sourceTask as any).ticketId,
-        workspaceId: 'ws_aglit',
       })
     );
 
@@ -1851,13 +1840,11 @@ describe('TaskService email trigger runtime state', () => {
       chatSessionId: 'tracked-chat-lifecycle-session',
       name: 'Fix tracked chat lifecycle',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     await taskService.ensureTaskForChatSession({
       taskId: sourceTask.id,
       sessionId: 'tracked-chat-lifecycle-session',
       agentId: 'root-agent',
-      workspaceId: 'ws_aglit',
       title: 'Fix tracked chat lifecycle',
     });
 
@@ -1906,13 +1893,11 @@ describe('TaskService email trigger runtime state', () => {
       name: 'Preserve managed rollover safety',
       description: 'Require healthy main, remote, capture, identity, and public alias gates.',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     await taskService.ensureTaskForChatSession({
       taskId: sourceTask.id,
       sessionId: 'explicit-objective-session',
       agentId: 'aglit-agle-agent',
-      workspaceId: 'ws_aglit',
       title: 'Temporary provider checkpoint',
     });
 
@@ -1935,13 +1920,11 @@ describe('TaskService email trigger runtime state', () => {
       chatSessionId: 'tracked-chat-response-session',
       name: 'Fix tracked chat completion semantics',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     await taskService.ensureTaskForChatSession({
       taskId: sourceTask.id,
       sessionId: 'tracked-chat-response-session',
       agentId: 'root-agent',
-      workspaceId: 'ws_aglit',
       title: 'Fix tracked chat completion semantics',
     });
 
@@ -1966,7 +1949,6 @@ describe('TaskService email trigger runtime state', () => {
       chatSessionId: 'email-response-session',
       name: 'Handle Milly email',
       status: 'active',
-      workspaceId: 'ws_aglit',
       trigger: [
         {
           type: 'email',
@@ -1980,7 +1962,6 @@ describe('TaskService email trigger runtime state', () => {
       taskId: sourceTask.id,
       sessionId: 'email-response-session',
       agentId: 'aglit-milly-agent',
-      workspaceId: 'ws_aglit',
       title: sourceTask.name,
     });
 
@@ -1999,13 +1980,11 @@ describe('TaskService email trigger runtime state', () => {
       chatSessionId: 'completed-chat-follow-up-session',
       name: 'Keep terminal chat task closed',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     await taskService.ensureTaskForChatSession({
       taskId: sourceTask.id,
       sessionId: 'completed-chat-follow-up-session',
       agentId: 'aglit-agle-agent',
-      workspaceId: 'ws_aglit',
       title: sourceTask.name,
     });
     await taskService.applyChatSessionTaskLifecycleEvent(
@@ -2033,13 +2012,11 @@ describe('TaskService email trigger runtime state', () => {
       chatSessionId: 'explicit-resumed-chat-session',
       name: 'Continue the original Codex session',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     await taskService.ensureTaskForChatSession({
       taskId: sourceTask.id,
       sessionId: 'explicit-resumed-chat-session',
       agentId: 'aglit-agle-agent',
-      workspaceId: 'ws_aglit',
       title: sourceTask.name,
     });
     await taskService.applyChatSessionTaskLifecycleEvent(
@@ -2075,13 +2052,11 @@ describe('TaskService email trigger runtime state', () => {
         chatSessionId: sessionId,
         name: 'Finish the corrected browser-control task',
         status: 'active',
-        workspaceId: 'ws_aglit',
       } as any);
       await taskService.ensureTaskForChatSession({
         taskId: sourceTask.id,
         sessionId,
         agentId: 'aglit-agle-agent',
-        workspaceId: 'ws_aglit',
         title: sourceTask.name,
       });
       await taskService.applyChatSessionTaskLifecycleEvent(
@@ -2112,13 +2087,11 @@ describe('TaskService email trigger runtime state', () => {
       chatSessionId: 'clarification-chat-session',
       name: 'Wait for deployment scope',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     await taskService.ensureTaskForChatSession({
       taskId: sourceTask.id,
       sessionId: 'clarification-chat-session',
       agentId: 'aglit-agle-agent',
-      workspaceId: 'ws_aglit',
       title: sourceTask.name,
     });
 
@@ -2143,13 +2116,11 @@ describe('TaskService email trigger runtime state', () => {
       chatSessionId: 'manually-stopped-chat-session',
       name: 'Run bounded native search probe',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     await taskService.ensureTaskForChatSession({
       taskId: sourceTask.id,
       sessionId: 'manually-stopped-chat-session',
       agentId: 'aglit-agle-agent',
-      workspaceId: 'ws_aglit',
       title: 'Run bounded native search probe',
     });
 
@@ -2172,13 +2143,11 @@ describe('TaskService email trigger runtime state', () => {
       chatSessionId: 'paused-provider-session',
       name: 'Verify physical stream control',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     await taskService.ensureTaskForChatSession({
       taskId: sourceTask.id,
       sessionId: 'paused-provider-session',
       agentId: 'aglit-agle-agent',
-      workspaceId: 'ws_aglit',
       title: sourceTask.name,
     });
     await taskService.updateTask(sourceTask.id, { status: 'paused' });
@@ -2199,19 +2168,16 @@ describe('TaskService email trigger runtime state', () => {
     const first = await taskService.createTask({
       name: 'First shared-session objective',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     const second = await taskService.createTask({
       name: 'Second shared-session objective',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     for (const task of [first, second]) {
       await taskService.ensureTaskForChatSession({
         taskId: task.id,
         sessionId: 'shared-native-session',
         agentId: 'aglit-agle-agent',
-        workspaceId: 'ws_aglit',
         title: task.name,
       });
     }
@@ -2231,19 +2197,16 @@ describe('TaskService email trigger runtime state', () => {
     const first = await taskService.createTask({
       name: 'Historical shared-session objective',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     const current = await taskService.createTask({
       name: 'Current shared-session objective',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     for (const task of [first, current]) {
       await taskService.ensureTaskForChatSession({
         taskId: task.id,
         sessionId: 'durably-bound-shared-session',
         agentId: 'aglit-agle-agent',
-        workspaceId: 'ws_aglit',
         title: task.name,
       });
     }
@@ -2273,7 +2236,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Scheduled task run objective',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     const sessionDir = path.join(tempRoot, 'sessions', 'scheduled-task-run-session');
     fs.mkdirSync(sessionDir, { recursive: true });
@@ -2299,7 +2261,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Read-only lifecycle projection',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     const putSpy = jest.spyOn(storageManager, 'put');
     const deleteSpy = jest.spyOn(storageManager, 'delete');
@@ -2402,7 +2363,6 @@ describe('TaskService email trigger runtime state', () => {
     const bundleRoot = path.join(tempRoot, 'managed-truth-workspaces');
     writeBundledWorkspace(bundleRoot, {
       directory: 'aglit-workspace',
-      workspaceId: 'ws_aglit',
       taskId,
       taskIdPrefix: 'AGLE',
     });
@@ -2486,7 +2446,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Reconcile terminal workflow failures',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     for (const [index, finishedAt] of [
       '2026-07-23T02:35:07.229Z',
@@ -2541,7 +2500,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Reconcile failed completion',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     await taskService.recordTaskRun(task.id, {
       id: 'failed-reconciliation-run',
@@ -2587,7 +2545,6 @@ describe('TaskService email trigger runtime state', () => {
       name: 'Late canonical handoff',
       status: 'active',
       source: 'chat-session',
-      workspaceId: 'ws_aglit',
     } as any);
     await taskService.recordTaskRun(task.id, {
       id: 'late-terminal-handoff-run',
@@ -2636,7 +2593,6 @@ describe('TaskService email trigger runtime state', () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-ticket-repair-workspaces-'));
     writeBundledWorkspace(bundleRoot, {
       directory: 'aglit-workspace',
-      workspaceId: 'ws_aglit',
       taskId: 'managed-smoke-task',
       taskIdPrefix: 'AGLE',
     });
@@ -2656,7 +2612,6 @@ describe('TaskService email trigger runtime state', () => {
       taskId: sourceTask.id,
       sessionId: 'repaired-aglit-chat-session',
       agentId: 'aglit-agle-agent',
-      workspaceId: 'ws_aglit',
       title: 'Debug mobile app',
     });
 
@@ -2665,7 +2620,6 @@ describe('TaskService email trigger runtime state', () => {
         taskId: sourceTask.id,
         ticketId: 'TASK-1',
         ticketNumber: 1,
-        workspaceId: 'ws_aglit',
       })
     );
 
@@ -2686,7 +2640,6 @@ describe('TaskService email trigger runtime state', () => {
     } as any);
     await storageManager.put('tasks', `task:${sourceTask.id}`, {
       ...sourceTask,
-      workspaceId: 'ws_temporarily_unavailable',
       ticketId: 'AGLE-41',
       ticketNumber: 41,
     } as any);
@@ -2695,7 +2648,6 @@ describe('TaskService email trigger runtime state', () => {
       taskId: sourceTask.id,
       sessionId: 'stable-ticket-chat-session',
       agentId: 'aglit-agle-agent',
-      workspaceId: 'ws_temporarily_unavailable',
       title: 'Preserve stable workspace ticket',
     });
 
@@ -2717,7 +2669,6 @@ describe('TaskService email trigger runtime state', () => {
     );
     writeBundledWorkspace(bundleRoot, {
       directory: 'aglit-workspace',
-      workspaceId: 'ws_aglit',
       taskId: 'managed-smoke-task',
       taskIdPrefix: 'AGLE',
     });
@@ -2741,7 +2692,6 @@ describe('TaskService email trigger runtime state', () => {
       taskId: sourceTask.id,
       sessionId: 'malformed-ticket-repaired-aglit-chat-session',
       agentId: 'aglit-agle-agent',
-      workspaceId: 'ws_aglit',
       title: 'Debug malformed ticket repair',
     });
 
@@ -2750,7 +2700,6 @@ describe('TaskService email trigger runtime state', () => {
         taskId: sourceTask.id,
         ticketId: 'AGLE-1',
         ticketNumber: 1,
-        workspaceId: 'ws_aglit',
       })
     );
 
@@ -2774,7 +2723,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Continue delegated Agle repair',
       status: 'draft',
-      workspaceId: 'ws_aglit',
       chatSessionId: 'delegated-chat-session',
     } as any);
 
@@ -2820,7 +2768,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'P0 delegated stream repair',
       status: 'active',
-      workspaceId: 'ws_aglit',
       chatSessionId: sessionId,
       trigger: [
         {
@@ -2922,7 +2869,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'P0 delegated stream repair complete',
       status: 'active',
-      workspaceId: 'ws_aglit',
       chatSessionId: sessionId,
       trigger: [
         {
@@ -2999,7 +2945,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Empty delegated Agle shell',
       status: 'draft',
-      workspaceId: 'ws_aglit',
       chatSessionId: 'empty-delegated-chat-session',
     } as any);
 
@@ -3124,7 +3069,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Draft chat shell',
       status: 'draft',
-      workspaceId: 'ws_aglit',
       chatSessionId: 'draft-chat-shell',
     } as any);
 
@@ -3149,7 +3093,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Active task without runs',
       status: 'active',
-      workspaceId: 'ws_aglit',
     } as any);
     const storageList = jest.spyOn(storageManager, 'list');
 
@@ -3166,7 +3109,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Failed latest run normalization',
       status: 'active',
-      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
       trigger: [
         {
           type: 'time',
@@ -3218,7 +3160,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Succeeded without terminal evidence',
       status: 'active',
-      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
       trigger: [
         {
           type: 'time',
@@ -3266,7 +3207,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Resume completed session',
       status: 'active',
-      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
       trigger: [],
     } as any);
     const sessionId = 'resumed-succeeded-session';
@@ -3316,7 +3256,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Succeeded with structured final message',
       status: 'active',
-      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
       trigger: [
         {
           type: 'time',
@@ -3377,7 +3316,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Succeeded but blocked final message',
       status: 'active',
-      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
       trigger: [
         {
           type: 'time',
@@ -3438,7 +3376,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Delegated assistant text is not terminal evidence',
       status: 'active',
-      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
       trigger: [
         {
           type: 'time',
@@ -3502,7 +3439,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Succeeded with handoff',
       status: 'active',
-      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
       trigger: [
         {
           type: 'time',
@@ -3560,7 +3496,6 @@ describe('TaskService email trigger runtime state', () => {
     const task = await taskService.createTask({
       name: 'Succeeded with unfinished todos',
       status: 'active',
-      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
       trigger: [
         {
           type: 'time',
@@ -3642,13 +3577,11 @@ describe('TaskService email trigger runtime state', () => {
     const first = await taskService.createTask({
       name: 'First native objective',
       status: 'completed',
-      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
       chatSessionId: sharedSessionId,
     } as any);
     const second = await taskService.createTask({
       name: 'Second native objective',
       status: 'completed',
-      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
       chatSessionId: sharedSessionId,
     } as any);
     const sessionDir = path.join(tempRoot, 'sessions', sharedSessionId);

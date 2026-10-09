@@ -33,7 +33,6 @@ describe('resolveTaskChatTarget', () => {
       resolveTaskChatTarget(
         task({
           chatSessionId: 'employee-chat',
-          workspaceId: 'workspace',
           delegatedExecution: delegation(),
         }),
         'employee-device',
@@ -43,7 +42,6 @@ describe('resolveTaskChatTarget', () => {
       sessionId: 'employee-chat',
       deviceId: 'employee-device',
       agentId: 'employee-agent',
-      workspaceId: 'workspace',
     });
   });
 

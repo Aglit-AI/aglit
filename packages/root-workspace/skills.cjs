@@ -75,7 +75,7 @@ const root_workspace_1 = require("./guidance.cjs");
 exports.ROOT_DEVICE_MANAGEMENT_SKILL = {
     id: 'employee_device_recovery',
     name: 'Debug and recover employee devices',
-    description: 'Recover employee runtime failures, exhausted processes, CPU pressure, heavy local dev, terminal or Chrome leaks, and managed Mac startup failures while preserving active work.',
+    description: 'Recover employee device health, resource pressure and runtime failures, including same-team Mac or Windows VM restart requests when guest tools are unavailable.',
     kind: 'general',
     tags: [
         'employee',
@@ -86,6 +86,9 @@ exports.ROOT_DEVICE_MANAGEMENT_SKILL = {
         'terminal',
         'Chrome',
         'Tart',
+        'Hyper-V',
+        'health',
+        'restart',
         'recovery',
     ],
     content: [
@@ -93,9 +96,23 @@ exports.ROOT_DEVICE_MANAGEMENT_SKILL = {
         'A green HTTP endpoint proves a server answered, not that tools or providers work. A running badge proves neither progress nor completion. Record the exact failing operation, device, generation, task/session, time, and error code. After repair, repeat that operation and check a new meaningful artifact or task milestone. Report unresolved causes honestly; a restart is recovery, not proof of prevention.',
         'If a localhost tool transport reports a response deadline or ECONNRESET, distinguish an unknown delivery outcome from a recorded still-running execution. Inspect the exact returned toolExecutionId through view_tool_result; if no record exists, diagnose admission/routing instead of repeatedly waiting on the closed request. Never resend a task mutation solely because its HTTP response was lost. A capacity read or green alias alone does not establish that this request reached the owning API. Preserve explicit pauses and continue independent healthy work while recovering the original operation.',
         'For source validation on a local dev runtime, use the checkout runbook and typed localhost SDK with configPath set to that owning runtime’s actual published ipc/sdk-ipc.json. An environment base URL does not override the endpoint in a published config. Verify the nonsecret endpoint, generation and intended dev userData before any mutation. Do not fabricate an IPC config, copy production credentials, or silently fall back to the packaged API when dev is unavailable.',
-        'Use stop-local-dev when development servers or watchers block progress. Use resource-pressure for high CPU, growing process counts, or fork/EAGAIN failures. Use managed-mac-startup for an unresponsive Tart guest or a generation that cannot start. Use tool-packaging when a custom tool reports a missing module. Read only the relevant procedure. Do not reset credentials, weaken tool validation, change signing/TCC identity, kill unrelated work, or invent a new transport to bypass a broken contract.',
+        'Use stop-local-dev when development servers or watchers block progress. Use resource-pressure for high CPU, growing process counts, or fork/EAGAIN failures. Use restart-managed-vm when an enrolled same-team Mac or Windows VM is unresponsive and guest tools cannot run. Use managed-mac-startup for startup diagnosis. Use tool-packaging when a custom tool reports a missing module. Read only the relevant procedure. Do not reset credentials, weaken tool validation, change signing/TCC identity, kill unrelated work, or invent a new transport to bypass a broken contract.',
     ].join('\n\n'),
     actions: [
+        {
+            id: 'restart-managed-vm',
+            name: 'Restart an unresponsive employee VM',
+            description: 'Request host-side recovery of an enrolled same-team VM when guest tools are unavailable.',
+            tags: ['device', 'health', 'recovery', 'restart', 'VM', 'Tart', 'Hyper-V'],
+            content: [
+                'Read the installed p1_employee schema. Resolve the exact employee from the authorized roster and confirm explicit same-team membership and a managed VM target. All team employees may request recovery; a claimed manager role or shared workspace alone grants no access. Preserve the original task, checkpoints and explicit user pauses. Inspect available recent task/session and health evidence. Restart interrupts every task and user session on that guest; do not restart a healthy busy VM as cleanup. If the guest is unresponsive, unknown live activity is not idle: record that limitation and use only the authorized recovery scope and normal tool approval.',
+                'From a serving employee in that same team, call p1_employee with action restart_vm, the target employee_id, and a stable request_id for that recovery attempt. Agent Settings → Equipment → Restart VM invokes this same tool through a serving teammate. The target guest does not need to respond. If the installed action is absent, report the serving generation and unavailable action; do not fabricate another socket, shell transport or credential.',
+                'The physical host makes outbound HTTPS checks to the public Aglit backend every 60 seconds using the VM’s existing device ID and device key. No public host tunnel, persistent socket or second key is required. The enrolled host configuration limits execution to stopping and starting the bound VM. Reusing the device key intentionally shares device authentication; it does not create a distinct restart-only cryptographic identity. Never disclose the key or expose a general host command endpoint.',
+                'Queued means a durable request exists, not that the VM restarted. Expect up to one minute before an available host sees it, plus stop/start time. Requests expire after five minutes, with a five-minute admission cooldown and 24-hour idempotency history. Retry an uncertain request with the same request_id; do not create multiple restart requests. Respect pending approval rather than resubmitting it. The host persists its attempt before disruption and never repeats the same delivered request after a lost acknowledgement. An interrupted uncertain attempt reports failed instead of automatically restarting again.',
+                'Polling and managed deployment share ~/.aglit-vm-recovery/operation.lock. A lock skips polling and prevents concurrent hypervisor changes. Never steal it based only on age. If recovery remains queued, inspect the owning host through existing authorized access: scheduler, network, enrolled config and lock. Remove a stale lock only after verifying its former poll/deploy process is stopped. A powered-off, asleep or disconnected physical host cannot recover through polling; report that concrete limitation rather than claiming an immediate restart.',
+                'restart_started proves the hypervisor reported the same enrolled VM running, not that the agent recovered. After it returns, check the stable device alias, registered identity, guest terminal/file operation and the original failing tool/provider. Verify other host VMs remain running. Record fresh actual progress in the original task and resume only authorized unfinished work; preserve user pauses. failed or expired requires diagnosis and a new explicitly intended recovery attempt, not an automatic reboot loop. Production rollout of this capability requires separate release authorization.',
+            ].join('\n\n'),
+        },
         {
             "id": "discover-current-work",
             "name": "Find employee work and exact tasks",

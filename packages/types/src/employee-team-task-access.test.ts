@@ -27,7 +27,6 @@ const delegation = {
   employeeId: 'b',
   sourceDeviceId: 'device-a',
   targetDeviceId: 'device-b',
-  workspaceId: 'team',
   agentId: 'agent-b',
   originSessionId: 'source-session',
   employeeTaskId: 'task-id',
