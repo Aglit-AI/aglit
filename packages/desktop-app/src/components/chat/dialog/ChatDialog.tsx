@@ -7032,7 +7032,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               sessionId={sessionIdForStreams}
               agentId={agentId}
               deviceId={effectiveRemoteDeviceId}
-              workspaceId={workspaceId ?? remoteRouteWorkspaceId}
             />
           ) : null
         }

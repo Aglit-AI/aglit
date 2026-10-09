@@ -121,9 +121,21 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
       return;
     }
     trackChatInteraction('chat_tools_approved_all', { approval_id: pendingApproval.id });
+    if (sessionId) {
+      rememberApprovalDialogDismissals(sessionId, [
+        ...new Set([...pendingApprovals.map(approval => approval.id), pendingApproval.id]),
+      ]);
+    }
     onDismiss();
     void onApproveAllTools();
-  }, [onApproveAllTools, onDismiss, pendingApproval, trackChatInteraction]);
+  }, [
+    onApproveAllTools,
+    onDismiss,
+    pendingApproval,
+    pendingApprovals,
+    sessionId,
+    trackChatInteraction,
+  ]);
 
   const handleReject = useCallback(() => {
     if (!pendingApproval) {
