@@ -77,7 +77,10 @@ import {
   isUserRemoteRuntime,
 } from '../config/remote-runtime';
 import { isFloatingChatViewport } from '../constants/responsiveLayout';
-import { INITIAL_LATEST_TOOL_EXECUTION_LIMIT } from '../constants/sessionHistoryPagination';
+import {
+  INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
+  INITIAL_SESSION_HISTORY_PAGE_SIZE,
+} from '../constants/sessionHistoryPagination';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useChatRouteTarget } from '../hooks/useChatRouteTarget';
 import { useChatViewedUpdate } from '../hooks/useChatViewedUpdate';
@@ -329,7 +332,6 @@ const logRemoteChatDebug = (event: string, payload: Record<string, unknown>): vo
   console.log(`[RemoteChatDebug] ${event}`, payload);
 };
 
-const REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT = 40;
 
 interface TwoFactorChallengePayload {
   challengeId: string;
@@ -5559,7 +5561,7 @@ function ResolvedRemoteChatPage({
               // window so the latest action pill is visible; older reasoning paginates later.
               includeToolExecutions: true,
               includeFullToolData: includeFullToolDataForAudit,
-              messageLimit: isAuditMode ? 50 : REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT,
+              messageLimit: isAuditMode ? 50 : INITIAL_SESSION_HISTORY_PAGE_SIZE,
               messageOffset: 0,
               toolExecutionLimit: isAuditMode ? 50 : INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
               toolExecutionOffset: 0,

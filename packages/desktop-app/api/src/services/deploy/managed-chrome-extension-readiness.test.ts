@@ -110,3 +110,54 @@ test('managed extension readiness propagates authenticated endpoint errors witho
     /HTTP 401/
   );
 });
+
+test('managed extension readiness retries a timed-out read within its existing budget', async () => {
+  let clock = 0;
+  let reads = 0;
+  await waitForManagedChromeExtensionReadiness({
+    expected,
+    timeoutMs: 10,
+    pollMs: 2,
+    now: () => clock,
+    sleep: async ms => {
+      clock += ms;
+    },
+    readStatus: async () => {
+      if (++reads === 1) {
+        clock += 3;
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      }
+      return {
+        connected: true,
+        liveExtensionId: expected.extensionId,
+        extensionVersion: expected.version,
+      };
+    },
+  });
+  assert.equal(reads, 2);
+  assert.equal(clock, 5);
+});
+
+test('repeated status timeouts fail closed at the readiness deadline', async () => {
+  let clock = 0;
+  let reads = 0;
+  await assert.rejects(
+    waitForManagedChromeExtensionReadiness({
+      expected,
+      timeoutMs: 10,
+      pollMs: 2,
+      now: () => clock,
+      sleep: async ms => {
+        clock += ms;
+      },
+      readStatus: async () => {
+        reads++;
+        clock += 3;
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      },
+    }),
+    /Managed Chrome extension readiness failed.*timed out/
+  );
+  assert.equal(reads, 2);
+  assert.equal(clock, 10);
+});

@@ -2406,6 +2406,74 @@ describe('SystemToolsProvider approval gating', () => {
     }
   );
 
+  it.each(['pending', 'cancelled', 'no-progress', 'paused', 'approval', 'awaiting-input', 'foreign-owner'])(
+    'retains native reply ownership only for eligible todos (%s)', async state => {
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'native-todo-reply-'));
+      const agentId = 'native-todo-agent';
+      const sessionId = `native-todo-reply-${state}-${Date.now()}`;
+      const streamId = `${sessionId}-stream`;
+      const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+      const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(path.join(sessionDir, 'session-config.json'), JSON.stringify({
+        createdAt: new Date().toISOString(), pausedByUser: state === 'paused',
+      }));
+      fs.writeFileSync(path.join(sessionDir, 'todo-list.json'), JSON.stringify({ items: [{
+        id: 'marker', type: 'todo', status: state === 'cancelled' ? 'cancelled' : 'pending',
+      }] }));
+      appendSessionTimelineEntry(sessionDir, {
+        role: 'user', content: 'Run the marker check.', timestamp: new Date().toISOString(),
+      });
+      if (state === 'no-progress') appendSessionTimelineEntry(sessionDir, {
+        role: 'user', content: 'Reminder', timestamp: new Date().toISOString(),
+        metadata: { source: 'pending_todo_automation', unresolvedTodoIds: ['marker'] },
+      });
+      chatOrchestrator.registerProviderInvocation(streamId, {
+        agentId: state === 'foreign-owner' ? 'another-agent' : agentId,
+        sessionId, sessionPath: sessionDir, startTime: Date.now(),
+        pid: process.pid, status: 'active', provider: 'codex', model: 'test',
+        awaitingUserMessage: state === 'awaiting-input',
+      }, { persist: false });
+      const mailbox = container.resolve(PendingUserMessageService as any) as any;
+      const nativeMode = jest.spyOn(mailbox, 'usesNativeUserInput').mockReturnValue(true);
+      const { PausedToolService } = require('../../../agent/paused-tool-service');
+      const resolveService = container.resolve.bind(container);
+      const approvals = jest.spyOn(container, 'resolve').mockImplementation((token: any) =>
+        token === PausedToolService
+          ? { listPendingApprovalSessionIds: () => state === 'approval' ? [sessionId] : [] }
+          : resolveService(token)
+      );
+      const release = jest.spyOn(chatOrchestrator, 'releaseProviderInvocationsForSession')
+        .mockResolvedValue({ success: true, errors: [] });
+      try {
+        const provider = createProviderWithStubs();
+        const result = await provider.executeTool('p1_system', {
+          action: 'respond_to_user', response_intent: 'reply', finalMessage: 'Marker turn finished.',
+        }, { id: 'native-reply', agentId, sessionId } as any);
+        expect(result.isError ? toolText(result) : null).toBeNull();
+        const config = JSON.parse(fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf8'));
+        if (state === 'pending') {
+          expect(release).not.toHaveBeenCalled();
+          expect(config.terminalReason).toBeUndefined();
+          expect(chatOrchestrator.getProviderInvocationEntry(streamId)?.status).toBe('active');
+        } else {
+          expect(release).toHaveBeenCalled();
+          expect(config.terminalReason).toBe('completed');
+        }
+        expect(readRecentSessionTimelineEntries(sessionDir, { limit: 10 }).some(
+          entry => entry.role === 'assistant' && entry.content === 'Marker turn finished.'
+        )).toBe(true);
+      } finally {
+        nativeMode.mockRestore();
+        approvals.mockRestore();
+        release.mockRestore();
+        chatOrchestrator.unregisterProviderInvocation(streamId, { persist: false });
+        userDataSpy.mockRestore();
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      }
+    }
+  );
+
   it('rejects unknown response intent before consuming messages or releasing the provider', async () => {
     const release = jest
       .spyOn(chatOrchestrator, 'releaseProviderInvocationsForSession')

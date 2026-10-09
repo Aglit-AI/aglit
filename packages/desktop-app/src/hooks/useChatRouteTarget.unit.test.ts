@@ -1,6 +1,12 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { useChatRouteTarget } from './useChatRouteTarget';
 import type { ChatRouteTarget } from '../utils/chatRouteTarget';
+import { readChatRouteSession } from '../utils/chatRouteSessionRead';
+
+jest.mock('../utils/recentChatSnapshotCache', () => ({
+  readRecentChatSnapshot: jest.fn(),
+  deleteRecentChatSnapshot: jest.fn(),
+}));
 
 const target = {
   deviceId: 'employee',
@@ -216,7 +222,7 @@ it('recovers when queued native background and foreground events arrive in one b
 });
 
 it.each([true, false])(
-  'bounds a stalled route or missing bootstrap (ready=%s) and ignores a late result',
+  'bounds the loading UI and accepts a late authorized result only with route context (ready=%s)',
   async ready => {
     jest.useFakeTimers();
     try {
@@ -228,11 +234,93 @@ it.each([true, false])(
       act(() => jest.advanceTimersByTime(20_000));
       expect(hook.result.current).toBe('unavailable');
       await act(async () => pending.finish(target));
-      expect(hook.result.current).toBe('unavailable');
-      expect(apply).not.toHaveBeenCalled();
+      expect(hook.result.current).toBe(ready ? 'ready' : 'unavailable');
+      expect(apply).toHaveBeenCalledTimes(ready ? 1 : 0);
       hook.unmount();
     } finally {
       jest.useRealTimers();
     }
   }
 );
+
+it('opens the original chat when a shared handshake finishes after both short read budgets', async () => {
+  jest.useFakeTimers();
+  try {
+    const started = Date.now();
+    const getChat = jest.fn(
+      (...args: any[]) =>
+        new Promise<any>((resolve, reject) => {
+          const timer = setTimeout(
+            () => reject(new DOMException('Handshake timed out', 'TimeoutError')),
+            args[4].timeoutMs
+          );
+          setTimeout(
+            () => {
+              clearTimeout(timer);
+              resolve({
+                conversation: {
+                  id: target.sessionId,
+                  agentId: target.agentId,
+                  messages: [],
+                  toolExecutions: [],
+                  sessionContext: { deviceId: target.deviceId },
+                },
+              });
+            },
+            Math.max(0, 25_000 - (Date.now() - started))
+          );
+        })
+    );
+    const onAuthorized = jest.fn();
+    const resolve = async () =>
+      (await readChatRouteSession({ getChat }, target.sessionId, target, {
+        account: null,
+        onAuthorized,
+      }))
+        ? target
+        : null;
+    const apply = jest.fn();
+    const hook = renderHook(() =>
+      useChatRouteTarget('original-account:original-route', true, resolve, apply)
+    );
+    await act(async () => jest.advanceTimersByTime(8_000));
+    await act(async () => jest.advanceTimersByTime(250));
+    await act(async () => jest.advanceTimersByTime(11_750));
+    expect(hook.result.current).toBe('unavailable');
+    expect(onAuthorized).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
+    await act(async () => jest.advanceTimersByTime(5_000));
+    expect(hook.result.current).toBe('ready');
+    expect(getChat).toHaveBeenCalledTimes(2);
+    expect(onAuthorized).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith(target);
+    hook.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('discards a late authorized result after the timed-out account and route are replaced', async () => {
+  jest.useFakeTimers();
+  try {
+    const old = deferred();
+    const next = deferred();
+    const apply = jest.fn();
+    const hook = renderHook(({ key, resolve }) => useChatRouteTarget(key, true, resolve, apply), {
+      initialProps: { key: 'old-account:old-device:old-route', resolve: () => old.promise },
+    });
+    act(() => jest.advanceTimersByTime(20_000));
+    expect(hook.result.current).toBe('unavailable');
+    hook.rerender({ key: 'next-account:next-device:next-route', resolve: () => next.promise });
+    await act(async () => old.finish(target));
+    expect(hook.result.current).toBe('loading');
+    expect(apply).not.toHaveBeenCalled();
+    const nextTarget = { deviceId: 'next-device', agentId: 'next-agent', sessionId: 'next-chat' };
+    await act(async () => next.finish(nextTarget));
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith(nextTarget);
+    hook.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+});

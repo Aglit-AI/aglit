@@ -1,7 +1,10 @@
 import type { getRuntimeAPI } from '../api/runtime-api';
 import type { ChatRouteScope } from './chatRouteTarget';
 import type { SessionConversation } from '@aglit-ai/types';
-import { INITIAL_LATEST_TOOL_EXECUTION_LIMIT } from '../constants/sessionHistoryPagination';
+import {
+  INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
+  INITIAL_SESSION_HISTORY_PAGE_SIZE,
+} from '../constants/sessionHistoryPagination';
 import { deleteRecentChatSnapshot, readRecentChatSnapshot } from './recentChatSnapshotCache';
 
 export type AuthorizedChatHistorySnapshot = {
@@ -48,7 +51,7 @@ export async function readChatRouteSession(
     )
       cached = null;
     const includeHistory = Boolean(history && !cached);
-    const read = (agentId: string | null = scope.agentId) =>
+    const read = (agentId: string | null = scope.agentId, timeoutMs = 8_000) =>
       api.getChat(
         sessionId,
         agentId,
@@ -57,14 +60,14 @@ export async function readChatRouteSession(
               includeMessages: true,
               includeToolExecutions: true,
               includeFullToolData: false,
-              messageLimit: 40,
+              messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
               messageOffset: 0,
               toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
               toolExecutionOffset: 0,
             }
           : { includeMessages: false, includeToolExecutions: false },
         scope.deviceId,
-        { revalidateAuthorization: true, timeoutMs: 8_000 }
+        { revalidateAuthorization: true, timeoutMs }
       );
     let result;
     try {
@@ -87,7 +90,10 @@ export async function readChatRouteSession(
           failure.name !== 'TimeoutError'
         ) throw error;
         await new Promise(resolve => setTimeout(resolve, 250));
-        result = await read();
+        // A short read can expire while the independent shared handshake is still
+        // repairing credentials. Let this one retry wait within that budget and
+        // perform a fresh protected read; repeated failure remains terminal.
+        result = await read(scope.agentId, failure.name === 'TimeoutError' ? 30_000 : 8_000);
       }
     }
     if (result.success === false || !(result.chat || result.conversation)) {

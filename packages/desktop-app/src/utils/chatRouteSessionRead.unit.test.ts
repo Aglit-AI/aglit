@@ -169,7 +169,7 @@ describe('chat route runtime read adapter', () => {
     expect(getChat.mock.calls[0][2]).toMatchObject({
       includeMessages: true,
       includeToolExecutions: true,
-      messageLimit: 40,
+      messageLimit: 20,
       toolExecutionLimit: 8,
       includeFullToolData: false,
     });
@@ -273,10 +273,35 @@ it('recovers the observed handshake timeout once without revealing unverified hi
   const getChat = jest.fn().mockRejectedValueOnce(new DOMException('Handshake timed out', 'TimeoutError')).mockResolvedValueOnce({ conversation });
   await expect(readChatRouteSession({ getChat }, 'session', scope, { account: null, onAuthorized })).resolves.toBe(true);
   expect(getChat).toHaveBeenCalledTimes(2);
+  expect(getChat.mock.calls[0][4].timeoutMs).toBe(8_000);
+  expect(getChat.mock.calls[1][4].timeoutMs).toBe(30_000);
   expect(onAuthorized).toHaveBeenCalledTimes(1);
   getChat.mockReset().mockRejectedValue(new DOMException('Handshake timed out', 'TimeoutError'));
   onAuthorized.mockClear();
   await expect(readChatRouteSession({ getChat }, 'session', scope, { account: null, onAuthorized })).rejects.toThrow('Handshake timed out');
+  expect(getChat).toHaveBeenCalledTimes(2);
+  expect(onAuthorized).not.toHaveBeenCalled();
+});
+
+it('does not reveal cached history when a longer handshake retry is denied', async () => {
+  const getChat = jest
+    .fn()
+    .mockRejectedValueOnce(new DOMException('Handshake timed out', 'TimeoutError'))
+    .mockRejectedValueOnce(Object.assign(new Error('Denied'), { status: 403 }));
+  const onAuthorized = jest.fn();
+  await expect(
+    readChatRouteSession({ getChat }, 'session', scope, {
+      account: 'account-a',
+      cachedConversation: {
+        id: 'session',
+        agentId: 'agent-a',
+        messages: [],
+        toolExecutions: [],
+        sessionContext: { deviceId: 'device-a' },
+      } as any,
+      onAuthorized,
+    })
+  ).rejects.toThrow('Denied');
   expect(getChat).toHaveBeenCalledTimes(2);
   expect(onAuthorized).not.toHaveBeenCalled();
 });
