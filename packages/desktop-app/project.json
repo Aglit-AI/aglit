@@ -24,7 +24,11 @@
       "{workspaceRoot}/packages/crypto/**/*",
       "{workspaceRoot}/packages/public-api/company-assets/**/*",
       "{workspaceRoot}/packages/aglit-workspace/src/**/*",
-      "{workspaceRoot}/packages/enterprise-workspace/src/**/*"
+      "{workspaceRoot}/packages/enterprise-workspace/src/**/*",
+      "{projectRoot}/scripts/ui-build-environment-fingerprint.cjs",
+      {
+        "runtime": "node packages/desktop-app/scripts/ui-build-environment-fingerprint.cjs"
+      }
     ],
     "apiInputs": [
       "{projectRoot}/api/src/**/*",
