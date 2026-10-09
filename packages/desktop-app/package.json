@@ -121,7 +121,8 @@
     "deploy:local:reuse": "node scripts/deploy-local-reuse.js",
     "enterprise:vanity:check": "node scripts/validate-enterprise-vanity-workspaces.mjs",
     "enterprise:share-links": "node scripts/generate-enterprise-share-links.mjs",
-    "deploy:dry-run": "node scripts/deploy.js --dry-run"
+    "deploy:dry-run": "node scripts/deploy.js --dry-run",
+    "build:control-plane": "node scripts/build-electron-main.js --control-plane-only"
   },
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
