@@ -82,7 +82,7 @@ it('keeps an early failed read loading until bootstrap can provide authenticated
   const apply = jest.fn();
   const hook = renderHook(
     ({ authenticated }) =>
-      useChatRouteTarget(String(authenticated), true, resolve, apply, !authenticated),
+      useChatRouteTarget('same-account-route', true, resolve, apply, !authenticated),
     { initialProps: { authenticated: false } }
   );
   await act(async () => {});
@@ -90,6 +90,44 @@ it('keeps an early failed read loading until bootstrap can provide authenticated
   expect(apply).not.toHaveBeenCalled();
   hook.rerender({ authenticated: true });
   await waitFor(() => expect(hook.result.current).toBe('ready'));
+  expect(apply).toHaveBeenCalledTimes(1);
+});
+
+it('retains a freshly authorized chat when authentication bootstrap completes', async () => {
+  const resolve = jest.fn(async () => target);
+  const apply = jest.fn();
+  const hook = renderHook(
+    ({ authenticated }) =>
+      useChatRouteTarget('same-account-route', true, resolve, apply, !authenticated),
+    { initialProps: { authenticated: false } }
+  );
+  await waitFor(() => expect(hook.result.current).toBe('ready'));
+  hook.rerender({ authenticated: true });
+  await act(async () => {});
+  expect(hook.result.current).toBe('ready');
+  expect(resolve).toHaveBeenCalledTimes(1);
+  expect(apply).toHaveBeenCalledTimes(1);
+});
+
+it('hides an authorized chat immediately if authentication is lost and requires another fresh read', async () => {
+  const resolve = jest
+    .fn()
+    .mockResolvedValueOnce(target)
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(null);
+  const apply = jest.fn();
+  const hook = renderHook(
+    ({ authenticated }) =>
+      useChatRouteTarget('same-account-route', true, resolve, apply, !authenticated),
+    { initialProps: { authenticated: true } }
+  );
+  await waitFor(() => expect(hook.result.current).toBe('ready'));
+  hook.rerender({ authenticated: false });
+  expect(hook.result.current).toBe('loading');
+  await act(async () => {});
+  hook.rerender({ authenticated: true });
+  await waitFor(() => expect(hook.result.current).toBe('unavailable'));
+  expect(resolve).toHaveBeenCalledTimes(3);
   expect(apply).toHaveBeenCalledTimes(1);
 });
 
