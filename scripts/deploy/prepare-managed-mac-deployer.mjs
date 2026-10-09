@@ -133,11 +133,14 @@ try {
     );
   }
   const listArgs = [...pnpmArgs, 'list', '--prod', '--json', '--depth', 'Infinity'];
-  const listOptions = { cwd: desktopDir, timeout: 60_000, stdio: ['ignore', 'ignore', 'pipe'] };
-  if (run('npm', listArgs, listOptions).status !== 0) {
+  // Cold npm exec and large dependency walks can exceed a minute on the
+  // single-worker managed deployer. Keep the same check with a bounded budget.
+  const listOptions = { cwd: desktopDir, timeout: 180_000, stdio: ['ignore', 'ignore', 'pipe'] };
+  const dependencyCheck = run('npm', listArgs, listOptions);
+  if (dependencyCheck.status !== 0) {
     if (noInstall)
       throw new Error(
-        'Workspace dependencies are incomplete. Run managed Mac bootstrap to install them.'
+        `Workspace dependency verification failed (status=${dependencyCheck.status}, signal=${dependencyCheck.signal || 'none'}): ${String(dependencyCheck.error?.message || dependencyCheck.stderr || 'unknown error').trim().slice(0, 600)}. Run managed Mac bootstrap only if dependencies are missing.`
       );
     checked(
       'Install pinned workspace dependencies',
