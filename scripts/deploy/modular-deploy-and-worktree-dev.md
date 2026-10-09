@@ -151,6 +151,23 @@ The historical full artifact spent 22.0 seconds on its deep signing pass and
 Those are optimization opportunities, not measured savings for the new path.
 Fleet rollout and full-payload timing remain required.
 
+## Guest preflight transport
+
+The Mac VM preflight verifies the same guest SSH transport used by deployment
+commands, after checking the running VM and persistent launcher. It no longer
+tries Tart's vsock exec socket first, which could spend the default 60-second
+metadata deadline before reaching a healthy SSH guest. Missing/stopped VMs,
+missing launchers and unavailable guest SSH still fail without starting,
+restarting or repairing a live VM.
+
+Fresh October 9 reads verified Mike, Milly and Brian on ancestor app revision
+`890afceeb356`, with exact device identity, matching main/remote generation IDs,
+clean build metadata and capture ready. Mike's Tart exec control socket failed;
+the authenticated status read through guest SSH completed in under one second.
+These are baseline checks, not new rollout or user-tool acceptance evidence.
+Mike and Milly retain pending cleanup receipts; Brian's receipt was complete.
+Evidence: `/private/tmp/aglit-{mike-serving-ssh-before,milly-serving-before,brian-serving-before}-20261009.json`.
+
 ## Next measurements and implementation
 
 - Mac phase events identify payload creation, baseline/preflight, guest staging,

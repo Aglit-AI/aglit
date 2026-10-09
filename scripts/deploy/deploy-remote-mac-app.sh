@@ -3176,29 +3176,20 @@ def assert_vm_launcher_loaded(vm_name):
 
 def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
-    if info.get('Running') is True:
-        assert_vm_launcher_loaded(vm_name)
-        try:
-            run(
-                [tart, 'exec', vm_name, '/bin/sh', '-lc', 'true'],
-                timeout=GUEST_METADATA_TIMEOUT_SECONDS,
-            )
-            return
-        except Exception as exec_exc:
-            try:
-                tart_shell(vm_name, 'true', timeout=GUEST_METADATA_TIMEOUT_SECONDS)
-                print(
-                    f'Tart exec is unreachable for {vm_name}; guest SSH via tart ip succeeded, continuing deploy',
-                    file=sys.stderr,
-                )
-                return
-            except Exception as shell_exc:
-                raise RuntimeError(
-                    f'Tart VM "{vm_name}" is running but the guest agent is unreachable; '
-                    f'refusing to restart or repair a running VM during deploy. '
-                    f'Recover the guest agent out-of-band, then rerun deploy: {exec_exc}'
-                ) from shell_exc
-    raise RuntimeError(f'Tart VM "{vm_name}" is not running; refusing to start VM during deploy.')
+    if info.get('Running') is not True:
+        raise RuntimeError(f'Tart VM "{vm_name}" is not running; refusing to start VM during deploy.')
+    assert_vm_launcher_loaded(vm_name)
+    try:
+        # The deployment's guest commands use SSH. A separate Tart exec probe can
+        # consume a metadata timeout on a broken vsock socket even when SSH and
+        # the serving generation are healthy. Verify the required transport once.
+        tart_shell(vm_name, 'true', timeout=GUEST_METADATA_TIMEOUT_SECONDS)
+    except Exception as shell_exc:
+        raise RuntimeError(
+            f'Tart VM "{vm_name}" is running but guest SSH is unavailable; '
+            'refusing to restart or repair a running VM during deploy. '
+            'Recover guest SSH out-of-band, then rerun deploy.'
+        ) from shell_exc
 
 def ensure_vm_display(vm_name):
     if not capture_display:
@@ -8190,29 +8181,20 @@ def assert_vm_launcher_loaded(vm_name):
 
 def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
-    if info.get('Running') is True:
-        assert_vm_launcher_loaded(vm_name)
-        try:
-            run(
-                [tart, 'exec', vm_name, '/bin/sh', '-lc', 'true'],
-                timeout=GUEST_METADATA_TIMEOUT_SECONDS,
-            )
-            return
-        except Exception as exec_exc:
-            try:
-                tart_shell(vm_name, 'true', timeout=GUEST_METADATA_TIMEOUT_SECONDS)
-                print(
-                    f'Tart exec is unreachable for {vm_name}; guest SSH via tart ip succeeded, continuing deploy',
-                    file=sys.stderr,
-                )
-                return
-            except Exception as shell_exc:
-                raise RuntimeError(
-                    f'Tart VM "{vm_name}" is running but the guest agent is unreachable; '
-                    f'refusing to restart or repair a running VM during deploy. '
-                    f'Recover the guest agent out-of-band, then rerun deploy: {exec_exc}'
-                ) from shell_exc
-    raise RuntimeError(f'Tart VM "{vm_name}" is not running; refusing to start VM during deploy.')
+    if info.get('Running') is not True:
+        raise RuntimeError(f'Tart VM "{vm_name}" is not running; refusing to start VM during deploy.')
+    assert_vm_launcher_loaded(vm_name)
+    try:
+        # The deployment's guest commands use SSH. A separate Tart exec probe can
+        # consume a metadata timeout on a broken vsock socket even when SSH and
+        # the serving generation are healthy. Verify the required transport once.
+        tart_shell(vm_name, 'true', timeout=GUEST_METADATA_TIMEOUT_SECONDS)
+    except Exception as shell_exc:
+        raise RuntimeError(
+            f'Tart VM "{vm_name}" is running but guest SSH is unavailable; '
+            'refusing to restart or repair a running VM during deploy. '
+            'Recover guest SSH out-of-band, then rerun deploy.'
+        ) from shell_exc
 
 def ensure_vm_display(vm_name):
     if not capture_display:
