@@ -14,6 +14,10 @@ Use the relevant repo skill below when its topic arises. Apply these rules on ev
 
 Guides: [architecture, auth, API](docs/agent-guidance/product-and-tool-architecture.md) · [workspace and Git](docs/agent-guidance/workspace-and-task-conventions.md) · [deploy and devices](docs/agent-guidance/managed-deploy-and-device-identity.md) · [custom tools](docs/agent-guidance/custom-tool-invariants.md) · [development and validation](docs/agent-guidance/development-and-validation.md) · [remote web/mobile](docs/agent-guidance/remote-web-and-mobile.md) · [operations](docs/agent-guidance/operational-reference.md). Read only the needed `codex-skills/` runbook linked there.
 
+## Skill improvement
+
+Agents and standups should improve relevant skills from observed failures and measured outcomes. Keep tested prompt versions, make the smallest focused correction in an isolated owned worktree, and verify adoption and next-cycle results. Use [aglit-standup-progress](codex-skills/aglit-standup-progress/SKILL.md) for versioned standup experiments; evaluation reports never count as product delivery. Preserve the existing task, authorization and authoritative dispatch path.
+
 ## Discoverable skills
 
 - [aglit-computer-cleanup](codex-skills/aglit-computer-cleanup/SKILL.md): Guarded daily device maintenance, allocation attribution, inactive owned resource cleanup and idle-only routine OS updates.
@@ -30,3 +34,5 @@ Canonical skills live in codex-skills/. The tracked .agents/skills/ links expose
 - [aglit-tool-preview-design](codex-skills/aglit-tool-preview-design/SKILL.md): consistent file, diff, terminal, and custom-tool preview design.
 
 - [aglit-corporate-email-login](codex-skills/aglit-corporate-email-login/SKILL.md): Complete corporate email-code login for whitelisted accounts, including generated local-development codes and physical mobile identity checks.
+
+- [aglit-standup-progress](codex-skills/aglit-standup-progress/SKILL.md): Advance backlog, compare versioned standup prompts and evolve instructions from measured execution and accepted outcomes.
