@@ -53,7 +53,11 @@ async function responsePayload(response: Response, aesKey?: Uint8Array): Promise
   return body;
 }
 
-async function authenticate(scope: Scope, runtimeSessionId?: string): Promise<Session> {
+async function authenticate(
+  scope: Scope,
+  runtimeSessionId?: string,
+  timeoutMs = 30_000
+): Promise<Session> {
   const [encryption, signing] = await Promise.all([generateEncryptionKeyPair(), generateKeyPair()]);
   const clientInstanceId = crypto.randomUUID();
   const url = new URL(
@@ -64,7 +68,7 @@ async function authenticate(scope: Scope, runtimeSessionId?: string): Promise<Se
   const response = await fetch(url, {
     method: 'POST',
     credentials: 'include',
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(timeoutMs),
     headers: {
       ...publicHeaders(),
       'Content-Type': 'application/json',
@@ -108,6 +112,23 @@ async function authenticate(scope: Scope, runtimeSessionId?: string): Promise<Se
   };
 }
 
+async function waitForSession(pending: Promise<Session>, signal?: AbortSignal): Promise<Session> {
+  if (!signal) return pending;
+  if (signal.aborted) throw signal.reason ?? new DOMException('Request cancelled', 'AbortError');
+  let abort!: () => void;
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<never>((_, reject) => {
+        abort = () => reject(signal.reason ?? new DOMException('Request cancelled', 'AbortError'));
+        signal.addEventListener('abort', abort, { once: true });
+      }),
+    ]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
 async function requestScopedRemote<T>(
   scope: Scope,
   path: string,
@@ -115,6 +136,7 @@ async function requestScopedRemote<T>(
   body: unknown,
   options?: {
     signal?: AbortSignal;
+    timeoutMs?: number;
     headers?: Record<string, string>;
     sessionId?: string;
     cache?: RequestCache;
@@ -122,6 +144,12 @@ async function requestScopedRemote<T>(
   },
   authRecoveryAttempted = false
 ): Promise<T> {
+  // One budget includes cached credentials, shared handshake, GET and auth recovery.
+  options = {
+    ...options,
+    signal:
+      options?.signal ?? (options?.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined),
+  };
   ({ method, path, body } = privateAssetRequest(method, path, body));
   const requestUrl = new URL(path, window.location.origin);
   requestUrl.searchParams.delete('workspaceId');
@@ -144,7 +172,7 @@ async function requestScopedRemote<T>(
       const cached =
         diskId && !authRecoveryAttempted ? await readScopedConnectionCache(diskId) : null;
       if (cached) return cached;
-      const session = await authenticate(scope, runtimeSessionId);
+      const session = await authenticate(scope, runtimeSessionId, options?.timeoutMs);
       if (diskId) void persistScopedConnectionCache(diskId, session);
       return session;
     })();
@@ -154,7 +182,7 @@ async function requestScopedRemote<T>(
       if (sessions.get(key) === ownPending) sessions.delete(key);
     });
   }
-  const session = await pending;
+  const session = await waitForSession(pending, options?.signal);
   const hasBody = method !== 'GET' && method !== 'HEAD';
   const payload = hasBody
     ? encryptRemoteSessionPayload(body ?? {}, session.aesKey, length =>

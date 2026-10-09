@@ -34,7 +34,7 @@ describe('chat route runtime read adapter', () => {
     await expect(readChatRouteSession({ getChat }, 'standup', scope)).resolves.toBe(true);
     expect(getChat).toHaveBeenCalledTimes(1);
     expect(getChat.mock.calls[0][1]).toBe('agent-a');
-    expect(getChat.mock.calls[0][4]).toEqual({ revalidateAuthorization: true });
+    expect(getChat.mock.calls[0][4]).toEqual({ revalidateAuthorization: true, timeoutMs: 8_000 });
   });
   it('recovers a stale owner hint only through a fresh canonical read after 404', async () => {
     const getChat = jest.fn()
@@ -42,7 +42,7 @@ describe('chat route runtime read adapter', () => {
       .mockResolvedValueOnce({ conversation: { id: 'standup', agentId: 'original-owner' } });
     await expect(readChatRouteSession({ getChat }, 'standup', scope)).resolves.toBe(true);
     expect(getChat.mock.calls.map(call => call[1])).toEqual(['agent-a', null]);
-    expect(getChat.mock.calls[1][4]).toEqual({ revalidateAuthorization: true });
+    expect(getChat.mock.calls[1][4]).toEqual({ revalidateAuthorization: true, timeoutMs: 8_000 });
   });
   it('does not expose cached history or retry again when the owner-specific ambiguity repair is denied', async () => {
     const getChat = jest.fn()
@@ -67,7 +67,7 @@ describe('chat route runtime read adapter', () => {
       await expect(readChatRouteSession({ getChat }, 'session', scope)).resolves.toBe(true);
       expect(getChat).toHaveBeenCalledTimes(2);
       expect(getChat.mock.calls[1]).toEqual(getChat.mock.calls[0]);
-      expect(getChat.mock.calls[1][4]).toEqual({ revalidateAuthorization: true });
+      expect(getChat.mock.calls[1][4]).toEqual({ revalidateAuthorization: true, timeoutMs: 8_000 });
     }
   );
   it('bounds retries and never exposes cached history when the retry is denied', async () => {
@@ -112,7 +112,7 @@ describe('chat route runtime read adapter', () => {
       scope.agentId,
       { includeMessages: false, includeToolExecutions: false },
       scope.deviceId,
-      { revalidateAuthorization: true }
+      { revalidateAuthorization: true, timeoutMs: 8_000 }
     );
   });
   it('permits task lookup only after a runtime HTTP 404', async () => {

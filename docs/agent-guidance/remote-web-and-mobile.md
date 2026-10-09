@@ -151,3 +151,7 @@ In remote recent chats, the yellow warning control beside Filters opens the shar
 ## Recent chat performance
 
 The shared web/mobile WebView history path uses fresh route authorization, a bounded initial transcript, and encrypted local restart snapshots. See [recent chat history cache](recent-chat-history-cache.md) for its request sequence, limits, invalidation, and offline boundary.
+
+### Existing-chat startup
+
+The shared remote chat route can use an exact device/session dock owner as a routing hint before employee bootstrap completes. It still makes a fresh authenticated scoped chat read before mounting any history; saved identifiers never grant access. Route reads use an eight-second transport timeout with one existing transient retry. The route loader offers retry after eight seconds and becomes unavailable after twenty seconds, including when bootstrap context never arrives. Late results cannot mount a timed-out route, and a retry starts a new route revision.
