@@ -1565,14 +1565,14 @@ function verifyManagedBundleIsolation(appPath, { stripSource = false } = {}) {
   return result;
 }
 
-function signManagedMacBundleForTcc(appPath) {
+function signManagedMacBundleForTcc(appPath, { preferOuterOnly = false } = {}) {
   if (process.platform !== 'darwin') {
     throw new Error('Managed macOS bundle signing is only supported on macOS.');
   }
   verifyManagedBundleIsolation(appPath, { stripSource: true });
   removeForbiddenManagedMacExecutableDirEntries(appPath);
   assertNoForbiddenManagedMacExecutableDirEntries(appPath);
-  if (hasStableManagedMacTccSignature(appPath)) {
+  if (!preferOuterOnly && hasStableManagedMacTccSignature(appPath)) {
     log('Managed macOS bundle already has stable Developer ID signing; skipping codesign.');
     return true;
   }
@@ -1614,12 +1614,11 @@ function signManagedMacBundleForTcc(appPath) {
     cwd: DESKTOP_APP_DIR,
   });
 
-  log(`Signing managed macOS bundle with "${identity}" for stable TCC identity...`);
-  run(
+  const signBundle = ({ deep = false } = {}) => run(
     [
       'codesign',
       '--force',
-      '--deep',
+      ...(deep ? ['--deep'] : []),
       '--options',
       'runtime',
       '--timestamp=none',
@@ -1634,27 +1633,35 @@ function signManagedMacBundleForTcc(appPath) {
     ].join(' '),
     { cwd: DESKTOP_APP_DIR, stdio: 'inherit' }
   );
+  if (preferOuterOnly) {
+    // Runtime overlays commonly change JS/resources while retaining valid nested
+    // signatures. Bind native hashes first, then seal only the changed outer app.
+    // Strict deep verification is still mandatory; any invalid nested code uses
+    // the existing deep-signing path below before this payload can be accepted.
+    refreshManagedMacNativeArtifactManifest(appPath);
+    log('Trying outer-only seal for managed macOS runtime delta.');
+    signBundle();
+    const verification = spawnSync('codesign', ['--verify', '--deep', '--strict', appPath], {
+      cwd: DESKTOP_APP_DIR, encoding: 'utf8', timeout: 120_000,
+    });
+    if (verification.status === 0) {
+      assertNoForbiddenManagedMacExecutableDirEntries(appPath);
+      const signature = readManagedMacBundleSignature(appPath) || '';
+      if (/Signature=adhoc/i.test(signature) || !/TeamIdentifier=8DVJD3J343/.test(signature)
+          || !/Authority=Developer ID Application:/i.test(signature)) {
+        throw new Error('Managed runtime delta did not retain Developer ID signing.');
+      }
+      log('Outer-only runtime seal passed strict deep verification; nested native signatures preserved.');
+      return true;
+    }
+    warn('Outer-only runtime seal did not pass strict deep verification; using full deep signing.');
+  }
+  log(`Signing managed macOS bundle with "${identity}" for stable TCC identity...`);
+  signBundle({ deep: true });
   // Deep signing can change native helper bytes. Bind their final hashes before
   // sealing the outer resource closure again, without re-signing nested helpers.
   if (refreshManagedMacNativeArtifactManifest(appPath)) {
-    run(
-      [
-        'codesign',
-        '--force',
-        '--options',
-        'runtime',
-        '--timestamp=none',
-        '--entitlements',
-        quote(entitlementsPath),
-        ...(codesignKeychain && fs.existsSync(codesignKeychain)
-          ? ['--keychain', quote(codesignKeychain)]
-          : []),
-        '--sign',
-        quote(identity),
-        quote(appPath),
-      ].join(' '),
-      { cwd: DESKTOP_APP_DIR, stdio: 'inherit' }
-    );
+    signBundle();
   }
   run(`codesign --verify --deep --strict --verbose=2 ${quote(appPath)}`, {
     cwd: DESKTOP_APP_DIR,
@@ -6008,7 +6015,7 @@ function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
   // Older controllers attest helpers at this root. Include it before signing;
   // adding it only in the guest invalidates the deployer-sealed resource closure.
   synchronizeManagedMacCompatibilityBin(sealedApp);
-  if (!signManagedMacBundleForTcc(sealedApp)) {
+  if (!signManagedMacBundleForTcc(sealedApp, { preferOuterOnly: true })) {
     fs.rmSync(sealedApp, { recursive: true, force: true });
     return null;
   }
