@@ -11365,6 +11365,11 @@ async function main() {
   const noPull = args.includes('--no-pull');
   const forceUnlock = args.includes('--force-unlock');
   const skipChecks = args.includes('--skip-checks');
+  if (reuseManagedFastPayload && (!managedRollout || !managedUnpackedRuntimeOnly
+      || managedFullBundle || forceRebuildManaged)) {
+    error('Adapter-only payload reuse requires --managed-rollout --managed-unpacked-runtime-only and cannot request full-bundle preparation or a rebuild.');
+    process.exit(1);
+  }
   const forceSignInBuildOnly =
     args.includes('--sign') || (process.env.AGLIT_BUILD_ONLY_SIGN || '').trim() === '1';
 
@@ -11640,6 +11645,8 @@ async function main() {
 
     if (skipChecks) {
       log('Skipping pre-build checks (--skip-checks).');
+    } else if (managedRollout && reuseManagedFastPayload) {
+      log('Adapter-only deployment requires a verified payload receipt matching the requested check mode; no source checks will run.');
     } else if (canSkipManagedChecksForReusedBundle) {
       log(
         'Skipping managed rollout checks; reusing existing managed bundle for the current commit.'
@@ -11661,6 +11668,16 @@ async function main() {
         managedOs,
         managedAll,
       });
+      // Verify the immutable payload before selecting artifact-only preflight.
+      // This path cannot compile, install or fall back to an unsigned payload.
+      const verifiedReusedFastPayloads = reuseManagedFastPayload && !isDryRun
+        ? reusePreparedManagedFastPayloads({
+            hosts: rolloutHosts,
+            changedFiles: managedRolloutChangedFiles,
+            skipChecks,
+            preferUnpackedRuntimeOnly: managedUnpackedRuntimeOnly,
+          })
+        : null;
       if (!isDryRun && !buildOnly) {
         preflightManagedRolloutTransports({ hosts: rolloutHosts });
         for (const host of rolloutHosts.filter(entry => entry.platform === 'mac')) {
@@ -11674,7 +11691,7 @@ async function main() {
                 ? ['--device-id', host.targetDeviceId]
                 : ['--host-id', host.hostId || host.dns]),
               '--no-install',
-              '--require-signing',
+              ...(verifiedReusedFastPayloads ? ['--sealed-payload-only'] : ['--require-signing']),
               ...(managedUnpackedRuntimeOnly &&
               (reuseManagedFastPayload ||
                 (Array.isArray(managedRolloutChangedFiles) &&
@@ -11759,13 +11776,8 @@ async function main() {
         } else {
           success('Using managed fast-path rollout (delta patch mode)');
         }
-        payloadsByPlatform = reuseManagedFastPayload
-          ? reusePreparedManagedFastPayloads({
-              hosts: rolloutHosts,
-              changedFiles: managedRolloutChangedFiles,
-              skipChecks,
-              preferUnpackedRuntimeOnly: managedUnpackedRuntimeOnly,
-            })
+        payloadsByPlatform = verifiedReusedFastPayloads
+          ? verifiedReusedFastPayloads
           : await prepareManagedFastPayloads({
               hosts: rolloutHosts,
               changedFiles: managedRolloutChangedFiles,

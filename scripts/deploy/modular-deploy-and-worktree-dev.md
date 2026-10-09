@@ -80,6 +80,21 @@ fail rather than trigger compilation or guest signing. This path no longer
 requires local SDK/types dist trees; it verifies the immutable packaged closure.
 Normal managed preparation retains its existing full-build fallback.
 
+Adapter-only execution verifies the receipt and sealed bundle before selecting
+`--sealed-payload-only` deployer preflight. That preflight retains registered SSH
+and managed device identity checks, with an 8 GiB system disk reserve, but needs
+no local signing private key, source dependency walk/install or full-history
+fetch. Source preparation retains its existing signing and 16/25 GiB disk budgets.
+The requested check mode must match the prepared receipt; adapter-only execution
+does not run source checks or silently substitute a weaker receipt. Incompatible
+full-bundle/rebuild flags are rejected before deployment work.
+
+Real Miki readiness-only preflight completed in 0.788 seconds in the dependency-free
+owning worktree. Separately, real strict sealed-payload/SDK/types verification
+completed in 7.918 seconds. Neither is a complete deployment timing, and neither
+activated or restarted Miki's runtime. Full rollout remains subject to unchanged
+memory admission and guest signing/identity/capture/extension/promotion gates.
+
 Run cleanup before admission, keep the shared deploy lock through rollout, and
 use a measured transfer-only memory budget for adapter-only execution. The normal
 compiler budget still applies whenever compilation is possible. Record both app
