@@ -32,6 +32,13 @@ project worktrees eligible when deployment starts from an isolated temporary
 checkout. Only registered worktrees are inspected. Explicit `--allowed-root`
 arguments replace the defaults; all eligibility and activity guards still apply.
 
+After cleanup, the heavy-work launcher waits up to 30 seconds for memory admission
+before returning temporary-failure exit 75 without spawning the deploy child.
+`AGLIT_LOW_RESOURCE_MEMORY_WAIT_MS` sets this wait (0 disables it, maximum 60 seconds).
+The lease heartbeat stays active while waiting; each sample still requires the full
+runtime reserve, job budget and normal kernel memory pressure. No compiler is
+started and no pressure override is enabled during the wait.
+
 Only clean checkouts at least 48 hours old are eligible, with at most two removals
 per deploy and a 30-second inspection budget. The primary and launching checkouts,
 locked checkouts, unmerged commits, staged/untracked files, unknown ignored content,
