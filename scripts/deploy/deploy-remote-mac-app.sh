@@ -3861,7 +3861,8 @@ def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port, delta_base_app_p
             vm_name,
             f'''set -e
 /usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
-/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
+# Candidate file work must retain normal I/O; background throttling can exhaust staging deadlines.
+/usr/sbin/taskpolicy -B -p $$ >/dev/null 2>&1 || true
 rm -rf {q(stage_app_path)}
 mkdir -p {q(guest_stage_dir)}
 if ! /bin/cp -cR {q(base_app_path)} {q(stage_app_path)}; then
@@ -4036,7 +4037,8 @@ def patch_guest_staged_app(vm_name, app_path, http_port, deploy_id):
         f'''
 set -e
 /usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
-/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
+# Candidate file work must retain normal I/O; background throttling can exhaust staging deadlines.
+/usr/sbin/taskpolicy -B -p $$ >/dev/null 2>&1 || true
 target_asar={q(target_asar)}
 target_app_path={q(app_path)}
 temp_asar={q(temp_asar)}
@@ -7062,7 +7064,8 @@ codesign --verify --deep --strict {q(stage_app)}''',
                         vm_name,
                         f'''set -e
 /usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
-/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
+# Candidate file work must retain normal I/O; background throttling can exhaust staging deadlines.
+/usr/sbin/taskpolicy -B -p $$ >/dev/null 2>&1 || true
 for runtime_file in \
   {q(os.path.join(stage_app, 'Contents', 'MacOS', 'Aglit AI'))} \
   {q(os.path.join(stage_app, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework'))} \
@@ -8874,7 +8877,8 @@ def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port, delta_base_app_p
             vm_name,
             f'''set -e
 /usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
-/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
+# Candidate file work must retain normal I/O; background throttling can exhaust staging deadlines.
+/usr/sbin/taskpolicy -B -p $$ >/dev/null 2>&1 || true
 rm -rf {q(stage_app_path)}
 mkdir -p {q(guest_stage_dir)}
 if ! /bin/cp -cR {q(base_app_path)} {q(stage_app_path)}; then
@@ -9049,7 +9053,8 @@ def patch_guest_staged_app(vm_name, app_path, http_port, deploy_id):
         f'''
 set -e
 /usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
-/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
+# Candidate file work must retain normal I/O; background throttling can exhaust staging deadlines.
+/usr/sbin/taskpolicy -B -p $$ >/dev/null 2>&1 || true
 target_asar={q(target_asar)}
 target_app_path={q(app_path)}
 temp_asar={q(temp_asar)}
@@ -12098,7 +12103,8 @@ codesign --verify --deep --strict {q(stage_app)}''',
                         vm_name,
                         f'''set -e
 /usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
-/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
+# Candidate file work must retain normal I/O; background throttling can exhaust staging deadlines.
+/usr/sbin/taskpolicy -B -p $$ >/dev/null 2>&1 || true
 for runtime_file in \
   {q(os.path.join(stage_app, 'Contents', 'MacOS', 'Aglit AI'))} \
   {q(os.path.join(stage_app, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework'))} \
