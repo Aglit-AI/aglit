@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useDocumentVisibility } from './useDocumentVisibility';
+import { readDocumentVisibility, subscribeToDocumentVisibility } from './useDocumentVisibility';
 import type { ChatRouteTarget } from '../utils/chatRouteTarget';
 
 /** A changed URL/auth scope invalidates the old result synchronously, before chat can mount. */
@@ -9,8 +9,7 @@ export function useChatRouteTarget(
   resolve: () => Promise<ChatRouteTarget | null>,
   apply: (target: ChatRouteTarget) => void
 ): 'loading' | 'ready' | 'unavailable' {
-  const visible = useDocumentVisibility();
-  const wasVisible = useRef(visible);
+  const wasVisible = useRef(readDocumentVisibility());
   const [resumeRevision, setResumeRevision] = useState(0);
   const generation = useRef({ key, ready, resumeRevision, revision: 0 });
   if (
@@ -23,14 +22,19 @@ export function useChatRouteTarget(
   const revision = generation.current.revision;
   const [result, setResult] = useState<{ revision: number; available: boolean } | null>(null);
   useEffect(() => {
-    const resumed = visible && !wasVisible.current;
-    wasVisible.current = visible;
-    // A failed or suspended initial read has no mounted chat to reconnect itself.
-    // Leave healthy chats mounted so foregrounding preserves drafts and approvals.
-    if (resumed && ready && (result?.revision !== revision || !result.available)) {
-      setResumeRevision(value => value + 1);
-    }
-  }, [visible, ready, result, revision]);
+    // Track delivered transitions directly: React may batch queued native background
+    // and foreground events into one render after WKWebView resumes execution.
+    return subscribeToDocumentVisibility(() => {
+      const visible = readDocumentVisibility();
+      const resumed = visible && !wasVisible.current;
+      wasVisible.current = visible;
+      // Failed/suspended loaders have no mounted chat to reconnect themselves.
+      // Healthy chats retain their drafts and approval UI across foregrounding.
+      if (resumed && ready && (result?.revision !== revision || !result.available)) {
+        setResumeRevision(value => value + 1);
+      }
+    });
+  }, [ready, result, revision]);
   useEffect(() => {
     if (!ready) return;
     let cancelled = false;

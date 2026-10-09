@@ -129,3 +129,16 @@ it('discards a suspended read when foreground starts a fresh read', async () => 
   expect(hook.result.current).toBe('ready');
   expect(apply).toHaveBeenCalledTimes(1);
 });
+
+it('recovers when queued native background and foreground events arrive in one batch', async () => {
+  const resolve = jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(target);
+  const apply = jest.fn();
+  const hook = renderHook(() => useChatRouteTarget('original-route', true, resolve, apply));
+  await waitFor(() => expect(hook.result.current).toBe('unavailable'));
+  act(() => {
+    mobileState('background');
+    mobileState('active');
+  });
+  await waitFor(() => expect(hook.result.current).toBe('ready'));
+  expect(resolve).toHaveBeenCalledTimes(2);
+});
