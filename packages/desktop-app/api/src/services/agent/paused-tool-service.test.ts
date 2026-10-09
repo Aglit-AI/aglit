@@ -439,6 +439,47 @@ describe('PausedToolService pending-approval session sync', () => {
     ]);
   });
 
+  it.each([
+    { approvalStatus: 'cancelled', status: 'pending' },
+    { approvalStatus: 'expired', status: 'pending' },
+    { approvalStatus: 'pending', status: 'cancelled' },
+    { approvalStatus: 'pending', status: 'expired' },
+  ])('aborts all waiters after durable terminal state %j', async metadata => {
+    jest.useFakeTimers();
+    try {
+      const { storage } = createStorageMock();
+      const service = new PausedToolService(storage as any);
+      await service.ensureStorageLoaded();
+      const entry = buildEntry({ executionOwnerPid: process.pid });
+      service.registerPendingApproval(entry);
+      service.registerPendingApproval(buildEntry({ id: 'unrelated-approval' }));
+      const record = { metadata: { approvalStatus: 'pending', status: 'pending' } };
+      jest.spyOn(service as any, 'readApprovalToolUseRecord').mockReturnValue({
+        filePath: '/fixture/approval.json',
+        record,
+      });
+      const owner = service.waitForApprovalResolution(entry.id);
+      const dependency = service.waitForApprovalResolution(entry.id, {
+        pollerKind: 'dependency_waiter',
+      });
+      await jest.advanceTimersByTimeAsync(500);
+      expect(service.hasExecutionOwnerPoller(entry.id)).toBe(true);
+      expect(service.getPendingApproval(entry.id)?.status).toBe('pending');
+      record.metadata = metadata;
+      await jest.advanceTimersByTimeAsync(500);
+      await expect(Promise.all([owner, dependency])).resolves.toEqual([
+        { status: 'aborted' },
+        { status: 'aborted' },
+      ]);
+      expect(service.getPendingApproval(entry.id)).toBeUndefined();
+      expect(service.getPendingApproval('unrelated-approval')?.status).toBe('pending');
+      expect(service.hasActivePoller(entry.id)).toBe(false);
+      expect((service as any).approvalResolvers.size).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('does not register a waiter for an already-disconnected caller', async () => {
     const { storage } = createStorageMock();
     const service = new PausedToolService(storage as any);
