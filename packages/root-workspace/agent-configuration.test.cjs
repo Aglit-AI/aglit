@@ -100,6 +100,7 @@ test('actual workspace exporter writes the new skill and retains existing task/a
     await module.exports;
     const read = relative => JSON.parse(fs.readFileSync(path.join(output, relative), 'utf8'));
     assert.deepEqual(read('skills/skills.json'), json(manifest.resources.skills));
+    assert.deepEqual(read('skills/skills.json').filter(entry => entry.id === shared.ROOT_COMPLETION_PROOF_SKILL.id), [shared.ROOT_COMPLETION_PROOF_SKILL]);
     assert.deepEqual(read('agents/user-agents.json'), json(manifest.resources.agents));
     assert.deepEqual(read('tasks/tasks.json'), json(manifest.resources.tasks));
     assert.equal(read('metadata.json').counts.skills, manifest.resources.skills.length);
