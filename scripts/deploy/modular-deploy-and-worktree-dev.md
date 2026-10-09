@@ -18,6 +18,12 @@ The first goal is active; the second is an additional required workstream, not
 permission to shut down development to make deployment numbers look better.
 No test or formatter tooling is to be restored.
 
+Desktop dev startup preserves explicit `AGLIT_DEV_WITH_{ELECTRON,API,PUBLIC_API}`
+and `AGLIT_DEV_WATCH_{WORKSPACES,INTERFACES,PUBLIC_CHAT,WEB_APP}` choices over
+shared and package `.env` defaults. Unspecified choices still use those files.
+This applies on the next intentional startup; existing shared sessions stay up.
+Credential precedence and development user-data isolation are unchanged.
+
 ## Intended boundaries
 
 ```mermaid
