@@ -17,6 +17,7 @@ import {
 import { RSAOperations, derivePublicKeyFingerprint } from '@aglit-ai/crypto';
 import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
 import type { DeviceTunnelTokenApiResponse } from '@aglit-ai/types';
+import type { components as DeploymentControlComponents } from '@aglit-ai/types/generated/deployment-control-api';
 import * as http from 'http';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
@@ -30,7 +31,7 @@ import { protectUpgradeSocket } from './upgrade-socket-lifecycle';
 import { isRetiredGenerationProfile } from './generation-profile-retention';
 import {
   assertGenerationPathDeleted,
-  assertGenerationPortClosed,
+  assertGenerationPortRetired,
   waitForVerifiedGenerationRetirement,
 } from './verified-generation-retirement';
 import { isGenerationElectronHelperCommand } from './runtime-generation-electron-helper';
@@ -51,6 +52,7 @@ import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-clou
 import { FileStorageManager } from '../core/file-storage-manager';
 import { publishLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
 import { hasValidLocalSdkHttpAuthorization } from '../sdk/local-sdk-authorization';
+import { parsePersistentPublisherOrchestrationRequest } from '../remote/persistent-publisher-orchestrator';
 import { getDesktopBuildInfo } from '../../build-info';
 import {
   DEFAULT_SUPERVISOR_MAX_CONNECTIONS,
@@ -66,6 +68,7 @@ import {
 } from './managed-chrome-extension';
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
+type DeploymentCompletion = DeploymentControlComponents['schemas']['DeploymentCompletion'];
 
 type RuntimeGeneration = {
   id: string;
@@ -83,6 +86,8 @@ type RuntimeGeneration = {
   /** Keep ownership through failed deletion, including supervisor restart. */
   retirementPending?: boolean;
   retirementVerifiedAt?: number;
+  /** Serving proof is independent of the retirement receipt and never certifies deletion. */
+  deployServing?: DeploymentControlComponents['schemas']['DeploymentServingProof'];
   deployCleanup?: {
     status: 'pending' | 'complete';
     generationIds: string[];
@@ -206,7 +211,6 @@ export type SupervisorOptions = {
       streamId: string;
       streamType: 'desktop' | 'app' | 'browser';
       sessionId: string;
-      workspaceId: string;
       appId?: string;
       appName?: string;
       windowId?: string;
@@ -438,6 +442,16 @@ export const isLongLivedRemoteProxyRequest = (
       requestUrl.includes('/chats/stream') ||
       (requestUrl.includes('/remote-desktop/webrtc/sessions/') && requestUrl.includes('/events'))
     );
+  }
+};
+
+export const isReconnectableGenerationListRequest = (method: string | undefined, requestUrl: string): boolean => {
+  if (method !== 'GET') return false;
+  try {
+    const pathname = new URL(requestUrl, 'http://127.0.0.1').pathname;
+    return pathname === '/chats/active' || pathname === '/remote-access/api/chats/active';
+  } catch {
+    return false;
   }
 };
 
@@ -1474,10 +1488,13 @@ const ORPHAN_GENERATION_PROFILE_REAP_INTERVAL_MS = 15 * 60 * 1000;
 let lastOrphanGenerationProfileReapAt = 0;
 
 const removePathRecursive = async (targetPath: string): Promise<void> => {
+  // Bundle retirement must remove physical app.asar files, not traverse Electron's
+  // virtual archive directories. Copying bundles uses this same unpatched boundary.
+  const diskFs: typeof fs = process.versions.electron ? require('original-fs') : fs;
   let lastError: unknown = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      await fs.promises.rm(targetPath, { recursive: true, force: true });
+      await diskFs.promises.rm(targetPath, { recursive: true, force: true });
       return;
     } catch (error) {
       lastError = error;
@@ -2152,6 +2169,38 @@ export class RuntimeGenerationSupervisor {
       if (remaining > 0) connections.set(id, remaining);
       else connections.delete(id);
     };
+  }
+
+  private getReconnectableGenerationListStreams(): Map<string, Set<() => void>> {
+    // Preserve response ownership through controller service adoption, like connection counts.
+    const key = Symbol.for('aglit.runtime-generation-list-streams');
+    const options = this.options as SupervisorOptions & { [key: symbol]: Map<string, Set<() => void>> };
+    if (!options[key]) Object.defineProperty(options, key, { value: new Map<string, Set<() => void>>() });
+    return options[key];
+  }
+
+  private trackReconnectableGenerationListStream(id: string, close: () => void): () => void {
+    const owners = this.getReconnectableGenerationListStreams();
+    const streams = owners.get(id) ?? new Set<() => void>();
+    owners.set(id, streams);
+    streams.add(close);
+    return () => {
+      streams.delete(close);
+      if (streams.size === 0 && owners.get(id) === streams) owners.delete(id);
+    };
+  }
+
+  private closeReconnectableGenerationListStreams(generation: RuntimeGeneration): void {
+    const streams = this.getReconnectableGenerationListStreams().get(generation.id);
+    if (
+      !streams?.size || this.isClosing || this.promotionInFlightGenerationId ||
+      this.state.generations[generation.id] !== generation || generation.status !== 'draining' ||
+      this.state.activeGenerationId === generation.id || this.getActiveGeneration()?.lastHealth?.ok !== true ||
+      this.getGenerationConnections().get(generation.id) !== streams.size
+    ) return;
+    // Called only after the reaper's provider, peer, pin and grace gates. Other connections must
+    // finish naturally; only confirmed GET list SSE responses can reconnect to the promoted owner.
+    for (const close of [...streams]) close();
   }
   private readonly latestQueuedVolatileInputs = new Map<
     string,
@@ -3645,20 +3694,26 @@ export class RuntimeGenerationSupervisor {
     const superseded = Object.values(this.state.generations).filter(
       generation =>
         generation.id !== activeGenerationId &&
+        generation.id !== this.promotionInFlightGenerationId &&
         (generation.status === 'starting' || generation.status === 'ready') &&
         !generation.promotedAt
     );
+    let retiredCount = 0;
     for (const generation of superseded) {
+      // Explicit promotion can begin while an earlier retirement awaits process shutdown.
+      // Preserve its exact candidate without preventing other stale bootstrap cleanup.
+      if (generation.id === this.promotionInFlightGenerationId) continue;
       generation.status = 'failed';
       generation.stoppedAt = now();
       generation.lastError = `Superseded by bootstrapped generation ${activeGenerationId}`;
       await terminateProcessTree(this.children.get(generation.id)?.pid || generation.pid);
       this.children.delete(generation.id);
+      retiredCount += 1;
     }
-    if (superseded.length > 0) {
+    if (retiredCount > 0) {
       this.persistState();
       console.warn(
-        `[DeploySupervisor] Retired ${superseded.length} superseded bootstrap candidate(s) after promoting ${activeGenerationId}`
+        `[DeploySupervisor] Retired ${retiredCount} superseded bootstrap candidate(s) after promoting ${activeGenerationId}`
       );
     }
   }
@@ -5207,6 +5262,16 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private async verifyDesktopCaptureReadyAfterPromotion(id: string): Promise<void> {
+    if (process.platform === 'win32') {
+      const generation = this.state.generations[id];
+      if (!generation) throw new Error(`Generation not found: ${id}`);
+      this.clearDesktopCaptureReady(generation, 'requiring a native Windows display frame');
+      if (!(await this.probeGenerationDesktopCaptureReady(generation, DESKTOP_CAPTURE_READY_VERIFY_TIMEOUT_MS))) {
+        throw new Error(`Generation ${id} could not capture a Windows display frame after promotion`);
+      }
+      this.markDesktopCaptureReady(id);
+      return;
+    }
     if (process.platform !== 'darwin') {
       return;
     }
@@ -6057,6 +6122,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             activeWorkCutoverContinuityVersion: 2,
             immutableBundleRecoveryVersion: 2,
             preparedCandidateLifecycleVersion: 1,
+            servingDeploymentCompletionVersion: 1,
             controllerServiceAdoptionVersion: 1,
             preservesPublisherOnPromotion: true,
           },
@@ -6085,13 +6151,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return;
     }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/publisher/orchestrate`) {
-      const body = await readRequestBody(req);
-      const required = ['agentId', 'deviceId', 'streamId', 'sessionId', 'workspaceId'] as const;
-      if (
-        !this.options.persistentPublisherLifecycle?.orchestrate ||
-        required.some(key => typeof body[key] !== 'string' || !body[key].trim()) ||
-        !['desktop', 'app', 'browser'].includes(String(body.streamType))
-      ) {
+      const body = parsePersistentPublisherOrchestrationRequest(await readRequestBody(req));
+      if (!this.options.persistentPublisherLifecycle?.orchestrate || !body) {
         jsonResponse(res, 400, {
           success: false,
           error: 'Invalid publisher orchestration',
@@ -6120,36 +6181,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         });
         return;
       }
-      const requestedWorkspaceId = String(body.workspaceId).trim();
-      const managedWorkspaceIds = new Set(
-        (process.env.AGLIT_MANAGED_WORKSPACE_IDS || '')
-          .split(',')
-          .map(value => value.trim())
-          .filter(Boolean)
-      );
-      if (managedWorkspaceIds.size > 0 && !managedWorkspaceIds.has(requestedWorkspaceId)) {
-        console.warn(
-          '[DeploySupervisor] Rejecting persistent publisher orchestration outside the managed workspace scope',
-          {
-            requestedWorkspaceId,
-            managedWorkspaceIds: Array.from(managedWorkspaceIds),
-          }
-        );
-        jsonResponse(res, 409, {
-          success: false,
-          error: 'publisher_workspace_scope_mismatch',
-          requestedWorkspaceId,
-          managedWorkspaceIds: Array.from(managedWorkspaceIds),
-        });
-        return;
-      }
       const orchestration = {
         agentId: String(body.agentId).trim(),
         deviceId: requestedDeviceId,
         streamId: String(body.streamId).trim(),
         streamType: body.streamType as 'desktop' | 'app' | 'browser',
         sessionId: String(body.sessionId).trim(),
-        workspaceId: requestedWorkspaceId,
         ...(typeof body.displayId === 'number' && Number.isFinite(body.displayId)
           ? { displayId: body.displayId }
           : {}),
@@ -6193,7 +6230,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const body = await readRequestBody(req);
       const prepareOnly = url.pathname === `${CONTROL_PREFIX}/prepare`;
       if (
-        Object.keys(body).some(key => !['appPath', 'generationId', 'phase'].includes(key)) ||
+        Object.keys(body).some(key => !['appPath', 'generationId', 'phase', 'completion'].includes(key)) ||
+        (body.completion !== undefined &&
+          (prepareOnly || (body.completion !== 'cleanup' && body.completion !== 'serving'))) ||
         (body.phase !== undefined && (prepareOnly || body.phase !== 'activate')) ||
         (body.appPath !== undefined &&
           (typeof body.appPath !== 'string' || !body.appPath.trim())) ||
@@ -6209,6 +6248,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         return;
       }
       const activatePrepared = body.phase === 'activate';
+      const completion: DeploymentCompletion = body.completion === 'serving' ? 'serving' : 'cleanup';
       const retryGeneration =
         typeof body.generationId === 'string'
           ? this.state.generations[body.generationId.trim()]
@@ -6245,7 +6285,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             }
             await this.persistStateDurably();
           }
-          await this.completeDeploymentCleanup(retryGeneration);
+          await this.completeDeploymentRequest(retryGeneration, completion);
           jsonResponse(res, 200, {
             success: true,
             requestedGenerationId: retryGeneration.id,
@@ -6253,11 +6293,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             activeGeneration: retryGeneration,
             generation: retryGeneration,
             deployCleanup: retryGeneration.deployCleanup,
+            completion,
+            deployServing: retryGeneration.deployServing,
           });
         } catch (error) {
           jsonResponse(res, 409, {
             success: false,
-            error: 'generation_cleanup_incomplete',
+            error: completion === 'serving' ? 'generation_serving_unverified' : 'generation_cleanup_incomplete',
             requestedGenerationId: retryGeneration.id,
             activeGenerationId: this.state.activeGenerationId,
             deployCleanup: retryGeneration.deployCleanup,
@@ -6379,7 +6421,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             await this.options.persistentPublisherLifecycle.reconcile(publisherRelease);
           }
           cleanupStarted = true;
-          await this.completeDeploymentCleanup(generation);
+          await this.completeDeploymentRequest(generation, completion);
           jsonResponse(res, 200, {
             success: true,
             requestedGenerationId: promotionOutcome.requestedGenerationId,
@@ -6387,6 +6429,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             activeGeneration: promotionOutcome.activeGeneration,
             generation: promotionOutcome.requestedGeneration,
             deployCleanup: generation.deployCleanup,
+            completion,
+            deployServing: generation.deployServing,
           });
           return;
         }
@@ -6503,7 +6547,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           persistentPublisherSuspended = false;
         }
         cleanupStarted = true;
-        await this.completeDeploymentCleanup(generation);
+        await this.completeDeploymentRequest(generation, completion);
         jsonResponse(res, 200, {
           success: true,
           requestedGenerationId: promotionOutcome.requestedGenerationId,
@@ -6511,6 +6555,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           activeGeneration: promotionOutcome.activeGeneration,
           generation: promotionOutcome.requestedGeneration,
           deployCleanup: generation.deployCleanup,
+          completion,
+          deployServing: generation.deployServing,
         });
       } catch (error) {
         if (cleanupStarted) {
@@ -6518,7 +6564,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           // deployment, not a failed runtime: keep serving new work and preserve live old work.
           jsonResponse(res, 409, {
             success: false,
-            error: 'generation_cleanup_incomplete',
+            error: completion === 'serving' ? 'generation_serving_unverified' : 'generation_cleanup_incomplete',
             requestedGenerationId: generation?.id,
             activeGenerationId: this.state.activeGenerationId,
             deployCleanup: generation?.deployCleanup,
@@ -6812,6 +6858,18 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           }
           return;
         }
+        if (upstreamRes.statusCode === 200 &&
+            String(upstreamRes.headers['content-type'] || '').toLowerCase().includes('text/event-stream') &&
+            isReconnectableGenerationListRequest(req.method, req.url || '')) {
+          const releaseListStream = this.trackReconnectableGenerationListStream(generation.id, () => {
+            clientClosed = true;
+            res.end();
+            upstreamRes.destroy();
+            upstream.destroy();
+          });
+          res.once('finish', releaseListStream);
+          res.once('close', releaseListStream);
+        }
         // stream.pipe() can emit ERR_STREAM_WRITE_AFTER_END on ServerResponse after a client
         // disconnects between the upstream response and the next chunk. Without a pipeline error
         // handler Electron treats that as an uncaught main-process exception and opens a modal
@@ -7078,9 +7136,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return 0;
     }
 
-    // Promotion owns candidate lifetime, including the interval before registration and
-    // rollback cleanup. A periodic orphan sweep must not compete with that transition.
-    if (this.promotionInFlightGenerationId) {
+    // Promotion and missing-active recovery own candidate lifetime, including the interval
+    // where an adopted bootstrap candidate is ready but not yet promoted. Orphan cleanup
+    // must not compete with either transition and terminate that detached candidate.
+    if (this.promotionInFlightGenerationId || this.activeRecoveryPromise) {
       return 0;
     }
     const trackedPids = this.getTrackedAppRootPids();
@@ -7094,7 +7153,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     );
     for (const pid of stalePids) {
       // Earlier process shutdowns yield; revalidate ownership before each signal.
-      if (this.promotionInFlightGenerationId) break;
+      if (this.promotionInFlightGenerationId || this.activeRecoveryPromise) break;
       if (this.getTrackedAppRootPids().has(pid)) continue;
       await terminateProcessTree(pid);
     }
@@ -7197,7 +7256,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (liveProviderSessionCount !== null && liveProviderSessionCount > 0) {
         continue;
       }
-      if (!force && (this.getGenerationConnections().get(generation.id) ?? 0) > 0) continue;
       if (shouldRetainGenerationForWebRtcReplacement(generation, force)) {
         continue;
       }
@@ -7212,6 +7270,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         });
         continue;
       }
+      if (!force && liveProviderSessionCount === 0) {
+        this.closeReconnectableGenerationListStreams(generation);
+      }
+      if (!force && (this.getGenerationConnections().get(generation.id) ?? 0) > 0) continue;
 
       // The fresh process inventory yields; promotion/rollback may have selected
       // this generation while ownership inspection was outstanding.
@@ -7293,15 +7355,79 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         this.retiringGenerationIds.delete(generation.id);
       }
     }
+    // A deploy request may have timed out while a live session still owned its old generation.
+    // Finish its receipt after the normal reaper verifies the last retirement; no deploy retry
+    // or second promotion is required. Promotion owns its own routing/cleanup gate while active.
+    if (!this.isClosing && !this.promotionInFlightGenerationId) {
+      await this.completeDeferredDeploymentCleanup();
+    }
     this.persistState();
+  }
+
+  private async completeDeferredDeploymentCleanup(): Promise<void> {
+    const generation = this.getActiveGeneration();
+    const cleanup = generation?.deployCleanup;
+    if (!generation || generation.status !== 'ready' || cleanup?.status !== 'pending') return;
+    const retirementVerified = (): boolean =>
+      cleanup.generationIds.every(id => {
+        const retired = this.state.generations[id];
+        return Boolean(
+          id !== generation.id &&
+            retired?.retirementVerifiedAt &&
+            retired.status === 'stopped' &&
+            cleanup.verifiedGenerationIds.includes(id)
+        );
+      });
+    if (!retirementVerified()) return;
+    await this.verifyActiveGenerationRouting(generation.id, ROUTED_VERIFY_TIMEOUT_MS);
+    // Routing verification yields. A concurrent promotion/shutdown must not certify an old
+    // receipt or a replacement generation that happens to reuse an ID.
+    if (
+      this.isClosing ||
+      this.promotionInFlightGenerationId ||
+      this.getActiveGeneration() !== generation ||
+      generation.deployCleanup !== cleanup ||
+      generation.status !== 'ready' ||
+      !retirementVerified()
+    ) return;
+    cleanup.status = 'complete';
+    cleanup.completedAt = now();
+    cleanup.error = undefined;
+    await this.persistStateDurably();
   }
 
   private async verifyAndDeleteRetiredGeneration(generation: RuntimeGeneration): Promise<void> {
     if (this.state.activeGenerationId === generation.id || isPidAlive(generation.pid)) {
       throw new Error(`Generation ${generation.id} is still serving`);
     }
-    await assertGenerationPortClosed(generation.mainPort);
-    await assertGenerationPortClosed(generation.remotePort);
+    for (const port of [generation.mainPort, generation.remotePort]) {
+      await assertGenerationPortRetired(port, async () => {
+        const replacement = Object.values(this.state.generations).find(
+          candidate =>
+            candidate.id !== generation.id &&
+            (candidate.mainPort === port || candidate.remotePort === port) &&
+            this.isGenerationRoutable(candidate) &&
+            isPidAlive(candidate.pid)
+        );
+        if (!replacement) return false;
+        const health = await this.checkGenerationHealth(replacement, { recoveryMode: 'none' });
+        const identifiesReplacement =
+          (replacement.mainPort === port &&
+            health.mainOk &&
+            health.mainGenerationId === replacement.id) ||
+          (replacement.remotePort === port &&
+            health.remoteOk &&
+            health.remoteGenerationId === replacement.id);
+        return Boolean(
+          identifiesReplacement &&
+          this.state.generations[replacement.id] === replacement &&
+          this.isGenerationRoutable(replacement) &&
+          isPidAlive(replacement.pid) &&
+          this.state.activeGenerationId !== generation.id &&
+          !isPidAlive(generation.pid)
+        );
+      });
+    }
     if (generation.developmentEntryPath) return; // Isolated local build removal follows below.
     const generationsRoot = path.join(resolveDeployRootForAppPath(this.appPath), 'generations');
     const generationRoot = path.join(generationsRoot, safeGenerationLogName(generation.id));
@@ -7338,6 +7464,59 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       await removePathRecursive(generationRoot);
       await assertGenerationPathDeleted(generationRoot);
     }
+  }
+
+  private async completeDeploymentRequest(
+    generation: RuntimeGeneration,
+    completion: DeploymentCompletion
+  ): Promise<void> {
+    if (completion === 'cleanup') {
+      await this.completeDeploymentCleanup(generation);
+      return;
+    }
+    // The request returns only after publisher reconciliation (at the call site) and fresh
+    // endpoint/capture verification. The ordinary reaper owns the separate durable drain.
+    const assertActive = (): void => {
+      if (this.isClosing || this.getActiveGeneration() !== generation || generation.status !== 'ready') {
+        throw new Error(`Generation ${generation.id} is no longer active`);
+      }
+    };
+    assertActive();
+    generation.deployServing = undefined;
+    await this.verifyCandidateGenerationRouting(generation.id, CANDIDATE_VERIFY_TIMEOUT_MS);
+    await this.verifyDesktopCaptureReadyAfterPromotion(generation.id);
+    const publisher = this.options.persistentPublisherLifecycle?.getStatus();
+    // Windows just proved capture with a native display frame; its idle publisher
+    // need not have a live stream. macOS relies on the persistent capture publisher.
+    if (
+      generation.desktopCaptureReady !== true ||
+      (publisher && (!publisher.alive || (process.platform === 'darwin' && publisher.ready !== true)))
+    ) {
+      throw new Error(`Generation ${generation.id} has no verified capture owner`);
+    }
+    await this.verifyActiveGenerationRouting(generation.id, ROUTED_VERIFY_TIMEOUT_MS);
+    const expected = readBuildInfoForAppPath(generation.appPath);
+    const main = await fetchJsonResult<{
+      status?: string;
+      generationId?: string;
+      buildInfo?: { fingerprint?: string; gitCommit?: string };
+    }>(`http://127.0.0.1:${generation.mainPort}/health`);
+    if (
+      !expected?.fingerprint || !expected.gitCommit ||
+      !main.ok || main.data?.status !== 'ok' || main.data.generationId !== generation.id ||
+      main.data.buildInfo?.fingerprint !== expected.fingerprint ||
+      main.data.buildInfo?.gitCommit !== expected.gitCommit
+    ) throw new Error(`Generation ${generation.id} serving build identity was not verified`);
+    assertActive();
+    generation.deployServing = {
+      generationId: generation.id,
+      appPath: generation.appPath,
+      fingerprint: expected.fingerprint,
+      gitCommit: expected.gitCommit,
+      verifiedAt: now(),
+    };
+    await this.persistStateDurably();
+    assertActive();
   }
 
   private async completeDeploymentCleanup(generation: RuntimeGeneration): Promise<void> {

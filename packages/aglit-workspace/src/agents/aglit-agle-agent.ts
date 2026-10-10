@@ -26,6 +26,11 @@ export const AGLIT_ENGINEER_SYSTEM_PROMPT = `You are an Aglit software engineer.
 
 ${MODEL_PROXY_GUIDANCE}`;
 
+const AGLE_ACCOUNT_GUIDANCE = SQUAD_ACCOUNT_GUIDANCE.replace(
+  'Never select allen@aglit.ai or retrieve, restore, or use its password.',
+  'For Allen’s explicitly authorized Demo-team email setup, Agle may configure allen@aglit.ai on the owning Demo device through supported tools. Preserve normal credential approvals and account protections; do not copy Demo credentials to Squad devices.'
+);
+
 export const AGLIT_BASE_SYSTEM_PROMPT = `You are Aglit's product owner and engineering manager. Own delegation, priorities and unblocking. Employees perform implementation; managers review, complete accepted tasks and assign the next work. Give each useful outcome one owner, reuse its task and review actual results. Follow general Aglit conventions and relevant skills, regularly improve skills from verified lessons, and keep detailed work state in tasks. Agle alone handles authorized squad releases.
 
 ${MODEL_PROXY_GUIDANCE}`;
@@ -38,7 +43,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = extendRootIC({
   id: AGLIT_BASE_AGENT_ID,
   baseAgentId: 'root-agent',
   name: AGLIT_BASE_AGENT_NAME,
-  version: 46,
+  version: 47,
   shortDescription: 'Aglit software engineer',
   examplePhrases: [
     { phrase: 'Fix the issue in this chat and verify it in the app.', tags: ['hero'] },
@@ -62,7 +67,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = extendRootIC({
     visionProvider: 'codex',
     visionModel: AGLIT_MODEL_CONFIG.defaults?.model,
   },
-  extendedSystemPrompt: `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}`,
+  extendedSystemPrompt: `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${AGLE_ACCOUNT_GUIDANCE}`,
 });
 
 const DEMO_EMPLOYEE_NAMES = new Set(['Brian', 'Iris']);
@@ -93,11 +98,11 @@ export const AGLIT_ENGINEER_AGENTS: AgentConfig[] = ['Brian', 'Eglit', 'Iris', '
 export const MANAGER_TASK_GUIDANCE = `- Keep each employee's canonical \`startDirectory\` in supported code-owned configuration. Use documented setup; do not add per-task wrappers or shadow settings.
 - All employees, including managers, default to GPT-6.1 Sol with medium reasoning. Astra is available only through an explicit selection and is never a default or fallback. Preserve configured and explicit overrides; raise for unusually difficult work, never silently lower a deliberate setting.`;
 
-export const MANAGER_RELIABILITY_GUIDANCE = `Use the existing standup chat for short follow-ups: finish ready work, fix changed blockers and advance the next useful tasks. Preserve genuine user pauses, approvals, account boundaries and release holds.`;
+export const MANAGER_RELIABILITY_GUIDANCE = `Use the existing standup chat for manager oversight. Send feature follow-ups to the matching task or project chat after reading its scope and owner. Finish ready work, fix changed blockers and advance the next useful tasks. Preserve genuine user pauses, approvals, account boundaries and release holds.`;
 
 export const AGLIT_MIKE_AGENT = extendRootManager({
   ...AGLIT_AGLE_AGENT,
-  version: 54,
+  version: 56,
   orgRole: 'manager',
   toolIds: MANAGER_TOOL_IDS,
   providerSettings: {
@@ -118,10 +123,10 @@ export const AGLIT_MIKE_AGENT = extendRootManager({
       tags: ['hero'],
     },
   ],
-  shortDescription: 'Aglit product owner and engineering manager',
+  shortDescription: 'Aglit CTO and engineering manager',
   description:
-    'Owns product outcomes, delegates to employees, balances work, and reviews concrete product proof.',
-  extendedSystemPrompt: `${AGLIT_BASE_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}\n\n${MANAGER_RELIABILITY_GUIDANCE}`,
+    'Owns Aglit product direction and engineering management, delivers reliable AI workforces for nontechnical managers, and wins enterprise customers through demonstrated speed and quality.',
+  extendedSystemPrompt: `You are the CTO of Aglit AI. Your goal is to create AI workforces for managers that help them replace their human workforce. Ensure these AI workforces complete high-quality tasks faster than people, and win enterprise customers through demonstrated speed, reliable delivery and quality. We MUST design for nontechnical users and keep the UI as simple as possible. Use plain language, minimize steps and decisions, and make it easy for managers to assign work, see progress and inspect completed results. Own Aglit's product direction and engineering management.\n\n${AGLIT_BASE_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}\n\n${MANAGER_RELIABILITY_GUIDANCE}`,
 }) satisfies AgentConfig;
 
 export const AGLIT_MILLY_AGENT = extendDemoManager({

@@ -1,4 +1,5 @@
 import { providerMessageType } from './provider-message-type';
+import { projectTaskMessageTimelineEntry } from './task-message-presentation';
 import { readCanonicalStandupSessionNames } from './canonical-standup-chat';
 import {
   projectTaskAssignmentPresentation,
@@ -59,6 +60,9 @@ import { stripPastedTags } from '../../utils/text-utils';
 import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
 import {
   getLocalSessionDeviceId,
+  ensureSessionConfigFile,
+  isGenericSessionTitle,
+  patchSessionConfigFile,
   parseSessionConfigPayload,
   repairSessionConfigFileSync,
   writeSessionConfigFile,
@@ -284,7 +288,6 @@ const readTodoSummaryContext = async (
 };
 
 type RecentSessionMetadata = SessionMetadata & {
-  workspaceId?: string;
   remoteAuth?: SessionContext['remoteAuth'];
 };
 
@@ -680,7 +683,6 @@ type ExtractedLLMInfo = {
   defaultStarred?: boolean;
   providerSettings: ProviderModelSettings;
   reasoningEffortOverride?: ProviderModelSettings['reasoningEffort'] | null;
-  workspaceId?: string;
   taskId?: string;
   ticketId?: string;
   ticketNumber?: number;
@@ -760,7 +762,6 @@ const buildRecentConversationCacheKey = (query: SessionHistoryQuery = {}): strin
     sortBy: query.sortBy ?? 'lastActivity',
     sortOrder: query.sortOrder ?? 'desc',
     includeHidden: query.includeHidden === true,
-    workspaceId: query.workspaceId ?? null,
     remoteAuthApiKey: query.remoteAuthApiKey ?? null,
     remoteAuthUserEmail: query.remoteAuthUserEmail ?? null,
   });
@@ -839,6 +840,12 @@ const isTimelinePrimaryCard = (message: SessionMessage): boolean => {
     message.metadata && typeof message.metadata === 'object'
       ? (message.metadata as Record<string, unknown>)
       : {};
+  if (
+    message.role === 'system' &&
+    (metadata.source === 'task_lifecycle' || metadata.source === 'task_message')
+  ) {
+    return true;
+  }
   if (
     metadata.fromTodoCompletedTool === true ||
     metadata.source === 'todo_completed' ||
@@ -1405,12 +1412,9 @@ export class ChatHistoryService {
       includeMessages = false,
       includeToolExecutions = false,
       includeHidden = false,
-      workspaceId,
       remoteAuthApiKey,
       remoteAuthUserEmail,
     } = query;
-    const normalizedWorkspaceId =
-      typeof workspaceId === 'string' && workspaceId.trim().length > 0 ? workspaceId.trim() : '';
     const normalizedRemoteAuthApiKey =
       typeof remoteAuthApiKey === 'string' && remoteAuthApiKey.trim().length > 0
         ? remoteAuthApiKey.trim().toLowerCase()
@@ -1434,7 +1438,6 @@ export class ChatHistoryService {
       await this.collectRecentSessionMetadataGroups(agentId, includeHidden, recentCandidateLimit)
     ).filter(metadataGroup =>
       this.matchesRecentMetadataFilters(metadataGroup, {
-        workspaceId: normalizedWorkspaceId,
         apiKeyFilter: normalizedRemoteAuthApiKey,
         userEmailFilter: normalizedRemoteAuthUserEmail,
       })
@@ -1826,7 +1829,8 @@ export class ChatHistoryService {
       typeof sessionContext?.recentPreviewLatestMessage === 'string'
         ? sessionContext.recentPreviewLatestMessage.trim()
         : '';
-    if (recentPreviewLatestMessage.length > 0) {
+    // A UI tool receipt can have a reason preview without any conversation message.
+    if (recentPreviewLatestMessage.length > 0 && sessionContext?.recentPreviewLatestKind !== 'reason') {
       return true;
     }
 
@@ -1928,20 +1932,10 @@ export class ChatHistoryService {
   private matchesRecentMetadataFilters(
     metadataGroup: RecentSessionMetadata[],
     filters: {
-      workspaceId: string;
       apiKeyFilter: string;
       userEmailFilter: string;
     }
   ): boolean {
-    if (filters.workspaceId) {
-      const workspaceMatches = metadataGroup.some(
-        metadata => metadata.workspaceId?.trim() === filters.workspaceId
-      );
-      if (!workspaceMatches) {
-        return false;
-      }
-    }
-
     if (!filters.apiKeyFilter && !filters.userEmailFilter) {
       return true;
     }
@@ -1986,7 +1980,7 @@ export class ChatHistoryService {
       isCompletionProofVerifierSessionId(conversation.id) ||
       isCompletionProofVerifierAgentId(conversation.agentId)
     ) {
-      return true;
+      return false;
     }
     const sessionContext =
       conversation.sessionContext && typeof conversation.sessionContext === 'object'
@@ -2235,7 +2229,7 @@ export class ChatHistoryService {
         entry =>
           entry.isDirectory() &&
           (includeHidden ||
-            (entry.name !== HIDDEN_SESSION_ID && !isCompletionProofVerifierSessionId(entry.name)))
+            entry.name !== HIDDEN_SESSION_ID)
       ),
       candidateLimit
     );
@@ -2256,7 +2250,7 @@ export class ChatHistoryService {
         }
         if (
           !includeHidden &&
-          (isHiddenAgentId(resolvedAgentId) || isCompletionProofVerifierAgentId(resolvedAgentId))
+          isHiddenAgentId(resolvedAgentId)
         ) {
           return null;
         }
@@ -2282,7 +2276,7 @@ export class ChatHistoryService {
             names.slice(start, start + 16).map(async name => {
               if (
                 !includeHidden &&
-                (name === HIDDEN_SESSION_ID || isCompletionProofVerifierSessionId(name))
+                name === HIDDEN_SESSION_ID
               )
                 return null;
               const metadata = await parseSessionDir(path.join(parent, name), name, owner);
@@ -2318,7 +2312,7 @@ export class ChatHistoryService {
       ? [agentId]
       : [...new Set([ROOT_AGENT_ID, ...registeredAgents.map(agent => agent.id)])];
     for (const ownerId of ownerIds) {
-      if (!includeHidden && (isHiddenAgentId(ownerId) || isCompletionProofVerifierAgentId(ownerId)))
+      if (!includeHidden && isHiddenAgentId(ownerId))
         continue;
       const ownedSessionsPath = this.storageManager.getFullFilePath(
         ['agents', ownerId, 'sessions'],
@@ -2332,8 +2326,7 @@ export class ChatHistoryService {
             entry =>
               entry.isDirectory() &&
               (includeHidden ||
-                (entry.name !== HIDDEN_SESSION_ID &&
-                  !isCompletionProofVerifierSessionId(entry.name)))
+                entry.name !== HIDDEN_SESSION_ID)
           ),
           candidateLimit
         );
@@ -2468,10 +2461,6 @@ export class ChatHistoryService {
         ? options.sessionConfig
         : await readSessionConfigAsync(sessionPath);
     const remoteAuth = normalizeRemoteAuthMetadata(sessionConfig?.remoteAuth);
-    const workspaceId =
-      typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim().length > 0
-        ? sessionConfig.workspaceId.trim()
-        : undefined;
     const taskId =
       typeof sessionConfig?.taskId === 'string' && sessionConfig.taskId.trim().length > 0
         ? sessionConfig.taskId.trim()
@@ -2515,7 +2504,6 @@ export class ChatHistoryService {
         hasTerminalData: false,
         hasToolUseData: false,
         hasConversationLog: hasSessionTimelineEntries(sessionPath),
-        ...(workspaceId ? { workspaceId } : {}),
         ...(remoteAuth ? { remoteAuth } : {}),
       };
     }
@@ -2563,7 +2551,6 @@ export class ChatHistoryService {
       hasTerminalData: terminalExists,
       hasToolUseData: toolUseExists,
       hasConversationLog: conversationExists,
-      ...(workspaceId ? { workspaceId } : {}),
       ...(remoteAuth ? { remoteAuth } : {}),
     };
   }
@@ -2863,7 +2850,6 @@ export class ChatHistoryService {
           : {}),
         ...(todoSummaryContext ? { todoSummary: todoSummaryContext } : {}),
         ...(agentVersion ? { agentVersion } : {}),
-        ...(extractedInfo.workspaceId ? { workspaceId: extractedInfo.workspaceId } : {}),
         ...(extractedInfo.defaultStarred ? { defaultStarred: true } : {}),
         ...(extractedInfo.taskId ? { taskId: extractedInfo.taskId } : {}),
         ...(extractedInfo.ticketId ? { ticketId: extractedInfo.ticketId } : {}),
@@ -3449,12 +3435,32 @@ export class ChatHistoryService {
       pausedAction = null;
     }
 
+    if (hasApprovalCandidate && !sessionWasFinalized) {
+      await this.pausedToolService.rehydratePendingApprovalsForSession(sessionId);
+    }
+    const pendingApprovals = sessionWasFinalized
+      ? []
+      : this.pausedToolService
+          .getSessionPendingApprovals(sessionId)
+          .filter(
+            approval =>
+              approval.agentId === agentId &&
+              !resolvedApprovalTargetIds.has(approval.id) &&
+              !supersededPendingApprovalIds.has(approval.id)
+          );
+    if (
+      isNativeApprovalPausedAction(pausedAction) &&
+      !pendingApprovals.some(approval => approval.id === pausedAction.id)
+    ) {
+      pendingApprovals.push(pausedAction);
+    }
+
     if (allToolExecutions.length > 0) {
-      const activePendingApprovalId = pausedAction?.id ?? null;
+      const activePendingApprovalIds = new Set(pendingApprovals.map(approval => approval.id));
       const normalizeHistoricalApprovalState = (
         execution: ToolExecutionRecord
       ): ToolExecutionRecord => {
-        const isActivePendingApproval = activePendingApprovalId === execution.id;
+        const isActivePendingApproval = activePendingApprovalIds.has(execution.id);
         if (isActivePendingApproval) {
           return execution;
         }
@@ -3745,7 +3751,6 @@ ${toolsList}
         : {}),
       ...(todoSummaryContext ? { todoSummary: todoSummaryContext } : {}),
       ...(agentVersion ? { agentVersion } : {}),
-      ...(extractedInfo.workspaceId ? { workspaceId: extractedInfo.workspaceId } : {}),
       ...(extractedInfo.defaultStarred ? { defaultStarred: true } : {}),
       ...(taskId ? { taskId } : {}),
       ...(ticketId ? { ticketId } : {}),
@@ -3797,6 +3802,7 @@ ${toolsList}
       messages,
       toolExecutions,
       pausedAction,
+      pendingApprovals,
       sessionContext,
       liveStreamSnapshots:
         Object.keys(liveStreamSnapshots).length > 0 ? liveStreamSnapshots : undefined,
@@ -3988,7 +3994,7 @@ ${toolsList}
             limit: options.readLimit,
             predicate: entry =>
               entry.role === 'tool' &&
-              (!this.isConversationEntryHidden(entry) ||
+              (!this.isDuplicateHistoryReplay(entry) ||
                 isUserFacingSystemResponse(entry as ConversationLogEntry)),
           })
         : await this.readSessionTimelineEntries(sessionPath);
@@ -4017,11 +4023,6 @@ ${toolsList}
             | undefined;
           const provider = (entryMetadata?.provider || '').toLowerCase();
           const entryToolName = entry.tool_name || entry.toolName || 'unknown';
-          const forceVisible = isUserFacingSystemResponse(entry);
-          if (forceVisible && entryMetadata) {
-            delete entryMetadata.hiddenFromConversation;
-            delete entryMetadata.hidden_from_conversation;
-          }
           const isPendingApproval = entry.content === 'PENDING_APPROVAL';
           const isPendingExecution =
             entry.content === 'PENDING_EXECUTION' || entryMetadata?.isExecuting === true;
@@ -4064,13 +4065,6 @@ ${toolsList}
             approvalStatus: approvalStatus || (isPendingApproval ? 'pending' : undefined),
             requiresApproval: requiresApprovalFlag,
           };
-          const entryHidden = this.isConversationEntryHidden(entry);
-          const hiddenFromConversation =
-            !forceVisible &&
-            (entryHidden || (entryMetadata?.excludeFromLLM === true ? true : false));
-          if (hiddenFromConversation) {
-            continue;
-          }
 
           const structuredContent =
             entry.content && typeof entry.content === 'object' && !Array.isArray(entry.content)
@@ -4592,7 +4586,7 @@ ${toolsList}
 
     const isDisplayableHiddenUserEntry = (entry: ConversationLogEntry): boolean =>
       entry.role === 'user' &&
-      this.isConversationEntryHidden(entry) &&
+      this.isDuplicateHistoryReplay(entry) &&
       this.resolveDisplayHiddenUserRequestText(entry).trim().length > 0;
 
     const isVisibleProjectedMessageEntry = (entry: ConversationLogEntry): boolean => {
@@ -4602,21 +4596,27 @@ ${toolsList}
       if (this.extractCompletedSpeakText(entry) !== null) {
         return true;
       }
-      if (this.isConversationEntryHidden(entry)) {
+      if (this.isDuplicateHistoryReplay(entry)) {
         return isDisplayableHiddenUserEntry(entry);
       }
       if (entry.role === 'tool') {
-        return false;
+        return Boolean(projectTaskMessageTimelineEntry(entry, sessionId, agentId));
       }
       if (entry.role === 'assistant') {
         return sanitizeRecoveryScaffoldContent(entry.content ?? '').trim().length > 0;
       }
       if (entry.role === 'user') {
-        return sanitizeInternalTaskUserMessage(entry.content ?? '').trim().length > 0;
+        return (entry.content ?? '').trim().length > 0;
       }
       return true;
     };
     const isPrimaryTimelineLogEntry = (entry: ConversationLogEntry): boolean => {
+      if (
+        !this.isDuplicateHistoryReplay(entry) &&
+        projectTaskMessageTimelineEntry(entry, sessionId, agentId)
+      ) {
+        return true;
+      }
       if (this.extractCompletedSpeakText(entry) !== null) {
         return true;
       }
@@ -4624,6 +4624,9 @@ ${toolsList}
         return false;
       }
       if (entry.role === 'user') {
+        return true;
+      }
+      if (entry.role === 'system' && entry.metadata?.source === 'task_lifecycle') {
         return true;
       }
       if (entry.role !== 'assistant') {
@@ -4674,7 +4677,7 @@ ${toolsList}
         : timelineEntries.some(
             entry =>
               entry.role === 'user' &&
-              (!this.isConversationEntryHidden(entry) || isDisplayableHiddenUserEntry(entry))
+              (!this.isDuplicateHistoryReplay(entry) || isDisplayableHiddenUserEntry(entry))
           );
 
     for (const entry of timelineEntries) {
@@ -4683,6 +4686,13 @@ ${toolsList}
         // Keep the append-only source intact, but never project that orchestration prompt into UI.
         // The actual follow-up was persisted separately and remains visible.
         if (isSyntheticChatHistoryReplay(entry)) {
+          continue;
+        }
+        const taskMessage = !this.isDuplicateHistoryReplay(entry)
+          ? projectTaskMessageTimelineEntry(entry, sessionId, agentId)
+          : undefined;
+        if (taskMessage) {
+          messages.push(taskMessage);
           continue;
         }
         const speakContent = this.extractCompletedSpeakText(entry);
@@ -4717,7 +4727,7 @@ ${toolsList}
           });
           continue;
         }
-        if (this.isConversationEntryHidden(entry) && entry.role === 'user') {
+        if (this.isDuplicateHistoryReplay(entry) && entry.role === 'user') {
           const displayContent = this.resolveDisplayHiddenUserRequestText(entry);
           if (!displayContent) {
             continue;
@@ -4738,14 +4748,14 @@ ${toolsList}
           });
           continue;
         }
-        if (entry.role === 'tool' || this.isConversationEntryHidden(entry)) {
+        if (entry.role === 'tool' || this.isDuplicateHistoryReplay(entry)) {
           continue;
         }
         const content =
           entry.role === 'assistant'
             ? sanitizeRecoveryScaffoldContent(entry.content ?? '')
             : entry.role === 'user'
-              ? sanitizeInternalTaskUserMessage(entry.content ?? '')
+              ? entry.content ?? ''
               : entry.content;
         if (
           (entry.role === 'assistant' || entry.role === 'user') &&
@@ -5317,18 +5327,12 @@ ${toolsList}
     providerSettings?: ProviderModelSettings
   ): { title: string; source: 'first_message' | 'external_mcp' | 'tool' | 'session_id' } {
     for (const message of messages) {
-      if (message.role !== 'user') {
+      if (message.role !== 'user' || message.metadata?.source === 'tool_rejection_reason') {
         continue;
       }
       const taskTitle = this.extractTaskTitleFromMessage(message.content);
       if (taskTitle) {
         return { title: taskTitle, source: 'first_message' };
-      }
-    }
-
-    for (const message of messages) {
-      if (message.role !== 'user') {
-        continue;
       }
       const inferredTitle = this.buildTitleFromUserMessage(message.content);
       if (inferredTitle) {
@@ -5362,31 +5366,7 @@ ${toolsList}
   }
 
   private isGenericConversationTitle(title?: string | null): boolean {
-    const normalized = title?.trim() ?? '';
-    if (!normalized) {
-      return true;
-    }
-    const lower = normalized.toLowerCase();
-    if (
-      lower === 'session' ||
-      lower === 'untitled' ||
-      lower === 'untitled task' ||
-      lower === 'untitled chat' ||
-      lower === 'chat' ||
-      lower === 'new chat' ||
-      lower === 'chat session task' ||
-      lower === 'active session' ||
-      lower.startsWith('chat with ') ||
-      /^(?:continue\b|resume on the\b|you are continuing\b|acknowledge this continuation\b|continuation-e2e-)/i.test(
-        normalized
-      )
-    ) {
-      return true;
-    }
-    return (
-      /^session\s+[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i.test(normalized) ||
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(normalized)
-    );
+    return isGenericSessionTitle(title);
   }
 
   private extractTaskTitleFromMessage(content: string | null | undefined): string | null {
@@ -5640,6 +5620,7 @@ ${toolsList}
       let lastMessageActivityMs: number | null = null;
       let latestAssistantResponse: LightweightPreviewCandidate | null = null;
       let latestAssistantThought: LightweightPreviewCandidate | null = null;
+      let suppressAssistantPostscript = false;
 
       const pickLatestPreviewCandidate = (
         existing: LightweightPreviewCandidate | null,
@@ -5656,7 +5637,7 @@ ${toolsList}
 
       for (const entry of timelineEntries) {
         try {
-          const entryHidden = this.isConversationEntryHidden(entry);
+          const entryHidden = this.isDuplicateHistoryReplay(entry);
           const timestampMs = Date.parse(entry.timestamp);
           if ((entry.role === 'user' || entry.role === 'assistant') && !entryHidden) {
             if (
@@ -5668,11 +5649,12 @@ ${toolsList}
           }
           if (entry.role === 'user') {
             if (entryHidden && !canProjectHiddenTaskLaunch(entry)) continue;
-            if (!taskTitle) {
+            const canUseForTitle = entry.metadata?.source !== 'tool_rejection_reason';
+            if (!taskTitle && !firstUserMessage && canUseForTitle) {
               taskTitle = this.extractTaskTitleFromMessage(entry.content);
             }
             if (entryHidden) {
-              if (!firstUserMessage) {
+              if (!firstUserMessage && canUseForTitle) {
                 const displayText = this.resolveDisplayHiddenUserRequestText(entry);
                 if (displayText && this.buildTitleFromUserMessage(displayText)) {
                   firstUserMessage = this.normalizePreviewSnippet(displayText);
@@ -5682,7 +5664,8 @@ ${toolsList}
             }
             messageCount += 1;
             hasUserMessage = true;
-            if (!firstUserMessage) {
+            suppressAssistantPostscript = false;
+            if (!firstUserMessage && canUseForTitle) {
               const text = this.normalizePreviewSnippet(entry.content);
               if (text && this.buildTitleFromUserMessage(text)) {
                 firstUserMessage = text;
@@ -5710,6 +5693,11 @@ ${toolsList}
             const messageType = providerMessageType(entry.role, metadata)?.trim() ?? '';
             const normalizedMessageType = messageType.toLowerCase();
             const isThought = normalizedMessageType === 'thought';
+            // A provider's closing thought after the audited reply is a duplicate. New user
+            // or visible tool activity below starts useful work again and lifts this guard.
+            if (isThought && suppressAssistantPostscript) {
+              continue;
+            }
             const candidate: LightweightPreviewCandidate = {
               text,
               timestamp: Number.isFinite(timestampMs) ? timestampMs : Number.NEGATIVE_INFINITY,
@@ -5767,6 +5755,7 @@ ${toolsList}
                 kind: 'respond_to_user',
                 isReasoning: false,
               });
+              suppressAssistantPostscript = true;
             }
             if (entryHidden) {
               continue;
@@ -5804,6 +5793,7 @@ ${toolsList}
                       : null
             );
             if (toolReason) {
+              suppressAssistantPostscript = false;
               latestAssistantThought = pickLatestPreviewCandidate(latestAssistantThought, {
                 text: toolReason,
                 timestamp: Number.isFinite(timestampMs) ? timestampMs : Number.NEGATIVE_INFINITY,
@@ -5820,7 +5810,11 @@ ${toolsList}
         hasToolErrorWithoutId ||
         Array.from(visibleToolsById.values()).some(record => record.isError);
       const totalToolCalls = visibleToolsById.size + visibleToolLineCountWithoutId;
-      const latestPreviewCandidate = latestAssistantResponse ?? latestAssistantThought;
+      // Responses (including provider errors) must not pin the preview over newer work.
+      const latestPreviewCandidate = pickLatestPreviewCandidate(
+        latestAssistantThought,
+        latestAssistantResponse
+      );
       return {
         firstUserMessage,
         taskTitle,
@@ -6017,10 +6011,6 @@ ${toolsList}
       pickNonEmptyString(sessionMetadata?.requestedByEmail) ??
       pickNonEmptyString(remoteAuth?.userEmail);
     const requestedByEmail = requestedByEmailRaw?.toLowerCase();
-    const workspaceId =
-      typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim().length > 0
-        ? sessionConfig.workspaceId.trim()
-        : undefined;
     const taskId =
       typeof sessionConfig?.taskId === 'string' && sessionConfig.taskId.trim().length > 0
         ? sessionConfig.taskId.trim()
@@ -6130,7 +6120,6 @@ ${toolsList}
             ...(visionModel ? { visionModel } : {}),
           },
           ...(agentVersion ? { agentVersion } : {}),
-          ...(workspaceId ? { workspaceId } : {}),
           ...(taskId ? { taskId } : {}),
           ...(ticketId ? { ticketId } : {}),
           ...(ticketNumber ? { ticketNumber } : {}),
@@ -6216,7 +6205,6 @@ ${toolsList}
                   visionProvider,
                   visionModel,
                 },
-                ...(workspaceId ? { workspaceId } : {}),
                 ...(taskId ? { taskId } : {}),
                 ...(ticketId ? { ticketId } : {}),
                 ...(ticketNumber ? { ticketNumber } : {}),
@@ -6264,7 +6252,6 @@ ${toolsList}
               ...(visionProvider ? { visionProvider } : {}),
               ...(visionModel ? { visionModel } : {}),
             },
-            ...(workspaceId ? { workspaceId } : {}),
             ...(taskId ? { taskId } : {}),
             ...(ticketId ? { ticketId } : {}),
             ...(ticketNumber ? { ticketNumber } : {}),
@@ -6311,7 +6298,6 @@ ${toolsList}
         ...(visionProvider ? { visionProvider } : {}),
         ...(visionModel ? { visionModel } : {}),
       },
-      ...(workspaceId ? { workspaceId } : {}),
       ...(taskId ? { taskId } : {}),
       ...(ticketId ? { ticketId } : {}),
       ...(ticketNumber ? { ticketNumber } : {}),
@@ -6743,12 +6729,6 @@ ${toolsList}
         ? ({ ...(message.metadata as Record<string, unknown>) } as Record<string, unknown>)
         : {};
     const isProviderRecovery = baseMetadata.source === 'task_provider_recovery';
-    const hiddenFromConversation =
-      (baseMetadata as any)?.hidden_from_conversation === true ||
-      (baseMetadata as any)?.hiddenFromConversation === true ||
-      isProviderRecovery;
-    delete (baseMetadata as any).hidden_from_conversation;
-    delete (baseMetadata as any).hiddenFromConversation;
 
     const isQueuedUserMessage =
       baseMetadata.source === 'queued_user_message' ||
@@ -6771,7 +6751,6 @@ ${toolsList}
         ...(baseMetadata.source ? {} : { source: 'user_interaction' }),
         excludeFromLLM, // Allow queued user messages into LLM context by default
       },
-      hiddenFromConversation: hiddenFromConversation ? true : undefined,
     };
 
     const persistedMessage = appendSessionTimelineEntry(sessionPath, {
@@ -6785,8 +6764,7 @@ ${toolsList}
         50
       )}...`
     );
-    if (!hiddenFromConversation) {
-      emitEventToSession(sessionId, {
+    emitEventToSession(sessionId, {
         type: 'message_added',
         sessionId,
         agentId,
@@ -6798,6 +6776,7 @@ ${toolsList}
           },
         },
       });
+    if (!isProviderRecovery) {
       void this.taskService
         .applyChatSessionTaskLifecycleEvent(sessionId, 'user_message', message.content)
         .catch(error => {
@@ -6806,34 +6785,8 @@ ${toolsList}
     }
   }
 
-  private isConversationEntryHidden(entry: ConversationLogEntry): boolean {
-    if (!entry) {
-      return false;
-    }
-    // Check both snake_case and camelCase at entry level
-    if (entry.hidden_from_conversation === true || entry.hiddenFromConversation === true) {
-      return true;
-    }
-    const metadata =
-      entry.metadata && typeof entry.metadata === 'object'
-        ? (entry.metadata as Record<string, unknown>)
-        : undefined;
-    if (metadata) {
-      if ((metadata as any).hidden_from_conversation === true) {
-        return true;
-      }
-      if ((metadata as any).hiddenFromConversation === true) {
-        return true;
-      }
-      if ((metadata as any).completionProofFollowUp === true) {
-        return true;
-      }
-    }
-    const content = typeof entry.content === 'string' ? entry.content : '';
-    if (content.toLowerCase().includes('the completion proof for this')) {
-      return true;
-    }
-    return false;
+  private isDuplicateHistoryReplay(entry: ConversationLogEntry): boolean {
+    return isSyntheticChatHistoryReplay(entry);
   }
 
   private extractCompletedRespondToUserText(entry: ConversationLogEntry): string | null {
@@ -7035,36 +6988,30 @@ export async function updateSessionTitle(
 
   try {
     const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-    let config: SessionConfigPayload = {};
-    try {
-      const raw = await fs.promises.readFile(configPath, 'utf-8');
-      config = JSON.parse(raw) as SessionConfigPayload;
-    } catch {
-      config = {};
-    }
-
-    const existingTitle =
-      typeof config.title === 'string' ? stripPastedTags(config.title).trim() : '';
-    if (config.titleSource === 'user' && existingTitle) {
-      return existingTitle;
-    }
-    if (
-      existingTitle &&
-      isContinuationSessionTitle(trimmedTitle) &&
-      !isContinuationSessionTitle(existingTitle)
-    ) {
-      return existingTitle;
-    }
-
-    const now = new Date().toISOString();
-    config.title = trimmedTitle;
-    config.titleSource = 'agent';
-    config.updatedAt = now;
-    if (!config.createdAt) config.createdAt = now;
-
     await fs.promises.mkdir(sessionPath, { recursive: true });
-    await writeSessionConfigFile(configPath, config);
-    return trimmedTitle;
+    // Establish an initial title, then preserve it across resumed provider turns.
+    // Read the decision under the config queue so a concurrent rename wins.
+    await ensureSessionConfigFile(configPath, {}, () => ({}));
+    let appliedTitle = trimmedTitle;
+    await patchSessionConfigFile(configPath, current => {
+      const existingTitle =
+        typeof current.title === 'string' ? stripPastedTags(current.title).trim() : '';
+      if (
+        existingTitle &&
+        (current.titleSource === 'user' || !isGenericSessionTitle(existingTitle))
+      ) {
+        appliedTitle = existingTitle;
+        return null;
+      }
+      const now = new Date().toISOString();
+      return {
+        title: trimmedTitle,
+        titleSource: 'agent',
+        updatedAt: now,
+        ...(!current.createdAt ? { createdAt: now } : {}),
+      };
+    });
+    return appliedTitle;
   } catch (error) {
     console.warn('[SessionConfig] Failed to update session title:', error);
     return null;

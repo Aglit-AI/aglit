@@ -17,7 +17,6 @@ import { runtimeAPI } from '../api/runtime-api';
 import {
   getRemoteDeviceId,
   getRemoteSessionClientId,
-  getRemoteWorkspaceIdFromLocation,
   resolveWorkspaceIconUrl,
   setPublicChatAuthSessionId,
   setRemoteUserEmail,
@@ -26,7 +25,6 @@ import { getVanityBrandingForHostname } from '../config/vanityBranding';
 import { applyRemoteResolvedContextPayload } from '../stores/remoteResolvedContextStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import {
-  getPersistedWorkspaceAccess,
   useWorkspaceAccessStore,
 } from '../stores/workspaceAccessStore';
 import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
@@ -228,12 +226,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     });
   }, []);
 
-  const workspaceId = useMemo(() => {
-    if (userGlobal || typeof window === 'undefined') {
-      return null;
-    }
-    return getRemoteWorkspaceIdFromLocation();
-  }, [userGlobal]);
   const deviceId = useMemo(() => {
     if (userGlobal || typeof window === 'undefined') {
       return null;
@@ -253,25 +245,15 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         >)
       : null;
   }, []);
-  const persistedWorkspaceAccess = useMemo(
-    () => getPersistedWorkspaceAccess(workspaceId),
-    [workspaceId]
-  );
   const workspaceAccessHint = useMemo(() => {
-    const activeAccess =
-      activeWorkspaceAccess && activeWorkspaceAccess.workspaceId === workspaceId
-        ? activeWorkspaceAccess
-        : null;
+    const activeAccess = activeWorkspaceAccess;
     const fallbackAccess =
-      remoteResolvedContext &&
-      typeof remoteResolvedContext.workspaceId === 'string' &&
-      remoteResolvedContext.workspaceId.trim() === workspaceId
+      remoteResolvedContext
         ? ({
-            workspaceId: remoteResolvedContext.workspaceId,
             slug:
               remoteResolvedContext.slug ||
               remoteResolvedContext.displayName ||
-              remoteResolvedContext.workspaceId,
+              'Team',
             displayName: remoteResolvedContext.displayName,
             companyName: remoteResolvedContext.companyName,
             organizationName: remoteResolvedContext.organizationName,
@@ -286,8 +268,8 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
             primaryAssistantExamplePhrases: remoteResolvedContext.resolvedAgentExamplePhrases,
           } as Partial<WorkspaceAccessPayload>)
         : null;
-    return activeAccess ?? fallbackAccess ?? persistedWorkspaceAccess;
-  }, [activeWorkspaceAccess, persistedWorkspaceAccess, remoteResolvedContext, workspaceId]);
+    return activeAccess ?? fallbackAccess;
+  }, [activeWorkspaceAccess, remoteResolvedContext]);
   const vanityBrandingHint = useMemo(() => {
     if (typeof window === 'undefined') {
       return null;
@@ -335,8 +317,8 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     return [];
   }, [publicLoginHint, vanityBrandingHint, workspaceAccessHint]);
   const isRemoteScopedLink = useMemo(
-    () => Boolean(workspaceId || vanityBrandingHint),
-    [vanityBrandingHint, workspaceId]
+    () => Boolean(remoteResolvedContext || vanityBrandingHint),
+    [vanityBrandingHint, remoteResolvedContext]
   );
   const companyScopedEmailDomainHint = useMemo(() => {
     const explicitDomainPattern = resolvedAllowedEmailPatterns
@@ -404,7 +386,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     ) {
       raw = workspaceAccessHint.companyLogoUrl;
     }
-    const normalizedWorkspaceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
     if (typeof raw !== 'string' || raw.trim().length === 0) {
       return DEFAULT_REMOTE_COMPANY_LOGO_SRC;
     }
@@ -416,14 +397,13 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       return DEFAULT_REMOTE_COMPANY_LOGO_SRC;
     }
     if (
-      normalizedWorkspaceId &&
       !/^https?:\/\//i.test(trimmedRaw) &&
       !trimmedRaw.startsWith('/') &&
       !trimmedRaw.startsWith('./') &&
       !trimmedRaw.startsWith('../')
     ) {
       return (
-        resolveWorkspaceIconUrl(normalizedWorkspaceId, trimmedRaw) ??
+        resolveWorkspaceIconUrl(undefined, trimmedRaw) ??
         DEFAULT_REMOTE_COMPANY_LOGO_SRC
       );
     }
@@ -432,18 +412,12 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     }
     if (trimmedRaw.startsWith('/')) {
       return (
-        resolveWorkspaceIconUrl(normalizedWorkspaceId || undefined, trimmedRaw) ??
-        DEFAULT_REMOTE_COMPANY_LOGO_SRC
-      );
-    }
-    if (normalizedWorkspaceId) {
-      return (
-        resolveWorkspaceIconUrl(normalizedWorkspaceId, trimmedRaw) ??
+        resolveWorkspaceIconUrl(undefined, trimmedRaw) ??
         DEFAULT_REMOTE_COMPANY_LOGO_SRC
       );
     }
     return DEFAULT_REMOTE_COMPANY_LOGO_SRC;
-  }, [publicLoginHint, vanityBrandingHint, workspaceAccessHint, workspaceId]);
+  }, [publicLoginHint, vanityBrandingHint, workspaceAccessHint]);
 
   const requestEmailCode = useCallback(
     async (rawEmail: string): Promise<EmailLoginDialogRequestCodeResult> => {
@@ -468,7 +442,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         };
       }
     },
-    [deviceId, validateCompanyScopedEmail, workspaceId]
+    [validateCompanyScopedEmail]
   );
 
   const verifyEmailCode = useCallback(
@@ -509,7 +483,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         };
       }
 
-      if (!workspaceId && !deviceId) {
+      if (!deviceId) {
         setRemoteUserEmail(normalizedEmail);
         return {
           ok: true,
@@ -528,7 +502,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
           logPrefix: '[CompanyEmailLoginDialog]',
           request: async authBody => {
             const authenticateResult = await authenticateRemoteSurface({
-              workspaceId,
               deviceId,
               includeRemoteSessionToken: false,
               headers: deviceId
@@ -539,7 +512,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
                 : { 'X-Aglit-User-Email': normalizedEmail },
               body: {
                 ...authBody,
-                ...(workspaceId ? { workspaceId } : {}),
                 ...(deviceId ? { deviceId } : {}),
               },
             });
@@ -600,7 +572,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         authenticated: payload?.authenticated === true,
         authenticatedEmail:
           typeof payload?.authenticatedEmail === 'string' ? payload.authenticatedEmail : undefined,
-        workspaceId: typeof payload?.workspaceId === 'string' ? payload.workspaceId : undefined,
         resolvedAgentId:
           typeof payload?.resolvedAgentId === 'string' ? payload.resolvedAgentId : undefined,
         resolvedAgentName:
@@ -625,7 +596,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       resolvedCompanyName,
       setActiveWorkspaceAccess,
       validateCompanyScopedEmail,
-      workspaceId,
     ]
   );
 

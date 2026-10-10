@@ -2,7 +2,6 @@ export const REMOTE_DEVICE_REACHABLE_EVENT = 'aglit:remote-device-reachable';
 
 export type RemoteDeviceReachableEventDetail = {
   deviceId: string | null;
-  workspaceId: string | null;
   source: 'desktop-video';
 };
 
@@ -15,7 +14,7 @@ export const reportRemoteDeviceReachable = (
   if (typeof window === 'undefined') {
     return;
   }
-  const scopeKey = `${detail.deviceId ?? ''}:${detail.workspaceId ?? ''}:${detail.source}`;
+  const scopeKey = `${detail.deviceId ?? ''}:${detail.source}`;
   const now = Date.now();
   const lastReportedAt = lastReachableEventAtByScope.get(scopeKey) ?? 0;
   if (now - lastReportedAt < REACHABLE_EVENT_MIN_INTERVAL_MS) {

@@ -24,7 +24,6 @@ export type EmployeeTaskContinuationScope = {
   employeeId: string;
   sourceDeviceId: string;
   targetDeviceId: string;
-  workspaceId: string;
   agentId: string;
   managerSessionId: string;
   employeeTaskId: string;
@@ -34,6 +33,41 @@ export type EmployeeTaskContinuationScope = {
 };
 
 export const MAX_EMPLOYEE_FILE_TRANSFER_BYTES = 1024 * 1024 * 1024;
+/** Only owner-installed workspace assignments can enroll employee signing keys. */
+export function employeeTeamPublicKeys(
+  assignments: readonly EmployeeDeviceAssignment[]
+): ReadonlyMap<string, string> {
+  const keys = new Map<string, string>();
+  const devices = new Set<string>();
+  const employees = new Set<string>();
+  const publicKeys = new Set<string>();
+  for (const assignment of assignments) {
+    if (
+      !assignment.primaryLaptopDeviceId ||
+      devices.has(assignment.primaryLaptopDeviceId) ||
+      !assignment.employeeId ||
+      employees.has(assignment.employeeId)
+    ) {
+      throw new Error('Employee team identities must be unique');
+    }
+    devices.add(assignment.primaryLaptopDeviceId);
+    employees.add(assignment.employeeId);
+    if (assignment.primaryLaptopPublicKey === undefined) continue;
+    const key = assignment.primaryLaptopPublicKey;
+    if (
+      typeof key !== 'string' ||
+      !/^-----BEGIN PUBLIC KEY-----[\s\S]+-----END PUBLIC KEY-----\s*$/.test(key)
+    ) {
+      throw new Error('Employee team requires an enrolled public key');
+    }
+    const normalized = key.replace(/\s/g, '');
+    if (publicKeys.has(normalized)) throw new Error('Employee devices must have distinct keys');
+    publicKeys.add(normalized);
+    keys.set(assignment.primaryLaptopDeviceId, key);
+  }
+  return keys;
+}
+
 export const isEmployeeDelegationId = (value: unknown): value is string =>
   typeof value === 'string' &&
   value.length <= 256 &&
@@ -86,7 +120,7 @@ function exact(
   optional: readonly string[] = [],
   fieldPath = '$'
 ): Record<string, unknown> {
-  const parsed = record(value, fieldPath);
+  const { workspaceId: _retiredWorkspaceId, workspace_id: _retiredWorkspaceSelector, ...parsed } = record(value, fieldPath);
   const missing = required.find(key => !Object.prototype.hasOwnProperty.call(parsed, key));
   if (missing)
     throw new EmployeeDelegationValidationError(
@@ -114,7 +148,6 @@ export function parseEmployeeCapacityRequest(value: unknown): EmployeeCapacityRe
     'employeeId',
     'sourceDeviceId',
     'targetDeviceId',
-    'workspaceId',
     'agentId',
     'requestId',
   ];
@@ -183,19 +216,16 @@ export function parseEmployeeTaskDiscoveryRequest(value: unknown): EmployeeTaskD
 export function isEmployeeTaskDiscoveryAuthorized(
   scope: EmployeeCapacityScope,
   assignments: readonly EmployeeDeviceAssignment[],
-  catalog: RegisteredDeviceCatalog
+  _catalog?: RegisteredDeviceCatalog
 ): boolean {
   const sources = assignments.filter(entry => entry.primaryLaptopDeviceId === scope.sourceDeviceId);
   const targets = assignments.filter(entry => entry.employeeId === scope.employeeId);
   if (sources.length !== 1 || targets.length !== 1) return false;
   const target = targets[0];
-  if (
-    target.primaryLaptopDeviceId !== scope.targetDeviceId ||
-    target.agentId !== scope.agentId
-  )
+  if (target.primaryLaptopDeviceId !== scope.targetDeviceId || target.agentId !== scope.agentId)
     return false;
-  // The reviewed workspace roster permits cross-reporting-team read coordination.
-  return employeeDevicesAreAssignedLaptops(scope, catalog);
+  // Callers supply the roster selected from explicit squad membership before verifying the signer.
+  return true;
 }
 
 export function parseEmployeeTaskContinuationRequest(value: unknown): {
@@ -210,7 +240,6 @@ export function parseEmployeeTaskContinuationRequest(value: unknown): {
     'employeeId',
     'sourceDeviceId',
     'targetDeviceId',
-    'workspaceId',
     'agentId',
     'managerSessionId',
     'employeeTaskId',
@@ -233,7 +262,6 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
     'employeeId',
     'sourceDeviceId',
     'targetDeviceId',
-    'workspaceId',
     'agentId',
     'originSessionId',
     'employeeTaskId',
@@ -283,7 +311,7 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
   if (parsed.senderOrigin !== undefined) {
     const origin = exact(
       parsed.senderOrigin,
-      ['kind', 'title', 'agentId', 'sessionId', 'deviceId', 'workspaceId'],
+      ['kind', 'title', 'agentId', 'sessionId', 'deviceId'],
       ['taskId', 'ticketId'],
       '$.delegation.senderOrigin'
     );
@@ -292,11 +320,10 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
       typeof origin.title !== 'string' ||
       !origin.title.trim() ||
       origin.title.length > 300 ||
-      ['agentId', 'sessionId', 'deviceId', 'workspaceId'].some(
+      ['agentId', 'sessionId', 'deviceId'].some(
         key => !isEmployeeDelegationId(origin[key])
       ) ||
       origin.deviceId !== parsed.sourceDeviceId ||
-      origin.workspaceId !== parsed.workspaceId ||
       (origin.taskId !== undefined && !isEmployeeDelegationId(origin.taskId)) ||
       (origin.ticketId !== undefined &&
         (typeof origin.ticketId !== 'string' || origin.ticketId.length > 100))
@@ -307,6 +334,7 @@ export function parseEmployeeTaskDelegation(value: unknown): EmployeeTaskDelegat
         '$.delegation.senderOrigin'
       );
     }
+    parsed.senderOrigin = origin;
   }
   if (
     hasTicket &&
@@ -378,7 +406,7 @@ export function assertEmployeeTaskArguments(
     list_pending_approvals: ['task_id', 'session_id', 'limit'],
     approve_pending_tool: ['task_id', 'session_id', 'tool_execution_id', 'reason'],
     reject_pending_tool: ['task_id', 'session_id', 'tool_execution_id', 'reason'],
-    update: ['taskId', 'name', 'description', 'status', 'priority', 'complexity', 'parentTaskId'],
+    update: ['taskId', 'name', 'description', 'status', 'priority', 'complexity', 'parentTaskId', 'cycle_start_date'],
     resume: ['task_id', 'run_id'],
     pause_until: ['task_id', 'run_id', 'session_id', 'reason', 'condition', 'resource'],
     continue: [
@@ -407,11 +435,12 @@ export function assertEmployeeTaskArguments(
     'approve_pending_tool',
     'reject_pending_tool',
   ].includes(action);
-  const workspaceField = snakeScope ? 'workspace_id' : 'workspaceId';
   const allowed = [
     'action',
-    ...(action === 'pause_until' ? [] : [workspaceField]),
     'x_aglit_ai_tool_reason',
+    'x_aglit_ai_risk_score',
+    'x_aglit_ai_approval_request',
+    'x_aglit_ai_tool_approval_image',
     ...fields[action],
   ];
   if (Object.keys(args).some(key => !allowed.includes(key)))
@@ -419,12 +448,6 @@ export function assertEmployeeTaskArguments(
       'Unsupported delegated task arguments',
       'unknown_field',
       '$.params.arguments.*'
-    );
-  if (args[workspaceField] !== undefined && args[workspaceField] !== scope.workspaceId)
-    throw new EmployeeDelegationValidationError(
-      'Delegated workspace mismatch',
-      'scope_mismatch',
-      `$.params.arguments.${workspaceField}`
     );
   if (action !== 'create' && args[snakeScope ? 'task_id' : 'taskId'] !== scope.employeeTaskId)
     throw new EmployeeDelegationValidationError(
@@ -478,17 +501,31 @@ export function assertEmployeeTaskArguments(
   }
   if (
     action === 'update' &&
-    ((args.status !== undefined && args.status !== 'paused') ||
+    args.cycle_start_date !== undefined &&
+    args.cycle_start_date !== null &&
+    (typeof args.cycle_start_date !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(args.cycle_start_date) ||
+      !Number.isFinite(Date.parse(`${args.cycle_start_date}T00:00:00Z`)) ||
+      new Date(`${args.cycle_start_date}T00:00:00Z`).toISOString().slice(0, 10) !== args.cycle_start_date)
+  )
+    throw new EmployeeDelegationValidationError(
+      'Invalid planning cycle date',
+      'invalid_value',
+      '$.params.arguments.cycle_start_date'
+    );
+  if (
+    action === 'update' &&
+    ((args.status !== undefined &&
+      !['draft', 'active', 'paused', 'completed'].includes(String(args.status))) ||
       (args.status === undefined &&
         args.priority === undefined &&
         args.complexity === undefined &&
         args.name === undefined &&
         args.description === undefined &&
-        args.parentTaskId === undefined))
+        args.parentTaskId === undefined &&
+        args.cycle_start_date === undefined))
   )
-    throw new Error(
-      'Only task name, description, priority, complexity, project association, or pause may be updated by the manager'
-    );
+    throw new Error('Provide a valid task status or task update');
 }
 export function parseEmployeeTaskRequest(value: unknown): EmployeeTaskRequest {
   const parsed = exact(value, ['method', 'params', 'delegation']);
@@ -500,7 +537,7 @@ export function parseEmployeeTaskRequest(value: unknown): EmployeeTaskRequest {
       parsed.method !== 'tools/call' ? '$.method' : '$.params.name'
     );
   const delegation = parseEmployeeTaskDelegation(parsed.delegation);
-  const args = record(params.arguments, '$.params.arguments');
+  const { workspaceId: _retiredWorkspaceId, workspace_id: _retiredWorkspaceSelector, ...args } = record(params.arguments, '$.params.arguments');
   assertEmployeeTaskArguments(args, delegation);
   return {
     method: 'tools/call',
@@ -509,25 +546,45 @@ export function parseEmployeeTaskRequest(value: unknown): EmployeeTaskRequest {
   };
 }
 
+/** Restrict communication to one explicit code-owned squad, independently of reporting lines. */
+export function selectEmployeeTeamAssignments(
+  assignments: readonly EmployeeDeviceAssignment[],
+  teams: readonly { managerDeviceId: string; icDeviceIds: readonly string[] }[],
+  sourceDeviceId: string
+): EmployeeDeviceAssignment[] {
+  if (!sourceDeviceId) return [];
+  const members = teams.map(team => [team.managerDeviceId, ...team.icDeviceIds]);
+  const selected = members.filter(devices => devices.includes(sourceDeviceId));
+  if (selected.length !== 1 || new Set(selected[0]).size !== selected[0].length) return [];
+  const deviceIds = new Set(selected[0]);
+  // Missing, duplicate, or overlapping assignments cannot enlarge the trusted roster.
+  for (const deviceId of deviceIds) {
+    if (
+      !deviceId ||
+      members.filter(devices => devices.includes(deviceId)).length !== 1 ||
+      assignments.filter(entry => entry.primaryLaptopDeviceId === deviceId).length !== 1
+    )
+      return [];
+  }
+  const scoped = assignments.filter(entry => deviceIds.has(entry.primaryLaptopDeviceId));
+  if (new Set(scoped.map(entry => entry.employeeId)).size !== scoped.length) return [];
+  return scoped;
+}
+
 export function resolveEmployeeDelegationAssignments(
   scope: EmployeeTaskDelegation | EmployeeCapacityScope | EmployeeTaskContinuationScope,
   assignments: readonly EmployeeDeviceAssignment[]
 ) {
-  const managers = assignments.filter(entry => entry.employeeId === scope.managerEmployeeId);
+  const managers = assignments.filter(
+    entry => entry.primaryLaptopDeviceId === scope.sourceDeviceId
+  );
   const employees = assignments.filter(entry => entry.employeeId === scope.employeeId);
-  if (
-    managers.length !== 1 ||
-    employees.length !== 1 ||
-    scope.managerEmployeeId === scope.employeeId
-  )
-    return null;
+  if (managers.length !== 1 || employees.length !== 1) return null;
   const manager = managers[0],
     employee = employees[0];
-  return employee.managerEmployeeId === manager.employeeId &&
-    manager.primaryLaptopDeviceId === scope.sourceDeviceId &&
+  return manager.primaryLaptopDeviceId === scope.sourceDeviceId &&
     employee.primaryLaptopDeviceId === scope.targetDeviceId &&
-    employee.agentId === scope.agentId &&
-    scope.sourceDeviceId !== scope.targetDeviceId
+    employee.agentId === scope.agentId
     ? { manager, employee }
     : null;
 }
@@ -535,21 +592,35 @@ export function resolveEmployeeDelegationAssignments(
 export function isEmployeeTaskDelegationAuthorized(
   scope: EmployeeTaskDelegation | EmployeeCapacityScope | EmployeeTaskContinuationScope,
   assignments: readonly EmployeeDeviceAssignment[],
-  catalog: RegisteredDeviceCatalog
+  _catalog?: RegisteredDeviceCatalog
 ): boolean {
   if (!resolveEmployeeDelegationAssignments(scope, assignments)) return false;
-  return employeeDevicesAreAssignedLaptops(scope, catalog);
+  return true;
 }
 
-const PEER_COORDINATION_ACTIONS = new Set(['create', 'continue', 'get', 'get_run', 'list_runs']);
+const PEER_COORDINATION_ACTIONS = new Set([
+  'create',
+  'continue',
+  'get',
+  'get_run',
+  'list_runs',
+  'run',
+  'update',
+  'cancel',
+  'resume',
+  'pause_until',
+  'list_pending_approvals',
+  'approve_pending_tool',
+  'reject_pending_tool',
+]);
 
 export function isEmployeePeerCoordinationAction(action: string | undefined): boolean {
   return typeof action === 'string' && PEER_COORDINATION_ACTIONS.has(action);
 }
 
-/** Workspace colleagues; signer is sourceDeviceId, recipient is employeeId.
- * Assignment and catalog membership are required on both sides. This relationship
- * authorizes only coordination actions, never manager lifecycle operations.
+/** Colleagues in an already selected code-owned squad; signer is sourceDeviceId.
+ * Both consolidated boundaries must scope assignments with selectEmployeeTeamAssignments first.
+ * Within that squad, task operations do not depend on reporting lines.
  */
 export function resolveEmployeePeerAssignments(
   scope: EmployeeTaskDelegation | EmployeeCapacityScope,
@@ -563,8 +634,6 @@ export function resolveEmployeePeerAssignments(
   if (
     !sender ||
     !recipient ||
-    sender.employeeId === recipient.employeeId ||
-    sender.primaryLaptopDeviceId === recipient.primaryLaptopDeviceId ||
     scope.targetDeviceId !== recipient.primaryLaptopDeviceId ||
     scope.agentId !== recipient.agentId
   ) {
@@ -576,32 +645,14 @@ export function resolveEmployeePeerAssignments(
 export function isEmployeePeerCoordinationAuthorized(
   scope: EmployeeTaskDelegation | EmployeeCapacityScope,
   assignments: readonly EmployeeDeviceAssignment[],
-  catalog: RegisteredDeviceCatalog,
+  _catalog: RegisteredDeviceCatalog | undefined,
   action?: string
 ): boolean {
   if (action !== 'capacity' && !isEmployeePeerCoordinationAction(action)) {
     return false;
   }
   if (!resolveEmployeePeerAssignments(scope, assignments)) return false;
-  return employeeDevicesAreAssignedLaptops(scope, catalog);
-}
-
-function employeeDevicesAreAssignedLaptops(
-  scope: {
-    sourceDeviceId: string;
-    targetDeviceId: string;
-    workspaceId: string;
-  },
-  catalog: RegisteredDeviceCatalog
-): boolean {
-  return [scope.sourceDeviceId, scope.targetDeviceId].every(id => {
-    const matches = catalog.devices.filter(entry => entry.descriptor.deviceId === id);
-    return (
-      matches.length === 1 &&
-      matches[0].descriptor.kind === 'laptop' &&
-      matches[0].workspaceIds.includes(scope.workspaceId)
-    );
-  });
+  return true;
 }
 
 export function parseEmployeeFileTransferManifest(value: unknown): EmployeeFileTransferManifest {

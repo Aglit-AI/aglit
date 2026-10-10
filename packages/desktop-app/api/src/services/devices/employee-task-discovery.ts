@@ -30,7 +30,6 @@ const taskFields = [
   'ticket_id',
   'name',
   'status',
-  'workspace_id',
   'agent_id',
   'parent_id',
   'kind',
@@ -42,12 +41,11 @@ const taskFields = [
   'run_availability',
   'run_reason',
 ] as const;
-const validTask = (task: Record<string, unknown>, workspaceId: string, agentId: string): boolean =>
+const validTask = (task: Record<string, unknown>, agentId: string): boolean =>
   Boolean(task) &&
   typeof task === 'object' &&
   !Array.isArray(task) &&
   isEmployeeDelegationId(task.task_id) &&
-  task.workspace_id === workspaceId &&
   task.agent_id === agentId &&
   typeof task.name === 'string' &&
   task.name.length <= 20000 &&
@@ -84,7 +82,13 @@ const validTask = (task: Record<string, unknown>, workspaceId: string, agentId: 
 export async function readEmployeeTaskDiscovery(request: EmployeeTaskDiscoveryRequest) {
   const { delegation: scope, query } = parseEmployeeTaskDiscoveryRequest(request);
   const storage = container.resolve(FileStorageManager);
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
+  const configuredTeam = await resolveWorkspaceScope(storage, {});
+  if (!configuredTeam.workspaceId) throw new Error('Employee team is not configured');
+  const assignments = await getManagedWorkspaceDeviceAssignments(
+    storage,
+    configuredTeam.workspaceId,
+    scope.sourceDeviceId
+  );
   if (!isEmployeeTaskDiscoveryAuthorized(scope, assignments, catalog))
     throw new Error('Employee discovery relationship revoked or unavailable');
   const authorizedAgentIds = assignments
@@ -102,7 +106,7 @@ export async function readEmployeeTaskDiscovery(request: EmployeeTaskDiscoveryRe
     )
     .map(owner => owner.agentId);
   const page = await storage.queryTaskDiscovery({
-    workspaceId: scope.workspaceId,
+    teamConfigurationId: configuredTeam.workspaceId,
     agentId: scope.agentId,
     authorizedAgentIds,
     query,
@@ -145,13 +149,14 @@ export async function listEmployeeTasks(
     throw new Error('Employee discovery requires the original authenticated agent session');
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, {}, context);
-  if (
-    !workspace.workspaceId ||
-    workspace.workspaceIdSource !== 'session'
-  )
+  if (!workspace.workspaceId)
     throw new Error('Employee discovery requires an authenticated workspace');
   const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
+  const assignments = await getManagedWorkspaceDeviceAssignments(
+    storage,
+    workspace.workspaceId,
+    sourceDeviceId
+  );
   const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   if (!self) throw new Error('Employee signing source is not assigned to this session');
   const scopeFor = (employee: typeof self) => ({
@@ -160,7 +165,6 @@ export async function listEmployeeTasks(
     employeeId: employee.employeeId,
     sourceDeviceId,
     targetDeviceId: employee.primaryLaptopDeviceId,
-    workspaceId: workspace.workspaceId!,
     agentId: employee.agentId,
     requestId: randomUUID(),
   });
@@ -310,7 +314,7 @@ export async function listEmployeeTasks(
           observedAt - Date.now() > 5000 ||
           !Array.isArray(page.tasks) ||
           page.tasks.length > request.query.limit! ||
-          page.tasks.some(task => !validTask(task, workspace.workspaceId!, owner.agentId)) ||
+          page.tasks.some(task => !validTask(task, owner.agentId)) ||
           typeof page.has_more !== 'boolean' ||
           (page.has_more &&
             (!page.tasks.length ||
@@ -354,7 +358,6 @@ export async function listEmployeeTasks(
                       'status',
                       'kind',
                       'parentTaskId',
-                      'workspaceId',
                     ].includes(key) &&
                     typeof value === 'string' &&
                     value.length <= 20000
@@ -368,7 +371,6 @@ export async function listEmployeeTasks(
           tool: 'p1_employee',
           action: 'list_tasks',
           employee_id: owner.employeeId,
-          workspace_id: workspace.workspaceId,
           search: task.task_id,
           read_task: true,
         },
@@ -409,7 +411,6 @@ export async function listEmployeeTasks(
         tool: 'p1_employee',
         action: 'list_tasks',
         employee_id: owner.employeeId,
-        workspace_id: workspace.workspaceId,
       },
     });
     if (currentWork) {

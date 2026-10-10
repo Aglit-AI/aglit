@@ -15,8 +15,8 @@ const { resolveDevRemoteAccessOrigin, shouldUsePackagedDataOwner } =
     shouldUsePackagedDataOwner: (env: Record<string, string | undefined>) => boolean;
   };
 
-const reactPath = path.resolve(__dirname, '../../node_modules/react');
-const reactDomPath = path.resolve(__dirname, '../../node_modules/react-dom');
+const reactPath = fs.realpathSync(path.resolve(__dirname, '../../node_modules/react'));
+const reactDomPath = fs.realpathSync(path.resolve(__dirname, '../../node_modules/react-dom'));
 const monorepoNodeModulesPath = path.resolve(__dirname, '../../node_modules');
 const highlightJsPath = path.resolve(monorepoNodeModulesPath, 'highlight.js');
 const micromarkUtilSymbolPath = path.resolve(
@@ -579,6 +579,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     // from console.aglit.ai instead of `/remote-access/assets/...`.
     base: './',
     resolve: {
+      dedupe: ['react', 'react-dom'],
       // Prefer TypeScript source files over compiled JS for workspace packages
       extensions: ['.mts', '.ts', '.tsx', '.mjs', '.js', '.jsx', '.json'],
       alias: {
@@ -602,7 +603,11 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           '../public-api-client/src/mobile-remote-session-client.ts'
         ),
         '@aglit-ai/public-api-client': path.resolve(__dirname, '../public-api-client/src/index.ts'),
-        // Types package: resolve subpaths before main entry for generated modules
+        // Types package: resolve subpaths before the main entry.
+        '@aglit-ai/types/device-metadata-refresh': path.resolve(
+          __dirname,
+          '../types/src/device-metadata-refresh.ts'
+        ),
         '@aglit-ai/types/generated': path.resolve(__dirname, '../types/src/generated'),
         '@aglit-ai/types': path.resolve(__dirname, '../types/src/index.ts'),
         // Local aliases

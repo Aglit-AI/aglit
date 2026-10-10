@@ -69,7 +69,11 @@ export function createSecureMobileVoiceOutboxStorage(
             !turn.scope?.sessionId
           )
             throw new Error('Saved Voice request ownership is invalid.');
-          result.push(turn);
+          // Discard obsolete routing fields while retaining accepted speech and its receipt identity.
+          result.push({
+            ...turn,
+            scope: { deviceId: turn.scope.deviceId, agentId: turn.scope.agentId, sessionId: turn.scope.sessionId },
+          });
         }
         return result;
       }),

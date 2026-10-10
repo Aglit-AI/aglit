@@ -1,6 +1,12 @@
 import type { Task } from '@aglit-ai/types';
 import type { EmployeeTaskDelegation } from '@aglit-ai/types/employee-task-delegation';
 
+export const isTeamTaskDependency = (
+  task: Pick<Task, 'id'>,
+  dependency: Pick<Task, 'id'> | null
+): boolean =>
+  Boolean(dependency && dependency.id !== task.id);
+
 /** Reversible local scheduling controls; ownership is checked by TaskTool before mutation. */
 export const isTaskPauseAction = (args: { action?: unknown; status?: unknown }): boolean =>
   args.action === 'pause_until' || (args.action === 'update' && args.status === 'paused');
@@ -28,7 +34,15 @@ export const taskActionIdentifier = (
   action: string,
   args: { task_id?: unknown; taskId?: unknown }
 ): string | undefined => {
-  const value = ['resume', 'pause_until', 'continue', 'add_participant', 'list_pending_approvals', 'approve_pending_tool', 'reject_pending_tool'].includes(action)
+  const value = [
+    'resume',
+    'pause_until',
+    'continue',
+    'add_participant',
+    'list_pending_approvals',
+    'approve_pending_tool',
+    'reject_pending_tool',
+  ].includes(action)
     ? args.task_id
     : args.taskId;
   return typeof value === 'string' && value ? value : undefined;
@@ -42,6 +56,7 @@ type TaskActionAuthorizationInput = {
   callerSessionId?: string;
   employeeIdProvided: boolean;
   managedEmployeeHasManager: boolean;
+  authenticatedWorkspaceId?: string;
   requireLocalOwnership?: boolean;
   delegation?: EmployeeTaskDelegation;
 };
@@ -65,6 +80,7 @@ export const authorizeTaskAction = ({
   callerSessionId,
   employeeIdProvided,
   managedEmployeeHasManager,
+  authenticatedWorkspaceId,
   requireLocalOwnership = false,
   delegation,
 }: TaskActionAuthorizationInput): TaskActionAuthorization => {
@@ -86,6 +102,12 @@ export const authorizeTaskAction = ({
         reason: 'Employee task operation is outside the delegated task scope',
       };
     }
+    return { allowed: true };
+  }
+
+  if (authenticatedWorkspaceId && task && !requireLocalOwnership) {
+    // This membership was resolved from the configured roster on this device,
+    // and TaskTool loaded the task from the same authenticated local store.
     return { allowed: true };
   }
 

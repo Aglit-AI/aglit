@@ -21,6 +21,9 @@ const pnpmHome = process.env.PNPM_HOME || path.join(process.env.HOME || '', 'Lib
 const commandEnv = {
   ...process.env,
   PATH: `${pnpmHome}:${process.env.PATH || ''}`,
+  // One native compiler thread as well as one JS process. The outer resource
+  // lease cannot constrain SWC's internal Rayon/piscina pools by itself.
+  RAYON_NUM_THREADS: process.env.RAYON_NUM_THREADS || '1',
 };
 
 function shouldPrunePackagedApiFile(entryPath) {
@@ -96,7 +99,7 @@ try {
   const startTime = Date.now();
 
   execSync(
-    `pnpm exec swc "${srcDir}" --out-dir "${transpileOutDir}" --config-file "${swcConfigPath}" --copy-files --strip-leading-paths`,
+    `pnpm exec swc "${srcDir}" --out-dir "${transpileOutDir}" --config-file "${swcConfigPath}" --copy-files --strip-leading-paths --sync`,
     {
       cwd: packageDir,
       stdio: 'inherit',

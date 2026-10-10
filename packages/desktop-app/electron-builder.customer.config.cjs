@@ -1,0 +1,107 @@
+"use strict";
+
+// Customer packaging retains the complete production builder and its signing hooks.
+// The entry resource is produced from the reviewed mounted composition separately;
+// this configuration never manufactures readiness assertions or runtime authority.
+const fs = require("node:fs");
+const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+const { validate } = require("../../scripts/deploy/package-customer-mac.cjs");
+const schema = require("../../scripts/deploy/customer-host-entry.schema.json");
+
+const repoRoot = path.resolve(__dirname, "../..");
+const forbidden = [
+  "SKIP_CODE_SIGNING",
+  "APPLE_SKIP_NOTARIZE",
+  "AGLIT_MANAGED_PLAIN_FILES",
+  "AGLIT_DESKTOP_DIST_SOURCE",
+];
+if (
+  forbidden.some((name) => (process.env[name] || "").trim()) ||
+  (process.env.CSC_IDENTITY_AUTO_DISCOVERY || "").trim().toLowerCase() ===
+    "false" ||
+  ["AGLIT_BUNDLE_RUNTIME_TOOLS", "AGLIT_BUNDLE_RUNTIME_PYTHON"].some(
+    (name) => (process.env[name] || "").trim() === "0",
+  )
+) {
+  throw new Error(
+    "Customer packaging requires signing, ASAR and the full production runtime",
+  );
+}
+if (process.env.NODE_ENV !== "production") {
+  throw new Error("Customer packaging requires NODE_ENV=production");
+}
+const entryPath = process.env.AGLIT_CUSTOMER_ENTRY_MANIFEST;
+const outputPath = process.env.AGLIT_CUSTOMER_OUTPUT_DIR;
+if (
+  !entryPath ||
+  !path.isAbsolute(entryPath) ||
+  !outputPath ||
+  !path.isAbsolute(outputPath)
+) {
+  throw new Error(
+    "Absolute reviewed customer entry manifest and isolated output directory required",
+  );
+}
+if (
+  fs.lstatSync(entryPath).isSymbolicLink() ||
+  !fs.statSync(entryPath).isFile()
+) {
+  throw new Error("Customer entry manifest must be a regular file");
+}
+const entry = validate(schema, JSON.parse(fs.readFileSync(entryPath, "utf8")));
+const git = (args) =>
+  execFileSync("git", ["-C", repoRoot, ...args], { encoding: "utf8" }).trim();
+if (
+  git(["rev-parse", "HEAD"]) !== entry.sourceCommit ||
+  git(["status", "--porcelain", "--untracked-files=no"])
+) {
+  throw new Error("Customer entry requires clean frozen release source");
+}
+if (entry.version !== require("./package.json").version) {
+  throw new Error("Customer entry version must match the production app");
+}
+const output = path.resolve(outputPath);
+const relativeOutput = path.relative(repoRoot, output);
+if (
+  !relativeOutput ||
+  relativeOutput.startsWith("..") ||
+  path.isAbsolute(relativeOutput) ||
+  !relativeOutput.startsWith(`release${path.sep}customer-`) ||
+  fs.existsSync(output)
+) {
+  throw new Error(
+    "Customer output must be a new release/customer-* directory in this checkout",
+  );
+}
+
+const base = require("./electron-builder.config.cjs");
+if (
+  !base.beforePack ||
+  !base.afterPack ||
+  !base.afterSign ||
+  base.asar === false
+) {
+  throw new Error("Full production packaging/signing hooks and ASAR required");
+}
+if (
+  (base.extraResources || []).some(
+    (resource) =>
+      typeof resource === "object" &&
+      resource.to === "customer-host-entry.json",
+  )
+) {
+  throw new Error("Duplicate customer entry resource");
+}
+module.exports = {
+  ...base,
+  appId: "ai.aglit.customer-host",
+  productName: "Aglit Customer",
+  forceCodeSigning: true,
+  asar: true,
+  directories: { ...base.directories, output },
+  extraResources: [
+    ...(base.extraResources || []),
+    { from: entryPath, to: "customer-host-entry.json" },
+  ],
+};

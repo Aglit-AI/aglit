@@ -12,7 +12,7 @@ $defs:
         description: Action to perform.
       taskId:
         type: string
-        description: Exact task ID to update. An assigned manager accepts reviewed delegated work on its canonical manager record using status=completed; employee execution controls use p1_employee.
+        description: Exact task ID in the authenticated team. Any team employee may update it regardless of reporting lines. Record completion only after inspecting the original acceptance evidence.
       attention_reason:
         type: [string, 'null']
         minLength: 1
@@ -115,6 +115,12 @@ $defs:
       resolutionNote:
         type: string
         description: Short human-readable explanation for the task resolution. For manager acceptance, record the original reviewed evidence and remaining limitations; preserve the employee owner, run and history.
+      completion_artifacts:
+        type: array
+        maxItems: 10
+        description: Optional labeled HTTPS results, independent of completion evidence or manager acceptance. No automatic external fetch. Empty array clears results.
+        items:
+          $ref: '../../api/components/schemas.yaml#/components/schemas/TaskCompletionArtifact'
       trigger:
         type: array
         description: Task trigger configuration (schedule, events, etc.).

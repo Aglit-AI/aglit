@@ -38,6 +38,26 @@ $defs:
       search:
         type: string
         description: Filter string.
+      task_id:
+        type: string
+        minLength: 1
+        maxLength: 256
+        description: Exact task ID from logging context.
+      agent_id:
+        type: string
+        minLength: 1
+        maxLength: 256
+        description: Exact agent ID from logging context.
+      user_id:
+        type: string
+        minLength: 1
+        maxLength: 256
+        description: Exact authenticated user ID from logging context.
+      session_id:
+        type: string
+        minLength: 1
+        maxLength: 256
+        description: Exact session ID from logging context. Combined context filters use AND.
       since:
         type: string
         description: Start time filter.

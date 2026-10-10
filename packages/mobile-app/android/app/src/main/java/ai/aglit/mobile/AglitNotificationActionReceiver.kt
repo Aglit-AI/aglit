@@ -86,7 +86,7 @@ class AglitNotificationActionReceiver : BroadcastReceiver() {
     private const val EXTRA_TOKEN = "notificationActionToken"
     private const val EXTRA_IDEMPOTENCY_KEY = "notificationActionIdempotencyKey"
     private const val EXTRA_NOTIFICATION_ID = "notificationId"
-    private val SCOPE_KEYS = listOf("agentId", "sessionId", "taskId", "todoId", "deviceId", "workspaceId")
+    private val SCOPE_KEYS = listOf("agentId", "sessionId", "taskId", "todoId", "deviceId")
     private val SUPPORTED_ACTIONS = setOf(
       "reply", "approve", "reject", "add_todo", "reopen_todo", "send_clarification"
     )

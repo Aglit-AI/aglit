@@ -151,7 +151,6 @@ export type CloudflareRealtimeSessionRecord = {
   participantSubject: string;
   participantEmail?: string;
   deviceId: string;
-  workspaceId: string;
   chatSessionId: string;
   agentId: string;
   streamId?: string;
@@ -168,7 +167,7 @@ export type CloudflareRealtimeScope = Pick<
   CloudflareRealtimeSessionRecord,
   'deviceId' | 'streamId'
 > &
-  Partial<Pick<CloudflareRealtimeSessionRecord, 'agentId' | 'chatSessionId' | 'workspaceId'>>;
+  Partial<Pick<CloudflareRealtimeSessionRecord, 'agentId' | 'chatSessionId'>>;
 
 export type CloudflareRealtimeSourceScope = Pick<
   CloudflareRealtimeSessionRecord,
@@ -234,7 +233,6 @@ const scopeMatches = (
   scope: CloudflareRealtimeScope
 ): boolean =>
   record.deviceId === scope.deviceId &&
-  (!scope.workspaceId || record.workspaceId === scope.workspaceId) &&
   (!scope.chatSessionId || record.chatSessionId === scope.chatSessionId) &&
   (!scope.agentId || record.agentId === scope.agentId) &&
   (record.streamId || DEFAULT_REALTIME_STREAM_ID) ===
@@ -329,14 +327,13 @@ const removeRealtimeScopeState = async (
 };
 
 export const buildCloudflareRealtimeScopePrefix = (scope: CloudflareRealtimeScope): string => {
-  if (!scope.workspaceId || !scope.chatSessionId || !scope.agentId) {
+  if (!scope.chatSessionId || !scope.agentId) {
     return buildLegacyCloudflareRealtimeScopePrefix(scope);
   }
   const digest = createHash('sha256')
     .update(
       [
         scope.deviceId,
-        scope.workspaceId,
         scope.chatSessionId,
         scope.agentId,
         scope.streamId || DEFAULT_REALTIME_STREAM_ID,

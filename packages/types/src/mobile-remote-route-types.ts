@@ -15,7 +15,6 @@ export type RemoteRouteView =
 
 export type RemoteRouteIdentity = {
   deviceId: string | null;
-  workspaceId: string | null;
   view: RemoteRouteView;
   sessionId: string | null;
   mode: ChatUIMode;

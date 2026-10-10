@@ -18,7 +18,6 @@ type RuntimeFns = {
     args: Record<string, unknown>;
     reason: string;
     timeoutMs?: number;
-    hiddenFromConversation?: boolean;
   }) => Promise<unknown>;
   unwrapToolResult: (response: unknown) => any;
   sleep: (ms: number) => Promise<void>;
@@ -100,7 +99,6 @@ const browserCall = async (
     args: { action, ...args },
     reason,
     timeoutMs,
-    hiddenFromConversation: true,
   });
   return (runtime.unwrapToolResult(response) || {}) as Record<string, unknown>;
 };
@@ -177,7 +175,6 @@ const resolveGoogleLoginCredential = async (params: {
       },
       reason: 'Retrieve configured Google credentials for expected OAuth recovery.',
       timeoutMs: 20_000,
-      hiddenFromConversation: true,
     });
     const unwrapped = params.runtime.unwrapToolResult(response);
     const result = parsePasswordToolResult(unwrapped);

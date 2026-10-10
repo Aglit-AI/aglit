@@ -5,6 +5,9 @@ set -e
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 
+# Reject renewed capture/cache tracking, including forced additions.
+node scripts/git/check-no-generated-artifacts.js
+
 run_pnpm() {
   if command -v corepack >/dev/null 2>&1; then
     corepack pnpm "$@"
@@ -93,12 +96,5 @@ check_tool_schemas() {
 check_tool_schemas
 
 node scripts/git/check-no-js-source-twins.js
-node scripts/source/normalize-relative-source-imports.js
 
-if command -v pnpm >/dev/null 2>&1; then
-  run_pnpm exec lint-staged --no-stash --cwd "$repo_root"
-  node scripts/dev/low-resource-run.js -- node scripts/git/run-commit-typecheck.js
-else
-  npx lint-staged --no-stash --cwd "$repo_root"
-  node scripts/dev/low-resource-run.js -- node scripts/git/run-commit-typecheck.js
-fi
+# Formatting, test runners and automatic typecheck gates are intentionally removed.

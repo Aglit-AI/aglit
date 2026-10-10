@@ -5,7 +5,6 @@ import { memo, useCallback, useMemo, useState } from 'react';
 type RemoteFileEditorPageProps = {
   agentId?: string | null;
   sessionId?: string | null;
-  workspaceId?: string | null;
   onBack?: () => void;
   onOpenChat?: () => void;
   chatOpen?: boolean;
@@ -73,7 +72,6 @@ const extractSearchResults = (value: unknown): FileSearchResult[] => {
 export const RemoteFileEditorPage = memo(function RemoteFileEditorPage({
   agentId,
   sessionId,
-  workspaceId,
   onBack,
   onOpenChat,
   chatOpen = false,
@@ -92,12 +90,10 @@ export const RemoteFileEditorPage = memo(function RemoteFileEditorPage({
     () => ({
       agentId: agentId ?? undefined,
       sessionId: sessionId ?? undefined,
-      workspaceId: workspaceId ?? undefined,
       source: 'user',
       userInitiated: true,
-      hiddenFromConversation: false,
     }),
-    [agentId, sessionId, workspaceId]
+    [agentId, sessionId,]
   );
   const hasUnsavedChanges = content !== lastSavedContent;
 

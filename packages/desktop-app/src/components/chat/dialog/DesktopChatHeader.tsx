@@ -36,6 +36,8 @@ import {
   HomeAgentSettingsDialogs,
 } from '../../home/HomeAgentSettingsDialogs';
 import { stripPastedTags } from '../PastedContentInput';
+import { ChatHeaderStar } from '../shared/ChatHeaderStar';
+import { HoverScrollTitle } from '../shared/HoverScrollTitle';
 import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ProjectHeaderIcon } from '../shared/ProjectHeaderIcon';
 import { AgentMemoryDialog } from './AgentMemoryDialog';
@@ -56,6 +58,7 @@ type DesktopChatHeaderBarProps = {
   variant?: 'default' | 'publicChat' | 'windowed';
   onBack?: (() => void) | null;
   chatTitle?: string;
+  headerStar?: React.ReactNode;
   project?: PersistedTaskPresentationMetadata['project'];
   taskIcon?: PersistedTaskPresentationMetadata['icon'];
   onOpenProject?: () => void;
@@ -73,7 +76,7 @@ type DesktopChatHeaderBarProps = {
   onExpand?: () => void;
   showDeveloperControls: boolean;
   toolApprovalMode?: ToolApprovalMode;
-  onApprovalModeChange?: (mode: 'read_only' | 'intelligent' | 'approve-all') => void;
+  onApprovalModeChange?: (mode: 'read_only' | 'intelligent') => void;
   stickyChatWindowEnabled?: boolean;
   onToggleStickyChatWindow?: () => void;
   stickyChatWindowToggleDisabled?: boolean;
@@ -99,6 +102,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   variant = 'default',
   onBack,
   chatTitle,
+  headerStar,
   project,
   taskIcon,
   onOpenProject,
@@ -470,7 +474,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 title={headerMetadataTitle || undefined}
               >
                 {project?.isSelf ? <ProjectHeaderIcon project={project} /> : taskIcon ? <TaskHeaderIcon icon={taskIcon} /> : null}
-                <span className="min-w-0 truncate">{subtitleText}</span>
+                {isWindowed ? <HoverScrollTitle className="flex-1">{subtitleText}</HoverScrollTitle> : <span className="min-w-0 truncate">{subtitleText}</span>}
                 {normalizedTaskId ? (
                   <>
                     {project && !project.isSelf ? (
@@ -491,6 +495,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
         </div>
 
         <div className="flex items-center gap-2">
+          {headerStar}
           {/* Memory button */}
           {showMemoryButton ? (
             <button
@@ -676,9 +681,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                         aria-label="Approval mode"
                         value={approvalModeValue}
                         onChange={event =>
-                          onApprovalModeChange(
-                            event.target.value as 'read_only' | 'intelligent' | 'approve-all'
-                          )
+                          onApprovalModeChange(event.target.value as 'read_only' | 'intelligent')
                         }
                         disabled={!allowSessionActions}
                         className="min-w-[118px] rounded-md border border-cyan-300/20 bg-slate-950/80 px-2 py-1 text-[10px] font-medium text-slate-100 outline-none transition focus:border-cyan-300/50 focus:ring-2 focus:ring-cyan-300/20 disabled:cursor-not-allowed disabled:opacity-50"
@@ -689,9 +692,11 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                         <option value="intelligent" className="bg-slate-950 text-slate-100">
                           Intelligent
                         </option>
-                        <option value="approve-all" className="bg-slate-950 text-slate-100">
-                          Autopilot
-                        </option>
+                        {approvalModeValue === 'approve-all' ? (
+                          <option value="approve-all" disabled hidden>
+                            Automatic approvals active
+                          </option>
+                        ) : null}
                       </select>
                     </div>
                   ) : null}
@@ -708,6 +713,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
 type DesktopChatHeaderProps = Omit<DesktopChatHeaderBarProps, 'showDeveloperControls'> & {
   agentId: string;
   sessionId?: string | null;
+  deviceId?: string | null;
   isVoiceMode?: boolean;
   onAutopilotToggle?: (enabled: boolean) => void;
   /** External handler for opening settings - allows opening before session exists */
@@ -741,6 +747,7 @@ export function DesktopChatHeader({
   onExpand,
   onAgentClick,
   sessionId,
+  deviceId,
   isVoiceMode = false,
   onOpenSettings: externalOpenSettings,
   onReportIssue,
@@ -850,7 +857,7 @@ export function DesktopChatHeader({
     setMemoryDialogOpen(true);
   }, []);
   const handleApprovalModeChange = useCallback(
-    (mode: 'read_only' | 'intelligent' | 'approve-all') => {
+    (mode: 'read_only' | 'intelligent') => {
       analyticsService.trackEvent('chat_header_approval_mode_changed', {
         chat_surface:
           variant === 'publicChat'
@@ -863,10 +870,6 @@ export function DesktopChatHeader({
         session_id: sessionId || undefined,
         approval_mode: mode,
       });
-      if (mode === 'approve-all') {
-        onAutopilotToggle?.(true);
-        return;
-      }
       onAutopilotToggle?.(false);
       void setToolApprovalMode(mode);
     },
@@ -948,6 +951,9 @@ export function DesktopChatHeader({
   return (
     <>
       <DesktopChatHeaderBar
+        headerStar={variant === 'windowed' ? <ChatHeaderStar title={chatTitle || 'chat'}
+          deviceId={deviceId} agentId={agentId} sessionId={sessionId}
+          defaultStarred={(currentSession?.sessionContext ?? initialSession?.sessionContext)?.defaultStarred === true} /> : undefined}
         agent={agent}
         resolvedAgentName={resolvedAgentName ?? agent?.name ?? agentId}
         allowSessionActions={allowSessionActions}

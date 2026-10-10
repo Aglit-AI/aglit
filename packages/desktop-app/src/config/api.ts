@@ -69,7 +69,7 @@ const hasRemoteRuntimeContext = (): boolean => {
   }
 
   const remoteScope = useRemoteScopeStore.getState();
-  return remoteScope.enabled && Boolean(remoteScope.workspaceId || remoteScope.apiBasePath);
+  return remoteScope.enabled && Boolean(remoteScope.apiBasePath);
 };
 
 const hasInjectedRemoteRuntimeSurface = (): boolean => {
@@ -257,7 +257,7 @@ export const isRemoteAccessAuthReady = (): boolean => {
   }
 
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  const hasRemoteAccessContext = Boolean(getRemoteWorkspaceIdFromLocation());
+  const hasRemoteAccessContext = hasInjectedRemoteRuntimeSurface();
   if (!hasRemoteAccessContext && !isRemoteAccessPagePath(pathname)) {
     return true;
   }
@@ -275,10 +275,9 @@ export const getCanonicalRemoteAccessPathname = (
   }
 ): string => {
   const normalizedPath = pathname || '';
-  const normalizedWorkspaceId = normalizeAgentId(options?.workspaceId);
   const normalizedDeviceId = normalizeDeviceId(options?.deviceId) || null;
 
-  if (normalizedWorkspaceId && normalizedDeviceId) {
+  if (normalizedDeviceId) {
     return buildRemoteChatPath(normalizedDeviceId);
   }
 
@@ -297,14 +296,12 @@ export const getRemoteRouteState = (
 
 export const buildRemoteAccessViewPath = (
   deviceId: string,
-  workspaceId: string,
   options?: {
     page?: RemoteRoutePage | 'home' | 'container' | 'computer' | 'terminal' | 'chat';
     sessionId?: string | null;
   }
 ): string => {
   const normalizedDeviceId = getPublicRemoteDeviceId(deviceId);
-  void workspaceId;
   if (!normalizedDeviceId) {
     return buildRemoteChatPath(normalizedDeviceId);
   }
@@ -322,25 +319,6 @@ export const buildRemoteAccessViewPath = (
   return buildRemoteBrowserRoutePath('deviceChat', {
     employeeId: normalizedDeviceId,
   });
-};
-
-export const getRemoteWorkspaceIdFromLocation = (): string | null => {
-  const storeWorkspaceId = normalizeAgentId(useRemoteScopeStore.getState().workspaceId);
-  if (storeWorkspaceId) {
-    return storeWorkspaceId;
-  }
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const injectedRuntime = (window as any).__REMOTE_RUNTIME__;
-  const injectedWorkspaceId =
-    injectedRuntime && typeof injectedRuntime === 'object'
-      ? normalizeAgentId((injectedRuntime as { workspaceId?: unknown }).workspaceId)
-      : null;
-  if (injectedWorkspaceId) {
-    return injectedWorkspaceId;
-  }
-  return normalizeAgentId(matchRemoteRoute(window.location?.pathname || '').workspaceId);
 };
 
 const getRemoteRuntimeApiBase = (): RemoteRuntimeApiBase | null => {
@@ -758,9 +736,8 @@ export const getApiUrl = (path: string = '') => {
   return ensureRemoteAgentQuery(joinBaseWithPath(getApiBaseUrlInternal(), normalizedPath));
 };
 
-export const getScopedPackageResourceUrl = (path: string, workspaceId?: string | null): string => {
+export const getScopedPackageResourceUrl = (path: string): string => {
   const baseUrl = getApiUrl(path);
-  void workspaceId;
   if (typeof window === 'undefined') {
     return baseUrl;
   }
@@ -782,10 +759,7 @@ export const getScopedPackageResourceUrl = (path: string, workspaceId?: string |
   }
 };
 
-export const resolveWorkspaceBrandingUrl = (
-  rawUrl: string,
-  workspaceId?: string | null
-): string => {
+export const resolveWorkspaceBrandingUrl = (rawUrl: string): string => {
   const trimmed = rawUrl.trim();
   if (!trimmed) {
     return trimmed;
@@ -823,7 +797,6 @@ export const resolveWorkspaceBrandingUrl = (
       ? `${getRemoteRuntimeApiBase()?.prefixPath ?? REMOTE_API_PREFIX}${normalizedPath.slice('/api'.length)}`
       : normalizedPath;
   const resolved = getApiUrl(scopedPath);
-  void workspaceId;
   if (typeof window === 'undefined') {
     return resolved;
   }
@@ -853,17 +826,14 @@ export const resolveWorkspaceIconUrl = (
   }
 
   if (rawLogo.startsWith('/')) {
-    return resolveWorkspaceBrandingUrl(rawLogo, normalizedWorkspaceId);
+    return resolveWorkspaceBrandingUrl(rawLogo);
   }
 
   if (!normalizedWorkspaceId) {
     return null;
   }
 
-  return resolveWorkspaceBrandingUrl(
-    buildWorkspaceReferenceIconPath(normalizedWorkspaceId),
-    normalizedWorkspaceId
-  );
+  return resolveWorkspaceBrandingUrl(buildWorkspaceReferenceIconPath(normalizedWorkspaceId));
 };
 
 export const getDesktopLocalPackageResourceUrl = (path: string): string => {

@@ -11,7 +11,6 @@ const text = (value: unknown): string => (typeof value === 'string' ? value.trim
 /** Attention from an authenticated manager receipt; child navigation retains normal authorization. */
 export function taskAssignmentAttention(
   tool: ToolExecutionRecord,
-  workspaceId: string,
   now = Date.now()
 ) {
   if (
@@ -35,16 +34,13 @@ export function taskAssignmentAttention(
     handoff = record(receipt.handoff);
   const agentId = text(employee.agentId),
     deviceId = text(employee.deviceId);
-  const sessionId = text(employee.sessionId),
-    childWorkspaceId = text(employee.workspaceId);
+  const sessionId = text(employee.sessionId);
   const taskId = text(handoff.task_id);
   if (
     !agentId ||
     !deviceId ||
     !sessionId ||
-    !taskId ||
-    !workspaceId ||
-    childWorkspaceId !== workspaceId
+    !taskId
   )
     return null;
   return {
@@ -55,7 +51,6 @@ export function taskAssignmentAttention(
       agentId,
       deviceId,
       sessionId,
-      workspaceId: childWorkspaceId,
       taskId,
       agentName: text(handoff.employee_name),
       taskName: text(handoff.task_name),

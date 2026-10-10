@@ -21,6 +21,12 @@
     "agent-configuration.cjs",
     "skills/agent-configuration/SKILL.md",
     "employee-email-setup.cjs",
-    "skills/employee-email-setup/SKILL.md"
+    "skills/employee-email-setup/SKILL.md",
+    "completion-proof.cjs",
+    "skills/completion-proof/SKILL.md",
+    "skills/completion-proof/references/proof-experiment-2026-10-09.md",
+    "skills/completion-proof/references/proof-guidance-v1-minimal.md",
+    "skills/completion-proof/references/proof-guidance-v2-phone.md",
+    "skills/completion-proof/references/skill-experiments.md"
   ]
 }

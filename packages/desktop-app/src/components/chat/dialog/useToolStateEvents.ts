@@ -43,7 +43,6 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
     syntheticFillerTextRef,
     activateStopLatch,
     refreshQueuedMessages,
-    appendFinalAssistantMessage,
   } = params as any;
 
   const handleToolStateEvent = useCallback(
@@ -264,8 +263,6 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           typeof (toolMeta as { action?: string }).action === 'string'
             ? ((toolMeta as { action?: string }).action ?? '').trim().toLowerCase()
             : '');
-        const hiddenFromConversation =
-          toolMeta?.hiddenFromConversation === true || toolMeta?.hidden_from_conversation === true;
         const isUserInitiated =
           (toolArgs && typeof toolArgs === 'object'
             ? (toolArgs as { __userInitiated?: boolean }).__userInitiated === true
@@ -310,10 +307,6 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           streamingOutputRef.current = '';
           syntheticFillerTextRef.current = null;
         } else if (isRespondToUser) {
-          const suppressRespondToUserFinalFallback =
-            hiddenFromConversation &&
-            (currentSession?.sessionContext as { hiddenUntilUserMessage?: boolean } | undefined)
-              ?.hiddenUntilUserMessage === true;
           awaitingUserMessageRef.current[trackedSessionId] = true;
           updateLocalSessionContext(trackedSessionId, {
             awaitingUserMessage: true,
@@ -339,29 +332,10 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
             toolMeta?.status === 'error';
           if (
             normalizedEventType === 'tool_complete' &&
-            !suppressRespondToUserFinalFallback &&
             !toolFailed
           ) {
-            const toolFinalMessage =
-              toolArgs &&
-              typeof toolArgs === 'object' &&
-              typeof (toolArgs as { finalMessage?: unknown }).finalMessage === 'string'
-                ? (toolArgs as { finalMessage: string }).finalMessage.trim()
-                : '';
-            const toolAttachments =
-              toolArgs &&
-              typeof toolArgs === 'object' &&
-              Array.isArray((toolArgs as { attachments?: unknown }).attachments)
-                ? ((toolArgs as { attachments: unknown[] }).attachments as any)
-                : undefined;
-            if (toolFinalMessage) {
-              appendFinalAssistantMessage(
-                trackedSessionId,
-                toolFinalMessage,
-                event.timestamp ?? toolData.timestamp ?? Date.now(),
-                toolAttachments
-              );
-            }
+            // Tool completion updates status and suggestions. Message delivery belongs
+            // to the persisted message_added event, never the tool's input arguments.
 
             const toolFollowUpSuggestionsRaw =
               toolArgs && typeof toolArgs === 'object'
@@ -388,7 +362,7 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
         }
         const isAwaitingUserMessage = awaitingUserMessageRef.current[trackedSessionId] === true;
         const shouldHoldStop =
-          !isUserInitiated && !hiddenFromConversation && !isRespondToUser && !isAwaitingUserMessage;
+          !isUserInitiated && !isRespondToUser && !isAwaitingUserMessage;
         if (shouldHoldStop) {
           activateStopLatch(1500);
         }
@@ -415,7 +389,6 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
       SYSTEM_TOOL_NAME,
       activateStopLatch,
       agentId,
-      appendFinalAssistantMessage,
       awaitingUserMessageRef,
       clearPausedAction,
       currentSession?.lastActivity,

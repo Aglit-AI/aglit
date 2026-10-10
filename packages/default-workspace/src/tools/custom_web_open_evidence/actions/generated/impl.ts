@@ -41,7 +41,6 @@ const browserCall = async (
     args: { action, ...args },
     reason,
     timeoutMs,
-    hiddenFromConversation: true,
   });
   return unwrapToolResult(response) || {};
 };

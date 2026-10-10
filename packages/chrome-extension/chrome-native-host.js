@@ -825,7 +825,6 @@ async function dispatchCreateWebToolTaskViaDesktopApi(baseUrl, csrfToken, chatSe
       conversationSessionId: chatSessionId,
       stream: false,
       source: 'chrome-extension-recording',
-      hiddenFromConversation: false,
       useDesktopApprovals: true,
     },
   };

@@ -92,7 +92,7 @@ function run(command, options = {}) {
     if (!options.allowFail) {
       const sanitizedCommand = options.sanitize ? sanitizeCommand(command) : command;
       error(`Command failed: ${sanitizedCommand}`);
-      error(err.message);
+      error(options.sanitize ? sanitizeCommand(err.message) : err.message);
       process.exit(1);
     }
     return null;

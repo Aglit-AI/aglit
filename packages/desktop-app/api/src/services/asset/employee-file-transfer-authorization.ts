@@ -6,14 +6,13 @@ export function isEmployeeTransferSessionAuthorized(
   manifest: EmployeeFileTransferManifest,
   recipient: EmployeeDeviceAssignment | null | undefined,
   receivingDeviceId: string,
-  config: { agentId?: unknown; workspaceId?: unknown; sessionId?: unknown; deviceId?: unknown }
+  config: { agentId?: unknown; sessionId?: unknown; deviceId?: unknown }
 ): boolean {
   return Boolean(
     recipient &&
     recipient.agentId === manifest.targetAgentId &&
     recipient.primaryLaptopDeviceId === receivingDeviceId &&
     config.agentId === manifest.targetAgentId &&
-    config.workspaceId === manifest.delegation.workspaceId &&
     (config.sessionId === undefined || config.sessionId === manifest.targetSessionId) &&
     (config.deviceId === undefined || config.deviceId === receivingDeviceId)
   );

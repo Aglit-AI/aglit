@@ -62,6 +62,8 @@ const applyDesktopEventIdentity = (event: LiveStreamPublishPayload): void => {
   if (event.appId !== WELL_KNOWN_APP_IDS.DESKTOP) {
     return;
   }
+  // Assigned phone screens keep their backend-resolved hardware identity.
+  if (event.registeredDeviceId) return;
   event.appName = getDesktopDeviceName();
   if (typeof event.desktopPlatform !== 'string' || event.desktopPlatform.trim().length === 0) {
     event.desktopPlatform = process.platform;

@@ -152,7 +152,9 @@ const getTaskRecordStatus = (summary: P1ChatConversationSummary): string => {
 const getSummaryStatus = (summary: P1ChatConversationSummary): string =>
   typeof summary.status === 'string' ? summary.status.trim().toLowerCase() : '';
 
-export const getTaskExecution = (summary: P1ChatConversationSummary): Task['latestRunExecution'] => {
+export const getTaskExecution = (
+  summary: P1ChatConversationSummary
+): Task['latestRunExecution'] => {
   const context = getSummaryContext(summary);
   const task = getTaskRecord(summary);
   const value = task?.latestRunExecution ?? context?.latestRunExecution;
@@ -264,8 +266,10 @@ const hasNeedsAttentionEvidence = (summary: P1ChatConversationSummary): boolean 
 
 export const getTaskAttentionReason = (summary: P1ChatConversationSummary): string | null => {
   const task = getTaskRecord(summary);
-  const value = task && Object.prototype.hasOwnProperty.call(task, 'attentionReason')
-    ? task.attentionReason : getSummaryContext(summary)?.attentionReason;
+  const value =
+    task && Object.prototype.hasOwnProperty.call(task, 'attentionReason')
+      ? task.attentionReason
+      : getSummaryContext(summary)?.attentionReason;
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 };
 
@@ -376,6 +380,11 @@ export const isCompletedTaskSummary = (summary: P1ChatConversationSummary): bool
   const contextStatus = getTaskRecordStatus(summary);
   const task = getTaskRecord(summary);
   const taskStatus = normalizeText(task?.status);
+  // Canonical lifecycle records carry acceptance/reopening decisions. Run and
+  // conversation history cannot accept an active task or undo accepted completion.
+  if (['completed', 'active', 'paused', 'draft'].includes(taskStatus)) {
+    return taskStatus === 'completed';
+  }
   if (hasUnresolvedTodos(summary)) {
     return false;
   }
@@ -506,6 +515,10 @@ export const getTaskStatusBucket = (
   }
 ): TaskStatusBucket => {
   const isTaskDefinition = isTaskDefinitionSummary(summary);
+  const taskStatus = normalizeText(getTaskRecord(summary)?.status);
+  if (taskStatus === 'completed') {
+    return 'completed';
+  }
   if (isBlockedByIncompleteDependency(summary, options)) {
     return 'paused';
   }
@@ -519,7 +532,7 @@ export const getTaskStatusBucket = (
   if (hasUnresolvedTodos(summary, options?.conversationContext)) {
     return isTaskDefinition ? (hasUnfinishedTaskRun(summary) ? 'active' : 'draft') : 'active';
   }
-  if (hasTerminalTaskResolution(summary) || isCompletedTaskSummary(summary)) {
+  if ((!taskStatus && hasTerminalTaskResolution(summary)) || isCompletedTaskSummary(summary)) {
     return 'completed';
   }
   if (isTaskDefinition) {

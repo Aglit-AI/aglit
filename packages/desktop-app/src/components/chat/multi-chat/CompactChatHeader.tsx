@@ -9,6 +9,9 @@ import {
   type MiniChatParticipant,
 } from '../../../stores/webChatDockStore';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
+import { ChatGroupAvatar } from '../shared/ChatGroupAvatar';
+import { ChatHeaderStar } from '../shared/ChatHeaderStar';
+import { HoverScrollTitle } from '../shared/HoverScrollTitle';
 import { ProjectHeaderIcon } from '../shared/ProjectHeaderIcon';
 import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ActiveChatIndicator } from './ActiveChatIndicator';
@@ -24,6 +27,10 @@ function ParticipantStack({
   inverted?: boolean;
 }) {
   const isMini = density === 'mini';
+
+  if (participants.length > 1) {
+    return <ChatGroupAvatar participants={participants} compact={isMini} inverted={inverted} />;
+  }
 
   return (
     <div
@@ -77,7 +84,6 @@ export function CompactChatHeader({
     taskId: chat.taskId,
     sessionId: chat.sessionId,
     agentId: chat.agentId,
-    workspaceId: chat.workspaceId,
     deviceId: chat.deviceId,
   });
   const employeeName =
@@ -87,7 +93,6 @@ export function CompactChatHeader({
   const { openProject, pending: projectPending } = useTaskProjectChat({
     project,
     deviceId: chat.deviceId,
-    workspaceId: chat.workspaceId,
     agentId: chat.agentId,
   });
   const title =
@@ -161,7 +166,7 @@ export function CompactChatHeader({
                   ) : taskIcon ? (
                     <TaskHeaderIcon icon={taskIcon} />
                   ) : null}
-                  <span className="truncate">{title}</span>
+                  <HoverScrollTitle>{title}</HoverScrollTitle>
                 </span>
               </>
             ) : isMinimizedBar ? (
@@ -176,7 +181,7 @@ export function CompactChatHeader({
                 ) : taskIcon ? (
                   <TaskHeaderIcon icon={taskIcon} />
                 ) : null}
-                <span className="truncate">{title}</span>
+                <HoverScrollTitle>{title}</HoverScrollTitle>
               </span>
             ) : (
               <MiniChatSettingsPopover
@@ -190,9 +195,7 @@ export function CompactChatHeader({
                 ) : taskIcon ? (
                   <TaskHeaderIcon icon={taskIcon} />
                 ) : null}
-                <span className="truncate" title={title || undefined}>
-                  {title}
-                </span>
+                <HoverScrollTitle>{title}</HoverScrollTitle>
               </MiniChatSettingsPopover>
             )}
           </div>
@@ -227,6 +230,14 @@ export function CompactChatHeader({
         ) : null}
       </div>
       {showActivity ? <ActiveChatIndicator label={`${title} is active`} /> : null}
+      {!isMinimizedBar ? (
+        <ChatHeaderStar
+          title={title}
+          deviceId={chat.deviceId}
+          agentId={chat.agentId}
+          sessionId={chat.sessionId}
+        />
+      ) : null}
       {onExpand ? (
         <button
           type="button"

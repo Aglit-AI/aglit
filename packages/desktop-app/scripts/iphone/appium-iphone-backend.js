@@ -10,9 +10,6 @@ const APPIUM_BOOT_TIMEOUT_MS = Number.parseInt(
   process.env.AGLIT_IOS_APPIUM_BOOT_TIMEOUT_MS || '45000',
   10
 );
-const APPIUM_SERVER_URL =
-  process.env.AGLIT_IOS_APPIUM_SERVER_URL || 'http://127.0.0.1:9100';
-
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 const contentText = result =>
@@ -73,39 +70,26 @@ class AppiumIphoneBackend {
     this.lastRecoveries = new Map();
     this.lastCommands = new Map();
     this.activeCommands = new Map();
+    this.readiness = new Map();
+    this.readinessPromises = new Map();
+    this.transportRepairs = new Map();
     this.client =
       options.client || new AppiumMcpClient({ requestTimeoutMs: APPIUM_BOOT_TIMEOUT_MS });
     this.keepAliveTimer = setInterval(() => void this.keepAliveIdleSessions(), 10_000);
     this.keepAliveTimer.unref?.();
   }
 
-  async requestAppium(session, method, pathname, body, timeoutMs = 15_000) {
-    const response = await this.fetch(`${APPIUM_SERVER_URL}${pathname}`, {
-      method,
-      signal: AbortSignal.timeout(timeoutMs),
-      ...(body === undefined
-        ? {}
-        : {
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(body),
-          }),
-    });
-    let payload = null;
-    try {
-      payload = await response.json();
-    } catch {
-      // Preserve the HTTP status below when Appium closes an error response without JSON.
-    }
-    const appiumError = payload?.value?.error;
-    if (!response.ok || appiumError) {
-      throw new Error(
-        payload?.value?.message ||
-          payload?.message ||
-          appiumError ||
-          `Appium request failed (${response.status})`
-      );
-    }
-    return payload?.value ?? payload;
+  async readWindowSize(session, timeoutMs) {
+    const result = await this.client.callTool('appium_get_window_size', {
+      sessionId: session.sessionId,
+    }, timeoutMs);
+    const error = resultError(result);
+    if (error) throw new Error(error);
+    const text = contentText(result);
+    const width = Number(text.match(/\bWidth:\s*([0-9]+(?:\.[0-9]+)?)/i)?.[1]);
+    const height = Number(text.match(/\bHeight:\s*([0-9]+(?:\.[0-9]+)?)/i)?.[1]);
+    if (!(width > 0 && height > 0)) throw new Error('Appium session did not return device dimensions');
+    return { width, height };
   }
 
   async getWindowSize(udid) {
@@ -115,80 +99,6 @@ class AppiumIphoneBackend {
       throw new Error('Appium did not return valid iPhone point dimensions');
     }
     return { width: size.width, height: size.height };
-  }
-
-  async dispatchWebValue(session, selectorStrategy, selector, text) {
-    const encodedSessionId = encodeURIComponent(session.sessionId);
-    return await this.requestAppium(
-      session,
-      'POST',
-      `/session/${encodedSessionId}/execute/sync`,
-      {
-        script: `
-          const [strategy, selector, text] = arguments;
-          const element =
-            strategy === 'xpath'
-              ? document.evaluate(
-                  selector,
-                  document,
-                  null,
-                  XPathResult.FIRST_ORDERED_NODE_TYPE,
-                  null
-                ).singleNodeValue
-              : document.querySelector(selector);
-          if (!element) {
-            throw new Error('WebView input target was not found');
-          }
-          element.focus();
-          const beforeInput = new InputEvent('beforeinput', {
-            bubbles: true,
-            cancelable: true,
-            composed: true,
-            data: text,
-            inputType: 'insertText',
-          });
-          if (!element.dispatchEvent(beforeInput)) {
-            throw new Error('WebView input was cancelled');
-          }
-          if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
-            const prototype =
-              element instanceof HTMLTextAreaElement
-                ? HTMLTextAreaElement.prototype
-                : HTMLInputElement.prototype;
-            const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
-            if (!setter) throw new Error('WebView input setter is unavailable');
-            setter.call(element, text);
-          } else if (element.isContentEditable) {
-            element.textContent = text;
-          } else {
-            throw new Error('WebView input target is not editable');
-          }
-          element.dispatchEvent(
-            new InputEvent('input', {
-              bubbles: true,
-              composed: true,
-              data: text,
-              inputType: 'insertText',
-            })
-          );
-          element.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-          if (element.isContentEditable) {
-            const range = document.createRange();
-            range.selectNodeContents(element);
-            range.collapse(false);
-            const selection = window.getSelection();
-            selection.removeAllRanges();
-            selection.addRange(range);
-          } else {
-            element.setSelectionRange?.(text.length, text.length);
-          }
-          return {
-            value: element.isContentEditable ? element.textContent : element.value,
-          };
-        `,
-        args: [selectorStrategy, selector, text],
-      }
-    );
   }
 
   resolveTapPoint(payload) {
@@ -236,12 +146,45 @@ class AppiumIphoneBackend {
         proxyPort: session.port,
       })),
       startingUdids: Array.from(this.startPromises.keys()),
+      controlReadiness: Array.from(this.readiness.entries()).map(([udid, health]) => ({ udid, ...health })),
       lastRecoveries: Array.from(this.lastRecoveries.entries()).map(([udid, recovery]) => ({
         udid,
         ...recovery,
       })),
       lastCommands: Array.from(this.lastCommands.entries()).map(([udid, at]) => ({ udid, at })),
     };
+  }
+
+  async checkReadiness(udid) {
+    const session = this.sessions.get(udid);
+    if (!session) return { ready: false, state: this.startPromises.has(udid) ? 'starting' : 'not-started' };
+    const cached = this.readiness.get(udid);
+    if (cached?.sessionId === session.sessionId && this.now() - cached.checkedAt < 5_000) return cached;
+    if (this.readinessPromises.has(udid)) return await this.readinessPromises.get(udid);
+    if ((this.activeCommands.get(udid) || 0) > 0) return { ready: false, state: 'busy' };
+    const promise = (async () => {
+      this.activeCommands.set(udid, (this.activeCommands.get(udid) || 0) + 1);
+      let health;
+      try {
+        const status = await this.waitForWda(session.port, 1_500);
+        if (!session.wdaSessionId || status?.sessionId !== session.wdaSessionId) {
+          throw new Error('WDA session identity does not match the retained Appium session');
+        }
+        await this.readWindowSize(session, 1_500);
+        health = { ready: true, state: 'ready' };
+      } catch (error) {
+        health = { ready: false, state: 'unavailable', error: error?.message || String(error) };
+      } finally {
+        this.activeCommands.set(udid, Math.max(0, (this.activeCommands.get(udid) || 1) - 1));
+      }
+      if (this.sessions.get(udid) !== session) return { ready: false, state: 'session-changed' };
+      health = { ...health, sessionId: session.sessionId, checkedAt: this.now() };
+      this.readiness.set(udid, health);
+      return health;
+    })();
+    this.readinessPromises.set(udid, promise);
+    try { return await promise; }
+    finally { this.readinessPromises.delete(udid); }
   }
 
   async prewarm(udid, bundleId) {
@@ -293,7 +236,7 @@ class AppiumIphoneBackend {
     while (Date.now() - startedAt < timeoutMs) {
       try {
         const remainingMs = Math.max(1, timeoutMs - (Date.now() - startedAt));
-        const response = await fetch(`http://127.0.0.1:${port}/status`, {
+        const response = await this.fetch(`http://127.0.0.1:${port}/status`, {
           signal: AbortSignal.timeout(Math.min(1_500, remainingMs)),
         });
         if (response.ok) {
@@ -402,6 +345,7 @@ class AppiumIphoneBackend {
   async invalidate(udid, options = {}) {
     const existing = this.sessions.get(udid);
     this.sessions.delete(udid);
+    this.readiness.delete(udid);
     // Release a hung WDA request before queueing Appium session deletion behind it.
     if (options.resetProxy) {
       await this.stopProxy(udid);
@@ -420,6 +364,9 @@ class AppiumIphoneBackend {
 
   async execute(udid, payload) {
     const deadline = createDeadline(payload.timeoutMs || 25_000, this.now);
+    // A command arriving during the bounded idle proxy repair waits before
+    // sending any input. That wait consumes the original action deadline.
+    if (this.transportRepairs.has(udid)) await this.transportRepairs.get(udid);
     this.activeCommands.set(udid, (this.activeCommands.get(udid) || 0) + 1);
     try {
       return await this.executeWithRecovery(udid, payload, deadline);
@@ -433,6 +380,7 @@ class AppiumIphoneBackend {
     try {
       return await this.executeOnce(udid, payload, deadline);
     } catch (firstError) {
+      this.readiness.delete(udid);
       // Recovery shares the action budget. Never send a late retry after its caller expired.
       if (deadline?.expired()) throw firstError;
       if (!isRecoverableSessionError(firstError)) throw firstError;
@@ -525,6 +473,35 @@ class AppiumIphoneBackend {
           // before invalidating the session.
           await this.waitForWda(session.port, 10_000);
         } catch (error) {
+          this.readiness.delete(udid);
+          // Repair only the USB forwarding process, and only while this probe
+          // remains the sole command. Never replace WDA or replay device input.
+          if (this.sessions.get(udid) === session && this.activeCommands.get(udid) === 1) {
+            try {
+              const repair = (async () => {
+                await this.stopProxy(udid);
+                if (this.sessions.get(udid) !== session) return null;
+                await this.ensureProxy(udid, session.port);
+                return await this.waitForWda(session.port, 1_500);
+              })();
+              // Set before yielding so new commands cannot race proxy replacement.
+              this.transportRepairs.set(udid, repair.catch(() => null));
+              try {
+                const status = await repair;
+                if (this.sessions.get(udid) === session && status?.sessionId === session.wdaSessionId && session.wdaSessionId) {
+                  this.lastRecoveries.set(udid, {
+                    at: new Date().toISOString(), action: 'keepAlive', sessionPreserved: true,
+                    transportRepaired: true, error: error?.message || String(error),
+                  });
+                  continue;
+                }
+              } finally {
+                this.transportRepairs.delete(udid);
+              }
+            } catch {
+              // Retain the failure and original session for explicit command recovery.
+            }
+          }
           this.lastRecoveries.set(udid, {
             at: new Date().toISOString(),
             action: 'keepAlive',
@@ -538,7 +515,7 @@ class AppiumIphoneBackend {
           // genuinely unusable.
         }
       } finally {
-        this.activeCommands.set(udid, 0);
+        this.activeCommands.set(udid, Math.max(0, (this.activeCommands.get(udid) || 1) - 1));
         this.lastCommands.set(udid, new Date().toISOString());
       }
     }
@@ -556,10 +533,7 @@ class AppiumIphoneBackend {
     let result;
     let contextSummary = '';
     if (payload.action === 'windowSize') {
-      return await this.requestAppium(
-        session, 'GET', `/session/${encodeURIComponent(session.sessionId)}/window/size`,
-        undefined, Math.min(5_000, deadline.remaining())
-      );
+      return await this.readWindowSize(session, Math.min(5_000, deadline.remaining()));
     }
     if (payload.action === 'tap') {
       let elementUUID;
@@ -721,19 +695,13 @@ class AppiumIphoneBackend {
             });
             const elementUUID = resultError(found) ? null : parseElementUuid(found);
             if (!elementUUID) continue;
-            const webSelector =
-              selectorStrategy === 'accessibility id'
-                ? `[aria-label=${JSON.stringify(payload.selector)}]`
-                : payload.selector;
-            const detail = await this.dispatchWebValue(
-              session,
-              selectorStrategy === 'xpath' ? 'xpath' : 'css selector',
-              webSelector,
-              String(payload.text || '')
-            );
-            result = {
-              content: [{ type: 'text', text: `WebView value dispatched: ${JSON.stringify(detail)}` }],
-            };
+            // Use the pinned embedded driver in the selected WebView. There
+            // is no separate Appium HTTP server behind the video-stream port.
+            result = await callTool('appium_set_value', {
+              elementUUID,
+              text: String(payload.text || ''),
+              sessionId: session.sessionId,
+            });
             break;
           }
         } finally {

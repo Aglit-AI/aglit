@@ -1,4 +1,5 @@
 import { container } from 'tsyringe';
+import { areAgentPeerApprovalsEnabled } from './agent-peer-approval-feature-flag';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { validateGeneratedToolInput } from '../tool/tool-input-schema-validation';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -49,48 +50,54 @@ export async function handleTaskApprovalAction(
     const task = delegation
       ? await tasks.getDelegatedTaskForExecution(taskId)
       : await tasks.getTaskForExecution(taskId);
-    if (!task?.workspaceId) throw new Error('An exact workspace-owned task is required.');
-    const assignments = await getManagedWorkspaceDeviceAssignments(storage, task.workspaceId);
+    if (!task) throw new Error('An exact locally owned task is required.');
+    const workspace = await resolveWorkspaceScope(storage, {}, context);
+    if (workspace.workspaceIdSource !== 'device' || !workspace.workspaceId)
+      throw new Error('Authenticated configured team membership is required.');
+    const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
     const agentId = getTaskDefinitionAgentId(task);
     if (!agentId) throw new Error('The task has no persisted agent owner.');
     if (delegation) {
       assertEmployeeTaskBinding(task, delegation, String(args.action));
       const relationship = resolveEmployeeDelegationAssignments(delegation, assignments);
+      const peerApprovalsEnabled = areAgentPeerApprovalsEnabled();
       if (
         !relationship ||
-        delegation.workspaceId !== task.workspaceId ||
+        relationship.manager.employeeId !== delegation.managerEmployeeId ||
+        (!peerApprovalsEnabled &&
+          relationship.employee.managerEmployeeId !== relationship.manager.employeeId) ||
+        relationship.manager.employeeId === relationship.employee.employeeId ||
+        delegation.sourceDeviceId === delegation.targetDeviceId ||
         delegation.targetDeviceId !== deviceId ||
         delegation.agentId !== agentId ||
         (delegation.requestedByEmail && task.requestedByEmail !== delegation.requestedByEmail)
       )
-        throw new Error('Authenticated manager/task/requester ownership mismatch.');
+        throw new Error('Authenticated approver/task/requester ownership mismatch.');
       return {
         task,
-        workspaceId: task.workspaceId,
         agentId,
         deviceId,
         employeeId: relationship.employee.employeeId,
         delegation,
+        peerApprovalsEnabled,
       };
     }
-    const workspace = await resolveWorkspaceScope(storage, {}, context);
     const actor = resolveEmployeeActor(assignments, context.agentId!, deviceId);
     if (
-      workspace.workspaceIdSource !== 'session' ||
-      workspace.workspaceId !== task.workspaceId ||
+      workspace.workspaceIdSource !== 'device' ||
       !actor ||
       actor.agentId !== agentId ||
       context.agentId !== agentId ||
       task.delegatedExecution?.role === 'manager'
     )
       throw new Error('Only the assigned local task owner can inspect these approvals.');
-    return { task, workspaceId: task.workspaceId, agentId, deviceId, employeeId: actor.employeeId };
+    return { task, agentId, deviceId, employeeId: actor.employeeId };
   };
   const sessions = async (scope: ApprovalScope, requested?: string) => {
     const runs = await tasks.listTaskRuns(scope.task.id);
     // Bound inventory to the newest persisted run unless an exact historical session
     // was requested. Never scan every historical task chat during standup.
-    const selected = requested ? runs.find(run => run.chatSessionId === requested) : runs[0];
+    const selected = requested ? runs.find((run) => run.chatSessionId === requested) : runs[0];
     const selectedId = selected?.chatSessionId;
     const ids =
       typeof selectedId === 'string' && isEmployeeDelegationId(selectedId) ? [selectedId] : [];
@@ -103,10 +110,10 @@ export async function handleTaskApprovalAction(
       if (
         !config ||
         config.taskId !== scope.task.id ||
-        config.workspaceId !== scope.workspaceId ||
+        config.agentId !== scope.agentId ||
         config.deviceId !== scope.deviceId
       )
-        throw new Error('Task/run/session workspace or device binding mismatch.');
+        throw new Error('Task/run/session agent or device binding mismatch.');
       const terminal = readSessionTerminalReason(id, scope.agentId, sessionPath);
       result.push({
         id,
@@ -127,7 +134,7 @@ export async function handleTaskApprovalAction(
   return executeTaskApprovalAction(args, {
     authorize,
     sessions,
-    pending: async id => {
+    pending: async (id) => {
       await paused.ensureStorageLoaded();
       return paused.rehydratePendingApprovalsForSession(id);
     },

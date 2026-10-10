@@ -4,15 +4,24 @@ $defs:
     additionalProperties: false
     required:
       - action
-      - session_id
+    anyOf:
+      - required: [session_id]
+      - required: [task_id]
     properties:
       action:
         type: string
         const: view
         description: Action to perform.
+      task_id:
+        type: string
+        minLength: 1
+        description: Existing task UUID or full public ticket ID. Resolves its bound chat in the caller workspace; never creates or runs a task.
+      agent_id:
+        type: string
+        description: Existing chat owner. Optional when task_id resolves the owner.
       session_id:
         type: string
-        description: Session id.
+        description: Existing session ID or task UUID/full public ticket ID.
       limit:
         type: number
         description: Max entries.

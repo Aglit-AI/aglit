@@ -96,7 +96,7 @@ function getResponseKind(operation) {
   if (successContent['application/octet-stream']) {
     return 'arrayBuffer';
   }
-  if (successContent['text/plain'] || successContent['text/html'] || successContent['text/event-stream']) {
+  if (successContent['text/plain'] || successContent['text/html'] || successContent['text/event-stream'] || successContent['text/yaml']) {
     return 'text';
   }
 

@@ -1,3 +1,4 @@
+import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 import type { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
@@ -9,12 +10,14 @@ import {
 } from '../../../../devices/employee-task-dispatch';
 import { scopeEmployeeTaskResult } from '../../../../devices/employee-task-result';
 import { listEmployeeTasks } from '../../../../devices/employee-task-discovery';
+import { requestEmployeeVmRestart } from '../../../../devices/employee-vm-restart';
 import { validateGeneratedToolInput } from '../../../tool-input-schema-validation';
 import { TaskService } from '../../../../task/task-service';
 import { container } from 'tsyringe';
 import { TASK_APPROVAL_ACTIONS } from '../../../../task/task-approval-oversight';
 
 const EMPLOYEE_ACTIONS = new Set([
+  'restart_vm',
   'list',
   'list_tasks',
   'computer_load',
@@ -34,6 +37,7 @@ const EMPLOYEE_ACTIONS = new Set([
 ]);
 
 const EMPLOYEE_ID_REQUIRED = new Set([
+  'restart_vm',
   'computer_load',
   'create',
   'continue',
@@ -87,7 +91,7 @@ export class EmployeeTool extends BaseTool {
   }
 
   get shortDescription(): string {
-    return 'Discover team tasks and delegate work to employee laptops';
+    return 'Discover team tasks, delegate work, and restart same-team employee VMs';
   }
 
   get categories(): string[] {
@@ -98,8 +102,16 @@ export class EmployeeTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    if (Object.keys(args).some(key => /workspace/i.test(key)))
-      return this.createErrorResult('Workspace selection is only available during team setup.');
+    if (args.action === 'restart_vm') {
+      if (!validateGeneratedToolInput('p1_employee', args).ok)
+        return this.createErrorResult('Invalid employee restart input.');
+      return this.createSuccessResult(await requestEmployeeVmRestart(
+        args.employee_id as string,
+        typeof args.request_id === 'string' ? args.request_id : undefined,
+        context
+      ));
+    }
+    args = omitRetiredWorkspaceSelectors(args);
     const action = typeof args.action === 'string' ? args.action : '';
     if (TASK_APPROVAL_ACTIONS.has(action) && !validateGeneratedToolInput('p1_employee', args).ok)
       return this.createErrorResult('Invalid scoped employee approval input.');
@@ -125,7 +137,7 @@ export class EmployeeTool extends BaseTool {
     }
     if (!action || !EMPLOYEE_ACTIONS.has(action)) {
       return this.createErrorResult(
-        'action is required. Valid p1_employee actions: list, list_tasks, computer_load, create, continue, run, get, get_run, list_runs, update, resume, pause_until, cancel. Local tasks stay on p1_task.'
+        'action is required. Valid p1_employee actions: list, list_tasks, computer_load, restart_vm, create, continue, run, get, get_run, list_runs, update, resume, pause_until, cancel. Local tasks stay on p1_task.'
       );
     }
     if (action === 'list') {

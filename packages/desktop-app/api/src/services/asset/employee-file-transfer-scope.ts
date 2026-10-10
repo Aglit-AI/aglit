@@ -22,10 +22,9 @@ export async function validateEmployeeTransferDestination(
   storage: FileStorageManager,
   manifest: EmployeeFileTransferManifest
 ): Promise<string> {
-  const assignments = await getManagedWorkspaceDeviceAssignments(
-    storage,
-    manifest.delegation.workspaceId
-  );
+  const configuredTeam = await resolveWorkspaceScope(storage, {});
+  if (!configuredTeam.workspaceId) throw new Error('Receiving team is not configured');
+  const assignments = await getManagedWorkspaceDeviceAssignments(storage, configuredTeam.workspaceId);
   const relationship = resolveEmployeeDelegationAssignments(manifest.delegation, assignments);
   const peer =
     manifest.direction === 'to_employee'
@@ -51,12 +50,11 @@ export async function validateEmployeeTransferDestination(
   if (manifest.direction === 'to_employee') {
     const tasks = container.resolve(TaskService);
     const task = manifest.targetTaskId
-      ? await tasks.getTaskForExecution(manifest.targetTaskId, manifest.delegation.workspaceId)
+      ? await tasks.getTaskForExecution(manifest.targetTaskId)
       : null;
     if (
       !task ||
       task.id !== manifest.delegation.employeeTaskId ||
-      task.workspaceId !== manifest.delegation.workspaceId ||
       getTaskDefinitionAgentId(task) !== manifest.targetAgentId ||
       !resolveExactEmployeeTransferRun(
         await tasks.listTaskRuns(task.id),
@@ -86,7 +84,7 @@ export async function resolveEmployeeTransferSource(
   const storage = container.resolve(FileStorageManager);
   const tasks = container.resolve(TaskService);
   const scope = await resolveWorkspaceScope(storage, {}, context);
-  if (scope.workspaceIdSource !== 'session' || !scope.workspaceId)
+  if (scope.workspaceIdSource !== 'device' || !scope.workspaceId)
     throw new Error('Current session workspace required');
   const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
@@ -114,8 +112,7 @@ export async function resolveEmployeeTransferSource(
       : await tasks.resolveTaskBySessionId(context.sessionId);
   if (
     sourceTask &&
-    (sourceTask.workspaceId !== scope.workspaceId ||
-      getTaskDefinitionAgentId(sourceTask) !== context.agentId)
+    getTaskDefinitionAgentId(sourceTask) !== context.agentId
   )
     throw new Error('Sending task ownership mismatch');
   const sourceRun = sourceTask

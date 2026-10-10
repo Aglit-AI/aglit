@@ -170,7 +170,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     });
   const buildChatsRouter = () => createChatsRouter();
   const buildBugReportRouter = () => createBugReportRouter({ bugReportService, storageManager });
-  const buildSessionAssetsRouter = () =>
+  const buildSessionAssetsRouter = (prefix = 'session-assets') =>
     createSessionAssetsRouter(
       {
         storageManager,
@@ -186,7 +186,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
           });
         },
       },
-      { prefix: 'session-assets' }
+      { prefix }
     );
   const buildSessionLiveStreamRouter = () =>
     createSessionLiveStreamRouter(
@@ -217,6 +217,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     { path: '/chats', name: 'Chats', build: buildChatsRouter },
     { path: '/api/chats', name: 'Chats (API compatibility)', build: buildChatsRouter },
     { path: '/bug-reports', name: 'Bug Reports', build: buildBugReportRouter },
+    { path: '/assets', name: 'Private Assets', build: () => buildSessionAssetsRouter('assets') },
     { path: '/session-assets', name: 'Session Assets', build: buildSessionAssetsRouter },
     {
       path: '/session-live-streams',

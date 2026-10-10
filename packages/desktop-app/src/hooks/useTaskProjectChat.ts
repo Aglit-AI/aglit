@@ -10,18 +10,16 @@ import { useToast } from './useToast';
 export function useTaskProjectChat({
   project,
   deviceId,
-  workspaceId,
   agentId,
 }: {
   project?: PersistedTaskPresentationMetadata['project'];
   deviceId?: string | null;
-  workspaceId?: string | null;
   agentId: string;
 }) {
   const remote = getRemoteRuntime().enabled;
-  const ready = Boolean(project && (!remote || (deviceId && workspaceId)));
-  const scope = deviceId && workspaceId ? { deviceId, workspaceId, agentId } : undefined;
-  const scopeKey = JSON.stringify([project?.id, deviceId, workspaceId, agentId]);
+  const ready = Boolean(project && agentId && (!remote || deviceId));
+  const scope = deviceId ? { deviceId, agentId } : undefined;
+  const scopeKey = JSON.stringify([project?.id, deviceId, agentId]);
   const currentScope = useRef(scopeKey);
   currentScope.current = scopeKey;
   const mutation = useOpenProjectChat(scope, ready);
@@ -43,15 +41,13 @@ export function useTaskProjectChat({
                 if (
                   !target?.sessionId ||
                   !target.deviceId ||
-                  !target.agentId ||
-                  !target.workspaceId
+                  !target.agentId
                 ) {
                   throw new Error('Project chat target is unavailable.');
                 }
                 openChat({
                   sessionId: target.sessionId,
                   deviceId: target.deviceId,
-                  workspaceId: target.workspaceId,
                   agentId: target.agentId,
                   title: task.name,
                   taskId: task.id,

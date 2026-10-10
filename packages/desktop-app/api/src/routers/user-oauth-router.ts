@@ -1284,7 +1284,9 @@ export class UserOAuthRouter {
 
   private async getGoogleMailboxStatus(req: Request, res: Response) {
     try {
-      await this.ensureUnifiedStorageLoaded();
+      // The OAuth callback may persist through a different router instance.
+      // Read its latest session instead of keeping a pre-connection snapshot.
+      await this.loadUnifiedStorage();
       const requiredScopes = this.resolveRequestedGoogleScopes(
         req.query.scopes ?? GOOGLE_MONITORED_MAILBOX_SCOPES
       );

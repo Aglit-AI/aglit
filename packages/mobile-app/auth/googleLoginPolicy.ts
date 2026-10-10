@@ -9,9 +9,9 @@ export type GoogleLoginClientConfig = {
   loginWebClientId: string;
   loginIosClientId: string;
   loginAndroidClientId: string;
-  workspaceWebClientId: string;
-  workspaceIosClientId: string;
-  workspaceAndroidClientId: string;
+  toolsWebClientId: string;
+  toolsIosClientId: string;
+  toolsAndroidClientId: string;
 };
 
 export type GoogleLoginPolicy = {
@@ -29,20 +29,20 @@ const normalizeClientId = (value: string | null | undefined): string => value?.t
 const requireDedicatedLoginClient = (
   label: string,
   value: string,
-  workspaceClientIds: readonly string[]
+  toolsClientIds: readonly string[]
 ): string => {
   const normalized = normalizeClientId(value);
   if (!normalized) {
     throw new Error(`Google Sign-In is missing an explicit ${label} login OAuth client ID.`);
   }
 
-  const reusesWorkspaceClient = workspaceClientIds
+  const reusesToolsClient = toolsClientIds
     .map(normalizeClientId)
     .filter(Boolean)
     .includes(normalized);
-  if (reusesWorkspaceClient) {
+  if (reusesToolsClient) {
     throw new Error(
-      `Google Sign-In ${label} must use a dedicated login-only OAuth client ID, not a Workspace tools client.`
+      `Google Sign-In ${label} must use a dedicated login-only OAuth client ID, not a Google tools client.`
     );
   }
   return normalized;
@@ -52,10 +52,10 @@ export const resolveGoogleLoginPolicy = (
   platform: string,
   clients: GoogleLoginClientConfig
 ): GoogleLoginPolicy => {
-  const workspaceClientIds = [
-    clients.workspaceWebClientId,
-    clients.workspaceIosClientId,
-    clients.workspaceAndroidClientId,
+  const toolsClientIds = [
+    clients.toolsWebClientId,
+    clients.toolsIosClientId,
+    clients.toolsAndroidClientId,
   ];
   const configure: GoogleLoginPolicy['configure'] = {
     offlineAccess: false,
@@ -66,7 +66,7 @@ export const resolveGoogleLoginPolicy = (
     const loginClientId = requireDedicatedLoginClient(
       'iOS',
       clients.loginIosClientId,
-      workspaceClientIds
+      toolsClientIds
     );
     configure.iosClientId = loginClientId;
     return { loginClientId, configure };
@@ -76,12 +76,12 @@ export const resolveGoogleLoginPolicy = (
     const loginClientId = requireDedicatedLoginClient(
       'Android',
       clients.loginAndroidClientId,
-      workspaceClientIds
+      toolsClientIds
     );
     configure.webClientId = requireDedicatedLoginClient(
       'web',
       clients.loginWebClientId,
-      workspaceClientIds
+      toolsClientIds
     );
     return { loginClientId, configure };
   }
@@ -89,7 +89,7 @@ export const resolveGoogleLoginPolicy = (
   const loginClientId = requireDedicatedLoginClient(
     'web',
     clients.loginWebClientId,
-    workspaceClientIds
+    toolsClientIds
   );
   configure.webClientId = loginClientId;
   return { loginClientId, configure };

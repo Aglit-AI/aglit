@@ -52,14 +52,12 @@ const parseSelections = (raw: string | null): Record<string, string> => {
 
 export const buildRemoteEmployeeSelectionScopeKey = (options: {
   deviceId?: string | null;
-  workspaceId?: string | null;
 }): string | null => {
   const deviceId = trimNonEmpty(options.deviceId);
-  const workspaceId = trimNonEmpty(options.workspaceId);
-  if (!deviceId || !workspaceId) {
+  if (!deviceId) {
     return null;
   }
-  return `${encodeURIComponent(deviceId)}::${encodeURIComponent(workspaceId)}`;
+  return encodeURIComponent(deviceId);
 };
 
 export const readRemoteEmployeeSelection = (

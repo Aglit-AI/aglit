@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { PathManager } from '../../utils/path-manager';
-import { writeSessionConfigFile } from './session-config-utils';
+import { patchSessionConfigFile, writeSessionConfigFile } from './session-config-utils';
 
 export type SessionTerminalReason = 'completed' | 'stopped' | 'cancelled';
 
@@ -20,6 +20,19 @@ export type SessionStopAuditRecord = {
 };
 
 const MAX_SESSION_STOP_AUDIT_RECORDS = 20;
+
+// Native capabilities are invalidated synchronously before durable terminal writes.
+// A listener cannot delay or cancel Stop persistence, and clearing a terminal state
+// never resurrects a previously approved lease.
+const terminalListeners = new Set<(sessionId: string, agentId?: string | null) => void>();
+export const onSessionTerminalState = (
+  listener: (sessionId: string, agentId?: string | null) => void
+): (() => void) => {
+  terminalListeners.add(listener);
+  return () => {
+    terminalListeners.delete(listener);
+  };
+};
 
 const getSessionConfigPaths = (
   sessionId: string,
@@ -124,7 +137,16 @@ export const persistSessionTerminalState = (
       taskBinding?: SessionStopAuditRecord['taskBinding'];
     };
   } = {}
-): Promise<boolean> => updateSessionTerminalState(sessionId, { ...options, reason });
+): Promise<boolean> => {
+  for (const listener of terminalListeners) {
+    try {
+      listener(sessionId, options.agentId);
+    } catch {
+      console.warn('[SessionLifecycleState] Native terminal cleanup failed');
+    }
+  }
+  return updateSessionTerminalState(sessionId, { ...options, reason });
+};
 
 export const clearSessionTerminalState = (
   sessionId: string,
@@ -132,6 +154,22 @@ export const clearSessionTerminalState = (
   explicitSessionPath?: string | null
 ): Promise<boolean> =>
   updateSessionTerminalState(sessionId, { agentId, explicitSessionPath, reason: null });
+
+/** An admitted queued turn supersedes completion of the previous turn, never a user Stop. */
+export const clearCompletedSessionTerminalState = async (
+  sessionId: string,
+  agentId?: string | null,
+  explicitSessionPath?: string | null
+): Promise<void> => {
+  for (const configPath of getSessionConfigPaths(sessionId, agentId, explicitSessionPath)) {
+    // Read inside the config write queue so a Stop written while dispatch waits survives.
+    await patchSessionConfigFile(configPath, current =>
+      current.terminalReason === 'completed'
+        ? { terminalReason: null, terminalAt: null, updatedAt: new Date().toISOString() }
+        : null
+    );
+  }
+};
 
 export const readSessionTerminalReason = (
   sessionId: string,

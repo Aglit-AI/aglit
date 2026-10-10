@@ -292,7 +292,6 @@ export function useTerminalStream({
     const candidate = metadata;
     return {
       deviceId: typeof candidate?.deviceId === 'string' ? candidate.deviceId : undefined,
-      workspaceId: typeof candidate?.workspaceId === 'string' ? candidate.workspaceId : undefined,
     };
   }, [metadata?.deviceId, metadata?.workspaceId]);
   // Resolve terminal ID from various sources
@@ -767,7 +766,7 @@ export function useTerminalStream({
     const requiresRemoteScope =
       isPublicRemoteTerminalSurface() ||
       isRemoteTerminalSurface ||
-      Boolean(explicitScope.deviceId || explicitScope.workspaceId);
+      Boolean(explicitScope.deviceId);
     const explicitAgentId = (extractAgentId(metadataRecord) ?? agentId)?.trim();
     if (
       requiresRemoteScope &&

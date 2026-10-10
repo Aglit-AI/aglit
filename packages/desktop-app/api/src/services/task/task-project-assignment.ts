@@ -1,16 +1,5 @@
 import type { Task } from '@aglit-ai/types';
 
-const explicitWorkspace = (task: Task): string | undefined => {
-  const record = task as Task & { source?: string; managedSource?: { workspaceId?: string } };
-  return (
-    task.workspaceId?.trim() ||
-    record.managedSource?.workspaceId?.trim() ||
-    (record.source?.startsWith('workspace:')
-      ? record.source.slice('workspace:'.length).trim()
-      : undefined)
-  );
-};
-
 /** Called only after TaskTool has authorized the local task and resolved its accessible project. */
 export function planTaskProjectAssignment(
   tasks: readonly Task[],
@@ -21,8 +10,7 @@ export function planTaskProjectAssignment(
 ): Task[] {
   if (
     !authorizedWorkspaceId ||
-    project.kind !== 'project' ||
-    explicitWorkspace(project) !== authorizedWorkspaceId
+    project.kind !== 'project'
   ) {
     throw new Error('Project is outside the authorized workspace');
   }
@@ -36,9 +24,6 @@ export function planTaskProjectAssignment(
     const previousParent = byId.get(root.parentTaskId);
     if (!previousParent || previousParent.kind !== 'project') {
       throw new Error('Preserve the existing task parent; assign its root to the project');
-    }
-    if (explicitWorkspace(previousParent) !== authorizedWorkspaceId) {
-      throw new Error('Project and task tree must belong to the same workspace');
     }
   }
   const children = new Map<string, Task[]>();
@@ -58,16 +43,12 @@ export function planTaskProjectAssignment(
     if (task.kind === 'project' || (task as Task & { managedSource?: unknown }).managedSource) {
       throw new Error('Managed pointer references and projects cannot be adopted as child tasks');
     }
-    const workspaceId = explicitWorkspace(task);
-    if (workspaceId && workspaceId !== authorizedWorkspaceId) {
-      throw new Error('Project and task tree must belong to the same workspace');
-    }
-    if (!task.workspaceId || (task.id === root.id && task.parentTaskId !== project.id)) {
+    if ('workspaceId' in task || (task.id === root.id && task.parentTaskId !== project.id)) {
       // This operation is planning metadata only. Do not normalize tickets, identity, schedules,
       // workflow definitions, evidence, notification recipients, or lifecycle state.
+      const { workspaceId: _retiredWorkspaceId, ...definition } = task;
       updates.push({
-        ...task,
-        workspaceId: authorizedWorkspaceId,
+        ...definition,
         ...(task.id === root.id ? { parentTaskId: project.id } : {}),
         updatedAt: now,
       });

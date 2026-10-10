@@ -25,6 +25,11 @@ export type PersistedInvitationChat = InvitationConversationScope & {
 };
 /** The owning authenticated device bridge supplies these operations after its normal access checks. */
 export interface InvitationBootstrapRuntime {
+  deliverEmail?(
+    scope: InvitationConversationScope,
+    sessionId: string,
+    deliveryAttempt: string
+  ): Promise<{ delivery: 'sent' | 'failed' | 'uncertain'; error?: string }>;
   authorizeTarget(actorEmail: string, scope: InvitationConversationScope): Promise<void>;
   /** Null means no session/history exists. Incomplete linking must return a record or throw, never null. */
   readPersistedChat(
@@ -49,7 +54,6 @@ export interface InvitationBootstrapPolicy {
 /** Trusted server catalog input, never a public action parameter or an authorization grant. */
 export type InvitationBootstrapWorkspace = {
   companyId: string;
-  workspaceId: string;
   employeeTeams?: Array<{ id: string; managerDeviceId: string }>;
   deviceAssignments?: Array<{ agentId: string; primaryLaptopDeviceId: string }>;
   retiredEmployeeDeviceIds?: string[];
@@ -75,7 +79,6 @@ export function resolveInvitationConversationScope(
     entry => entry.primaryLaptopDeviceId === deviceId
   );
   if (
-    !workspace.workspaceId?.trim() ||
     !team.deviceIds.includes(deviceId) ||
     workspace.retiredEmployeeDeviceIds?.includes(deviceId) ||
     assignments.length !== 1 ||
@@ -86,7 +89,6 @@ export function resolveInvitationConversationScope(
     companyId: team.companyId,
     teamId: team.teamId,
     recipientEmail,
-    workspaceId: workspace.workspaceId,
     deviceId,
     agentId: assignments[0].agentId,
   };
@@ -99,7 +101,6 @@ function verifyReadback(chat: PersistedInvitationChat, reservation: InvitationCo
     'recipientEmail',
     'deviceId',
     'agentId',
-    'workspaceId',
     'sessionId',
   ] as const) {
     if (chat[key] !== reservation[key])

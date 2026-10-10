@@ -1,5 +1,4 @@
 import { SecureImage, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
-import { getRemoteWorkspaceIdFromLocation } from '@/config/api';
 import { useTypedTranslation } from '@/i18n';
 
 import {
@@ -1590,7 +1589,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     }
     const debugState = {
       component: 'WebRTCLiveStreamPlayer',
-      workspaceId: getRemoteWorkspaceIdFromLocation(),
       sessionId: stream.sessionId ?? null,
       streamId: stream.streamId ?? null,
       hideWindowChrome,

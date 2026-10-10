@@ -119,12 +119,10 @@ export function useRestoredDockChatState(
     const missing = chatsRef.current.filter(
       chat =>
         chat.deviceId &&
-        chat.workspaceId &&
         !checkedKeys.has(miniChatIdentityKey(chat)) &&
         !scopesRef.current?.some(scope =>
           isAuthorizedRemoteScope(scope, {
             deviceId: chat.deviceId ?? null,
-            workspaceId: chat.workspaceId ?? null,
           })
         )
     );
@@ -142,7 +140,6 @@ export function useRestoredDockChatState(
                     chat.sessionId,
                     chat.agentId,
                     { includeMessages: false, includeToolExecutions: false },
-                    chat.workspaceId,
                     chat.deviceId,
                     { revalidateAuthorization: true }
                   )
@@ -161,8 +158,7 @@ export function useRestoredDockChatState(
             !conversation ||
             conversation.id !== chat.sessionId ||
             conversation.agentId !== chat.agentId ||
-            (context?.deviceId && context.deviceId !== chat.deviceId) ||
-            (context?.workspaceId && context.workspaceId !== chat.workspaceId)
+            (context?.deviceId && context.deviceId !== chat.deviceId)
           ) {
             checkedKeys.add(key);
             revoke(key);
@@ -205,11 +201,9 @@ export function useRestoredDockChatState(
         chats.some(
           chat =>
             chat.deviceId &&
-            chat.workspaceId &&
             !authorizedScopes.some(scope =>
               isAuthorizedRemoteScope(scope, {
                 deviceId: chat.deviceId ?? null,
-                workspaceId: chat.workspaceId ?? null,
               })
             ) &&
             !(

@@ -15,6 +15,9 @@ const path = require('path');
 const os = require('os');
 const { resolveDesktopReleaseStorage, stageR2DesktopRelease } = require('../../../scripts/deploy/desktop-release-storage.cjs');
 const { hasReleaseArtifacts } = require('../../../scripts/deploy/release-artifact-retention.cjs');
+const { runDeployStartupCleanup } = require('../../../scripts/deploy/deploy-startup-cleanup.cjs');
+const actionToolsArtifactCache = require('../../../scripts/deploy/action-tools-artifact-cache.cjs');
+const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const {
   assertGeneratedOutputsExcludedFromGit,
   knownDeployDeveloperCaches,
@@ -173,7 +176,7 @@ function managedUiBuildEnv(env = process.env) {
     // Vite push every generation into swap and take MCP/task execution down with the deploy.
     AGLIT_LOW_RESOURCE_THROTTLE: '0',
     AGLIT_LOW_RESOURCE_MEMORY_GUARD: env.AGLIT_LOW_RESOURCE_MEMORY_GUARD || '1',
-    AGLIT_LOW_RESOURCE_ALLOW_PRESSURE_BYPASS: env.AGLIT_LOW_RESOURCE_ALLOW_PRESSURE_BYPASS || '1',
+    AGLIT_LOW_RESOURCE_ALLOW_PRESSURE_BYPASS: env.AGLIT_LOW_RESOURCE_ALLOW_PRESSURE_BYPASS || '0',
     AGLIT_LOW_RESOURCE_HEALTH_URL:
       env.AGLIT_LOW_RESOURCE_HEALTH_URL || 'http://127.0.0.1:49118/health',
     AGLIT_LOW_RESOURCE_HEALTH_POLL_MS: env.AGLIT_LOW_RESOURCE_HEALTH_POLL_MS || '1000',
@@ -1136,7 +1139,7 @@ function registerDeployLockSignalHandlers() {
   process.on('SIGTERM', () => terminate('SIGTERM'));
 }
 
-function acquireDeployLock({ forceUnlock = false } = {}) {
+function acquireDeployLock({ forceUnlock = false, preserveLiveOwner = false } = {}) {
   const staleMs = parseOptionalInt(
     process.env.AGLIT_DEPLOY_LOCK_STALE_MS,
     DEFAULT_DEPLOY_LOCK_STALE_MS
@@ -1169,7 +1172,8 @@ function acquireDeployLock({ forceUnlock = false } = {}) {
     const allowLiveForceUnlock =
       forceUnlock && (process.env.AGLIT_DEPLOY_FORCE_UNLOCK_LIVE || '').trim() === '1';
 
-    if ((!forceUnlock || !allowLiveForceUnlock) && !lockIsStale) {
+    if ((preserveLiveOwner && lockProcessAlive) ||
+        ((!forceUnlock || !allowLiveForceUnlock) && !lockIsStale)) {
       const lockSummary = [
         `pid=${existingLock.pid || 'unknown'}`,
         `startedAt=${existingLock.startedAt || 'unknown'}`,
@@ -1561,14 +1565,14 @@ function verifyManagedBundleIsolation(appPath, { stripSource = false } = {}) {
   return result;
 }
 
-function signManagedMacBundleForTcc(appPath) {
+function signManagedMacBundleForTcc(appPath, { preferOuterOnly = false } = {}) {
   if (process.platform !== 'darwin') {
     throw new Error('Managed macOS bundle signing is only supported on macOS.');
   }
   verifyManagedBundleIsolation(appPath, { stripSource: true });
   removeForbiddenManagedMacExecutableDirEntries(appPath);
   assertNoForbiddenManagedMacExecutableDirEntries(appPath);
-  if (hasStableManagedMacTccSignature(appPath)) {
+  if (!preferOuterOnly && hasStableManagedMacTccSignature(appPath)) {
     log('Managed macOS bundle already has stable Developer ID signing; skipping codesign.');
     return true;
   }
@@ -1610,12 +1614,11 @@ function signManagedMacBundleForTcc(appPath) {
     cwd: DESKTOP_APP_DIR,
   });
 
-  log(`Signing managed macOS bundle with "${identity}" for stable TCC identity...`);
-  run(
+  const signBundle = ({ deep = false } = {}) => run(
     [
       'codesign',
       '--force',
-      '--deep',
+      ...(deep ? ['--deep'] : []),
       '--options',
       'runtime',
       '--timestamp=none',
@@ -1630,27 +1633,35 @@ function signManagedMacBundleForTcc(appPath) {
     ].join(' '),
     { cwd: DESKTOP_APP_DIR, stdio: 'inherit' }
   );
+  if (preferOuterOnly) {
+    // Runtime overlays commonly change JS/resources while retaining valid nested
+    // signatures. Bind native hashes first, then seal only the changed outer app.
+    // Strict deep verification is still mandatory; any invalid nested code uses
+    // the existing deep-signing path below before this payload can be accepted.
+    refreshManagedMacNativeArtifactManifest(appPath);
+    log('Trying outer-only seal for managed macOS runtime delta.');
+    signBundle();
+    const verification = spawnSync('codesign', ['--verify', '--deep', '--strict', appPath], {
+      cwd: DESKTOP_APP_DIR, encoding: 'utf8', timeout: 120_000,
+    });
+    if (verification.status === 0) {
+      assertNoForbiddenManagedMacExecutableDirEntries(appPath);
+      const signature = readManagedMacBundleSignature(appPath) || '';
+      if (/Signature=adhoc/i.test(signature) || !/TeamIdentifier=8DVJD3J343/.test(signature)
+          || !/Authority=Developer ID Application:/i.test(signature)) {
+        throw new Error('Managed runtime delta did not retain Developer ID signing.');
+      }
+      log('Outer-only runtime seal passed strict deep verification; nested native signatures preserved.');
+      return true;
+    }
+    warn('Outer-only runtime seal did not pass strict deep verification; using full deep signing.');
+  }
+  log(`Signing managed macOS bundle with "${identity}" for stable TCC identity...`);
+  signBundle({ deep: true });
   // Deep signing can change native helper bytes. Bind their final hashes before
   // sealing the outer resource closure again, without re-signing nested helpers.
   if (refreshManagedMacNativeArtifactManifest(appPath)) {
-    run(
-      [
-        'codesign',
-        '--force',
-        '--options',
-        'runtime',
-        '--timestamp=none',
-        '--entitlements',
-        quote(entitlementsPath),
-        ...(codesignKeychain && fs.existsSync(codesignKeychain)
-          ? ['--keychain', quote(codesignKeychain)]
-          : []),
-        '--sign',
-        quote(identity),
-        quote(appPath),
-      ].join(' '),
-      { cwd: DESKTOP_APP_DIR, stdio: 'inherit' }
-    );
+    signBundle();
   }
   run(`codesign --verify --deep --strict --verbose=2 ${quote(appPath)}`, {
     cwd: DESKTOP_APP_DIR,
@@ -1665,6 +1676,12 @@ function signManagedMacBundleForTcc(appPath) {
 }
 
 function refreshManagedMacNativeArtifactManifest(appPath) {
+  // Deep signing may change helpers. Refresh an existing compatibility copy before
+  // the final outer seal so guest reconstruction copies the exact signed bytes.
+  const compatibilityBin = path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked', 'bin');
+  const compatibilityUpdated = fs.existsSync(compatibilityBin)
+    ? synchronizeManagedMacCompatibilityBin(appPath)
+    : false;
   const nativeRoot = path.join(
     appPath,
     'Contents',
@@ -1674,7 +1691,7 @@ function refreshManagedMacNativeArtifactManifest(appPath) {
     'desktop-app'
   );
   const buildInfoPath = path.join(nativeRoot, 'build-info.json');
-  if (!fs.existsSync(buildInfoPath)) return false;
+  if (!fs.existsSync(buildInfoPath)) return compatibilityUpdated;
   const buildInfo = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
   const requiredPaths = [
     'bin/screen-capture-helper',
@@ -1699,7 +1716,7 @@ function refreshManagedMacNativeArtifactManifest(appPath) {
       );
     })
   )
-    return false;
+    return compatibilityUpdated;
   buildInfo.files = [
     ...files.filter(entry => !requiredPaths.includes(entry.path)),
     ...nativeFiles,
@@ -2008,6 +2025,13 @@ function parseEnvFile(filePath) {
 
 // Load environment variables from .env.shared, .env.development or .env.production
 function loadEnvFile() {
+  // Frozen source archives contain code, not operator credentials. The outer
+  // launcher passes its configuration directory through to the child instead
+  // of duplicating secret files into each retained source/cache generation.
+  const configRoot = process.env.AGLIT_DEPLOY_CONFIG_ROOT || REPO_ROOT;
+  if (!path.isAbsolute(configRoot) || !fs.statSync(configRoot).isDirectory()) {
+    throw new Error('AGLIT_DEPLOY_CONFIG_ROOT must name an existing absolute directory');
+  }
   const argv = process.argv.slice(2);
   const envPreset =
     (process.env.AGLIT_ENV_PRESET || process.env.ENV_PRESET || '').trim().toLowerCase() ||
@@ -2020,7 +2044,7 @@ function loadEnvFile() {
   const loadedFiles = [];
 
   // 1. Load .env.shared first (contains APPLE_TEAM_ID, CSC_NAME, etc.)
-  const sharedPath = path.join(__dirname, '..', '..', '..', '.env.shared');
+  const sharedPath = path.join(configRoot, '.env.shared');
   if (fs.existsSync(sharedPath)) {
     Object.assign(envVars, parseEnvFile(sharedPath));
     loadedFiles.push('.env.shared');
@@ -2029,12 +2053,12 @@ function loadEnvFile() {
   // 2. Load root env file (contains APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD).
   // For production deploys, do NOT fall back to dev env files (that can silently ship wrong creds).
   const rootEnvName = envPreset === 'development' ? '.env.development' : '.env.production';
-  const rootEnvPath = path.join(__dirname, '..', '..', '..', rootEnvName);
+  const rootEnvPath = path.join(configRoot, rootEnvName);
   if (fs.existsSync(rootEnvPath)) {
     Object.assign(envVars, parseEnvFile(rootEnvPath));
     loadedFiles.push(`root ${rootEnvName}`);
   } else if (envPreset === 'production') {
-    const rootDotEnvPath = path.join(__dirname, '..', '..', '..', '.env');
+    const rootDotEnvPath = path.join(configRoot, '.env');
     if (fs.existsSync(rootDotEnvPath)) {
       Object.assign(envVars, parseEnvFile(rootDotEnvPath));
       loadedFiles.push('root .env (fallback)');
@@ -2052,7 +2076,7 @@ function loadEnvFile() {
   // 3. Load root-local overrides. Managed desktop rollout needs operator-local
   // transport credentials, and process.env may already have been normalized by
   // the production deploy env above.
-  const rootLocalEnvPath = path.join(__dirname, '..', '..', '..', '.env.local');
+  const rootLocalEnvPath = path.join(configRoot, '.env.local');
   if (fs.existsSync(rootLocalEnvPath)) {
     Object.assign(envVars, parseEnvFile(rootLocalEnvPath));
     loadedFiles.push('root .env.local');
@@ -2070,7 +2094,7 @@ function loadEnvFile() {
     const requiredAppleVars = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'];
     const missingAppleVars = requiredAppleVars.filter(key => !envVars[key]);
     if (missingAppleVars.length > 0 || !envVars.CSC_NAME) {
-      const devEnvPath = path.join(__dirname, '..', '..', '..', '.env.development');
+      const devEnvPath = path.join(configRoot, '.env.development');
       if (fs.existsSync(devEnvPath)) {
         const devEnvVars = parseEnvFile(devEnvPath);
         const fallbackKeys = [
@@ -4006,8 +4030,8 @@ function buildManagedMacBundleArtifacts({
     log(`Building Electron main because the existing output is invalid: ${error.message}`);
   }
   if (!electronMainReady || shouldRunManagedDesktopTarget('build-electron', changedFiles)) {
-    run('AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 pnpm run build:electron:raw', {
-      env,
+    run('pnpm run build:electron:raw', {
+      env: { ...env, AGLIT_SKIP_ELECTRON_TYPE_CHECK: '1' },
       cwd: DESKTOP_APP_DIR,
     });
   } else {
@@ -4823,9 +4847,9 @@ function buildManagedFastPathArtifacts({
     );
     removeManagedBuildOutput('desktop API dist output', path.join(DESKTOP_APP_DIR, 'api', 'dist'));
     run(
-      'AGLIT_SKIP_API_DECLARATIONS=1 AGLIT_BUILD_API_DIRECT_TO_DIST_ELECTRON=1 pnpm run build:api:raw',
+      'pnpm run build:api:raw',
       {
-        env,
+        env: { ...env, AGLIT_SKIP_API_DECLARATIONS: '1', AGLIT_BUILD_API_DIRECT_TO_DIST_ELECTRON: '1' },
         cwd: DESKTOP_APP_DIR,
       }
     );
@@ -4860,8 +4884,8 @@ function buildManagedFastPathArtifacts({
       'managed Electron build output',
       path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'electron')
     );
-    run('AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 pnpm run build:electron:raw', {
-      env,
+    run('pnpm run build:electron:raw', {
+      env: { ...env, AGLIT_SKIP_ELECTRON_TYPE_CHECK: '1' },
       cwd: DESKTOP_APP_DIR,
     });
   } else {
@@ -5400,9 +5424,20 @@ function syncManagedActionToolsDist() {
   if (managedActionToolsBuilt) return;
   // This package is deliberately excluded from pnpm-workspace.yaml. npm runs its
   // local build script without pnpm trying to resolve it as a workspace project.
-  run('npm run build', {
-    cwd: path.join(REPO_ROOT, 'packages', 'default-workspace'),
-  });
+  const workspaceDir = path.join(REPO_ROOT, 'packages', 'default-workspace');
+  if (process.argv.includes('--skip-checks')) {
+    // Standalone tool sync compiles its own complete resource closure from
+    // source and the already-built SDK. The workspace manifest/agent bundle
+    // and its full TypeScript program are not inputs to these resources.
+    run('node --experimental-strip-types scripts/tools/generate-action-tool-types.ts', {
+      cwd: REPO_ROOT,
+    });
+    run('node --experimental-strip-types scripts/sync-generated-shared-runtime.ts', {
+      cwd: workspaceDir,
+    });
+  } else {
+    run('npm run build', { cwd: workspaceDir });
+  }
   run('node --experimental-strip-types scripts/sync/sync-action-tools.ts', {
     cwd: REPO_ROOT,
   });
@@ -5468,9 +5503,23 @@ function validateManagedActionToolsResources(actionToolsResourcesDir) {
 }
 
 function syncManagedActionToolsResources(resourcesDir) {
+  const actionToolsResourcesDir = path.join(resourcesDir, 'action-tools');
+  const cacheRoot = path.join(DEPLOY_STATE_DIR, 'component-artifacts', 'action-tools');
+  let key = null;
+  try {
+    key = actionToolsArtifactCache.artifactKey({
+      gitRoot: process.env.AGLIT_DEPLOY_SOURCE_GIT_ROOT || REPO_ROOT,
+      skipChecks: process.argv.includes('--skip-checks'),
+    });
+    if (actionToolsArtifactCache.restore({ cacheRoot, key,
+      destination: actionToolsResourcesDir, validate: validateManagedActionToolsResources, log })) {
+      return;
+    }
+  } catch (error) {
+    log(`Action-tool component key unavailable; rebuilding: ${error.message}`);
+  }
   syncManagedActionToolsDist();
 
-  const actionToolsResourcesDir = path.join(resourcesDir, 'action-tools');
   const toolsDist = path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist', 'tools');
   const actionToolSources = [
     { source: toolsDist, target: path.join(actionToolsResourcesDir, 'tools') },
@@ -5499,6 +5548,7 @@ function syncManagedActionToolsResources(resourcesDir) {
     });
   }
   validateManagedActionToolsResources(actionToolsResourcesDir);
+  actionToolsArtifactCache.publish({ cacheRoot, key, source: actionToolsResourcesDir, log });
 }
 
 function syncManagedChromeExtensionResources(resourcesDir) {
@@ -5925,6 +5975,16 @@ function overlayManagedMacRuntimeResources(deltaApp, sealedApp) {
   }
 }
 
+function synchronizeManagedMacCompatibilityBin(appPath) {
+  const unpacked = path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked');
+  const canonical = path.join(unpacked, 'dist-electron', 'desktop-app', 'bin');
+  if (!fs.existsSync(canonical)) return false;
+  const compatibility = path.join(unpacked, 'bin');
+  fs.rmSync(compatibility, { recursive: true, force: true });
+  fs.cpSync(canonical, compatibility, { recursive: true, verbatimSymlinks: true });
+  return true;
+}
+
 function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
   const baselineApp = resolveSignedManagedMacBaselineApp();
   if (!baselineApp || !fs.existsSync(unpackedDeltaAppPath)) {
@@ -5952,7 +6012,10 @@ function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
   }
   overlayManagedMacRuntimeResources(unpackedDeltaAppPath, sealedApp);
   rewriteExternalResourceSymlinks(sealedApp);
-  if (!signManagedMacBundleForTcc(sealedApp)) {
+  // Older controllers attest helpers at this root. Include it before signing;
+  // adding it only in the guest invalidates the deployer-sealed resource closure.
+  synchronizeManagedMacCompatibilityBin(sealedApp);
+  if (!signManagedMacBundleForTcc(sealedApp, { preferOuterOnly: true })) {
     fs.rmSync(sealedApp, { recursive: true, force: true });
     return null;
   }
@@ -6021,7 +6084,8 @@ async function prepareManagedMacFastPayload({
       log(
         'Managed macOS runtime delta is missing a required Electron entry or SQLite worker; building the required Electron runtime.'
       );
-      run('AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 pnpm run build:electron', {
+      run('pnpm run build:electron', {
+        env: { ...process.env, AGLIT_SKIP_ELECTRON_TYPE_CHECK: '1' },
         cwd: DESKTOP_APP_DIR,
         stdio: 'inherit',
       });
@@ -6430,14 +6494,15 @@ function materializeNpmPackageFromSpec({ packageName, spec, tempRoots }) {
 
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-runtime-package-'));
   tempRoots.push(tempRoot);
-  const packResult = spawnSync('npm', ['pack', npmTarget, '--pack-destination', tempRoot], {
+  const npm = nativePackageManager('npm');
+  const packResult = spawnSync(npm.executable, [...npm.args, 'pack', npmTarget, '--pack-destination', tempRoot], {
     cwd: REPO_ROOT,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (packResult.status !== 0) {
     throw new Error(
-      `Failed to download runtime package ${packageName} (${npmTarget}):\n${packResult.stderr || packResult.stdout}`
+      `Failed to download runtime package ${packageName} (${npmTarget}):\n${packResult.error?.message || packResult.stderr || packResult.stdout}`
     );
   }
 
@@ -7535,6 +7600,51 @@ async function prepareManagedWindowsFastPayload({
   };
 }
 
+function preparedManagedMacPayloadKey({ changedFiles, skipChecks, sourceCommit = null }) {
+  if ((!sourceCommit && process.env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1') || !Array.isArray(changedFiles)) return null;
+  return crypto.createHash('sha256').update(JSON.stringify({
+    schemaVersion: 1,
+    sourceCommit: sourceCommit || getCurrentCommitSha(),
+    skipChecks,
+    includeUi: process.env.AGLIT_MANAGED_FAST_INCLUDE_UI === '1',
+  })).digest('hex');
+}
+
+function readVerifiedPreparedManagedMacPayload({ key, changedFiles, sourceCommit = getCurrentCommitSha() }) {
+  if (!key) return null;
+  const receiptPath = path.join(path.dirname(MANAGED_FAST_MAC_RUNTIME_APP_PATH), 'prepared-runtime-payload.json');
+  const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+  if (receipt.key !== key || !Array.isArray(receipt.changedFiles) ||
+      !Array.isArray(changedFiles) || !changedFiles.every(file => receipt.changedFiles.includes(file))) return null;
+  const sealedApp = path.join(path.dirname(MANAGED_FAST_MAC_RUNTIME_APP_PATH), 'Aglit AI.sealed.app');
+  const unpacked = path.join(sealedApp, 'Contents', 'Resources', 'app.asar.unpacked');
+  const info = JSON.parse(fs.readFileSync(path.join(unpacked, 'dist-electron', 'desktop-app', 'build-info.json'), 'utf8'));
+  if (!normalizeOptionalString(info.fingerprint) || info.fingerprint !== receipt.fingerprint ||
+      info.gitCommit !== sourceCommit || info.dirty !== false) return null;
+  // Verify the exact sealed artifact, not merely the existence of a previous stage.
+  // A signed, committed-source payload is independent of the mutable source outputs
+  // that a failed remote rollout's cleanup may already have retired.
+  if (!hasStableManagedMacTccSignature(sealedApp)) return null;
+  validateManagedMacSdkPackage(path.join(unpacked, 'node_modules', '@aglit-ai', 'sdk'));
+  fingerprintManagedMacTypesPackage(path.join(unpacked, 'node_modules', '@aglit-ai', 'types'));
+  return {
+    sourceApp: sealedApp, mode: 'fast-patch', patchMode: 'unpacked-runtime-only',
+    signedForStableTcc: true, extraArgs: ['--unpacked-runtime-only', '--no-sign'],
+  };
+}
+
+function recordPreparedManagedMacPayload({ key, payload, changedFiles }) {
+  if (!key || payload?.signedForStableTcc !== true || payload?.patchMode !== 'unpacked-runtime-only') return;
+  const infoPath = path.join(payload.sourceApp, 'Contents', 'Resources', 'app.asar.unpacked',
+    'dist-electron', 'desktop-app', 'build-info.json');
+  const info = JSON.parse(fs.readFileSync(infoPath, 'utf8'));
+  if (!normalizeOptionalString(info.fingerprint) || info.gitCommit !== getCurrentCommitSha() || info.dirty !== false) return;
+  const receiptPath = path.join(path.dirname(MANAGED_FAST_MAC_RUNTIME_APP_PATH), 'prepared-runtime-payload.json');
+  const temporary = `${receiptPath}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, `${JSON.stringify({ key, changedFiles: [...new Set(changedFiles)].sort(), fingerprint: info.fingerprint, createdAt: new Date().toISOString() })}\n`);
+  fs.renameSync(temporary, receiptPath);
+}
+
 async function prepareManagedFastPayloads({
   hosts,
   changedFiles = null,
@@ -7557,6 +7667,19 @@ async function prepareManagedFastPayloads({
   delete env.APPLE_APP_SPECIFIC_PASSWORD;
   delete env.APPLE_TEAM_ID;
   const platforms = new Set(hosts.map(host => host.platform));
+  const preparedKey = platforms.size === 1 && platforms.has('mac') && preferUnpackedRuntimeOnly
+    ? preparedManagedMacPayloadKey({ changedFiles, skipChecks }) : null;
+  if (preparedKey && process.env.AGLIT_DEPLOY_ALLOW_PREPARED_REUSE === '1') {
+    try {
+      const prepared = readVerifiedPreparedManagedMacPayload({ key: preparedKey, changedFiles });
+      if (prepared) {
+        log('Reusing verified sealed runtime payload for the same committed source and covered delta; skipping local build, staging and signing.');
+        return { mac: prepared };
+      }
+    } catch (error) {
+      log(`Prepared runtime payload unavailable; continuing with normal build: ${error.message}`);
+    }
+  }
   const buildStartMs = Date.now();
   buildManagedFastPathArtifacts({
     env,
@@ -7578,6 +7701,11 @@ async function prepareManagedFastPayloads({
       forceRebuild,
       preferUnpackedRuntimeOnly,
     });
+    try {
+      recordPreparedManagedMacPayload({ key: preparedKey, payload: payloads.mac, changedFiles });
+    } catch (error) {
+      log(`Prepared runtime payload receipt deferred: ${error.message}`);
+    }
   }
   if (platforms.has('win')) {
     payloads.win = await prepareManagedWindowsFastPayload({
@@ -7591,65 +7719,22 @@ async function prepareManagedFastPayloads({
   return payloads;
 }
 
-function reusePreparedManagedFastPayloads({ hosts, preferUnpackedRuntimeOnly = false } = {}) {
-  if (!preferUnpackedRuntimeOnly) {
-    throw new Error(
-      '--reuse-managed-fast-payload is supported only with --managed-unpacked-runtime-only.'
-    );
+function reusePreparedManagedFastPayloads({ hosts, changedFiles, skipChecks, preferUnpackedRuntimeOnly = false } = {}) {
+  if (!preferUnpackedRuntimeOnly || hosts.some(host => host.platform !== 'mac')) {
+    throw new Error('--reuse-managed-fast-payload requires macOS --managed-unpacked-runtime-only targets.');
   }
-  const platforms = new Set(hosts.map(host => host.platform));
-  const payloads = {};
-  if (platforms.has('mac')) {
-    const buildInfoPath = path.join(
-      MANAGED_FAST_MAC_RUNTIME_APP_PATH,
-      'Contents',
-      'Resources',
-      'app.asar.unpacked',
-      'dist-electron',
-      'desktop-app',
-      'build-info.json'
-    );
-    if (!fs.existsSync(buildInfoPath)) {
-      throw new Error(
-        'No complete prepared managed macOS runtime delta is available. Run the normal managed fast deploy once before retrying.'
-      );
-    }
-    const buildInfo = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
-    if (!normalizeOptionalString(buildInfo.fingerprint)) {
-      throw new Error(
-        `Prepared managed macOS runtime delta has invalid build metadata: ${buildInfoPath}`
-      );
-    }
-    validatePreparedManagedMacSdkRuntime(
-      path.join(MANAGED_FAST_MAC_RUNTIME_APP_PATH, 'Contents', 'Resources', 'app.asar.unpacked')
-    );
-    validatePreparedManagedMacTypesRuntime(
-      path.join(MANAGED_FAST_MAC_RUNTIME_APP_PATH, 'Contents', 'Resources', 'app.asar.unpacked')
-    );
-    log(
-      `Reusing prepared managed macOS runtime delta ${buildInfo.fingerprint.slice(0, 12)} for adapter-only retry.`
-    );
-    const sealedApp = path.join(
-      path.dirname(MANAGED_FAST_MAC_RUNTIME_APP_PATH),
-      'Aglit AI.sealed.app'
-    );
-    const sealedExists = fs.existsSync(sealedApp);
-    payloads.mac = {
-      sourceApp: sealedExists ? sealedApp : MANAGED_FAST_MAC_RUNTIME_APP_PATH,
-      mode: 'fast-patch',
-      patchMode: 'unpacked-runtime-only',
-      signedForStableTcc: sealedExists,
-      extraArgs: sealedExists
-        ? ['--unpacked-runtime-only', '--no-sign']
-        : ['--unpacked-runtime-only', '--sign-identity', MANAGED_MAC_TCC_SIGN_IDENTITY],
-    };
+  // Adapter-only execution deliberately separates deploy tooling from the app revision.
+  // Pin the requested app revision; never infer its identity from mutable build outputs.
+  const sourceCommit = execFileSync('git', ['rev-parse', '--verify',
+    `${normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION) || getCurrentCommitSha()}^{commit}`],
+  { cwd: REPO_ROOT, encoding: 'utf8' }).trim();
+  const key = preparedManagedMacPayloadKey({ changedFiles, skipChecks, sourceCommit });
+  const payload = readVerifiedPreparedManagedMacPayload({ key, changedFiles, sourceCommit });
+  if (!payload) {
+    throw new Error('No verified sealed payload covers the requested app revision, check mode and delta. Prepare it with the normal managed build first; adapter-only execution never compiles or falls back to an unsigned payload.');
   }
-  if (platforms.has('win') || platforms.has('linux')) {
-    throw new Error(
-      '--reuse-managed-fast-payload currently supports macOS targets only; rebuild the target-native Windows/Linux payload.'
-    );
-  }
-  return payloads;
+  log(`Reusing verified sealed managed macOS payload for app revision ${sourceCommit}; deploy tooling remains ${getCurrentCommitSha()}.`);
+  return { mac: payload };
 }
 
 function prepareManagedLinuxFastPayload() {
@@ -10067,6 +10152,7 @@ Version Types:
 		  --security-scan - Scan existing local release artifacts for leaked credentials (no build/publish)
 		  --no-bump       - Keep current package.json version (no version bump commit)
 		  --no-pull       - Skip syncing with origin before deploying
+		  --skip-startup-cleanup - Skip early deploy-source cleanup and worktree inventory
 		  --required      - Mark this release as a required update (blocks app until installed)
 		  --managed-rollout
 		                  - Fast mac-only managed rollout. Legacy GitHub release flow is skipped.
@@ -10616,12 +10702,17 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
       ({ entry, stageRoot, manifest }) =>
         entry.name.startsWith('cache-') &&
         (manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed') &&
-        fs.existsSync(path.join(stageRoot, 'source', 'node_modules'))
+        fs.existsSync(path.join(stageRoot, 'source', 'node_modules')) &&
+        // Live stages are protected separately and do not consume this slot.
+        // Check release artifacts only under the claimed stage lock below: a
+        // dependency tree can contain hundreds of thousands of filesystem entries.
+        !isCommittedSourceCacheInUse(stageRoot)
     )
     .sort(
+      // A newer completed install remains reusable after a later build failure.
+      // Preferring an older successful rollout here discarded the fresh lockfile's
+      // dependencies at the next startup and forced another cold download/install.
       (left, right) =>
-        Number(right.manifest?.status === 'completed') -
-          Number(left.manifest?.status === 'completed') ||
         Number(right.entry.name === activeStageId) - Number(left.entry.name === activeStageId) ||
         right.mtimeMs - left.mtimeMs
     );
@@ -10629,7 +10720,13 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
     retainedSources.add(entry.name);
   }
   let removed = 0;
-  for (const { entry, stageRoot } of stages) {
+  for (const { entry, stageRoot, manifest } of stages) {
+    // Unknown or interrupted owners are not evidence of disposable payloads.
+    // Preserve the explicitly selected stage even if its lock is temporarily absent.
+    if (entry.name === activeStageId || retainedSources.has(entry.name) ||
+        !['completed', 'failed'].includes(manifest?.status)) continue;
+    // The retained dependency stage is not a deletion candidate. Avoid walking
+    // its entire installed tree merely to decide to preserve it again.
     // Claim the same lock as installers before touching payloads. A check alone
     // races another deploy acquiring the stage between the check and deletion.
     if (isCommittedSourceCacheInUse(stageRoot)) continue;
@@ -10752,6 +10849,14 @@ function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
     'scripts/deploy/managed-macos-tcc.py',
     'scripts/deploy/managed-chrome-extension-version.cjs',
     'scripts/deploy/release-artifact-retention.cjs',
+    ...(spawnSync('git', ['cat-file', '-e', `${revision}:scripts/deploy/deploy-startup-cleanup.cjs`], { cwd: repoRoot, stdio: 'ignore' }).status === 0
+      ? ['scripts/deploy/deploy-startup-cleanup.cjs'] : []),
+    ...(spawnSync('git', ['cat-file', '-e', `${revision}:scripts/deploy/action-tools-artifact-cache.cjs`], { cwd: repoRoot, stdio: 'ignore' }).status === 0
+      ? ['scripts/deploy/action-tools-artifact-cache.cjs'] : []),
+    ...(spawnSync('git', ['cat-file', '-e', `${revision}:scripts/deploy/native-package-manager.cjs`], { cwd: repoRoot, stdio: 'ignore' }).status === 0
+      ? ['scripts/deploy/native-package-manager.cjs'] : []),
+    ...(spawnSync('git', ['cat-file', '-e', `${revision}:scripts/deploy/managed-mac-component-fingerprint.py`], { cwd: repoRoot, stdio: 'ignore' }).status === 0
+      ? ['scripts/deploy/managed-mac-component-fingerprint.py'] : []),
     'scripts/deploy/managed-macos-deploy-retention.py',
     'scripts/deploy/managed-production-access.cjs',
     'scripts/deploy/cloudflare-deploy-auth.cjs',
@@ -10795,7 +10900,6 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
   ).trim();
   const sourceBranch = getCurrentBranch();
   const committedSourceRoot = path.join(DEPLOY_STATE_DIR, 'committed-source');
-  pruneCommittedSourcePayloads(committedSourceRoot, null);
   const requestedBaseCommit = normalizeOptionalString(process.env.AGLIT_DEPLOY_BASE_REVISION);
   const latestCompletedSourceCommit = findLatestCompletedCommittedSourceCommit(
     committedSourceRoot,
@@ -11032,7 +11136,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
 
     log(`Materialized committed deploy source ${sourceCommit} at ${sourceRoot}.`);
     log(`Committed-source manifest: ${manifestPath}`);
-    const pnpmExecutable = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+    const pnpm = nativePackageManager('pnpm');
     const canUseScopedRuntimeOnlyBuild =
       args.includes('--managed-unpacked-runtime-only') &&
       isManagedUnpackedRuntimeOnlyEligible(changedFiles);
@@ -11057,8 +11161,9 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       fs.rmSync(disposableStoreRoot, { recursive: true, force: true });
       try {
         execFileSync(
-          pnpmExecutable,
+          pnpm.executable,
           [
+            ...pnpm.args,
             'install',
             '--prefer-offline',
             '--frozen-lockfile',
@@ -11103,6 +11208,10 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     const childEnv = {
       ...process.env,
       AGLIT_DEPLOY_COMMITTED_SOURCE: '1',
+      AGLIT_DEPLOY_CONFIG_ROOT: process.env.AGLIT_DEPLOY_CONFIG_ROOT || REPO_ROOT,
+      // Internal cold-build fallback may add --force-rebuild-managed, but only
+      // an explicit request from the outer caller disables exact-artifact reuse.
+      AGLIT_DEPLOY_ALLOW_PREPARED_REUSE: args.includes('--force-rebuild-managed') ? '0' : '1',
       AGLIT_DEPLOY_SOURCE_COMMIT: sourceCommit,
       AGLIT_MANAGED_EXTENSION_REVISION_COUNT: extensionRevisionCount(REPO_ROOT, sourceCommit),
       AGLIT_DEPLOY_SOURCE_BRANCH: sourceBranch,
@@ -11161,6 +11270,21 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
 
 async function main() {
   const args = process.argv.slice(2);
+
+  // Explicit maintenance entrypoint: no source extraction, compilation, signing,
+  // publication or managed-device operations may precede this return.
+  if (args.includes('--cleanup-only') && !args.includes('--help') && !args.includes('-h')) {
+    prepareDeployWorkspaceDirs();
+    try {
+      registerDeployLockSignalHandlers();
+      acquireDeployLock({ preserveLiveOwner: true });
+      runDeployStartupCleanup({
+        args, repoRoot: REPO_ROOT, stateDir: DEPLOY_STATE_DIR,
+        pruneSources: pruneCommittedSourcePayloads, log,
+      });
+    } finally { releaseDeployLock(); }
+    return;
+  }
 
   if (args.includes('--check-generated-output-git-safety')) {
     checkGeneratedOutputGitSafety();
@@ -11243,6 +11367,11 @@ async function main() {
   const noPull = args.includes('--no-pull');
   const forceUnlock = args.includes('--force-unlock');
   const skipChecks = args.includes('--skip-checks');
+  if (reuseManagedFastPayload && (!managedRollout || !managedUnpackedRuntimeOnly
+      || managedFullBundle || forceRebuildManaged)) {
+    error('Adapter-only payload reuse requires --managed-rollout --managed-unpacked-runtime-only and cannot request full-bundle preparation or a rebuild.');
+    process.exit(1);
+  }
   const forceSignInBuildOnly =
     args.includes('--sign') || (process.env.AGLIT_BUILD_ONLY_SIGN || '').trim() === '1';
 
@@ -11427,6 +11556,10 @@ async function main() {
   try {
     registerDeployLockSignalHandlers();
     acquireDeployLock({ forceUnlock });
+    runDeployStartupCleanup({
+      args, repoRoot: REPO_ROOT, stateDir: DEPLOY_STATE_DIR,
+      pruneSources: pruneCommittedSourcePayloads, log,
+    });
     clearSkipPostdeployMarker();
 
     if (!runtimeAssetsOnly) {
@@ -11441,11 +11574,13 @@ async function main() {
     }
 
     if (managedRollout) {
-      if (process.platform !== 'darwin') {
-        error('Managed rollout is currently supported only from macOS.');
+      if (!supportsManagedDeploymentEntry({ platform: process.platform, buildOnly, managedOs })) {
+        error('Managed rollout requires macOS; native Windows supports --build-only --os win.');
         process.exit(1);
       }
-      pruneStaleManagedDesktopBuildCaches();
+      if (!isDryRun && !args.includes('--skip-startup-cleanup')) {
+        pruneStaleManagedDesktopBuildCaches();
+      }
     }
 
     // 1. Run lint and type checks first (fail fast before packaging)
@@ -11512,6 +11647,8 @@ async function main() {
 
     if (skipChecks) {
       log('Skipping pre-build checks (--skip-checks).');
+    } else if (managedRollout && reuseManagedFastPayload) {
+      log('Adapter-only deployment requires a verified payload receipt matching the requested check mode; no source checks will run.');
     } else if (canSkipManagedChecksForReusedBundle) {
       log(
         'Skipping managed rollout checks; reusing existing managed bundle for the current commit.'
@@ -11533,7 +11670,17 @@ async function main() {
         managedOs,
         managedAll,
       });
-      if (!isDryRun) {
+      // Verify the immutable payload before selecting artifact-only preflight.
+      // This path cannot compile, install or fall back to an unsigned payload.
+      const verifiedReusedFastPayloads = reuseManagedFastPayload && !isDryRun
+        ? reusePreparedManagedFastPayloads({
+            hosts: rolloutHosts,
+            changedFiles: managedRolloutChangedFiles,
+            skipChecks,
+            preferUnpackedRuntimeOnly: managedUnpackedRuntimeOnly,
+          })
+        : null;
+      if (!isDryRun && !buildOnly) {
         preflightManagedRolloutTransports({ hosts: rolloutHosts });
         for (const host of rolloutHosts.filter(entry => entry.platform === 'mac')) {
           const targetId = host.targetDeviceId || host.devices[0]?.deviceId;
@@ -11546,7 +11693,7 @@ async function main() {
                 ? ['--device-id', host.targetDeviceId]
                 : ['--host-id', host.hostId || host.dns]),
               '--no-install',
-              '--require-signing',
+              ...(verifiedReusedFastPayloads ? ['--sealed-payload-only'] : ['--require-signing']),
               ...(managedUnpackedRuntimeOnly &&
               (reuseManagedFastPayload ||
                 (Array.isArray(managedRolloutChangedFiles) &&
@@ -11570,7 +11717,7 @@ async function main() {
           log(preflight.stdout.trim());
         }
       }
-      const continuousHealthSampler = watchCanaryHealth
+      const continuousHealthSampler = !buildOnly && watchCanaryHealth
         ? await startManagedDeviceHealthSampler({
             hosts: rolloutHosts,
             label: managedTags.includes('canary') ? 'canary managed device' : 'managed device',
@@ -11581,7 +11728,7 @@ async function main() {
         managedDeviceId,
         managedTags,
         managedOs,
-        skip: skipManagedEmailGroupCheck,
+        skip: skipManagedEmailGroupCheck || buildOnly,
       });
 
       const useManagedFastPath =
@@ -11601,8 +11748,8 @@ async function main() {
           } else {
             log('Would build managed fast-path artifacts and prepare reusable managed payloads');
           }
-        } else if (rolloutHosts.every(host => host.platform === 'linux')) {
-          log('Would reuse the configured managed Linux AppImage');
+        } else if (!rolloutHosts.some(host => host.platform === 'mac')) {
+          log('Would verify configured complete native bundles for the requested platforms');
         } else {
           log('Would package or reuse the managed macOS app bundle (--mac --dir)');
         }
@@ -11631,11 +11778,8 @@ async function main() {
         } else {
           success('Using managed fast-path rollout (delta patch mode)');
         }
-        payloadsByPlatform = reuseManagedFastPayload
-          ? reusePreparedManagedFastPayloads({
-              hosts: rolloutHosts,
-              preferUnpackedRuntimeOnly: managedUnpackedRuntimeOnly,
-            })
+        payloadsByPlatform = verifiedReusedFastPayloads
+          ? verifiedReusedFastPayloads
           : await prepareManagedFastPayloads({
               hosts: rolloutHosts,
               changedFiles: managedRolloutChangedFiles,
@@ -11644,13 +11788,14 @@ async function main() {
               skipChecks,
             });
       } else {
-        if (rolloutHosts.some(host => host.platform === 'win')) {
-          throw new Error(
-            'Full managed rollout fallback is not implemented for Windows hosts from this entrypoint. ' +
-              'Seed a Windows fast-path baseline and use delta-eligible changes, or deploy a full Windows bundle separately.'
-          );
-        }
-        if (rolloutHosts.every(host => host.platform === 'linux')) {
+        const windowsFullPayload = rolloutHosts.some(host => host.platform === 'win')
+          ? require('../../../scripts/deploy/managed-windows-full-bundle.cjs').prepareManagedWindowsFullBundle(
+              normalizeOptionalString(process.env.AGLIT_MANAGED_WINDOWS_FULL_APP_PATH) ||
+                path.join(getReleaseDir(), 'win-unpacked'),
+              normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION) || getCurrentCommitSha()
+            )
+          : null;
+        if (!rolloutHosts.some(host => host.platform === 'mac')) {
           payloadsByPlatform = {};
         } else {
           const reusedBundle =
@@ -11692,6 +11837,7 @@ async function main() {
             },
           };
         }
+        if (windowsFullPayload) payloadsByPlatform.win = windowsFullPayload;
       }
       payloadsByPlatform = addManagedLinuxPayloadIfNeeded({
         payloadsByPlatform,
@@ -12029,12 +12175,21 @@ function releaseLocalHeavyDeployLease(env = process.env) {
   return true;
 }
 
+// Producing a Windows payload on its native trusted builder has no live rollout side effects.
+function supportsManagedDeploymentEntry({ platform, buildOnly, managedOs }) {
+  return platform === 'darwin' || (platform === 'win32' && buildOnly === true && managedOs === 'win');
+}
+
 module.exports = {
+  supportsManagedDeploymentEntry,
+  prepareManagedWindowsFastPayload,
   findLatestCompletedCommittedSourceCommit,
   managedDeviceKvSyncArgs,
   releaseLocalHeavyDeployLease,
   stageManagedWindowsCodexRuntime,
   overlayManagedMacRuntimeResources,
+  synchronizeManagedMacCompatibilityBin,
+  signManagedMacBundleForTcc,
   verifyManagedBundleIsolation,
   main,
   runChecks,

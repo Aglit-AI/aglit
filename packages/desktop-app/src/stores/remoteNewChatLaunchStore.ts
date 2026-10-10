@@ -5,7 +5,6 @@ import type { SendMessageAttachmentInput } from '../api/runtime-api';
 export type PendingRemoteNewChatLaunch = {
   sessionId: string;
   agentId: string | null;
-  workspaceId: string | null;
   message: string;
   attachments?: SendMessageAttachmentInput[] | null;
   clientMessageId: string | null;

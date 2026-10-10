@@ -98,6 +98,10 @@ const explicitWorkspaceModuleMap = new Map([
   ['@aglit-ai/crypto/request-signing', path.resolve(cryptoPackageRoot, 'src/request-signing.ts')],
   ['@aglit-ai/types', path.resolve(typesPackageRoot, 'src/index.ts')],
   [
+    '@aglit-ai/types/device-metadata-refresh',
+    path.resolve(typesPackageRoot, 'src/device-metadata-refresh.ts'),
+  ],
+  [
     '@aglit-ai/types/generated/public-api-types',
     path.resolve(typesPackageRoot, 'src/generated/public-api-types.ts'),
   ],
