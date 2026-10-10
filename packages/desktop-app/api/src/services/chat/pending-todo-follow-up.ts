@@ -9,7 +9,7 @@ import { withMessageSenderContext } from './message-sender-context';
 import type { PendingUserMessageService } from './pending-user-message-service';
 
 export const PENDING_TODO_FOLLOW_UP =
-  'You have pending todos. Please complete them or mark them as cancelled if they cannot be completed.';
+  'Continue the original task: inspect the pending todos, choose one currently executable todo, perform its next concrete operation, verify the outcome, and mark it done with matching inspected proof. A status reply or queued message is not completion. If all remaining todos are blocked, report the exact blocker and leave them open. Cancel only abandoned work. Preserve user pauses, approvals and release holds.';
 export const TODO_AUTOMATION_SOURCE = 'pending_todo_automation';
 export const TODO_AUTOMATION_AUTHOR = {
   kind: 'agent' as const,
