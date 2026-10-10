@@ -84,6 +84,9 @@ export class PersistentDesktopPublisherLifecycle {
   private operationTail = Promise.resolve();
   private closing = false;
   private orchestration: PersistentDesktopPublisherOrchestration | null = null;
+  private orchestrationIntent: PersistentDesktopPublisherOrchestration | null = null;
+  private orchestrationIntentCompletion: Promise<void> | null = null;
+  private verifiedSourceScope: PersistentDesktopPublisherOrchestration | null = null;
   private suspendedRelease: PersistentDesktopPublisherRelease | null = null;
   private lastForcedRestartAt = 0;
   private readonly orchestrationRevisions = new Map<string, number>();
@@ -246,6 +249,8 @@ export class PersistentDesktopPublisherLifecycle {
     if (streamId !== request.streamId) {
       request = { ...request, streamId: streamId!, displayId: request.displayId ?? 1 };
     }
+    // Record intent before queueing dispatch so source recovery cannot overtake a new viewer.
+    this.orchestrationIntent = request;
     const scopeKey = this.orchestrationScopeKey(request);
     const revision = (this.orchestrationRevisions.get(scopeKey) ?? 0) + 1;
     this.orchestrationRevisions.set(scopeKey, revision);
@@ -294,7 +299,7 @@ export class PersistentDesktopPublisherLifecycle {
       () => undefined,
       () => undefined
     );
-    return dispatch
+    const completion = dispatch
       .then(async process => {
         if (!process) return;
         try {
@@ -335,7 +340,39 @@ export class PersistentDesktopPublisherLifecycle {
           () => undefined
         );
         await recovery;
+      }).then(() => {
+        if (revision === this.orchestrationRevisions.get(scopeKey) &&
+            this.orchestrationIntent === request && this.orchestration === request && this.current?.process.isReady?.() === true) {
+          this.verifiedSourceScope = this.publisherBootstrapRequest(request);
+        }
+      }).finally(() => {
+        if (this.orchestrationIntent === request) {
+          this.orchestrationIntent = null;
+          this.orchestrationIntentCompletion = null;
+        }
       });
+    this.orchestrationIntentCompletion = completion;
+    return completion;
+  }
+
+  getVerifiedSourceScope(): PersistentDesktopPublisherOrchestration | null {
+    return this.verifiedSourceScope ? { ...this.verifiedSourceScope } : null;
+  }
+
+  /** Restore source publication only; never restore an ephemeral viewer or restart request. */
+  async restoreSourceScope(request: PersistentDesktopPublisherOrchestration): Promise<void> {
+    const intent = this.orchestrationIntent;
+    if (intent) {
+      // Intent is recorded before dispatch queues. Preserve a genuine pending viewer;
+      // never enqueue recovered source publication over it or replay its restart flag.
+      const completion = this.orchestrationIntentCompletion;
+      if (!completion) throw new Error('publisher_scope_required');
+      await completion;
+      if ((this.orchestrationIntent && this.orchestrationIntent !== intent) ||
+          this.current?.process.isReady?.() !== true) throw new Error('publisher_scope_required');
+      return;
+    }
+    await this.orchestrate(this.publisherBootstrapRequest(request)!);
   }
 
   getStatus(): { fingerprint: string; pid?: number; alive: boolean; ready?: boolean } | null {
