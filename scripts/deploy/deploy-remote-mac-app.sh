@@ -1317,11 +1317,27 @@ else
           mv \"\$incoming_file\" \"\$target_file\"
         "
     fi
+    # The physical-host payload cache is locked for this rollout. Rehash actual
+    # cached bytes before omitting an unchanged Codex package from the uplink;
+    # the complete cached package remains available for guest staging/signature checks.
+    copy_codex_component() {
+      local relative="$1" identity component_helper remote_check
+      component_helper="$ROOT_DIR/scripts/deploy/managed-mac-component-fingerprint.py"
+      [[ -f "$component_helper" ]] || return 0
+      identity="$(python3 "$component_helper" "$source_runtime_root/$relative")" || return 0
+      remote_check='for python in "$HOME/.local/bin/python3" /opt/homebrew/bin/python3 /usr/local/bin/python3; do if test -x "$python"; then exec "$python" - '
+      remote_check+="$(shell_quote "$host_payload_app/Contents/Resources/app.asar.unpacked/$relative") $(shell_quote "$identity"); fi; done; exit 1"
+      if run_host_transfer_ssh "$TAILSCALE_HOST" "$remote_check" < "$component_helper" >/dev/null 2>&1; then
+        echo "Reusing byte-verified host component: $relative"
+        return 1
+      fi
+      return 0
+    }
     runtime_delta_entries=(dist-electron)
     if [[ -d "$source_runtime_root/dist" ]]; then
       runtime_delta_entries+=(dist)
     fi
-    if [[ -d "$source_runtime_root/node_modules/@openai/codex" ]]; then
+    if [[ -d "$source_runtime_root/node_modules/@openai/codex" ]] && copy_codex_component node_modules/@openai/codex; then
       runtime_delta_entries+=(node_modules/@openai/codex)
     fi
     if [[ -d "$source_runtime_root/node_modules/@aglit-ai/sdk" ]]; then
@@ -1339,7 +1355,7 @@ else
       runtime_delta_entries+=(node_modules/node-pty)
     fi
     for codex_native_dir in "$source_runtime_root"/node_modules/@openai/codex-darwin-*; do
-      if [[ -d "$codex_native_dir" ]]; then
+      if [[ -d "$codex_native_dir" ]] && copy_codex_component "node_modules/@openai/$(basename "$codex_native_dir")"; then
         runtime_delta_entries+=("node_modules/@openai/$(basename "$codex_native_dir")")
       fi
     done
