@@ -45,3 +45,39 @@ absolute and exist; production still requires `.env.production` or the existing
 Selected settings can be installed into an isolated launcher's environment with
 `env-manager.js install-selected`. Credentials are not copied into source archives
 or deploy payloads. Package-local overrides retain their existing behavior.
+
+Explicit adapter-only retries use the existing deploy command and target flags;
+no generated launcher is required:
+
+```sh
+pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- \
+  --managed-device <registered-device-id> --no-bump \
+  --reuse-managed-fast-payload --deploy-config-root /absolute/operator/config
+```
+
+The configuration flag selects the existing environment-file directory and its
+standard `packages/managed-devices/secrets` identity directory. Existing explicit
+identity/secrets-root configuration still takes precedence. It neither creates
+identities nor copies credentials into a payload. Omit the flag when the current
+repository or `AGLIT_DEPLOY_CONFIG_ROOT` already selects the operator configuration.
+
+New preparation receipts record the source commit, check mode, UI inclusion,
+changed-file coverage and runtime fingerprint. Explicit reuse adopts that recorded
+UI/delta plan instead of calculating a new plan from the adapter checkout. Older
+receipts remain supported by matching their key against the two possible UI plans
+for the exact requested source and check mode. Explicit UI or changed-file
+settings must agree with the receipt; unknown receipt versions, wrong source/check
+mode, malformed paths and uncovered files fail closed. The sealed artifact must
+still pass the existing fingerprint/source, strict signing, SDK and types checks.
+`AGLIT_DEPLOY_SOURCE_REVISION` may still select an explicit app commit independently
+of the adapter tooling commit. Target, active-work, health, capture, authentication,
+locking and background-priority behavior is unchanged. Standard terminal output
+and exit status remain the operation receipt; this option does not create a second
+publisher or start a detached deployment.
+
+The configuration flag is consumed by the outer launcher. Frozen source children
+receive the resolved configuration and secrets paths through their existing
+environment contract, so older source-selected deploy scripts never mistake the
+new flag's directory value for a version argument. Explicit reuse dry runs read
+and validate the recorded plan too, but only report the pending sealed-artifact
+verification and transport; they do not claim signing or product acceptance.
