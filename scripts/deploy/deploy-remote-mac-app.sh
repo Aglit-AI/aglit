@@ -3709,6 +3709,9 @@ else
 fi
 test -x "$runtime_root/dist-electron/desktop-app/bin/screen-capture-helper"
 test -x "$runtime_root/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
+test -f "$runtime_root/dist-electron/desktop-app/electron/codex-native-preflight.js"
+ELECTRON_RUN_AS_NODE=1 "$stage_app/Contents/MacOS/Aglit AI" \
+  "$runtime_root/dist-electron/desktop-app/electron/codex-native-preflight.js" "$stage_app"
 test -e "$stage_app/Contents/Frameworks/Electron Framework.framework/Electron Framework"
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper.app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
@@ -8801,6 +8804,9 @@ else
 fi
 test -x "$runtime_root/dist-electron/desktop-app/bin/screen-capture-helper"
 test -x "$runtime_root/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
+test -f "$runtime_root/dist-electron/desktop-app/electron/codex-native-preflight.js"
+ELECTRON_RUN_AS_NODE=1 "$stage_app/Contents/MacOS/Aglit AI" \
+  "$runtime_root/dist-electron/desktop-app/electron/codex-native-preflight.js" "$stage_app"
 test -e "$stage_app/Contents/Frameworks/Electron Framework.framework/Electron Framework"
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper.app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
