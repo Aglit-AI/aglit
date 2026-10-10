@@ -38,19 +38,21 @@ export class MusicProvider implements FirstPartyToolProvider {
     if (name !== 'p1_music') return error('Unknown music tool');
     try {
       let body = musicApiInput(args);
-      if (args.action === 'import_audio') {
-        const stat = await fs.stat(args.audio_path);
+      if (args.action === 'import_audio' || args.action === 'import_score') {
+        const inputPath=args.audio_path??args.score_path;
+        const stat = await fs.stat(inputPath);
         if (!stat.isFile() || stat.size > 30*1024*1024) throw new Error('Audio must be a file smaller than 30 MB');
-        body = {action:'import_audio',audio_base64:(await fs.readFile(args.audio_path)).toString('base64')};
+        const encoded=(await fs.readFile(inputPath)).toString('base64');
+        body = args.action==='import_audio'?{action:'import_audio',audio_base64:encoded}:{action:'import_score',format:args.format,data_base64:encoded};
       }
       const client = createPublicApiClient({baseUrl:process.env.AGLIT_PUBLIC_API_BASE_URL || 'https://console.aglit.ai/api',fetch:signedFetch});
       const result = await client.invoke('/users/me/music',body as any,{signal:context?.abortSignal || AbortSignal.timeout(45_000)}) as Record<string, any>;
       if (args.action === 'get_asset') {
         if (!context?.agentId || !context.sessionId || ![context.agentId,context.sessionId,args.asset_id].every(v=>/^[a-zA-Z0-9_-]+$/.test(v))) throw new Error('A scoped agent/session is required to retrieve audio');
         const storage = container.resolve(FileStorageManager);
-        const output = storage.getFullFilePath(['agents',context.agentId,'sessions',context.sessionId,'artifacts','music',args.asset_id+'.wav']);
-        await fs.mkdir(path.dirname(output),{recursive:true});await fs.writeFile(output,Buffer.from(result.audio_base64,'base64'));
-        delete result.audio_base64;result.audio_path = output;result.asset_url = `/session-assets/${context.agentId}/${context.sessionId}/artifacts/music/${args.asset_id}.wav`;
+        const output = storage.getFullFilePath(['agents',context.agentId,'sessions',context.sessionId,'artifacts','music',args.asset_id+'.'+String(result.extension??'wav').replace(/[^a-z]/g,'')]);
+        await fs.mkdir(path.dirname(output),{recursive:true});await fs.writeFile(output,Buffer.from(result.audio_base64??result.data_base64,'base64'));
+        delete result.audio_base64;delete result.data_base64;result.asset_path=output;if(result.format==='wav')result.audio_path=output;result.asset_url=`/session-assets/${context.agentId}/${context.sessionId}/artifacts/music/${path.basename(output)}`;
       }
       return {content:[{type:'text' as const,text:JSON.stringify(result)}],structuredContent:result};
     } catch (e) { return error(e instanceof Error ? e.message : String(e)); }

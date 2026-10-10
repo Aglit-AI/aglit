@@ -95,10 +95,13 @@ def execute(config, claim):
     with tempfile.TemporaryDirectory(prefix='aglit-music-') as tmp:
         work=pathlib.Path(tmp)
         asset=request(config,{'action':'get_asset',**scope,'asset_id':job['request']['asset_id']})
-        (work/'input.wav').write_bytes(base64.b64decode(asset['audio_base64'],validate=True))
-        payload=work/'job.json';payload.write_text(json.dumps({'request':job['request'],'work':tmp,'auk_root':config['auk_root']}))
+        fmt=asset.get('format','wav');source=work/('input.'+{'midi':'mid'}.get(fmt,fmt))
+        source.write_bytes(base64.b64decode(asset.get('audio_base64') or asset['data_base64'],validate=True))
+        payload=work/'job.json';payload.write_text(json.dumps({'request':job['request'],'work':tmp,'auk_root':config['auk_root'],'source':str(source),'format':fmt,'audiveris':config.get('audiveris')}))
         with open(work/'model.log','wb') as log:
-            process=subprocess.Popen([sys.executable,__file__,'--model-job',str(payload)],stdout=log,stderr=subprocess.STDOUT,cwd=config['auk_root'])
+            score_job=job['request']['action'] in ('transcribe_notes','transcribe_score','render_score')
+            command=[config['score_python'],str(pathlib.Path(__file__).with_name('score.py')),str(payload)] if score_job else [sys.executable,__file__,'--model-job',str(payload)]
+            process=subprocess.Popen(command,stdout=log,stderr=subprocess.STDOUT,cwd=config['auk_root'])
             started=time.monotonic()
             try:
                 while process.poll() is None:
@@ -111,10 +114,11 @@ def execute(config, claim):
                     tail=(work/'model.log').read_text(errors='replace')[-1500:]
                     raise RuntimeError('Model failed: '+tail)
                 result=json.loads((work/'result.json').read_text());files=result.pop('files');result['asset_ids']=[]
-                for f in files:
+                formats=result.pop('formats',['wav']*len(files))
+                for f,fmt in zip(files,formats):
                     data=pathlib.Path(f).read_bytes()
                     if len(data)>30*1024*1024: raise ValueError('Output exceeds 30 MB asset limit')
-                    uploaded=request(config,{'action':'put_asset',**scope,'audio_base64':base64.b64encode(data).decode()});result['asset_ids'].append(uploaded['asset_id'])
+                    uploaded=request(config,{'action':'put_asset',**scope,**({'audio_base64':base64.b64encode(data).decode()} if fmt=='wav' else {'format':fmt,'data_base64':base64.b64encode(data).decode()})});result['asset_ids'].append(uploaded['asset_id'])
                 request(config,{'action':'complete',**scope,'result':result})
             except Exception as e:
                 kill_owned(process)
@@ -127,7 +131,7 @@ def execute(config, claim):
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--config');parser.add_argument('--once',action='store_true');parser.add_argument('--model-job');args=parser.parse_args()
     if args.model_job: return model_job(args.model_job)
-    config=json.loads(pathlib.Path(args.config).read_text())
+    config=json.loads(pathlib.Path(args.config).read_text(encoding='utf-8-sig'))
     if not config['origin'].startswith('https://'): raise ValueError('HTTPS required')
     while True:
         try:

@@ -925,7 +925,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","audio_base64","asset_id","idempotency_key","original_text","replacement_text","start_seconds","end_seconds","seed","job_id"],
+    requestBodyKeys: ["action","audio_base64","asset_id","idempotency_key","original_text","replacement_text","start_seconds","end_seconds","seed","job_id","format","data_base64","tempo","prompt","lease_token","result","error"],
   },
   '/users/me/music/worker': {
     pathTemplate: '/users/me/music/worker',
@@ -933,7 +933,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","job_id","lease_token","result","error","asset_id","audio_base64"],
+    requestBodyKeys: ["action","job_id","lease_token","result","error","asset_id","audio_base64","format","data_base64"],
   },
   '/users/me/opened-chats': {
     pathTemplate: '/users/me/opened-chats',
