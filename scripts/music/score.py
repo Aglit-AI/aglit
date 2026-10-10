@@ -84,7 +84,7 @@ def run(payload):
         result['files'].append(str(png));result['formats'].append('png');result['labels'].append(f'page_{page}_image')
         result['files'].append(str(svg));result['formats'].append('svg');result['labels'].append(f'page_{page}')
     c.save();result['files'].append(str(pdf));result['formats'].append('pdf');result['labels'].append('printable_score')
-    result.update(pages=pages,note_count=len(list(root.iter('note'))))
+    result.update(pages=pages,note_count=sum(n.find('pitch') is not None for n in root.iter('note')))
     (work/'result.json').write_text(json.dumps(result))
 
 if __name__=='__main__': run(json.loads(pathlib.Path(sys.argv[1]).read_text()))
