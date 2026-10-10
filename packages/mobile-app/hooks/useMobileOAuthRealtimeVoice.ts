@@ -30,7 +30,6 @@ import { useMobileNativeVoiceSession } from './useMobileNativeVoiceSession';
 type Options = {
   accountId: string | null;
   deviceId: string | null;
-  workspaceId: string | null;
   webViewRef: { current: { injectJavaScript(script: string): void } | null };
   requestMicrophonePermission(): Promise<boolean>;
   apiBaseUrl: string;
@@ -113,7 +112,6 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
           (turn.accountId !== current.current.accountId ||
             !scope ||
             turn.scope.deviceId !== scope.deviceId ||
-            turn.scope.workspaceId !== scope.workspaceId ||
             turn.scope.agentId !== scope.agentId ||
             turn.scope.sessionId !== scope.sessionId)
         )
@@ -180,7 +178,7 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
     service.current!.outbox.suspend();
     void service.current!.controller.stop();
     service.current!.outbox.resume(true);
-  }, [options.accountId, options.deviceId, options.workspaceId]);
+  }, [options.accountId, options.deviceId]);
   useEffect(() => {
     const module = NativeModules?.MobileVoiceSessionModule;
     if (!module) return;
@@ -284,11 +282,9 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
           throw new Error('Open an authenticated chat before starting Voice.');
         const scope: MobileVoiceScope = {
           deviceId: selected.deviceId,
-          workspaceId: selected.workspaceId,
           agentId: input.agentId.trim(),
           sessionId: input.sessionId.trim(),
         };
-        selected.resolveCredentials(scope); // Existing native device keys only. Server read validates agent/session ownership.
         // A catalog voice is cosmetic only; supplied identity never grants chat access.
         const voice = selectEmployeeRealtimeVoice({ realtimeVoice: input.voice }, OPENAI_CODEX_REALTIME_VOICE_CATALOG)
           .voice as OpenAiCodexRealtimeVoice;
@@ -299,12 +295,29 @@ export function useMobileOAuthRealtimeVoice(options: Options) {
         speaking.current = false;
         lastPreviewAt.current = 0;
         lastEvent.current = null;
+        const assertCurrentStart = () => {
+          if (
+            owner.current !== message.ownerId ||
+            current.current.accountId !== selected.accountId ||
+            current.current.deviceId !== scope.deviceId
+          )
+            throw new Error('Voice start was cancelled.');
+        };
         await stopping;
-        if (owner.current !== message.ownerId) throw new Error('Voice start was cancelled.');
+        assertCurrentStart();
+        try {
+          selected.resolveCredentials(scope);
+        } catch (error) {
+          // Reuse the authenticated native session repair before opening audio.
+          // The server still validates this device and chat's ownership.
+          if (!(await selected.repairRemoteSessionAuth(scope, 'voice_start'))) throw error;
+          assertCurrentStart();
+          current.current.resolveCredentials(scope);
+        }
+        assertCurrentStart();
         if (!(await selected.requestMicrophonePermission()))
           throw new Error('Microphone permission is required for Voice.');
-        if (owner.current !== message.ownerId || current.current.accountId !== selected.accountId)
-          throw new Error('Voice start was cancelled.');
+        assertCurrentStart();
         await service.current!.controller.start(scope);
         if (owner.current !== message.ownerId) throw new Error('Voice start was cancelled.');
         service.current!.outbox.resume(true);

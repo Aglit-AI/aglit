@@ -10,7 +10,6 @@ type Props = {
   sessionId: string;
   agentId: string;
   deviceId?: string | null;
-  workspaceId?: string | null;
 };
 
 type TaskDetails = {
@@ -42,20 +41,18 @@ const color = (value: unknown): string | null => {
   return /^#[0-9a-fA-F]{6}$/.test(candidate) ? candidate : null;
 };
 
-export function TaskProjectSettingsCard({ taskId, agentId, deviceId, workspaceId }: Props) {
+export function TaskProjectSettingsCard({ taskId, agentId, deviceId, }: Props) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const mutationScopeReady = (!workspaceId && !deviceId) || Boolean(workspaceId && deviceId);
-  const tasksQuery = useTasks({ workspaceId, deviceId, agentId, enabled: Boolean(taskId) });
+  const tasksQuery = useTasks({ deviceId, agentId, enabled: Boolean(taskId) });
   const projectsQuery = useTasks({
     kind: 'project',
-    workspaceId,
     deviceId,
     agentId,
     enabled: Boolean(taskId),
   });
   const updateTask = useUpdateTask(
-    workspaceId && deviceId ? { workspaceId, deviceId, agentId } : undefined
+    deviceId ? { deviceId, agentId } : undefined
   );
   const taskRecord = (tasksQuery.data ?? []).map(record).find(task => string(task.id) === taskId);
   const task: TaskDetails | undefined = taskRecord
@@ -111,7 +108,6 @@ export function TaskProjectSettingsCard({ taskId, agentId, deviceId, workspaceId
     );
   const unresolvedParent = Boolean(task.parentTaskId && !currentProject);
   const canEdit =
-    mutationScopeReady &&
     projectListReady &&
     task.kind !== 'project' &&
     !task.delegated &&
@@ -131,7 +127,7 @@ export function TaskProjectSettingsCard({ taskId, agentId, deviceId, workspaceId
   };
 
   const handleIconChange = async (icon: string) => {
-    if (!mutationScopeReady || task.delegated || task.managed || saving) return;
+    if (task.delegated || task.managed || saving) return;
     const selectedIcon = TASK_HEADER_ICONS.find(choice => choice.value === icon)?.value ?? null;
     if (icon && !selectedIcon) return;
     setError('');
@@ -213,7 +209,7 @@ export function TaskProjectSettingsCard({ taskId, agentId, deviceId, workspaceId
           id={`task-header-icon-${taskId}`}
           aria-label="Header icon"
           value={task.icon}
-          disabled={!mutationScopeReady || task.delegated || task.managed || saving}
+          disabled={task.delegated || task.managed || saving}
           onChange={event => void handleIconChange(event.target.value)}
           className="chat-dialog-action-theme rounded-lg px-3 py-1.5 text-xs !border-white !bg-white !text-black disabled:opacity-60"
         >

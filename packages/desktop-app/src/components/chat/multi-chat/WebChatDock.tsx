@@ -169,7 +169,6 @@ const MiniChat = memo(function MiniChat({
     taskId: linkedTaskId,
     sessionId: chat.sessionId,
     agentId: chat.agentId,
-    workspaceId: chat.workspaceId,
     deviceId: chat.deviceId,
   });
   const viewedUpdate = useChatViewedUpdate(chat);
@@ -189,7 +188,6 @@ const MiniChat = memo(function MiniChat({
     enabled: isDocumentVisible && isRuntimeInRange && !minimized,
     sessionId: chat.sessionId,
     agentId: chat.agentId,
-    workspaceId: chat.workspaceId,
     deviceId: chat.deviceId,
   });
   useEffect(() => {
@@ -216,7 +214,6 @@ const MiniChat = memo(function MiniChat({
     chat.deviceId ?? null,
     chat.sessionId,
     chat.agentId,
-    chat.workspaceId ?? null,
   ]);
   const hasAuthoritativeConversation = authoritativeHydrationScopeKey === hydrationScopeKey;
   // ChatDialog clears the launch payload as soon as it accepts the initial message. Keep the
@@ -356,7 +353,6 @@ const MiniChat = memo(function MiniChat({
             toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
             toolExecutionOffset: 0,
           },
-          chat.workspaceId,
           chat.deviceId
         )
       )
@@ -376,9 +372,7 @@ const MiniChat = memo(function MiniChat({
           hydrated.id !== chat.sessionId ||
           hydrated.agentId !== chat.agentId ||
           (hydrated.sessionContext?.deviceId &&
-            hydrated.sessionContext.deviceId !== chat.deviceId) ||
-          (hydrated.sessionContext?.workspaceId &&
-            hydrated.sessionContext.workspaceId !== chat.workspaceId)
+            hydrated.sessionContext.deviceId !== chat.deviceId)
         ) {
           throw new Error('Chat history owner does not match the requested scope');
         }
@@ -387,7 +381,6 @@ const MiniChat = memo(function MiniChat({
           sessionContext: {
             ...hydrated.sessionContext,
             deviceId: chat.deviceId ?? undefined,
-            workspaceId: chat.workspaceId ?? undefined,
           },
         });
         store.markConversationHydrated(scopedConversationKey(chat.sessionId, chat));
@@ -442,7 +435,6 @@ const MiniChat = memo(function MiniChat({
     hasAuthoritativeConversation,
     chat.sessionId,
     chat.agentId,
-    chat.workspaceId,
     chat.deviceId,
     hydrationQueue,
   ]);
@@ -567,7 +559,6 @@ const MiniChat = memo(function MiniChat({
               thumbnailUri: `/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png?${new URLSearchParams(
                 {
                   deviceId: chat.deviceId,
-                  ...(chat.workspaceId ? { workspaceId: chat.workspaceId } : {}),
                   captureMode: 'cached',
                 }
               ).toString()}`,
@@ -582,7 +573,6 @@ const MiniChat = memo(function MiniChat({
             key={participant.deviceId}
             sessionId={participant.sessionId}
             streamId={`participant-desktop:${participant.deviceId}`}
-            workspaceId={chat.workspaceId}
             deviceId={participant.deviceId}
             displayName={participant.desktopLabel}
             previewImageSrc={participant.thumbnailUri}
@@ -595,7 +585,7 @@ const MiniChat = memo(function MiniChat({
             allowLiveWebRtcPreview={false}
             onExpand={() => {
               participantInventory.selectParticipant?.(participant.deviceId);
-              selectMiniChatDesktop({ ...participant, workspaceId: chat.workspaceId });
+              selectMiniChatDesktop({ ...participant, });
             }}
           />
         ))}
@@ -645,7 +635,6 @@ const MiniChat = memo(function MiniChat({
               onClose(renderedChat);
             }}
             agentId={renderedChat.agentId}
-            workspaceId={chat.workspaceId}
             deviceId={chat.deviceId}
             sessionId={chat.sessionId}
             initialSession={conversation ?? undefined}

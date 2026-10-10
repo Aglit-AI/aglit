@@ -1,5 +1,6 @@
 import {
   Fragment,
+  type ReactNode,
   memo,
   useCallback,
   useEffect,
@@ -22,7 +23,6 @@ import { AlertCircle, ChevronLeft, ChevronRight, ListChecks, Loader2, X } from '
 
 import analyticsService from '../../../analytics';
 import { getRuntimeAPI } from '../../../api/runtime-api';
-import { getRemoteRuntime } from '../../../config/remote-runtime';
 import {
   INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
@@ -43,6 +43,7 @@ import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import { Dialog } from '../../Dialog';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
+import { UserActionChatDialogArea } from '../UserActionChatDialogCard';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { ToolIcon } from '../shared/ToolIcon';
@@ -51,7 +52,7 @@ import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus
 import {
   compareToolsByTimelineAsc,
   compareToolsByTimelineDesc,
-  isToolHiddenFromConversation,
+  isComposerDeliveryExecution,
   mergeTimelineToolExecutions as mergeTimelineToolExecutionRecord,
   resolveToolTimelineTimestamp,
   sortTimelineRecordsByTimestamp,
@@ -59,6 +60,7 @@ import {
 } from '../timelineModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { TaskAssignmentPreview } from '../tools/response/system/TaskAssignmentPreview';
+import { TaskMessagePreview } from '../tools/response/system/TaskMessagePreview';
 import { resolveToolPreviewMetadata } from '../utils/toolPreview';
 import { formatToolReasonText, resolveToolReason } from '../utils/toolReason';
 import {
@@ -79,6 +81,7 @@ import { getMessageAuthor, resolveFallbackRequestMetadata } from './messageAutho
 import { resolveSpeakProofAttachments } from './speakProofAttachment';
 import { addTaskAssignmentEntries } from './taskAssignmentTimeline';
 import { shouldRequestOlderTimelineHistory } from './timelineHistoryPagination';
+import { handleTimelineScrollInput, timelineWheelDeltaPixels } from './timelineScrollInput';
 import { isTimelineAtBottom, resolveTimelineFollowing } from './timelineScrollPosition';
 import { timelineScrollRestoration } from './timelineScrollRestoration';
 import { fingerprintToolRecord } from './toolTimelineFingerprint';
@@ -691,7 +694,9 @@ export function buildTimelineItems(
     tools: ToolExecutionRecord[]
   ): { text: string; isReasoning: boolean } | null => {
     if (!tools.length) return null;
-    const sortedTools = prioritizeFallbackTools([...tools].sort(compareToolsByTimelineDesc));
+    const sortedTools = prioritizeFallbackTools(
+      tools.filter(tool => !isComposerDeliveryExecution(tool)).sort(compareToolsByTimelineDesc)
+    );
     for (const tool of sortedTools) {
       const speakText = resolveSpeakText(tool);
       if (speakText) {
@@ -866,7 +871,11 @@ export function buildTimelineItems(
   if (sourceMessages.length > 0) {
     let hasSeenDisplayUserMessage = false;
     sourceMessages.forEach(message => {
-      if (message.role === 'system') return;
+      if (
+        message.role === 'system' &&
+        message.metadata?.source !== 'task_lifecycle' &&
+        message.metadata?.source !== 'task_message'
+      ) return;
       if (hidePrewarmAssistant && message.role !== 'user') return;
 
       let displayMessage = normalizePersistedCompletedTodoMessage(message);
@@ -1286,9 +1295,7 @@ export function buildTimelineItems(
   );
   const visibleTools = session.toolExecutions?.length
     ? filterExecuteToolsChildExecutions(
-        includeHiddenMessages
-          ? session.toolExecutions
-          : session.toolExecutions.filter(tool => !isToolHiddenFromConversation(tool))
+        session.toolExecutions.filter(tool => !isComposerDeliveryExecution(tool))
       )
     : [];
   const filteredTools = hidePrewarmGreeting
@@ -1606,7 +1613,7 @@ export function buildTimelineItems(
 }
 
 export interface TextChatTimelineItem {
-  type: 'message' | 'task-assignment';
+  type: 'message' | 'task-assignment' | 'task-message';
   timestamp: Date;
   data: any;
 }
@@ -1658,6 +1665,8 @@ interface TextChatTimelineProps {
   streamingText?: string;
   isStreamingTextSyntheticFiller?: boolean;
   pendingToolApprovalOverride?: SessionPausedAction | null;
+  /** Task fallback for the same area that displays pending tool approvals. */
+  taskActionCard?: ReactNode;
   showHiddenMessages?: boolean;
   conversationOnly?: boolean;
   userMessageSentCounter?: number;
@@ -1681,6 +1690,8 @@ interface TextChatTimelineProps {
   hidePrewarmGreeting?: boolean;
   /** Force compact timeline spacing regardless of viewport breakpoints. */
   compactSizing?: boolean;
+  /** Task schedule notice beside the pending approval notice at the end of chat. */
+  taskTriggerBanner?: React.ReactNode;
   analyticsContext?: {
     chatSurface?: string;
     chatMode?: 'text' | 'voice';
@@ -2285,6 +2296,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   streamingText,
   isStreamingTextSyntheticFiller,
   pendingToolApprovalOverride,
+  taskActionCard,
   showHiddenMessages,
   conversationOnly = false,
   userMessageSentCounter,
@@ -2306,6 +2318,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   onOpenTodoDialog,
   hidePrewarmGreeting = false,
   compactSizing = false,
+  taskTriggerBanner,
   analyticsContext,
 }: TextChatTimelineProps) {
   const { t } = useTypedTranslation();
@@ -3381,7 +3394,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                   ? Math.max(0, Math.trunc(requestedOffset))
                   : 0,
             },
-            getRemoteRuntime().workspaceId,
             deviceId
           );
 
@@ -3522,12 +3534,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         key: `message:${message.id ?? message.clientMessageId ?? `${message.role}:${toTimestampValue(message.timestamp) ?? index}`}`,
         timestamp: toTimestampValue(message.timestamp) ?? 0,
       })),
-      ...stableToolExecutions
-        .filter(tool => !isToolHiddenFromConversation(tool))
-        .map((tool, index) => ({
-          key: `tool:${resolveToolExecutionKey(tool, `activity-${index}`)}`,
-          timestamp: resolveToolTimelineTimestamp(tool),
-        })),
+      ...stableToolExecutions.map((tool, index) => ({
+        key: `tool:${resolveToolExecutionKey(tool, `activity-${index}`)}`,
+        timestamp: resolveToolTimelineTimestamp(tool),
+      })),
     ],
     [session.messages, stableToolExecutions]
   );
@@ -3735,6 +3745,19 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     item: TextChatTimelineItem,
     index: number
   ): React.JSX.Element | null => {
+    if (item.type === 'task-message') {
+      const tool = item.data as ToolExecutionRecord;
+      return (
+        <div className="px-1 sm:px-3" data-task-message-entry>
+          <TaskMessagePreview
+            args={tool.arguments}
+            result={tool.result}
+            _meta={resolveToolPreviewMetadata(tool)}
+            isError={tool.isError}
+          />
+        </div>
+      );
+    }
     if (item.type === 'task-assignment') {
       const tool = item.data as ToolExecutionRecord;
       return (
@@ -4146,30 +4169,24 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     streamingPreviewVisibleRef.current = streamingPreviewVisible;
   }, [streamingPreviewVisible, trackTimelineEvent]);
 
-  const pendingApprovalBannerElement =
-    isNativeApprovalPausedAction(pendingApproval) && canOpenApprovalDialog ? (
-      <div
-        className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}
-        data-testid="tool-approval-banner"
-      >
-        <div className="chat-message-agent-bubble chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border px-4 py-4 !border-black !bg-black !text-white">
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-white">
-              {t('chat.timeline.toolApprovalPending')}
-            </p>
-            <p className="text-xs text-white/75">{t('chat.timeline.reviewRequestApproveReject')}</p>
-          </div>
-          <button
-            type="button"
-            className="chat-dialog-action-theme ml-auto rounded-lg px-3 py-1.5 text-xs font-semibold !border-white !bg-white !text-black hover:!bg-neutral-200"
-            data-testid="tool-approval-review-button"
-            onClick={handleOpenApprovalDialog}
-          >
-            {t('chat.timeline.review')}
-          </button>
-        </div>
-      </div>
-    ) : null;
+  const userActionCardElement = (
+    <UserActionChatDialogArea
+      className={timelineMessagePaddingClass}
+      approval={
+        isNativeApprovalPausedAction(pendingApproval) && canOpenApprovalDialog
+          ? {
+              title: t('chat.timeline.toolApprovalPending'),
+              description: t('chat.timeline.reviewRequestApproveReject'),
+              reviewLabel: t('chat.timeline.review'),
+              reviewTestId: 'tool-approval-review-button',
+              testId: 'tool-approval-banner',
+              onReview: handleOpenApprovalDialog,
+            }
+          : null
+      }
+      taskAction={taskActionCard}
+    />
+  );
 
   if (displayItems.length === 0) {
     const shouldShowConversationLoadingState =
@@ -4320,7 +4337,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               )}
             </div>
           ) : null}
-          {pendingApprovalBannerElement}
+          {taskTriggerBanner ? (
+            <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
+              <div className="w-full max-w-[720px]">{taskTriggerBanner}</div>
+            </div>
+          ) : null}
+          {userActionCardElement}
         </div>
       </div>
     );
@@ -4359,8 +4381,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           cancelSmoothTimelineScroll();
         }}
         onWheelCapture={event => {
-          if (event.deltaY < 0) pauseTimelineFollowing();
-          else cancelSmoothTimelineScroll();
+          handleTimelineScrollInput(
+            scrollContainerRef.current,
+            timelineWheelDeltaPixels(
+              event.deltaY,
+              event.deltaMode,
+              event.currentTarget.clientHeight
+            ),
+            cancelSmoothTimelineScroll,
+            pauseTimelineFollowing
+          );
         }}
         onTouchStartCapture={event => {
           timelineTouchYRef.current = event.touches[0]?.clientY ?? null;
@@ -4373,7 +4403,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             timelineTouchYRef.current !== null &&
             y > timelineTouchYRef.current
           ) {
-            pauseTimelineFollowing();
+            handleTimelineScrollInput(
+              scrollContainerRef.current,
+              timelineTouchYRef.current - y,
+              cancelSmoothTimelineScroll,
+              pauseTimelineFollowing
+            );
           }
           timelineTouchYRef.current = y ?? null;
         }}
@@ -4408,7 +4443,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           ) : null}
           <TimelineRows rows={renderedItems} />
           {streamingTextElement}
-          {pendingApprovalBannerElement}
+          {taskTriggerBanner ? (
+            <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
+              <div className="w-full max-w-[720px]">{taskTriggerBanner}</div>
+            </div>
+          ) : null}
+          {userActionCardElement}
         </div>
       </div>
 

@@ -219,6 +219,27 @@ export const useAutoApproveHandler = ({
     }
 
     try {
+      // Persist the session mode before releasing a paused tool. Resuming it can
+      // immediately produce another approval, even before approve_all returns.
+      const setAgentModeArgs: SetAgentModeInput = {
+        action: 'set_agent_mode',
+        session_id: targetSessionId,
+        agent_id: approvalAgentId,
+        auto_approve_tools: true,
+      };
+      const modeResult = await executeTool({
+        toolName: 'p1_chat',
+        args: setAgentModeArgs,
+        agentId: 'root-agent',
+        sessionId: targetSessionId,
+        x_aglit_ai_tool_reason: 'UI: Enable autopilot for approve all',
+      });
+      if (!modeResult.success || modeResult.isError) {
+        throw new Error(modeResult.error || 'Failed to enable autopilot');
+      }
+      autoApproveOverrideRef.current = { value: true, timestamp: Date.now() };
+      setAutoApproveTools(true);
+
       await approveVisiblePendingTool(targetSessionId);
       const result = await approveAllPendingToolsRequest({
         sessionId: targetSessionId,
@@ -241,7 +262,7 @@ export const useAutoApproveHandler = ({
     autoApproveOverrideRef,
     approveVisiblePendingTool,
     fallbackSessionId,
-    pendingToolApproval?.sessionId,
+    pendingToolApproval,
     onClearPendingApproval,
     requireApproval,
     sessionId,
@@ -279,6 +300,10 @@ export const useAutoApproveSync = ({
       return;
     }
     if (typeof currentSessionAutoApproveTools === 'boolean') {
+      const override = autoApproveOverrideRef.current;
+      if (override && Date.now() - override.timestamp < 10_000) {
+        return;
+      }
       initialAutopilotAppliedRef.current = true;
       autoApproveOverrideRef.current = null;
       autoApproveSyncRef.current = null;
@@ -372,6 +397,7 @@ export const useAutoApproveSync = ({
   }, [
     agentId,
     autoApproveOverrideRef,
+    autoApproveTools,
     currentSessionAutoApproveTools,
     currentSessionId,
     updateLocalSessionContext,

@@ -1,7 +1,10 @@
+import { createPublicApiClient } from '@aglit-ai/public-api-client';
+
 import {
   clearPublicChatAuthSessionId,
   clearPublicChatSessionOwnerToken,
   clearPublicRuntimeApiKey,
+  getRemotePublicApiAuthHeaders,
 } from '../config/api';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { deleteApiKey } from './symmetricCrypto';
@@ -10,6 +13,19 @@ export async function logoutRemoteAuthSession(params: {
   sessionId?: string | null;
   includeUserOauth?: boolean;
 }): Promise<void> {
+  if (params.includeUserOauth && typeof window !== 'undefined') {
+    // Authenticate the logout before clearing the browser's current user headers.
+    const client = createPublicApiClient({
+      baseUrl: window.location.origin,
+      credentials: 'include',
+    });
+    try {
+      await client.invoke('/users/me/logout', {}, { headers: getRemotePublicApiAuthHeaders() });
+    } catch {
+      // Local sign-out must still finish when the server cannot be reached.
+    }
+  }
+
   const sessionId =
     typeof params.sessionId === 'string' && params.sessionId.trim().length > 0
       ? params.sessionId.trim()
@@ -31,17 +47,6 @@ export async function logoutRemoteAuthSession(params: {
 
   delete (window as any).__AGLIT_REMOTE_USER_TOKEN__;
   delete (window as any).__AGLIT_REMOTE_USER_TOKEN_TYPE__;
-
-  if (params.includeUserOauth) {
-    try {
-      await fetch(`${window.location.origin}/oauth/logout`, {
-        method: 'POST',
-        credentials: 'include',
-      });
-    } catch {
-      // Best effort only.
-    }
-  }
 
   try {
     const mobileBridge = (

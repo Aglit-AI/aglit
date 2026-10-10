@@ -5,12 +5,14 @@ const path = require('path');
 const fs = require('fs');
 const { execSync } = require('child_process');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
+const { rootSkillRuntimeResources } = require('./utils/root-skill-runtime-resources.cjs');
 
 const packageDir = path.resolve(__dirname, '..');
 const electronDir = path.join(packageDir, 'electron');
 const distDir = resolveElectronDistDir({ packageDir });
 const outDir = path.join(distDir, 'desktop-app', 'electron');
 
+const controlPlaneOnly = process.argv.includes('--control-plane-only');
 const entryPoints = {
   'conversation-search-worker': path.join(
     packageDir,
@@ -27,6 +29,7 @@ const entryPoints = {
     'api/src/services/deploy/runtime-generation-supervisor.ts'
   ),
   preload: path.join(electronDir, 'preload.ts'),
+  'customer-host-session-preload': path.join(electronDir, 'customer-host-session-preload.ts'),
   'preload-session-overlay': path.join(electronDir, 'preload-session-overlay.ts'),
   'preload-screen-overlay': path.join(electronDir, 'preload-screen-overlay.ts'),
   'persistent-desktop-publisher-preload': path.join(
@@ -34,6 +37,14 @@ const entryPoints = {
     'persistent-desktop-publisher-preload.ts'
   ),
 };
+if (controlPlaneOnly) {
+  for (const name of Object.keys(entryPoints)) {
+    if (!['runtime-supervisor', 'runtime-generation-supervisor'].includes(name)) {
+      delete entryPoints[name];
+    }
+  }
+}
+
 const publisherRendererEntry = path.join(electronDir, 'persistent-desktop-publisher-renderer.ts');
 const publisherHtmlEntry = path.join(electronDir, 'persistent-desktop-publisher.html');
 const sqliteStorageWorkerEntry = path.join(
@@ -73,12 +84,13 @@ const externalModules = [
 
 function stageMainRuntimeResources(outputDir) {
   // root-workspace is inlined by esbuild, so its __dirname becomes the directory
-  // containing main.js. Keep its eagerly loaded instruction resource there.
-  const relativePath = 'skills/agent-configuration/SKILL.md';
-  const source = path.resolve(packageDir, '..', 'root-workspace', relativePath);
-  const target = path.join(outputDir, relativePath);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.copyFileSync(source, target);
+  // containing main.js. Keep all published instruction resources there.
+  for (const relativePath of rootSkillRuntimeResources) {
+    const source = path.resolve(packageDir, '..', 'root-workspace', relativePath);
+    const target = path.join(outputDir, relativePath);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(source, target);
+  }
 }
 
 async function build() {
@@ -96,7 +108,7 @@ async function build() {
 
     // Type-check first to catch TypeScript errors before bundling
     // esbuild only transpiles and doesn't perform type checking
-    const skipTypeCheck = process.env.AGLIT_SKIP_ELECTRON_TYPE_CHECK === '1';
+    const skipTypeCheck = controlPlaneOnly || process.env.AGLIT_SKIP_ELECTRON_TYPE_CHECK === '1';
     if (!skipTypeCheck) {
       console.log('[build-electron-main] Running TypeScript type check...');
       try {
@@ -114,7 +126,7 @@ async function build() {
     // Write to a temporary directory and atomically replace the target dir to
     // avoid consumers (e.g., electron-builder) observing a half-written bundle.
     // Use a per-process temp dir to avoid races when file watchers trigger back-to-back rebuilds.
-    const tempOutDir = path.join(outDir, '..', `_electron-tmp-${process.pid}`);
+    const tempOutDir = path.join(outDir, '..', `_${controlPlaneOnly ? "control-plane" : "electron"}-tmp-${process.pid}`);
     if (fs.existsSync(tempOutDir)) {
       fs.rmSync(tempOutDir, { recursive: true, force: true });
     }
@@ -147,6 +159,22 @@ async function build() {
       logLevel: 'info',
       external: externalModules,
     });
+    if (controlPlaneOnly) {
+      // The supervisor pair is bundled together. Publish only their own files;
+      // keep main, preload, renderer and API outputs intact. This compiles artifacts
+      // only: a signed release still needs the normal packaging/rollout path.
+      for (const name of Object.keys(entryPoints)) {
+        for (const suffix of ['.js', '.js.map']) {
+          const source = path.join(tempOutDir, name + suffix);
+          const target = path.join(outDir, name + suffix);
+          if (fs.existsSync(source)) fs.renameSync(source, target);
+          else if (suffix === '.js.map') fs.rmSync(target, { force: true });
+        }
+      }
+      fs.rmSync(tempOutDir, { recursive: true, force: true });
+      console.log(`[build-control-plane] Wrote supervisor bundles to ${outDir}`);
+      return;
+    }
     await esbuild.build({
       entryPoints: { 'persistent-desktop-publisher-renderer': publisherRendererEntry },
       bundle: true,
@@ -210,6 +238,10 @@ async function build() {
     fs.copyFileSync(
       path.join(path.dirname(sqliteStorageWorkerEntry), 'sqlite-task-list-index.cjs'),
       path.join(path.dirname(sqliteStorageWorkerOut), 'sqlite-task-list-index.cjs')
+    );
+    fs.copyFileSync(
+      path.join(path.dirname(sqliteStorageWorkerEntry), 'sqlite-task-discovery-index.cjs'),
+      path.join(path.dirname(sqliteStorageWorkerOut), 'sqlite-task-discovery-index.cjs')
     );
     fs.copyFileSync(
       path.join(path.dirname(sqliteStorageWorkerEntry), 'sqlite-email-routing-index.cjs'),

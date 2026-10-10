@@ -285,7 +285,6 @@ export type VisualLiveStreamWindowProps = VisualStreamWindowProps;
  */
 export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   event,
-  workspaceId,
   deviceId,
   interactionBlocked = false,
   suppressInteractionBlockedNotice = false,
@@ -889,7 +888,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
               includeSnapshots: true,
               tail: 50,
             },
-            workspaceId ?? undefined,
             deviceId ?? undefined
           );
           const snapshots = payload?.snapshots ? Object.values(payload.snapshots) : [];
@@ -1562,7 +1560,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             sessionId: sessionId ?? undefined,
             source: 'user',
             userInitiated: true,
-            hiddenFromConversation: true,
             userHidden: true,
           }
         );
@@ -1589,7 +1586,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             sessionId: sessionId ?? undefined,
             source: 'user',
             userInitiated: true,
-            hiddenFromConversation: true,
             userHidden: true,
           }
         );
@@ -1611,7 +1607,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           sessionId: sessionId ?? undefined,
           source: 'user',
           userInitiated: true,
-          hiddenFromConversation: true,
           userHidden: true,
         }
       );

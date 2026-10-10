@@ -686,8 +686,8 @@ const pickPreferredExecution = (
   // Lightweight history can enrich the same completed execution from its audit
   // artifact. A replayed text-only receipt must not discard that presentation.
   if (existingHasResult && candidateHasResult && !existing.isError && !candidate.isError) {
-    const existingAssignment = Boolean(existing.metadata?.employeeTask);
-    const candidateAssignment = Boolean(candidate.metadata?.employeeTask);
+    const existingAssignment = Boolean(existing.metadata?.employeeTask || existing.metadata?.taskMessage);
+    const candidateAssignment = Boolean(candidate.metadata?.employeeTask || candidate.metadata?.taskMessage);
     if (existingAssignment !== candidateAssignment)
       return candidateAssignment ? candidate : existing;
   }

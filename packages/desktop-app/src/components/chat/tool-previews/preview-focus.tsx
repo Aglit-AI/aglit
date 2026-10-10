@@ -12,23 +12,19 @@ export { type ToolPreviewFocusTarget, resolveToolPreviewFocusTarget } from './pr
 type LiveStreamFocusContext = {
   agentId?: string | null;
   sessionId?: string | null;
-  workspaceId?: string | null;
   deviceId?: string | null;
 };
 
 const buildFocusContext = ({
   agentId,
   sessionId,
-  workspaceId,
   deviceId,
 }: LiveStreamFocusContext): Record<string, unknown> => ({
   agentId: agentId ?? undefined,
   sessionId: sessionId ?? undefined,
-  ...(workspaceId ? { workspaceId } : {}),
   ...(deviceId ? { deviceId } : {}),
   source: 'user' as const,
   userInitiated: true,
-  hiddenFromConversation: true,
   userHidden: true,
 });
 
@@ -51,16 +47,14 @@ export const focusToolPreviewTarget = async ({
   target,
   agentId,
   sessionId,
-  workspaceId,
   deviceId,
 }: {
   target: ToolPreviewFocusTarget;
   agentId?: string;
   sessionId?: string;
-  workspaceId?: string | null;
   deviceId?: string | null;
 }): Promise<void> => {
-  const context = buildFocusContext({ agentId, sessionId, workspaceId, deviceId });
+  const context = buildFocusContext({ agentId, sessionId, deviceId });
 
   if (target.kind === 'browser-tab') {
     const result = await p1_browserTools.browser(
@@ -120,13 +114,11 @@ export const focusLiveStreamPreviewTarget = async ({
   stream,
   agentId,
   sessionId,
-  workspaceId,
   deviceId,
 }: {
   stream: LiveStream;
   agentId?: string | null;
   sessionId?: string | null;
-  workspaceId?: string | null;
   deviceId?: string | null;
 }): Promise<boolean> => {
   // Legacy Chrome tab streams were labeled as apps. An explicit tab ID identifies
@@ -146,7 +138,6 @@ export const focusLiveStreamPreviewTarget = async ({
   const context = buildFocusContext({
     agentId: stream.agentId ?? agentId,
     sessionId: stream.sessionId ?? sessionId,
-    workspaceId,
     deviceId,
   });
 

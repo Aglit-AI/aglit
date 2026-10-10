@@ -12,6 +12,8 @@ export interface SessionActivityEntry {
     | string;
   isStreaming?: boolean;
   providerProcessAlive?: boolean;
+  /** A terminal event ended this turn; a resident provider may still be alive. */
+  turnEnded?: boolean;
   hasPendingApproval?: boolean;
   prewarm?: boolean;
   awaitingUserMessage?: boolean;
@@ -44,16 +46,16 @@ export const deriveSessionActivityState = (
     durableExecutionStatus === 'blocked';
   const hasDurableStatus = hasDurableUnfinishedStatus || durableExecutionStatus === 'completed';
   const hasDurableCompletedStatus = durableExecutionStatus === 'completed';
-  const hasLiveProviderProcess = entry?.providerProcessAlive === true;
+  const hasLiveProviderProcess = entry?.providerProcessAlive === true && entry?.turnEnded !== true;
   const isEnded =
     !hasLiveProviderProcess &&
     (hasDurableCompletedStatus || (!hasDurableUnfinishedStatus && entry?.status === 'ended'));
   const isStopped =
     !hasLiveProviderProcess &&
     !isEnded &&
-    !hasDurableUnfinishedStatus &&
+    (!hasDurableUnfinishedStatus || entry?.turnEnded === true) &&
     entry?.awaitingUserMessage !== true &&
-    entry?.status === 'stopped';
+    (entry?.status === 'stopped' || entry?.turnEnded === true);
   const isUnfinished = !isEnded && (hasDurableUnfinishedStatus || (!isStopped && Boolean(entry)));
   const hasActivePausedAction = isNativeApprovalPausedAction(entry?.pausedAction);
   const isAwaitingUserMessage = !isStopped && !isEnded && entry?.awaitingUserMessage === true;
@@ -74,6 +76,7 @@ export const deriveSessionActivityState = (
     options?.optimisticRunActive === true ||
     (!isStopped &&
       !isEnded &&
+      entry?.turnEnded !== true &&
       !isClarificationWait &&
       (!hasDurableStatus ||
         hasLiveProviderProcess ||

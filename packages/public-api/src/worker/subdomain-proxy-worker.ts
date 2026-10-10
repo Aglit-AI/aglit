@@ -475,6 +475,7 @@ const LOCAL_DESKTOP_API_PREFIXES = [
   '/desktop-sessions',
   '/chats',
   '/session-assets',
+  '/assets',
   '/session-live-streams',
   '/tool-providers',
   '/gemini',
@@ -511,6 +512,7 @@ const isLocalDesktopApiPath = (pathname: string): boolean => {
 const buildDevelopmentProxyUrl = (url: URL, env: Env, isChatPageNavigation = false): URL => {
   const isLocalAppRequest = isLocalAppHost(url.hostname, env);
   const isRemoteSurfacePageRequest =
+    isChatPageNavigation ||
     url.pathname === '/remote-access' ||
     url.pathname.startsWith('/remote-access/') ||
     url.pathname === '/employees' ||

@@ -3225,12 +3225,21 @@ async function listDevices() {
   };
 }
 
-async function getCapabilities() {
+async function getCapabilities(devices = []) {
   const devicectl = await run('/usr/bin/xcrun', ['-f', 'devicectl']);
   const pmd3 = hasPymobiledevice3();
   const tunneldPort = Number.parseInt(process.env.AGLIT_IOS_TUNNELD_PORT || '49151', 10);
   const tunnelMap = pmd3 ? await readPymobiledeviceTunnelMap() : null;
-  const developerTunnelReady = tunnelMap !== null;
+  const controlReadiness = await Promise.all(devices.map(async device => {
+    const tunnels = tunnelMap?.[device.udid];
+    const tunnelReady = Array.isArray(tunnels) && tunnels.some(tunnel =>
+      typeof tunnel?.['tunnel-address'] === 'string' && tunnel['tunnel-address'].trim());
+    const control = pmd3 && tunnelReady
+      ? await appiumIphoneBackend.checkReadiness(device.udid)
+      : { ready: false, state: 'tunnel-unavailable' };
+    return { udid: device.udid, tunnelReady, ...control };
+  }));
+  const developerTunnelReady = controlReadiness.some(device => device.tunnelReady);
   return {
     enumerate: commandExists('/opt/homebrew/bin/idevice_id') || commandExists('idevice_id'),
     screenshot:
@@ -3242,7 +3251,8 @@ async function getCapabilities() {
     install: devicectl.code === 0 || pmd3,
     launch: devicectl.code === 0 || pmd3,
     interactiveControl: pmd3,
-    interactiveControlReady: pmd3 && developerTunnelReady,
+    interactiveControlReady: controlReadiness.some(device => device.ready),
+    controlReadiness,
     developerTunnelReady,
     developerTunnelEndpoint: `http://127.0.0.1:${tunneldPort}`,
     interactiveControlBackend: pmd3 ? 'Appium MCP (persistent XCUITest session)' : null,
@@ -4375,7 +4385,7 @@ const server = http.createServer(async (req, res) => {
         bindHost,
         configuredBindHost,
         port,
-        capabilities: await getCapabilities(),
+        capabilities: await getCapabilities(deviceList.devices),
         appium: appiumIphoneBackend.status(),
         devices: deviceList.devices,
         deviceDiagnostics: deviceList.diagnostics,

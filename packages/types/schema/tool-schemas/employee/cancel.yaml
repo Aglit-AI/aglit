@@ -14,7 +14,7 @@ $defs:
       taskId:
         type: string
         minLength: 1
-        description: Existing delegated task ID belonging to this manager's direct report.
+        description: Existing task ID belonging to the addressed employee in the authenticated team.
       reason:
         type: string
         minLength: 1

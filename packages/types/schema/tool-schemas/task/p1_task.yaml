@@ -355,6 +355,9 @@ p1_task:
           - createdAt
           - updatedAt
         properties:
+          attentionReason:
+            type: [string, 'null']
+            description: Persisted actionable acceptance or review gap, visible in Needs attention.
           latestRunId:
             type: string
             readOnly: true
@@ -420,6 +423,11 @@ p1_task:
           resolutionNote:
             type: string
             description: Short human-readable explanation for the task resolution.
+          completionArtifacts:
+            type: array
+            maxItems: 10
+            items:
+              $ref: '../../api/components/schemas.yaml#/components/schemas/TaskCompletionArtifact'
           parentTaskId:
             type: string
             description: Parent task/session ticket id or task id. Use this whenever creating a subtask for a larger user request so the Tasks page can group delegated work.

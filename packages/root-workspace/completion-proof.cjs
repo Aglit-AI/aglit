@@ -1,0 +1,28 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const directory = path.join(__dirname, 'skills/completion-proof');
+const procedures = [
+  ['phone_v2', 'Phone-focused proof v2', 'Recommended task-specific proof selection for phone viewing.', 'proof-guidance-v2-phone.md'],
+  ['minimal_v1', 'Minimal proof v1', 'Preserved control for comparing proof guidance.', 'proof-guidance-v1-minimal.md'],
+  ['evolve_skills', 'Evolve skills through real tasks', 'Compare a small candidate and encourage useful improvements through standups.', 'skill-experiments.md'],
+  ['results_20261009', 'Real-chat proof results 2026-10-09', 'Six inspection trials, actual outcomes and remaining acceptance gaps.', 'proof-experiment-2026-10-09.md'],
+];
+// Native skill materialization writes actions/<index>.md. Keep the packaged
+// canonical Markdown readable both in the checkout and in that runtime layout.
+function runtimeLinks(source) {
+  return source.replace(/\]\((?:references\/)?([^/)]+\.md)\)/g, (link, file) => {
+    const index = procedures.findIndex(entry => entry[3] === file);
+    return index < 0 ? link : `](actions/${index}.md)`;
+  });
+}
+const source = fs.readFileSync(path.join(directory, 'SKILL.md'), 'utf8');
+exports.ROOT_COMPLETION_PROOF_SKILL = {
+  id: 'completion_proof', name: 'Completion proof',
+  description: 'Choose matching phone-readable todo proof and evolve skills from real task evidence.',
+  kind: 'general', tags: ['todo', 'proof', 'mobile', 'skills', 'standup'],
+  content: runtimeLinks(source.slice(source.indexOf('\n---\n') + 5).trim()),
+  actions: procedures.map(([id, name, description, file]) => ({
+    id, name, description, tags: ['proof', 'skills'],
+    content: runtimeLinks(fs.readFileSync(path.join(directory, 'references', file), 'utf8')).replaceAll('](actions/', '](./'),
+  })),
+};

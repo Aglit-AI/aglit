@@ -309,7 +309,10 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   ]);
   const hasSuggestedFollowUps = visibleFollowUpSuggestions.length > 0;
   const canQueueCurrentMessage =
-    !todo?.queueing && todo?.queueDisabled !== true && trimmedMessage.length > 0;
+    !todo?.queueing &&
+    todo?.queueDisabled !== true &&
+    trimmedMessage.length > 0 &&
+    pendingAttachments.length === 0;
   const enqueuePendingMessage = todo?.onQueuePendingMessage ?? todo?.onEnqueueClick;
   useEffect(() => {
     const lastHandled = lastHandledTodoDialogRequestRef.current;
@@ -426,8 +429,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     setQueueDialogOpen(false);
   }, [sessionId]);
   const isInlineLayout = layout === 'inline';
+  // A sub-16px editable field makes iPhone Safari zoom and clip the action buttons.
   const textareaBaseClasses =
-    'chat-input-textarea-theme min-w-0 flex-1 rounded-xl border text-sm leading-5 resize-none transition-colors pointer-events-auto focus:outline-none';
+    'chat-input-textarea-theme min-w-0 flex-1 rounded-xl border text-base sm:text-sm leading-5 resize-none transition-colors pointer-events-auto focus:outline-none';
   const hasContent = followUpMessage.trim().length > 0;
   const textareaSizeClasses = hasContent
     ? isInlineLayout
@@ -443,6 +447,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const primaryActionMode = resolveChatInputPrimaryActionMode({
     hasAbortAction: Boolean(onAbort),
     canEnqueueMessage: shouldShowEnqueueButton,
+    hasPendingAttachments: hasAttachment,
     showSpeakAction: shouldShowSpeakAction,
     keepVoiceAction,
   });
@@ -719,6 +724,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               isInlineLayout={isInlineLayout}
               isSending={isSending}
               isStreaming={isStreaming}
+              // Existing chats accept attachment follow-ups during a response.
+              allowWhileStreaming
               attachmentOverride={attachment as AttachmentProps | undefined}
               allowAppCapture={allowAppCapture}
               allowCameraCapture={allowCameraCapture}

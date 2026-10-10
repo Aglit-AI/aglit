@@ -1,3 +1,4 @@
+import { STANDUP_ACTION_CYCLE } from './standup-action-cycle';
 import type { P1ChatInput } from '@aglit-ai/types';
 import type { AglitTaskTemplate } from '../template-types';
 
@@ -29,14 +30,16 @@ const MANAGERS: readonly ManagerCadence[] = [
   },
 ];
 
-const HOURLY_STANDUP = `Continue this team’s standup in the same original chat every30minutes using aglit-team-standup. Before reporting, add missing relevant authenticated requesters to this standup task's existing chat participants through p1_task add_participant, following the skill's requester, sharing authorization and readback checks. Preserve existing participants and notification opt-outs. Managers review, complete accepted tasks and allocate; employees implement. Split projects into small useful tasks targeting about30minutes, one employee owner and concrete acceptance. Maintain five runnable assignments total, excluding blocked/paused work. Reuse matching tasks, verify useful activity, accept finished work and assign the next. Longer healthy tasks can continue; if the team completes nothing, find and fix actual stalls or allocate ready work. Managers assign PR reviews; self-review is allowed; merge normally when authorized and required checks pass. Use original evidence, no cross-task communication or transfers. Preserve genuine holds and access boundaries. Send each authenticated user a meaningful personal email/mobile summary through supported delivery, honoring opt-outs, dedupe and actual verification. Reply in3–5 short bullets, <=80words: preceding30minutes completed task count/IDs, new tasks/employees, changed blockers and actual sends. Exclude old completions/milestones/failed launches. No table, heading or date preamble.`;
+const HOURLY_STANDUP = `Continue the same original standup task/chat every 30 minutes; preserve identity, history, title, schedule and scoped star. Use standing requester authority to dispatch, review, accept and drive authorized delivery through the existing release owner. Do not ask again for generic manager approval. Preserve explicit user holds, account boundaries and repository protections; no self-approval or invented authority. Work explicitly requesting no tools is verified by its actual requested reply, not an added tool requirement.`;
+
+const TASK_RECONCILIATION = `Email updates use Gmail send_email with email_template id aglit_task_update and audit_url from the verified original standup chat. Keep the existing manager-specific subject and authorized recipients. Inspect the rendered update/link and verify the send result; check Sent before an uncertain retry. No meaningful changes means no repetitive email. Unsupported delivery remains an explicit gap, not a plain-text substitute.`;
 
 function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
   // Preserve the existing standup identity and run history as its cadence changes.
   const id = `${manager.teamId}-daily-standup`;
   const argumentsValue = {
     action: 'send_message',
-    message: HOURLY_STANDUP,
+    message: `${STANDUP_ACTION_CYCLE}\n\n${HOURLY_STANDUP}\n\n${TASK_RECONCILIATION}`,
     create_session_id: '{{workflow.sessionId}}',
     await_final_message: true,
     enable_agent_mode: true,

@@ -7,7 +7,7 @@ $defs:
         const: import_local
     required:
       - action
-    additionalProperties: true
+    additionalProperties: false
   P1AglitImportLocalOutput:
     type: object
     properties:

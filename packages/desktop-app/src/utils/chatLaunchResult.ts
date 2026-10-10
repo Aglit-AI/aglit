@@ -1,5 +1,4 @@
 import { getRuntimeAPI } from '../api/runtime-api';
-import { getRemoteScopedReferenceIdFromUrl } from './remoteScopedNavigation';
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -45,11 +44,9 @@ export const getChatLaunchError = (result: unknown, fallback: string): string =>
 export const resolveLatestChatSessionId = async (
   agentId?: string | null
 ): Promise<string | null> => {
-  const workspaceId = getRemoteScopedReferenceIdFromUrl();
   const query = new URLSearchParams({
     limit: '1',
     ...(agentId ? { agentId } : {}),
-    ...(workspaceId ? { workspaceId } : {}),
   });
   const data = await getRuntimeAPI().fetchJson<{
     summaries?: Array<{ id?: string }>;

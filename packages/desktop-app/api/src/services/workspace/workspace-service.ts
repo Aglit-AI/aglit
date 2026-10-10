@@ -4,6 +4,7 @@ import {
   validateEmployeeManagement,
   type EmployeeDeviceAssignment,
 } from '@aglit-ai/types/device-registration';
+import { selectEmployeeTeamAssignments } from '@aglit-ai/types/employee-task-delegation';
 import { withManagerRolePrompt } from '../agent/manager-role-prompt';
 import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
@@ -473,7 +474,6 @@ function markPackageReferenceLoadFailed(
   });
   failedReferenceCache.set(storageManager, failedReferences);
 }
-
 
 const RESOURCE_SELECTION_KINDS: ReferenceResourceSelectionKind[] = [
   'agents',
@@ -2921,10 +2921,14 @@ export async function isManagedWidgetId(
   return snapshot.widgets.some(widget => widget.id === widgetId);
 }
 
-/** Return code-owned device assignments for one explicit workspace. Authorization belongs to the caller's consolidated middleware. */
+/** Return code-owned assignments. Employee communication must pass the signing device to select
+ * its explicit squad; unscoped reads are reserved for identity and workspace presentation.
+ * Signature verification remains in consolidated middleware.
+ */
 export async function getManagedWorkspaceDeviceAssignments(
   storageManager: FileStorageManager,
-  workspaceId: string
+  workspaceId: string,
+  teamDeviceId?: string
 ): Promise<EmployeeDeviceAssignment[]> {
   const aliases = new Set(getWorkspaceReferenceIdAliases(workspaceId));
   if (!aliases.size) throw new Error('Workspace identity is required for device assignments');
@@ -2952,7 +2956,13 @@ export async function getManagedWorkspaceDeviceAssignments(
     throw new Error('Every workspace employee requires a primary laptop assignment');
   }
   validateEmployeeManagement(deviceAssignments);
-  return deviceAssignments;
+  return teamDeviceId === undefined
+    ? deviceAssignments
+    : selectEmployeeTeamAssignments(
+        deviceAssignments,
+        context.manifest.resources.employeeTeams ?? [],
+        teamDeviceId
+      );
 }
 
 /** Select guidance only from the resolved code resource and its explicit employee assignment. */

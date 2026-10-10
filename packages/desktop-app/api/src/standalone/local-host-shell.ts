@@ -10,17 +10,30 @@ import {
 } from '../middleware/oauth-auth-middleware';
 import { requireLocalSdkHttpAuthorization } from '../middleware/local-sdk-http-authorization';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
+import {
+  OAuthStorageHelper,
+  type UnifiedOAuthStorage,
+} from '../services/core/oauth-storage-schema';
 import { resolveLocalSdkConfigPath } from '../services/sdk/local-sdk-authorization';
 import { readNativePhysicalHost } from '../services/user/local-host-hardware';
+import { assertUnmanagedHostShellEnvironment } from './local-host-shell-profile';
+import {
+  LocalHostShellTargetReceiver,
+  LocalHostTargetError,
+  parseLocalHostTargetRequest,
+} from './local-host-shell-target';
 
 export interface LocalHostShellOptions {
   /** Dedicated owner-only temporary profile; never the installed app's profile. */
   runtimeHome: string;
   rendererDirectory: string;
   storageManager: FileStorageManager;
+  /** Native process-owned binding, never populated from HTTP input. */
+  targetReceiver?: LocalHostShellTargetReceiver;
 }
 
 export function assertIsolatedHostProfile(options: LocalHostShellOptions): void {
+  assertUnmanagedHostShellEnvironment();
   const root = path.resolve(options.runtimeHome);
   if (
     path.dirname(root) !== fs.realpathSync(os.tmpdir()) ||
@@ -58,19 +71,6 @@ export function assertIsolatedHostProfile(options: LocalHostShellOptions): void 
   ) {
     throw new Error('Host shell SDK credential is not protected');
   }
-  if (
-    ['AGLIT_MANAGED_DEVICE', 'AGLIT_MANAGED_RUNTIME', 'AGLIT_LOCAL_GUEST'].some(
-      k => process.env[k] === '1'
-    ) ||
-    ['AGLIT_MANAGED_DEVICE_ID', 'AGLIT_REMOTE_ACCESS_DEVICE_ID', 'AGLIT_DEPLOY_GENERATION_ID'].some(
-      k => Boolean(process.env[k])
-    ) ||
-    ['AGLIT_REMOTE_ACCESS_ENABLED', 'AGLIT_REMOTE_TUNNELS_ENABLED'].some(
-      k => process.env[k] !== '0'
-    )
-  ) {
-    throw new Error('Host shell must be isolated from managed, guest and publishing runtime');
-  }
 }
 
 /** Separate read-only composition: imports no supervisor, guest, inference or publisher startup. */
@@ -93,10 +93,11 @@ export async function createIsolatedLocalHostShell(options: LocalHostShellOption
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     if (
-      req.method !== 'GET' ||
+      (req.method !== 'GET' &&
+        !(req.method === 'POST' && req.path === '/local-host-shell/target')) ||
       Object.keys(req.query).length ||
-      Number(req.headers['content-length'] || 0) > 0 ||
-      req.headers['transfer-encoding']
+      (req.method === 'GET' &&
+        (Number(req.headers['content-length'] || 0) > 0 || req.headers['transfer-encoding']))
     ) {
       res.status(400).json({ error: 'read_only_shell' });
       return;
@@ -140,6 +141,47 @@ export async function createIsolatedLocalHostShell(options: LocalHostShellOption
     };
     res.json(metadata);
   });
+  // Parse only after the consolidated SDK/OAuth/live-owner boundaries. No launch
+  // or target lookup occurs for unauthenticated, expired or unknown input.
+  app.post(
+    '/local-host-shell/target',
+    express.json({ limit: '1kb', strict: true }),
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const request = parseLocalHostTargetRequest(req.body);
+        if (!options.targetReceiver) {
+          res.status(503).json({ error: 'native_target_binding_unavailable' });
+          return;
+        }
+        const authenticated = req.userSession!;
+        res.json(
+          await options.targetReceiver.execute(authenticated.user.id, request, async () => {
+            // Recheck inside the serialized operation, before native target effects.
+            assertUnmanagedHostShellEnvironment();
+            const storage = await options.storageManager.get<UnifiedOAuthStorage>(
+              OAuthStorageHelper.STORAGE_KEY,
+              'sessions'
+            );
+            const live = Object.values(storage?.userSessions || {}).filter(
+              session =>
+                session.user.id === authenticated.user.id &&
+                session.tokens.accessToken === authenticated.tokens.accessToken &&
+                session.session.isActive &&
+                Boolean(session.user.email) &&
+                Date.parse(session.tokens.expiresAt) > Date.now() &&
+                Date.parse(session.session.expiresAt) > Date.now()
+            );
+            if (live.length !== 1) throw new LocalHostTargetError(401, 'live_local_owner_required');
+          })
+        );
+      } catch (error) {
+        res.status(error instanceof LocalHostTargetError ? error.status : 503).json({
+          error:
+            error instanceof LocalHostTargetError ? error.message : 'native_target_unavailable',
+        });
+      }
+    }
+  );
   app.get('/setup/local-employee', (_req, res) => res.sendFile(path.join(renderer, 'index.html')));
   // Assets are authenticated and limited to real shipped files; no SPA/API fallback.
   app.use(
@@ -147,6 +189,16 @@ export async function createIsolatedLocalHostShell(options: LocalHostShellOption
     express.static(path.join(renderer, 'assets'), { fallthrough: false, dotfiles: 'deny' })
   );
   app.use((_req, res) => res.status(404).json({ error: 'shell_route_unavailable' }));
+  app.use(
+    (
+      _error: unknown,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      res.status(400).json({ error: 'invalid_shell_request' });
+    }
+  );
   return app;
 }
 

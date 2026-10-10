@@ -608,9 +608,23 @@ private func copyAXWindowNumber(_ element: AXUIElement) -> UInt32? {
 
 private func exactAXWindow(pid: Int32, windowNumber: UInt32) -> AXUIElement? {
     let app = AXUIElementCreateApplication(pid)
-    return copyAXElementArrayAttribute(app, kAXWindowsAttribute as CFString).first {
-        copyAXWindowNumber($0) == windowNumber
+    var roots = copyAXElementArrayAttribute(app, kAXWindowsAttribute as CFString)
+    for attribute in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+        if let window = copyAXElementAttribute(app, attribute as CFString) {
+            roots.append(window)
+        }
     }
+    roots.append(contentsOf: copyAXElementArrayAttribute(app, kAXChildrenAttribute as CFString))
+    return findExactInputWindow(
+        roots: roots, targetPid: pid, targetWindow: windowNumber,
+        identity: { element in
+            var owner: pid_t = 0
+            let error = AXUIElementGetPid(element, &owner)
+            return (error == .success ? owner : nil, copyAXWindowNumber(element))
+        },
+        isWindow: { copyAXStringAttribute($0, kAXRoleAttribute as CFString) == (kAXWindowRole as String) },
+        children: { copyAXElementArrayAttribute($0, kAXChildrenAttribute as CFString) }
+    )
 }
 
 private func isEditableAXElement(_ element: AXUIElement) -> Bool {
@@ -717,9 +731,12 @@ private func verifyAXTextMutation(
             actualValue = value as? String
         }
         actualRange = copyAXTextRange(element)
-        if actualValue == expectedValue,
-           actualRange?.location == expectedRange.location,
-           actualRange?.length == expectedRange.length {
+        let secure = copyAXStringAttribute(element, kAXSubroleAttribute as CFString)
+            == (kAXSecureTextFieldSubrole as String)
+        if acknowledgesAXTextMutation(
+            actualValue: actualValue, actualRange: actualRange,
+            expectedValue: expectedValue, expectedRange: expectedRange, secure: secure
+        ) {
             consecutiveMatches += 1
             if consecutiveMatches >= 2 {
                 rememberProcessInputElement(element, pid: pid, windowNumber: windowNumber)

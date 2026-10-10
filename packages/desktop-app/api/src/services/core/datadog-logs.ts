@@ -3,6 +3,7 @@ import {
   redactDatadogTag,
   redactDatadogText,
 } from './datadog-redaction';
+import { getLoggingContext } from '../../utils/logging-context';
 
 export type DatadogLogLevel = 'info' | 'warn' | 'error';
 
@@ -147,7 +148,7 @@ const createClient = (): DatadogLogsClient => {
           service: log.service ?? config.service,
           ddsource: log.source ?? DEFAULT_SOURCE,
           ddtags: tags.join(','),
-          ...(redactDatadogAttributes(log.attributes) ?? {}),
+          ...(redactDatadogAttributes({ ...getLoggingContext(), ...log.attributes }) ?? {}),
         };
       });
       try {

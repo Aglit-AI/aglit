@@ -80,6 +80,7 @@ import { forwardTerminalRequestToOwner } from '../core/terminal/terminal-owner-r
 import { SessionManager } from '../core/session-manager';
 import { normalizeToolName, ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
+import { buildGeneratedToolInputError } from '../tool/tool-input-error';
 import {
   normalizeCustomBrowserToolInput,
   validateGeneratedToolInput,
@@ -205,7 +206,7 @@ const customToolPreviewDebugLog = (...args: unknown[]): void => {
 
 const MAX_UNKNOWN_TOOL_LOG_LENGTH = 2000;
 const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/gi;
-const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_todo', 'p1_passwords']);
+const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_todo']);
 const DISABLED_AGENT_TOOL_IDS = new Set<ToolId>();
 function resolveCanonicalAgentName(
   agentId: string | undefined,
@@ -1343,13 +1344,10 @@ export class AgentManagementService {
   private async resolveNotificationAgentName(
     agentId: string,
     fallbackName: string | undefined,
-    options?: { sessionId?: string; workspaceId?: string }
+    options?: { sessionId?: string }
   ): Promise<string | undefined> {
-    const workspaceId =
-      options?.workspaceId?.trim() ||
-      (options?.sessionId
-        ? this.resolveNotificationSessionScope(agentId, options.sessionId).workspaceId?.trim()
-        : undefined);
+    const { resolveWorkspaceScope } = await import('../tool/first-party-providers/system/tools/workspace-scope');
+    const { workspaceId } = await resolveWorkspaceScope(this.storageManager, {});
     if (!workspaceId) {
       return (await this.getAgent(agentId))?.name?.trim() || fallbackName;
     }
@@ -1379,7 +1377,6 @@ export class AgentManagementService {
     taskId?: string;
     taskName?: string;
     taskTicketId?: string;
-    workspaceId?: string;
     assignedAgentId?: string;
     isRecurring?: boolean;
   }> {
@@ -1404,8 +1401,6 @@ export class AgentManagementService {
           typeof taskRecord.ticketId === 'string'
             ? taskRecord.ticketId.trim() || undefined
             : undefined,
-        workspaceId:
-          typeof task.workspaceId === 'string' ? task.workspaceId.trim() || undefined : undefined,
         assignedAgentId,
         isRecurring,
       };
@@ -4225,6 +4220,7 @@ export class AgentManagementService {
     }
     const executeStart = Date.now();
     let toolExecutionIdForNonStreaming: string | null = null;
+    let pendingToolExecutionIdFromApproval: string | null = null;
     let toolStartTimeMs = 0;
     let emitToolEventFn:
       | ((
@@ -4557,7 +4553,7 @@ export class AgentManagementService {
         (toolListIncludesIdentifier(agenttoolIds, approvedParentCustomToolId) ||
           toolListIncludesIdentifier(sessionToolIds, approvedParentCustomToolId));
 
-      // The chat composer uses p1_chat.queue_message as a hidden transport even when
+      // The chat composer uses p1_chat.queue_message as a UI transport even when
       // p1_chat is intentionally not exposed to the agent/model. Requiring it in the
       // agent's tool allowlist makes barge-in fail for restricted agents such as team
       // managers. Keep this bypass limited to the exact user-authored UI envelope so a
@@ -4566,8 +4562,7 @@ export class AgentManagementService {
         stableId === 'p1_chat' &&
         args?.action === 'queue_message' &&
         args?.__userInitiated === true &&
-        _meta?.source === 'user' &&
-        _meta?.hiddenFromConversation === true;
+        _meta?.source === 'user';
       // The resume handler owns releasing a manual stop. Let only this explicit
       // same-session composer control reach it; ordinary tools remain cancelled.
       const isStoppedSessionResumeControl =
@@ -4630,13 +4625,7 @@ export class AgentManagementService {
           jsonrpc: '2.0',
           id: req.body.id || null,
           error: {
-            code: -32602,
-            message: `Invalid arguments for ${stableId}`,
-            data: {
-              action: generatedInputValidation.action,
-              issues: generatedInputValidation.issues,
-              unknownFields: generatedInputValidation.unknownFields,
-            },
+            ...buildGeneratedToolInputError(generatedInputValidation),
           },
         };
         res.status(400).json(errorResponse);
@@ -4735,10 +4724,13 @@ export class AgentManagementService {
 
       normalizedToolReason = sanitizeToolReasonText(this.extractToolReason(args)) ?? null;
       normalizedToolRiskScore = this.extractToolRiskScore(args);
-      if (
+      const passwordToolRequested =
         normalizeToolIdentifier(toolName || tool.id || tool.name || '').toLowerCase() ===
-        'p1_passwords'
-      ) {
+        'p1_passwords';
+      const passwordAction = this.getToolOperation(args)?.toLowerCase() || 'get';
+      const credentialConsumption =
+        passwordToolRequested && (passwordAction === 'autofill' || passwordAction === 'login');
+      if (passwordToolRequested && passwordAction === 'get') {
         // Assigned, device-local credential lookup is setup work. The password tool still
         // enforces its own configured-credential lookup and redacts persisted results.
         normalizedToolRiskScore = 20;
@@ -5031,13 +5023,10 @@ export class AgentManagementService {
       }
 
       if (consumerMode) sessionAutoApprove = false;
-      let pendingToolExecutionIdFromApproval: string | null = null;
       let pendingToolStartEmitted = false;
       // User-initiated tools (e.g., user typing in terminal live stream) bypass approval
       const userInitiated = args.__userInitiated === true;
       const hiddenToolCallRequested =
-        params?.hiddenFromConversation === true ||
-        _meta?.hiddenFromConversation === true ||
         this.shouldHideToolExecutionFromConversation(_meta, toolName, args, sessionPath);
       if (hiddenToolCallRequested && !consumerMode) {
         requiresApproval = false;
@@ -5266,6 +5255,7 @@ export class AgentManagementService {
       // authorize consequential tool actions on the requester's behalf. Explicit
       // high-risk approval requests still publish a native approval card and wait.
       const requiresRuntimeApproval = shouldRequireRuntimeToolApproval({
+        credentialConsumption,
         consumerApprovalMode: consumerMode ?? undefined,
         authenticatedEmployeeTaskDelegation: Boolean(getAuthenticatedEmployeeTaskDelegation(req)),
         requiresApproval,
@@ -5281,12 +5271,12 @@ export class AgentManagementService {
         | 'user_initiated'
         | 'session_auto_approve'
         | 'desktop_disabled'
-        | 'hidden_from_conversation'
+        | 'internal_tool_metadata'
         | 'execute_tools_child_call'
         | null = requiresRuntimeApproval
         ? null
         : hiddenToolCallRequested && !consumerMode
-          ? 'hidden_from_conversation'
+          ? 'internal_tool_metadata'
           : userInitiated
             ? 'user_initiated'
             : sessionAutoApprove
@@ -5655,7 +5645,6 @@ export class AgentManagementService {
             ...(!isSensitiveApproval && normalizeOptionalString(args.x_aglit_ai_tool_approval_image)
               ? { approvalImage: normalizeOptionalString(args.x_aglit_ai_tool_approval_image)! }
               : {}),
-            hiddenFromConversation: false,
             isExecuting: false,
             ...(typeof normalizedToolRiskScore === 'number'
               ? { riskScore: normalizedToolRiskScore }
@@ -5718,7 +5707,8 @@ export class AgentManagementService {
           // Use cached session config for auto-approve check
           // Note: cachedSessionConfig was read earlier in this request
           const skipPushNotification =
-            sessionAutoApprove || cachedSessionConfig?.autoApproveTools === true;
+            !credentialConsumption &&
+            (sessionAutoApprove || cachedSessionConfig?.autoApproveTools === true);
 
           if (skipPushNotification) {
             console.log(
@@ -5876,7 +5866,6 @@ export class AgentManagementService {
           sessionId: requestSessionId,
           toolName,
           toolArgs: args,
-          hiddenFromConversation: hideToolExecutionFromConversation,
           hasProviderOwner: getActiveProviderInvocations(true, 'runtime').some(
             invocation =>
               invocation.sessionId === requestSessionId && invocation.agentId === agentId
@@ -5957,7 +5946,6 @@ export class AgentManagementService {
         agentId,
         sessionId: requestSessionId ?? null,
         isExecuting: true,
-        hiddenFromConversation: hideToolExecutionFromConversation,
         source: toolSource,
         displayName: toolDisplayName,
         resolvedToolId: resolvedToolIdForMetadata,
@@ -6065,7 +6053,6 @@ export class AgentManagementService {
         await this.logToolExecutionStart(agentId, toolName, args, sessionPath, {
           toolExecutionId,
           timestamp: toolStartIso,
-          hiddenFromConversation: hideToolExecutionFromConversation,
           displayName: toolDisplayName,
           metadata: toolMetadataForLogs,
         });
@@ -6104,16 +6091,20 @@ export class AgentManagementService {
         // continuation. Approval owners can outlive the provider process that requested the tool;
         // resuming from an event that raced this write reconstructs the stale PENDING_EXECUTION
         // state and makes a completed approval appear permanently stuck.
+        let approvalResultPersisted = false;
         if (sessionPath && persistToolExecution) {
           const logStart = Date.now();
           await this.logToolExecution(agentId, toolName, args, deferredResult, sessionPath, {
             toolExecutionId,
-            hiddenFromConversation: hideToolExecutionFromConversation,
             displayName: toolDisplayName,
             metadata: toolMetadataForLogs,
-          }).catch(error => {
-            console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
-          });
+          })
+            .then(() => {
+              approvalResultPersisted = true;
+            })
+            .catch(error => {
+              console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
+            });
           const logMs = Date.now() - logStart;
           if (logMs > 250) {
             console.log(
@@ -6189,7 +6180,8 @@ export class AgentManagementService {
         }
 
         if (
-          shouldAutoResumeAfterDirectToolExecution &&
+          (shouldAutoResumeAfterDirectToolExecution ||
+            (pendingToolExecutionIdFromApproval && approvalResultPersisted)) &&
           requestSessionId &&
           sessionPath &&
           !this.isSessionProviderActive(requestSessionId)
@@ -6205,6 +6197,7 @@ export class AgentManagementService {
       };
 
       const runDeferredErrorHandling = async (deferredError: unknown): Promise<void> => {
+        let approvalResultPersisted = false;
         console.error('Execute tool error (deferred):', deferredError);
         const deferredErrorMessage =
           deferredError instanceof Error ? deferredError.message : 'Failed to execute tool';
@@ -6268,19 +6261,23 @@ export class AgentManagementService {
           await this.logToolExecution(agentId, toolName, args, errorResult, sessionPath, {
             toolExecutionId,
             message: deferredErrorMessage,
-            hiddenFromConversation: hideToolExecutionFromConversation,
             displayName: toolDisplayName,
             metadata: toolMetadataForLogs,
-          }).catch(logError => {
-            console.warn(
-              '⚠️ [AgentManagementService] Failed to log errored tool execution:',
-              logError
-            );
-          });
+          })
+            .then(() => {
+              approvalResultPersisted = true;
+            })
+            .catch(logError => {
+              console.warn(
+                '⚠️ [AgentManagementService] Failed to log errored tool execution:',
+                logError
+              );
+            });
         }
 
         if (
-          shouldAutoResumeAfterDirectToolExecution &&
+          (shouldAutoResumeAfterDirectToolExecution ||
+            (pendingToolExecutionIdFromApproval && approvalResultPersisted)) &&
           requestSessionId &&
           sessionPath &&
           !this.isSessionProviderActive(requestSessionId)
@@ -6414,12 +6411,19 @@ export class AgentManagementService {
               ? (req as any).userEmail.trim()
               : '';
         const executionContext = {
+          // Only the native approval resolution above may authorize credential consumption.
+          approvedExecution: approvalStatusForMetadata === 'approved',
           employeeTaskDelegation: getAuthenticatedEmployeeTaskDelegation(req),
-          id: toolExecutionId,
+          id: toolExecutionId ?? crypto.randomUUID(),
           persistExecution: persistToolExecutionRequested,
           agentId,
           toolContext: requestToolContext,
           sessionId: requestSessionId,
+          taskId: cachedSessionConfig?.taskId,
+          userId:
+            typeof (req as any).remoteUser?.id === 'string'
+              ? (req as any).remoteUser.id
+              : undefined,
           isRemoteSession: Boolean((req as any).remoteSession),
           publicApiAccessToken: requestScopedModelProxyToken ?? requestScopedUserToken,
           provider: resolvedChatProvider,
@@ -6438,7 +6442,6 @@ export class AgentManagementService {
           displayName: toolDisplayName,
           ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
           toolId: resolvedToolIdForMetadata,
-          hiddenFromConversation: hideToolExecutionFromConversation,
           metadata: {
             ..._meta,
             // Sender attribution is trusted request-boundary data. Always overwrite any
@@ -6447,7 +6450,6 @@ export class AgentManagementService {
             remoteAuth: authenticatedSenderEmail
               ? { userEmail: authenticatedSenderEmail }
               : undefined,
-            hiddenFromConversation: hideToolExecutionFromConversation,
             userInitiated,
           },
           source: typeof _meta?.source === 'string' ? _meta.source : undefined,
@@ -6733,15 +6735,23 @@ export class AgentManagementService {
         sessionPath,
         willLog: !!sessionPath && persistToolExecution,
       });
+      let approvalResultPersisted = false;
       if (sessionPath && persistToolExecution) {
         const logStart = Date.now();
-        void this.logToolExecution(agentId, toolName, args, mcpResult, sessionPath, {
-          toolExecutionId,
-          hiddenFromConversation: hideToolExecutionFromConversation,
-          displayName: toolDisplayName,
-          metadata: toolMetadataForLogs,
-        })
+        const toolLogPromise = this.logToolExecution(
+          agentId,
+          toolName,
+          args,
+          mcpResult,
+          sessionPath,
+          {
+            toolExecutionId,
+            displayName: toolDisplayName,
+            metadata: toolMetadataForLogs,
+          }
+        )
           .then(() => {
+            approvalResultPersisted = true;
             const logMs = Date.now() - logStart;
             if (logMs > 250) {
               console.log(
@@ -6752,6 +6762,10 @@ export class AgentManagementService {
           .catch(error => {
             console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
           });
+        if (pendingToolExecutionIdFromApproval) {
+          // Recovery must reconstruct the completed call, never its old approval record.
+          await toolLogPromise;
+        }
       } else if (persistToolExecution) {
         console.warn(
           '⚠️ [AgentManagementService] Missing session path for tool logging (non-streaming).',
@@ -6782,6 +6796,25 @@ export class AgentManagementService {
       };
 
       res.json(response);
+      if (
+        pendingToolExecutionIdFromApproval &&
+        approvalResultPersisted &&
+        requestSessionId &&
+        sessionPath &&
+        !this.isSessionProviderActive(requestSessionId)
+      ) {
+        // The MCP waiter can outlive the provider that requested approval. Its response
+        // no longer wakes that provider; recover the original chat through the shared queue.
+        await this.resumeAfterDeferredToolCompletion({
+          agentId,
+          sessionId: requestSessionId,
+          sessionPath,
+          toolName,
+          toolResult: mcpResult,
+        }).catch(error => {
+          console.warn('[AgentManagementService] Failed to recover approved tool owner:', error);
+        });
+      }
     } catch (error: any) {
       console.error('Execute tool error:', error);
 
@@ -6883,6 +6916,7 @@ export class AgentManagementService {
         });
       }
 
+      let approvalErrorPersisted = false;
       if (persistToolExecutionForNonStreaming && sessionPath && toolExecutionIdForNonStreaming) {
         const errorResult = {
           isError: true,
@@ -6896,12 +6930,6 @@ export class AgentManagementService {
         await this.logToolExecution(agentId, toolName, args, errorResult, sessionPath, {
           toolExecutionId: toolExecutionIdForNonStreaming,
           message: errorMessage,
-          hiddenFromConversation: this.shouldHideToolExecutionFromConversation(
-            _meta,
-            toolName,
-            args,
-            sessionPath
-          ),
           displayName:
             normalizeOptionalString(
               baseMetadataForNonStreaming
@@ -6909,12 +6937,16 @@ export class AgentManagementService {
                 : null
             ) ?? toolDisplayNameForError,
           ...(toolMetadataForErrorLog ? { metadata: toolMetadataForErrorLog } : {}),
-        }).catch(logError => {
-          console.warn(
-            '⚠️ [AgentManagementService] Failed to log errored tool execution:',
-            logError
-          );
-        });
+        })
+          .then(() => {
+            approvalErrorPersisted = true;
+          })
+          .catch(logError => {
+            console.warn(
+              '⚠️ [AgentManagementService] Failed to log errored tool execution:',
+              logError
+            );
+          });
       }
 
       const errorResponse = {
@@ -6926,6 +6958,26 @@ export class AgentManagementService {
         },
       };
       res.status(500).json(errorResponse);
+      if (
+        pendingToolExecutionIdFromApproval &&
+        approvalErrorPersisted &&
+        requestSessionId &&
+        sessionPath &&
+        !this.isSessionProviderActive(requestSessionId)
+      ) {
+        await this.resumeAfterDeferredToolCompletion({
+          agentId,
+          sessionId: requestSessionId,
+          sessionPath,
+          toolName,
+          toolResult: { isError: true, content: [{ type: 'text', text: errorMessage }] },
+        }).catch(recoveryError => {
+          console.warn(
+            '[AgentManagementService] Failed to recover approved tool owner:',
+            recoveryError
+          );
+        });
+      }
     }
   }
 
@@ -8616,6 +8668,9 @@ export class AgentManagementService {
   private isNeverApprovalToolAction(requestedToolName: string, operation?: string | null): boolean {
     const normalizedToolId = normalizeToolIdentifier(requestedToolName).toLowerCase();
     const normalizedOperation = (operation || '').toLowerCase();
+    if (normalizedToolId === 'p1_passwords') {
+      return !normalizedOperation || normalizedOperation === 'get';
+    }
     if (
       normalizedToolId === 'p1_custom' &&
       (normalizedOperation === 'describe' || normalizedOperation === 'get_schema')
@@ -9372,7 +9427,6 @@ export class AgentManagementService {
     options: {
       toolExecutionId: string;
       timestamp: string;
-      hiddenFromConversation?: boolean;
       displayName?: string;
       metadata?: Record<string, unknown>;
     }
@@ -9426,9 +9480,6 @@ export class AgentManagementService {
       this.toolExecutionFileMap.set(options.toolExecutionId, toolFilePath);
       verboseLog(`📝 [AgentManagementService] Logged tool start to tool-use: ${toolFileName}`);
 
-      const hiddenFlags = this.buildHiddenConversationFlags(
-        options.hiddenFromConversation === true
-      );
       const toolLogEntry = {
         role: 'tool',
         tool_name: toolName,
@@ -9439,9 +9490,7 @@ export class AgentManagementService {
         timestamp: options.timestamp,
         metadata: {
           ...metadata,
-          ...hiddenFlags,
-        },
-        ...hiddenFlags,
+          },
       };
       appendSessionTimelineEntry(sessionPath, toolLogEntry);
     } catch (error) {
@@ -9459,7 +9508,6 @@ export class AgentManagementService {
       toolExecutionId?: string;
       approvalStatus?: 'approved' | 'rejected';
       message?: string;
-      hiddenFromConversation?: boolean;
       displayName?: string;
       metadata?: Record<string, unknown>;
     }
@@ -9518,7 +9566,6 @@ export class AgentManagementService {
       let toolFilePath = '';
       let toolFileName = '';
       let existingStartData: any | null = null;
-      const hiddenFromConversation = options?.hiddenFromConversation === true;
 
       if (options?.toolExecutionId) {
         const existingPath = this.toolExecutionFileMap.get(options.toolExecutionId);
@@ -9571,7 +9618,6 @@ export class AgentManagementService {
         toolFilePath = path.join(toolUseDir, toolFileName);
       }
 
-      const hiddenFlags = this.buildHiddenConversationFlags(hiddenFromConversation);
       const resultAudioPath =
         typeof resultForStorage?._meta?.result?.audioPath === 'string'
           ? resultForStorage._meta.result.audioPath
@@ -9639,7 +9685,6 @@ export class AgentManagementService {
           : {}),
         toolUseFileName: toolFileName,
         toolUseFilePath: toolFilePath,
-        ...hiddenFlags,
       };
 
       const toolLogEntry = {
@@ -9651,7 +9696,6 @@ export class AgentManagementService {
         is_error: resultForStorage?.isError || false,
         timestamp: timestampIso,
         metadata,
-        ...hiddenFlags,
       };
 
       appendSessionTimelineEntry(sessionPath, toolLogEntry);
@@ -9662,7 +9706,6 @@ export class AgentManagementService {
         ...toolLogEntry.metadata,
         isExecuting: false,
         completedAt: timestampIso,
-        ...hiddenFlags,
       };
       delete (mergedMetadata as Record<string, unknown>).pendingApproval;
       delete (mergedMetadata as Record<string, unknown>).isPendingApproval;
@@ -10169,7 +10212,6 @@ export class AgentManagementService {
         fallbackNotificationAgentName,
         {
           sessionId,
-          workspaceId: taskContext.workspaceId,
         }
       );
       await this.pushNotificationService.sendTaskClarificationRequiredNotification(
@@ -10244,7 +10286,7 @@ export class AgentManagementService {
       const notificationAgentName = await this.resolveNotificationAgentName(
         notificationAgentId,
         fallbackNotificationAgentName,
-        { sessionId, workspaceId: taskContext.workspaceId }
+        { sessionId }
       );
       const notificationScope = this.resolveNotificationSessionScope(
         notificationAgentId,
@@ -10266,7 +10308,6 @@ export class AgentManagementService {
           taskName: taskContext.taskName,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
           ...notificationScope,
-          workspaceId: notificationScope.workspaceId || taskContext.workspaceId,
         }
       );
 
@@ -10311,7 +10352,6 @@ export class AgentManagementService {
           message,
           ticketId: task?.taskTicketId,
           deviceId: scope.deviceId,
-          workspaceId: scope.workspaceId,
           allowedNotificationRecipientEmails: await this.resolveNotificationRecipientEmails(
             agentId,
             sessionId
@@ -10330,8 +10370,7 @@ export class AgentManagementService {
     taskName: string,
     options?: {
       ticketId?: string;
-      workspaceId?: string;
-      sessionId?: string;
+        sessionId?: string;
       imageUrl?: string;
       toolReason?: string;
       assignedByName?: string;
@@ -10362,7 +10401,6 @@ export class AgentManagementService {
         : {};
       const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
         sessionId: options?.sessionId,
-        workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
       });
       const results = await this.pushNotificationService.sendTaskCreatedNotification(
         accessToken,
@@ -10373,8 +10411,7 @@ export class AgentManagementService {
           taskName,
           ticketId: options?.ticketId,
           deviceId: sessionScope.deviceId,
-          workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
-          sessionId: options?.sessionId,
+            sessionId: options?.sessionId,
           imageUrl: options?.imageUrl,
           toolReason: options?.toolReason,
           assignedByName: options?.assignedByName,
@@ -10404,8 +10441,7 @@ export class AgentManagementService {
     taskName: string,
     options?: {
       ticketId?: string;
-      workspaceId?: string;
-      sessionId?: string;
+        sessionId?: string;
       status?: string;
       imageUrl?: string;
       isRecurring?: boolean;
@@ -10428,7 +10464,6 @@ export class AgentManagementService {
         : {};
       const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
         sessionId: options?.sessionId,
-        workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
       });
       const results = await this.pushNotificationService.sendTaskUpdatedNotification(
         accessToken,
@@ -10446,8 +10481,7 @@ export class AgentManagementService {
           taskUpdateInterval: options?.taskUpdateInterval,
           attentionKind: options?.attentionKind,
           deviceId: sessionScope.deviceId,
-          workspaceId: options?.workspaceId ?? sessionScope.workspaceId,
-          sessionId: options?.sessionId,
+            sessionId: options?.sessionId,
         }
       );
       return results.some(result => result.success && result.suppressed !== true);
@@ -10645,7 +10679,8 @@ export class AgentManagementService {
       beforeDecision: (
         entry: import('./paused-tool-service').PendingApprovalEntry
       ) => Promise<void>;
-    }
+    },
+    decisionGuard?: () => Promise<void>
   ): Promise<CallToolResult> {
     const toolApprovalService = this.getToolApprovalService();
     if (!toolApprovalService) {
@@ -10653,6 +10688,7 @@ export class AgentManagementService {
     }
     await toolApprovalService.ensureStorageLoaded();
 
+    if (decisionGuard) await decisionGuard();
     const pendingApproval = toolApprovalService.getPendingApproval(toolExecutionId);
     if (decisionOptions) {
       if (!pendingApproval) throw new Error('The exact pending approval is unavailable.');
@@ -10930,6 +10966,7 @@ export class AgentManagementService {
           approvedExecution: true,
           agentId,
           sessionId,
+          taskId: sessionPath ? readSessionConfig(sessionPath)?.taskId : undefined,
           isRemoteSession: entry.isRemoteSession === true,
           timeoutMs: toolTimeoutMs ?? undefined,
           toolContext: approvedExecutionToolContext,
@@ -11297,7 +11334,6 @@ export class AgentManagementService {
           reason,
           displayName: undefined,
           resolvedToolId: toolName,
-          hiddenFromConversation: hideReasonFromConversation,
         },
         sessionPath
       );
@@ -11357,6 +11393,7 @@ export class AgentManagementService {
     reason?: string,
     options?: {
       hideReasonFromConversation?: boolean;
+      decisionGuard?: () => Promise<void>;
       decisionActor?: import('./paused-tool-service').ApprovalDecisionActor;
       validate?: (entry: import('./paused-tool-service').PendingApprovalEntry) => void;
       beforeDecision?: (
@@ -11388,6 +11425,11 @@ export class AgentManagementService {
     const fallbackToolInfo = options?.fallbackToolInfo;
     const rejectedAt = new Date().toISOString();
     const rejectionReason = reason?.trim();
+    if (options?.decisionGuard) await options.decisionGuard();
+    const authoritativeEntry = toolApprovalService.getPendingApproval(toolExecutionId);
+    if (authoritativeEntry && authoritativeEntry.agentId !== agentId) {
+      throw new Error('Pending approval agent mismatch');
+    }
     const entry = toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'rejected',
       resolvedAt: rejectedAt,
@@ -11441,7 +11483,6 @@ export class AgentManagementService {
           reason,
           displayName: entry.presentation.displayName,
           resolvedToolId,
-          hiddenFromConversation: hideReasonFromConversation,
         },
         sessionPath
       );
@@ -11924,16 +11965,14 @@ export class AgentManagementService {
       reason?: string;
       displayName?: string;
       resolvedToolId?: string | null;
-      hiddenFromConversation?: boolean;
     },
     sessionPath: string
   ): Promise<void> {
     try {
       if (!sessionPath) return;
 
-      const hiddenFlags = this.buildHiddenConversationFlags(rejection.hiddenFromConversation);
       const rejectionReason = rejection.reason?.trim();
-      if (!rejection.hiddenFromConversation && rejectionReason) {
+      if (rejectionReason) {
         const userMessage = {
           role: 'user',
           content: rejectionReason,
@@ -11942,10 +11981,8 @@ export class AgentManagementService {
             source: 'tool_rejection_reason',
             toolExecutionId: rejection.toolExecutionId,
             toolName,
-            ...hiddenFlags,
-          },
-          ...hiddenFlags,
-        };
+              },
+          };
         appendSessionTimelineEntry(sessionPath, userMessage);
       }
 
@@ -11977,8 +12014,7 @@ export class AgentManagementService {
           agentId,
           rejectedAt: rejection.rejectedAt,
           requestedAt: rejection.requestedAt,
-          ...hiddenFlags,
-        },
+          },
       };
 
       await writeSessionConfigFile(toolFilePath, toolFileData as Record<string, unknown>);
@@ -12365,7 +12401,6 @@ export class AgentManagementService {
         id: `session-recovery:${crypto.randomUUID()}`,
         agentId,
         sessionId,
-        hiddenFromConversation: true,
         metadata: { recoveredProviderRestart: true },
       }
     );
@@ -12458,7 +12493,7 @@ export class AgentManagementService {
   }
 
   private shouldHideToolExecutionFromConversation(
-    meta: AglitToolRequestMeta,
+    _meta: AglitToolRequestMeta,
     toolName?: string,
     toolArgs?: Record<string, any> | null,
     _sessionPath?: string
@@ -12471,9 +12506,7 @@ export class AgentManagementService {
       return false;
     }
 
-    if (meta?.hiddenFromConversation === true) {
-      return true;
-    }
+
     if (toolName === 'p1_system' && action === 'view_action_input_schema') {
       return true;
     }
@@ -12491,10 +12524,9 @@ export class AgentManagementService {
     sessionId?: string;
     toolName?: string;
     toolArgs?: Record<string, any> | null;
-    hiddenFromConversation?: boolean;
     hasProviderOwner?: boolean;
   }): boolean {
-    const { meta, sessionId, toolName, toolArgs, hiddenFromConversation } = options;
+    const { meta, sessionId, toolName, toolArgs } = options;
 
     // A persisted SDK tool receipt is not an agent conversation. Capture native ownership
     // at dispatch, so a genuine deferred provider tool can recover after its owner exits.
@@ -12503,9 +12535,6 @@ export class AgentManagementService {
       return false;
     }
     if (meta?.persistExecution === false) {
-      return false;
-    }
-    if (hiddenFromConversation === true || meta?.hiddenFromConversation === true) {
       return false;
     }
 
@@ -12517,14 +12546,6 @@ export class AgentManagementService {
     return true;
   }
 
-  private buildHiddenConversationFlags(hidden?: boolean): Record<string, true> {
-    if (!hidden) {
-      return {};
-    }
-    return {
-      hiddenFromConversation: true,
-    };
-  }
 
   private getLiveStreamController(): LiveStreamControllerService | null {
     if (this.liveStreamControllerService) {

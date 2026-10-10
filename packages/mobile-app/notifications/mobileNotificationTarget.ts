@@ -119,13 +119,16 @@ const appendNotificationContext = (deepLink: string, data: NotificationTargetDat
     if (url.protocol !== 'aglit-ai:') {
       return deepLink;
     }
+    const supportedParams = new Set(['agentId', 'deviceId', 'taskId', 'sessionId', 'mode', 'audit', 'loginToken', 'followup']);
+    for (const key of [...url.searchParams.keys()]) {
+      if (!supportedParams.has(key)) url.searchParams.delete(key);
+    }
     const deviceId = readNonEmptyString(data, 'deviceId');
     if (deviceId && url.hostname === 'session') {
       const sessionId =
         readNonEmptyString(data, 'sessionId') ?? url.pathname.split('/').filter(Boolean).at(1);
       if (sessionId) {
         url.searchParams.delete('deviceId');
-        url.searchParams.delete('workspaceId');
         if (shouldOpenProofAudit(data) && !url.searchParams.has('audit')) {
           url.searchParams.set('audit', '1');
         }

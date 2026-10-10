@@ -12,7 +12,6 @@ export type InvitationConversationScope = {
   recipientEmail: string;
   deviceId: string;
   agentId: string;
-  workspaceId: string;
 };
 export type InvitationConversation = InvitationConversationScope & {
   invitationId: string;
@@ -73,6 +72,7 @@ export type TeamOperation = {
   action:
     | 'view'
     | 'authorize'
+    | 'authorize_notification'
     | 'mine'
     | 'accept'
     | 'invite'
@@ -156,6 +156,10 @@ export function applyTeamOperation(
       ? { conversation: readyConversation(member, team) }
       : {}),
   });
+  if (op.action === 'authorize_notification') {
+    return { authorized: Boolean(op.deviceId && team.deviceIds.includes(op.deviceId) && accepted),
+      ...(accepted && member?.acceptedAt ? { acceptedAt: member.acceptedAt } : {}) };
+  }
   if (op.action === 'authorize') {
     if (!op.deviceId || !team.deviceIds.includes(op.deviceId)) return { authorized: false };
     // Explicit pending/revoked records override every legacy wildcard. No static fallback after initialization.
@@ -200,7 +204,12 @@ export function applyTeamOperation(
       ...policy,
       canManage: administrator,
       canApprove: administrator,
-      members: administrator ? policy.members : [],
+      canViewMembers: administrator || !team.isDemo,
+      members: administrator
+        ? policy.members
+        : team.isDemo
+          ? []
+          : policy.members.map(({ email, role, status }) => ({ email, role, status })),
       patterns: administrator ? policy.patterns : [],
       invitationRequests: (policy.invitationRequests ?? []).filter(
         request => administrator || request.requestedBy === email
@@ -382,6 +391,22 @@ function assertTeamScope(policy: TeamPolicy, team: TeamDefinition) {
 }
 const validIdentity = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 254 && value.trim() === value;
+function canonicalConversation(value: InvitationConversation): InvitationConversation {
+  const scope = {
+    companyId: value.companyId,
+    teamId: value.teamId,
+    recipientEmail: value.recipientEmail,
+    deviceId: value.deviceId,
+    agentId: value.agentId,
+    invitationId: value.invitationId,
+    attempt: value.attempt,
+    sessionId: value.sessionId,
+    ...(value.dispatchClaimId ? { dispatchClaimId: value.dispatchClaimId } : {}),
+  };
+  return value.state === 'ready'
+    ? { ...scope, state: 'ready', taskId: value.taskId, ticketId: value.ticketId }
+    : { ...scope, state: 'reserved' };
+}
 function readyConversation(member: TeamMember, team: TeamDefinition) {
   const conversation = member.conversation!;
   if (
@@ -393,13 +418,12 @@ function readyConversation(member: TeamMember, team: TeamDefinition) {
     !team.deviceIds.includes(conversation.deviceId) ||
     !validIdentity(conversation.sessionId) ||
     !validIdentity(conversation.agentId) ||
-    !validIdentity(conversation.workspaceId) ||
     !validIdentity(conversation.taskId) ||
     !validIdentity(conversation.ticketId)
   )
     throw new TeamPolicyError('Mismatched canonical conversation');
   // Attempt identifiers are private coordination metadata, not recipient-facing access material.
-  const { attempt: _attempt, dispatchClaimId: _claim, ...descriptor } = conversation;
+  const { attempt: _attempt, dispatchClaimId: _claim, ...descriptor } = canonicalConversation(conversation);
   return structuredClone(descriptor);
 }
 /** Caller must supply authenticated server context; IDs in this input never establish authority. */
@@ -420,14 +444,16 @@ export function applyInvitationConversationOperation(
   const actor = policy.members.find(member => member.email === normalizedEmail(op.email));
   if (actor?.status !== 'accepted' || actor.role !== 'team_admin')
     throw new TeamPolicyError('Accepted team administrator required');
-  const scope = op.scope;
+  const scope = op.scope && Object.fromEntries(
+    Object.entries(op.scope).filter(([key]) => !['workspaceId', 'workspace_id'].includes(key))
+  ) as InvitationConversationScope;
   if (
     !scope ||
     scope.companyId !== team.companyId ||
     scope.teamId !== team.teamId ||
     Object.keys(scope).some(
       key =>
-        !['companyId', 'teamId', 'recipientEmail', 'deviceId', 'agentId', 'workspaceId'].includes(
+        !['companyId', 'teamId', 'recipientEmail', 'deviceId', 'agentId'].includes(
           key
         )
     ) ||
@@ -436,7 +462,6 @@ export function applyInvitationConversationOperation(
     !singleEmail(scope.recipientEmail) ||
     scope.recipientEmail !== normalizedEmail(scope.recipientEmail) ||
     !validIdentity(scope.agentId) ||
-    !validIdentity(scope.workspaceId) ||
     !validIdentity(op.invitationId) ||
     !validIdentity(op.attempt)
   )
@@ -446,7 +471,8 @@ export function applyInvitationConversationOperation(
     throw new TeamPolicyError('Mismatched invitation generation', 409);
   if (!['reserve', 'complete', 'claim_dispatch', 'release_undispatched'].includes(op.action))
     throw new TeamPolicyError('Unknown internal action', 400);
-  const existing = member.conversation;
+  const existing = member.conversation ? canonicalConversation(member.conversation) : undefined;
+  if (existing) member.conversation = existing;
   if (
     existing &&
     (existing.invitationId !== op.invitationId ||

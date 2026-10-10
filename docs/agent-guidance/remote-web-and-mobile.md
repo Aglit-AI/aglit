@@ -1,5 +1,82 @@
 # Aglit guidance
 
+## Restoring activity in employee chats
+
+The authenticated per-chat event stream sends `session_activity` with its current
+`ActiveSessionSnapshot` after connecting. The shared chat controller reconciles
+that snapshot using the chat's explicit device, workspace, agent, and session.
+This restores run controls after refresh even when the page's global activity
+stream belongs to another employee. A reconnect for the same locally stopped
+invocation does not resume it; a replacement invocation can resume the chat.
+
+Conversation hydration must also adopt changed waiting-for-user, approval,
+placeholder, and pagination state when the transcript row count stays the same.
+Snapshot equivalence compares every message's identity, text, send status, and
+verified speaker, plus tool execution/approval state. Keep this comparison bounded
+to declared fields; nested tool payloads may be large or cyclic. Cover cache-to-
+server transitions through the conversation store and the mounted hydration hook.
+
+An admitted queued follow-up clears the preceding turn's durable `completed`
+marker before launching its unlogged native continuation. That launch is not
+classified as an explicit logged user follow-up by the provider request handler.
+The reset reads current config inside the write queue and preserves `stopped`,
+`cancelled`, and Stop audit records. Otherwise a healthy resumed provider is
+projected as ended and refresh restores incorrect run controls.
+
+Approval rejection messages remain visible in history but do not supply automatic
+chat titles or the first-request title preview. Filter `tool_rejection_reason`
+metadata in both full and lightweight history; treat legacy `Rejected by user`
+text as a generic title so it cannot displace the conversation objective.
+
+Automatic naming establishes a title once. Resuming a chat, handling follow-ups,
+or attaching its existing task preserves an established title, including agent
+and legacy titles. Only placeholders can be replaced automatically; explicit
+user rename remains available. Make the preservation decision inside the session
+config write queue and propagate the applied title to task metadata and events.
+
+Global activity snapshots carry their selected employee scope. An absent chat
+from a different device is retained, while account/workspace invalidation still
+clears all activity. Live provider ownership takes precedence over stale completed
+or interrupted history; clarification waits and approval state retain their own
+semantics.
+
+```mermaid
+sequenceDiagram
+  participant Chat as Restored employee chat
+  participant Owner as Authenticated employee stream
+  participant Store as Shared activity store
+  Chat->>Owner: Subscribe with explicit chat owner scope
+  Owner-->>Chat: session_activity snapshot
+  Chat->>Store: Reconcile matching owner and invocation
+  Store-->>Chat: Current run controls or clarification wait
+  Note over Store: Another employee's global snapshot cannot discard this chat
+```
+
+## Sending-conversation device identity
+
+Task and chat origin links use the verified signing device identity when supplied.
+Otherwise, use `RemoteAccessService.getRegisteredDeviceId()`, the same resolver
+used by device registration. It preserves configured managed-runtime guards and
+the persisted `remoteAccessDeviceId`; a VM hostname hash is only the registration
+fallback. Never duplicate this policy in provenance with environment/hardware
+fallbacks. Employee directory, discovery, task dispatch/control, receipt migration,
+and device metadata use the same resolver. The hardware hash helper is private to
+registration/diagnostics; it is not an exported routing resolver. If resolution
+fails, omit provenance and reject employee operations rather than emit or use a
+hardware identity.
+Preserve the sending session and workspace; never substitute the receiving
+conversation or infer access from a link.
+
+```mermaid
+flowchart LR
+  Registration[Remote device registration] --> Identity[Registered device ID resolver]
+  Provenance[Sending chat or task provenance] --> Signer{Verified signer supplied?}
+  Signer -->|No| Identity
+  Signer -->|Yes| Signed[Verified signing device ID]
+  Identity --> Origin[Source session and workspace link]
+  Signed --> Origin
+```
+
 ## Agent settings: permissions and team access
 
 The Agent Settings dialog has separate Permissions and Access tabs. Permissions
@@ -48,6 +125,12 @@ persisted task state. Configure triggers again from task settings to restore the
 
 ### Open-chat identity
 
+Unmodified internal chat and message-attribution links open or restore the source
+windowed chat through the authenticated dock. An identity-scoped reveal request
+scrolls that window into view after mount. If the source is currently expanded,
+return it to its windowed layout rather than opening the legacy drawer. Modified
+clicks and unsupported or external URLs retain normal browser link behavior.
+
 An opened web chat belongs to the complete `(deviceId, workspaceId, agentId, sessionId)` tuple.
 Dock merging, presentation state, attention dismissals, React keys and transcript reads must use
 that identity. Session-only actions may resolve a unique saved chat; collisions require an
@@ -60,3 +143,19 @@ in-memory transcripts. Legacy dock descriptors keep their recorded identity, inc
 scope. Unknown-account v3 transcripts are rehydrated from the authenticated owner rather than
 adopted into a new account. A matching session ID never authorizes retargeting an older descriptor
 or cache entry. Authorized-scope filtering and authenticated owner validation remain required.
+
+## Recent-chat request controls
+
+In remote recent chats, the yellow warning control beside Filters opens the shared pending-requests dialog, with Clarifications first and Tool approvals second. Request inventory uses the authorized original-chat API and remains independent of recent-chat filters. Keep nested dialogs above their parent menu through the shared overlay layer context. Filters remain an anchored popover on mobile and render above the island controls; track anchor and panel resizing as well as viewport movement.
+
+## Recent chat performance
+
+The shared web/mobile WebView history path uses fresh route authorization, a bounded initial transcript, and encrypted local restart snapshots. See [recent chat history cache](recent-chat-history-cache.md) for its request sequence, limits, invalidation, and offline boundary.
+
+### Existing-chat startup
+
+The shared remote chat route can use an exact device/session dock owner as a routing hint before employee bootstrap completes. It still makes a fresh authenticated scoped chat read before mounting any history; saved identifiers never grant access. Route reads use an eight-second transport timeout with one existing transient retry. The route loader offers retry after eight seconds and becomes unavailable after twenty seconds, including when bootstrap context never arrives. Late results cannot mount a timed-out route, and a retry starts a new route revision.
+
+An early failed read stays loading while authentication bootstrap is pending. Authentication completion retries that failed read, but retains an already freshly authorized chat instead of unmounting it and issuing a duplicate read. Authentication loss, account/device changes, explicit retry, and failed foreground recovery still invalidate the authorized generation.
+
+Fresh chat permission reads must pass the target chat's runtime-session ID to the scoped transport, just like ordinary chat reads. The supervisor can retain a running chat on an older runtime; its handshake and protected GET must resolve to that same generation, with separate connection-cache entries.

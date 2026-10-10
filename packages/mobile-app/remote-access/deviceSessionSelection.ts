@@ -1,6 +1,7 @@
 export type RemoteDesktopDevice = {
   deviceId: string;
   deviceName: string;
+  employeeTeam?: { id: string; name: string; role: 'Manager' | 'IC' };
   agentEmailBoxes?: Array<{
     agentId?: string;
     actualEmail?: string;
@@ -22,7 +23,6 @@ export type RemoteDesktopDevice = {
   registeredAt?: string;
   lastSeen?: string;
   lastUpdated?: string;
-  managedWorkspaces?: RemoteManagedWorkspace[];
   specs?: {
     architecture?: string;
     osVersion?: string;
@@ -30,20 +30,8 @@ export type RemoteDesktopDevice = {
     cpuCores?: number;
     memoryGb?: number;
     storageGb?: number;
+    storageFreeGb?: number;
   };
-};
-
-export type RemoteManagedWorkspace = {
-  slug?: string;
-  workspaceId?: string;
-  companyId?: string;
-  companyName?: string;
-  companyLogoUrl?: string;
-  primaryAssistantAgentId?: string;
-  primaryAssistantName?: string;
-  primaryAssistantShortDescription?: string;
-  primaryAssistantExamplePhrases?: string[];
-  remoteAccessAllowedEmailPatterns?: string[];
 };
 
 export type RemoteSessionRecord = {
@@ -86,6 +74,11 @@ export const pickPreferredRemoteDesktopDeviceId = (
   const candidates = enabledCandidates.filter(device => device.isHealthy !== false);
   const sortedCandidates = (candidates.length > 0 ? candidates : enabledCandidates).sort(
     (left, right) => {
+      const leftIsManager = left.employeeTeam?.role === 'Manager';
+      const rightIsManager = right.employeeTeam?.role === 'Manager';
+      if (leftIsManager !== rightIsManager) {
+        return rightIsManager ? 1 : -1;
+      }
       const leftHasSession = hasStoredRemoteSessionForDevice(sessionMap, left.deviceId);
       const rightHasSession = hasStoredRemoteSessionForDevice(sessionMap, right.deviceId);
       if (leftHasSession !== rightHasSession) {

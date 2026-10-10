@@ -5,15 +5,12 @@ $defs:
       action:
         type: string
         const: delete_api_key
-      workspaceId:
-        type: string
       keyId:
         type: string
     required:
       - action
-      - workspaceId
       - keyId
-    additionalProperties: true
+    additionalProperties: false
   P1AglitDeleteApiKeyOutput:
     type: object
     properties:

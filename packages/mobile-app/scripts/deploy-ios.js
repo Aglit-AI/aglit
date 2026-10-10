@@ -11,8 +11,10 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+const { updateAppReviewNotes } = require('./app-review-notes');
 const { resolveReleaseOutput, reserveReleaseOutput } = require('./release-output.cjs');
 const { scanZip: scanReleaseZip } = require('./security-scan-release');
+const explicitCodeSignKeychain = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN || '').trim();
 
 const EXPO_PUBLIC_ENV_MAPPINGS = Object.freeze({
   GOOGLE_LOGIN_WEB_CLIENT_ID: 'EXPO_PUBLIC_GOOGLE_LOGIN_WEB_CLIENT_ID',
@@ -62,6 +64,10 @@ const rootEnvFile = envPreset === 'development' ? '.env.development' : '.env.pro
 loadEnvFile(path.join(repoRoot, rootEnvFile));
 loadEnvFile(path.join(repoRoot, '.env.local'), { override: true });
 loadEnvFile(path.join(__dirname, '..', '.env.local'), { override: true });
+// A release-specific signing selection must survive local env loading and the lease child.
+if (explicitCodeSignKeychain) {
+  process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN = explicitCodeSignKeychain;
+}
 
 // Configuration
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
@@ -618,7 +624,14 @@ function reportXcodeFailure(result, label) {
   }
 }
 
-function isRecoverableArchiveSigningFailure(logText) {
+function isRecoverableArchiveSigningFailure(logText, hasDistributionProfiles = false) {
+  // Automatic archive signing may select stale development profiles. Complete
+  // manual App Store profiles can sign at export instead; compilation failures
+  // must never be hidden by this retry.
+  const errors = logText.split('\n').filter(line => /\berror:/.test(line));
+  if (hasDistributionProfiles && errors.length > 0 && errors.every(line =>
+    /error: (?:No Accounts:|Provisioning profile ")/.test(line)
+  )) return true;
   if (/errSecInternalComponent|Command CodeSign failed/i.test(logText)) return true;
   // Successful CodeSign commands also appear before unrelated bundle/compiler failures.
   const failedCommands =
@@ -1014,6 +1027,52 @@ function cleanBuild() {
   );
 }
 
+function resolveUnsignedArchiveIdentifierPrefix(signingConfig, { readProfile = decodeProvisioningProfile } = {}) {
+  // An unsigned archive has no signing-derived AppIdentifierPrefix. Export
+  // signing does not re-expand Info.plist, so obtain it from the actual profiles
+  // rather than assuming the team ID is also the keychain prefix.
+  const prefixes = Object.values(signingConfig.bundleIds).map(bundleId => {
+    const profile = signingConfig.distributionProfiles[bundleId];
+    const xml = profile && readProfile(profile.path);
+    const identifier = xml && readProvisioningProfileValue(xml, 'application-identifier');
+    const suffix = `.${bundleId}`;
+    if (!identifier || !identifier.endsWith(suffix)) {
+      throw new Error(`Unsigned archive requires an exact provisioning profile for ${bundleId}`);
+    }
+    const prefix = identifier.slice(0, -bundleId.length);
+    if (!/^[A-Z0-9]+\.$/.test(prefix)) {
+      throw new Error(`Invalid provisioning profile application prefix for ${bundleId}`);
+    }
+    return prefix;
+  });
+  if (!prefixes.length || new Set(prefixes).size !== 1) {
+    throw new Error('Unsigned archive provisioning profiles have inconsistent application prefixes');
+  }
+  return prefixes[0];
+}
+
+function assertNotificationKeychainAccess({ appPrefix, extensionPrefix, appEntitlements, extensionEntitlements, bundleId }) {
+  const appGroup = `group.${bundleId}`;
+  const applicationIdentifier = appEntitlements['application-identifier'];
+  const suffix = `.${bundleId}`;
+  const expectedPrefix = typeof applicationIdentifier === 'string' && applicationIdentifier.endsWith(suffix)
+    ? applicationIdentifier.slice(0, -bundleId.length)
+    : '';
+  const normalized = prefix => typeof prefix === 'string' && /^[A-Z0-9]+\.?$/.test(prefix)
+    ? `${prefix.replace(/\.$/, '')}.`
+    : '';
+  const accessGroup = `${expectedPrefix}${appGroup}`;
+  if (
+    !expectedPrefix || normalized(appPrefix) !== expectedPrefix ||
+    normalized(extensionPrefix) !== expectedPrefix ||
+    !appEntitlements['keychain-access-groups']?.includes(accessGroup) ||
+    !extensionEntitlements['keychain-access-groups']?.includes(accessGroup) ||
+    extensionEntitlements['application-identifier'] !== `${expectedPrefix}${bundleId}.NotificationService`
+  ) {
+    throw new Error('Exported IPA AppIdentifierPrefix does not resolve to the signed shared keychain group');
+  }
+}
+
 function buildArchiveCommand(archivePath, signingConfig, mode) {
   const xcodeAuthArgs = buildXcodeAuthenticationArgs();
   const quotedArchivePath = quoteShellArg(archivePath);
@@ -1035,6 +1094,7 @@ function buildArchiveCommand(archivePath, signingConfig, mode) {
 
   if (mode === 'unsigned') {
     return `${commonArgs} \
+      AppIdentifierPrefix=${quoteShellArg(resolveUnsignedArchiveIdentifierPrefix(signingConfig))} \
       CODE_SIGNING_ALLOWED=NO \
       CODE_SIGNING_REQUIRED=NO \
       CODE_SIGN_IDENTITY=`;
@@ -1074,14 +1134,14 @@ function buildArchive(exportPath, signingConfig) {
     return archivePath;
   }
 
-  if (!isRecoverableArchiveSigningFailure(signedResult.output)) {
+  if (!isRecoverableArchiveSigningFailure(signedResult.output, signingConfig.hasDistributionProfiles)) {
     reportXcodeFailure(signedResult, 'Signed archive');
     throw new Error('Signed iOS archive failed');
   }
 
   reportXcodeFailure(signedResult, 'Signed archive');
   log(
-    'Signed archive failed during CodeSign; retrying with unsigned archive for export-time signing.'
+    'Archive signing failed; retrying with unsigned archive for export-time signing.'
   );
   if (fs.existsSync(archivePath)) {
     fs.renameSync(archivePath, path.join(exportPath, `${SCHEME}-signed-failed-${crypto.randomUUID()}.xcarchive`));
@@ -1251,6 +1311,13 @@ function assertExportedIpaApnsEnvironment(ipaPath) {
     }
     const appEntitlements = readSignedEntitlements(appPath, codeSignResult);
     const extensionEntitlements = readSignedEntitlements(extensionPath);
+    assertNotificationKeychainAccess({
+      appPrefix: readPlistValue(infoPlistPath, 'AppIdentifierPrefix'),
+      extensionPrefix: readPlistValue(extensionInfoPath, 'AppIdentifierPrefix'),
+      appEntitlements,
+      extensionEntitlements,
+      bundleId,
+    });
     const teamPrefix = String(appEntitlements['application-identifier'] || '').split('.')[0];
     const appGroup = `group.${bundleId}`;
     if (
@@ -1274,6 +1341,8 @@ function assertExportedIpaApnsEnvironment(ipaPath) {
 }
 
 function uploadToAppStore(ipaPath) {
+  // Also validate upload-only artifacts, including externally re-signed IPAs.
+  assertExportedIpaApnsEnvironment(ipaPath);
   log('Uploading to App Store Connect...');
 
   const ascUploadConfig = resolveAppStoreConnectUploadConfig();
@@ -2444,6 +2513,7 @@ async function submitAppStoreVersionForReview(params) {
 
   await attachBuildToVersion(token, appStoreVersion.id, processedBuild.id);
   await updateAppStoreReleaseNotes(token, appStoreVersion.id);
+  await updateAppReviewNotes(ascRequest, token, appStoreVersion.id);
 
   if (existingTargetSubmission) {
     log('Resuming existing App Store review submission...');
@@ -3171,6 +3241,8 @@ module.exports = {
   buildArchive,
   exportArchive,
   assertExportedIpaApnsEnvironment,
+  assertNotificationKeychainAccess,
+  resolveUnsignedArchiveIdentifierPrefix,
   uploadToAppStore,
   buildHeavyDeployLeaseInvocation,
   loadEnvFile,

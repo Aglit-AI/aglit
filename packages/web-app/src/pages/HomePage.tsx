@@ -2641,6 +2641,9 @@ function MarketingHomePage() {
               >
                 Console
               </button>
+              <a href="/download" className="home-reference-button">
+                Download app
+              </a>
             </div>
           </div>
 

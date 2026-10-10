@@ -7,8 +7,6 @@ import {
   selectEmployeeInventoryAssignments,
 } from '../../../../devices/registered-device-service';
 import { resolveWorkspaceScope } from './workspace-scope';
-import { ChromeExtensionService } from '../../../../core/browser/chrome-extension-service';
-import { autologinScope, exactHttpsOrigin, selectAutologinCredential } from './managed-autologin';
 import registeredDeviceCatalog from '../../../../../../../../public-api/src/worker/registered-device-catalog.json';
 import * as fs from 'fs';
 import * as crypto from 'crypto';
@@ -17,11 +15,32 @@ import * as path from 'path';
 
 import type { CallToolResult } from '@aglit-ai/types';
 
-import { PathManager } from '../../../../../utils/path-manager';
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
 const DEFAULT_IPHONE_USERNAME = 'iphone';
+
+/** Keep policy diagnostics in audited metadata, with an actionable visible result. */
+const passwordResultText = (result: Record<string, unknown>): string => {
+  if (result.success === true) return JSON.stringify(result);
+  switch (result.reason) {
+    case 'credential_not_configured':
+      return 'No saved credential is configured for this account. Save a credential for this account or sign in manually.';
+    case 'credential_policy_denied':
+      return 'No usable saved credential is available for this account in this workspace. Sign in manually to continue.';
+    case 'authenticated_credential_scope_required':
+      return 'Sign in to Aglit and select the account’s workspace before using saved credentials.';
+    case 'credential_transfer_policy_denied':
+      return 'App-password transfer is not configured for this account and these browser tabs. Configure the account’s transfer access before retrying.';
+    case 'execution_cancelled':
+      return 'Password action cancelled. No credential was used.';
+    case 'invalid_login_target':
+    case 'invalid_transfer_target':
+      return 'Choose the account’s HTTPS sign-in page and its exact browser tab before retrying.';
+    default:
+      return 'The password action could not finish. Check the sign-in page and retry, or sign in manually.';
+  }
+};
 
 type CredentialRecord = {
   email?: unknown;
@@ -187,7 +206,7 @@ const readManagedIosPasscode = async (
   const storage = container.resolve(FileStorageManager);
   const scope = await resolveWorkspaceScope(storage, {}, context);
   // Default workspace selection is presentation convenience, not secret scope.
-  if (scope.workspaceIdSource !== 'session' || !scope.workspaceId) return null;
+  if (scope.workspaceIdSource !== 'device' || !scope.workspaceId) return null;
   const hostDeviceId = resolveDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
   const deviceScope = {
@@ -338,7 +357,7 @@ const readManagedSystemCredential = async (
   if (!context?.agentId || !context.sessionId) return null;
   const storage = container.resolve(FileStorageManager);
   const scope = await resolveWorkspaceScope(storage, {}, context);
-  if (scope.workspaceIdSource !== 'session' || !scope.workspaceId) return null;
+  if (scope.workspaceIdSource !== 'device' || !scope.workspaceId) return null;
   const deviceId = resolveDeviceId();
   const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
   if (!assignments.some(assignment =>
@@ -347,7 +366,7 @@ const readManagedSystemCredential = async (
   const catalog = normalizeRegisteredDeviceCatalog(registeredDeviceCatalog);
   if (!catalog.devices.some(device => device.descriptor.deviceId === deviceId &&
     device.workspaceIds.includes(scope.workspaceId!) &&
-    ['mac', 'win', 'linux'].includes(device.descriptor.platform))) return null;
+    ['mac', 'win', 'linux'].includes(device.descriptor.platform ?? ''))) return null;
   const username = os.userInfo().username;
   if (requestedUsername && requestedUsername !== username) return null;
   const accountsPath = resolveAccountsPath(deviceId);
@@ -406,73 +425,20 @@ export class PasswordsTool extends BaseTool {
     return ['get'];
   }
 
-  private async executeAutologin(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
-    const origin = exactHttpsOrigin(args.website);
-    const username = toNonEmptyString(args.username) ?? '';
-    const tabId = args.tab_id;
-    const action = args.action as 'autofill' | 'login';
-    const result: Record<string, unknown> = {
-      success: false, action, website: origin ?? '', username,
-      ...(Number.isInteger(tabId) ? { tab_id: tabId } : {}),
-    };
-    const finish = (reason: string) => {
-      result.reason = reason;
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result) }],
-        isError: false, _meta: { toolName: this.name, result } };
-    };
-    if (!origin || !username || !Number.isSafeInteger(tabId) || tabId < 1) return finish('invalid_login_target');
-    if (context?.approvedExecution !== true || context.abortSignal?.aborted ||
-        !context.agentId || !context.sessionId) return finish('credential_consumption_not_approved');
-    try {
-      const storage = container.resolve(FileStorageManager);
-      const sessionPath = storage.getFullFilePath([
-        'agents', context.agentId, 'sessions', context.sessionId, 'session-config.json',
-      ], { ensureParent: false });
-      const scope = autologinScope(JSON.parse(fs.readFileSync(sessionPath, 'utf8')));
-      if (!scope) return finish('authenticated_credential_scope_required');
-      const deviceId = resolveDeviceId();
-      const accountsPath = resolveAccountsPath(deviceId);
-      const credential = accountsPath ? selectAutologinCredential(
-        JSON.parse(fs.readFileSync(accountsPath, 'utf8')), deviceId, scope, username, origin, action === 'login'
-      ) : null;
-      if (!credential) return finish('credential_policy_denied');
-      const bridge = container.resolve(ChromeExtensionService);
-      const authorize = () => {
-        if (context.abortSignal?.aborted || !accountsPath) return false;
-        const currentScope = autologinScope(JSON.parse(fs.readFileSync(sessionPath, 'utf8')));
-        if (!currentScope || currentScope.userEmail !== scope.userEmail || currentScope.workspaceId !== scope.workspaceId) return false;
-        const current = selectAutologinCredential(JSON.parse(fs.readFileSync(accountsPath, 'utf8')),
-          deviceId, currentScope, username, origin, action === 'login');
-        return current?.username === credential.username && current.password === credential.password;
-      };
-      const outcome = await bridge.autofillManagedLogin({
-        tabId, origin, username: credential.username, password: credential.password, submit: action === 'login',
-      }, authorize);
-      // Copy an explicit result allowlist; never trust arbitrary page/transport output.
-      result.success = outcome.success === true;
-      result.filled_username = outcome.filledUsername === true;
-      result.filled_password = outcome.filledPassword === true;
-      result.submitted = outcome.submitted === true;
-      return finish(outcome.success ? 'form_step_completed' : 'login_form_unavailable_or_unsafe');
-    } catch {
-      // Exception messages can contain page content or credentials. Keep them local.
-      return finish('local_autologin_unavailable');
-    }
-  }
-
   async execute(
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const permittedKeys = new Set(['action', 'website', 'username', 'tab_id',
+    const permittedKeys = new Set(['action', 'website', 'username',
       'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request',
       'x_aglit_ai_final_response', 'x_aglit_ai_tool_approval_image']);
-    if (Object.keys(args).some(key => !permittedKeys.has(key)) ||
-        (args.action !== undefined && !['get', 'autofill', 'login'].includes(args.action)) ||
-        ((args.action === undefined || args.action === 'get') && args.tab_id !== undefined)) {
+    if (!args || typeof args !== 'object' || Array.isArray(args) ||
+        Object.keys(args).some(key => !permittedKeys.has(key)) ||
+        (args.action !== undefined && args.action !== 'get') ||
+        (args.website !== undefined && typeof args.website !== 'string') ||
+        (args.username !== undefined && typeof args.username !== 'string')) {
       return this.createErrorResult('Invalid password tool input');
     }
-    if (args.action === 'autofill' || args.action === 'login') return this.executeAutologin(args, context);
     const website = normalizeWebsite(args.website);
     if (website === 'system') {
       const credential = await readManagedSystemCredential(toNonEmptyString(args.username), context);
@@ -480,7 +446,7 @@ export class PasswordsTool extends BaseTool {
         ? { success: true, website, ...credential }
         : { success: false, website, username: toNonEmptyString(args.username) ?? '', reason: 'credential_not_configured' };
       return {
-        content: [{ type: 'text', text: JSON.stringify(result) }], isError: false,
+        content: [{ type: 'text', text: passwordResultText(result) }], isError: false,
         _meta: { toolName: this.name, ...(credential ? { sensitive: true } : {}), result },
       };
     }
@@ -502,7 +468,7 @@ export class PasswordsTool extends BaseTool {
             reason: 'credential_not_configured',
           };
       return {
-        content: [{ type: 'text', text: JSON.stringify(result) }],
+        content: [{ type: 'text', text: passwordResultText(result) }],
         isError: false,
         _meta: {
           toolName: this.name,
@@ -529,7 +495,7 @@ export class PasswordsTool extends BaseTool {
         reason: 'credential_not_configured',
       };
       return {
-        content: [{ type: 'text', text: JSON.stringify(result) }],
+        content: [{ type: 'text', text: passwordResultText(result) }],
         isError: false,
         _meta: { toolName: this.name, result },
       };

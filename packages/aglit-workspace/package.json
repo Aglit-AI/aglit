@@ -20,8 +20,7 @@
     "qa:local-remote-auth": "node scripts/local-remote-session-auth-e2e.mjs",
     "qa:managed-web-stream-input": "node scripts/managed-web-stream-input-probe.mjs",
     "export:defaults": "node ../../scripts/build/fix-esm-imports.js && node --experimental-strip-types scripts/export-defaults.ts",
-    "import:user-data": "node --experimental-strip-types scripts/import-user-data.ts",
-    "test:e2e:electron-automation": "pnpm exec jest --config ../desktop-app/api/jest.integration.config.js ../desktop-app/api/src/services/tool/first-party-providers/browser/tools/electron-automation.e2e.test.ts"
+    "import:user-data": "node --experimental-strip-types scripts/import-user-data.ts"
   },
   "dependencies": {
     "@aglit-ai/types": "workspace:*",

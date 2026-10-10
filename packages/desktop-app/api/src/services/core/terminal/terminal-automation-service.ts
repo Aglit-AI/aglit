@@ -221,6 +221,8 @@ export interface TerminalSession {
   /** Terminal title set via OSC escape sequences (e.g., "vim - file.txt", "htop", "man bash") */
   terminalTitle?: string;
   lastViewTimestamp?: Date;
+  /** Bounded text from the latest read, reused by unchanged-read previews. */
+  lastViewOutput?: string;
   terminalSequence?: number;
   streamContextCache?: {
     streamId: string;

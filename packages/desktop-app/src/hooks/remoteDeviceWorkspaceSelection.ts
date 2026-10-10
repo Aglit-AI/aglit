@@ -85,11 +85,3 @@ export const resolveRemoteManagedWorkspaceReference = (
 
 export const resolveRemoteEmployeeSelectionView = (view: string): 'tasks' | 'new-chat' =>
   view === 'tasks' ? 'tasks' : 'new-chat';
-
-/** A route's team is a request target, including employee URLs. Only auth can validate it. */
-export const resolveRemoteWorkspaceAuthReference = (
-  routeWorkspaceId: string | null | undefined,
-  fallbackWorkspaceId: string | null | undefined,
-  ignoreFallback: boolean
-): string | null =>
-  routeWorkspaceId?.trim() || (ignoreFallback ? null : fallbackWorkspaceId?.trim() || null);

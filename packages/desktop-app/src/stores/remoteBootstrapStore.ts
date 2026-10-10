@@ -28,8 +28,6 @@ type RemoteBootstrapStoreState = {
   retryLabel: string;
   onSelectRemoteHeaderDevice: ((deviceId: string) => void) | null;
   onDeleteRemoteHeaderDevice: ((deviceId: string) => void | Promise<void>) | null;
-  onSelectRemoteHeaderWorkspace: ((workspaceId: string) => void) | null;
-  onSelectRemoteHeaderDeviceWorkspace: ((deviceId: string, workspaceId: string) => void) | null;
   shouldShowMobileAppHint: boolean;
   onDownloadClick: ((platform: 'ios' | 'android') => void) | null;
   showLoginDialog: boolean;
@@ -62,8 +60,6 @@ const DEFAULT_REMOTE_BOOTSTRAP_STATE: Omit<
   retryLabel: 'Retry connection',
   onSelectRemoteHeaderDevice: null,
   onDeleteRemoteHeaderDevice: null,
-  onSelectRemoteHeaderWorkspace: null,
-  onSelectRemoteHeaderDeviceWorkspace: null,
   shouldShowMobileAppHint: false,
   onDownloadClick: null,
   showLoginDialog: false,

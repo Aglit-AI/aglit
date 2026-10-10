@@ -70,8 +70,6 @@ export type StartFrameSpec = number;
 export interface LiveStreamWindowBaseProps {
   /** The live stream event containing frames, annotations, and metadata */
   event: LiveStream;
-  /** Explicit workspace scope for remote runtime requests */
-  workspaceId?: string | null;
   /** Explicit device scope for remote runtime requests */
   deviceId?: string | null;
   /** Human-readable employee/agent selected for this remote stream */

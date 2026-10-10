@@ -105,7 +105,6 @@ export interface LiveStreamWindowProps extends LiveStreamWindowBaseProps {
  */
 export const LiveStreamWindow = memo(function LiveStreamWindow({
   event,
-  workspaceId,
   deviceId,
   interactionBlocked = false,
   suppressInteractionBlockedNotice = false,
@@ -244,8 +243,10 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     effectiveLiveEvent.streamId ?? event.streamId
   );
   const shouldAutoRequestWebRtc = useCallback((): boolean => {
-    return eligibleForDedicatedWebRtcViewer;
-  }, [eligibleForDedicatedWebRtcViewer]);
+    // An explicit audit frame must survive mount even when this target is
+    // eligible for a live connection. Activation runs independently.
+    return eligibleForDedicatedWebRtcViewer && startFrame == null;
+  }, [eligibleForDedicatedWebRtcViewer, startFrame]);
 
   useEffect(() => {
     setSelectedStartFrame(defaultStartFrame);
@@ -349,7 +350,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
       return (
         <TerminalLiveStreamWindow
           event={effectiveLiveEvent}
-          workspaceId={workspaceId}
           deviceId={deviceId}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
@@ -382,7 +382,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
       return (
         <FileLiveStreamWindow
           event={effectiveLiveEvent}
-          workspaceId={workspaceId}
           deviceId={deviceId}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
@@ -461,7 +460,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           showControls={showControls}
           showAuditFramesByDefault={showAuditFramesByDefault}
           className={className}
-          workspaceId={workspaceId}
           deviceId={deviceId}
           startFrame={selectedStartFrame ?? undefined}
           signalingSessionId={signalingSessionId}
@@ -501,7 +499,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           showControls={showControls}
           showAuditFramesByDefault={showAuditFramesByDefault}
           className={className}
-          workspaceId={workspaceId}
           deviceId={deviceId}
           startFrame={selectedStartFrame ?? undefined}
           signalingSessionId={signalingSessionId}

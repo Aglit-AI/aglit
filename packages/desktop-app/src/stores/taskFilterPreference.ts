@@ -6,6 +6,9 @@ export type TaskFilterPreference = {
   cycleStartDate: string;
   includeCycleless: boolean;
   status?: TaskStatusScope;
+  cycleStartDates?: string[];
+  creatorScope?: 'mine' | 'all';
+  projectId?: string;
 };
 
 export const DEFAULT_TASK_FILTER: TaskFilterPreference = {
@@ -21,10 +24,10 @@ export function isTaskStatusScope(value: unknown): value is TaskStatusScope {
 
 export function taskFilterScopeKey(
   email: string | null | undefined,
-  workspaceId: string | null | undefined
+  deviceId: string | null | undefined
 ): string | null {
   const user = email?.trim().toLowerCase();
-  return user ? JSON.stringify([user, workspaceId?.trim() || 'default']) : null;
+  return user ? JSON.stringify([user, deviceId?.trim() || 'local']) : null;
 }
 
 export function isTaskCycleSelection(value: unknown): value is string {
@@ -55,6 +58,15 @@ export function readTaskFilterPreferences(): Record<string, TaskFilterPreference
                   cycleStartDate: preference.cycleStartDate,
                   includeCycleless: preference.includeCycleless,
                   ...(isTaskStatusScope(preference.status) ? { status: preference.status } : {}),
+                  ...(isTaskCycleSelections(preference.cycleStartDates)
+                    ? { cycleStartDates: [...new Set(preference.cycleStartDates)] }
+                    : {}),
+                  ...(preference.creatorScope === 'mine' || preference.creatorScope === 'all'
+                    ? { creatorScope: preference.creatorScope }
+                    : {}),
+                  ...(typeof preference.projectId === 'string' && preference.projectId.trim()
+                    ? { projectId: preference.projectId }
+                    : {}),
                 },
               ],
             ]
@@ -64,6 +76,18 @@ export function readTaskFilterPreferences(): Record<string, TaskFilterPreference
   } catch {
     return {};
   }
+}
+
+export function isTaskCycleSelections(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(isTaskCycleSelection);
+}
+
+// Preserve old explicit sprint/no-sprint choices when migrating the single-select menu.
+export function taskCycleSelections(filter: TaskFilterPreference): string[] {
+  if (isTaskCycleSelections(filter.cycleStartDates)) return filter.cycleStartDates;
+  return filter.cycleStartDate === 'all' || filter.cycleStartDate === 'backlog'
+    ? [filter.cycleStartDate]
+    : [filter.cycleStartDate, ...(filter.includeCycleless ? ['backlog'] : [])];
 }
 
 export function persistTaskFilterPreferences(

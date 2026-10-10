@@ -11,14 +11,14 @@ export const applyEmployeeAuthAgent = (target: URL, workspaceId: string | null) 
 /** Keep duplicate resolved fields consistent only for the selected employee. */
 export const alignResolvedEmployeeAuthContext = (
   payload: Record<string, unknown>,
-  context: Record<string, unknown>
+  context: Record<string, unknown>,
+  configuredTeamId: string
 ): Record<string, unknown> => {
   const selectedDeviceId = typeof payload.selectedDeviceId === 'string' ? payload.selectedDeviceId.trim() : '';
   const resolvedDeviceId = typeof payload.deviceId === 'string' ? payload.deviceId.trim() : '';
   if (selectedDeviceId && resolvedDeviceId && selectedDeviceId !== resolvedDeviceId) return payload;
   const deviceId = selectedDeviceId || resolvedDeviceId;
-  const workspaceId = typeof context.workspaceId === 'string' ? context.workspaceId : '';
-  const profile = employeeProfileForWorkspace(deviceId, workspaceId);
+  const profile = employeeProfileForWorkspace(deviceId, configuredTeamId);
   if (
     !profile ||
     profile.primaryAssistantAgentId !== context.primaryAssistantAgentId ||

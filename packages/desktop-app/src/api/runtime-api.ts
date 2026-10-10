@@ -56,13 +56,16 @@
  */
 
 import {
+  privateAssetRequest,
   Chat,
+  type SessionConversation,
   RuntimeApiEndpoint,
   buildRuntimeApiPath,
   createRuntimeApiClient,
   isBrowserHostedAppHostname,
   isCloudflareTunnelTransportText,
   type GetAgentOutput,
+  type RuntimeApi,
   type ListAgentsOutput,
   type ProviderStreamPublicInput,
   type RuntimeApiEndpointType,
@@ -76,7 +79,11 @@ import * as publicApiClient from '@aglit-ai/public-api-client';
 import type { ApiAgent } from '../types/api';
 import { isElectronDesktopContext } from '../config/app-execution-context';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
-import { bindSessionRequestDevice, readSessionRequestBinding } from './sessionRequestScope';
+import {
+  bindSessionRequestDevice,
+  readSessionRequestBinding,
+  type ApprovalOwnerScope,
+} from './sessionRequestScope';
 import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import { extractSessionIdFromSessionAssetPath } from '../utils/sessionAssetPath';
 
@@ -89,12 +96,8 @@ const liveStreamStateRequestCache = new Map<
 >();
 
 function getScopedAglitReferenceId(): string | null {
-  const state = useRemoteScopeStore.getState();
-  return (
-    state.workspaceId?.trim() ||
-    state.activeContext?.workspaceId?.trim() ||
-    getRemoteWorkspaceIdFromLocation()
-  );
+  // Team configuration is server-owned, never a browser request selector.
+  return null;
 }
 
 function withRemoteDeviceContext(path: string, options?: { deviceId?: string | null }): string {
@@ -277,7 +280,6 @@ import {
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
   REMOTE_SESSION_TOKEN_STORAGE_KEY,
   REMOTE_API_PREFIX,
-  getRemoteWorkspaceIdFromLocation,
   getRemoteUserAuthHeaders,
   setDesktopDirectUrl,
   setPublicChatAuthSessionId,
@@ -305,6 +307,23 @@ const runtimePublicApiClient = publicApiClient.createPublicApiClient({
       : 'https://console.aglit.ai',
   credentials: 'include',
   security: {
+    onAuthenticatedBootstrapCommitted: (bootstrap, clientEncryptionPublicKey) => {
+      if (typeof window === 'undefined' || !isMobileRemoteEmbedContext()) return;
+      const bridge = (window as any).ReactNativeWebView;
+      bridge?.postMessage?.(
+        JSON.stringify({
+          type: 'remoteSessionCommitted',
+          version: 1,
+          scopeId: (window as any).__AGLIT_NATIVE_SESSION_SCOPE__,
+          deviceId: getRemoteDeviceId(),
+          authenticatedEmail: bootstrap.authenticatedEmail,
+          sessionId: bootstrap.sessionId,
+          sessionToken: bootstrap.sessionToken,
+          serverPublicKey: bootstrap.serverEncryptionPublicKey,
+          clientEncryptionPublicKey,
+        })
+      );
+    },
     setRemoteSessionToken,
     setRemoteSessionId,
     setRemoteUserEmail,
@@ -349,16 +368,14 @@ runtimePublicApiSecurity?.configureRuntimeSecurity({
   getAuthenticationScopeKey: () =>
     JSON.stringify([
       getRemoteDeviceId()?.trim() ?? null,
-      getRemoteWorkspaceIdFromLocation()?.trim() ?? null,
+      typeof window !== 'undefined'
+        ? ((window as any).__AGLIT_NATIVE_SESSION_SCOPE__ ?? null)
+        : null,
     ]),
   getEncryptionStorageKey: () => {
     const deviceId = getRemoteDeviceId()?.trim();
     if (deviceId) {
       return `remote-device:${deviceId}`;
-    }
-    const workspaceId = getRemoteWorkspaceIdFromLocation()?.trim();
-    if (workspaceId) {
-      return `remote-workspace:${workspaceId}`;
     }
     return `remote-client:${getRemoteSessionClientId()}`;
   },
@@ -432,7 +449,6 @@ interface InitSessionParamsBase {
 
 export type InitSessionParams = InitSessionParamsBase & {
   agentId: string;
-  workspaceId?: string;
   deviceId?: string;
 };
 
@@ -450,7 +466,7 @@ export interface InitSessionResponse {
 export interface GetChatResponse {
   success?: boolean;
   chat?: Chat;
-  conversation?: Chat;
+  conversation?: SessionConversation;
   messages?: any[];
   sessionId?: string;
   error?: string;
@@ -794,7 +810,8 @@ const isRetryableRemoteTunnelPath = (method: string, path: string): boolean => {
   }
   if (
     method === 'POST' &&
-    (routePath === '/chats/remote-desktop/webrtc/connect' ||
+    (routePath === '/assets/read' ||
+      routePath === '/chats/remote-desktop/webrtc/connect' ||
       routePath.endsWith('/remote-desktop/webrtc/sessions') ||
       routePath.endsWith('/remote-desktop/webrtc/ice') ||
       routePath === '/auth' ||
@@ -879,7 +896,7 @@ const detectContext = (locationOverride?: {
   // Treat a fully scoped device route as remote during that window so typed runtime
   // endpoints never fall through to the browser's public `/api` namespace.
   const remoteScope = useRemoteScopeStore.getState();
-  if (remoteScope.deviceId?.trim() && remoteScope.workspaceId?.trim()) {
+  if (remoteScope.deviceId?.trim()) {
     return 'remote';
   }
 
@@ -1131,7 +1148,8 @@ const buildUrlForContext = (
 const parseResponsePayload = async (
   response: Response,
   publicAuthSessionId: string | null,
-  remoteSessionAesKeyBase64?: string | null
+  remoteSessionAesKeyBase64?: string | null,
+  requireEncryptedResponse = false
 ): Promise<any> => {
   const decryptRemoteEnvelope = async (envelope: EncryptedPayloadEnvelope): Promise<any> => {
     try {
@@ -1160,6 +1178,15 @@ const parseResponsePayload = async (
 
   const contentType = response.headers.get('content-type') ?? '';
   const rawText = await response.text();
+  if (requireEncryptedResponse && response.ok) {
+    let envelope: unknown;
+    try {
+      envelope = JSON.parse(rawText);
+    } catch {
+      throw new Error('Unencrypted asset response refused');
+    }
+    if (!isEncryptedEnvelope(envelope)) throw new Error('Unencrypted asset response refused');
+  }
   const trimmedText = rawText.trim();
   const shouldParseJson =
     contentType.includes('application/json') ||
@@ -1429,6 +1456,7 @@ const isRuntimeRemoteSessionSetupRequiredReason = (reason: string | null): boole
 };
 
 let remoteSessionRepairInflight: Promise<boolean> | null = null;
+let remoteSessionRepairInflightBindingKey: string | null = null;
 let remoteSessionFreshBindingInflight: Promise<boolean> | null = null;
 let remoteSessionRepairFailure: {
   bindingKey: string;
@@ -1481,7 +1509,6 @@ const collectRemoteCryptoLogContext = async (): Promise<Record<string, unknown>>
     hasRemoteSessionToken: Boolean(getRemoteSessionToken()),
     clientInstanceId: getRemoteSessionClientId(),
     deviceId: getRemoteDeviceId(),
-    workspaceId: getScopedAglitReferenceId(),
     hasEncryptionKeyInfo: Boolean(keyInfo),
     hasServerKey: keyInfo?.hasServerKey === true,
     clientEncryptionKeyFingerprint: await fingerprintStringForLog(keyInfo?.publicKeyBase64),
@@ -1506,17 +1533,13 @@ const readRemoteAuthPayload = async (response: Response): Promise<Record<string,
 
 interface RemoteSessionBindingContext {
   deviceId: string;
-  workspaceId: string;
   clientInstanceId: string;
 }
 
 const getRemoteSessionBindingContext = (): RemoteSessionBindingContext | null => {
   const deviceId = getRemoteDeviceId();
-  const workspaceId = getScopedAglitReferenceId();
   const clientInstanceId = getRemoteSessionClientId();
-  return deviceId && workspaceId && clientInstanceId
-    ? { deviceId, workspaceId, clientInstanceId }
-    : null;
+  return deviceId && clientInstanceId ? { deviceId, clientInstanceId } : null;
 };
 
 const hasCurrentRemoteSessionBinding = (): boolean => {
@@ -1526,7 +1549,6 @@ const hasCurrentRemoteSessionBinding = (): boolean => {
     context &&
     binding &&
     binding.deviceId === context.deviceId &&
-    binding.workspaceId === context.workspaceId &&
     binding.clientInstanceId === context.clientInstanceId &&
     binding.sessionId === getRemoteSessionId() &&
     binding.sessionToken === getRemoteSessionToken()
@@ -1551,13 +1573,14 @@ const runWithRemoteSessionRepairLock = async <T>(
 const repairRemoteSessionAuth = async (
   context: ChatContext,
   reason: string,
-  sourcePath: string
+  sourcePath: string,
+  fromNative = false
 ): Promise<boolean> => {
   if (context !== 'remote' || typeof window === 'undefined') {
     return false;
   }
 
-  if (isMobileRemoteEmbedContext()) {
+  if (isMobileRemoteEmbedContext() && !fromNative) {
     await requestMobileRemoteSessionMaterial();
     clearDerivedKeyCache();
     const shouldBootstrapMobileSession =
@@ -1569,10 +1592,15 @@ const repairRemoteSessionAuth = async (
     }
   }
 
-  const workspaceId = getScopedAglitReferenceId();
   const deviceId = getRemoteDeviceId();
   const clientInstanceId = getRemoteSessionClientId();
-  const repairBindingKey = `${deviceId ?? ''}:${workspaceId ?? ''}:${clientInstanceId}`;
+  const getRepairBindingKey = () =>
+    JSON.stringify([
+      getRemoteDeviceId(),
+      getRemoteSessionClientId(),
+      (window as any).__AGLIT_NATIVE_SESSION_SCOPE__ ?? null,
+    ]);
+  const repairBindingKey = getRepairBindingKey();
   const credentialSnapshot = `${getRemoteSessionId() ?? ''}\u0000${getRemoteSessionToken() ?? ''}`;
   if (
     remoteSessionRepairFailure?.bindingKey === repairBindingKey &&
@@ -1584,11 +1612,12 @@ const repairRemoteSessionAuth = async (
     remoteSessionRepairFailure = null;
   }
 
-  if (remoteSessionRepairInflight) {
+  if (remoteSessionRepairInflight && remoteSessionRepairInflightBindingKey === repairBindingKey) {
     return remoteSessionRepairInflight;
   }
 
-  remoteSessionRepairInflight = runWithRemoteSessionRepairLock(repairBindingKey, async () => {
+  const inflight = runWithRemoteSessionRepairLock(repairBindingKey, async () => {
+    if (getRepairBindingKey() !== repairBindingKey) return false;
     const currentCredentialSnapshot = `${getRemoteSessionId() ?? ''}\u0000${getRemoteSessionToken() ?? ''}`;
     if (currentCredentialSnapshot !== credentialSnapshot && hasCurrentRemoteSessionBinding()) {
       clearDerivedKeyCache();
@@ -1602,7 +1631,6 @@ const repairRemoteSessionAuth = async (
     console.debug('[RuntimeAPI] Repairing remote session auth binding', {
       reason,
       path: sourcePath,
-      hasWorkspaceId: Boolean(workspaceId),
       hasDeviceId: Boolean(deviceId),
       before: await collectRemoteCryptoLogContext(),
     });
@@ -1632,6 +1660,12 @@ const repairRemoteSessionAuth = async (
     const result = await requireRuntimePublicApiSecurity().authenticateAndCommitBootstrap({
       clientInstanceId,
       logPrefix: '[RuntimeAPI]',
+      externalSigningPublicKey: isMobileRemoteEmbedContext()
+        ? (window as any).__AGLIT_RESTORED_SIGNING_KEYS__?.publicKeyBase64
+        : null,
+      externalSigningKeyAlgorithm: isMobileRemoteEmbedContext()
+        ? (window as any).__AGLIT_RESTORED_SIGNING_KEYS__?.algorithm
+        : null,
       request: async authBody => {
         const response = await fetch(buildUrlForContext(context, authPath), {
           method: 'POST',
@@ -1657,15 +1691,15 @@ const repairRemoteSessionAuth = async (
       },
     });
 
+    if (getRepairBindingKey() !== repairBindingKey) return false;
     const repaired = Boolean(result?.bootstrap?.sessionId && result?.bootstrap?.sessionToken);
     if (repaired) {
       const committedSessionId = result?.bootstrap?.sessionId ?? null;
       const committedSessionToken = result?.bootstrap?.sessionToken ?? null;
-      if (deviceId && workspaceId && committedSessionId && committedSessionToken) {
+      if (deviceId && committedSessionId && committedSessionToken) {
         setRemoteSessionBinding({
           version: 1,
           deviceId,
-          workspaceId,
           clientInstanceId,
           sessionId: committedSessionId,
           sessionToken: committedSessionToken,
@@ -1709,11 +1743,24 @@ const repairRemoteSessionAuth = async (
       throw error;
     })
     .finally(() => {
-      remoteSessionRepairInflight = null;
+      if (remoteSessionRepairInflight === inflight) {
+        remoteSessionRepairInflight = null;
+        remoteSessionRepairInflightBindingKey = null;
+      }
     });
-
-  return remoteSessionRepairInflight;
+  remoteSessionRepairInflight = inflight;
+  remoteSessionRepairInflightBindingKey = repairBindingKey;
+  return inflight;
 };
+
+// Native audio uses the same coordinator as web requests. The shell only
+// falls back to native authentication when this shared runtime is unavailable.
+if (typeof window !== 'undefined' && isMobileRemoteEmbedContext()) {
+  (window as any).__aglitRepairRemoteSession = async (deviceId: string, reason: string) => {
+    if (!deviceId || deviceId !== getRemoteDeviceId()) return false;
+    return repairRemoteSessionAuth('remote', reason, '/remote-access/api', true);
+  };
+}
 
 const waitForStableRemoteSessionCredentials = async (
   context: ChatContext,
@@ -1748,12 +1795,11 @@ const getRemoteSessionFreshBindingKey = (): string | null => {
     return null;
   }
   const deviceId = getRemoteDeviceId();
-  const workspaceId = getScopedAglitReferenceId();
   const clientInstanceId = getRemoteSessionClientId();
-  if (!deviceId || !workspaceId || !clientInstanceId) {
+  if (!deviceId || !clientInstanceId) {
     return null;
   }
-  return `${deviceId}:${workspaceId}:${clientInstanceId}`;
+  return `${deviceId}:${clientInstanceId}`;
 };
 
 const ensureFreshRemoteSessionBindingForRequest = async (
@@ -1936,6 +1982,10 @@ const makeRequest = async <T>(
   retryState?: RuntimeRequestRetryState
 ): Promise<T> => {
   throwIfRequestAborted(options?.signal);
+  ({ method, path, body } = privateAssetRequest(method, path, body));
+  if (path.split('?')[0].endsWith('/assets/read') && options?.skipRemoteEncryption) {
+    throw new Error('Asset requests require encryption');
+  }
   if (context === 'remote' && !isPublicAuthPath(path)) {
     path = bindSessionRequestDevice(
       path,
@@ -1969,15 +2019,9 @@ const makeRequest = async <T>(
   if (context === 'remote' && !isPublicAuthPath(path) && typeof window !== 'undefined') {
     const target = new URL(path, window.location.origin);
     const deviceId = target.searchParams.get('deviceId');
-    const workspaceId = target.searchParams.get('workspaceId')?.trim() || null;
-    if (
-      deviceId &&
-      (deviceId !== getRemoteDeviceId() ||
-        (workspaceId && workspaceId !== getScopedAglitReferenceId())) &&
-      globalThis.crypto?.subtle
-    ) {
+    if (deviceId && deviceId !== getRemoteDeviceId() && globalThis.crypto?.subtle) {
       const { requestScopedRemoteJson } = await import('./scoped-remote-request');
-      return requestScopedRemoteJson<T>({ deviceId, workspaceId }, path, method, body, {
+      return requestScopedRemoteJson<T>({ deviceId }, path, method, body, {
         ...options,
         sessionId:
           options?.sessionId ||
@@ -2074,7 +2118,7 @@ const makeRequest = async <T>(
       });
     } catch (encryptError) {
       console.warn('[RuntimeAPI] Failed to encrypt request payload:', encryptError);
-      if (!remoteDecryptRecoveryAttempted && !remoteSessionRepairInflight) {
+      if (!remoteDecryptRecoveryAttempted) {
         const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
           error => {
             console.warn(
@@ -2191,6 +2235,14 @@ const makeRequest = async <T>(
   }
 
   // Capture the desktop's direct URL from the proxy origin header (for WebSocket connections)
+  if (
+    isRemoteSessionContext &&
+    response.ok &&
+    path.split('?')[0].endsWith('/assets/read') &&
+    response.headers.get('x-aglit-encrypted') !== '1'
+  ) {
+    throw new Error('Unencrypted asset response refused');
+  }
   const proxiedOrigin = response.headers.get('x-aglit-proxied-origin');
   if (proxiedOrigin) {
     setDesktopDirectUrl(proxiedOrigin);
@@ -2227,7 +2279,8 @@ const makeRequest = async <T>(
     parsedBody = await parseResponsePayload(
       response,
       requestPublicAuthSessionId,
-      remoteSessionAesKeyBase64
+      remoteSessionAesKeyBase64,
+      isRemoteSessionContext && path.split('?')[0].endsWith('/assets/read')
     );
   } catch (parseError) {
     const parseErrorCode =
@@ -2240,7 +2293,7 @@ const makeRequest = async <T>(
       parseErrorCode === 'encrypted_response_decrypt_failed' &&
       typeof window !== 'undefined'
     ) {
-      if (!remoteDecryptRecoveryAttempted && !remoteSessionRepairInflight) {
+      if (!remoteDecryptRecoveryAttempted) {
         const repaired = await repairRemoteSessionAuth(context, 'e2e_decrypt_failed', path).catch(
           error => {
             console.warn('[RuntimeAPI] Remote session repair after decrypt failure failed:', error);
@@ -2353,11 +2406,7 @@ const makeRequest = async <T>(
       reason === 'no_encryption_key' &&
       typeof parsedBody?.serverEncryptionPublicKey === 'string' &&
       parsedBody.serverEncryptionPublicKey.trim().length > 0;
-    if (
-      isRemoteEncryptionBootstrapRepair &&
-      !remoteDecryptRecoveryAttempted &&
-      !remoteSessionRepairInflight
-    ) {
+    if (isRemoteEncryptionBootstrapRepair && !remoteDecryptRecoveryAttempted) {
       const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
         error => {
           console.warn('[RuntimeAPI] Remote session repair after missing key failed:', error);
@@ -2378,7 +2427,7 @@ const makeRequest = async <T>(
         });
       }
     }
-    if (isRemoteDecryptFailure && !remoteDecryptRecoveryAttempted && !remoteSessionRepairInflight) {
+    if (isRemoteDecryptFailure && !remoteDecryptRecoveryAttempted) {
       const repaired = await repairRemoteSessionAuth(
         context,
         reason ?? 'e2e_decrypt_failed',
@@ -2525,6 +2574,10 @@ const makeRawRequest = async (
   retryState?: RuntimeRequestRetryState
 ): Promise<Response> => {
   throwIfRequestAborted(options?.signal);
+  ({ method, path, body } = privateAssetRequest(method, path, body));
+  if (path.split('?')[0].endsWith('/assets/read') && options?.skipRemoteEncryption) {
+    throw new Error('Asset requests require encryption');
+  }
   if (context === 'remote' && !isPublicAuthPath(path)) {
     path = bindSessionRequestDevice(
       path,
@@ -2534,15 +2587,9 @@ const makeRawRequest = async (
     );
     const target = new URL(path, 'https://aglit.invalid');
     const deviceId = target.searchParams.get('deviceId');
-    const workspaceId = target.searchParams.get('workspaceId')?.trim() || null;
-    if (
-      deviceId &&
-      (deviceId !== getRemoteDeviceId() ||
-        (workspaceId && workspaceId !== getScopedAglitReferenceId())) &&
-      globalThis.crypto?.subtle
-    ) {
+    if (deviceId && deviceId !== getRemoteDeviceId() && globalThis.crypto?.subtle) {
       const { requestScopedRemoteRaw } = await import('./scoped-remote-request');
-      return requestScopedRemoteRaw({ deviceId, workspaceId }, path, { ...options, method, body });
+      return requestScopedRemoteRaw({ deviceId }, path, { ...options, method, body });
     }
   }
   let payload: any = body === null || body === undefined ? undefined : body;
@@ -2700,6 +2747,16 @@ const makeRawRequest = async (
     ...(options?.cache ? { cache: options.cache } : {}),
     ...(options?.signal ? { signal: options.signal } : {}),
   });
+
+  if (isRemoteSessionContext && response.ok && path.split('?')[0].endsWith('/assets/read')) {
+    const envelope = await response
+      .clone()
+      .json()
+      .catch(() => null);
+    if (response.headers.get('x-aglit-encrypted') !== '1' || !isEncryptedEnvelope(envelope)) {
+      throw new Error('Unencrypted asset response refused');
+    }
+  }
 
   if (
     response.status === 401 &&
@@ -2973,10 +3030,14 @@ export class RuntimeAPI {
     return this.context === 'remote' ? rewriteRemotePathForRuntime(path) : path;
   }
 
-  private withRemoteApprovalScope(path: string, sessionId: string | undefined): string {
+  private withRemoteApprovalScope(
+    path: string,
+    sessionId: string | undefined,
+    scope?: ApprovalOwnerScope
+  ): string {
     if (this.context !== 'remote') return path;
     const targetSessionId = sessionId?.trim();
-    const binding = targetSessionId ? readSessionRequestBinding(targetSessionId) : null;
+    const binding = targetSessionId ? readSessionRequestBinding(targetSessionId, scope) : null;
     if (!binding?.deviceId?.trim()) {
       throw new Error('A saved chat owner is required for a remote tool approval decision');
     }
@@ -3059,7 +3120,6 @@ export class RuntimeAPI {
       model,
       forkSessionId,
       context,
-      workspaceId,
       deviceId,
       userInitiated,
       remotelyInitiated,
@@ -3067,10 +3127,6 @@ export class RuntimeAPI {
       autoApproveTools,
     } = params;
 
-    const normalizedAglitReferenceId =
-      typeof workspaceId === 'string' && workspaceId.trim().length > 0
-        ? workspaceId.trim()
-        : getScopedAglitReferenceId();
     const isScopedRemoteAccessRoute = hasRemoteAccessContext();
     const normalizedAgentId = normalizeRuntimeAgentId(agentId);
 
@@ -3084,7 +3140,6 @@ export class RuntimeAPI {
 
     const resolvedAgentId = normalizedAgentId;
     const body: Record<string, any> = { agentId: resolvedAgentId };
-    if (workspaceId?.trim()) body.workspaceId = workspaceId.trim();
     if (provider) body.provider = provider;
     if (model) body.model = model;
     if (forkSessionId) body.forkSessionId = forkSessionId;
@@ -3114,7 +3169,6 @@ export class RuntimeAPI {
       routePath: path,
       resolvedUrl: buildUrlForContext(this.context, path),
       normalizedAgentId: resolvedAgentId ?? null,
-      workspaceId: normalizedAglitReferenceId,
       isUserRemoteContext: this.isUserRemoteContext(),
       isSharedRemoteContext: this.isSharedRemoteContext(),
     });
@@ -3154,9 +3208,8 @@ export class RuntimeAPI {
     sessionId?: string,
     agentId?: string | null,
     options?: GetChatOptions,
-    workspaceId?: string | null,
     deviceId?: string | null,
-    readPolicy?: { revalidateAuthorization?: boolean }
+    readPolicy?: { revalidateAuthorization?: boolean; timeoutMs?: number }
   ): Promise<GetChatResponse> {
     const targetSessionId = sessionId ?? this.sessionId;
     if (!targetSessionId) {
@@ -3199,10 +3252,6 @@ export class RuntimeAPI {
     if (normalizedAgentId) {
       queryParams.set('agentId', normalizedAgentId);
     }
-    const normalizedWorkspaceId = workspaceId?.trim();
-    if (normalizedWorkspaceId) {
-      queryParams.set('workspaceId', normalizedWorkspaceId);
-    }
 
     const queryString = queryParams.toString();
     const path = queryString.length > 0 ? `${routePath}?${queryString}` : routePath;
@@ -3211,7 +3260,6 @@ export class RuntimeAPI {
       console.debug('[RuntimeAPI] getChat scoped request', {
         sessionId: targetSessionId,
         agentId: normalizedAgentId,
-        workspaceId: workspaceId ?? null,
         deviceId: deviceId ?? null,
         path: scopedPath,
       });
@@ -3227,7 +3275,21 @@ export class RuntimeAPI {
       });
     // Permission checks must neither join an older in-flight read nor replay its
     // short-lived result, even when credentials rotate without changing account.
-    if (readPolicy?.revalidateAuthorization) return request();
+    if (readPolicy?.revalidateAuthorization) {
+      if (this.context === 'remote' && deviceId && globalThis.crypto?.subtle) {
+        const { requestScopedRemoteJson } = await import('./scoped-remote-request');
+        // A route read is durable state. Do not wait for the selected page's mutable
+        // native credential bootstrap or pin its handshake to a retained provider.
+        return requestScopedRemoteJson<GetChatResponse>(
+          { deviceId },
+          scopedPath,
+          'GET',
+          undefined,
+          { sessionId: targetSessionId, cache: 'no-store', timeoutMs: readPolicy.timeoutMs }
+        );
+      }
+      return request();
+    }
     return coalesceChatRead(`${this.context}:${scopedPath}`, request);
   }
 
@@ -3241,6 +3303,32 @@ export class RuntimeAPI {
     }
     const basePath = this.getRoutePath(RuntimeApiEndpoint.LIST_CHATS);
     return makeRequest<{ chats: Chat[] }>(this.context, 'GET', basePath);
+  }
+  async listApprovalOversightTargets(
+    deviceId: string,
+    offset: number,
+    agentId?: string | null
+  ): Promise<RuntimeApiOutput<typeof RuntimeApiEndpoint.LIST_CHATS>> {
+    if (
+      this.context !== 'remote' ||
+      !deviceId.trim() ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0
+    )
+      throw new Error('Authorized remote chat page required');
+    const query: RuntimeApiInput<typeof RuntimeApiEndpoint.LIST_CHATS> = {
+      limit: 50,
+      offset,
+      includeHidden: true,
+      ...(agentId ? { agentId } : {}),
+    };
+    const params = new URLSearchParams({ deviceId });
+    for (const [key, value] of Object.entries(query)) params.set(key, String(value));
+    return makeRequest<RuntimeApiOutput<typeof RuntimeApiEndpoint.LIST_CHATS>>(
+      this.context,
+      'GET',
+      `${this.getRoutePath(RuntimeApiEndpoint.LIST_CHATS)}?${params}`
+    );
   }
 
   /**
@@ -3382,9 +3470,8 @@ export class RuntimeAPI {
     );
   }
 
-  async listAgents(workspaceId?: string): Promise<ListAgentsOutput> {
+  async listAgents(): Promise<ListAgentsOutput> {
     const routePath = this.getRoutePath(RuntimeApiEndpoint.LIST_AGENTS);
-    void workspaceId;
     return makeRequest<ListAgentsOutput>(this.context, 'GET', routePath);
   }
 
@@ -3428,11 +3515,9 @@ export class RuntimeAPI {
   async getLiveStreamState(
     sessionId: string,
     agentId: string,
-    workspaceId?: string | null,
     deviceId?: string | null
   ): Promise<Record<string, any> | null> {
     const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
-    const targetWorkspaceId = workspaceId ?? getScopedAglitReferenceId();
     const isScopedRemoteAccessRoute = this.context === 'remote' && hasRemoteAccessContext();
     if (!targetAgentId) {
       throw new Error('Agent ID is required');
@@ -3448,7 +3533,6 @@ export class RuntimeAPI {
     const cacheKey = [
       this.context,
       deviceId ?? getRemoteDeviceId() ?? '',
-      targetWorkspaceId ?? '',
       targetAgentId,
       sessionId,
     ].join(':');
@@ -3463,7 +3547,6 @@ export class RuntimeAPI {
           console.log('[RuntimeAPI] getLiveStreamState scoped request', {
             sessionId,
             agentId: targetAgentId,
-            workspaceId: targetWorkspaceId ?? null,
             path,
           });
         }
@@ -3531,22 +3614,15 @@ export class RuntimeAPI {
     sessionId: string,
     agentId: string,
     options?: LiveStreamSnapshotQueryOptions,
-    workspaceId?: string | null,
     deviceId?: string | null
   ): Promise<{ events?: any[]; snapshots?: Record<string, any> } | null> {
     const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
-    const targetWorkspaceId = workspaceId ?? getScopedAglitReferenceId();
     const isScopedRemoteAccessRoute = this.context === 'remote' && hasRemoteAccessContext();
     if (!targetAgentId) {
       throw new Error('Agent ID is required');
     }
     if (this.isSharedRemoteContext() || isScopedRemoteAccessRoute) {
-      const state = await this.getLiveStreamState(
-        sessionId,
-        targetAgentId,
-        targetWorkspaceId,
-        deviceId
-      );
+      const state = await this.getLiveStreamState(sessionId, targetAgentId, deviceId);
       return state ? { events: [], snapshots: state } : null;
     } else {
       // Desktop and agent-bound remote sessions: use full snapshots endpoint.
@@ -3595,10 +3671,7 @@ export class RuntimeAPI {
   /**
    * Check authentication status.
    */
-  async checkAuth(
-    _requestedSessionId?: string,
-    workspaceId?: string | null
-  ): Promise<AuthCheckResponse> {
+  async checkAuth(_requestedSessionId?: string): Promise<AuthCheckResponse> {
     const forceScopedRemoteAuth = typeof window !== 'undefined' && hasRemoteAccessContext();
     const effectiveContext: ChatContext = forceScopedRemoteAuth ? 'remote' : this.context;
     if (effectiveContext !== 'remote' && isElectronDesktopContext()) {
@@ -3628,7 +3701,6 @@ export class RuntimeAPI {
       const authPath = shouldUseLightweightSharedAuth
         ? appendQueryParamIfMissing(pathWithSession, 'lightweight', '1')
         : pathWithSession;
-      void workspaceId;
       const scopedAuthPath = authPath;
       const authCacheKey = shouldUseLightweightSharedAuth
         ? getPublicAuthCacheKey(scopedAuthPath)
@@ -3720,7 +3792,7 @@ export class RuntimeAPI {
     return buildUrlForContext(this.context, path);
   }
 
-  getTaskChangesStreamUrl(scope?: { deviceId: string; workspaceId: string }): string {
+  getTaskChangesStreamUrl(scope?: { deviceId: string }): string {
     let path = appendQueryParamIfMissing(
       this.getRoutePath(RuntimeApiEndpoint.ACTIVE_CHATS_STREAM),
       'tasksOnly',
@@ -3728,7 +3800,6 @@ export class RuntimeAPI {
     );
     if (scope) {
       path = withRemoteDeviceContext(path, scope);
-      path = appendQueryParamIfMissing(path, 'workspaceId', scope.workspaceId);
     }
     return buildUrlForContext(this.context, path, { skipRemoteContext: Boolean(scope) });
   }
@@ -3771,20 +3842,7 @@ export class RuntimeAPI {
    * @param path - The path (e.g., '/voice/ws')
    */
   getStreamUrl(path: string): string {
-    const url = buildUrlForContext(this.context, path);
-    if (this.context !== 'remote') return url;
-    const target = new URL(url);
-    if (target.pathname.endsWith('/api/voice/ws') && !target.searchParams.has('workspaceId')) {
-      // Voice upgrades must carry the same workspace routing context as chat.
-      // The gateway still authenticates and authorizes that workspace before
-      // forwarding the connection; the identifier itself grants no access.
-      const workspaceId = getScopedAglitReferenceId();
-      if (workspaceId) {
-        target.searchParams.set('workspaceId', workspaceId);
-        return target.toString();
-      }
-    }
-    return url;
+    return buildUrlForContext(this.context, path);
   }
 
   async ensureRemoteSessionEncryptionReady(options?: {
@@ -4001,7 +4059,6 @@ export class RuntimeAPI {
     sessionId?: string,
     options?: {
       attachments?: SendMessageAttachmentInput[] | null;
-      workspaceId?: string | null;
       clientMessageId?: string | null;
     }
   ): Promise<{ success: boolean; sessionId?: string }> {
@@ -4121,7 +4178,7 @@ export class RuntimeAPI {
   async queuePendingMessage(
     sessionId: string,
     message: string,
-    options?: { workspaceId?: string | null; agentId?: string | null }
+    options?: { agentId?: string | null }
   ): Promise<{ success: boolean; sessionId?: string; queued?: boolean; resumed?: boolean }> {
     const targetSessionId = sessionId.trim();
     const trimmedMessage = message.trim();
@@ -4208,6 +4265,52 @@ export class RuntimeAPI {
     return this.fetchJson<T>('POST', path, requestWithAgentContext, options);
   }
 
+  async listApprovalOversight(
+    sessionId: string,
+    agentId: string,
+    scope: { deviceId: string }
+  ): Promise<RuntimeApi.ListApprovalOversightOutput> {
+    const path = this.getRoutePath(RuntimeApiEndpoint.LIST_APPROVAL_OVERSIGHT, { sessionId });
+    const url = new URL(path, 'https://aglit.invalid');
+    url.searchParams.set('agentId', agentId);
+    url.searchParams.set('deviceId', scope.deviceId);
+    return makeRequest(this.context, 'GET', url.pathname + url.search, undefined, { sessionId });
+  }
+
+  async decideApprovalOversight(
+    row: RuntimeApi.ApprovalOversightApproval,
+    action: 'approve' | 'reject'
+  ): Promise<RuntimeApi.ApprovalOversightDecisionResult> {
+    const binding = readSessionRequestBinding(row.sessionId, {
+      deviceId: row.deviceId,
+      agentId: row.agentId,
+    });
+    const selected = useRemoteScopeStore.getState();
+    const exactBinding =
+      binding?.deviceId === row.deviceId && (!binding.agentId || binding.agentId === row.agentId);
+    const exactSelected = selected.deviceId === row.deviceId;
+    if (this.context !== 'remote' || (!exactBinding && !exactSelected)) {
+      return {
+        id: row.id,
+        status: 'denied',
+        message: 'Reopen the original chat on its owning device.',
+      };
+    }
+    const path = this.getRoutePath(RuntimeApiEndpoint.DECIDE_APPROVAL_OVERSIGHT, {
+      sessionId: row.sessionId,
+    });
+    const url = new URL(path, 'https://aglit.invalid');
+    url.searchParams.set('agentId', row.agentId);
+    url.searchParams.set('deviceId', row.deviceId);
+    return makeRequest(
+      this.context,
+      'POST',
+      url.pathname + url.search,
+      { id: row.id, action },
+      { sessionId: row.sessionId }
+    );
+  }
+
   async approvePendingTool(
     toolExecutionId: string,
     options?: {
@@ -4215,6 +4318,7 @@ export class RuntimeAPI {
       sessionId?: string;
       reason?: string;
       manualActionId?: string;
+      ownerScope?: ApprovalOwnerScope;
     }
   ): Promise<PendingToolApprovalResponse> {
     const normalizedToolExecutionId = toolExecutionId.trim();
@@ -4233,7 +4337,8 @@ export class RuntimeAPI {
       this.getRoutePath(RuntimeApiEndpoint.APPROVE_TOOL_PUBLIC, {
         toolExecutionId: normalizedToolExecutionId,
       }),
-      options?.sessionId
+      options?.sessionId,
+      options?.ownerScope
     );
     return makeRequest<PendingToolApprovalResponse>(
       this.context,
@@ -4253,7 +4358,12 @@ export class RuntimeAPI {
 
   async rejectPendingTool(
     toolExecutionId: string,
-    options: { agentId?: string; sessionId?: string; reason: string }
+    options: {
+      agentId?: string;
+      sessionId?: string;
+      reason: string;
+      ownerScope?: ApprovalOwnerScope;
+    }
   ): Promise<{ success: boolean }> {
     const normalizedToolExecutionId = toolExecutionId.trim();
     if (!normalizedToolExecutionId) {
@@ -4271,7 +4381,8 @@ export class RuntimeAPI {
       this.getRoutePath(RuntimeApiEndpoint.REJECT_TOOL_PUBLIC, {
         toolExecutionId: normalizedToolExecutionId,
       }),
-      options.sessionId
+      options.sessionId,
+      options.ownerScope
     );
     return makeRequest<{ success: boolean }>(
       this.context,
@@ -4538,11 +4649,15 @@ export const runtimeAPI = {
   },
 
   // Convenience methods that delegate to the singleton
+  listApprovalOversightTargets(deviceId: string, offset: number, agentId?: string | null) {
+    return getRuntimeAPI().listApprovalOversightTargets(deviceId, offset, agentId);
+  },
+
   getActiveSessionsStreamUrl(agentId?: string | null): string {
     return getRuntimeAPI().getActiveSessionsStreamUrl(agentId ?? null);
   },
 
-  getTaskChangesStreamUrl(scope?: { deviceId: string; workspaceId: string }): string {
+  getTaskChangesStreamUrl(scope?: { deviceId: string }): string {
     return getRuntimeAPI().getTaskChangesStreamUrl(scope);
   },
 
@@ -4602,26 +4717,18 @@ export const runtimeAPI = {
   getLiveStreamState(
     sessionId: string,
     agentId: string,
-    workspaceId?: string | null,
     deviceId?: string | null
   ): Promise<Record<string, any> | null> {
-    return getRuntimeAPI().getLiveStreamState(sessionId, agentId, workspaceId, deviceId);
+    return getRuntimeAPI().getLiveStreamState(sessionId, agentId, deviceId);
   },
 
   getLiveStreamSnapshots(
     sessionId: string,
     agentId: string,
     options?: LiveStreamSnapshotQueryOptions,
-    workspaceId?: string | null,
     deviceId?: string | null
   ): Promise<{ events?: any[]; snapshots?: Record<string, any> } | null> {
-    return getRuntimeAPI().getLiveStreamSnapshots(
-      sessionId,
-      agentId,
-      options,
-      workspaceId,
-      deviceId
-    );
+    return getRuntimeAPI().getLiveStreamSnapshots(sessionId, agentId, options, deviceId);
   },
 
   // Generic fetch method
@@ -4721,6 +4828,9 @@ export const runtimeAPI = {
   },
 
   signSecurityUrl(url: string): ReturnType<typeof signUrl> {
+    if (url.includes('/session-assets/')) {
+      return Promise.reject(new Error('Asset URLs are retired; use encrypted asset reads'));
+    }
     return signUrl(url);
   },
 
@@ -4753,12 +4863,20 @@ export const runtimeAPI = {
   },
 
   // Session management methods
+  listApprovalOversight(sessionId: string, agentId: string, scope: { deviceId: string }) {
+    return getRuntimeAPI().listApprovalOversight(sessionId, agentId, scope);
+  },
+
+  decideApprovalOversight(row: RuntimeApi.ApprovalOversightApproval, action: 'approve' | 'reject') {
+    return getRuntimeAPI().decideApprovalOversight(row, action);
+  },
+
   initSession(params: InitSessionParams): Promise<InitSessionResponse> {
     return getRuntimeAPI().initSession(params);
   },
 
-  checkAuth(requestedSessionId?: string, workspaceId?: string | null): Promise<AuthCheckResponse> {
-    return getRuntimeAPI().checkAuth(requestedSessionId, workspaceId);
+  checkAuth(requestedSessionId?: string): Promise<AuthCheckResponse> {
+    return getRuntimeAPI().checkAuth(requestedSessionId);
   },
 
   sendMessage(
@@ -4767,7 +4885,6 @@ export const runtimeAPI = {
     sessionId?: string,
     options?: {
       attachments?: SendMessageAttachmentInput[] | null;
-      workspaceId?: string | null;
       clientMessageId?: string | null;
     }
   ): Promise<{ success: boolean; sessionId?: string; error?: string }> {
@@ -4789,8 +4906,8 @@ export const runtimeAPI = {
     return getRuntimeAPI().updateVoiceMode(agentId, sessionId, voiceMode);
   },
 
-  listAgents(workspaceId?: string): Promise<ListAgentsOutput> {
-    return getRuntimeAPI().listAgents(workspaceId);
+  listAgents(): Promise<ListAgentsOutput> {
+    return getRuntimeAPI().listAgents();
   },
 
   getAgent(agentId: string): Promise<ApiAgent | null> {

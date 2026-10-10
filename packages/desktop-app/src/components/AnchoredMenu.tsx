@@ -1,6 +1,13 @@
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
-import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type RefObject,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import ReactDOM from 'react-dom';
 
 import { ArrowLeft } from 'lucide-react';
@@ -10,6 +17,7 @@ import {
   ResponsiveOverlayHeader,
   ResponsiveOverlaySurface,
 } from './ResponsiveOverlay';
+import { OverlayLayerContext } from './overlayLayer';
 
 type AnchoredMenuSide = 'top' | 'bottom';
 type AnchoredMenuAlign = 'start' | 'end';
@@ -64,7 +72,9 @@ export function AnchoredMenu({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState<MenuPosition | null>(null);
   const [isMobileSheet, setIsMobileSheet] = useState(false);
-  useEscapeToClose(isOpen, onClose, zIndex);
+  const parentZIndex = useContext(OverlayLayerContext);
+  const resolvedZIndex = Math.max(zIndex, parentZIndex + 1);
+  useEscapeToClose(isOpen, onClose, resolvedZIndex);
 
   useLayoutEffect(() => {
     if (!isOpen || typeof window === 'undefined') {
@@ -134,11 +144,16 @@ export function AnchoredMenu({
     };
 
     updatePosition();
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updatePosition);
+    if (anchorRef.current) observer?.observe(anchorRef.current);
+    if (panelRef.current) observer?.observe(panelRef.current);
     window.addEventListener('resize', updatePosition);
     window.addEventListener('scroll', updatePosition, true);
     window.visualViewport?.addEventListener('resize', updatePosition);
     window.visualViewport?.addEventListener('scroll', updatePosition);
     return () => {
+      observer?.disconnect();
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
       window.visualViewport?.removeEventListener('resize', updatePosition);
@@ -205,7 +220,7 @@ export function AnchoredMenu({
   return ReactDOM.createPortal(
     <div
       className={`fixed inset-0 ${isMobileSheet ? 'bg-white' : ''}`}
-      style={{ zIndex }}
+      style={{ zIndex: resolvedZIndex }}
       onPointerDown={event => event.stopPropagation()}
       onPointerUp={event => event.stopPropagation()}
       onTouchStart={event => event.stopPropagation()}
@@ -247,7 +262,9 @@ export function AnchoredMenu({
                 }
           }
         >
-          {panel}
+          <OverlayLayerContext.Provider value={resolvedZIndex}>
+            {panel}
+          </OverlayLayerContext.Provider>
         </div>
       </div>
     </div>,

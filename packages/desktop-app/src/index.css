@@ -3265,6 +3265,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   height: min(680px, calc(100dvh - 7rem));
   min-height: min(420px, calc(100dvh - 7rem));
   max-height: min(680px, calc(100dvh - 7rem));
+  overflow: hidden;
   text-transform: none;
   letter-spacing: 0;
 }
@@ -3277,8 +3278,14 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   }
 }
 
+/* Full-page mobile menus own the available height. The desktop popover cap
+   otherwise leaves a blank region below Recent chats on native phones. */
+[data-responsive-overlay-layout='mobile-sheet'] .aglit-header-chat-panel {
+  max-height: none;
+}
+
 .aglit-header-chat-panel > * {
-  flex: 0 1 auto;
+  flex: 1 1 0%;
   min-height: 0;
 }
 

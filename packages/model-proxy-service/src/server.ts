@@ -206,6 +206,8 @@ type ResponseMetrics = {
   maxResponseChunkGapMs: number;
   sseEventCount: number;
   responseCompleted: boolean;
+  responseTerminal: boolean;
+  responseError: { code: string | null; message: string } | null;
   responseId: string | null;
   outputItemJsons: string[] | null;
   usage: ModelUsageMetrics | null;
@@ -744,6 +746,8 @@ const createResponseMetrics = (): ResponseMetrics => ({
   maxResponseChunkGapMs: 0,
   sseEventCount: 0,
   responseCompleted: false,
+  responseTerminal: false,
+  responseError: null,
   responseId: null,
   outputItemJsons: null,
   usage: null,
@@ -1271,6 +1275,16 @@ const recordUsageFromPayload = (metrics: ResponseMetrics, payload: unknown): voi
     metrics.outputItemJsons = record.output.map(item => stableJsonStringify(item));
   }
   const eventType = stringField(record.type);
+  if (['response.completed', 'response.done', 'response.failed', 'response.incomplete'].includes(eventType ?? '')) {
+    metrics.responseTerminal = true;
+  }
+  if (eventType === 'error' || eventType === 'response.failed' || nestedResponse?.status === 'failed') {
+    const error = (nestedResponse?.error ?? record.error ?? record) as Record<string, unknown>;
+    metrics.responseError = {
+      code: stringField(error?.code)?.slice(0, 100) ?? null,
+      message: (stringField(error?.message) ?? 'Upstream model response failed.').slice(0, 1_000),
+    };
+  }
   if (eventType === 'response.completed' || eventType === 'response.done') {
     metrics.responseCompleted = true;
   }
@@ -2834,6 +2848,23 @@ const pipeUpstreamResponse = async (
     }
     if (upstreamCompleted) {
       finalizeResponseMetrics(responseMetrics);
+      // A Responses stream ending without a terminal event is a model failure,
+      // even though its HTTP headers have already reported success.
+      if (
+        response.status === 200 &&
+        response.headers.get('content-type')?.includes('text/event-stream') &&
+        new URL(req.url ?? '/', 'http://localhost').pathname.endsWith('/responses') &&
+        !responseMetrics.responseTerminal &&
+        !responseMetrics.responseError &&
+        !downstreamClosed && !res.destroyed && !res.writableEnded
+      ) {
+        const chunk = Buffer.from('\n\ndata: ' + JSON.stringify({
+          type: 'error', code: 'stream_incomplete',
+          message: 'Upstream model stream closed before response.completed.',
+        }) + '\n\n');
+        recordResponseChunk(responseMetrics, chunk);
+        await writeResponseChunk(res, chunk);
+      }
       if (!res.destroyed && !res.writableEnded) res.end();
     }
   } catch (error) {
@@ -2856,12 +2887,27 @@ const pipeUpstreamResponse = async (
           message: 'Upstream response stream disconnected before delivering data.',
         });
       } else {
-        res.destroy(error instanceof Error ? error : undefined);
+        if (
+          response.headers.get('content-type')?.includes('text/event-stream') &&
+          new URL(req.url ?? '/', 'http://localhost').pathname.endsWith('/responses') &&
+          !responseMetrics.responseTerminal && !responseMetrics.responseError
+        ) {
+          const chunk = Buffer.from('\n\ndata: ' + JSON.stringify({
+            type: 'error', code: 'upstream_stream_error',
+            message: 'Upstream model stream disconnected before completion.',
+          }) + '\n\n');
+          recordResponseChunk(responseMetrics, chunk);
+          await writeResponseChunk(res, chunk);
+          res.end();
+        } else {
+          res.destroy(error instanceof Error ? error : undefined);
+        }
       }
     }
   } finally {
     req.removeListener('aborted', onRequestAborted);
     res.removeListener('close', onResponseClosed);
+    res.removeListener('error', onResponseError);
     if (!upstreamCompleted) await cancelUpstream('Response forwarding stopped before completion.');
     try {
       reader.releaseLock();
@@ -5264,6 +5310,7 @@ const handleProxyRequest = async (
       responseId: responseMetrics.responseId,
       responseCompleted: responseMetrics.responseCompleted || undefined,
       sseEventCount: responseMetrics.sseEventCount || undefined,
+      responseError: responseMetrics.responseError ?? undefined,
       responseErrorSample:
         res.statusCode >= 400 ? responseMetrics.textSample.slice(0, 1_000) : undefined,
       usage: responseMetrics.usage,

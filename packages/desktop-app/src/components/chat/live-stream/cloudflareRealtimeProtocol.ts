@@ -42,7 +42,6 @@ export type CloudflareRealtimeScope = {
   deviceId: string;
   sessionId: string;
   streamId: string;
-  workspaceId: string;
 };
 
 export type CloudflareRealtimeSession = {

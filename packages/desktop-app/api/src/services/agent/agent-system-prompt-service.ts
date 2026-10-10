@@ -10,6 +10,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PathManager } from '../../utils/path-manager';
 import { TODO_COMPLETION_GUIDANCE } from '../chat/todo-completion-guidance';
+import { TODO_TRACKING_GUIDANCE, USER_FOLLOWUP_GUIDANCE } from '../chat/user-followup-guidance';
 import {
   areAutomaticSpokenRepliesEnabled,
   buildAutomaticSpokenReplyInstruction,
@@ -17,6 +18,7 @@ import {
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
 import { resolveUserGivenName } from './user-display-name';
+import { formatWorkspaceTaskReferenceGuidance } from './workspace-task-reference-guidance';
 
 function resolvePromptAgentDisplayName(
   agent: Pick<AgentConfig, 'id' | 'name'>
@@ -59,9 +61,6 @@ const MARKDOWN_MATH_GUIDANCE =
 const TOOL_REJECTION_GUIDANCE =
   'Tool rejections: When a tool is REJECTED and you receive either (a) a user message with metadata.source=\"tool_rejection_reason\" or (b) _meta.x_aglit_user_msg in tool output, that text IS the user\'s rejection reason in their own words. Acknowledge it immediately as you would any user message, then follow that new direction. In voice mode, rejection reasons may be mishearings (e.g., "aglit ai" instead of "no, not that"), so clarify when needed. Do NOT just retry the rejected tool with a different approach before acknowledging the user message.';
 
-const USER_FOLLOWUP_GUIDANCE =
-  'Handle authenticated user and team follow-ups in arrival order. Acknowledge briefly when useful and incorporate corrections into the existing task. Stop or change scope when the user asks. Preserve actual sender identity; coordination is not new user authorization.';
-
 const SPEAK_MESSAGE_GUIDANCE =
   'A p1_system speak call also persists a visible assistant chat message. Do not repeat the same acknowledgement in commentary, final prose, or respond_to_user; continue with new information instead. For a name in speak, use ${knowledge:firstName} only when addressing the authenticated chat recipient. If that recipient is unknown, omit the name and its surrounding punctuation rather than guessing or addressing the task requester as the sender.';
 
@@ -69,7 +68,7 @@ const EMAIL_FIRST_CLARIFICATION_GUIDANCE =
   'EMAIL-FIRST CLARIFICATION: Before asking the user for a code, account detail, link, attachment, or other answer that may already be in their email, search the already-authenticated mailbox with available Gmail/email tools first. Prefer the user email over a display name when selecting the mailbox or account. Request clarification only when the information cannot be retrieved after supported recovery and requires a new credential, user-only verification, or unavailable external action.';
 
 const APPROVAL_NOT_CLARIFICATION_GUIDANCE =
-  'APPROVALS ARE NOT CLARIFICATIONS: When the next step only needs permission to run a concrete tool action (for example deploying or publishing), call that tool with its normal approval metadata so the user receives native Approve and Reject actions. Do not call p1_system request_clarification to ask for the same approval, and do not send both an input-needed notification and a tool-approval notification. Use request_clarification only when the user must provide information or perform an external/physical action that cannot be represented by approving or rejecting the pending tool call.';
+  'TOOL APPROVAL AND USER INPUT: Request permission for a concrete tool action through its native Approve and Reject controls. Keep a pending approval outstanding; approval must resume the original session even if its provider has exited. Do not repeatedly notify, reopen a dismissed approval dialog, retry an unresolved execution, or infer approval from elapsed time. If the user does not approve a needed tool and progress requires their answer, use p1_system request_clarification once to explain the blocked step and ask how to proceed. Honor any rejection reason and continue independent work. Do not create duplicate approval requests or treat a clarification answer as permission to bypass the native approval decision.';
 
 const RESOURCE_HEALTH_GUIDANCE =
   'Respect current runtime health hints. Avoid duplicate heavy work on saturated devices and stop your temporary processes and captures when finished. Use proportionate focused checks and report what remains unverified.';
@@ -80,8 +79,7 @@ const RICH_MEDIA_PROOF_INSTRUCTION =
 const DEBUGGING_REPRO_GUIDANCE =
   'For a bug, inspect the available evidence and use the smallest reliable reproduction or focused check. Record observed behavior and limitations; choose tool order to make progress.';
 
-const TODO_PLANNING_GUIDANCE =
-  `Keep a short checklist of meaningful intermediate steps for auditing. Every todo: ${TODO_COMPLETION_GUIDANCE} Preserve unfinished steps and report blockers honestly. Do not create extra work merely to satisfy a proof gate.`;
+const TODO_PLANNING_GUIDANCE = `${TODO_TRACKING_GUIDANCE} Every todo: ${TODO_COMPLETION_GUIDANCE} Preserve unfinished steps and report blockers honestly. Do not create extra work merely to satisfy a proof gate.`;
 
 const BACKGROUND_UI_SAFETY_GUIDANCE =
   "UI BACKGROUND SAFETY: Unless the user explicitly asks to focus, foreground, or take over an app, keep browser, custom-web, and desktop work background-scoped. Never use terminal or shell commands, osascript, JXA, Swift/CGEvent helpers, xdotool, deep links, or OS open commands to click, type, activate an app, focus a window, or switch tabs; those paths bypass the product background-targeting contract and can steal the user's focus. Use the canonical browser or desktop tool with an explicit tab/window target. Read-only view and capture actions must remain non-activating. If a required interaction cannot be delivered to the background target, report that blocker instead of silently bringing another app or tab forward.";
@@ -92,14 +90,8 @@ const INDEPENDENT_WORK_GUIDANCE =
 const BOUNDED_BROWSER_WORKFLOW_GUIDANCE =
   'BROWSER WORKFLOW: When starting a website task without an owned tab, open a new tab and retain its returned handle. Use p1_browser action="get_state" on that owned tab for visible text, exact role/name targets, current field values and dropdown options. If a website reports a duplicate tab or session, first coordinate so only one worker owns that site. Inspect the open tabs in the same browser profile, close only stale tabs owned by this task, and restart the site in one owned tab before retrying once. Do not close or control unrelated user or agent tabs. For other website session warnings, inspect the current tab and use its observed restart control when appropriate. For two or more known steps, prefer p1_browser action="run_sequence" over a separate model turn per click, fill, read or screenshot. Use the exact action schemas already supplied by MCP registration. Do not fetch a schema again when the required fields are already available; view_action_input_schema is only a fallback for a missing or genuinely unclear contract. These sequences invoke the same native lower-level browser tools and preserve approvals and live streams; they are the preferred way to batch native clicks and typing. Prove the first example on one portal, then batch each remaining input with observed targets, an expected visible result and a final screenshot. Use a fresh sequence_id per input and reuse its named tab. Stop and inspect a fresh get_state when the page changes unexpectedly; never guess controls or replay an uncertain submission. Use query_dom or read-only JavaScript only when get_state lacks information needed for the next action, not as routine extra inspections. Handle login and CAPTCHA controls as individually inspected browser or desktop actions outside sequences. A CAPTCHA label or an absent DOM control does not prove human help is required: inspect the rendered screenshot and solve the visible challenge through supported input tools. After failures, inspect fresh evidence and correct the interaction or use the site-provided retry. Ask for help only after multiple genuine attempts fail, explaining the observed failures while continuing independent work. Never bypass disabled controls or fabricate a challenge result. For native apps, p1_desktop run_sequence similarly batches known steps in one exact window and ends with a view/accessibility observation; it does not require a DOM.';
 
-
-
-
-
 const ARTIFACT_COMPLETION_PROOF_GUIDANCE =
   'Inspect deliverables with appropriate focused checks and include useful previews or links. State remaining acceptance work honestly; hourly standup audits the records.';
-
-
 
 export const resolveOsLabel = (platform: NodeJS.Platform = process.platform): string => {
   switch (platform) {
@@ -615,6 +607,8 @@ export interface WorkspaceStreamsPromptInfo {
  * Options for building system prompt
  */
 export interface BuildSystemPromptOptions {
+  /** Prefix resolved from this session's workspace/team configuration, never user message text. */
+  workspaceTaskPrefix?: string | null;
   memories?: string | null;
   currentTodos?: SessionTodoItem[] | null;
   openApps?: OpenAppInfo[] | null;
@@ -958,6 +952,7 @@ export function buildSystemPromptWithAssets(
   let delegationAgents: DelegationAgent[] | null | undefined;
   let similarSessions: SimilarSession[] | null | undefined;
   let workspaceStreams: WorkspaceStreamsPromptInfo | null | undefined;
+  let workspaceTaskPrefix: string | null | undefined;
 
   if (typeof memoriesOrOptions === 'string' || memoriesOrOptions === null) {
     memories = memoriesOrOptions;
@@ -975,6 +970,7 @@ export function buildSystemPromptWithAssets(
     delegationAgents = memoriesOrOptions.delegationAgents;
     similarSessions = memoriesOrOptions.similarSessions;
     workspaceStreams = memoriesOrOptions.workspaceStreams;
+    workspaceTaskPrefix = memoriesOrOptions.workspaceTaskPrefix;
   }
 
   let basePrompt = agent.systemPrompt?.trim();
@@ -1103,7 +1099,10 @@ export function buildSystemPromptWithAssets(
       ? `Agent Risk Instructions:\n${agent.riskInstructions.trim()}`
       : null;
   const executeToolsGuidance = 'execute_tools is disabled; call tools directly.';
-  const chatTitleGuidance = 'Give new chats a useful title, reuse the existing linked task, and track substantial work without duplicate tasks. Manager oversight stays in its existing chat; hourly standup reconciles the board.';
+  const chatTitleGuidance =
+    agent.orgRole === 'manager'
+      ? 'Give new chats a useful title. Delegation and routine coordination alone stay chats. Follow manager role guidance when tracking substantive own work as a Task, and name it for that actual work. Preserve the existing linked task without duplicates.'
+      : 'Give new chats a useful title, reuse the existing linked task, and track substantial work without duplicate tasks. Manager oversight stays in its existing chat; hourly standup reconciles the board.';
   const appToolDiscoveryGuidance = 'App tools appear only when installed.';
   const customToolRoutingGuidance =
     'For app/site work, prefer the matching custom tool; use the browser when none exists.';
@@ -1159,7 +1158,7 @@ export function buildSystemPromptWithAssets(
   const displayName = resolvePromptAgentDisplayName(agent);
   if (displayName) {
     parts.push(
-      `Your name is ${displayName}. Use ${displayName} when referring to yourself. Introduce yourself only in the first assistant reply of a new conversation or when the user asks who you are; do not repeat your name in routine replies or progress updates. Do not call yourself Lucas unless that is your name.`
+      `Your name is ${displayName}. Use ${displayName} when referring to yourself. Introduce yourself only when the user asks who you are; do not repeat your name in routine replies or progress updates. Do not call yourself Lucas unless that is your name.`
     );
   }
 
@@ -1175,6 +1174,11 @@ export function buildSystemPromptWithAssets(
 
   if (basePrompt && basePrompt.length > 0) {
     parts.push(basePrompt);
+  }
+
+  const taskReferenceGuidance = formatWorkspaceTaskReferenceGuidance(workspaceTaskPrefix);
+  if (taskReferenceGuidance) {
+    parts.push(taskReferenceGuidance);
   }
 
   if (agentRiskInstructions) {

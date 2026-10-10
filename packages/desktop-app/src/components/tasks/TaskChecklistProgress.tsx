@@ -7,6 +7,7 @@ type Props = {
   summary: P1ChatConversationSummary;
   conversation?: { sessionContext?: unknown };
   loading?: boolean;
+  compact?: boolean;
 };
 
 const record = (value: unknown): Record<string, unknown> | null =>
@@ -30,7 +31,7 @@ function describeMeasure(name: string, measure: Record<string, unknown> | null):
 
 // Acceptance progress comes from the bounded task list, never mutable checklist counts or status.
 export function TaskChecklistProgress(props: Props) {
-  const { summary, conversation, loading = false } = props;
+  const { summary, conversation, loading = false, compact = false } = props;
   const checklist = getTaskTodoProgress(summary, conversation);
   const checklistMetadata = checklist ? (
     <span className="block text-[10px] text-neutral-500">
@@ -40,6 +41,22 @@ export function TaskChecklistProgress(props: Props) {
   const task = record(record(summary.sessionContext)?.task);
   const progress = record(task?.progress);
   const percentage = validPercentage(task?.percentageComplete);
+  if (compact) {
+    if (percentage === null) return null;
+    return (
+      <span
+        role="progressbar"
+        aria-label="Acceptance progress"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percentage}
+        aria-valuetext={`${percentage}% complete`}
+        className="shrink-0 tabular-nums text-neutral-600"
+      >
+        {percentage}%
+      </span>
+    );
+  }
   const isLoading =
     loading && !Object.prototype.hasOwnProperty.call(task ?? {}, 'percentageComplete');
   const stageLabels = progress

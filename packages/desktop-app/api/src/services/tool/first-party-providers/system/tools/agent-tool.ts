@@ -1,3 +1,4 @@
+import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 /**
  * Unified Agent Tool - Consolidated agent management operations
  * Combines: create_or_update_agent, get_agent, list_agents, test_agent
@@ -71,6 +72,8 @@ type FlattenGeneratedInput<T> = {
 };
 
 type AgentToolRuntimeArgs = {
+  // Server-derived scope; never accepted as a tool input.
+  workspaceId?: string;
   _defaultWorkspaceId?: string;
   agentConfig?: AgentConfig;
   updates?: Partial<AgentConfig>;
@@ -186,6 +189,7 @@ export class AgentTool extends BaseAgentBuilderTool {
     rawArgs: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    rawArgs = omitRetiredWorkspaceSelectors(rawArgs);
     const initialArgs = rawArgs as AgentToolInput;
     const storageManager = container.resolve(FileStorageManager);
     const workspaceScope = await resolveWorkspaceScope(storageManager, rawArgs, context);
@@ -1094,10 +1098,14 @@ export class AgentTool extends BaseAgentBuilderTool {
 
   /** Collect explicit prompts and all configured examples, regardless of legacy tags. */
   private collectPrompts(explicit: string[], agent: AgentConfig): string[] {
-    return Array.from(new Set([
-      ...explicit.filter(value => typeof value === 'string').map(value => value.trim()),
-      ...examplePhrasesToStrings(normalizeExamplePhraseList(agent.examplePhrases)),
-    ].filter(Boolean)));
+    return Array.from(
+      new Set(
+        [
+          ...explicit.filter(value => typeof value === 'string').map(value => value.trim()),
+          ...examplePhrasesToStrings(normalizeExamplePhraseList(agent.examplePhrases)),
+        ].filter(Boolean)
+      )
+    );
   }
 
   private async ensureHiddenAgent(

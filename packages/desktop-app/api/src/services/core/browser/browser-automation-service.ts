@@ -1758,6 +1758,14 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     if (record.tabId === tabId) this.invalidateExtensionSessionTarget(sessionId);
   }
 
+  /** Read-only authority check for privileged two-tab credential operations. */
+  async hasOwnedExtensionTarget(agentId: string, sessionId: string, tabId: number): Promise<boolean> {
+    const saved = this.readExtensionOwnership(agentId, sessionId).find(record => record.tabId === tabId);
+    if (!saved) return false;
+    const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
+    return tabs.some(tab => tab.id === tabId && tab.windowId === saved.browserWindowId);
+  }
+
   /** Reattach only the exact persisted owner/target; live inventory is not ownership. */
   async restoreOwnedExtensionTarget(
     agentId: string,
@@ -1784,7 +1792,18 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
     const otherOwner = this.extensionSessionsByTabId.get(String(tabId));
     if (otherOwner && otherOwner !== sessionId) {
-      throw new Error('Requested browser tab belongs to another session');
+      const otherRecord = this.getExtensionSession(otherOwner);
+      // The index records the latest session using a tab, not an exclusive grant.
+      // This session must still have its own persisted exact-target ownership.
+      if (
+        !otherRecord ||
+        otherRecord.agentId !== agentId ||
+        otherRecord.browserType !== saved.browserType ||
+        otherRecord.browserProfileId !== saved.browserProfileId ||
+        otherRecord.browserWindowId !== saved.browserWindowId
+      ) {
+        throw new Error('Requested browser tab belongs to another session');
+      }
     }
     const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
     const live = tabs.find(tab => tab.id === tabId && tab.windowId === saved.browserWindowId);

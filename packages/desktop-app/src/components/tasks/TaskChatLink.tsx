@@ -21,8 +21,7 @@ export function resolveTaskChatHref(task: Record<string, unknown>): string | nul
     employeeId: deviceId,
     sessionId,
   });
-  const workspaceId = text(target?.workspaceId);
-  return workspaceId ? `${path}?workspaceId=${encodeURIComponent(workspaceId)}` : path;
+  return path;
 }
 
 export function TaskChatLink({

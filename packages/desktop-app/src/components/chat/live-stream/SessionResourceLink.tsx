@@ -1,8 +1,9 @@
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, Suspense, lazy, useRef, useState } from 'react';
 
-import { RuntimeApiEndpoint } from '@aglit-ai/types';
+import { type LiveStream, RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
+import { executeTool } from '../../../hooks/useToolsAPI';
 import { useFocusedLiveStreamStore } from '../../../stores/focusedLiveStreamStore';
 import {
   isDesktopStream,
@@ -16,10 +17,15 @@ import { selectMiniChatDesktop } from '../multi-chat/miniChatNavigation';
 import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 import { parseSessionResourceUri } from './sessionResourceUri';
 
+const TerminalMirroringDialog = lazy(() =>
+  import('../dialog/TerminalMirroringDialog').then(module => ({
+    default: module.TerminalMirroringDialog,
+  }))
+);
+
 export interface SessionResourceScope {
   agentId: string;
   sessionId: string;
-  workspaceId?: string;
   deviceId?: string;
 }
 
@@ -34,6 +40,10 @@ export function SessionResourceLink({
 }) {
   const busy = useRef(false);
   const [status, setStatus] = useState('');
+  const [terminalTarget, setTerminalTarget] = useState<{
+    scope: SessionResourceScope;
+    stream: LiveStream;
+  } | null>(null);
   const activate = async () => {
     if (busy.current) return;
     const reference = parseSessionResourceUri(href);
@@ -49,7 +59,7 @@ export function SessionResourceLink({
       reference.sessionId !== scope.sessionId ||
       (reference.deviceId !== undefined && reference.deviceId !== scope.deviceId)
     ) {
-      if (!scope.deviceId || !scope.workspaceId) {
+      if (!scope.deviceId) {
         busy.current = false;
         setStatus('This resource is not available without the chat device scope.');
         return;
@@ -97,7 +107,6 @@ export function SessionResourceLink({
         const snapshots = await getRuntimeAPI().getLiveStreamState(
           targetScope.sessionId,
           targetScope.agentId,
-          targetScope.workspaceId,
           targetScope.deviceId
         );
         const snapshot = snapshots?.[reference.streamId];
@@ -136,17 +145,24 @@ export function SessionResourceLink({
       );
       return;
     }
-    if (scope.deviceId && scope.workspaceId && targetScope.deviceId) {
+    if (isTerminalStream(stream)) {
+      // Open the existing PTY in the shared dialog. Changing the outer employee
+      // stage can unmount the chat before its stream expansion event is handled.
+      setTerminalTarget({ scope: targetScope, stream });
+      setStatus('');
+      busy.current = false;
+      return;
+    }
+    if (scope.deviceId && targetScope.deviceId) {
       useParticipantDesktopSelectionStore
         .getState()
         .select(
-          JSON.stringify([scope.sessionId, scope.agentId, scope.workspaceId, scope.deviceId]),
+          JSON.stringify([scope.sessionId, scope.agentId, scope.deviceId]),
           targetScope.deviceId
         );
     }
     if (
       targetScope.deviceId &&
-      targetScope.workspaceId &&
       useRemoteRouteStore.getState().sessionId !== scope.sessionId
     ) {
       selectMiniChatDesktop(targetScope);
@@ -165,8 +181,11 @@ export function SessionResourceLink({
     try {
       // PTYs and displays are controlled in the selected surface; neither needs
       // a replacement terminal, a new capture, or an OS window raise.
-      if (isTerminalStream(stream) || isDesktopStream(stream)) return;
-      const focused = await focusLiveStreamPreviewTarget({ stream, ...targetScope });
+      if (isDesktopStream(stream)) return;
+      const focused = await focusLiveStreamPreviewTarget({
+        stream,
+        ...targetScope,
+      });
       if (!focused) setStatus('Stream selected; its window is not available to focus.');
     } catch {
       setStatus(
@@ -193,6 +212,29 @@ export function SessionResourceLink({
         <span role="status" className="ml-1 text-xs text-neutral-500">
           {status}
         </span>
+      ) : null}
+      {terminalTarget ? (
+        <Suspense fallback={<span role="status">Opening terminal…</span>}>
+          <TerminalMirroringDialog
+            isOpen
+            isPublicLayout={Boolean(terminalTarget.scope.deviceId)}
+            targetSessionId={terminalTarget.scope.sessionId}
+            agentId={terminalTarget.scope.agentId}
+            deviceId={terminalTarget.scope.deviceId}
+            allowSessionActions={false}
+            showInfo={setStatus}
+            executeTool={executeTool}
+            initialTerminalSession={{
+              sessionId: terminalTarget.scope.sessionId,
+              streamId: terminalTarget.stream.streamId,
+              terminalSessionId: terminalTarget.stream.windowId || terminalTarget.stream.streamId,
+              agentId: terminalTarget.scope.agentId,
+            }}
+            availableTerminalStreams={[terminalTarget.stream]}
+            onClose={() => setTerminalTarget(null)}
+            useUniversalWindowedSizing
+          />
+        </Suspense>
       ) : null}
     </span>
   );

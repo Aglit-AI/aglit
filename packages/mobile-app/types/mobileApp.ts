@@ -45,7 +45,6 @@ export type MobileChatLandingFeedTaskItem = {
 
 export type MobileChatLandingFeedResponse = {
   success?: boolean;
-  useWorkspaceTaskRailOnly?: boolean;
   taskItems?: MobileChatLandingFeedTaskItem[];
 };
 
@@ -66,10 +65,10 @@ export type HomeTrackedReference = {
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
-  websiteBranding?: WorkspaceWebsiteBranding;
+  websiteBranding?: MobileWebsiteBranding;
 };
 
-export type WorkspaceWebsiteBranding = {
+export type MobileWebsiteBranding = {
   capturedAt?: string;
   sourcePageUrl?: string;
   brandColors?: {
@@ -118,11 +117,10 @@ export type ChatLandingAglitOption = {
   primaryAssistantName: string;
   primaryAssistantShortDescription: string;
   primaryAssistantExamplePhrases?: string[];
-  websiteBranding?: WorkspaceWebsiteBranding;
+  websiteBranding?: MobileWebsiteBranding;
 };
 
 export type MobileManagedSource = {
-  workspaceId?: string;
   slug?: string;
   companyId?: string;
   organizationId?: string;
@@ -162,7 +160,6 @@ export type ActiveChatTarget = {
   agentId: string;
   title: string;
   deviceId: string;
-  workspaceId?: string;
   sessionId?: string;
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;

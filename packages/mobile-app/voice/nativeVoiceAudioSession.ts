@@ -2,7 +2,6 @@ type Scope = {
   agentId: string;
   sessionId: string;
   deviceId?: string | null;
-  workspaceId?: string | null;
   title?: string | null;
 };
 type AudioMode = {

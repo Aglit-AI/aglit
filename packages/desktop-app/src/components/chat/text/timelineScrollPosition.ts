@@ -4,6 +4,13 @@ export const isTimelineAtBottom = (
   clientHeight: number
 ): boolean => scrollHeight - scrollTop - clientHeight <= 2;
 
+// Following is reader intent, not pixel-perfect contact with the scroll limit.
+export const isTimelineNearBottom = (
+  scrollHeight: number,
+  scrollTop: number,
+  clientHeight: number
+): boolean => scrollHeight - scrollTop - clientHeight <= 80;
+
 // Layout changes and our own animation must not change reading intent.
 export const resolveTimelineFollowing = (
   following: boolean,
@@ -17,15 +24,14 @@ export const resolveTimelineFollowing = (
 ): boolean => {
   if (isAutoScrolling) return following;
   // A user can return to the tail in the same frame that a new card arrives.
-  if (scrollTop > previousScrollTop && isTimelineAtBottom(scrollHeight, scrollTop, clientHeight)) {
+  if (scrollTop > previousScrollTop && isTimelineNearBottom(scrollHeight, scrollTop, clientHeight)) {
     return true;
   }
   if (scrollHeight !== previousScrollHeight || clientHeight !== previousClientHeight) {
     return following;
   }
-  if (scrollTop < previousScrollTop) return false;
-  return (
-    following ||
-    (scrollTop > previousScrollTop && isTimelineAtBottom(scrollHeight, scrollTop, clientHeight))
-  );
+  if (scrollTop < previousScrollTop) {
+    return following && isTimelineNearBottom(scrollHeight, scrollTop, clientHeight);
+  }
+  return following;
 };
