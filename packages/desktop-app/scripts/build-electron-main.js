@@ -29,6 +29,7 @@ const entryPoints = {
     'api/src/services/deploy/runtime-generation-supervisor.ts'
   ),
   preload: path.join(electronDir, 'preload.ts'),
+  'customer-host-session-preload': path.join(electronDir, 'customer-host-session-preload.ts'),
   'preload-session-overlay': path.join(electronDir, 'preload-session-overlay.ts'),
   'preload-screen-overlay': path.join(electronDir, 'preload-screen-overlay.ts'),
   'persistent-desktop-publisher-preload': path.join(
