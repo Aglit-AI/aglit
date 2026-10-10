@@ -1579,7 +1579,8 @@ function execute(message) {
 // Schema startup retains its longer busy wait. Once ready, short native attempts and asynchronous
 // retries preserve the same bounded write budget without blocking unrelated auth/settings reads.
 database.exec('PRAGMA busy_timeout = 25');
-const enqueue = createStorageRequestQueue(execute);
+const diagnose = require('./sqlite-storage-diagnostics.cjs')();
+const enqueue = createStorageRequestQueue(diagnose(execute));
 parentPort.on('message', message => {
   enqueue(message)
     .then(
