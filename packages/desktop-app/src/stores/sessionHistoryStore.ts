@@ -44,6 +44,20 @@ let recentConversationsActiveScopeKey: string | null = null;
 let recentConversationsRequestGeneration = 0;
 const RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS = 750;
 const RECENT_CONVERSATIONS_MEMORY_CACHE_MS = 30000;
+// One shared history cache, partitioned by the existing authorized query identity.
+// The active UI snapshot remains summaries; these entries retain competing header/Tasks pages.
+type RecentConversationPage = Awaited<ReturnType<typeof loadRecentConversationSummaries>>;
+type RecentConversationCacheEntry = {
+  scopeKey: string;
+  requestedAt: number;
+  page?: RecentConversationPage;
+  promise?: Promise<LoadRecentConversationsResult>;
+};
+const recentConversationPages = new Map<string, RecentConversationCacheEntry>();
+let recentConversationCacheContext: string | null = null;
+let recentConversationSelectedEmployee: string | null = null;
+let recentConversationCacheEpoch = 0;
+const MAX_RECENT_CONVERSATION_QUERIES = 4;
 
 const isInternalHiddenConversationId = (sessionId: string | null | undefined): boolean => {
   if (!sessionId) return false;
@@ -70,6 +84,8 @@ interface SessionHistoryState {
   lastScanTime: Date | null;
   totalCount: number;
   hasMore: boolean;
+  /** Backend rows consumed, before hidden-row filtering or deduplication. */
+  nextOffset: number;
   loadRecentConversations: (
     limit?: number,
     agentId?: string,
@@ -169,6 +185,7 @@ function persistRemoteRecents(
     summaries: P1ChatConversationSummary[];
     totalCount: number;
     hasMore: boolean;
+    nextOffset: number;
     lastScanTime: Date | null;
   }
 ) {
@@ -181,6 +198,7 @@ function persistRemoteRecents(
         summaries: data.summaries,
         totalCount: data.totalCount,
         hasMore: data.hasMore,
+        nextOffset: data.nextOffset,
         lastScanTime: data.lastScanTime ? data.lastScanTime.toISOString() : null,
         savedAt: Date.now(),
       })
@@ -196,6 +214,7 @@ function loadPersistedRemoteRecents(
   summaries: P1ChatConversationSummary[];
   totalCount: number;
   hasMore: boolean;
+  nextOffset: number;
   lastScanTime: Date | null;
 } | null {
   if (!deviceId || !getRemoteRuntime().authReady || !getRemoteUserEmail()) return null;
@@ -213,6 +232,9 @@ function loadPersistedRemoteRecents(
     return {
       summaries,
       totalCount: typeof parsed.totalCount === 'number' ? parsed.totalCount : summaries.length,
+      nextOffset: typeof parsed.nextOffset === 'number' && Number.isFinite(parsed.nextOffset)
+        ? Math.max(0, parsed.nextOffset)
+        : summaries.length,
       hasMore: !!parsed.hasMore,
       lastScanTime: parsed.lastScanTime ? new Date(parsed.lastScanTime) : null,
     };
@@ -374,6 +396,7 @@ const loadRecentConversationSummaries = async (
   totalCount: number;
   lastScanTime: Date | null;
   hasMore: boolean;
+  nextOffset: number;
 }> => {
   if (shouldSuppressRemoteHistory()) {
     return {
@@ -381,6 +404,7 @@ const loadRecentConversationSummaries = async (
       totalCount: 0,
       lastScanTime: null,
       hasMore: false,
+      nextOffset: 0,
     };
   }
   const isRemote = isRemoteChatMode();
@@ -390,6 +414,7 @@ const loadRecentConversationSummaries = async (
       totalCount: 0,
       lastScanTime: null,
       hasMore: false,
+      nextOffset: 0,
     };
   }
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
@@ -404,7 +429,7 @@ const loadRecentConversationSummaries = async (
         target.deviceId === options.employeeScope.deviceId
     );
     if (!targets.length)
-      return { summaries: [], totalCount: 0, hasMore: false, lastScanTime: new Date() };
+      return { summaries: [], totalCount: 0, hasMore: false, nextOffset: 0, lastScanTime: new Date() };
     const results = await Promise.allSettled(
       targets.map(target =>
         recentDeviceRequests.run(
@@ -481,16 +506,19 @@ const loadRecentConversationSummaries = async (
     if (!pages.length) throw new Error('Recent chats could not be loaded from accessible devices');
     const summaries = pages
       .flatMap(page => page.summaries)
-      .filter(summary => !isInternalHiddenConversationId(summary.id))
       .sort((a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime());
+    const consumedPage = summaries.slice(normalizedOffset, normalizedOffset + limit);
     return {
-      summaries: summaries.slice(normalizedOffset, normalizedOffset + limit),
+      summaries: consumedPage.filter(summary => !isInternalHiddenConversationId(summary.id)),
+      nextOffset: normalizedOffset + consumedPage.length,
       defaultSummaries: pages.flatMap(page => page.defaultSummaries),
       totalCount: pages.reduce(
         (count, page) => count + (page.totalCount ?? page.summaries.length),
         0
       ),
-      hasMore: summaries.length > normalizedOffset + limit || pages.some(page => page.hasMore),
+      hasMore:
+        consumedPage.length > 0 &&
+        (summaries.length > normalizedOffset + limit || pages.some(page => page.hasMore)),
       lastScanTime: new Date(),
     };
   }
@@ -546,6 +574,7 @@ const loadRecentConversationSummaries = async (
 
   return {
     summaries,
+    nextOffset: normalizedOffset + sourceItems.length,
     defaultSummaries: (data.defaultSummaries ?? [])
       .map(item => normalizeSummary(item))
       .filter(
@@ -555,11 +584,12 @@ const loadRecentConversationSummaries = async (
     totalCount: typeof data.totalCount === 'number' ? data.totalCount : summaries.length,
     lastScanTime: data.lastScanTime ? new Date(data.lastScanTime) : null,
     hasMore:
-      typeof data.hasMore === 'boolean'
+      sourceItems.length > 0 &&
+      (typeof data.hasMore === 'boolean'
         ? data.hasMore
         : typeof data.totalCount === 'number'
-          ? normalizedOffset + summaries.length < data.totalCount
-          : false,
+          ? normalizedOffset + sourceItems.length < data.totalCount
+          : false),
   };
 };
 
@@ -596,6 +626,9 @@ const buildRecentConversationScopeKey = (
     employeeScope: options?.employeeScope ?? null,
     account: useRemoteBootstrapStore.getState().remoteAccountLabel,
     global: isGlobalRecentChats(),
+    selectedDeviceId: isGlobalRecentChats()
+      ? (useRemoteBootstrapStore.getState().remoteHeaderSelectedDeviceId ?? null)
+      : null,
     deviceId: isRemote && !isGlobalRecentChats() ? (getRemoteDeviceId() ?? null) : null,
   });
 };
@@ -608,6 +641,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
   lastScanTime: null,
   totalCount: 0,
   hasMore: true,
+  nextOffset: 0,
 
   loadRecentConversations: async (
     limit = 10,
@@ -617,6 +651,8 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
   ) => {
     const isWorkspaceRemote = getRemoteRuntime().enabled;
     if (isWorkspaceRemote && !hasUsableRemoteWorkspaceAuth()) {
+      recentConversationPages.clear();
+      recentConversationCacheEpoch++;
       recentConversationsLastRequestKey = null;
       return { success: false, skipped: true };
     }
@@ -641,6 +677,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         if (seeded && seeded.summaries.length > 0) {
           set({
             summaries: seeded.summaries,
+            nextOffset: seeded.nextOffset,
             totalCount: seeded.totalCount,
             hasMore: seeded.hasMore,
             lastScanTime: seeded.lastScanTime,
@@ -657,28 +694,62 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       }
     }
 
-    if (recentConversationsLoadPromise && normalizedOffset > 0) {
-      return recentConversationsLoadPromise;
-    }
-
     const requestKey = buildRecentConversationRequestKey(limit, agentId, normalizedOffset, options);
     const scopeKey = buildRecentConversationScopeKey(agentId, options);
+    const cacheContext = buildRecentConversationScopeKey();
+    const selectedEmployee = options?.employeeScope?.deviceId ?? null;
+    if (
+      recentConversationCacheContext !== cacheContext ||
+      (selectedEmployee !== null && recentConversationSelectedEmployee !== null &&
+        recentConversationSelectedEmployee !== selectedEmployee)
+    ) {
+      recentConversationPages.clear();
+      recentConversationCacheEpoch++;
+      recentConversationCacheContext = cacheContext;
+      recentConversationSelectedEmployee = selectedEmployee;
+      recentConversationsLastRequestKey = null;
+      recentConversationsLastRequestAt = 0;
+      recentConversationsLoadPromise = null;
+    }
+    if (selectedEmployee !== null) recentConversationSelectedEmployee = selectedEmployee;
+    const now = Date.now();
+    // A force refresh invalidates its completed query, not a different surface's
+    // in-flight page. Identical overlapping refreshes still coalesce.
+    if (options?.force && !recentConversationPages.get(requestKey)?.promise) {
+      recentConversationPages.delete(requestKey);
+    }
+    const cached = normalizedOffset === 0 ? recentConversationPages.get(requestKey) : undefined;
+    if (cached && (cached.promise || now - cached.requestedAt < RECENT_CONVERSATIONS_MEMORY_CACHE_MS)) {
+      recentConversationsLastRequestKey = requestKey;
+      recentConversationsLastRequestAt = cached.requestedAt;
+      recentConversationsLoadPromise = cached.promise ?? null;
+      if (cached.page) {
+        set({ ...cached.page, defaultSummaries: cached.page.defaultSummaries ?? [], loading: false });
+        recentConversationsActiveScopeKey = scopeKey;
+        return { success: true, skipped: true };
+      }
+      set({
+        loading: true,
+        ...(recentConversationsActiveScopeKey !== scopeKey
+          ? { summaries: [], defaultSummaries: [], totalCount: 0, nextOffset: 0 }
+          : {}),
+      });
+      return cached.promise!;
+    }
+    if (recentConversationsLoadPromise && normalizedOffset > 0) {
+      // A page from another employee/query cannot satisfy this pagination request.
+      return recentConversationsActiveScopeKey === scopeKey
+        ? recentConversationsLoadPromise
+        : { success: false, skipped: true };
+    }
+    if (normalizedOffset > 0) {
+      // Reopening must not restore an obsolete first page after more rows were appended.
+      for (const [key, entry] of recentConversationPages) {
+        if (entry.scopeKey === scopeKey) recentConversationPages.delete(key);
+      }
+    }
     if (recentConversationsLoadPromise && recentConversationsLastRequestKey === requestKey) {
       return recentConversationsLoadPromise;
-    }
-    const now = Date.now();
-    // Reuse the scoped in-memory cache on every surface, including remote workspaces.
-    // SSE invalidation and explicit force refreshes remain authoritative, while opening
-    // another header or mini-chat surface no longer repeats the same history request.
-    const isMemoryCacheSkippable =
-      normalizedOffset === 0 &&
-      options?.force !== true &&
-      get().summaries.length > 0 &&
-      recentConversationsLastRequestKey === requestKey &&
-      recentConversationsActiveScopeKey === scopeKey &&
-      now - recentConversationsLastRequestAt < RECENT_CONVERSATIONS_MEMORY_CACHE_MS;
-    if (isMemoryCacheSkippable) {
-      return { success: true, skipped: true };
     }
     if (
       recentConversationsLastRequestKey === requestKey &&
@@ -688,17 +759,29 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     }
     recentConversationsLastRequestKey = requestKey;
     recentConversationsLastRequestAt = now;
+    const cacheEpoch = recentConversationCacheEpoch;
+    const cacheEntry: RecentConversationCacheEntry = { scopeKey, requestedAt: now };
+    if (normalizedOffset === 0) {
+      recentConversationPages.set(requestKey, cacheEntry);
+      while (recentConversationPages.size > MAX_RECENT_CONVERSATION_QUERIES) {
+        recentConversationPages.delete(recentConversationPages.keys().next().value!);
+      }
+    }
     const requestGeneration = ++recentConversationsRequestGeneration;
+    const isScopeCurrent = () =>
+      cacheEpoch === recentConversationCacheEpoch &&
+      buildRecentConversationScopeKey(agentId, options) === scopeKey &&
+      (normalizedOffset > 0 || recentConversationPages.get(requestKey) === cacheEntry);
     const isCurrentRequest = () =>
-      requestGeneration === recentConversationsRequestGeneration &&
       recentConversationsLastRequestKey === requestKey &&
-      buildRecentConversationScopeKey(agentId, options) === scopeKey;
+      (normalizedOffset === 0 || requestGeneration === recentConversationsRequestGeneration) &&
+      isScopeCurrent();
 
     recentConversationsLoadPromise = (async () => {
       set({
         loading: true,
         ...(recentConversationsActiveScopeKey !== scopeKey
-          ? { summaries: [], defaultSummaries: [], totalCount: 0 }
+          ? { summaries: [], defaultSummaries: [], totalCount: 0, nextOffset: 0 }
           : {}),
       });
       try {
@@ -710,14 +793,21 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         );
         // The same query can overlap across SSE refreshes. Query identity alone
         // cannot distinguish an older response from the latest request.
-        if (!isCurrentRequest()) {
+        if (!isScopeCurrent()) {
           return { success: false, skipped: true };
         }
         // Only an accepted network response can update lifecycle state. Persisted recents
         // remain a display cache; opening a dialog must not replay them as live status.
         const { useSessionStreamingStore } = await import('./sessionStreamingStore');
-        if (!isCurrentRequest()) return { success: false, skipped: true };
+        if (!isScopeCurrent()) return { success: false, skipped: true };
         useSessionStreamingStore.getState().reconcileHistorySummaries(data.summaries);
+        if (normalizedOffset === 0) {
+          cacheEntry.page = data;
+          cacheEntry.requestedAt = Date.now();
+        }
+        // A different valid query may own the UI now. Retain this page for opening
+        // its surface without replacing the other surface's current rows.
+        if (!isCurrentRequest()) return { success: true };
         set(state => {
           const shouldPreserveRemoteRows =
             isWorkspaceRemote &&
@@ -744,10 +834,22 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             totalCount: shouldPreserveRemoteRows ? state.totalCount : data.totalCount,
             lastScanTime: data.lastScanTime,
             hasMore: shouldPreserveRemoteRows ? state.hasMore : data.hasMore,
+            nextOffset: shouldPreserveRemoteRows ? state.nextOffset : data.nextOffset,
             loading: false,
           };
         });
         recentConversationsActiveScopeKey = scopeKey;
+        if (normalizedOffset === 0) {
+          const snapshot = get();
+          cacheEntry.page = {
+            summaries: snapshot.summaries,
+            defaultSummaries: snapshot.defaultSummaries,
+            totalCount: snapshot.totalCount,
+            hasMore: snapshot.hasMore,
+            nextOffset: snapshot.nextOffset,
+            lastScanTime: snapshot.lastScanTime,
+          };
+        }
 
         // Persist for remote scopes so recents survive refresh and show immediately on next load
         // while still fetching fresh in background.
@@ -759,6 +861,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
               summaries: final.summaries,
               totalCount: final.totalCount,
               hasMore: final.hasMore,
+              nextOffset: final.nextOffset,
               lastScanTime: final.lastScanTime,
             });
             console.log('[sessionHistoryStore] persisted remote recents', {
@@ -770,7 +873,13 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
 
         return { success: true };
       } catch (error) {
-        if (!isCurrentRequest()) {
+        const scopeWasCurrent = isScopeCurrent();
+        if (recentConversationPages.get(requestKey) === cacheEntry) {
+          recentConversationPages.delete(requestKey);
+        }
+        if (!scopeWasCurrent || recentConversationsLastRequestKey !== requestKey ||
+            cacheEpoch !== recentConversationCacheEpoch ||
+            buildRecentConversationScopeKey(agentId, options) !== scopeKey) {
           return { success: false, skipped: true };
         }
         if (isRemoteChatMode() && isUnsupportedRemotePublicHistoryError(error)) {
@@ -805,11 +914,14 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         set({ loading: false });
         return { success: false };
       } finally {
-        if (requestGeneration === recentConversationsRequestGeneration) {
+        const ownsActiveLoad = recentConversationsLoadPromise === cacheEntry.promise;
+        cacheEntry.promise = undefined;
+        if (ownsActiveLoad) {
           recentConversationsLoadPromise = null;
         }
       }
     })();
+    cacheEntry.promise = recentConversationsLoadPromise;
 
     return recentConversationsLoadPromise;
   },
@@ -858,6 +970,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
 
   refreshHistory: async () => {
     try {
+      recentConversationPages.clear();
       recentConversationsLastRequestKey = null;
       recentConversationsLastRequestAt = 0;
       await get().loadRecentConversations(undefined, undefined, undefined, { force: true });
@@ -874,6 +987,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         summaries: persisted.summaries,
         totalCount: persisted.totalCount,
         hasMore: persisted.hasMore,
+        nextOffset: persisted.nextOffset,
         lastScanTime: persisted.lastScanTime,
       });
       return true;

@@ -3460,6 +3460,7 @@ export const TasksPage = React.memo(function TasksPage() {
       <div className="relative z-20 flex h-full min-h-0 w-full min-w-0 max-w-full flex-col overflow-hidden px-3 pb-3 pt-3 sm:px-7 sm:pb-7 sm:pt-4">
         <RemoteWorkspaceHeader
           selector={headerSelector}
+          recentChatDeviceId={headerSelectorSelectedDeviceId}
           chatsOpen={chatsOpen}
           chatsPanel={
             <RecentConversationsPanel

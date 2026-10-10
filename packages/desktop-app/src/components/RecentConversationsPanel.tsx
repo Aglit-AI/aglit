@@ -931,6 +931,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const summaries = useSessionHistoryStore(state => state.summaries);
   const defaultSummaries = useSessionHistoryStore(state => state.defaultSummaries);
   const hasMore = useSessionHistoryStore(state => state.hasMore);
+  const nextHistoryOffset = useSessionHistoryStore(state => state.nextOffset);
   const loading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const viewedUpdates = useWebChatDockStore(state => state.viewedUpdates);
@@ -1036,12 +1037,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const [requestedLimit, setRequestedLimit] = React.useState(RECENT_CONVERSATIONS_PAGE_SIZE);
   const conversationListRef = React.useRef<HTMLDivElement>(null);
   const historyFetchInFlightRef = React.useRef(false);
+  const lastHistoryPageAttemptRef = React.useRef<string | null>(null);
   const lastResumeRefreshAtRef = React.useRef(0);
   const fetchSummaries = React.useCallback(
     async (limit: number, offset = 0, options?: { force?: boolean }) => {
       const requestStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const requestId = Math.random().toString(36).slice(2, 10);
       const normalizedOffset = Math.max(0, offset);
+      if (options?.force) lastHistoryPageAttemptRef.current = null;
       const nextLoadedCount = normalizedOffset + limit;
       setRequestedLimit(prev => (prev === nextLoadedCount ? prev : nextLoadedCount));
       console.debug('[RecentConversationsPanel] fetchSummaries:start', {
@@ -1883,10 +1886,19 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       return;
     }
 
-    const nextOffset = summaries.length;
-    if (nextOffset < 0) {
+    const nextOffset = nextHistoryOffset;
+    if (!Number.isFinite(nextOffset) || nextOffset < 0) {
       return;
     }
+    const pageKey = JSON.stringify([
+      remoteAccountLabel,
+      recentConversationsIdentityKey,
+      nextOffset,
+    ]);
+    // A failed, skipped or non-advancing page must not create an animation-frame loop.
+    // A forced refresh can retry; a new consumed offset or scope proceeds normally.
+    if (lastHistoryPageAttemptRef.current === pageKey) return;
+    lastHistoryPageAttemptRef.current = pageKey;
 
     setIsLoadingMoreHistory(true);
     try {
@@ -1894,7 +1906,15 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     } finally {
       setIsLoadingMoreHistory(false);
     }
-  }, [fetchSummaries, hasMore, includeRecentHistory, isLoadingMoreHistory, summaries.length]);
+  }, [
+    fetchSummaries,
+    hasMore,
+    includeRecentHistory,
+    isLoadingMoreHistory,
+    nextHistoryOffset,
+    recentConversationsIdentityKey,
+    remoteAccountLabel,
+  ]);
 
   const runHistoryScrollChecks = React.useCallback(() => {
     const element = conversationListRef.current;

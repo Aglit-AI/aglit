@@ -129,7 +129,6 @@ import {
   selectEmployeeConversation,
   useSessionConversationStore,
 } from '../stores/sessionConversationStore';
-import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import {
   type MiniChatDescriptor,
@@ -2201,24 +2200,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const remoteScopedAgentReady =
     !isRemoteScopedRoute || Boolean(effectiveRemoteDeviceId || routeDeviceId);
   const stableSessionLaunchAgentId = remoteScopedChatAgentReady ? sessionLaunchAgentId : null;
-  const preloadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
-  React.useEffect(() => {
-    if (
-      isRemoteScopedRoute &&
-      (!remoteScopedAgentReady ||
-        !remoteScopedChatAgentReady ||
-        (!remoteScopeAuthReady && !isRemoteAccessAuthReady()))
-    ) {
-      return;
-    }
-    void preloadRecentConversations(10);
-  }, [
-    isRemoteScopedRoute,
-    preloadRecentConversations,
-    remoteScopeAuthReady,
-    remoteScopedAgentReady,
-    remoteScopedChatAgentReady,
-  ]);
   const [mobileBridgeRuntimeVersion, setMobileBridgeRuntimeVersion] = React.useState(0);
   React.useEffect(() => {
     if (!isRemoteScopedRoute || typeof window === 'undefined') {
@@ -7144,6 +7125,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         <div className="aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-2 pb-2 pt-2 sm:px-7 sm:pb-7 sm:pt-4">
           <RemoteWorkspaceHeader
             selector={remoteWorkspaceHeaderSelector}
+            recentChatDeviceId={headerSelectorSelectedDeviceId}
             chatsOpen={chatsDrawerOpen}
             chatsPanel={
               <RecentConversationsPanel
@@ -7220,6 +7202,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         <div className="aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-2 pb-2 pt-2 sm:px-7 sm:pb-7 sm:pt-4">
           <RemoteWorkspaceHeader
             selector={remoteWorkspaceHeaderSelector}
+            recentChatDeviceId={headerSelectorSelectedDeviceId}
             chatsOpen={chatsDrawerOpen}
             chatsPanel={
               <RecentConversationsPanel
@@ -7308,6 +7291,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         {!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
           <RemoteWorkspaceHeader
             selector={remoteWorkspaceHeaderSelector}
+            recentChatDeviceId={headerSelectorSelectedDeviceId}
             chatsOpen={chatsDrawerOpen}
             chatsPanel={
               <RecentConversationsPanel
