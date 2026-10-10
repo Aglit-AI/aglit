@@ -159,6 +159,39 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
+  '/users/me/desktop/customer-releases/:platform': {
+    input: {
+  "platform": "mac" | "win" | "linux";
+};
+    output: components['schemas']['PublicApiDesktopReleaseMetadataResponse'];
+  };
+  '/users/me/desktop/customer-releases/:platform/assets/:assetName': {
+    input: {
+  "platform": "mac" | "win" | "linux";
+  "assetName": string;
+};
+    output: unknown;
+  };
+  '/users/me/desktop/customer-releases/:platform/latest-mac.yml': {
+    input: {
+  "platform": "mac" | "win" | "linux";
+};
+    output: unknown;
+  };
+  '/users/me/desktop/customer-releases/:platform/latest.yml': {
+    input: {
+  "platform": "mac" | "win" | "linux";
+};
+    output: unknown;
+  };
+  '/users/me/desktop/customer-releases/:platform/versions/:version/assets/:assetName': {
+    input: {
+  "platform": "mac" | "win" | "linux";
+  "version": string;
+  "assetName": string;
+};
+    output: unknown;
+  };
   '/users/me/desktop/releases/:platform': {
     input: {
   "platform": "mac" | "win" | "linux";
@@ -749,6 +782,46 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: null,
   },
+  '/users/me/desktop/customer-releases/:platform': {
+    pathTemplate: '/users/me/desktop/customer-releases/:platform',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/users/me/desktop/customer-releases/:platform/assets/:assetName': {
+    pathTemplate: '/users/me/desktop/customer-releases/:platform/assets/:assetName',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'arrayBuffer',
+    requestBodyKeys: null,
+  },
+  '/users/me/desktop/customer-releases/:platform/latest-mac.yml': {
+    pathTemplate: '/users/me/desktop/customer-releases/:platform/latest-mac.yml',
+    method: 'GET',
+    methods: ["GET","HEAD"],
+    target: 'api',
+    responseKind: 'text',
+    requestBodyKeys: null,
+  },
+  '/users/me/desktop/customer-releases/:platform/latest.yml': {
+    pathTemplate: '/users/me/desktop/customer-releases/:platform/latest.yml',
+    method: 'GET',
+    methods: ["GET","HEAD"],
+    target: 'api',
+    responseKind: 'text',
+    requestBodyKeys: null,
+  },
+  '/users/me/desktop/customer-releases/:platform/versions/:version/assets/:assetName': {
+    pathTemplate: '/users/me/desktop/customer-releases/:platform/versions/:version/assets/:assetName',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'arrayBuffer',
+    requestBodyKeys: null,
+  },
   '/users/me/desktop/releases/:platform': {
     pathTemplate: '/users/me/desktop/releases/:platform',
     method: 'GET',
@@ -770,7 +843,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'GET',
     methods: ["GET","HEAD"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'text',
     requestBodyKeys: null,
   },
   '/users/me/desktop/releases/:platform/latest.yml': {
@@ -778,7 +851,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'GET',
     methods: ["GET","HEAD"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'text',
     requestBodyKeys: null,
   },
   '/users/me/devices': {
@@ -1002,7 +1075,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'GET',
     methods: ["GET","HEAD"],
     target: 'root',
-    responseKind: 'json',
+    responseKind: 'text',
     requestBodyKeys: null,
   },
   '/me/desktop/releases/:platform/latest.yml': {
@@ -1010,7 +1083,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'GET',
     methods: ["GET","HEAD"],
     target: 'root',
-    responseKind: 'json',
+    responseKind: 'text',
     requestBodyKeys: null,
   },
   '/me/devices/:deviceId': {
