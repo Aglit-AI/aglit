@@ -2,6 +2,7 @@ import {
   ROOT_AGENT_CONFIGURATION_SKILL,
   ROOT_COMPLETION_PROOF_SKILL,
   ROOT_MANAGER_SKILL,
+  ROOT_MUSIC_CREATION_SKILL,
 } from '@aglit-ai/root-workspace';
 import type { AgentConfig } from '@aglit-ai/types';
 import { FOCUSED_CODING_SKILL } from './skills/focused-coding';
@@ -185,12 +186,14 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
     ],
     // Unassigned workspace skills are inherited by every employee in the workspace.
     skills: [
+      ROOT_MUSIC_CREATION_SKILL,
       ROOT_AGENT_CONFIGURATION_SKILL,
       ROOT_COMPLETION_PROOF_SKILL,
       ...ENGINEERING_DELIVERY_SKILLS,
       BACKFILL_SKILL,
       FOCUSED_CODING_SKILL,
       ROOT_MANAGER_SKILL,
+  ROOT_MUSIC_CREATION_SKILL,
       EMPLOYEE_DEVICE_RECOVERY_SKILL,
       SPREADSHEET_REPORT_SKILL,
       PROACTIVE_EMAIL_SKILL,
