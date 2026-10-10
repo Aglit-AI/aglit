@@ -449,3 +449,23 @@ the extracted upload-selection function selected reuse against that cache. Five
 temporary identity scenarios covered identical bytes, content changes, extra files,
 mode changes and links. This proves component reuse eligibility; a subsequent
 complete rollout still needs measurement before claiming a deploy-time saving.
+
+## Windows post-install guest authentication
+
+The installer and post-install Anywhere Access checks now use the same canonical
+PowerShell Direct credential resolver. The probe exposes a credential-only mode
+that returns the authenticated account name without SDK tokens or credentials.
+The adapter resolves once before checking the runtime-owned SDK config and tunnel,
+rather than repeatedly using a rejected preferred provisioning account. Unknown
+accounts or failed authentication still fail verification.
+
+October 9 live Eglit validation selected `User` after the preferred `aglit` login
+failed. Fresh native capture, both endpoints, the durable ec8d52 serving receipt,
+VM Anywhere Access and the public device alias passed. The previous adapter was
+stopped only during redundant post-install credential retries after installer
+success; its 475.153-second elapsed time is not a natural successful-command
+benchmark. Iris is using the already authenticated account for this rollout.
+The native corrected build compiled in 8.8 seconds but prepared its payload in
+94.3 seconds; Iris uploaded 257,160,891 bytes in 114 seconds. These measurements
+leave payload preparation, repeated unchanged components and transfer as open
+work for the sub-minute goal. No fleet sub-minute result is established.

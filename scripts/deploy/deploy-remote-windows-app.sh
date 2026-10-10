@@ -373,6 +373,21 @@ verify_managed_guest_anywhere_access() {
   local is_ready=""
   local cloudflared_count="0"
 
+  # The installer can select a valid fallback account. Authenticate the same
+  # bounded candidate list once rather than retrying the rejected preferred login.
+  local probe_q vm_q guest_user_q guest_password_q resolved_user
+  probe_q="$(powershell_single_quote "${HOST_INSTALL_SCRIPT_PATH/install-managed-windows-app.ps1/probe-managed-windows-guest.ps1}")"
+  vm_q="$(powershell_single_quote "$vm_name")"
+  guest_user_q="$(powershell_single_quote "$guest_user")"
+  guest_password_q="$(powershell_single_quote "$guest_password")"
+  resolved_user="$(capture_ssh "powershell -NoProfile -Command \"& $probe_q -ResolveCredentialOnly -VmName $vm_q -GuestUser $guest_user_q -GuestPassword $guest_password_q\"")" || return 1
+  resolved_user="$(printf '%s' "$resolved_user" | tr -d '\r\n')"
+  if ! [[ "$resolved_user" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+    echo 'Managed Windows guest credential resolution returned no verified account.' >&2
+    return 1
+  fi
+  guest_user="$resolved_user"
+
   sync_managed_guest_time "$vm_name" "$guest_user" "$guest_password"
 
   if ! [[ "$max_attempts" =~ ^[0-9]+$ ]] || (( max_attempts < 1 )); then
@@ -890,6 +905,7 @@ fi
 
 echo "Uploading managed Windows install helper to ${SSH_HOST}:${HOST_INSTALL_SCRIPT_PATH}"
 run_timed "upload-install-helper" run_scp "$REMOTE_INSTALL_SCRIPT" "${SSH_HOST}:${HOST_INSTALL_SCRIPT_SCP_PATH}"
+run_timed "upload-guest-probe" run_scp "$ROOT_DIR/scripts/deploy/probe-managed-windows-guest.ps1" "${SSH_HOST}:${HOST_INSTALL_SCRIPT_SCP_PATH/install-managed-windows-app.ps1/probe-managed-windows-guest.ps1}"
 run_timed "upload-deployment-cleanup" run_scp "$ROOT_DIR/scripts/deploy/remove-managed-windows-deployments.ps1" "${SSH_HOST}:${HOST_INSTALL_SCRIPT_SCP_PATH/install-managed-windows-app.ps1/remove-managed-windows-deployments.ps1}"
 echo "Uploading managed Windows host runner to ${SSH_HOST}:${HOST_RUNNER_SCRIPT_PATH}"
 run_timed "upload-host-runner" run_scp "$REMOTE_HOST_RUNNER_SCRIPT" "${SSH_HOST}:${HOST_RUNNER_SCRIPT_SCP_PATH}"
