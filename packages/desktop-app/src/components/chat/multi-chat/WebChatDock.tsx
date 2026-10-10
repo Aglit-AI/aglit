@@ -53,7 +53,11 @@ import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
 import { chatPresentationTransitionName } from './chatPresentationTransition';
 import { IdentityBoundedQueue } from './identityBoundedQueue';
 import { selectMiniChatDesktop } from './miniChatNavigation';
-import { WEB_CHAT_DOCK_ROW_CLASS_NAME, WEB_CHAT_DOCK_SCROLL_CLASS_NAME } from './webChatDockLayout';
+import {
+  WEB_CHAT_DOCK_ROW_CLASS_NAME,
+  WEB_CHAT_DOCK_SCROLL_CLASS_NAME,
+  restoredDockScrollLeft,
+} from './webChatDockLayout';
 
 const isGenericAgentName = (value: string): boolean =>
   value.toLowerCase() === 'agent' || value.toLowerCase() === 'assistant';
@@ -796,7 +800,12 @@ export function WebChatDock({
       hasPresentedChatsRef.current = true;
       if (!hasUserScrollIntentRef.current) {
         const savedScrollLeft = readPersistedDockScrollLeft(accountScopeKey);
-        if (savedScrollLeft !== null) scrollContainer.scrollLeft = savedScrollLeft;
+        // A zero offset saved before an employee switch can strand the most
+        // recently opened chat beyond the viewport after restoration.
+        scrollContainer.scrollLeft = restoredDockScrollLeft(
+          savedScrollLeft,
+          scrollContainer.scrollWidth
+        );
       }
       return;
     }

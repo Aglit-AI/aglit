@@ -17,6 +17,7 @@ import {
 const STORAGE_KEY_PREFIX = 'aglit:web-chat-dock:v2:';
 const ATTENTION_STATE_STORAGE_KEY_PREFIX = 'aglit:web-chat-dock-attention:v2:';
 const MAX_ATTENTION_RECEIPTS = 128;
+export const MAX_OPEN_DOCK_CHATS = 10;
 
 export type MiniChatParticipant = {
   id: string;
@@ -226,7 +227,7 @@ const sameDockEntry = (left: MiniChatIdentity, right: MiniChatIdentity): boolean
 const uniqueDockChats = (chats: MiniChatDescriptor[]): MiniChatDescriptor[] => {
   const seen = new Set<string>();
   const seenTasks = new Set<string>();
-  return chats.filter(chat => {
+  const unique = chats.filter(chat => {
     const key = miniChatIdentityKey(chat);
     const taskKey = dockTaskKey(chat);
     const duplicate = seen.has(key) || Boolean(taskKey && seenTasks.has(taskKey));
@@ -234,6 +235,9 @@ const uniqueDockChats = (chats: MiniChatDescriptor[]): MiniChatDescriptor[] => {
     if (taskKey) seenTasks.add(taskKey);
     return !duplicate;
   });
+  // Dock entries are presentation state, not conversation history. Keep the
+  // newest windows while leaving older sessions available through Recent Chats.
+  return unique.slice(-MAX_OPEN_DOCK_CHATS);
 };
 
 const mergeOpenedDockChat = (
@@ -388,17 +392,20 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
   acknowledgeChatReveal: request =>
     set(state => (state.chatRevealRequest === request ? { chatRevealRequest: null } : state)),
   setAccountScope: accountScopeKey =>
-    set(state =>
-      state.accountScopeKey === accountScopeKey && (accountScopeKey || state.chats.length === 0)
-        ? state
-        : {
-            accountScopeKey,
-            chatRevealRequest: null,
-            chats: readPersistedChats(accountScopeKey),
-            viewedUpdates: {},
-            viewedUpdateEpoch: state.viewedUpdateEpoch + 1,
-          }
-    ),
+    set(state => {
+      if (state.accountScopeKey === accountScopeKey && (accountScopeKey || state.chats.length === 0)) {
+        return state;
+      }
+      const chats = readPersistedChats(accountScopeKey);
+      persistChats(chats, accountScopeKey);
+      return {
+        accountScopeKey,
+        chatRevealRequest: null,
+        chats,
+        viewedUpdates: {},
+        viewedUpdateEpoch: state.viewedUpdateEpoch + 1,
+      };
+    }),
   chats: [],
   replaceSavedChats: candidates =>
     set(state => {
