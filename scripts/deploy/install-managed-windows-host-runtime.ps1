@@ -6,6 +6,8 @@ param(
   [string]$ManagedWorkspaceIds = '',
   [string]$ManagedDevicePrivateKeyBase64 = '',
   [switch]$UnpackedRuntimeOnly,
+  [switch]$FullAppBundle,
+  [string]$FullAppReceiptSha256 = '',
   [int]$HealthWaitSeconds = 90
 )
 
@@ -148,7 +150,76 @@ function Remove-ExtractedReparsePoints {
     }
 }
 
+function Assert-ManagedCompleteWindowsAppPayload {
+  param([string]$Root, [string]$ExpectedReceiptSha256)
+  $receiptPath = Join-Path $Root 'managed-full-windows-app.json'
+  if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf) -or
+      (Get-Item -LiteralPath $receiptPath).Length -gt 16777216) { throw 'Complete Windows app receipt is missing or oversized.' }
+  if ($ExpectedReceiptSha256 -cnotmatch '^[a-f0-9]{64}$' -or
+      (Get-FileHash -LiteralPath $receiptPath -Algorithm SHA256).Hash -ine $ExpectedReceiptSha256) { throw 'Complete Windows app receipt does not match the requested artifact.' }
+  $receipt = Get-Content -LiteralPath $receiptPath -Raw -Encoding UTF8 | ConvertFrom-Json
+  if ($receipt.version -ne 1 -or $receipt.platform -cne 'win32' -or $receipt.arch -cne 'x64' -or
+      $receipt.executable -cne 'Aglit AI.exe' -or $receipt.gitCommit -cnotmatch '^[a-f0-9]{40}$' -or
+      $receipt.fingerprint -cnotmatch '^[a-f0-9]{64}$' -or [string]::IsNullOrWhiteSpace($receipt.buildId) -or
+      @($receipt.files).Count -eq 0 -or @($receipt.files).Count -gt 50000) { throw 'Invalid complete Windows app receipt.' }
+  $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+  foreach ($file in $receipt.files) {
+    $relative = [string]$file.path
+    if ($relative -match '(^/|[\\:]|(^|/)\.{1,2}(/|$)|//)' -or [string]::IsNullOrWhiteSpace($relative) -or
+        $relative -eq 'managed-full-windows-app.json' -or -not $seen.Add($relative) -or
+        $file.sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+        -not ($file.size -is [int] -or $file.size -is [long]) -or $file.size -lt 0) {
+      throw 'Unsafe or duplicate complete Windows app file record.'
+    }
+  }
+  $queue = New-Object 'System.Collections.Generic.Queue[string]'
+  $queue.Enqueue($Root); $actualCount = 0; $entryCount = 0
+  while ($queue.Count) {
+    foreach ($item in @(Get-ChildItem -LiteralPath $queue.Dequeue() -Force -ErrorAction Stop)) {
+      $entryCount++
+      if ($entryCount -gt 100000 -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Complete Windows app contains links or exceeds the bounded inventory.'
+      }
+      if ($item.PSIsContainer) { $queue.Enqueue($item.FullName); continue }
+      if ($item.FullName -ieq $receiptPath) { continue }
+      $relative = $item.FullName.Substring($Root.TrimEnd('\','/').Length + 1).Replace('\','/')
+      if (-not $seen.Contains($relative)) { throw 'Complete Windows app contains an unrecorded file.' }
+      $actualCount++
+    }
+  }
+  if ($actualCount -ne $seen.Count) { throw 'Complete Windows app file inventory is incomplete.' }
+  foreach ($file in $receipt.files) {
+    $item = Get-Item -LiteralPath (Join-Path $Root $file.path) -ErrorAction Stop
+    if ($item.PSIsContainer -or $item.Length -ne $file.size -or
+        (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash -ine $file.sha256) {
+      throw 'Complete Windows app bytes do not match their receipt.'
+    }
+  }
+  foreach ($required in @('Aglit AI.exe','chrome_elf.dll','ffmpeg.dll','icudtl.dat','resources.pak',
+    'd3dcompiler_47.dll','libEGL.dll','libGLESv2.dll','v8_context_snapshot.bin',
+    'chrome_100_percent.pak','chrome_200_percent.pak','locales/en-US.pak',
+    'resources/app.asar','resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json',
+    'resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js',
+    'resources/app.asar.unpacked/dist-electron/runtime/node.exe')) {
+    if (-not $seen.Contains($required) -or (Get-Item -LiteralPath (Join-Path $Root $required)).Length -le 0) {
+      throw 'Complete Windows app is missing a required native/runtime file.'
+    }
+  }
+  $build = Get-Content -LiteralPath (Join-Path $Root 'resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json') -Raw | ConvertFrom-Json
+  if ($build.dirty -isnot [bool] -or $build.dirty -ne $false -or $build.gitCommit -cne $receipt.gitCommit -or
+      $build.buildId -cne $receipt.buildId -or $build.fingerprint -cne $receipt.fingerprint) {
+    throw 'Complete Windows app build identity does not match its receipt.'
+  }
+  return $receipt
+}
+
+if ($FullAppBundle -and ($UnpackedRuntimeOnly -or $FullAppReceiptSha256 -cnotmatch '^[a-f0-9]{64}$')) {
+  throw 'FullAppBundle requires its exact receipt hash and no runtime-only mode.'
+}
 $payloadRoot = Resolve-PayloadRoot -Source $HostSource
+if ($FullAppBundle) {
+  $fullReceipt = Assert-ManagedCompleteWindowsAppPayload -Root $payloadRoot -ExpectedReceiptSha256 $FullAppReceiptSha256
+}
 Remove-ExtractedReparsePoints -Root $payloadRoot
 $targetRoot = Join-Path $env:USERPROFILE 'Apps\Aglit AI Prod'
 $resourcesRoot = Join-Path $targetRoot 'resources'
@@ -160,7 +231,9 @@ $appExe = Join-Path $targetRoot 'Aglit AI.exe'
 Stop-AglitRuntime
 New-Item -ItemType Directory -Path $targetRoot, $resourcesRoot, $userDataRoot, $startupDir -Force | Out-Null
 
-if ($UnpackedRuntimeOnly) {
+if ($FullAppBundle) {
+  Copy-DirectoryContents -Source $payloadRoot -Destination $targetRoot
+} elseif ($UnpackedRuntimeOnly) {
   $runtimeRoot = Join-Path $resourcesRoot 'app.asar.unpacked'
   New-Item -ItemType Directory -Path $runtimeRoot -Force | Out-Null
   $incomingUnpacked = Join-Path $payloadRoot 'app.asar.unpacked'
@@ -199,14 +272,7 @@ if ($UnpackedRuntimeOnly) {
 }
 
 if (-not (Test-Path -LiteralPath $appExe)) {
-  $payloadAppExe = Get-ChildItem -LiteralPath $payloadRoot -Recurse -Filter 'Aglit AI.exe' -ErrorAction SilentlyContinue |
-    Select-Object -First 1
-  if ($null -ne $payloadAppExe) {
-    Copy-Item -LiteralPath $payloadAppExe.FullName -Destination $appExe -Force
-  }
-}
-if (-not (Test-Path -LiteralPath $appExe)) {
-  throw "Managed host runtime is missing Aglit AI.exe at $appExe"
+  throw "Managed host runtime is missing Aglit AI.exe at $appExe; cold installs require -FullAppBundle."
 }
 
 if (-not [string]::IsNullOrWhiteSpace($ManagedDevicePrivateKeyBase64)) {
@@ -228,13 +294,15 @@ if (Test-Path -LiteralPath $settingsPath) {
     }
   } catch {}
 }
+if (-not $settings.settings) { $settings.settings = [pscustomobject]@{} }
 if (-not [string]::IsNullOrWhiteSpace($ManagedDeviceId)) {
-  $settings.remoteAccessDeviceId = $ManagedDeviceId
+  $settings.settings | Add-Member -NotePropertyName remoteAccessDeviceId -NotePropertyValue $ManagedDeviceId -Force
 }
 if (-not [string]::IsNullOrWhiteSpace($ManagedDeviceName)) {
-  $settings.remoteAccessDeviceName = $ManagedDeviceName
+  $settings.settings | Add-Member -NotePropertyName remoteAccessDeviceName -NotePropertyValue $ManagedDeviceName -Force
 }
-$settings | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $settingsPath -Encoding UTF8
+$settings.settings | Add-Member -NotePropertyName enableAnywhereAccess -NotePropertyValue $true -Force
+[IO.File]::WriteAllText($settingsPath, ($settings | ConvertTo-Json -Depth 32), (New-Object Text.UTF8Encoding($false)))
 
 $startupPowerShell = @"
 `$env:NODE_ENV = 'production'

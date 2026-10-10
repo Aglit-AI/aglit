@@ -696,10 +696,6 @@ if [[ -z "$REMOTE_HOME_WINDOWS" ]]; then
   exit 1
 fi
 
-if [[ "$FULL_APP_BUNDLE" == "1" && "$RUNTIME_TARGET" == "host" ]]; then
-  echo 'Full-app mode targets managed guests only.' >&2
-  exit 1
-fi
 HOST_STAGING_PATH="${HOST_STAGING_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_CHROME_EXTENSION_PATH="${HOST_CHROME_EXTENSION_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_REPAIR_PACKAGE_PATH="${HOST_REPAIR_PACKAGE_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
@@ -766,6 +762,9 @@ if [[ "$RUNTIME_TARGET" == "host" ]]; then
   fi
   if [[ "$UNPACKED_RUNTIME_ONLY" == "1" ]]; then
     host_runtime_args+=("-UnpackedRuntimeOnly")
+  fi
+  if [[ "$FULL_APP_BUNDLE" == "1" ]]; then
+    host_runtime_args+=("-FullAppBundle" "-FullAppReceiptSha256" "$FULL_APP_RECEIPT_SHA256")
   fi
   HOST_RUNTIME_ARG_JSON="$(
     node -e 'const args = process.argv.slice(1); process.stdout.write(JSON.stringify(args));' -- "${host_runtime_args[@]}"

@@ -190,6 +190,12 @@ if (!config.asarUnpack.includes(managedBuildIdentityPattern)) {
   config.asarUnpack.push(managedBuildIdentityPattern);
 }
 
+// Native managed Windows cold installs verify and launch the complete compiled
+// runtime on disk, including the API used by standalone Node helpers.
+if (process.platform === 'win32' && !config.asarUnpack.includes('dist-electron/desktop-app/**')) {
+  config.asarUnpack.push('dist-electron/desktop-app/**');
+}
+
 // The storage backend also runs from the standalone MCP/Node runtime, which cannot read files
 // through Electron's virtual app.asar filesystem. Keep its worker on the real filesystem so both
 // Electron main and candidate-generation MCP verification resolve the same packaged artifact.

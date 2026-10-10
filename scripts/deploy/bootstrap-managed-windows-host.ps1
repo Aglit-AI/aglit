@@ -69,9 +69,10 @@ if (Test-Path -LiteralPath $settingsPath) {
   $current = Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json
   foreach ($property in $current.PSObject.Properties) { $settings[$property.Name] = $property.Value }
 }
-$settings.remoteAccessDeviceId = $ManagedDeviceId
-$settings.remoteAccessDeviceName = $ManagedDeviceName
-$settings | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $settingsPath -Encoding UTF8
+if (-not $settings.settings) { $settings.settings = [pscustomobject]@{} }
+$settings.settings | Add-Member -NotePropertyName remoteAccessDeviceId -NotePropertyValue $ManagedDeviceId -Force
+$settings.settings | Add-Member -NotePropertyName remoteAccessDeviceName -NotePropertyValue $ManagedDeviceName -Force
+[IO.File]::WriteAllText($settingsPath, ($settings | ConvertTo-Json -Depth 32), (New-Object Text.UTF8Encoding($false)))
 
 foreach ($name in @('sshd', 'Tailscale')) {
   $service = Get-Service -Name $name -ErrorAction Stop
