@@ -20,6 +20,28 @@ or physical owner authentication and installation acceptance.
 
 ## Package without publishing
 
+Build the complete production app first, including generated contracts and native
+runtime resources. The customer builder extends the normal configuration and keeps
+its before-pack, after-pack, signing and notarization hooks. It requires a reviewed
+entry resource from the mounted production composition; it never generates true
+readiness fields from flags. The protected account mount and entry producer remain
+prerequisites until their reviewed source is integrated.
+
+```sh
+node scripts/sync/sync-runtime-api.js
+NODE_ENV=production AGLIT_SERIAL_PREBUILD=1 pnpm --filter @aglit-ai/desktop-app run build
+cd packages/desktop-app
+NODE_ENV=production AGLIT_CUSTOMER_ENTRY_MANIFEST=<absolute-reviewed-entry-json> \
+  AGLIT_CUSTOMER_OUTPUT_DIR=<absolute-checkout>/release/customer-<version> \
+  pnpm exec electron-builder --config electron-builder.customer.config.cjs \
+  --mac dir --arm64 --publish never
+```
+
+Run heavy build/package steps serially under the existing shared build lease. Use a
+new output directory, the actual version and clean frozen source. Signing bypasses,
+managed plain-file mode, alternate UI snapshots and externalized runtime tools or
+Python are rejected. The validated entry is copied into Resources before signing.
+
 From a clean, committed isolated release checkout:
 
 ```sh
