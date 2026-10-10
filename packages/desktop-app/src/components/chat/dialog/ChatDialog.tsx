@@ -1,4 +1,6 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+import { SessionAudioPlayer } from './SessionAudioPlayer';
+import { useSessionAudioPlayback } from './useSessionAudioPlayback';
 
 import {
   type Dispatch,
@@ -2875,6 +2877,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     updateStreamingOutput,
     rebuildConversationFromEvents,
   });
+  const { audioPlayback, handleAudioPlaybackEvent, dismissAudioPlayback } = useSessionAudioPlayback({
+    sessionId: sessionId ?? currentSession?.id ?? initialSession?.id ?? null,
+    enabled: isOpen,
+  });
   const { handleRemoteUiBridgeEvent } = useRemoteUiBridgeEvents({});
   const remoteLiveActivityHydrationRequestedAtRef = useRef<Record<string, number>>({});
   const requestRemoteLiveActivityHydration = useCallback(
@@ -2949,6 +2955,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
 
+      handleAudioPlaybackEvent(event, trackedSessionId);
       handleRemoteUiBridgeEvent(event, trackedSessionId);
     },
     [
@@ -2957,6 +2964,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       handleMessageStreamEvent,
       handleProviderErrorEvent,
       handleRemoteUiBridgeEvent,
+      handleAudioPlaybackEvent,
       handleSessionPreludeEvent,
       handleSessionTerminalEvent,
       handleToolStateEvent,
@@ -7346,6 +7354,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             : 'px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-5 sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:pt-4'
         } ${windowed && !isMiniChatDialog ? 'chat-chrome-main-gradient rounded-b-[16px]' : ''}`}
       >
+        {audioPlayback ? (
+          <SessionAudioPlayer playback={audioPlayback} onDismiss={dismissAudioPlayback} />
+        ) : null}
         <ChatInputPanel
           sessionId={sessionIdForStreams ?? voiceSessionId}
           showUnsafeWarning={false}

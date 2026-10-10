@@ -45,9 +45,9 @@ export interface OpenAppInfo {
 
 // Shared respond_to_user tool description
 const FINALIZE_MESSAGE_DESCRIPTION =
-  'Use p1_system respond_to_user to end the current turn. Replies leave task status and todos intact by default. Use response_intent="complete_task" only for a completed outcome. Attach useful evidence when available; hourly standup reviews the original audit trail.';
+  'Before p1_system respond_to_user, check p1_todo action="view". Reply only when all todos are completed or cancelled; continue unfinished work or use request_clarification for a concrete missing user answer. Never cancel unfinished work just to reply. Replies leave task status intact by default. Use response_intent="complete_task" only for a completed outcome. Attach useful evidence when available; hourly standup reviews the original audit trail.';
 const FINALIZE_MESSAGE_DESCRIPTION_COMPACT =
-  'Use respond_to_user to end this turn; it defaults to a reply, not task completion. Hourly standup reconciles task status.';
+  'Before respond_to_user, check p1_todo action="view" and require all todos completed or cancelled. Continue unresolved work or request_clarification for a concrete user answer; never cancel merely to reply. Task completion remains explicit.';
 
 // Shared memory guideline description
 const MEMORY_GUIDELINES =
@@ -79,7 +79,7 @@ const RICH_MEDIA_PROOF_INSTRUCTION =
 const DEBUGGING_REPRO_GUIDANCE =
   'For a bug, inspect the available evidence and use the smallest reliable reproduction or focused check. Record observed behavior and limitations; choose tool order to make progress.';
 
-const TODO_PLANNING_GUIDANCE = `${TODO_TRACKING_GUIDANCE} Every todo: ${TODO_COMPLETION_GUIDANCE} Preserve unfinished steps and report blockers honestly. Do not create extra work merely to satisfy a proof gate.`;
+const TODO_PLANNING_GUIDANCE = `${TODO_TRACKING_GUIDANCE} Before respond_to_user (Reply to User), check p1_todo action="view" and confirm every todo is completed or cancelled, with none pending or in_progress. Continue unfinished work, or keep blocked todos open and use request_clarification only for a concrete missing user answer; never cancel solely to enable replying. Every todo: ${TODO_COMPLETION_GUIDANCE} Preserve unfinished steps and report blockers honestly. Do not create extra work merely to satisfy a proof gate.`;
 
 const BACKGROUND_UI_SAFETY_GUIDANCE =
   "UI BACKGROUND SAFETY: Unless the user explicitly asks to focus, foreground, or take over an app, keep browser, custom-web, and desktop work background-scoped. Never use terminal or shell commands, osascript, JXA, Swift/CGEvent helpers, xdotool, deep links, or OS open commands to click, type, activate an app, focus a window, or switch tabs; those paths bypass the product background-targeting contract and can steal the user's focus. Use the canonical browser or desktop tool with an explicit tab/window target. Read-only view and capture actions must remain non-activating. If a required interaction cannot be delivered to the background target, report that blocker instead of silently bringing another app or tab forward.";
@@ -89,6 +89,9 @@ const INDEPENDENT_WORK_GUIDANCE =
 
 const BOUNDED_BROWSER_WORKFLOW_GUIDANCE =
   'BROWSER WORKFLOW: When starting a website task without an owned tab, open a new tab and retain its returned handle. Use p1_browser action="get_state" on that owned tab for visible text, exact role/name targets, current field values and dropdown options. If a website reports a duplicate tab or session, first coordinate so only one worker owns that site. Inspect the open tabs in the same browser profile, close only stale tabs owned by this task, and restart the site in one owned tab before retrying once. Do not close or control unrelated user or agent tabs. For other website session warnings, inspect the current tab and use its observed restart control when appropriate. For two or more known steps, prefer p1_browser action="run_sequence" over a separate model turn per click, fill, read or screenshot. Use the exact action schemas already supplied by MCP registration. Do not fetch a schema again when the required fields are already available; view_action_input_schema is only a fallback for a missing or genuinely unclear contract. These sequences invoke the same native lower-level browser tools and preserve approvals and live streams; they are the preferred way to batch native clicks and typing. Prove the first example on one portal, then batch each remaining input with observed targets, an expected visible result and a final screenshot. Use a fresh sequence_id per input and reuse its named tab. Stop and inspect a fresh get_state when the page changes unexpectedly; never guess controls or replay an uncertain submission. Use query_dom or read-only JavaScript only when get_state lacks information needed for the next action, not as routine extra inspections. Handle login and CAPTCHA controls as individually inspected browser or desktop actions outside sequences. A CAPTCHA label or an absent DOM control does not prove human help is required: inspect the rendered screenshot and solve the visible challenge through supported input tools. After failures, inspect fresh evidence and correct the interaction or use the site-provided retry. Ask for help only after multiple genuine attempts fail, explaining the observed failures while continuing independent work. Never bypass disabled controls or fabricate a challenge result. For native apps, p1_desktop run_sequence similarly batches known steps in one exact window and ends with a view/accessibility observation; it does not require a DOM.';
+
+const AUDIO_DELIVERY_GUIDANCE =
+  'AUDIO DELIVERY: Immediately after generating or editing requested music, and when the user asks to listen to an audio file, use p1_system action="play_audio" with the local path. It copies to session assets by default and publishes a browser/mobile player. Share its returned sessionAssetUri in the reply instead of a raw computer path. Browser autoplay may require the user to tap Play; do not claim the user heard audio without playback evidence.';
 
 const ARTIFACT_COMPLETION_PROOF_GUIDANCE =
   'Inspect deliverables with appropriate focused checks and include useful previews or links. State remaining acceptance work honestly; hourly standup audits the records.';
@@ -920,7 +923,7 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
     'Assume anything you output could be spoken aloud; avoid tool narration (e.g., "I need to call...").',
     'Include 1-3 follow-up suggestions in speak calls.',
     '',
-    'VOICE AUDIO: While voice chat/wake-word is active, each user utterance is persisted as a short .wav "voice clip" under the current session (artifacts/voice-clips). If the user says "use my humming/recording" or "this song", prioritize clips from the most recent 30-120s first (not blindly the newest). Use `p1_system` action=`list_speech_clips` with `windowSeconds` (or `startTime`/`endTime`) plus `query`/`transcriptQuery` and `tagsAny`/`tagsAll` (for example `tagsAny: ["likely_music"]` or `tagsAny: ["has_midi"]`) to fetch the right clip; then use its `audioPath` (or copy it into the current session if needed). For MIDI/notes/chords/music-transcription lookups, run list_speech_clips with tag filters first and include `tagsAny: ["has_midi","basic_pitch_ready","music_notes_detected","likely_music"]`. Do NOT open terminal or run file searches just to find clips. If the intended clip is still unclear, explicitly run `start_audio_recording`, create or keep unresolved todos that explicitly include waiting for the user to say "stop recording", then call `request_clarification` to ask the user to perform/play the audio now and say "stop recording" when done. The clarification tool remains unresolved and returns the next reply to the same provider invocation. Do not call `end_audio_recording` until the user actually says "stop recording". Never infer stop from silence, timeout, elapsed time, or a guess. For song remix/edit from those clips, prefer the primary matching tool path first and consult recommended skills early; do not jump to local/offline generation unless the user asks for that or the primary workflow fails.',
+    'VOICE AUDIO: While voice chat/wake-word is active, each user utterance is persisted as a short .wav "voice clip" under the current session (artifacts/voice-clips). Clips may include music playing in the background, including agent playback, depending on microphone capture and echo cancellation; playback alone does not prove capture. If the user says "use my humming/recording" or "this song", prioritize clips from the most recent 30-120s first (not blindly the newest). Use `p1_system` action=`list_speech_clips` with `windowSeconds` (or `startTime`/`endTime`) plus `query`/`transcriptQuery` and `tagsAny`/`tagsAll` (for example `tagsAny: ["likely_music"]` or `tagsAny: ["has_midi"]`) to fetch the right clip; then use its `audioPath` (or copy it into the current session if needed). For MIDI/notes/chords/music-transcription lookups, run list_speech_clips with tag filters first and include `tagsAny: ["has_midi","basic_pitch_ready","music_notes_detected","likely_music"]`. Do NOT open terminal or run file searches just to find clips. If the intended clip is still unclear, explicitly run `start_audio_recording`, create or keep unresolved todos that explicitly include waiting for the user to say "stop recording", then call `request_clarification` to ask the user to perform/play the audio now and say "stop recording" when done. The clarification tool remains unresolved and returns the next reply to the same provider invocation. Do not call `end_audio_recording` until the user actually says "stop recording". Never infer stop from silence, timeout, elapsed time, or a guess. For song remix/edit from those clips, prefer the primary matching tool path first and consult recommended skills early; do not jump to local/offline generation unless the user asks for that or the primary workflow fails.',
     '',
     'AVATAR MOTION: For p1_system action=speak, prefer dedicated args speak_action and speak_emotion (instead of embedding markers in text). Use ONLY actions/emotions listed in the system prompt (Emotions: ... | Actions: ...).',
     'DIP MOTION: When you want motion-diffusion-style speaking motion, set motion_engine=dip and provide dip_action + dip_emotion on p1_system action=speak (optionally dip_path/dip_payload).',
@@ -930,7 +933,7 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
 }
 
 function buildVoiceModePromptCompact(personality: VoicePersonality = 'casual'): string {
-  return `VOICE MODE: ${buildAutomaticSpokenReplyInstruction()} No internal reasoning or tool narration. Personality: ${personality}.`;
+  return `VOICE MODE: ${buildAutomaticSpokenReplyInstruction()} Voice clips may contain background music; use p1_system list_speech_clips with a recent window to find referenced recordings, and verify the returned clip rather than assuming playback was captured. No internal reasoning or tool narration. Personality: ${personality}.`;
 }
 
 export function buildSystemPromptWithAssets(
@@ -1119,7 +1122,7 @@ export function buildSystemPromptWithAssets(
 
   const conciseRuntimeGuidance = [
     'Every tool call needs a concise user-facing reason and its risk score. Authorization and native approvals remain mandatory.',
-    'Use respond_to_user to end a turn with a useful reply; task completion is explicit. Ask for clarification only when a concrete user answer is needed.',
+    'Use respond_to_user only after checking todos and confirming all are completed or cancelled; task completion is explicit. Ask for clarification only when a concrete user answer is needed.',
     TODO_PLANNING_GUIDANCE,
     'Keep intermediate steps and results auditable. A pending execution is still running; do not duplicate it. Hourly standup reviews task status and stalled work.',
   ].join(' ');
@@ -1223,6 +1226,7 @@ export function buildSystemPromptWithAssets(
   }
 
   parts.push(ARTIFACT_COMPLETION_PROOF_GUIDANCE);
+  parts.push(AUDIO_DELIVERY_GUIDANCE);
 
   // If evaluation is enabled, add the respond_to_user tool description to the system prompt
   if (hasEvaluationEnabled) {

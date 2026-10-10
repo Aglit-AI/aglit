@@ -12,7 +12,7 @@ $defs:
         description: Action to perform.
       path:
         type: string
-        description: Path to the audio file to.
+        description: Local path to the audio file. Publishes a player in the current browser or mobile chat.
       start_time:
         type: number
         description: Start time in seconds.
@@ -27,8 +27,8 @@ $defs:
         minimum: 0
       copy_to_session:
         type: boolean
-        default: false
-        description: If true, copy the file to.
+        default: true
+        description: Copy into authenticated session assets for browser and mobile playback. Defaults to true; false is only for local-path consumers.
   P1SystemPlayAudioOutput:
     type: object
     properties:
@@ -44,13 +44,19 @@ $defs:
         description: The path to the audio file.
       sessionAssetUri:
         type: string
-        description: Session asset URI if file was.
+        description: Authenticated session asset URI for playback and sharing in this chat.
+      startTime:
+        type: number
+        description: Requested start time in seconds for playback event consumers.
+      endTime:
+        type: number
+        description: Requested end time in seconds for playback event consumers.
       duration:
         type: number
         description: Duration of the audio in seconds.
       message:
         type: string
-        description: Status message.
+        description: Playback preparation status. The browser may require the user to tap Play.
     required:
       - action
       - success

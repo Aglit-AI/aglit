@@ -46,6 +46,7 @@ import {
   type SystemDeepLinkBuildResult,
 } from '../../../../utils/system-deep-link-registry';
 import { PathManager } from '../../../../utils/path-manager';
+import { copyAudioPlaybackAsset } from './audio-playback-asset';
 import { stampDeferredToolResultViewed } from '../../deferred-tool-execution-hints';
 import {
   buildDeferredActionAudit,
@@ -4795,7 +4796,7 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const filePath = args?.path;
-    const copyToSession = args?.copy_to_session ?? false;
+    const copyToSession = args?.copy_to_session ?? true;
     const startTime = typeof args?.start_time === 'number' ? args.start_time : undefined;
     const endTime = typeof args?.end_time === 'number' ? args.end_time : undefined;
     const duration = typeof args?.duration === 'number' ? args.duration : undefined;
@@ -4821,7 +4822,13 @@ export class SystemToolsProvider {
     }
 
     const sessionId = context?.sessionId;
-    const agentId = context?.agentId || 'root-agent';
+    const agentId = context?.agentId;
+    if (!sessionId || !agentId) {
+      return {
+        content: [{ type: 'text', text: 'An active agent session is required for audio playback.' }],
+        isError: true,
+      };
+    }
     let sessionAssetUri: string | undefined;
 
     // Copy to session folder if requested (for remote playback)
@@ -4832,18 +4839,18 @@ export class SystemToolsProvider {
           sessionId,
           ensureDirectory: true,
         });
-        const artifactsDir = path.join(sessionPath, 'artifacts');
-        fs.mkdirSync(artifactsDir, { recursive: true });
-
-        const filename = path.basename(expandedPath);
-        const destPath = path.join(artifactsDir, filename);
-        fs.copyFileSync(expandedPath, destPath);
-
+        const relativePath = copyAudioPlaybackAsset(expandedPath, sessionPath);
         sessionAssetUri = buildSessionAssetUri(
-          `agents/${agentId}/sessions/${sessionId}/artifacts/${filename}`
+          `agents/${agentId}/sessions/${sessionId}/${relativePath}`
         );
       } catch (err) {
         console.warn('[SystemToolsProvider] Failed to copy audio to session:', err);
+        return {
+          content: [
+            { type: 'text', text: 'Could not prepare the audio file for browser/mobile playback.' },
+          ],
+          isError: true,
+        };
       }
     }
 
@@ -4862,6 +4869,8 @@ export class SystemToolsProvider {
       emitEventToSession(sessionId, {
         type: 'play_media',
         mediaType: 'audio',
+        playbackId: randomUUID(),
+        title: path.basename(expandedPath),
         path: expandedPath,
         sessionAssetUri,
         startTime,
@@ -4902,6 +4911,18 @@ export class SystemToolsProvider {
         });
       } catch (error) {
         console.warn('[SystemToolsProvider] Failed to publish play_audio live stream:', error);
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              action: 'play_audio',
+              success: false,
+              sessionAssetUri,
+              message: 'Audio was saved, but its player could not be published. Open the session asset link or retry.',
+            }),
+          }],
+          isError: true,
+        };
       }
     }
 
@@ -4917,7 +4938,7 @@ export class SystemToolsProvider {
             startTime,
             endTime,
             duration,
-            message: `Playing audio: ${path.basename(expandedPath)}${rangeInfo}`,
+            message: `Audio ready: ${path.basename(expandedPath)}${rangeInfo}. Tap Play in the audio preview if playback does not start.`,
           }),
         },
       ],
