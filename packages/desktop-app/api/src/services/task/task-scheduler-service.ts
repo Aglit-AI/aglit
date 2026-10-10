@@ -4100,7 +4100,8 @@ export class TaskSchedulerService {
       const owners = getResidentProviderInvocations().filter(owner => owner.sessionId === sessionId);
       if (owners.length !== 1) return null;
       const owner = owners[0];
-      return owner.taskId === task.id && owner.sessionPath === sessionPath &&
+      return typeof owner.streamId === 'string' && owner.streamId.length > 0 &&
+        owner.taskId === task.id && owner.sessionPath === sessionPath &&
         owner.status === 'active' && owner.pausedByUser === false &&
         owner.finalized === false && owner.hasPendingApproval === false &&
         owner.prewarm !== true && owner.hiddenUntilUserMessage !== true &&
@@ -4123,10 +4124,14 @@ export class TaskSchedulerService {
       if (!(await readBoundConfig())) return false;
       // This probe must not retire records while deciding whether delivery is allowed.
       const persistedOwner = JSON.parse(await fs.promises.readFile(
-        this.getPersistedProviderInvocationPath(sessionId), 'utf8'
+        path.join(PathManager.getActiveProviderInvocationsDir(),
+          `${owner.streamId.replace(/[^a-zA-Z0-9_-]+/g, '_')}.json`), 'utf8'
       ));
-      if (persistedOwner.pid !== owner.pid || persistedOwner.taskId !== task.id ||
-          persistedOwner.sessionId !== sessionId || persistedOwner.status !== 'active' ||
+      if (persistedOwner.streamId !== owner.streamId ||
+          persistedOwner.pid !== owner.pid || persistedOwner.taskId !== task.id ||
+          persistedOwner.sessionId !== sessionId || persistedOwner.agentId !== agentId ||
+          persistedOwner.sessionPath !== sessionPath || persistedOwner.status !== 'active' ||
+          persistedOwner.pausedByUser !== false || persistedOwner.finalized !== false ||
           persistedOwner.hasPendingApproval !== false ||
           !Number.isSafeInteger(persistedOwner.ownerProcessPid) || persistedOwner.ownerProcessPid <= 0 ||
           !(await this.isManagedProviderProcessAlive(owner.pid)) ||
@@ -4137,7 +4142,8 @@ export class TaskSchedulerService {
       if (!(await readBoundConfig())) return false;
       const currentOwner = activeOwner();
       return Boolean(currentTask && currentRun && eligible(currentTask, currentRun) &&
-        currentOwner?.pid === owner.pid && !wasSessionUserCancelled(sessionId) &&
+        currentOwner?.pid === owner.pid && currentOwner.streamId === owner.streamId &&
+        !wasSessionUserCancelled(sessionId) &&
         !isSessionProviderExplicitlyReleased(sessionId) &&
         !isSessionPersistentlyTerminal(sessionId, agentId));
     } catch {
