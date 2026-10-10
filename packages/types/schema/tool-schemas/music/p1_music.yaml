@@ -243,7 +243,6 @@ p1_music:
       propertyName: action
   outputSchema:
     type: object
-    description: Job status, capability availability or scoped asset. Audio outputs
-      are lossless WAV. Replacement results include the actual edit bounds and
+    description: Job status, capability availability or scoped asset. Audio edits are lossless WAV; scores include MusicXML, MIDI, SVG, PNG and PDF. Suno generation returns provider audio URLs. Replacement results include the actual edit bounds and
       outside-region preservation error.
     additionalProperties: true
