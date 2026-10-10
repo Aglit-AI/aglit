@@ -35,10 +35,23 @@ function configuration(registry, workspaces, deviceId, catalog) {
     fail('invalid_access_policy', 'Workspace requires an explicit access allowlist within the registered device policy.');
   return { deviceId, deviceName: device.deviceName, workspaceId: workspace.workspaceId, slug: reference.slug,
     agentId: self.agentId, teamId: team.id, teamName: team.name, taskIdPrefix: team.taskIdPrefix,
-    allowedEmails: reference.remoteAccessAllowedEmailPatterns, members };
+    allowedEmails: reference.remoteAccessAllowedEmailPatterns, members,
+    runtimeResources: read(path.join(__dirname, '../../packages/root-workspace/package.json')).files.filter(file => /^skills\/[^/]+\/(?:[^/]+\/)*[^/]+\.md$/.test(file)) };
 }
-function payload(resourcesRoot, config) {
+function payload(resourcesRoot, config, baselineRoot) {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(config.slug)) fail('invalid_configuration', 'Invalid workspace slug.');
+  if (!Array.isArray(config.runtimeResources) || !config.runtimeResources.length)
+    fail('invalid_configuration', 'Reviewed published skill resources are required.');
+  for (const resource of config.runtimeResources) {
+    if (!/^skills\/[^/]+\/(?:[^/]+\/)*[^/]+\.md$/.test(resource) || resource.includes('\\') || resource.includes(':') || resource.split('/').some(part => part === '..' || part === '.'))
+      fail('invalid_configuration', 'Invalid published skill resource path.');
+    const exists = root => root && ['dist-electron', 'app.asar.unpacked/dist-electron'].some(prefix => {
+      const file = path.join(root, prefix, 'desktop-app/electron', resource);
+      return fs.existsSync(file) && fs.statSync(file).isFile();
+    });
+    if (!exists(resourcesRoot) && !exists(baselineRoot))
+      fail('runtime_resource_missing', `Published skill resource is missing: ${resource}. Rebuild the resource closure before installing.`);
+  }
   const root = path.join(resourcesRoot, 'workspaces', config.slug);
   const metadataPath = path.join(root, 'metadata.json');
   const agentsPath = path.join(root, 'agents', 'user-agents.json');
@@ -185,7 +198,7 @@ async function main() {
   if (phase === 'runtime') {
     const report = await runtime(first, config); console.log(JSON.stringify(report)); process.exitCode = report.status === 'blocked' ? 1 : 0;
   } else {
-    if (phase === 'configure') configure(first, config); else payload(first, config);
+    if (phase === 'configure') configure(first, config); else payload(first, config, third);
     if (phase === 'payload') { installedIdentity(config, Boolean(third)); await nativeComponents(first, third); }
     console.log(JSON.stringify({ status: phase === 'configure' ? 'workspace-configured' : 'payload-verified', deviceId: config.deviceId, team: config.teamName }));
   }
