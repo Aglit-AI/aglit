@@ -6,9 +6,10 @@ p1_music:
     get_job and retrieve result assets. Lyric edits require listening review;
     ASR is only diagnostic. Import scores as PDF, PNG, MusicXML or MIDI.
     Transcribe notes from audio, transcribe scanned scores, and render notation.
-    Scores are drafts requiring review. Generate songs through Suno using the
-    same job lifecycle; cancellation stops local tracking but cannot undo
-    provider charges.
+    Scores are drafts requiring review. Generate songs with YuE2 on the RTX
+    worker using style and lyrics, with optional melody ABC. Poll jobs and
+    retrieve private WAV assets; inspect truncation flags and listen before
+    accepting.
   categories:
     - App
   x_aglit_ai_autoexecute:
@@ -235,14 +236,37 @@ p1_music:
             type: string
             minLength: 1
             maxLength: 4000
+            description: "Musical style: genre, instruments, vocal character, language and
+              tempo."
+          lyrics:
+            type: string
+            minLength: 1
+            maxLength: 4000
+            description: Words to sing, with section tags such as [Verse] and [Chorus].
+          abc:
+            type: string
+            minLength: 1
+            maxLength: 20000
+            description: Optional YuE2 melody ABC with Vocal and Ins voices.
+          seed:
+            type: integer
+            minimum: 0
+            maximum: 2147483647
+          max_tokens:
+            type: integer
+            minimum: 128
+            maximum: 2048
+            description: Semantic token budget; defaults to 1024. Inspect truncated flags.
         required:
           - action
           - idempotency_key
           - prompt
+          - lyrics
     discriminator:
       propertyName: action
   outputSchema:
     type: object
-    description: Job status, capability availability or scoped asset. Audio edits are lossless WAV; scores include MusicXML, MIDI, SVG, PNG and PDF. Suno generation returns provider audio URLs. Replacement results include the actual edit bounds and
-      outside-region preservation error.
+    description: Job status, private output asset references and model diagnostics.
+      YuE2 generates WAV audio; AuK edits bounded lyrics. Listening and score
+      review required.
     additionalProperties: true

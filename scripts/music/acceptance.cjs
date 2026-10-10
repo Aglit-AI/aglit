@@ -1,4 +1,4 @@
-/** Explicit, resumable Joe pilot acceptance. Run only with authorization to generate one Suno song. */
+/** Explicit, resumable Joe pilot acceptance. Run only with authorization to generate one YuE2 song. */
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),assert=require('node:assert/strict');
 const config=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));const evidencePath=config.evidence_path;
 const evidence=fs.existsSync(evidencePath)?JSON.parse(fs.readFileSync(evidencePath,'utf8')):{run_id:crypto.randomUUID(),session_id:crypto.randomUUID(),steps:{}};
@@ -18,14 +18,9 @@ async function job(name,args){
 }
 async function assets(name,result){return step(name,async()=>{const outputs=[];for(const asset_id of result.asset_ids){const a=await tool({action:'get_asset',asset_id});const r=await fetch('http://127.0.0.1:49117/session-assets/read',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({reference:a.asset_url,agentId:'aglit-joe-agent',sessionId:evidence.session_id})});assert.equal(r.status,200);assert.equal(r.headers.get('content-type')?.split(';')[0],a.mime);const bytes=Buffer.from(await r.arrayBuffer());assert.ok(bytes.length>20);const signatures={pdf:'%PDF-',midi:'MThd',wav:'RIFF'};if(signatures[a.format])assert.equal(bytes.subarray(0,signatures[a.format].length).toString(),signatures[a.format]);outputs.push({...a,bytes:bytes.length});}return outputs;});}
 (async()=>{
- if(process.argv.includes('--retry-failed-generation')){
-  const prior=evidence.steps.generation_submitted;assert.ok(prior,'No prior generation to inspect');
-  const failed=await tool({action:'get_job',job_id:prior.job_id});assert.equal(failed.status,'failed','Only an inspected failed generation can be retried');
-  evidence.previous_generation_attempts??=[];evidence.previous_generation_attempts.push(failed);evidence.generation_retry=(evidence.generation_retry??0)+1;
-  delete evidence.steps.generation_submitted;delete evidence.steps.generation;delete evidence.steps.generation_audio_urls;persist();
- }
  await step('capabilities',()=>tool({action:'capabilities'}));
  await step('unknown_input_rejected',async()=>{await tool({action:'capabilities',owner_id:'forbidden'},true);return {passed:true};});
+ if(!process.argv.includes('--generation-only')) {
  const score=await step('score_import',()=>tool({action:'import_score',score_path:config.score_path,format:'musicxml'}));
  const render=await job('render',{action:'render_score',asset_id:score.asset_id});assert.equal(render.result.note_count,8);
  const rendered=await assets('render_assets',render.result);
@@ -39,7 +34,9 @@ async function assets(name,result){return step(name,async()=>{const outputs=[];f
  const transcript=await job('lyrics',{action:'transcribe_lyrics',asset_id:source.asset_id});assert.ok(transcript.result.transcript.length);
  const stems=await job('stems',{action:'separate',asset_id:source.asset_id});assert.equal(stems.result.asset_ids.length,2);await assets('stem_assets',stems.result);
  const edit=await job('edit',{action:'replace_lyrics',asset_id:source.asset_id,original_text:'We are Charlie Kirk',replacement_text:'We are Brian Laws',start_seconds:1.75,end_seconds:4.35,seed:123});assert.equal(edit.result.preservation.outside_max_abs_error,0);assert.equal(edit.result.requires_listening_review,true);await assets('edit_assets',edit.result);
- const generated=await job('generation',{action:'generate_song',prompt:'[Instrumental]\nA short cheerful piano and acoustic guitar instrumental for testing a music creation tool. No vocals.'});assert.ok(generated.result.clips.every(c=>c.status==='complete'&&c.audio_url));
- await step('generation_audio_urls',async()=>{for(const clip of generated.result.clips){const r=await fetch(clip.audio_url,{method:'HEAD',signal:AbortSignal.timeout(30000)});assert.ok(r.ok);assert.ok(r.headers.get('content-type')?.startsWith('audio/'));}return {passed:true};});
+ }
+ const generated=await job('yue2_generation',{action:'generate_song',prompt:'A short cheerful acoustic folk song, warm clear male vocal, piano and acoustic guitar, English, 100 BPM.',lyrics:'[Verse]\nMorning light is at the door\nSing a little, dream some more',seed:42,max_tokens:512});
+ assert.equal(generated.result.provider,'YuE2');assert.ok(generated.result.asset_ids.length);assert.equal(generated.result.requires_listening_review,true);
+ await assets('yue2_generation_assets',generated.result);
  delete evidence.last_error;evidence.completed_at=new Date().toISOString();persist();console.log('MUSIC_E2E_PASS',JSON.stringify({session_id:evidence.session_id,steps:Object.keys(evidence.steps).length,evidence_path:evidencePath}));
 })().catch(e=>{evidence.last_error=e.message;persist();console.error(e.message);process.exitCode=1;});

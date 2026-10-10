@@ -35,13 +35,10 @@ export class MusicJobState {
         sql.exec('UPDATE jobs SET status=?,data=? WHERE id=?', job.status, JSON.stringify(job), row.id);
       }
       if (v.action === 'claim' && worker) await this.ctx.storage.put('worker_last_seen',now);
-      if (v.action === 'capabilities') return Response.json({worker_last_seen:await this.ctx.storage.get('worker_last_seen')??null,generation_worker_last_seen:await this.ctx.storage.get('generation_worker_last_seen')??null, actions:['import_audio','import_score','separate','transcribe_lyrics','replace_lyrics','transcribe_notes','transcribe_score','render_score','generate_song','get_job','cancel_job','get_asset'],models:{separate:'htdemucs',transcribe_lyrics:'faster-whisper-small.en',replace_lyrics:'AuK',transcribe_notes:'Basic Pitch',transcribe_score:'Audiveris',render_score:'Verovio',generate_song:'Suno'},max_edit_seconds:12,score:{available:true,requires_review:true},generation:{available:true,provider:'suno',cancellation:'Stops tracking; submitted provider generations and charges cannot be undone.'}});
-      const generation = !worker && ['claim_generation','renew_generation','finish_generation','fail_generation'].includes(v.action);
-      if (v.action === 'claim_generation') await this.ctx.storage.put('generation_worker_last_seen',now);
-      if ((v.action === 'claim' && worker) || v.action === 'claim_generation') {
-        const lane = generation ? "json_extract(data,'$.request.action') = 'generate_song'" : "json_extract(data,'$.request.action') != 'generate_song'";
-        if (rows('SELECT id FROM jobs WHERE status=? AND '+lane+' LIMIT 1', 'running').length) return Response.json({ job: null });
-        const row = rows('SELECT * FROM jobs WHERE status=? AND '+lane+' ORDER BY created LIMIT 1', 'queued')[0];
+      if (v.action === 'capabilities') return Response.json({worker_last_seen:await this.ctx.storage.get('worker_last_seen')??null, actions:['import_audio','import_score','separate','transcribe_lyrics','replace_lyrics','transcribe_notes','transcribe_score','render_score','generate_song','get_job','cancel_job','get_asset'],models:{separate:'htdemucs',transcribe_lyrics:'faster-whisper-small.en',replace_lyrics:'AuK',transcribe_notes:'Basic Pitch',transcribe_score:'Audiveris',render_score:'Verovio',generate_song:'YuE2'},max_edit_seconds:12,score:{available:true,requires_review:true},generation:{available:true,provider:'YuE2',cancellation:'Fences the lease and stops the owned GPU process at its next heartbeat.',requires_listening_review:true}});
+      if (v.action === 'claim' && worker) {
+        if (rows('SELECT id FROM jobs WHERE status=? LIMIT 1', 'running').length) return Response.json({ job: null });
+        const row = rows('SELECT * FROM jobs WHERE status=? ORDER BY created LIMIT 1', 'queued')[0];
         if (!row) return Response.json({ job: null });
         const job: Job = JSON.parse(row.data); job.status = 'running'; const token = crypto.randomUUID();
         sql.exec('UPDATE jobs SET status=?,lease=?,lease_until=?,data=? WHERE id=?', job.status, token, now + LEASE_MS, JSON.stringify(job), row.id);
@@ -50,17 +47,16 @@ export class MusicJobState {
       const row = v.job_id ? rows('SELECT * FROM jobs WHERE id=?', v.job_id)[0] : null;
       if (v.job_id && !row) return bad('Job not found', 404);
       const job: Job | null = row ? JSON.parse(row.data) : null;
-      if ((worker || generation) && v.action !== 'claim' && (!row || row.status !== 'running' || row.lease !== v.lease_token || row.lease_until < now)) return bad('Lease is stale or job cancelled');
-      if (row && (worker || generation) && (job?.request.action === 'generate_song') !== generation) return bad('Job outside worker lane',403);
-      if ((v.action === 'heartbeat' && worker) || v.action === 'renew_generation') {
+      if (worker && v.action !== 'claim' && (!row || row.status !== 'running' || row.lease !== v.lease_token || row.lease_until < now)) return bad('Lease is stale or job cancelled');
+      if (v.action === 'heartbeat' && worker) {
         sql.exec('UPDATE jobs SET lease_until=? WHERE id=?', now + LEASE_MS, v.job_id);
         return Response.json({ ok: true });
       }
-      if (((v.action === 'complete' || v.action === 'fail') && worker || ['finish_generation','fail_generation'].includes(v.action)) && job) {
+      if ((v.action === 'complete' || v.action === 'fail') && worker && job) {
         // Outputs must have been uploaded by this leased job.
         const refs = v.result?.asset_ids;
         if (v.action === 'complete' && (!Array.isArray(refs) || refs.some((id: unknown) => typeof id !== 'string' || !rows('SELECT id FROM assets WHERE id=? AND job=?', id, v.job_id).length))) return bad('Invalid output assets', 400);
-        job.status = ['complete','finish_generation'].includes(v.action) ? 'completed' : 'failed';
+        job.status = v.action === 'complete' ? 'completed' : 'failed';
         if (job.status === 'completed') job.result = v.result; else job.error = v.error;
         sql.exec('UPDATE jobs SET status=?,data=? WHERE id=?', job.status, JSON.stringify(job), v.job_id);
         return Response.json(job);

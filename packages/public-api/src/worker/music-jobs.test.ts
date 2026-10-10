@@ -25,6 +25,9 @@ test('unknown inputs and invalid bounds are rejected before work',()=>{
   assert.equal(parseMusicInput({action:'replace_lyrics',asset_id:'a',idempotency_key:'k',original_text:'a',replacement_text:'b',start_seconds:5,end_seconds:4},false),null);
   assert.equal(parseMusicInput({action:'claim'},false),null);
   assert.ok(parseMusicInput({action:'claim'},true));
+  assert.equal(parseMusicInput({action:'claim_generation'},false),null);
+  assert.equal(parseMusicInput({action:'generate_song',prompt:'folk',idempotency_key:'k'},false),null);
+  assert.ok(parseMusicInput({action:'generate_song',prompt:'folk',lyrics:'[Verse]\nMorning light',idempotency_key:'k',seed:42,max_tokens:512},false));
 });
 
 test('owner-scoped assets, idempotency, cancellation, replay and lease fencing',async()=>{

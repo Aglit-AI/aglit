@@ -94,13 +94,17 @@ def execute(config, claim):
     job, token = claim['job'], claim['lease_token']; scope = {'job_id':job['job_id'],'lease_token':token}
     with tempfile.TemporaryDirectory(prefix='aglit-music-') as tmp:
         work=pathlib.Path(tmp)
-        asset=request(config,{'action':'get_asset',**scope,'asset_id':job['request']['asset_id']})
-        fmt=asset.get('format','wav');source=work/('input.'+{'midi':'mid'}.get(fmt,fmt))
-        source.write_bytes(base64.b64decode(asset.get('audio_base64') or asset['data_base64'],validate=True))
-        payload=work/'job.json';payload.write_text(json.dumps({'request':job['request'],'work':tmp,'auk_root':config['auk_root'],'source':str(source),'format':fmt,'audiveris':config.get('audiveris')}))
+        source=None;fmt=None
+        if job['request']['action'] != 'generate_song':
+            asset=request(config,{'action':'get_asset',**scope,'asset_id':job['request']['asset_id']})
+            fmt=asset.get('format','wav');source=work/('input.'+{'midi':'mid'}.get(fmt,fmt))
+            source.write_bytes(base64.b64decode(asset.get('audio_base64') or asset['data_base64'],validate=True))
+        payload=work/'job.json';payload.write_text(json.dumps({'request':job['request'],'work':tmp,'auk_root':config['auk_root'],'source':str(source) if source else None,'format':fmt,'audiveris':config.get('audiveris'),'yue2_root':config.get('yue2_root')}))
         with open(work/'model.log','wb') as log:
             score_job=job['request']['action'] in ('transcribe_notes','transcribe_score','render_score')
             command=[config['score_python'],str(pathlib.Path(__file__).with_name('score.py')),str(payload)] if score_job else [sys.executable,__file__,'--model-job',str(payload)]
+            if job['request']['action']=='generate_song':
+                command=[config['yue2_python'],str(pathlib.Path(__file__).with_name('generate.py')),str(payload)]
             process=subprocess.Popen(command,stdout=log,stderr=subprocess.STDOUT,cwd=config['auk_root'])
             started=time.monotonic()
             try:
