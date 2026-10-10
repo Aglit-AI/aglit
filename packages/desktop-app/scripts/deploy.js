@@ -551,7 +551,6 @@ const MANAGED_EMAIL_GROUP_CHECK_SCRIPT_PATH = path.join(
   'check-managed-email-groups.mjs'
 );
 const GITHUB_RELEASE_ASSET_MAX_BYTES = 2 * 1024 * 1024 * 1024;
-const DEFAULT_DEPLOY_LOCK_STALE_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_ASYNC_COMMAND_TIMEOUT_MS = 0;
 const DEFAULT_MANAGED_UI_BUILD_TIMEOUT_MS = Math.max(
   0,
@@ -1141,125 +1140,107 @@ function registerDeployLockSignalHandlers() {
   process.on('SIGTERM', () => terminate('SIGTERM'));
 }
 
-async function acquireDeployLock({ forceUnlock = false, preserveLiveOwner = false } = {}) {
+// This short synchronous guard serializes stale removal and exclusive creation
+// among updated deploy entrypoints. Legacy versions do not honor it: one release
+// owner remains required. An interrupted/unknown guard fails closed; age alone
+// never authorizes removing it.
+function tryAcquireDeployLock() {
+  const guardPath = `${DEPLOY_LOCK_PATH}.acquire`;
+  const guardOwnerPath = path.join(guardPath, `${process.pid}-${crypto.randomUUID()}.owner`);
+  let wroteGuardOwner = false;
+  fs.mkdirSync(DEPLOY_LOCK_DIR, { recursive: true });
+  try {
+    fs.mkdirSync(guardPath);
+  } catch (guardError) {
+    if (guardError?.code === 'EEXIST') return { waiting: 'initializing acquisition guard' };
+    throw guardError;
+  }
+  try {
+    fs.writeFileSync(guardOwnerPath, '', { flag: 'wx' });
+    wroteGuardOwner = true;
+    const existingLock = readDeployLock();
+    if (!existingLock && fs.existsSync(DEPLOY_LOCK_PATH)) {
+      return { waiting: 'initializing or unreadable deploy lock' };
+    }
+    if (existingLock) {
+      const lockPid = Number(existingLock.pid);
+      if (!isPositiveInteger(lockPid) || !normalizeOptionalString(existingLock.token) ||
+          existingLock.hostname !== os.hostname() ||
+          !Number.isFinite(Date.parse(existingLock.startedAt || ''))) {
+        return { waiting: 'unverified deploy ownership' };
+      }
+      const inheritedLockToken = normalizeOptionalString(process.env.AGLIT_DEPLOY_LOCK_TOKEN);
+      if (inheritedLockToken && existingLock.token === inheritedLockToken &&
+          lockPid === process.ppid && processExists(lockPid)) {
+        log(`Joined parent deploy lock owned by pid=${lockPid}.`);
+        return { acquired: true };
+      }
+      // Heavy work can finish before external rollout polling. A stale heartbeat
+      // never licenses stealing a live deployment, including explicit force flags.
+      if (processExists(lockPid)) return { waiting: `live deploy owner pid=${lockPid}` };
+      const currentLock = readDeployLock();
+      if (!currentLock || currentLock.pid !== existingLock.pid ||
+          currentLock.token !== existingLock.token ||
+          currentLock.startedAt !== existingLock.startedAt ||
+          processExists(Number(currentLock.pid))) {
+        return { waiting: 'changed deploy ownership' };
+      }
+      log(`Removing dead-owner deploy lock: ${DEPLOY_LOCK_PATH}`);
+      fs.unlinkSync(DEPLOY_LOCK_PATH);
+    }
+    const lockToken = crypto.randomUUID();
+    try {
+      writeDeployLock({
+        pid: process.pid,
+        token: lockToken,
+        platform: process.platform,
+        hostname: os.hostname(),
+        cwd: process.cwd(),
+        command: process.argv.join(' '),
+        startedAt: new Date().toISOString(),
+        heartbeatAt: new Date().toISOString(),
+      }, { exclusive: true });
+    } catch (lockError) {
+      if (lockError?.code === 'EEXIST') return { waiting: 'competing deploy ownership' };
+      throw lockError;
+    }
+    process.env.AGLIT_DEPLOY_LOCK_TOKEN = lockToken;
+    DEPLOY_LOCK_HELD = true;
+    startDeployLockHeartbeat();
+    log(`Acquired deploy lock: ${DEPLOY_LOCK_PATH}`);
+    return { acquired: true };
+  } finally {
+    if (wroteGuardOwner) {
+      try {
+        // Only this unique owner's successful unlink licenses removing the empty
+        // directory. An ENOENT loser must never remove a replacement guard.
+        fs.unlinkSync(guardOwnerPath);
+        fs.rmdirSync(guardPath);
+      } catch {}
+    }
+  }
+}
+
+async function acquireDeployLock() {
   const configuredWaitMs = Number(process.env.AGLIT_DEPLOY_LOCK_WAIT_MS ?? 7200000);
   if (!Number.isSafeInteger(configuredWaitMs) || configuredWaitMs < 0 || configuredWaitMs > 7200000) {
     throw new Error('AGLIT_DEPLOY_LOCK_WAIT_MS must be an integer from 0 to 7200000.');
   }
-  // Match the heavy-build queue's two-hour default. Zero requests an
-  // immediate fail-closed result; waiting never grants a live-owner takeover.
+  // Match the heavy-build queue's two-hour default. Zero fails immediately when
+  // occupied. Signal handlers are installed before callers enter this wait.
   const deadline = Date.now() + configuredWaitMs;
   let reportedOwner = '';
   for (;;) {
-  const staleMs = parseOptionalInt(
-    process.env.AGLIT_DEPLOY_LOCK_STALE_MS,
-    DEFAULT_DEPLOY_LOCK_STALE_MS
-  );
-  const existingLock = readDeployLock();
-  if (!existingLock && fs.existsSync(DEPLOY_LOCK_PATH)) {
-    throw new Error('Deploy lock is unreadable; refusing to overwrite unknown ownership.');
-  }
-  if (existingLock) {
-    const lockPid = Number(existingLock.pid);
-    const inheritedLockToken = normalizeOptionalString(process.env.AGLIT_DEPLOY_LOCK_TOKEN);
-    const reentrantChild = Boolean(
-      inheritedLockToken &&
-      existingLock.token === inheritedLockToken &&
-      lockPid === process.ppid &&
-      processExists(lockPid)
-    );
-    if (reentrantChild) {
-      log(`Joined parent deploy lock owned by pid=${lockPid}.`);
-      return;
+    const result = tryAcquireDeployLock();
+    if (result.acquired) return;
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting for ${result.waiting}; existing ownership was preserved.`);
     }
-    const lockStartedAtMs = Date.parse(existingLock.startedAt || '');
-    const lockHeartbeatAtMs = Date.parse(existingLock.heartbeatAt || '');
-    const lockRefMs = Number.isFinite(lockHeartbeatAtMs)
-      ? lockHeartbeatAtMs
-      : Number.isFinite(lockStartedAtMs)
-        ? lockStartedAtMs
-        : 0;
-    const lockAgeMs = lockRefMs > 0 ? Date.now() - lockRefMs : Number.POSITIVE_INFINITY;
-    const lockProcessAlive = processExists(lockPid);
-    // The build lease may be released during external rollout polling, while this
-    // lock still protects the entire deployment. A stale heartbeat is not proof
-    // that a live owner has finished. Never steal it just because it is old.
-    if (lockProcessAlive && lockPid !== process.pid) {
-      const owner = `${lockPid}:${existingLock.token || ''}`;
-      if (Date.now() >= deadline) {
-        throw new Error(`Timed out waiting for live deploy owner pid=${lockPid}; its lock was preserved.`);
-      }
-      if (owner !== reportedOwner) {
-        log(`Waiting for live deploy owner pid=${lockPid} to release its deployment lock (bounded wait ${configuredWaitMs}ms).`);
-        reportedOwner = owner;
-      }
-      await new Promise(resolve => setTimeout(resolve, Math.min(1000, deadline - Date.now())));
-      continue;
+    if (result.waiting !== reportedOwner) {
+      log(`Waiting for ${result.waiting} (bounded wait ${configuredWaitMs}ms).`);
+      reportedOwner = result.waiting;
     }
-    const lockIsStale = !lockProcessAlive || lockAgeMs > staleMs;
-
-    const allowLiveForceUnlock =
-      forceUnlock && (process.env.AGLIT_DEPLOY_FORCE_UNLOCK_LIVE || '').trim() === '1';
-
-    if ((preserveLiveOwner && lockProcessAlive) ||
-        ((!forceUnlock || !allowLiveForceUnlock) && !lockIsStale)) {
-      const lockSummary = [
-        `pid=${existingLock.pid || 'unknown'}`,
-        `startedAt=${existingLock.startedAt || 'unknown'}`,
-        `heartbeatAt=${existingLock.heartbeatAt || 'unknown'}`,
-        `host=${existingLock.hostname || 'unknown'}`,
-      ].join(', ');
-      error(`Another deploy is already running (${lockSummary}).`);
-      error(
-        forceUnlock
-          ? 'Refusing to force-unlock a live deploy. Wait for it to finish, or set AGLIT_DEPLOY_FORCE_UNLOCK_LIVE=1 if you are deliberately taking over.'
-          : 'If that process is gone, re-run with --force-unlock.'
-      );
-      process.exit(1);
-    }
-
-    // Recheck the exact stale owner immediately before removal. Another
-    // contender may have acquired the path since our first observation.
-    const currentLock = readDeployLock();
-    if (!currentLock || currentLock.pid !== existingLock.pid ||
-        currentLock.token !== existingLock.token ||
-        currentLock.startedAt !== existingLock.startedAt ||
-        processExists(Number(currentLock.pid))) {
-      continue;
-    }
-    log(
-      `Removing stale/existing deploy lock (forceUnlock=${forceUnlock ? 'yes' : 'no'}): ${DEPLOY_LOCK_PATH}`
-    );
-    try {
-      fs.rmSync(DEPLOY_LOCK_PATH, { force: true });
-    } catch {}
-  }
-
-  const lockToken = crypto.randomUUID();
-  process.env.AGLIT_DEPLOY_LOCK_TOKEN = lockToken;
-  try {
-  writeDeployLock({
-    pid: process.pid,
-    token: lockToken,
-    platform: process.platform,
-    hostname: os.hostname(),
-    cwd: process.cwd(),
-    command: process.argv.join(' '),
-    startedAt: new Date().toISOString(),
-    heartbeatAt: new Date().toISOString(),
-  }, { exclusive: true });
-  } catch (lockError) {
-    if (lockError?.code === 'EEXIST') {
-      if (Date.now() >= deadline) throw new Error('Timed out acquiring deploy lock; competing ownership was preserved.');
-      await new Promise(resolve => setTimeout(resolve, 1));
-      continue;
-    }
-    throw lockError;
-  }
-  DEPLOY_LOCK_HELD = true;
-  startDeployLockHeartbeat();
-  log(`Acquired deploy lock: ${DEPLOY_LOCK_PATH}`);
-  return;
+    await new Promise(resolve => setTimeout(resolve, Math.min(1000, Math.max(1, deadline - Date.now()))));
   }
 }
 
@@ -11395,7 +11376,7 @@ async function main() {
     prepareDeployWorkspaceDirs();
     try {
       registerDeployLockSignalHandlers();
-      await acquireDeployLock({ preserveLiveOwner: true });
+      await acquireDeployLock();
       runDeployStartupCleanup({
         args, repoRoot: REPO_ROOT, stateDir: DEPLOY_STATE_DIR,
         pruneSources: pruneCommittedSourcePayloads, log,
@@ -11483,7 +11464,6 @@ async function main() {
   const isRequired = args.includes('--required');
   const noBump = args.includes('--no-bump');
   const noPull = args.includes('--no-pull');
-  const forceUnlock = args.includes('--force-unlock');
   const skipChecks = args.includes('--skip-checks');
   if (reuseManagedFastPayload && (!managedRollout || !managedUnpackedRuntimeOnly
       || managedFullBundle || forceRebuildManaged)) {
@@ -11675,7 +11655,7 @@ async function main() {
 
   try {
     registerDeployLockSignalHandlers();
-    await acquireDeployLock({ forceUnlock });
+    await acquireDeployLock();
     runDeployStartupCleanup({
       args, repoRoot: REPO_ROOT, stateDir: DEPLOY_STATE_DIR,
       pruneSources: pruneCommittedSourcePayloads, log,
