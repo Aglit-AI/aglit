@@ -388,6 +388,20 @@ No real complete Windows release artifact was available for activation. Cold
 upgrade/product QA, actual bundle size, runtime capture and per-device timing
 remain unverified; fixture staging does not establish a successful fleet rollout.
 
+## Bounded worktree status checks
+
+Merged-worktree cleanup now asks Git to collapse untracked directories instead
+of enumerating every untracked descendant. Any untracked directory still blocks
+removal, as do tracked/staged changes. Ignored-content protection, fresh native
+activity checks and the final non-force Git removal remain unchanged.
+
+A read-only paired measurement across 153 registrations reached 22 status checks:
+full untracked enumeration took 4.164 seconds, collapsed enumeration 1.435 seconds
+(a 2.729-second reduction in that phase). Six disposable Git fixtures covered
+clean, nested untracked, ignored-only, modified, staged and deleted content.
+This measures the cleanup phase, not complete deployment or fleet latency.
+Evidence: `/private/tmp/aglit-worktree-status-validation-20261009.json`.
+
 ## Next measurements and implementation
 
 - Mac phase events identify payload creation, baseline/preflight, guest staging,
