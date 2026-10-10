@@ -21,6 +21,31 @@ import { resolveCodexNativeCommand } from './codex-native-command';
 import { nativeUserHistory, NativeUserHistory } from './codex-native-user-history';
 import { isNativeMailboxContinuation } from '../chat/native-mailbox-continuation';
 
+// Error-only launch metadata: never include arguments, environment or prompt content.
+function nativeSpawnPathMetadata(value: string) {
+  if (!path.isAbsolute(value) || value.length > 4096) {
+    return { path: null, status: 'unsupported-path' };
+  }
+  const resolved = path.resolve(value);
+  const root = path.parse(resolved).root;
+  const parts = resolved.slice(root.length).split(path.sep).filter(Boolean);
+  const components: Array<{ path: string; type?: string; code?: string }> = [];
+  let current = root;
+  for (const part of parts.slice(0, 64)) {
+    current = path.join(current, part);
+    try {
+      const stat = fs.lstatSync(current);
+      components.push({ path: current, type: stat.isDirectory() ? 'directory' :
+        stat.isSymbolicLink() ? 'symlink' : stat.isFile() ? 'file' : 'other' });
+    } catch (error) {
+      components.push({ path: current, code: typeof (error as NodeJS.ErrnoException)?.code === 'string'
+        ? (error as NodeJS.ErrnoException).code : 'unknown' });
+      break;
+    }
+  }
+  return { path: resolved, components, truncated: parts.length > 64 };
+}
+
 export interface NativeUserMailbox {
   peekNativeUserEntries(sessionId: string): PendingUserMessageEntry[];
   acknowledgeNativeUserEntry(sessionId: string, key: string, message: string): void;
@@ -763,16 +788,32 @@ export const spawnCodexNativeInvocation = (options: {
     }
   });
   const nativeCommand = resolveCodexNativeCommand(options.command, options.args, options.env);
-  const child = spawn(
-    nativeCommand.command,
-    nativeCommand.args,
-    withWindowsHideSpawn({
-      cwd: options.cwd,
-      env: nativeCommand.env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      detached: process.platform !== 'win32',
-    })
-  );
+  let child: ReturnType<typeof spawn>;
+  try {
+    child = spawn(
+      nativeCommand.command,
+      nativeCommand.args,
+      withWindowsHideSpawn({
+        cwd: options.cwd,
+        env: nativeCommand.env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        detached: process.platform !== 'win32',
+      })
+    );
+  } catch (error) {
+    try {
+      const failure = error as NodeJS.ErrnoException;
+      console.error('[CodexNativeSpawnFailure]', JSON.stringify({
+        code: typeof failure?.code === 'string' ? failure.code : null,
+        syscall: typeof failure?.syscall === 'string' ? failure.syscall : null,
+        executable: nativeSpawnPathMetadata(nativeCommand.command),
+        cwd: nativeSpawnPathMetadata(options.cwd),
+      }));
+    } catch {
+      // Diagnostics must never replace the original launch error.
+    }
+    throw error;
+  }
   const nativeStdin = child.stdin;
   const nativeStdout = child.stdout;
   const nativeStderr = child.stderr;
