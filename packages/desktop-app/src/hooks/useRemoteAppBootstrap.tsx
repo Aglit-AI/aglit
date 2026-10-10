@@ -3307,10 +3307,15 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const openNormalSignIn = useCallback(() => {
     window.location.assign(buildRemoteOAuthRecoveryLoginUrl(window.location.href));
   }, []);
+  const resetAuthFailure = useCallback(() => {
+    rootPublicDevicesAuthMissingRef.current = false;
+    invalidateRemoteUserDeviceListCache();
+  }, []);
   const { onRetry: handleRetry, retryLabel } = useRemoteAuthRecoveryAction({
     hasOAuthCallbackFailed,
     openNormalSignIn,
     runAuthCheck,
+    resetAuthFailure,
     setIsInitializing,
     setIsRemoteScopeSwitching,
   });
