@@ -18,10 +18,17 @@ are denied. Unknown inputs and unsupported voices fail before namespace access. 
 only `realtimeVoice` and `canManage`, with private no-store caching, never update attribution.
 The existing public team access action allowlist does not expose the private RPC.
 
-This is source API groundwork, not yet a usable team setting. Shared web/mobile controls and
-preference forwarding remain unfinished. Direct fixtures exercise the real HTTP handler, private
+The shared Home team Access settings contain a Team voice panel, keyed by the authorized team ID.
+Accepted members see the preference read-only; administrators can explicitly save a named voice or
+choose No team override to persist null. Closing or switching teams discards unsaved drafts;
+aborted read/write responses do not update the unmounted control. Save errors preserve the draft.
+The UI uses the generated client and does not write employee settings or version history.
+
+Team preference forwarding remains unfinished, so this source setting does not yet change calls.
+Direct fixtures exercise the real HTTP handler, private
 RPC and state methods using in-memory storage and an authenticated-principal seam; they do not prove
 real consolidated authentication, live storage, 390px product rendering or gateway audio acceptance.
+The UI callback fixture uses injected client/state seams, not a rendered React product surface.
 
 ```mermaid
 sequenceDiagram
@@ -51,8 +58,8 @@ option; they are never silently replaced. Unsupported values cannot be saved by 
 
 Managed/source-owned employees retain the existing read-only policy in both UI and backend.
 This panel does not create team-level persistence or override source-managed preferences.
-Team-default preference editing, actual responsive product proof and authenticated audio/gender
-acceptance remain separate unfinished criteria. Named catalog options do not prove audible
+Team-default editing source is described above; preference forwarding, actual responsive product
+proof and authenticated audio/gender acceptance remain unfinished. Named catalog options do not prove audible
 provider support or a gender assessment.
 
 Employee voice gender is canonical configuration (`ProviderModelSettings.voiceGender`), not a name heuristic. Workspace assistant defaults retain their declared gender explicitly. `realtimeVoice` is an explicit OAuth voice override. The shared selector preserves supported explicit preferences before gender defaults, migrates the two code-owned Cartesia presets, and uses the neutral default for missing configuration. Unsupported explicit preferences fail before microphone capture rather than being silently replaced.
