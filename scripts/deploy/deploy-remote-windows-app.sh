@@ -782,7 +782,7 @@ if [[ "$RUNTIME_TARGET" == "host" ]]; then
     node -e 'const args = process.argv.slice(1); process.stdout.write(JSON.stringify(args));' -- "${host_runtime_args[@]}"
   )"
   HOST_RUNTIME_ARG_JSON_B64="$(printf '%s' "$HOST_RUNTIME_ARG_JSON" | base64 | tr -d '\n')"
-  run_timed "run-host-runtime-installer" run_ssh "powershell -NoProfile -Command \"\$json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$(printf '%s' "$HOST_RUNTIME_ARG_JSON_B64")')); \$argList = ConvertFrom-Json \$json; & powershell.exe @argList; exit \$LASTEXITCODE\""
+  run_timed "run-host-runtime-installer" "${SSH_CMD[@]}" "powershell -NoProfile -Command \"\$json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$(printf '%s' "$HOST_RUNTIME_ARG_JSON_B64")')); \$argList = ConvertFrom-Json \$json; & powershell.exe @argList; exit \$LASTEXITCODE\""
   if [[ -n "$MANAGED_DEVICE_ID" ]]; then
     if ! public_remote_access_health_ready "$MANAGED_DEVICE_ID"; then
       echo "Managed Windows public alias did not become healthy for host runtime $MANAGED_DEVICE_ID." >&2
