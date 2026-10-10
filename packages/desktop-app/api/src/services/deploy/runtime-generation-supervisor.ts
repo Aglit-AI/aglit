@@ -2115,6 +2115,8 @@ export class RuntimeGenerationSupervisor {
   private activeHealthMonitorTimer: NodeJS.Timeout | null = null;
   private activeHealthMonitorInFlight = false;
   private reapPromise: Promise<void> | null = null;
+  private reapForceRequested = false;
+  private reapForceActive = false;
   private activeRecoveryPromise: Promise<void> | null = null;
   private promotionInFlightGenerationId: string | null = null;
   private readonly generationHealthChecks = new Map<string, Promise<RuntimeHealth>>();
@@ -7173,11 +7175,28 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private reapDrainedGenerations(force = false): Promise<void> {
+    // A force caller must await a forced pass, even when an ordinary pass owns
+    // the single flight. Concurrent requests share that pass instead of losing
+    // their stronger intent or running destructive passes in parallel.
+    if (force && !this.reapForceActive) this.reapForceRequested = true;
     if (this.reapPromise) {
       return this.reapPromise;
     }
-    this.reapPromise = this.reapDrainedGenerationsOnce(force).finally(() => {
-      this.reapPromise = null;
+    this.reapPromise = Promise.resolve().then(async () => {
+      try {
+        do {
+          const forcePass = this.reapForceRequested;
+          this.reapForceRequested = false;
+          this.reapForceActive = forcePass;
+          await this.reapDrainedGenerationsOnce(forcePass);
+          this.reapForceActive = false;
+        } while (this.reapForceRequested);
+      } finally {
+        // A failed pass rejects every waiter; no caller receives false success.
+        this.reapForceRequested = false;
+        this.reapForceActive = false;
+        this.reapPromise = null;
+      }
     });
     return this.reapPromise;
   }
