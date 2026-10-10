@@ -202,4 +202,11 @@ Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run build:ui
 Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run prepare:runtime')
 
 Set-Location $desktopAppRoot
+# build:api writes an intermediate identity. Stamp only after Electron, UI and
+# standalone resources are finalized so the packaged manifest describes them.
+Invoke-Checked node scripts\write-build-info.js
 Invoke-CheckedCmd ($buildEnv + 'node scripts\run-electron-builder-with-retry.js --config electron-builder.config.cjs -- --win')
+if ($frozenRequested) {
+  Invoke-Checked node (Join-Path $repoRoot 'scripts\deploy\managed-windows-full-bundle.cjs') `
+    (Join-Path $env:AGLIT_RELEASE_DIR 'win-unpacked') $ExpectedSourceCommit
+}

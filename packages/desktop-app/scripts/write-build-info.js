@@ -108,7 +108,9 @@ const collectRuntimeBuildFiles = () => {
       const childPath = path.join(relativePath, entry.name);
       if (entry.isDirectory()) {
         visit(childPath);
-      } else if (entry.isFile()) {
+      } else if (entry.isFile() && !/\.test\./.test(entry.name)) {
+        // Match electron-builder's !**/*.test.* exclusion. Development fixtures
+        // are not packaged runtime bytes and must not enter its build identity.
         files.push(childPath);
       }
     }
