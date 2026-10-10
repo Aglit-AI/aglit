@@ -2855,6 +2855,7 @@ export class TaskTool extends BaseTool {
   ): Promise<CallToolResult> {
     const activeRuns = await container.resolve(DurableTaskRuntimeStore).listActive(500);
     const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const tasks = await this.taskService.getTasksForCapacity(activeRuns.map(run => run.taskId), scopedWorkspaceId);
     const visibleRuns: Array<{
       taskId: string;
       name: string;
@@ -2864,7 +2865,7 @@ export class TaskTool extends BaseTool {
       sessionId?: string;
     }> = [];
     for (const run of activeRuns) {
-      const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
+      const task = tasks.get(run.taskId);
       if (
         !task ||
         (context?.agentId && getConfiguredTaskAgentId(task) !== context.agentId)
@@ -2884,8 +2885,11 @@ export class TaskTool extends BaseTool {
     const runningCount = visibleRuns.filter(run => run.state === 'running').length;
     const activeCount = startingCount + runningCount;
     const capacity = getAutomaticProviderCapacity('task-scheduler');
-    const shouldQueueNewTasks = false;
-    const advisory = `${activeCount} task runs are starting or running. There is no configured task-provider slot limit; this read-only snapshot does not reserve a run.`;
+    const finiteCapacity = Number.isFinite(capacity.maxConcurrent);
+    const shouldQueueNewTasks = finiteCapacity && capacity.availableSlots <= 0;
+    const advisory = `${activeCount} task runs are starting or running. ${finiteCapacity
+      ? `${capacity.availableSlots} task-provider slots are currently available (limit ${capacity.maxConcurrent}).`
+      : 'There is no configured task-provider slot limit;'} This read-only snapshot does not reserve a run.`;
 
     return this.createSuccessResult(
       {
