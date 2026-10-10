@@ -4127,7 +4127,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   $scheduledTaskAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$startupRunnerPath`""
   $scheduledTaskLogonTrigger = New-ScheduledTaskTrigger -AtLogOn -User $runtimeUserName
   $scheduledTaskWatchdogTrigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(1)) -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration (New-TimeSpan -Days 3650)
-  $scheduledTaskPrincipal = New-ScheduledTaskPrincipal -UserId $runtimeUserName -LogonType Interactive -RunLevel Highest
+  # Elevated Electron can fail Windows Graphics Capture with E_ACCESSDENIED.
+  $scheduledTaskPrincipal = New-ScheduledTaskPrincipal -UserId $runtimeUserName -LogonType Interactive -RunLevel Limited
   $scheduledTaskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
   Register-ScheduledTask -TaskName $scheduledTaskName -Action $scheduledTaskAction -Trigger @($scheduledTaskLogonTrigger, $scheduledTaskWatchdogTrigger) -Principal $scheduledTaskPrincipal -Settings $scheduledTaskSettings -Force | Out-Null
   $bridgePath = Join-Path $startupDir 'Bridge To User.cmd'

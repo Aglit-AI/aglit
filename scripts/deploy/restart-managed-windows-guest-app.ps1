@@ -181,7 +181,8 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ArgumentList $WaitSe
     throw "No managed Windows startup launcher found under $startupDir"
   }
   $taskTrigger = New-ScheduledTaskTrigger -AtLogOn -User $interactiveUserId
-  $taskPrincipal = New-ScheduledTaskPrincipal -UserId $interactiveUserId -LogonType Interactive -RunLevel Highest
+  # Preserve the normal interactive token required by Windows Graphics Capture.
+  $taskPrincipal = New-ScheduledTaskPrincipal -UserId $interactiveUserId -LogonType Interactive -RunLevel Limited
   $taskSettings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries `
