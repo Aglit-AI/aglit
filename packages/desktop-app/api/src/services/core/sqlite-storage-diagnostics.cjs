@@ -1,12 +1,45 @@
 'use strict';
 
+// Bounded best-effort artifact delivery bypasses packaged console log filtering. Only
+// sanitized events reach this sink; failures/drop limits must not affect storage.
+function createArtifactSink(name, logDirectory) {
+  let queue = Promise.resolve();
+  let pending = 0;
+  return event => {
+    if (pending >= 64) return;
+    const line = JSON.stringify(event) + '\n';
+    pending += 1;
+    queue = queue.then(async () => {
+      const fs = require('node:fs/promises');
+      const path = require('node:path');
+      let directory = typeof logDirectory === 'function' ? logDirectory() : logDirectory;
+      if (!directory) {
+        const data = require('node:worker_threads').workerData;
+        if (typeof data?.databasePath === 'string') directory = path.join(path.dirname(data.databasePath), 'logs');
+      }
+      if (!directory) return;
+      await fs.mkdir(directory, { recursive: true });
+      const file = path.join(directory, name);
+      let size = 0;
+      try { size = (await fs.stat(file)).size; } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      if (size + Buffer.byteLength(line) > 256 * 1024) {
+        try { await fs.unlink(file + '.previous'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+        try { await fs.rename(file, file + '.previous'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      }
+      await fs.appendFile(file, line, { encoding: 'utf8', mode: 0o600 });
+    }).catch(() => undefined).finally(() => { pending -= 1; });
+  };
+}
+
 // Explicitly enabled operation metadata only. Never log keys, values, SQL, errors or paths.
 module.exports = function createStorageDiagnostics({
   enabled = process.env.AGLIT_STORAGE_DIAGNOSTICS === '1',
   now = () => require('node:perf_hooks').performance.now(),
-  emit = event => console.warn('[SqliteStorageFlight]', JSON.stringify(event)),
+  emit,
+  logDirectory,
 } = {}) {
   if (!enabled) return execute => execute;
+  emit ||= createArtifactSink('storage-worker-flight.jsonl', logDirectory);
   const operations = new Set(['get', 'put', 'delete', 'list', 'entries', 'health',
     'watch', 'task-list', 'task-discovery', 'task-runtime', 'email-routing']);
   const categories = new Set(['tasks', 'task-runs', 'deploy', 'system-settings',
@@ -46,9 +79,11 @@ module.exports = function createStorageDiagnostics({
 module.exports.createBackendDiagnostics = function createBackendDiagnostics({
   enabled = process.env.AGLIT_STORAGE_DIAGNOSTICS === '1',
   now = () => require('node:perf_hooks').performance.now(),
-  emit = event => console.warn('[SqliteStorageBoundary]', JSON.stringify(event)),
+  emit,
+  logDirectory,
 } = {}) {
   if (!enabled) return { begin: () => null, projectEntries: (_namespace, _rows, execute) => execute() };
+  emit ||= createArtifactSink('storage-main-boundary.jsonl', logDirectory);
   const operations = new Set(['get', 'put', 'delete', 'list', 'entries', 'health', 'watch',
     'task-list', 'task-discovery', 'task-runtime', 'email-routing']);
   const categories = new Set(['tasks', 'task-runs', 'deploy', 'system-settings', 'settings',
