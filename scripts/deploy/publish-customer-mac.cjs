@@ -22,7 +22,7 @@ async function publishCustomerMac(options) {
     const result = spawnSync(program, args, { encoding: 'utf8', timeout: 120000 });
     if (result.error || result.status !== 0) throw new Error('Customer installer verification failed: ' + program);
   }
-  const staged = await stageR2CustomerRelease({ releaseDir: options['release-dir'], sourceCommit: options.source });
+  const staged = await stageR2CustomerRelease({ releaseDir: options['release-dir'], sourceCommit: options.source, version: options.version });
   return await staged.publish();
 }
 

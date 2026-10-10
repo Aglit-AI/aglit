@@ -70,12 +70,12 @@ async function stageR2DesktopRelease({ releaseDir, version, platform = process.p
   };
 }
 // Customer installers never share the fleet prefix or mutable asset paths.
-async function stageR2CustomerRelease({ releaseDir, sourceCommit, putObject, getObject, chunkSize = 16 * 1024 * 1024 }) {
+async function stageR2CustomerRelease({ releaseDir, sourceCommit, version, putObject, getObject, chunkSize = 16 * 1024 * 1024 }) {
   const { validate } = require('./package-customer-mac.cjs');
   const schema = require('./customer-installer-manifest.schema.json');
   const manifest = validate(schema, JSON.parse(fs.readFileSync(path.join(releaseDir, 'customer-installer.json'), 'utf8')));
   const stem = `Aglit.Customer-${manifest.version}-mac-arm64`;
-  if (manifest.sourceCommit !== sourceCommit || manifest.fileName !== `${stem}.dmg`) throw new Error('Customer source or filename mismatch');
+  if (manifest.sourceCommit !== sourceCommit || manifest.version !== version || manifest.fileName !== `${stem}.dmg`) throw new Error('Customer source, version or filename mismatch');
   if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0 || chunkSize > 64 * 1024 * 1024) throw new Error('Invalid upload chunk size');
   const names = [`${stem}.dmg`, `${stem}.zip`, `${stem}.zip.blockmap`, 'latest-mac.yml', 'customer-installer.json', 'SHA256SUMS'];
   const sumsText = fs.readFileSync(path.join(releaseDir, 'SHA256SUMS'), 'utf8');
