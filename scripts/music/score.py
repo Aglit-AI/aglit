@@ -12,6 +12,8 @@ def read_xml(path):
         raw=re.sub(br'<!DOCTYPE[^>]*>',b'',raw)
     root=ET.fromstring(raw)
     if root.tag not in ('score-partwise','score-timewise'): raise ValueError('Expected MusicXML score')
+    if any(element.tag.rsplit('}',1)[-1] in ('credit-image','image','include') or any(key.rsplit('}',1)[-1] in ('href','src','source') for key in element.attrib) for element in root.iter()):
+        raise ValueError('Score external resources are not supported')
     if len(list(root.iter('note')))>20000: raise ValueError('Score exceeds 20000 notes')
     path.write_bytes(raw)
     return root
@@ -29,6 +31,11 @@ def run(payload):
     xml=work/'score.musicxml';midi=work/'score.mid'
     if job['action']=='transcribe_notes':
         if fmt!='wav': raise ValueError('Note transcription requires WAV')
+        import soundfile as sf, numpy as np
+        audio,sr=sf.read(source,dtype='float32',always_2d=True)
+        if not np.isfinite(audio).all() or not 0<len(audio)/sr<=300 or audio.shape[1]>2 or not 8000<=sr<=96000:
+            raise ValueError('Audio must be finite mono/stereo, 8–96 kHz and at most five minutes')
+        del audio
         from basic_pitch.inference import predict
         _,data,events=predict(source,midi_tempo=job.get('tempo',120))
         data.write(str(midi))
@@ -41,6 +48,8 @@ def run(payload):
             import pypdf
             doc=pypdf.PdfReader(source)
             if len(doc.pages)>8 or doc.is_encrypted: raise ValueError('Scanned scores must be unencrypted and at most eight pages')
+            if any(not (0<float(page.mediabox.width)<=1200 and 0<float(page.mediabox.height)<=1200) for page in doc.pages):
+                raise ValueError('Scanned score pages exceed supported dimensions')
         else:
             from PIL import Image
             with Image.open(source) as im:
