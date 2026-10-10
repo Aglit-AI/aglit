@@ -13,11 +13,17 @@ async function tool(args,expectError=false){
 }
 async function step(name,fn){if(evidence.steps[name])return evidence.steps[name];console.log('START',name);const value=await fn();evidence.steps[name]=value;persist();console.log('PASS',name);return value;}
 async function job(name,args){
- const submitted=await step(name+'_submitted',()=>tool({...args,idempotency_key:evidence.run_id+'-'+name}));
+ const submitted=await step(name+'_submitted',()=>tool({...args,idempotency_key:evidence.run_id+'-'+name+(name==='generation'&&evidence.generation_retry?'-retry-'+evidence.generation_retry:'')}));
  return step(name,async()=>{const deadline=Date.now()+11*60000;let previous='';while(Date.now()<deadline){const j=await tool({action:'get_job',job_id:submitted.job_id});if(j.status!==previous){console.log(name,j.status);previous=j.status;}if(j.status==='completed')return j;if(['failed','cancelled'].includes(j.status))throw Error(name+': '+JSON.stringify(j));await sleep(5000);}throw Error(name+' timed out');});
 }
 async function assets(name,result){return step(name,async()=>{const outputs=[];for(const asset_id of result.asset_ids){const a=await tool({action:'get_asset',asset_id});const r=await fetch('http://127.0.0.1:49117/session-assets/read',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({reference:a.asset_url,agentId:'aglit-joe-agent',sessionId:evidence.session_id})});assert.equal(r.status,200);assert.equal(r.headers.get('content-type')?.split(';')[0],a.mime);const bytes=Buffer.from(await r.arrayBuffer());assert.ok(bytes.length>20);const signatures={pdf:'%PDF-',midi:'MThd',wav:'RIFF'};if(signatures[a.format])assert.equal(bytes.subarray(0,signatures[a.format].length).toString(),signatures[a.format]);outputs.push({...a,bytes:bytes.length});}return outputs;});}
 (async()=>{
+ if(process.argv.includes('--retry-failed-generation')){
+  const prior=evidence.steps.generation_submitted;assert.ok(prior,'No prior generation to inspect');
+  const failed=await tool({action:'get_job',job_id:prior.job_id});assert.equal(failed.status,'failed','Only an inspected failed generation can be retried');
+  evidence.previous_generation_attempts??=[];evidence.previous_generation_attempts.push(failed);evidence.generation_retry=(evidence.generation_retry??0)+1;
+  delete evidence.steps.generation_submitted;delete evidence.steps.generation;delete evidence.steps.generation_audio_urls;persist();
+ }
  await step('capabilities',()=>tool({action:'capabilities'}));
  await step('unknown_input_rejected',async()=>{await tool({action:'capabilities',owner_id:'forbidden'},true);return {passed:true};});
  const score=await step('score_import',()=>tool({action:'import_score',score_path:config.score_path,format:'musicxml'}));
