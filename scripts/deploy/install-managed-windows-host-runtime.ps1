@@ -8,11 +8,14 @@ param(
   [switch]$UnpackedRuntimeOnly,
   [switch]$FullAppBundle,
   [string]$FullAppReceiptSha256 = '',
+  [string]$RuntimeReadinessScriptPath = '',
+  [string]$ManagedRuntimeConfigurationBase64 = '',
   [switch]$DeferLaunch,
   [int]$HealthWaitSeconds = 90
 )
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 
 function Write-JsonResult {
   param([hashtable]$Value)
@@ -222,6 +225,15 @@ function Assert-ManagedCompleteWindowsAppPayload {
 if ($FullAppBundle -and ($UnpackedRuntimeOnly -or $FullAppReceiptSha256 -cnotmatch '^[a-f0-9]{64}$')) {
   throw 'FullAppBundle requires its exact receipt hash and no runtime-only mode.'
 }
+if ([string]::IsNullOrWhiteSpace($RuntimeReadinessScriptPath) -or [string]::IsNullOrWhiteSpace($ManagedRuntimeConfigurationBase64)) {
+  throw 'Use deploy-remote-windows-app.sh to supply the readiness helper and reviewed device/team configuration. No install was performed.'
+}
+$runtimeConfiguration = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($ManagedRuntimeConfigurationBase64)) | ConvertFrom-Json
+if ([string]::IsNullOrWhiteSpace($ManagedDeviceId) -or $runtimeConfiguration.deviceId -cne $ManagedDeviceId -or
+    $runtimeConfiguration.deviceName -cne $ManagedDeviceName -or
+    $ManagedWorkspaceIds -cne $runtimeConfiguration.workspaceId) {
+  throw 'Installer target does not match the reviewed runtime/team configuration.'
+}
 $payloadRoot = Resolve-PayloadRoot -Source $HostSource
 if ($FullAppBundle) {
   $fullReceipt = Assert-ManagedCompleteWindowsAppPayload -Root $payloadRoot -ExpectedReceiptSha256 $FullAppReceiptSha256
@@ -233,6 +245,16 @@ $userDataRoot = Join-Path $env:APPDATA 'Aglit AI'
 $startupDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'
 $startupScriptPath = Join-Path $startupDir 'Start Aglit AI Prod.ps1'
 $appExe = Join-Path $targetRoot 'Aglit AI.exe'
+
+# Reject stale workspace/team artifacts before stopping an existing runtime.
+$incomingResources = if (Test-Path -LiteralPath (Join-Path $payloadRoot 'resources')) { Join-Path $payloadRoot 'resources' } else { $payloadRoot }
+$validationNode = Join-Path $incomingResources 'app.asar.unpacked\dist-electron\runtime\node.exe'
+if (-not (Test-Path -LiteralPath $validationNode)) { $validationNode = Join-Path $resourcesRoot 'app.asar.unpacked\dist-electron\runtime\node.exe' }
+if (-not (Test-Path -LiteralPath $validationNode) -or -not (Test-Path -LiteralPath $RuntimeReadinessScriptPath)) {
+  throw 'Bundled Node and the managed readiness helper are required before installation.'
+}
+& $validationNode $RuntimeReadinessScriptPath payload $incomingResources $ManagedRuntimeConfigurationBase64
+if ($LASTEXITCODE -ne 0) { throw 'Workspace/team payload validation failed; existing runtime preserved.' }
 
 Stop-AglitRuntime
 New-Item -ItemType Directory -Path $targetRoot, $resourcesRoot, $userDataRoot, $startupDir -Force | Out-Null
@@ -280,6 +302,19 @@ if ($FullAppBundle) {
 if (-not (Test-Path -LiteralPath $appExe)) {
   throw "Managed host runtime is missing Aglit AI.exe at $appExe; cold installs require -FullAppBundle."
 }
+
+$runtimeNode = Join-Path $resourcesRoot 'app.asar.unpacked\dist-electron\runtime\node.exe'
+& $runtimeNode $RuntimeReadinessScriptPath configure $resourcesRoot $ManagedRuntimeConfigurationBase64
+if ($LASTEXITCODE -ne 0) { throw 'Canonical bundled workspace/team configuration failed.' }
+$verificationRoot = Join-Path $userDataRoot 'managed-bootstrap'
+New-Item -ItemType Directory -Path $verificationRoot -Force | Out-Null
+$installedReadinessScript = Join-Path $verificationRoot 'managed-windows-host-readiness.cjs'
+Copy-Item -LiteralPath $RuntimeReadinessScriptPath -Destination $installedReadinessScript -Force
+$verificationScript = Join-Path $verificationRoot 'verify-runtime.ps1'
+[IO.File]::WriteAllText($verificationScript, @"
+& '$($runtimeNode.Replace("'", "''"))' '$($installedReadinessScript.Replace("'", "''"))' runtime '$($resourcesRoot.Replace("'", "''"))' '$ManagedRuntimeConfigurationBase64'
+exit `$LASTEXITCODE
+"@, (New-Object Text.UTF8Encoding($false)))
 
 if (-not [string]::IsNullOrWhiteSpace($ManagedDevicePrivateKeyBase64)) {
   [IO.File]::WriteAllBytes(
@@ -345,6 +380,8 @@ if ($DeferLaunch) {
     targetRoot = $targetRoot
     appExe = $appExe
     managedDeviceId = $ManagedDeviceId
+    bootstrapComplete = $false
+    readinessCommand = $verificationScript
   }
   return
 }
@@ -352,16 +389,27 @@ if ($DeferLaunch) {
 Start-ScheduledTask -TaskName 'Aglit AI Prod Startup'
 $health = Wait-Health -TimeoutSeconds $HealthWaitSeconds
 
+$readiness = $null
+if ($health.ok) {
+  $readinessOutput = & $runtimeNode $RuntimeReadinessScriptPath runtime $resourcesRoot $ManagedRuntimeConfigurationBase64
+  $readinessExit = $LASTEXITCODE
+  try { $readiness = ($readinessOutput -join "`n") | ConvertFrom-Json } catch { $readinessExit = 1 }
+} else { $readinessExit = 1 }
+
 Write-JsonResult @{
-  status = if ($health.ok) { 'ok' } else { 'failed' }
+  status = if ($health.ok -and $readinessExit -eq 0) { 'runtime-ready' } else { 'blocked' }
   runtimeTarget = 'host'
   targetRoot = $targetRoot
   appExe = $appExe
   managedDeviceId = $ManagedDeviceId
   healthReady = [bool]$health.ok
   health = $health
+  readiness = $readiness
+  consoleAcceptance = 'not-verified'
+  bootstrapComplete = $false
+  readinessCommand = $verificationScript
 }
 
-if (-not $health.ok) {
+if (-not $health.ok -or $readinessExit -ne 0) {
   exit 1
 }

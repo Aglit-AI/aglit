@@ -34,6 +34,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-device-registry.json"
 REMOTE_INSTALL_SCRIPT="$ROOT_DIR/scripts/deploy/install-managed-windows-app.ps1"
 REMOTE_HOST_RUNTIME_INSTALL_SCRIPT="$ROOT_DIR/scripts/deploy/install-managed-windows-host-runtime.ps1"
+REMOTE_HOST_READINESS_SCRIPT="$ROOT_DIR/scripts/deploy/managed-windows-host-readiness.cjs"
 REMOTE_HOST_RUNNER_SCRIPT="$ROOT_DIR/scripts/deploy/run-managed-windows-install-host.ps1"
 REMOTE_HOST_SSH_SCRIPT="$ROOT_DIR/scripts/deploy/ensure-managed-windows-host-ssh.ps1"
 HOST_ID=""
@@ -543,6 +544,13 @@ MANAGED_DEVICE_ID="$(
 MANAGED_DEVICE_NAME="$(
   printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(data.managedDeviceName || "");'
 )"
+MANAGED_RUNTIME_CONFIGURATION_BASE64=""
+if [[ "$RUNTIME_TARGET" == "host" ]]; then
+  # A missing/ambiguous team or stale signing-key roster blocks before uploads,
+  # identity writes, or stopping the existing runtime. This never publishes a gateway.
+  MANAGED_RUNTIME_CONFIGURATION_BASE64="$(node "$REMOTE_HOST_READINESS_SCRIPT" configuration \
+    "$MANAGED_DEVICE_REGISTRY_PATH" "$ROOT_DIR/packages/public-api/src/worker/generated-enterprise-workspaces.json" "$MANAGED_DEVICE_ID")"
+fi
 MANAGED_WORKSPACE_IDS="$(
   printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(Array.isArray(data.managedWorkspaceIds) ? data.managedWorkspaceIds.filter(Boolean).join(",") : "");'
 )"
@@ -741,12 +749,16 @@ if [[ "$RUNTIME_TARGET" == "host" ]]; then
   fi
   echo "Uploading managed Windows host-runtime installer to ${SSH_HOST}:${HOST_RUNTIME_INSTALL_SCRIPT_PATH}"
   run_timed "upload-host-runtime-installer" run_scp "$REMOTE_HOST_RUNTIME_INSTALL_SCRIPT" "${SSH_HOST}:${HOST_RUNTIME_INSTALL_SCRIPT_SCP_PATH}"
+  HOST_RUNTIME_READINESS_SCRIPT_PATH="${REMOTE_HOME_WINDOWS}\\managed-windows-host-readiness.cjs"
+  run_timed "upload-host-runtime-readiness" run_scp "$REMOTE_HOST_READINESS_SCRIPT" "${SSH_HOST}:$(to_scp_remote_path "$HOST_RUNTIME_READINESS_SCRIPT_PATH")"
   host_runtime_args=(
     "-ExecutionPolicy" "Bypass"
     "-NoProfile"
     "-File" "${HOST_RUNTIME_INSTALL_SCRIPT_PATH//\\/\\\\}"
     "-HostSource" "${HOST_STAGING_PATH//\\/\\\\}"
     "-HealthWaitSeconds" "$GUEST_HEALTH_WAIT_SECONDS"
+    "-RuntimeReadinessScriptPath" "${HOST_RUNTIME_READINESS_SCRIPT_PATH//\\/\\\\}"
+    "-ManagedRuntimeConfigurationBase64" "$MANAGED_RUNTIME_CONFIGURATION_BASE64"
   )
   if [[ -n "$MANAGED_DEVICE_ID" ]]; then
     host_runtime_args+=("-ManagedDeviceId" "$MANAGED_DEVICE_ID")
@@ -770,7 +782,7 @@ if [[ "$RUNTIME_TARGET" == "host" ]]; then
     node -e 'const args = process.argv.slice(1); process.stdout.write(JSON.stringify(args));' -- "${host_runtime_args[@]}"
   )"
   HOST_RUNTIME_ARG_JSON_B64="$(printf '%s' "$HOST_RUNTIME_ARG_JSON" | base64 | tr -d '\n')"
-  run_timed "run-host-runtime-installer" run_ssh "powershell -NoProfile -Command \"\$json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$(printf '%s' "$HOST_RUNTIME_ARG_JSON_B64")')); \$argList = ConvertFrom-Json \$json; & powershell.exe @argList\""
+  run_timed "run-host-runtime-installer" run_ssh "powershell -NoProfile -Command \"\$json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$(printf '%s' "$HOST_RUNTIME_ARG_JSON_B64")')); \$argList = ConvertFrom-Json \$json; & powershell.exe @argList; exit \$LASTEXITCODE\""
   if [[ -n "$MANAGED_DEVICE_ID" ]]; then
     if ! public_remote_access_health_ready "$MANAGED_DEVICE_ID"; then
       echo "Managed Windows public alias did not become healthy for host runtime $MANAGED_DEVICE_ID." >&2
@@ -778,7 +790,7 @@ if [[ "$RUNTIME_TARGET" == "host" ]]; then
     fi
   fi
   log_timing "windows-host-runtime-deploy-total" "$DEPLOY_STARTED_AT"
-  echo "Managed Windows host-runtime deploy finished via ${SSH_HOST}"
+  echo "Managed Windows native runtime checks passed via ${SSH_HOST}. Authenticated Console team grouping and a real chat/tool still require acceptance before bootstrap is complete."
   exit 0
 fi
 
