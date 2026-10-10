@@ -26,7 +26,6 @@ import { resolveToolDetailExecution } from './shared/toolDetailExecution';
 import {
   AppOpenRequestPreview,
   AppOpenResponsePreview,
-  AppViewPreview,
   BrowserCheckDownloadProgressPreview,
   BrowserDownloadPreview,
   BrowserJavaScriptPreview,
@@ -38,6 +37,8 @@ import {
   TerminalSessionListPreview,
   getLanguageFromPath,
 } from './tool-previews';
+import { BrowserActionPreview } from './tool-previews/BrowserActionPreview';
+import { EmployeeActionPreview } from './tool-previews/EmployeeActionPreview';
 import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
 import {
@@ -237,6 +238,7 @@ import {
   isTaskAssignment,
 } from './tools/response/system/TaskAssignmentPreview';
 import { extractTypedOutput } from './tools/shared';
+import { TaskMessagePreview, isTaskMessage } from './tools/response/system/TaskMessagePreview';
 import { useVisibleFilePreviewExecution } from './useVisibleFilePreviewExecution';
 import {
   computeClickOverlay,
@@ -1011,6 +1013,10 @@ function FormattedToolRequestAndResponseComponent({
       />
     );
   }
+  if (isTaskMessage(execution)) {
+    return <TaskMessagePreview args={args} result={result}
+      _meta={componentPreviewMeta} isError={execution.isError} />;
+  }
   // Persisted histories can contain retired tool identifiers.
   switch (typedToolId as TypedToolId | 'p1_custom') {
     // Consolidated File Tool (p1_file with action parameter)
@@ -1153,10 +1159,11 @@ function FormattedToolRequestAndResponseComponent({
         toTrimmedString(resultTerminalMeta?.terminalSessionId) ??
         previewStreamId ??
         soleTerminalPreviewStreamId;
-      const typedTerminalOutput = extractTypedOutput<{ output?: string; processStatus?: string }>(
-        result,
-        componentPreviewMeta
-      );
+      const typedTerminalOutput = extractTypedOutput<{
+        output?: string;
+        processStatus?: string;
+        outputUnchanged?: boolean;
+      }>(result, componentPreviewMeta);
       // The structured result is the only terminal-content contract. Transport Markdown is for
       // the model/audit trail and must never become the user-facing terminal preview body.
       const terminalOutput =
@@ -1205,6 +1212,7 @@ function FormattedToolRequestAndResponseComponent({
           action={action}
           command={executedCommand}
           output={terminalOutput}
+          outputUnchanged={typedTerminalOutput?.outputUnchanged === true}
           status={typedTerminalOutput?.processStatus}
           terminalLabel={terminalLabel}
           sessions={terminalSessions}
@@ -1362,31 +1370,16 @@ function FormattedToolRequestAndResponseComponent({
             previewFrame && typeof previewFrame.path === 'string'
               ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
               : extractScreenshotUrl(result, previewMeta);
-          if (frameSrc) {
-            return (
-              <AppViewPreview
-                appName={
-                  previewWebsiteName ??
-                  (previewMeta?.appName as string | undefined) ??
-                  previewStream?.appName ??
-                  'Browser'
-                }
-                reason={args.x_aglit_ai_tool_reason as string | undefined}
-                screenshotUrl={frameSrc}
-              />
-            );
-          }
-          if (showResponse) {
-            return (
-              <BrowserViewLogsResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <BrowserViewLogsRequest args={args} />;
+          return (
+            <BrowserActionPreview
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={componentPreviewMeta}
+              showResponse={showResponse}
+              screenshotUrl={frameSrc ?? undefined}
+            />
+          );
         }
       }
     }
@@ -2431,11 +2424,6 @@ function FormattedToolRequestAndResponseComponent({
             response={showResponse}
             agentId={executionAgentId}
             sessionId={executionSessionId}
-            workspaceId={
-              typeof execution.metadata?.workspaceId === 'string'
-                ? execution.metadata.workspaceId
-                : undefined
-            }
             deviceId={
               typeof execution.metadata?.deviceId === 'string'
                 ? execution.metadata.deviceId
@@ -2444,7 +2432,15 @@ function FormattedToolRequestAndResponseComponent({
           />
         );
       }
-      return showResponse ? fallbackResponse : fallbackRequest;
+      return (
+        <EmployeeActionPreview
+          args={argsRecord}
+          result={result}
+          metadata={componentPreviewMeta}
+          isError={execution.isError}
+          response={showResponse}
+        />
+      );
     }
 
     // System - Task (unified: create, update, delete, clone, list, get)
@@ -2482,11 +2478,6 @@ function FormattedToolRequestAndResponseComponent({
             response={showResponse}
             agentId={executionAgentId}
             sessionId={executionSessionId}
-            workspaceId={
-              typeof execution.metadata?.workspaceId === 'string'
-                ? execution.metadata.workspaceId
-                : undefined
-            }
             deviceId={
               typeof execution.metadata?.deviceId === 'string'
                 ? execution.metadata.deviceId

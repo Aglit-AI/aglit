@@ -165,12 +165,15 @@ for (const pattern of [
 
 // The inlined root-workspace module eagerly reads this Markdown resource next
 // to main.js. A separate file set preserves it despite the general *.md exclusion.
-const rootAgentSkillDirectory = 'dist-electron/desktop-app/electron/skills/agent-configuration';
-config.files.push({
-  from: rootAgentSkillDirectory,
-  to: rootAgentSkillDirectory,
-  filter: ['SKILL.md'],
-});
+const { rootSkillRuntimeResources } = require('./scripts/utils/root-skill-runtime-resources.cjs');
+for (const relativePath of rootSkillRuntimeResources) {
+  const resourceDirectory = `dist-electron/desktop-app/electron/${relativePath.slice(0, -'/SKILL.md'.length)}`;
+  config.files.push({
+    from: resourceDirectory,
+    to: resourceDirectory,
+    filter: ['SKILL.md'],
+  });
+}
 
 // The managed supervisor verifies a candidate bundle before replacing the
 // canonical app. Keep the generated identity manifest explicit: broad
@@ -203,9 +206,13 @@ for (const pattern of sqliteStorageWorkerPatterns) {
   }
 }
 
-// Native tools launch standalone Node, which cannot load the Chat SDK or its
-// HTTP transport through Electron's virtual app.asar filesystem.
-for (const pattern of ['node_modules/@aglit-ai/sdk/**', 'node_modules/undici/**']) {
+// Native tools and managed rollout probes launch standalone Node. Keep the SDK,
+// shared runtime contracts, and HTTP transport outside Electron's virtual app.asar.
+for (const pattern of [
+  'node_modules/@aglit-ai/sdk/**',
+  'node_modules/@aglit-ai/types/**',
+  'node_modules/undici/**',
+]) {
   if (!config.asarUnpack.includes(pattern)) config.asarUnpack.push(pattern);
 }
 

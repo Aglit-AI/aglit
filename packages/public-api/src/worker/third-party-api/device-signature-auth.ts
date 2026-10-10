@@ -105,6 +105,8 @@ export const verifyThirdPartyDeviceRequest = async (input: {
   expectedPath?: string;
   /** Only scoped employee-file routes authenticate a signed stream manifest. */
   expectedSignatureVersion?: 'v1' | 'asset-v1';
+  /** An authoritative workspace roster; when supplied, never fall back to the global registry. */
+  trustedPublicKeys?: ReadonlyMap<string, string>;
   env: ThirdPartyDeviceAuthEnv;
 }): Promise<DeviceAuthResult> => {
   const { request, bodySha256, expectedPath } = input;
@@ -121,7 +123,10 @@ export const verifyThirdPartyDeviceRequest = async (input: {
   if (!deviceId || !timestamp || !nonce || !signedPath || !signedBodySha256 || !signature) {
     return unauthorized('missing_device_signature', 'Signed device request headers are required.');
   }
-  if (version !== (input.expectedSignatureVersion ?? SIGNATURE_VERSION) || algorithm !== SIGNATURE_ALGORITHM) {
+  if (
+    version !== (input.expectedSignatureVersion ?? SIGNATURE_VERSION) ||
+    algorithm !== SIGNATURE_ALGORITHM
+  ) {
     return unauthorized('unsupported_signature_metadata', 'Unsupported device signature metadata.');
   }
   if (expectedPath && signedPath !== expectedPath) {
@@ -136,7 +141,9 @@ export const verifyThirdPartyDeviceRequest = async (input: {
     return unauthorized('signature_expired', 'Device request signature timestamp is expired.');
   }
 
-  const publicKeyPem = resolveManagedDevicePublicKey(deviceId);
+  const publicKeyPem = input.trustedPublicKeys
+    ? input.trustedPublicKeys.get(deviceId)?.trim()
+    : resolveManagedDevicePublicKey(deviceId);
   if (!publicKeyPem) {
     return unauthorized('unknown_device', 'Device identity is not registered for 3P API access.');
   }
@@ -164,18 +171,24 @@ export const verifyThirdPartyDeviceRequest = async (input: {
     ok: true,
     deviceId,
     signedPath,
-    publicKeyFingerprint:
-      MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)?.deviceIdentity?.publicKeyFingerprint,
-    ownerUserId:
-      MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)?.remoteAccess?.ownerUserId?.trim() ||
-      MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)?.remoteAccess?.registeredByUserId?.trim() ||
-      undefined,
-    ownerEmail:
-      MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)?.remoteAccess?.ownerEmail?.trim().toLowerCase() ||
-      MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)
-        ?.remoteAccess?.registeredByEmail?.trim()
-        .toLowerCase() ||
-      undefined,
+    ...(input.trustedPublicKeys
+      ? {}
+      : {
+          publicKeyFingerprint:
+            MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)?.deviceIdentity?.publicKeyFingerprint,
+          ownerUserId:
+            MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)?.remoteAccess?.ownerUserId?.trim() ||
+            MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)?.remoteAccess?.registeredByUserId?.trim() ||
+            undefined,
+          ownerEmail:
+            MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)
+              ?.remoteAccess?.ownerEmail?.trim()
+              .toLowerCase() ||
+            MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)
+              ?.remoteAccess?.registeredByEmail?.trim()
+              .toLowerCase() ||
+            undefined,
+        }),
   };
 };
 

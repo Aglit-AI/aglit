@@ -4,6 +4,7 @@ import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { AlertCircle, Clock, Hourglass, Loader2 } from 'lucide-react';
 
 import { WaitPillLabel, isWaitPreviewExecution } from '../text/WaitPreviewBadge';
+import { isComposerDeliveryExecution } from '../timelineModel';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { ToolPillDisplay, type ToolPillPresentationOverride } from './ToolPillDisplay';
 import { isToolExecutionPendingOrExecuting } from './toolExecutionStatus';
@@ -57,16 +58,14 @@ export const isToolExecutionHiddenFromPill = (
   if (!tool || typeof tool !== 'object') {
     return false;
   }
-  if (tool.hiddenFromConversation === true) {
+  if (isComposerDeliveryExecution(tool)) {
     return true;
   }
   const metadata =
     tool.metadata && typeof tool.metadata === 'object'
       ? (tool.metadata as Record<string, unknown>)
       : null;
-  if (metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true) {
-    return true;
-  }
+
   const normalizedToolId = normalizeToolIdentifier(
     tool.toolId ||
       tool.toolName ||
@@ -82,12 +81,6 @@ export const isToolExecutionHiddenFromPill = (
       : typeof metadata?.action === 'string'
         ? metadata.action.trim().toLowerCase()
         : undefined;
-  if (normalizedToolId === 'p1_chat' && (action === 'send_message' || action === 'send_messages')) {
-    return true;
-  }
-  if (normalizedToolId === 'p1_chat_send_message' || normalizedToolId === 'p1_chat_send_messages') {
-    return true;
-  }
   if (normalizedToolId === 'p1_memory' && action === 'search') {
     return true;
   }

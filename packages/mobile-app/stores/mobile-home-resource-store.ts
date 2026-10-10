@@ -10,7 +10,6 @@ import type {
 type StateUpdater<T> = T | ((current: T) => T);
 type CachedConversationInput = Partial<ConversationSummary> & {
   id: string;
-  workspaceId?: string | null;
 };
 
 type MobileHomeResourceState = {

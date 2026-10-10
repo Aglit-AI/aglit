@@ -225,7 +225,6 @@ export const useNewChatLaunchHandlers = ({
         try {
           const initResult = await runtimeAPI.initSession({
             agentId,
-            workspaceId: forcedReferenceId,
             userInitiated: true,
             focus: false,
           });
@@ -244,7 +243,7 @@ export const useNewChatLaunchHandlers = ({
             trimmedPhrase,
             agentId,
             resolvedSessionId,
-            { workspaceId: forcedReferenceId }
+            { }
           );
           if (!sendResult?.success) {
             throw new Error(sendResult?.error || 'Failed to send message');
@@ -321,7 +320,6 @@ export const useNewChatLaunchHandlers = ({
         const trimmedDraft = draft.trim();
         const response = await runtimeAPI.initSession({
           agentId,
-          workspaceId: forcedReferenceId,
           userInitiated: true,
           focus: false,
         });
@@ -341,7 +339,7 @@ export const useNewChatLaunchHandlers = ({
             trimmedDraft,
             agentId,
             resolvedSessionId,
-            { workspaceId: forcedReferenceId }
+            { }
           );
           if (!sendResult?.success) {
             throw new Error(sendResult?.error || 'Failed to send message');

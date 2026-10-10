@@ -7,7 +7,6 @@ const http = require('http');
 const https = require('https');
 const os = require('os');
 const path = require('path');
-const { evaluateMemoryPressure, sampleMemoryPressure } = require('./resource-pressure');
 const { getCpuWorkCapacity } = require('./cpu-work-capacity');
 
 const separatorIndex = process.argv.indexOf('--');
@@ -42,7 +41,7 @@ function shouldSerializeCommand(args) {
   ) {
     return false;
   }
-  if (/(?:^|[/\\])run-commit-typecheck\.js(?:\s|$)/.test(command)) return true;
+  if (/(?:^|[/\\])(?:run-commit-typecheck|run-prebuild)\.js(?:\s|$)/.test(command)) return true;
   if (/(?:^|[/\\])git(?:\s+-c\s+\S+|\s+-C\s+\S+)*\s+(?:worktree\s+add|reset\s+--hard|add\s+(?:-u|--all|\.)|gc|repack|clone)(?:\s|$)/.test(command)) return true;
   return /(^|[\s:/])(jest|vitest|mocha|tsc|prettier|eslint|xcodebuild|gradle)(?=[\s:]|$)|(^|[\s:])(build|test|type-check|typecheck|lint|format|deploy)(?=[:\s]|$)/.test(
     command
@@ -212,27 +211,6 @@ const healthTimeoutMs = Math.max(
   250,
   parseInt(process.env.AGLIT_LOW_RESOURCE_HEALTH_TIMEOUT_MS || '1500', 10)
 );
-const memoryGuardEnabled = !alreadyActive && process.env.AGLIT_LOW_RESOURCE_MEMORY_GUARD === '1';
-const memoryThresholds = {
-  minAvailableBytes:
-    Math.max(0, Number.parseInt(process.env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_MB || '3072', 10)) *
-    1024 ** 2,
-  minAvailableRatio: Math.max(
-    0,
-    Number.parseFloat(process.env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_RATIO || '0.2')
-  ),
-  maxSwapRatio: Math.min(
-    1,
-    Math.max(0, Number.parseFloat(process.env.AGLIT_LOW_RESOURCE_MAX_SWAP_RATIO || '0.8'))
-  ),
-  hysteresisBytes:
-    Math.max(0, Number.parseInt(process.env.AGLIT_LOW_RESOURCE_MEMORY_HYSTERESIS_MB || '512', 10)) *
-    1024 ** 2,
-  swapHysteresis: Math.max(
-    0,
-    Number.parseFloat(process.env.AGLIT_LOW_RESOURCE_SWAP_HYSTERESIS || '0.05')
-  ),
-};
 function quoteForShell(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
@@ -272,6 +250,17 @@ applyAbsoluteLowPriority();
 let childCommand = commandArgs[0];
 let childArgs = commandArgs.slice(1);
 
+// Windows cannot execute pnpm's .cmd/.ps1 shim through spawn without a shell.
+// pnpm supplies its exact CLI entrypoint to package scripts; run that entrypoint
+// with Node so arguments remain separate and need no shell interpretation.
+if (isWin && /^pnpm(?:\.cmd|\.ps1)?$/i.test(path.basename(childCommand))) {
+  const pnpmCli = process.env.npm_execpath;
+  if (pnpmCli && /^pnpm\.(?:cjs|mjs|js)$/i.test(path.basename(pnpmCli)) && fs.existsSync(pnpmCli)) {
+    childCommand = process.execPath;
+    childArgs = [pnpmCli, ...childArgs];
+  }
+}
+
 if (!isWin && !alreadyActive) {
   const commandLine = commandArgs.map(quoteForShell).join(' ');
   const taskPolicyAvailable = process.platform === 'darwin' && fs.existsSync('/usr/bin/taskpolicy');
@@ -280,21 +269,6 @@ if (!isWin && !alreadyActive) {
     : `exec /bin/sh -c ${quoteForShell(commandLine)}`;
   childCommand = '/bin/sh';
   childArgs = ['-c', priorityPrefix];
-}
-
-let memoryBlocked = false;
-if (memoryGuardEnabled) {
-  const admission = evaluateMemoryPressure(sampleMemoryPressure(), memoryThresholds, false);
-  memoryBlocked = admission.blocked;
-  if (admission.blocked && process.env.AGLIT_LOW_RESOURCE_ALLOW_PRESSURE_BYPASS !== '1') {
-    console.error(
-      `[low-resource-run] Refusing to start under memory pressure (${admission.reasons.join(', ')}): ` +
-        `available=${Math.round(admission.availableBytes / 1024 ** 2)}MB ` +
-        `availableRatio=${admission.availableRatio.toFixed(3)} swapRatio=${admission.swapRatio.toFixed(3)}. ` +
-        'Set AGLIT_LOW_RESOURCE_ALLOW_PRESSURE_BYPASS=1 only for an audited emergency override.'
-    );
-    process.exit(75);
-  }
 }
 
 const child = spawn(childCommand, childArgs, {
@@ -391,25 +365,8 @@ function scheduleGovernorRun() {
   }
   const cpuCount = Math.max(1, os.cpus().length);
   const loadRatio = os.loadavg()[0] / cpuCount;
-  let memoryExtreme = false;
-  if (memoryGuardEnabled) {
-    const previousMemoryBlocked = memoryBlocked;
-    const pressure = evaluateMemoryPressure(
-      sampleMemoryPressure(),
-      memoryThresholds,
-      previousMemoryBlocked
-    );
-    memoryBlocked = pressure.blocked;
-    memoryExtreme = pressure.extreme;
-    if (previousMemoryBlocked !== memoryBlocked && process.env.AGLIT_LOW_RESOURCE_DEBUG === '1') {
-      console.error(
-        `[low-resource-run] Memory pressure ${memoryBlocked ? 'blocked' : 'cleared'}: ` +
-          `${pressure.reasons.join(', ') || 'reserve restored'}`
-      );
-    }
-  }
-  const extreme = memoryExtreme || loadRatio >= extremeLoadRatio;
-  const shouldYield = memoryBlocked || alwaysYield || loadRatio >= highLoadRatio;
+  const extreme = loadRatio >= extremeLoadRatio;
+  const shouldYield = alwaysYield || loadRatio >= highLoadRatio;
   if (!shouldYield) {
     if (childStopped) {
       signalChildGroup('SIGCONT');
@@ -541,5 +498,5 @@ child.on('error', error => {
 
 start().catch(error => {
   console.error(`[low-resource-run] Failed to start: ${error.message}`);
-  process.exit(1);
+  process.exit(error.exitCode || 1);
 });

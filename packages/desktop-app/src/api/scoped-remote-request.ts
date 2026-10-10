@@ -1,4 +1,4 @@
-import { buildRuntimeApiPath, RuntimeApiEndpoint } from '@aglit-ai/types';
+import { buildRuntimeApiPath, RuntimeApiEndpoint, privateAssetRequest } from '@aglit-ai/types';
 import { generateEncryptionKeyPair } from '@aglit-ai/crypto/browser-remote-session-encryption';
 import { generateKeyPair, signRequestWithKey } from '@aglit-ai/crypto/request-signing';
 import {
@@ -9,14 +9,17 @@ import {
 } from '@aglit-ai/crypto/remote-session-crypto';
 import { buildRemoteSessionHeaders } from '@aglit-ai/crypto/remote-session';
 import { getRemotePublicApiAuthHeaders, getRemoteUserEmail } from '../config/api-auth-storage';
+import {
+  connectionCacheId,
+  deriveScopedConnectionAesKey,
+  readScopedConnectionCache,
+  persistScopedConnectionCache,
+  deleteScopedConnectionCache,
+  type ScopedConnection,
+} from './scoped-remote-connection-cache';
 
-type Scope = { deviceId: string; workspaceId?: string | null };
-type Session = {
-  token: string;
-  clientInstanceId: string;
-  signingKey: CryptoKey;
-  aesKey: Uint8Array;
-};
+type Scope = { deviceId: string };
+type Session = ScopedConnection;
 
 // Explicit request scopes cannot borrow the selected page's mutable credentials.
 // Keep handshakes per account/device/runtime chat; never commit them to page bootstrap state.
@@ -31,15 +34,19 @@ function publicHeaders(): Record<string, string> {
   return headers;
 }
 
-async function responsePayload(response: Response): Promise<any> {
+async function responsePayload(response: Response, aesKey?: Uint8Array): Promise<any> {
   if (response.status === 204) return undefined;
   const body = await response.json().catch(() => null);
   if (!response.ok) {
+    const failure =
+      aesKey && isRemoteSessionEncryptedPayload(body)
+        ? decryptRemoteSessionPayload(aesKey, body)
+        : body;
     throw Object.assign(
-      new Error(body?.message || body?.error || `Request failed (${response.status})`),
+      new Error(failure?.message || failure?.error || `Request failed (${response.status})`),
       {
         status: response.status,
-        body,
+        body: failure,
       }
     );
   }
@@ -54,7 +61,6 @@ async function authenticate(scope: Scope, runtimeSessionId?: string): Promise<Se
     window.location.origin
   );
   url.searchParams.set('deviceId', scope.deviceId);
-  if (scope.workspaceId) url.searchParams.set('workspaceId', scope.workspaceId);
   const response = await fetch(url, {
     method: 'POST',
     credentials: 'include',
@@ -86,20 +92,37 @@ async function authenticate(scope: Scope, runtimeSessionId?: string): Promise<Se
       status: 401,
     });
   }
-  const publicKey = await crypto.subtle.importKey(
-    'spki',
-    Uint8Array.from(remoteSessionBase64ToBytes(payload.serverEncryptionPublicKey)).buffer,
-    { name: 'ECDH', namedCurve: 'P-256' },
-    false,
-    []
-  );
-  const sharedSecret = await crypto.subtle.deriveBits(
-    { name: 'ECDH', public: publicKey },
+  const aesKey = await deriveScopedConnectionAesKey(
     encryption.privateKey,
-    256
+    payload.serverEncryptionPublicKey
   );
-  const aesKey = new Uint8Array(await crypto.subtle.digest('SHA-256', sharedSecret));
-  return { token: payload.sessionToken, clientInstanceId, signingKey: signing.privateKey, aesKey };
+  return {
+    token: payload.sessionToken,
+    clientInstanceId,
+    signingKey: signing.privateKey,
+    aesKey,
+    cacheMaterial: {
+      encryptionKey: encryption.privateKey,
+      serverPublicKey: payload.serverEncryptionPublicKey,
+    },
+  };
+}
+
+async function waitForSession(pending: Promise<Session>, signal?: AbortSignal): Promise<Session> {
+  if (!signal) return pending;
+  if (signal.aborted) throw signal.reason ?? new DOMException('Request cancelled', 'AbortError');
+  let abort!: () => void;
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<never>((_, reject) => {
+        abort = () => reject(signal.reason ?? new DOMException('Request cancelled', 'AbortError'));
+        signal.addEventListener('abort', abort, { once: true });
+      }),
+    ]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
 }
 
 async function requestScopedRemote<T>(
@@ -109,6 +132,7 @@ async function requestScopedRemote<T>(
   body: unknown,
   options?: {
     signal?: AbortSignal;
+    timeoutMs?: number;
     headers?: Record<string, string>;
     sessionId?: string;
     cache?: RequestCache;
@@ -116,6 +140,18 @@ async function requestScopedRemote<T>(
   },
   authRecoveryAttempted = false
 ): Promise<T> {
+  // One budget includes cached credentials, shared handshake, GET and auth recovery.
+  options = {
+    ...options,
+    signal:
+      options?.signal ?? (options?.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined),
+  };
+  ({ method, path, body } = privateAssetRequest(method, path, body));
+  const requestUrl = new URL(path, window.location.origin);
+  requestUrl.searchParams.delete('workspaceId');
+  path = /^https?:/i.test(path)
+    ? requestUrl.toString()
+    : requestUrl.pathname + requestUrl.search + requestUrl.hash;
   const account = getRemoteUserEmail();
   if (account !== sessionAccount) {
     sessions.clear();
@@ -124,17 +160,28 @@ async function requestScopedRemote<T>(
   // The supervisor can keep a running chat on an older generation during a swap.
   // Authenticate on the same generation as its protected requests, including cold starts.
   const runtimeSessionId = options?.sessionId?.trim() || undefined;
-  const key = JSON.stringify([scope.deviceId, scope.workspaceId ?? null, runtimeSessionId ?? null]);
+  const key = JSON.stringify([scope.deviceId, runtimeSessionId ?? null]);
+  const diskId = account ? connectionCacheId(account, scope.deviceId, runtimeSessionId) : null;
   let pending = sessions.get(key);
   if (!pending) {
-    pending = authenticate(scope, runtimeSessionId);
+    pending = (async () => {
+      const cached =
+        diskId && !authRecoveryAttempted ? await readScopedConnectionCache(diskId) : null;
+      if (cached) return cached;
+      // The handshake is shared by all readers in this scope. Each reader waits
+      // within its own budget below; a short reader must not cancel the connection
+      // that another reader or foreground retry is still waiting for.
+      const session = await authenticate(scope, runtimeSessionId);
+      if (diskId) void persistScopedConnectionCache(diskId, session);
+      return session;
+    })();
     sessions.set(key, pending);
     const ownPending = pending;
     void pending.catch(() => {
       if (sessions.get(key) === ownPending) sessions.delete(key);
     });
   }
-  const session = await pending;
+  const session = await waitForSession(pending, options?.signal);
   const hasBody = method !== 'GET' && method !== 'HEAD';
   const payload = hasBody
     ? encryptRemoteSessionPayload(body ?? {}, session.aesKey, length =>
@@ -173,8 +220,13 @@ async function requestScopedRemote<T>(
     cache: options?.cache,
     ...(hasBody ? { body: JSON.stringify(payload) } : {}),
   });
+  const assetRead = path.split('?')[0].endsWith('/assets/read');
+  if (assetRead && response.ok && !response.headers.get('content-type')?.includes('json')) {
+    throw new Error('Unencrypted asset response refused');
+  }
   if (response.status === 401) {
     if (sessions.get(key) === pending) sessions.delete(key);
+    if (diskId) void deleteScopedConnectionCache(diskId);
     if (!authRecoveryAttempted) {
       if (options?.signal?.aborted) {
         throw options.signal.reason ?? new DOMException('Request cancelled', 'AbortError');
@@ -184,6 +236,10 @@ async function requestScopedRemote<T>(
       // the same body once, preserving the caller's durable message/idempotency ID.
       return requestScopedRemote<T>(scope, path, method, body, options, true);
     }
+  }
+  if (response.status === 403 && diskId) {
+    if (sessions.get(key) === pending) sessions.delete(key);
+    void deleteScopedConnectionCache(diskId);
   }
   // SSE belongs to the same per-device encryption session as the request. Decode it
   // here so consumers never borrow the currently selected desktop's key.
@@ -237,7 +293,10 @@ async function requestScopedRemote<T>(
       !response.headers.get('content-type')?.includes('json'))
   )
     return response as T;
-  const result = await responsePayload(response);
+  const result = await responsePayload(response, session.aesKey);
+  if (assetRead && !isRemoteSessionEncryptedPayload(result)) {
+    throw new Error('Unencrypted asset response refused');
+  }
   const decoded = isRemoteSessionEncryptedPayload(result)
     ? decryptRemoteSessionPayload(session.aesKey, result)
     : result;

@@ -9,6 +9,7 @@ import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
 import { validateEmployeeTransferDestination } from '../services/asset/employee-file-transfer-scope';
 import { publishVerifiedSessionAsset } from '../services/asset/verified-file-transfer';
+import { requireConfiguredTeamId } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 
 export const createEmployeeSessionAssetUploadHandler =
   (storage: FileStorageManager) =>
@@ -50,7 +51,7 @@ export const createEmployeeSessionAssetUploadHandler =
           ? manifest.delegation.sourceDeviceId
           : manifest.delegation.targetDeviceId;
       const senders = (
-        await getManagedWorkspaceDeviceAssignments(storage, manifest.delegation.workspaceId)
+        await getManagedWorkspaceDeviceAssignments(storage, await requireConfiguredTeamId(storage))
       ).filter(a => a.primaryLaptopDeviceId === senderDeviceId);
       if (senders.length !== 1) throw new Error('Source employee assignment unavailable');
       sourceAgentId = senders[0].agentId;

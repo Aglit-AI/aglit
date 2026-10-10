@@ -13,7 +13,7 @@ export function MessageOriginLink({
       href={link.href}
       title={link.label}
       data-prevent-assistant-dialog
-      className="-mt-1.5 mb-2 ml-7 block min-w-0 max-w-full truncate text-[11px] leading-4 font-normal normal-case tracking-normal text-neutral-400 hover:text-neutral-600 hover:underline"
+      className="block min-w-0 max-w-full truncate text-[11px] leading-3 font-normal normal-case tracking-normal text-neutral-500 underline underline-offset-2 hover:text-neutral-700"
       onClick={event => {
         event.stopPropagation();
         navigateEmployeeChatLink(link.href, event);

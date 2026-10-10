@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "rootFiles": [
+    "AGENTS.md",
+    "agents/README.md",
+    ".gitignore",
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "tsconfig.base.json",
+    ".npmrc",
+    ".nvmrc"
+  ],
+  "include": ["scripts/dev", "docs/agent-guidance", "codex-skills/aglit-development-validation"],
+  "mediaExcludes": ["docs/remote-access", "docs/web-mock-reference", "proof", ".agents/proofs"],
+  "alwaysExcludes": [
+    "agents/tmp/**",
+    "agents/artifacts/**",
+    "test-coverage-reports/**",
+    "**/coverage/**",
+    "**/node_modules/**",
+    "**/.env",
+    "**/.env.*",
+    "**/dist/**",
+    "**/dist-*/**",
+    "**/.cache/**",
+    "**/.build/**",
+    "**/.swift-cache/**",
+    "QA_OK_*/**",
+    "release-proof/**",
+    "packages/public-api/remote-access-dev-dist/**",
+    "**/.nx/**"
+  ]
+}

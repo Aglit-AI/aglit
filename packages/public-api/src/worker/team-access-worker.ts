@@ -1,33 +1,35 @@
 import { Hono } from 'hono';
+
 import type { GmailSendEnv } from './gmail-send-service';
+import { GmailSendUncertainError, sendGmailRawMessage } from './gmail-send-service';
 import {
   bootstrapInvitationConversation,
   resolveInvitationConversationScope,
 } from './team-access-bootstrap';
 import { invitationBootstrapPolicy } from './team-access-bootstrap-policy';
-import { sendGmailRawMessage, GmailSendUncertainError } from './gmail-send-service';
-import {
-  renderAglitTaskEmail,
-  markdownToAglitEmailText,
-} from '@aglit-ai/types/task-email-template';
 import {
   TEAM_ACCESS_CATALOG,
+  type TeamDefinition,
   teamDefinition,
   teamForDevice,
-  type TeamDefinition,
 } from './team-access-catalog';
 import {
-  requestTeamPolicy,
-  TeamPolicyError,
-  type TeamAccessEnv,
   type TeamMember,
-  type TeamPolicy,
   type TeamOperation,
+  type TeamPolicy,
+  TeamPolicyError,
+  requestTeamPolicy,
 } from './team-access-state';
+import {
+  type TeamNotificationMembershipEnv,
+  syncTeamNotificationMembership,
+} from './team-notification-recipient-policy';
+import { buildTeamWelcomeEmail } from './team-welcome-email';
 
 type Principal = { id: string; email: string; given_name?: string; family_name?: string };
+type TeamInvitationEnv = TeamNotificationMembershipEnv & GmailSendEnv & { ENVIRONMENT?: string };
 type Environment = {
-  Bindings: TeamAccessEnv & GmailSendEnv;
+  Bindings: TeamInvitationEnv;
   Variables: {
     authenticatedUser?: Principal;
     managedDeviceAuth?: { deviceId: string };
@@ -47,59 +49,17 @@ app.onError((error, c) =>
     error instanceof TeamPolicyError ? error.status : 503
   )
 );
-const safeName = (name: string) => name.replace(/[\r\n]/g, ' ').slice(0, 120);
-const escapeMarkdown = (value: string) => value.replace(/[\\`*_{}\[\]()<>!#]/g, '\\$&');
-const base64 = (value: string) => {
-  const bytes = new TextEncoder().encode(value);
-  let result = '';
-  for (const byte of bytes) result += String.fromCharCode(byte);
-  return btoa(result);
-};
-export function buildTeamWelcomeEmail(team: TeamDefinition, member: TeamMember) {
-  const name = safeName(member.inviterName || member.invitedBy || 'Your team administrator');
-  const introducer = `${escapeMarkdown(name)} (${escapeMarkdown(member.invitedBy || '')})`;
-  const markdown = `Hi, my name is ${escapeMarkdown(team.managerName)}. ${introducer} has hired me to help with any tasks you might have.\n\nI can handle long-running projects, manage sprints, do recurring work, and proactively help with issues that come up.\n\nReply to this email and tell me what you’d like help with, or [email me directly](mailto:${team.managerEmail}). To work with me and the rest of ${escapeMarkdown(team.teamName)} in Aglit, click **Accept invitation**. You’ll accept using this email address.`;
-  const subject = `Meet ${safeName(team.managerName)}, your Aglit manager`;
-  const acceptUrl = `https://console.aglit.ai/?team_invite=${encodeURIComponent(team.teamId)}`;
-  const html = renderAglitTaskEmail(markdown, {
-    agentName: team.managerName,
-    subject,
-    headline: `Meet ${team.managerName}`,
-    auditUrl: acceptUrl,
-    auditLabel: 'Accept invitation',
-    replyToEmail: team.managerEmail,
-    continueConversation: true,
-  });
-  const text = `${markdownToAglitEmailText(markdown)}\n\nAccept invitation: ${acceptUrl}\nReply to: ${team.managerEmail}`;
-  const boundary = `aglit-invite-${crypto.randomUUID()}`;
-  const raw = [
-    `From: =?UTF-8?B?${base64(team.managerName)}?= <${team.managerEmail}>`,
-    `Reply-To: ${team.managerEmail}`,
-    `To: ${member.email}`,
-    `Subject: =?UTF-8?B?${base64(subject)}?=`,
-    'MIME-Version: 1.0',
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
-    '',
-    `--${boundary}`,
-    'Content-Type: text/plain; charset=UTF-8',
-    'Content-Transfer-Encoding: base64',
-    '',
-    base64(text),
-    `--${boundary}`,
-    'Content-Type: text/html; charset=UTF-8',
-    'Content-Transfer-Encoding: base64',
-    '',
-    base64(html),
-    `--${boundary}--`,
-    '',
-  ].join('\r\n');
-  return { html, text, raw, subject };
-}
+
+export { buildTeamWelcomeEmail } from './team-welcome-email';
 export async function deliverTeamInvitation(
-  env: TeamAccessEnv & GmailSendEnv,
+  env: TeamInvitationEnv,
   team: TeamDefinition,
   email: string,
-  value: string
+  value: string,
+  send?: (
+    member: TeamMember,
+    attempt: string
+  ) => Promise<{ delivery: 'sent' | 'failed' | 'uncertain'; error?: string }>
 ) {
   const attempt = crypto.randomUUID();
   const claim = await requestTeamPolicy<{ claimed: boolean; member?: TeamMember }>(env, team, {
@@ -112,9 +72,19 @@ export async function deliverTeamInvitation(
   let delivery: 'sent' | 'failed' | 'uncertain' = 'sent';
   let error: string | undefined;
   try {
-    await sendGmailRawMessage(env, buildTeamWelcomeEmail(team, claim.member).raw, {
-      fromEmail: team.managerEmail,
-    });
+    if (send) {
+      const result = await send(claim.member, attempt);
+      delivery = result.delivery;
+      error = result.error;
+    } else {
+      await sendGmailRawMessage(
+        env,
+        buildTeamWelcomeEmail(team, claim.member, env.ENVIRONMENT).raw,
+        {
+          fromEmail: team.managerEmail,
+        }
+      );
+    }
   } catch (failure) {
     delivery = failure instanceof GmailSendUncertainError ? 'uncertain' : 'failed';
     error = failure instanceof Error ? failure.message : 'Invitation delivery failed';
@@ -223,6 +193,7 @@ app.post('/teams/:teamId/access', async c => {
     reason: body.reason as string | undefined,
     requestId: body.requestId as string | undefined,
   });
+  if (body.action === 'revoke') await syncTeamNotificationMembership(c.env, team, value);
   if (administrator && ['invite', 'approve_invite', 'retry_invitation'].includes(body.action)) {
     const approved = await requestTeamPolicy<TeamPolicy>(c.env, team, {
       action: 'view',
@@ -232,19 +203,28 @@ app.post('/teams/:teamId/access', async c => {
     if (!member?.invitationId || member.status === 'revoked')
       throw new TeamPolicyError('Current invitation required', 409);
     const { createInvitationBootstrapRuntime } = await import('./remote-access/worker-app');
+    const runtime = createInvitationBootstrapRuntime(
+      c,
+      team,
+      member,
+      buildTeamWelcomeEmail(team, member, c.env.ENVIRONMENT).text
+    );
     await bootstrapInvitationConversation({
       actorEmail: user.email,
       team,
       scope: resolveInvitationConversationScope(team, member.email),
       policy: invitationBootstrapPolicy(c.env, team, user.email.trim().toLowerCase()),
-      runtime: createInvitationBootstrapRuntime(
-        c,
-        team,
-        member,
-        buildTeamWelcomeEmail(team, member).text
-      ),
+      runtime,
     });
-    await deliverTeamInvitation(c.env, team, user.email, value);
+    await deliverTeamInvitation(c.env, team, user.email, value, async (claimedMember, attempt) => {
+      if (!claimedMember.conversation?.sessionId || !runtime.deliverEmail)
+        throw new TeamPolicyError('Invitation sender runtime unavailable', 409);
+      return runtime.deliverEmail(
+        resolveInvitationConversationScope(team, claimedMember.email),
+        claimedMember.conversation.sessionId,
+        attempt
+      );
+    });
   }
   return c.json(
     await requestTeamPolicy<TeamPolicy>(c.env, team, { action: 'view', email: user.email })
@@ -257,11 +237,11 @@ app.post('/teams/:teamId/accept', async c => {
   if ((await c.req.text()).trim()) return c.json({ error: 'Acceptance takes no inputs' }, 400);
   const team = teamDefinition(c.req.param('teamId'));
   if (!team) return c.json({ error: 'Forbidden' }, 403);
-  return c.json(
-    await requestTeamPolicy(c.env, team, {
-      action: 'accept',
-      email: c.get('authenticatedUser')!.email,
-    })
-  );
+  const result = await requestTeamPolicy(c.env, team, {
+    action: 'accept',
+    email: c.get('authenticatedUser')!.email,
+  });
+  await syncTeamNotificationMembership(c.env, team, c.get('authenticatedUser')!.email);
+  return c.json(result);
 });
 export default app;

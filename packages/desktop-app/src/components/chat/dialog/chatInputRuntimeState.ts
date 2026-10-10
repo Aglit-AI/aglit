@@ -179,14 +179,17 @@ export const deriveChatInputRuntimeState = ({
   const optimisticRunActive =
     localSendPending ||
     (isChatActive &&
-      (loading || (hasExecutingToolExecution && !activity.isEnded && !activity.isStopped)) &&
+      !activity.isEnded &&
+      !activity.isStopped &&
+      (loading || hasExecutingToolExecution) &&
       !awaitingUserMessage &&
       !wasManuallyStoppedSession &&
       !activity.isAwaitingUserMessage);
   const sessionIsActive =
     activity.isUnfinished || activity.isAwaitingUserMessage || optimisticRunActive;
-  const hasActiveRunSignals =
-    (activity.isRunActive && !activity.isAwaitingUserMessage) || optimisticRunActive;
+  // Canonical activity already distinguishes an input wait from a live provider or
+  // approval. A stale input-wait flag must not hide Stop after dispatch catches up.
+  const hasActiveRunSignals = activity.isRunActive || optimisticRunActive;
   const stopAvailable = hasActiveRunSignals;
   const showQueuePendingButton = Boolean(
     !isVisiblePendingApprovalPending &&

@@ -7,16 +7,14 @@ export function ProjectSettingsTasksTab({
   projectId,
   agentId,
   deviceId,
-  workspaceId,
   onClose,
 }: {
   projectId: string;
   agentId: string;
   deviceId?: string | null;
-  workspaceId?: string | null;
   onClose: () => void;
 }) {
-  const tasks = useTasks({ agentId, deviceId, workspaceId, live: true });
+  const tasks = useTasks({ agentId, deviceId, live: true });
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const requestTaskNavigation = usePageStore(state => state.requestTaskNavigation);
   if (tasks.error)

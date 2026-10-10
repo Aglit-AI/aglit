@@ -282,12 +282,12 @@ const loadAgentsFromRemoteApi = async (): Promise<Agent[]> => {
   const runtime = getRemoteRuntime();
   const remoteScope = useRemoteScopeStore.getState();
   const canUseWorkspaceBootstrapFallback = Boolean(
-    remoteScope.workspaceId && remoteScope.activeContext
+    remoteScope.activeContext && runtime.authReady
   );
   if (runtime.enabled && !getRemoteSessionToken() && !canUseWorkspaceBootstrapFallback) {
     return [];
   }
-  if (runtime.enabled && !remoteScope.workspaceId && Boolean(remoteScope.deviceId)) {
+  if (runtime.enabled && !runtime.authReady && Boolean(remoteScope.deviceId)) {
     return [];
   }
 

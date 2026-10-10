@@ -154,6 +154,10 @@ head_sampling_rate = 0.1
 
 # Session handshakes require read-after-write consistency across worker colos.
 [[durable_objects.bindings]]
+name = "VM_RESTART_STATE"
+class_name = "VmRestartState"
+
+[[durable_objects.bindings]]
 name = "REALTIME_SESSION_STATE"
 class_name = "RealtimeSessionState"
 
@@ -161,6 +165,7 @@ class_name = "RealtimeSessionState"
 tag = "realtime-session-state-v1"
 new_sqlite_classes = ["RealtimeSessionState"]
 
+# Per-user preferences require read-after-write consistency across devices.
 [[durable_objects.bindings]]
 name = "USER_CHAT_STARS"
 class_name = "UserChatStarState"
@@ -190,3 +195,7 @@ class_name = "TeamAccessState"
 [[migrations]]
 tag = "team-access-v1"
 new_sqlite_classes = ["TeamAccessState"]
+
+[[migrations]]
+tag = "vm-restart-state-v1"
+new_sqlite_classes = ["VmRestartState"]

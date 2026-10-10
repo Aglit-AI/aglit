@@ -2,13 +2,18 @@ import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { matchesTaskCycle } from './tasks/taskCycleFilter';
 import { isTaskCycleSelection, type TaskFilterPreference } from '../stores/taskFilterPreference';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
+import {
+  requesterEmailFromSession,
+  normalizeParticipantEmails,
+} from '../utils/sessionParticipants';
 
 export type RecentChatScope = {
   deviceId?: string | null;
-  workspaceId?: string | null;
   agentId?: string | null;
 };
 export type RecentChatFilters = TaskFilterPreference & {
+  employee: 'all' | 'selected';
+  participants: 'me' | 'anyone';
   status: 'all' | 'active' | 'completed';
   projectId: string;
   tag: string;
@@ -16,6 +21,8 @@ export type RecentChatFilters = TaskFilterPreference & {
   before: string;
 };
 export const DEFAULT_RECENT_CHAT_FILTERS: RecentChatFilters = {
+  employee: 'all',
+  participants: 'me',
   status: 'all',
   projectId: 'all',
   tag: 'all',
@@ -34,6 +41,21 @@ export type RecentChatTaskMetadata = {
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
 const string = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+
+export function matchesRecentChatParticipants(
+  summary: Pick<P1ChatConversationSummary, 'sessionContext'>,
+  filter: RecentChatFilters['participants'],
+  account: string | null | undefined
+): boolean {
+  if (filter === 'anyone') return true;
+  const email = account?.trim().toLowerCase();
+  if (!email) return false;
+  const context = record(summary.sessionContext);
+  return (
+    normalizeParticipantEmails(context.participantEmails).includes(email) ||
+    requesterEmailFromSession(context) === email
+  );
+}
 
 export function matchesRecentChatSearch(
   summary: P1ChatConversationSummary,
@@ -56,7 +78,6 @@ export function matchesRecentChatScope(
   const context = record(summary.sessionContext);
   return (
     (!scope.deviceId || string(context.deviceId) === scope.deviceId) &&
-    (!scope.workspaceId || string(context.workspaceId) === scope.workspaceId) &&
     (!scope.agentId || summary.agentId === scope.agentId)
   );
 }
@@ -68,7 +89,10 @@ export function recentChatTaskMetadata(task: unknown): RecentChatTaskMetadata {
     ...(value.kind === 'project'
       ? { projectId: string(value.id), projectName: string(value.name) }
       : project.status === 'project'
-        ? { projectId: string(project.projectId), projectName: string(project.projectName) }
+        ? {
+            projectId: string(project.projectId),
+            projectName: string(project.projectName),
+          }
         : {}),
     tags: Array.isArray(value.categories)
       ? value.categories.filter((tag): tag is string => typeof tag === 'string')
@@ -123,24 +147,19 @@ export function matchesRecentChatFilters(
 
 export function recentChatFilterScopeKey(
   account: string | null | undefined,
-  scope: RecentChatScope
+  _scope: RecentChatScope = {}
 ): string | null {
-  return account?.trim()
-    ? JSON.stringify([
-        account.trim().toLowerCase(),
-        scope.deviceId ?? '',
-        scope.workspaceId ?? '',
-        scope.agentId ?? '',
-      ])
-    : null;
+  return account?.trim() ? JSON.stringify([account.trim().toLowerCase()]) : null;
 }
-const storageKey = (scope: string) => 'aglit:recent-chat-filters:v1:' + scope;
+const storageKey = (scope: string) => 'aglit:recent-chat-filters:v2:' + scope;
 export function readRecentChatFilters(scope: string | null): RecentChatFilters {
   try {
     if (!scope || typeof window === 'undefined') return { ...DEFAULT_RECENT_CHAT_FILTERS };
-    const value = record(JSON.parse(window.sessionStorage.getItem(storageKey(scope)) || '{}'));
+    const value = record(JSON.parse(window.localStorage.getItem(storageKey(scope)) || '{}'));
     return {
       ...DEFAULT_RECENT_CHAT_FILTERS,
+      employee: value.employee === 'selected' ? 'selected' : 'all',
+      participants: value.participants === 'anyone' ? 'anyone' : 'me',
       status: value.status === 'active' || value.status === 'completed' ? value.status : 'all',
       projectId: string(value.projectId) || 'all',
       tag: string(value.tag) || 'all',
@@ -156,7 +175,8 @@ export function readRecentChatFilters(scope: string | null): RecentChatFilters {
 export function persistRecentChatFilters(scope: string | null, filters: RecentChatFilters): void {
   try {
     if (scope && typeof window !== 'undefined')
-      window.sessionStorage.setItem(storageKey(scope), JSON.stringify(filters));
+      window.localStorage.setItem(storageKey(scope), JSON.stringify(filters));
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('aglit:recent-chat-filters'));
   } catch {
     /* best effort */
   }

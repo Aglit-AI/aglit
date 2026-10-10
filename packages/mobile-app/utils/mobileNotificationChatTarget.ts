@@ -43,17 +43,14 @@ const urlReferencesSessionId = (url: string | null | undefined, sessionId: strin
 
 export const matchesNotificationChatScope = (
   target: ActiveChatTarget | null,
-  deviceId: string | null | undefined,
-  workspaceId: string | null | undefined
+  deviceId: string | null | undefined
 ): target is ActiveChatTarget => {
   const normalizedTargetDeviceId = normalizeNonEmptyString(target?.deviceId ?? null);
-  const normalizedTargetWorkspaceId = normalizeNonEmptyString(target?.workspaceId ?? null);
   const normalizedTargetSessionId = normalizeNonEmptyString(target?.sessionId ?? null);
   return Boolean(
     normalizedTargetDeviceId &&
       normalizedTargetSessionId &&
-      normalizedTargetDeviceId === normalizeNonEmptyString(deviceId) &&
-      normalizedTargetWorkspaceId === normalizeNonEmptyString(workspaceId)
+      normalizedTargetDeviceId === normalizeNonEmptyString(deviceId)
   );
 };
 
@@ -108,7 +105,6 @@ export const reconcileNotificationChatTargetForSession = (
   target: ActiveChatTarget | null,
   params: {
     deviceId: string | null | undefined;
-    workspaceId: string | null | undefined;
     sessionId: string | null | undefined;
     agentId?: string | null | undefined;
   }
@@ -123,8 +119,7 @@ export const reconcileNotificationChatTargetForSession = (
   }
 
   if (
-    normalizeNonEmptyString(target.deviceId) !== normalizeNonEmptyString(params.deviceId) ||
-    normalizeNonEmptyString(target.workspaceId) !== normalizeNonEmptyString(params.workspaceId)
+    normalizeNonEmptyString(target.deviceId) !== normalizeNonEmptyString(params.deviceId)
   ) {
     return target;
   }

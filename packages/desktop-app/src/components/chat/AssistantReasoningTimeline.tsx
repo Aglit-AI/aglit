@@ -19,7 +19,6 @@ import { doesExecutionMatchPendingApproval } from './shared/toolPresentationMode
 import {
   compareToolsByTimelineAsc,
   dedupeTimelineTools as dedupeFallbackTools,
-  isToolHiddenFromConversation,
   resolveToolTimelineTimestamp,
   toTimelineTimestampValue as toTimestampMs,
 } from './timelineModel';
@@ -431,7 +430,6 @@ export const AssistantReasoningTimeline = memo(
         fallbackCandidates.filter(
           (tool): tool is ToolExecutionRecord =>
             Boolean(tool) &&
-            !isToolHiddenFromConversation(tool) &&
             !isDedicatedOutputSystemTool(tool)
         )
       );
@@ -526,7 +524,6 @@ export const AssistantReasoningTimeline = memo(
               fallbackToolExecutions.filter(
                 (tool): tool is ToolExecutionRecord =>
                   Boolean(tool) &&
-                  !isToolHiddenFromConversation(tool) &&
                   !isDedicatedOutputSystemTool(tool)
               )
             )
@@ -576,7 +573,6 @@ export const AssistantReasoningTimeline = memo(
           [...explicitTools, ...fallbackTools].filter(
             (tool): tool is ToolExecutionRecord =>
               Boolean(tool) &&
-              !isToolHiddenFromConversation(tool) &&
               !isDedicatedOutputSystemTool(tool)
           )
         );

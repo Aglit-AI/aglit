@@ -146,7 +146,7 @@ type SessionEvent = Record<string, unknown>;
 /**
  * SessionEventsStore holds all events for a specific session
  */
-export type SessionEventScope = { deviceId: string; workspaceId: string };
+export type SessionEventScope = { deviceId: string };
 
 interface SessionEventsStore {
   scope?: SessionEventScope;
@@ -248,6 +248,7 @@ class SessionEventsManager {
   private isElectron = false;
   private notifyTimers: Map<string, number> = new Map();
   private retryTimers: Map<string, number> = new Map();
+  private blockedHttpSessions = new Set<string>();
   private toolWatchdogTimers: Map<string, number> = new Map();
   private readonly NOTIFY_THROTTLE_MS = 50; // Throttle notifications to max 20/sec per session (reduced from 100ms)
   private readonly MAX_EVENTS_PER_SESSION = 2500;
@@ -448,6 +449,7 @@ class SessionEventsManager {
       this.retryTimers.delete(sessionId);
     }
 
+    this.blockedHttpSessions.delete(sessionId);
     this.unsubscribeFromStream(sessionId);
     await this.subscribeToSession(sessionId, resolvedAgentId);
   }
@@ -552,9 +554,7 @@ class SessionEventsManager {
     const previousScope = previousStore?.scope;
     if (
       scope &&
-      (previousStore?.agentId !== agentId ||
-        previousScope?.deviceId !== scope.deviceId ||
-        previousScope?.workspaceId !== scope.workspaceId)
+      (previousStore?.agentId !== agentId || previousScope?.deviceId !== scope.deviceId)
     ) {
       this.unsubscribeFromSession(sessionId);
     }
@@ -567,6 +567,9 @@ class SessionEventsManager {
     }
 
     // Already subscribed
+    // Retaining another view cannot retry rejected credentials or a missing chat.
+    // Auth/scope recovery and explicit Retry use forceReconnect to release this guard.
+    if (this.blockedHttpSessions.has(sessionId)) return;
     if (this.isSubscribed(sessionId)) {
       sessionEventsDebugLog(
         `📡 [SessionEventsManager] Already subscribed to session: ${sessionId}`
@@ -918,7 +921,10 @@ class SessionEventsManager {
         }
 
         if (!response.ok || !response.body) {
-          throw new Error(`Failed to connect to session events stream: ${response.status}`);
+          throw Object.assign(
+            new Error(`Failed to connect to session events stream: ${response.status}`),
+            { status: response.status }
+          );
         }
 
         const publicAuthSessionId = getPublicChatAuthSessionId();
@@ -1019,6 +1025,15 @@ class SessionEventsManager {
             );
           }
           // Don't reconnect if intentionally aborted
+          return;
+        }
+
+        const status = (error as { status?: unknown } | null)?.status;
+        if (status === 401 || status === 403 || status === 404) {
+          // These are terminal for the current binding. Network backoff cannot
+          // authorize a session or create a missing chat, and fans out repair spam.
+          this.blockedHttpSessions.add(sessionId);
+          this.updateConnectionState(sessionId, 'disconnected');
           return;
         }
 
@@ -1469,7 +1484,7 @@ class SessionEventsManager {
         asString(messageMetadata?.model) ||
         asString(messageMetadata?.chatModel);
 
-      if (role) {
+      if (role === 'user' || role === 'assistant') {
         analyticsService.trackMessage({
           role,
           provider,
@@ -1700,7 +1715,10 @@ class SessionEventsManager {
   /**
    * Stop tracking events for a session and delete all data
    */
-  unsubscribeFromSession(sessionId: string): void {
+  unsubscribeFromSession(sessionId: string, options?: { preserveRetained?: boolean }): void {
+    // An explicit Stop ends provider work, but a visible chat still needs its
+    // persisted task lifecycle receipt and subsequent history updates.
+    if (options?.preserveRetained && this.retainedSessions.get(sessionId)?.count) return;
     sessionEventsDebugLog(`🔌 [SessionEventsManager] Unsubscribing from session: ${sessionId}`);
 
     // Cancel async auth/setup work before it can install a late subscription.
@@ -1717,6 +1735,7 @@ class SessionEventsManager {
     this.unsubscribeFromStream(sessionId);
 
     // Remove store
+    this.blockedHttpSessions.delete(sessionId);
     this.sessions.delete(sessionId);
     this.recentEventSignatures.delete(sessionId);
     this.stopToolWatchdog(sessionId);

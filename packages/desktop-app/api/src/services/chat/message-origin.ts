@@ -12,12 +12,10 @@ export function buildMessageOrigin(
   if (config.agentId !== identity.agentId) return undefined;
   const sessionTask =
     task && config.taskId === task.id && task.chatSessionId === identity.sessionId ? task : null;
-  const workspaceId = text(config.workspaceId) ?? text(sessionTask?.workspaceId);
-  if (!workspaceId) return undefined;
-  const boundTask = sessionTask?.workspaceId === workspaceId ? sessionTask : null;
+  if (!text(config.title) && !sessionTask) return undefined;
+  const boundTask = sessionTask;
   return {
     ...identity,
-    workspaceId,
     kind: boundTask ? (boundTask.kind === 'project' ? 'project' : 'task') : 'chat',
     title: (text(boundTask?.name) ?? text(config.title) ?? 'Untitled chat').slice(0, 300),
     ...(boundTask

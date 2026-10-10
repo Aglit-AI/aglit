@@ -61,14 +61,22 @@ $defs:
       agent_id:
         type: string
         description: Agent id.
+      task_id:
+        type: string
+        minLength: 1
+        description: Existing task UUID or full public ticket ID. Resolves its bound chat in the caller workspace; never creates or runs a task.
       session_id:
         type: string
-        description: Session id (omit for new).
+        not:
+          const: hidden
+        description: Existing session ID or task UUID/full public ticket ID.
       client_message_id:
         type: string
         description: Stable client-generated identity for this message. Retries reuse the same identity; separate messages use different identities even when text is identical.
       create_session_id:
         type: string
+        not:
+          const: hidden
         description: Preferred session id to use when creating a new chat.
       provider:
         type: string
@@ -111,9 +119,6 @@ $defs:
       await_final_message:
         type: boolean
         description: Deprecated compatibility flag. Use completion_mode=finalized instead.
-      hidden:
-        type: boolean
-        description: Hidden mode.
       focus:
         type: boolean
         default: false

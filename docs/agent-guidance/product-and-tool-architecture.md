@@ -1,6 +1,43 @@
 # Aglit guidance
 
+## Conversation visibility
+
+Conversation history has no general-purpose visibility flag. Scheduled trigger
+messages are persisted verbatim in the original chat. Agent coordination,
+employee reports, and completion-review communication must remain visible.
+UI tool receipts, including root-agent calls, do not become Recent Chats without
+conversation messages. A tool reason preview alone is not a conversation.
+Audited tool executions appear consistently in shared web/mobile history, previews, and live events; legacy
+visibility metadata does not suppress them. Attribution and provider delivery
+instructions are separate from the original message text. Conversation visibility
+does not authorize access or bypass tool approvals.
+
+```mermaid
+flowchart LR
+    Trigger[Scheduled trigger] --> Chat[Original task chat]
+    Chat --> Timeline[Persisted message and tool records]
+    Timeline --> History[Shared history and previews]
+    Timeline --> Events[Live web/mobile events]
+```
+
 This guide now lives in the [aglit-product-architecture skill](../../codex-skills/aglit-product-architecture/SKILL.md). Its [maintained reference](../../codex-skills/aglit-product-architecture/references/guidance.md) preserves the detailed guidance.
+
+## Tool team scope
+
+Each team has one workspace, configured during team setup. Ordinary AI/MCP tool
+inputs do not accept workspace IDs or workspace filtering switches. The generated
+contracts reject those fields before side effects. Handlers derive scope from the
+existing session configuration; sessionless settings use an unambiguous configured
+runtime team. Package score and freshness never select a tenant. Existing tenant,
+source-device, employee and lifecycle authorization remain mandatory.
+
+```mermaid
+flowchart LR
+    Input[Tool input without workspace selector] --> Contract[Generated input validation]
+    Contract --> Context[Persisted session or configured runtime team]
+    Context --> Auth[Existing tenant and signed employee authorization]
+    Auth --> Handler[Scoped tool operation]
+```
 
 ## Task chat allocation
 
@@ -36,3 +73,65 @@ Native iPhone/Android notification taps parse the same employee chat links into
 explicit device/session targets. Employee links may omit workspace scope; the
 notification payload supplies it at the native handoff. Legacy workspace and
 session links remain supported.
+
+## Approval wait and recovery
+
+Keep Codex `code_mode_host=true`: the host transports Aglit MCP calls through
+`functions.exec` and retains cells waiting for approval. Disabling the host removes
+tool access; it is not an approval control. Aglit `p1_system action=execute_tools`
+remains disabled independently. The native approval gate and stop guard keep the
+original invocation outstanding and prevent premature finalization until a decision
+resolves. Restore tools by continuing the original chat, preserving its task and
+pending approvals.
+
+Tool-call approval keeps the original MCP request outstanding until the native
+decision resolves. Closing the popup only records a bounded, tab-scoped dismissal
+for that session and approval; refresh, reconnect, and dialog remount retain it.
+Opening approval details explicitly clears that preference. A new approval still
+opens normally.
+
+Remote decisions use the exact device, workspace, agent, and session of the chat.
+An existing route chat can resolve its owner from its scoped hydrated transcript
+without a dock descriptor; an unscoped transcript lookup never selects an owner.
+The backend still authorizes the decision and consumes the existing approval once.
+
+The authenticated chat response includes all unresolved native `pendingApprovals`.
+Grouped approval dialogs reuse tool previews and one tab per request, with the
+canonical task ticket and title in smaller header text. Recent chats and Tasks
+provide the same warning-icon entry point. Collection reads respect the selected
+user and exact saved chat owners; display filters grant no access. Approve all
+captures the displayed requests once and submits each native decision independently.
+Successful decisions clear individually; failed requests remain available to retry.
+Requests arriving afterward need a new user decision. Closing grouped dialogs
+retains dismissal for every displayed request and never reopens them on completion.
+
+Agents keep native pending approval calls outstanding. When a needed tool is not
+approved and progress requires a user answer, use `request_clarification` once to
+explain the blocked step and ask how to proceed. Honor rejection reasons, continue
+independent work, and never turn that answer into a bypass of native approval.
+
+After an approved tool finishes, persist the terminal result before recovering an
+inactive provider through the existing continuation queue in the original chat.
+An active provider receives its outstanding request normally. Failed persistence
+does not recover from stale approval history. Existing user-stop, finalization,
+and continuation admission checks remain authoritative.
+
+```mermaid
+sequenceDiagram
+    participant UI as Scoped chat UI
+    participant MCP as Outstanding tool call
+    participant Gate as Native approval
+    participant Store as Session history
+    participant Queue as Original chat continuation
+    MCP->>Gate: Wait for exact approval
+    UI->>UI: Close popup; retain dismissal
+    UI->>Gate: User approves exact scoped request
+    Gate-->>MCP: Resolved decision
+    MCP->>MCP: Execute once
+    MCP->>Store: Persist terminal result
+    alt Provider active
+        MCP-->>MCP: Return outstanding tool result
+    else Provider inactive and persistence succeeded
+        MCP->>Queue: Recover original chat with completed result
+    end
+```

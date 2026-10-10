@@ -15,31 +15,27 @@ const readConfig = (directory: string): Record<string, unknown> | null => {
 const text = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
 
 /** Internal part of consolidated authorization, after authentication and before chat handlers.
- * Canonical history may repair a stale agent hint only within the authorized workspace.
+ * Persisted canonical ownership must match the authenticated agent.
  */
 export function assertCanonicalChatScope(input: {
   userDataPath: string;
   sessionId: string;
   authorizedAgentId: string;
-  authorizedWorkspaceIds: ReadonlySet<string>;
-  allowWorkspaceOwnerRepair?: boolean;
+  requirePersistedScope?: boolean;
 }): void {
-  const { userDataPath, sessionId, authorizedAgentId, authorizedWorkspaceIds } = input;
+  const { userDataPath, sessionId, authorizedAgentId } = input;
   if (!safeId(sessionId) || !safeId(authorizedAgentId)) throw new Error('Invalid session scope');
   const canonical = readConfig(path.join(userDataPath, 'sessions', sessionId));
   const canonicalOwner = text(canonical?.agentId);
   const owner = canonicalOwner || authorizedAgentId;
   if (!safeId(owner)) throw new Error('Invalid canonical session owner');
   const owned = readConfig(path.join(userDataPath, 'agents', owner, 'sessions', sessionId));
-  const redirect = owner !== authorizedAgentId;
-  if (redirect && !input.allowWorkspaceOwnerRepair) throw new Error('Canonical owner access denied');
-  for (const config of [canonical, owned]) {
-    if (!config) continue;
-    const workspaceId = text(config.workspaceId);
-    if ((workspaceId && !authorizedWorkspaceIds.has(workspaceId)) ||
-        (redirect && !workspaceId)) throw new Error('Session workspace access denied');
+  if (input.requirePersistedScope && !canonical && !owned) {
+    throw new Error('Persisted session scope is unavailable');
   }
-  // A canonical redirect requires persisted workspace evidence; a guessed owner is insufficient.
-  if (redirect && !text(canonical?.workspaceId)) throw new Error('Canonical workspace scope is unavailable');
+  if (input.requirePersistedScope && !canonicalOwner && text(owned?.agentId) !== authorizedAgentId) {
+    throw new Error('Persisted session owner is unavailable');
+  }
+  if (owner !== authorizedAgentId) throw new Error('Canonical owner access denied');
   if (text(owned?.agentId) && text(owned?.agentId) !== owner) throw new Error('Conflicting session owner');
 }

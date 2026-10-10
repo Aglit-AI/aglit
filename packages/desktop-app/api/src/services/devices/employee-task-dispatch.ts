@@ -16,6 +16,7 @@ export {
   type EmployeeTaskReference,
 } from './employee-task-receipts';
 import { resolveEmployeeActor } from './employee-directory';
+import { employeeTaskSessionRequester } from './employee-task-session-requester';
 export { listManagedEmployees, getManagedEmployeeComputerLoad } from './employee-directory';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolveEmployeeHandoffState } from './employee-task-handoff-state';
@@ -36,14 +37,12 @@ import {
   readManagedDeviceIdentity,
   signedManagedDeviceRequest,
 } from '@aglit-ai/crypto/managed-device-request';
-import registeredDevices from '../../../../../public-api/src/worker/registered-device-catalog.json';
-import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { getDeviceId } from '../remote/remote-access-service';
+import { RemoteAccessService } from '../remote/remote-access-service';
 import { resolveMessageOrigin } from '../chat/message-origin-runtime';
+import { buildTaskMessagePresentation } from '../chat/task-message-presentation';
 import { TaskService } from '../task/task-service';
-import { getTaskDefinitionAgentId } from '../task/task-definition-contract';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 import {
@@ -61,7 +60,6 @@ import {
   employeeProjectAssociationFailure,
 } from './employee-project-association-result';
 import { readSessionConfig } from '../chat/chat-history-service';
-import { requireOutboundEmployeeTaskReference } from './employee-task-outbound-receipt';
 import { patchSessionConfigFile } from '../chat/session-config-utils';
 import { isLegacyManagerInboxTask } from '../chat/legacy-manager-inbox';
 import {
@@ -171,7 +169,6 @@ async function recoverCreationIntent(
     !['p1_task', 'p1_employee'].includes(execution.request?.toolName) ||
     args?.action !== 'create' ||
     args.employee_id !== scope.employeeId ||
-    (args.workspaceId !== undefined && args.workspaceId !== scope.workspaceId) ||
     typeof args.name !== 'string'
   ) {
     throw new Error('The audited creation intent does not match the delegated task');
@@ -190,43 +187,17 @@ export async function authorizeEmployeeTaskControl(
   const storage = container.resolve(FileStorageManager);
   const workspace = await resolveWorkspaceScope(storage, {}, context);
   if (!workspace.workspaceId) throw new Error('Manager pack is required');
-  const sourceDeviceId =
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-    getDeviceId();
+  const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const taskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
   if (typeof taskId !== 'string') throw new Error('An exact delegated task is required');
-  const receiptId = await resolveEmployeeTaskReceiptId(
+  const assignments = await getManagedWorkspaceDeviceAssignments(
     storage,
-    context.agentId,
-    taskId,
-    typeof args.employee_id === 'string' ? args.employee_id : undefined,
-    workspace.workspaceId
+    workspace.workspaceId,
+    sourceDeviceId
   );
-  const managerAgentId = context.agentId;
-  const reference = await requireOutboundEmployeeTaskReference(
-    () => readEmployeeTaskReference(storage, managerAgentId, receiptId),
-    receiptId
-  );
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
   const manager = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
-  const report = assignments.find(
-    entry =>
-      entry.employeeId === args.employee_id && entry.managerEmployeeId === manager?.employeeId
-  );
-  const scope = reference.delegation;
-  if (
-    !manager ||
-    !report ||
-    scope.managerEmployeeId !== manager.employeeId ||
-    scope.employeeId !== report.employeeId ||
-    scope.agentId !== report.agentId ||
-    scope.sourceDeviceId !== sourceDeviceId ||
-    scope.targetDeviceId !== report.primaryLaptopDeviceId ||
-    scope.workspaceId !== workspace.workspaceId
-  ) {
-    throw new Error('Only the assigned manager may control this delegated employee task');
-  }
+  const report = assignments.find(entry => entry.employeeId === args.employee_id);
+  if (!manager || !report) throw new Error('Both employees must belong to the authenticated team');
 }
 
 /** The target retains its real task/run state; the manager stores only a linked receipt. */
@@ -268,26 +239,20 @@ export async function executeEmployeeTaskOperation(
     );
   }
   const storage = container.resolve(FileStorageManager);
-  const sourceDeviceId =
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-    process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-    getDeviceId();
+  const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
   const workspace = await resolveWorkspaceScope(storage, {}, context);
   if (!workspace.workspaceId && args.action === 'continue') {
     const candidates: string[] = [];
     for (const reference of await listPackageReferences(storage)) {
       if (!reference.id) continue;
       try {
-        const entries = await getManagedWorkspaceDeviceAssignments(storage, reference.id);
+        const entries = await getManagedWorkspaceDeviceAssignments(
+          storage,
+          reference.id,
+          sourceDeviceId
+        );
         const manager = resolveEmployeeActor(entries, context.agentId, sourceDeviceId);
-        if (
-          manager &&
-          entries.some(
-            entry =>
-              entry.employeeId === args.employee_id &&
-              entry.managerEmployeeId === manager.employeeId
-          )
-        )
+        if (manager && entries.some(entry => entry.employeeId === args.employee_id))
           candidates.push(reference.id);
       } catch {
         /* Ignore non-managed package references. */
@@ -298,41 +263,32 @@ export async function executeEmployeeTaskOperation(
   }
   if (!workspace.workspaceId)
     throw new Error('Employee delegation requires the originating company pack');
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
+  const assignments = await getManagedWorkspaceDeviceAssignments(
+    storage,
+    workspace.workspaceId,
+    sourceDeviceId
+  );
   const manager = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   if (!manager) throw new Error('This agent is not assigned to the local employee laptop');
-  const reports = assignments.filter(
-    entry => entry.employeeId === args.employee_id && entry.managerEmployeeId === manager.employeeId
-  );
+  const reports = assignments.filter(entry => entry.employeeId === args.employee_id);
   const peerReports = assignments.filter(
-    entry =>
-      entry.employeeId === args.employee_id &&
-      entry.employeeId !== manager.employeeId
+    entry => entry.employeeId === args.employee_id && entry.employeeId !== manager.employeeId
   );
   const peerCoordination =
-    reports.length !== 1 &&
     peerReports.length === 1 &&
-    isEmployeePeerCoordinationAction(String(args.action));
-  const delegationManagerEmployeeId = peerCoordination
-    ? manager.managerEmployeeId ?? manager.employeeId
-    : manager.employeeId;
+    isEmployeePeerCoordinationAction(String(args.action)) &&
+    (args.action === 'create' || typeof (args.task_id ?? args.taskId) === 'string');
+  const delegationManagerEmployeeId = manager.employeeId;
   if (peerCoordination && !delegationManagerEmployeeId)
     throw new Error('Workspace coordination requires an assigned sender');
   if (reports.length !== 1 && !peerCoordination)
     throw new Error(
       peerReports.length === 1
-        ? 'Workspace employees can create, continue, or read tasks; lifecycle changes stay with the assigned manager'
+        ? 'Use an exact existing team task identifier'
         : 'The employee is not assigned to the authenticated workspace'
     );
   const employee = reports.length === 1 ? reports[0] : peerReports[0];
-  const devices = normalizeRegisteredDeviceCatalog(registeredDevices).devices;
-  const target = devices.find(
-    entry =>
-      entry.descriptor.deviceId === employee.primaryLaptopDeviceId &&
-      entry.descriptor.kind === 'laptop' &&
-      entry.workspaceIds.includes(workspace.workspaceId!)
-  );
-  if (!target || employee.primaryLaptopDeviceId === sourceDeviceId)
+  if (!employee.primaryLaptopPublicKey)
     throw new Error('Employee laptop assignment is unavailable');
   const employeeProfile = await getManagedWorkspaceAgent(
     storage,
@@ -412,17 +368,25 @@ export async function executeEmployeeTaskOperation(
       args.task_id = top!.taskId;
     }
   }
-  if (peerCoordination && args.action !== 'create') {
+  const callerSessionPath = path.join(
+    storage.userDataPath,
+    'agents',
+    context.agentId,
+    'sessions',
+    context.sessionId
+  );
+  const callerConfig = readSessionConfig(callerSessionPath);
+  const requestedByEmail = employeeTaskSessionRequester(callerConfig);
+  const coordinationOnly =
+    args.action !== 'create' && isEmployeePeerCoordinationAction(String(args.action));
+  if (coordinationOnly) {
     const taskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
     if (typeof taskId !== 'string')
       throw new Error('An exact task identifier is required to continue a teammate task');
-    const canonicalTaskId = await resolveEmployeeTaskReceiptId(
-      storage,
-      context.agentId,
-      taskId,
-      employee.employeeId,
-      workspace.workspaceId
-    );
+    // Standups and employee-owned tasks have normal UUIDs, not manager outbound receipts.
+    // Only coordination reaches this branch; the signed recipient boundary proves ownership.
+    if (!safeId(taskId)) throw new Error('Use the exact task ID returned by the owning employee');
+    const canonicalTaskId = taskId;
     if (snakeCaseActions.has(String(args.action))) args.task_id = canonicalTaskId;
     else args.taskId = canonicalTaskId;
     reference = {
@@ -432,11 +396,11 @@ export async function executeEmployeeTaskOperation(
         employeeId: employee.employeeId,
         sourceDeviceId,
         targetDeviceId: employee.primaryLaptopDeviceId,
-        workspaceId: workspace.workspaceId,
         agentId: employee.agentId,
         originSessionId: context.sessionId,
         employeeTaskId: canonicalTaskId,
         requestId,
+        ...(requestedByEmail ? { requestedByEmail } : {}),
       },
       parentTaskId: canonicalTaskId,
       employeeDisplayName: employeeProfile.name,
@@ -446,29 +410,16 @@ export async function executeEmployeeTaskOperation(
   } else if (args.action === 'create') {
     let requestedProjectId = args.project_id;
     if (requestedProjectId !== undefined) {
-      if (peerCoordination || args.parentTaskId !== undefined || !safeId(requestedProjectId))
+      if (args.parentTaskId !== undefined || !safeId(requestedProjectId))
         throw new Error('Invalid Project creation scope');
       const project = await container
         .resolve(TaskService)
         .getTaskForLifecycle(requestedProjectId, workspace.workspaceId);
-      if (
-        !project ||
-        project.kind !== 'project' ||
-        project.workspaceId !== workspace.workspaceId ||
-        getTaskDefinitionAgentId(project) !== context.agentId
-      ) {
+      if (!project || project.kind !== 'project') {
         throw new Error('Manager-owned project not found in the assigned workspace');
       }
       requestedProjectId = project.id;
     }
-    const callerSessionPath = path.join(
-      storage.userDataPath,
-      'agents',
-      context.agentId,
-      'sessions',
-      context.sessionId
-    );
-    const callerConfig = readSessionConfig(callerSessionPath);
     const legacyManagerTaskId =
       typeof callerConfig?.taskId === 'string' ? callerConfig.taskId.trim() : '';
     if (isLegacyManagerInboxTask(callerConfig)) {
@@ -482,14 +433,10 @@ export async function executeEmployeeTaskOperation(
         task_id: undefined,
       }));
     }
-    const requester = callerConfig?.remoteAuth?.userEmail ?? callerConfig?.requestedByEmail;
-    const requestedByEmail =
-      typeof requester === 'string' ? requester.trim().toLowerCase() : undefined;
     const duplicate = findRecentDuplicateCreation(
       await listOutboundReceipts(storage, context.agentId),
       {
         employeeId: employee.employeeId,
-        workspaceId: workspace.workspaceId,
         originSessionId: context.sessionId,
         requestId,
         name: String(args.name ?? ''),
@@ -527,23 +474,7 @@ export async function executeEmployeeTaskOperation(
         },
       };
     }
-    const employeeTaskId =
-      'et-' +
-      createHash('sha256')
-        .update(
-          JSON.stringify([
-            workspace.workspaceId,
-            delegationManagerEmployeeId,
-            employee.employeeId,
-            sourceDeviceId,
-            employee.primaryLaptopDeviceId,
-            employee.agentId,
-            context.sessionId,
-            requestId,
-          ])
-        )
-        .digest('hex')
-        .slice(0, 40);
+    const employeeTaskId = randomUUID();
     reference = {
       delegation: {
         version: 1,
@@ -551,7 +482,6 @@ export async function executeEmployeeTaskOperation(
         employeeId: employee.employeeId,
         sourceDeviceId,
         targetDeviceId: employee.primaryLaptopDeviceId,
-        workspaceId: workspace.workspaceId,
         agentId: employee.agentId,
         originSessionId: context.sessionId,
         employeeTaskId,
@@ -588,32 +518,7 @@ export async function executeEmployeeTaskOperation(
     // Publish the recoverable identity before sending a mutating request.
     await saveEmployeeTaskReference(storage, context.agentId, reference);
   } else {
-    const requestedTaskId = snakeCaseActions.has(String(args.action)) ? args.task_id : args.taskId;
-    if (typeof requestedTaskId !== 'string')
-      throw new Error('An exact task identifier is required for the delegated employee task');
-    const taskId = await resolveEmployeeTaskReceiptId(
-      storage,
-      context.agentId,
-      requestedTaskId,
-      employee.employeeId,
-      workspace.workspaceId
-    );
-    const managerAgentId = context.agentId;
-    reference = await requireOutboundEmployeeTaskReference(
-      () => readEmployeeTaskReference(storage, managerAgentId, taskId),
-      taskId
-    );
-    const scope = reference.delegation;
-    if (
-      scope.managerEmployeeId !== manager.employeeId ||
-      scope.employeeId !== employee.employeeId ||
-      scope.sourceDeviceId !== sourceDeviceId ||
-      scope.targetDeviceId !== employee.primaryLaptopDeviceId ||
-      scope.workspaceId !== workspace.workspaceId ||
-      scope.agentId !== employee.agentId
-    ) {
-      throw new Error('Employee task reference no longer matches the code-owned relationship');
-    }
+    throw new Error('Unsupported team task operation');
   }
   const managerProfile = await getManagedWorkspaceAgent(
     storage,
@@ -625,24 +530,18 @@ export async function executeEmployeeTaskOperation(
   }
   const taskService = container.resolve(TaskService);
   if (args.action === 'update' && args.parentTaskId !== undefined) {
-    if (peerCoordination) throw new Error('Only the assigned manager may associate a project');
     if (args.parentTaskId !== null) {
       if (typeof args.parentTaskId !== 'string') throw new Error('Invalid project identifier');
       const project = await taskService.getTaskForLifecycle(
         args.parentTaskId,
         workspace.workspaceId
       );
-      if (
-        !project ||
-        project.kind !== 'project' ||
-        project.workspaceId !== workspace.workspaceId ||
-        getTaskDefinitionAgentId(project) !== context.agentId
-      ) {
+      if (!project || project.kind !== 'project') {
         throw new Error('Manager-owned project not found in the assigned workspace');
       }
     }
   }
-  if (!peerCoordination && args.action !== 'create') {
+  if (!peerCoordination && !coordinationOnly && args.action !== 'create') {
     const canonicalTask = await ensureCanonicalManagerTask(
       taskService,
       reference,
@@ -655,7 +554,7 @@ export async function executeEmployeeTaskOperation(
       if (blocked.length) throw new Error('The canonical manager task has incomplete dependencies');
     }
   }
-  if (args.action === 'continue' && args.send_follow_up === false) {
+  if (!coordinationOnly && args.action === 'continue' && args.send_follow_up === false) {
     const canonicalTask = await ensureCanonicalManagerTask(
       taskService,
       reference,
@@ -801,7 +700,7 @@ export async function executeEmployeeTaskOperation(
   }
   let result: CallToolResult;
   let recovered = false;
-  if (args.action === 'run' && !reference.creationIntent?.confirmedAt) {
+  if (args.action === 'run' && !coordinationOnly && !reference.creationIntent?.confirmedAt) {
     await recoverCreationIntent(storage, context.agentId, reference);
     let creationResult: CallToolResult;
     try {
@@ -875,7 +774,6 @@ export async function executeEmployeeTaskOperation(
     !result.isError &&
     !confirmsEmployeeProjectAssociation(result, {
       taskId: reference.delegation.employeeTaskId,
-      workspaceId: workspace.workspaceId,
       parentTaskId: reference.projectTaskId,
       action: recovered ? 'get' : 'run',
     })
@@ -914,7 +812,6 @@ export async function executeEmployeeTaskOperation(
   if (args.action === 'update' && args.parentTaskId !== undefined) {
     const associationFailure = employeeProjectAssociationFailure(result, {
       taskId: reference.delegation.employeeTaskId,
-      workspaceId: workspace.workspaceId,
       parentTaskId: args.parentTaskId === null ? null : String(args.parentTaskId),
       action: recovered ? 'get' : 'update',
     });
@@ -947,16 +844,33 @@ export async function executeEmployeeTaskOperation(
   }
   reference.updatedAt = new Date().toISOString();
   let canonicalManagerTask: Task | undefined;
-  if (!peerCoordination || args.action === 'create') {
-    await saveEmployeeTaskReference(storage, context.agentId, reference);
+  if ((!peerCoordination && !coordinationOnly) || args.action === 'create') {
+    const hasAcceptanceEvidence =
+      (reference.latestResult?.task as Partial<Task> | undefined)?.acceptanceEvidence !== undefined;
+    if (hasAcceptanceEvidence && (peerCoordination || result.isError))
+      throw new Error('Acceptance evidence requires a successful manager delegation response');
+    // Preserve ordinary dispatch receipt durability; evidence must validate before any receipt write.
+    if (!hasAcceptanceEvidence)
+      await saveEmployeeTaskReference(storage, context.agentId, reference);
     if (!peerCoordination && !result.isError)
       canonicalManagerTask = await syncCanonicalManagerTaskResult(
         container.resolve(TaskService),
         reference,
         context.agentId
       );
+    if (hasAcceptanceEvidence) await saveEmployeeTaskReference(storage, context.agentId, reference);
   }
-  const employeeSessionId = canonicalManagerTask?.delegatedExecution?.sessionId;
+  const continuationOutcome = outcome as Record<string, unknown> | undefined;
+  const continuationTicketId =
+    continuationOutcome?.selectedTaskId === reference.delegation.employeeTaskId &&
+    typeof continuationOutcome.selectedTicketId === 'string'
+      ? continuationOutcome.selectedTicketId
+      : reference.delegation.canonicalTicketId;
+  const employeeSessionId =
+    canonicalManagerTask?.delegatedExecution?.sessionId ??
+    (typeof continuationOutcome?.selectedChatSessionId === 'string'
+      ? continuationOutcome.selectedChatSessionId
+      : undefined);
   const navigation =
     !result.isError && employeeSessionId
       ? {
@@ -965,9 +879,28 @@ export async function executeEmployeeTaskOperation(
           sessionId: employeeSessionId,
           agentId: reference.delegation.agentId,
           deviceId: reference.delegation.targetDeviceId,
-          workspaceId: reference.delegation.workspaceId,
         }
       : undefined;
+  const messagePresentation =
+    args.action === 'continue' &&
+    !result.isError &&
+    continuationOutcome?.followUpQueued === true &&
+    managerProfile?.name &&
+    employeeSessionId
+      ? buildTaskMessagePresentation(
+          { kind: 'agent', id: manager.agentId, displayName: managerProfile.name },
+          {
+            kind: 'task',
+            title: reference.handoff?.task_name ?? 'Task',
+            ticketId: continuationTicketId ?? canonicalManagerTask?.ticketId,
+            sessionId: employeeSessionId,
+            agentId: reference.delegation.agentId,
+            deviceId: reference.delegation.targetDeviceId,
+          },
+          args.user_summary ?? args.message ?? args.objective,
+          reference.employeeDisplayName
+        )
+      : {};
   return {
     ...result,
     content: [
@@ -977,7 +910,12 @@ export async function executeEmployeeTaskOperation(
       },
       ...(Array.isArray(result.content) ? result.content : []),
     ],
-    _meta: { ...result._meta, employeeTask: reference, ...(navigation ? { navigation } : {}) },
+    _meta: {
+      ...result._meta,
+      employeeTask: reference,
+      ...(navigation ? { navigation } : {}),
+      ...messagePresentation,
+    },
   };
 }
 

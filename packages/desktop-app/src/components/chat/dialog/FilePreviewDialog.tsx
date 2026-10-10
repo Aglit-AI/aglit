@@ -10,7 +10,6 @@ type FilePreviewDialogProps = {
   isOpen: boolean;
   stream: LiveStream | null;
   sessionId?: string | null;
-  workspaceId?: string | null;
   deviceId?: string | null;
   onClose: () => void;
 };
@@ -19,7 +18,6 @@ export const FilePreviewDialog = memo(function FilePreviewDialog({
   isOpen,
   stream,
   sessionId,
-  workspaceId,
   deviceId,
   onClose,
 }: FilePreviewDialogProps) {
@@ -36,7 +34,6 @@ export const FilePreviewDialog = memo(function FilePreviewDialog({
         event={stream}
         variant="full"
         attachmentSessionId={sessionId ?? stream.sessionId}
-        workspaceId={workspaceId}
         deviceId={deviceId}
         onClose={onClose}
         showControls={false}

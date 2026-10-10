@@ -1,4 +1,6 @@
 import { Hono } from 'hono';
+import { removeUnsupportedInteractiveModelTools, takeModelBody } from './model-request-body';
+export { removeUnsupportedInteractiveModelTools } from './model-request-body';
 import { CODEX_REALTIME_PATH, createRealtimeCallBody } from './realtime-call';
 import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
 
@@ -496,32 +498,6 @@ export const resolveProxyPath = (requestUrl: string, method: string): string => 
   return `${suffix || '/'}${url.search}`;
 };
 
-export const removeUnsupportedInteractiveModelTools = (
-  requestBody: ArrayBuffer | null,
-  proxyPath: string
-): ArrayBuffer | null => {
-  if (!requestBody || !proxyPath.startsWith('/v1/responses')) {
-    return requestBody;
-  }
-  try {
-    const parsed = JSON.parse(new TextDecoder().decode(requestBody)) as Record<string, unknown>;
-    if (!Array.isArray(parsed.tools)) {
-      return requestBody;
-    }
-    const filteredTools = parsed.tools.filter(tool => {
-      if (!tool || typeof tool !== 'object' || Array.isArray(tool)) return true;
-      const record = tool as Record<string, unknown>;
-      const name = typeof record.name === 'string' ? record.name : '';
-      return name !== 'request_user_input';
-    });
-    if (filteredTools.length === parsed.tools.length) {
-      return requestBody;
-    }
-    return new TextEncoder().encode(JSON.stringify({ ...parsed, tools: filteredTools })).buffer;
-  } catch {
-    return requestBody;
-  }
-};
 
 const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   const allowlist = await resolveAllowlistRecord(c);
@@ -551,8 +527,8 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   }
 
   const dispatchId = crypto.randomUUID();
-  const rawRequestBody =
-    c.req.method === 'GET' || c.req.method === 'HEAD' ? null : await c.req.arrayBuffer();
+  let rawRequestBody =
+    c.req.method === 'GET' || c.req.method === 'HEAD' ? null : await takeModelBody(c.req.raw);
   // Codex exec cannot service its native request_user_input action, and advertising it causes
   // delegated/background turns to hang after the model selects it. Aglit uses the audited
   // p1_system request_clarification flow instead, so remove only this unsupported native tool
@@ -568,6 +544,8 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
       return proxyError(400, 'invalid_voice_offer', 'A valid audio WebRTC offer is required.');
     }
   }
+  // Do not retain an unsanitized duplicate while inference streams.
+  rawRequestBody = null;
   const bodySha256 = await sha256Hex(requestBody ?? '');
   const timestamp = new Date().toISOString();
   const nonce = crypto.randomUUID();
@@ -654,6 +632,9 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     method: c.req.method,
     proxyPath,
     upstreamOrigin: sanitizedBaseUrl,
+    requestBodyBytes: requestBody?.byteLength ?? 0,
+    responsesTransport:
+      c.req.header('x-aglit-responses-transport') === 'delta-v1' ? 'delta-v1' : 'full',
     hasCfAccessClientId: Boolean(c.env.MODEL_WORKER_CF_ACCESS_CLIENT_ID),
     companyId: allowlist.record.company.id,
     companyTier: allowlist.record.tier,
@@ -673,6 +654,8 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
         body: requestBody ?? undefined,
         ...(resolveOverride ? { cf: { resolveOverride } } : {}),
       });
+      // POSTs are never replayed. Release the payload when the origin accepts it.
+      requestBody = null;
       console.log('[ModelsWorker] Model worker response', {
         dispatchId,
         attempt,

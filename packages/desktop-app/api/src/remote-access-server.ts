@@ -774,16 +774,6 @@ const ensureExposedHeaders = (res: Response, headers: string[]): void => {
   }
 };
 
-const buildLocalSessionAssetsTargetUrl = (
-  req: any,
-  normalizedPath: string,
-  queryParams: URLSearchParams
-): string => {
-  const mainServerBaseUrl = getLoopbackChatsServerBaseUrl();
-  return `${mainServerBaseUrl}/session-assets${normalizedPath}${
-    queryParams.size > 0 ? `?${queryParams.toString()}` : ''
-  }`;
-};
 
 const getLoopbackChatsServerBaseUrl = (): string => {
   const workspaceChatsServerUrl = (process.env.AGLIT_WORKSPACE_CHATS_SERVER_URL || '').trim();
@@ -2786,18 +2776,17 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     const continuity = getCandidateChatEventReadiness();
     res.status(continuity === 'pending' || continuity === 'failed' ? 503 : 200).end();
   });
+  const isLocalRequest = (r: any) => {
+    const ra = String(r.socket?.remoteAddress || '');
+    const localSocket = ra === '127.0.0.1' || ra === '::1' || ra === '::ffff:127.0.0.1';
+    // Never trust client-controlled forwarding headers as proof of locality. Requiring both the
+    // transport peer and the client-visible host to be loopback keeps these metadata-bearing
+    // generation-control routes unreachable through the public tunnel.
+    return localSocket && isLoopbackRequestHost({ host: r.headers?.host }) && isLoopbackRequestHost(r.headers);
+  };
+
   app.get('/__aglit/runtime/desktop-capture-ready', async (req: any, res: any) => {
-    const remoteAddress = String(req.socket?.remoteAddress || '');
-    const forwardedFor = String(req.headers?.['x-forwarded-for'] || '');
-    const isLoopback =
-      remoteAddress === '127.0.0.1' ||
-      remoteAddress === '::1' ||
-      remoteAddress === '::ffff:127.0.0.1' ||
-      forwardedFor === '127.0.0.1' ||
-      forwardedFor === '::1';
-    if (!isLoopback) {
-      return res.status(404).json({ error: 'Not Found' });
-    }
+    if (!isLocalRequest(req)) return res.status(404).json({ error: 'Not Found' });
 
     try {
       const timeoutMsRaw = Number.parseInt(String(req.query?.timeoutMs || ''), 10);
@@ -2826,14 +2815,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // These allow the supervisor to migrate active remote session state (including the
   // server ECDH private key material) from the previous generation to the new active one
   // during the swap grace. The new gen continues live remote-access E2E sessions.
-  const isLocalRequest = (r: any) => {
-    const ra = String(r.socket?.remoteAddress || '');
-    const localSocket = ra === '127.0.0.1' || ra === '::1' || ra === '::ffff:127.0.0.1';
-    // Never trust client-controlled forwarding headers as proof of locality. Requiring both the
-    // transport peer and the client-visible host to be loopback keeps these metadata-bearing
-    // generation-control routes unreachable through the public tunnel.
-    return localSocket && isLoopbackRequestHost(r.headers);
-  };
+
 
   app.get('/__aglit/runtime/export-active-remote-sessions', (req: any, res: any) => {
     if (!isLocalRequest(req)) return res.status(404).json({ error: 'Not Found' });
@@ -3131,93 +3113,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     return null;
   };
 
-  const hasSignedAssetUrlQuery = (query: Record<string, unknown>): boolean => {
-    const sig = query._sig;
-    const nonce = query._nonce;
-    const timestamp = query._ts;
-    return (
-      typeof sig === 'string' &&
-      sig.trim().length > 0 &&
-      typeof nonce === 'string' &&
-      nonce.trim().length > 0 &&
-      typeof timestamp === 'string' &&
-      timestamp.trim().length > 0
-    );
-  };
-
-  const buildSessionAssetProxyHeaders = (req: any): Record<string, string> => {
-    const headers = copyLoopbackAuthorizationHeaders(req);
-    const setIfPresent = (sourceName: string, targetName?: string) => {
-      const value = getFirstHeaderValue(req.headers?.[sourceName]);
-      if (value) {
-        headers[targetName ?? sourceName] = value;
-      }
-    };
-
-    // Preserve range semantics for streamed movie playback.
-    setIfPresent('range', 'Range');
-    setIfPresent('if-range', 'If-Range');
-    setIfPresent('if-none-match', 'If-None-Match');
-    setIfPresent('if-modified-since', 'If-Modified-Since');
-    setIfPresent('accept', 'Accept');
-    setIfPresent('accept-language', 'Accept-Language');
-    setIfPresent('accept-encoding', 'Accept-Encoding');
-
-    return headers;
-  };
-
-  const streamRawUpstreamResponse = async (
-    req: any,
-    res: any,
-    upstreamResponse: globalThis.Response
-  ): Promise<void> => {
-    res.status(upstreamResponse.status);
-    upstreamResponse.headers.forEach((value, key) => {
-      res.setHeader(key, value);
-    });
-
-    if (
-      upstreamResponse.status === 204 ||
-      upstreamResponse.status === 304 ||
-      req.method === 'HEAD'
-    ) {
-      res.end();
-      return;
-    }
-
-    if (!upstreamResponse.body) {
-      const fallbackBuffer = Buffer.from(await upstreamResponse.arrayBuffer());
-      res.end(fallbackBuffer);
-      return;
-    }
-
-    const reader = upstreamResponse.body.getReader();
-    const cancelReader = () => {
-      void reader.cancel().catch(() => undefined);
-    };
-    req.on('close', cancelReader);
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) {
-          break;
-        }
-        if (!value || value.byteLength === 0) {
-          continue;
-        }
-        if (res.writableEnded || res.destroyed) {
-          break;
-        }
-        res.write(Buffer.from(value));
-      }
-    } finally {
-      req.off('close', cancelReader);
-      if (!res.writableEnded) {
-        res.end();
-      }
-    }
-  };
 
   // Expose local chat routes so workspace-scoped remote handlers can self-proxy
   // without depending on a separate main desktop API process.
@@ -3330,353 +3225,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // These blobs are already E2E encrypted per device and are unlocked client-side only.
   app.get('/notification-assets/:assetId', encryptedNotificationAssetHandler);
 
-  // Proxy root-level /session-assets requests (requires API key)
-  app.use('/session-assets', requireApiKey, async (req: any, res: any) => {
-    try {
-      const agentId = req.resolvedAgent?.agentId;
-      const rawPath = req.path || '/';
-      const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
-
-      // Security: Block path traversal attempts
-      if (normalizedPath.includes('..')) {
-        return res.status(400).json({
-          error: 'Bad Request',
-          message: 'Path traversal is not allowed',
-        });
-      }
-
-      const segments = normalizedPath.split('/').filter(Boolean);
-      const isDeviceLatestFrameRequest =
-        req.method === 'GET' &&
-        ((DEVICE_LATEST_FRAME_SEGMENTS.every((segment, index) => segments[index] === segment) &&
-          segments.length === DEVICE_LATEST_FRAME_SEGMENTS.length) ||
-          (DEVICE_LATEST_FRAME_SESSION_SEGMENTS.every(
-            (segment, index) => segments[index] === segment
-          ) &&
-            segments.length === DEVICE_LATEST_FRAME_SESSION_SEGMENTS.length));
-
-      if (isReferenceScopedRemoteAccess(req) && !isDeviceLatestFrameRequest) {
-        return rejectReferenceScopedAccess(res, 'session assets');
-      }
-
-      if (isDeviceLatestFrameRequest) {
-        try {
-          const buffer = await captureLatestDeviceFrameCached();
-          res.setHeader('Cache-Control', 'no-store, max-age=0');
-          res.setHeader('Content-Type', 'image/png');
-          res.setHeader('X-Aglit-Device-Latest-Frame', 'live-capture');
-          return res.status(200).end(buffer);
-        } catch (error) {
-          const fallbackFrame = await readPersistedLatestDeviceFrame();
-          if (fallbackFrame) {
-            res.setHeader('Cache-Control', 'no-store, max-age=0');
-            res.setHeader('Content-Type', 'image/png');
-            res.setHeader('X-Aglit-Device-Latest-Frame', 'persisted-after-capture-error');
-            return res.status(200).end(fallbackFrame);
-          }
-          console.warn('[RemoteAccess] Failed to capture latest device thumbnail:', {
-            error: error instanceof Error ? error.message : String(error),
-          });
-
-          const queryParams = new URLSearchParams();
-          for (const [key, value] of Object.entries(req.query || {})) {
-            if (Array.isArray(value)) {
-              value.forEach(entry => queryParams.append(key, String(entry)));
-            } else if (value !== undefined && value !== null) {
-              queryParams.append(key, String(value));
-            }
-          }
-          const targetUrl = buildLocalSessionAssetsTargetUrl(req, normalizedPath, queryParams);
-          const response = await fetch(targetUrl, {
-            method: req.method,
-            headers: buildSessionAssetProxyHeaders(req),
-          });
-          if (response.ok || response.status === 304) {
-            const buffer = Buffer.from(await response.arrayBuffer());
-            res.status(response.status);
-            response.headers.forEach((value, key) => {
-              res.setHeader(key, value);
-            });
-            res.setHeader('Cache-Control', 'no-store, max-age=0');
-            res.setHeader('X-Aglit-Device-Latest-Frame', 'persisted-fallback');
-            return res.end(buffer);
-          }
-        }
-      }
-
-      const isCanonicalSessionAssetPath =
-        segments.length >= 3 && segments[0] === 'sessions' && Boolean(segments[1]);
-      const isLegacyAgentSessionAssetPath =
-        Boolean(agentId) && segments.length >= 3 && segments[0] === agentId;
-
-      if (!isCanonicalSessionAssetPath && !isLegacyAgentSessionAssetPath) {
-        return res.status(403).json({
-          error: 'Forbidden',
-          message: 'Agent ID mismatch for session asset request',
-        });
-      }
-
-      let requestedSessionId: string | null = null;
-      const requestedSessionIdSegment = segments[1] ?? '';
-      try {
-        requestedSessionId = decodeURIComponent(requestedSessionIdSegment).trim() || null;
-      } catch {
-        requestedSessionId = requestedSessionIdSegment.trim() || null;
-      }
-
-      if (!requestedSessionId) {
-        return res.status(400).json({
-          error: 'Bad Request',
-          message: 'Session ID is required for session asset requests',
-        });
-      }
-
-      const mapping = await getRemoteAccessService().getRemoteAccessMapping(agentId);
-      const allowedSessionIds = new Set<string>();
-
-      const addAllowedSessionId = (value: string | null) => {
-        if (typeof value === 'string' && value.trim().length > 0) {
-          allowedSessionIds.add(value.trim());
-        }
-      };
-
-      const collectSnapshotSessionIds = (snapshot: any) => {
-        if (!snapshot) {
-          return;
-        }
-
-        addAllowedSessionId(extractSessionIdFromCandidate(snapshot.sessionId));
-        addAllowedSessionId(extractSessionIdFromCandidate(snapshot.src));
-
-        const metadata = snapshot.metadata;
-        if (metadata && typeof metadata === 'object') {
-          addAllowedSessionId(
-            extractSessionIdFromCandidate(
-              metadata.sessionId ?? metadata.session_id ?? metadata['session-id']
-            )
-          );
-
-          const metadataCandidates: Array<unknown> = [
-            metadata.sessionAssetUri,
-            metadata.sessionAssetURL,
-            metadata.screenshotPath,
-            metadata.hostScreenshotPath,
-            metadata.fileUri,
-            metadata.capturePath,
-          ];
-
-          metadataCandidates.forEach(candidate => {
-            const sessionId = extractSessionIdFromCandidate(candidate);
-            if (sessionId) {
-              addAllowedSessionId(sessionId);
-            }
-          });
-        }
-      };
-
-      const collectFromCollection = (collection: unknown) => {
-        if (!collection) {
-          return;
-        }
-        if (Array.isArray(collection)) {
-          collection.forEach(collectSnapshotSessionIds);
-          return;
-        }
-        if (typeof collection === 'object') {
-          Object.values(collection as Record<string, unknown>).forEach(entry => {
-            collectFromCollection(entry);
-          });
-        }
-      };
-
-      collectFromCollection(mapping?.browserSnapshotsBySession);
-      collectFromCollection(mapping?.terminalSnapshotsBySession);
-
-      const normalizeSessionAssetPath = (value: unknown): string | null => {
-        if (typeof value !== 'string' || !value.trim().startsWith('/session-assets/')) {
-          return null;
-        }
-        try {
-          return value
-            .trim()
-            .split('?')[0]
-            .split('/')
-            .filter(Boolean)
-            .map(segment => decodeURIComponent(segment))
-            .join('/');
-        } catch {
-          return null;
-        }
-      };
-      const requestedAssetPath = normalizeSessionAssetPath(`/session-assets${normalizedPath}`);
-      const authorizedTaskImagePaths = new Set<string>();
-      const workspaceId =
-        typeof req.aglitAccess?.workspaceId === 'string' && req.aglitAccess.workspaceId.trim()
-          ? req.aglitAccess.workspaceId.trim()
-          : undefined;
-      const taskService = container.resolve(TaskService);
-      const tasks = await taskService.listTasks({
-        ...(workspaceId ? { workspaceId, defaultWorkspaceId: workspaceId } : {}),
-        includeLatestRuns: false,
-        includeFastRunState: false,
-      });
-      for (const task of tasks) {
-        for (const attachment of task.imageAttachments ?? []) {
-          if (attachment.agentId !== agentId) continue;
-          const normalizedAttachmentPath = normalizeSessionAssetPath(attachment.imageAssetUri);
-          if (normalizedAttachmentPath) {
-            authorizedTaskImagePaths.add(normalizedAttachmentPath);
-          }
-        }
-      }
-      const isAuthorizedTaskImage =
-        requestedAssetPath !== null && authorizedTaskImagePaths.has(requestedAssetPath);
-      const isDedicatedTaskImagePath = segments.slice(2).includes('task-images');
-
-      if (
-        (!isAuthorizedTaskImage && isDedicatedTaskImagePath) ||
-        (!isAuthorizedTaskImage &&
-          allowedSessionIds.size > 0 &&
-          !allowedSessionIds.has(requestedSessionId))
-      ) {
-        return res.status(403).json({
-          error: 'Forbidden',
-          message: 'Requested session asset is not available for this remote chat session',
-        });
-      }
-
-      const queryParams = new URLSearchParams();
-      for (const [key, value] of Object.entries(req.query || {})) {
-        if (Array.isArray(value)) {
-          value.forEach(entry => queryParams.append(key, String(entry)));
-        } else if (value !== undefined && value !== null) {
-          queryParams.append(key, String(value));
-        }
-      }
-
-      const targetUrl = buildLocalSessionAssetsTargetUrl(req, normalizedPath, queryParams);
-      const query = (req.query ?? {}) as Record<string, unknown>;
-      const hasUrlSignature = hasSignedAssetUrlQuery(query);
-      const response = await fetch(targetUrl, {
-        method: req.method,
-        headers: buildSessionAssetProxyHeaders(req),
-      });
-
-      if (!response.ok && response.status !== 304) {
-        const errorBody = await response.text();
-        return res.status(response.status).json({
-          error: 'asset_proxy_error',
-          message: errorBody || `Upstream error ${response.status}`,
-        });
-      }
-
-      const remoteReq = req as RemoteAccessRequest;
-      const shouldReturnRawAsset = hasUrlSignature;
-
-      if (shouldReturnRawAsset) {
-        await streamRawUpstreamResponse(req, res, response);
-        return;
-      }
-
-      const arrayBuffer = await response.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-
-      if (remoteReq.encryptionKey && !shouldReturnRawAsset) {
-        const remoteSessionService = container.resolve(RemoteSessionService);
-        const contentType = response.headers.get('content-type') || 'application/octet-stream';
-        const cacheControl = response.headers.get('cache-control') || 'private, max-age=60';
-        const filename = segments.length > 0 ? segments[segments.length - 1] : 'asset.bin';
-        const envelope = remoteSessionService.encryptBinaryPayload(
-          remoteReq.encryptionKey,
-          buffer,
-          {
-            contentType,
-            cacheControl,
-            filename,
-          }
-        );
-        res.setHeader('Content-Type', 'application/json');
-        res.setHeader('X-Aglit-Encrypted', '1');
-        ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
-        return res.status(response.status).json(envelope);
-      }
-
-      res.status(response.status);
-      response.headers.forEach((value, key) => {
-        res.setHeader(key, value);
-      });
-      res.end(buffer);
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to proxy session asset request:', error);
-      res.status(500).json({
-        error: 'Proxy Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy session asset request',
-      });
-    }
-  });
-
-  const sessionAssetsHandler = async (req: any, res: any) => {
-    try {
-      const rawPath = req.path || '/';
-      const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
-      if (normalizedPath.includes('..')) {
-        return res.status(403).json({
-          error: 'Forbidden',
-          message: 'Path traversal is not allowed',
-        });
-      }
-
-      const context = resolveLoopbackHostRemoteContext(req);
-      if (!context) {
-        return res.status(401).json({
-          error: 'Unauthorized',
-          message: 'Loopback host remote context is unavailable',
-        });
-      }
-
-      const targetUrl = buildLoopbackWorkspaceProxyUrl(
-        context,
-        `${REMOTE_ACCESS_API_PREFIX}/session-assets${normalizedPath}`
-      );
-      const response = await fetch(targetUrl, {
-        method: req.method,
-        headers: {
-          Accept: String(req.headers?.accept || '*/*'),
-          ...(context.apiKey ? { 'X-Api-Key': context.apiKey } : {}),
-          ...(typeof req.headers?.cookie === 'string' && req.headers.cookie.trim().length > 0
-            ? { cookie: req.headers.cookie }
-            : {}),
-        },
-      });
-
-      if (!response.ok && response.status !== 304) {
-        const errorBody = await response.text();
-        return res.status(response.status).send(errorBody);
-      }
-
-      const buffer = Buffer.from(await response.arrayBuffer());
-      res.status(response.status);
-      response.headers.forEach((value, key) => {
-        if (
-          key.toLowerCase() === 'transfer-encoding' ||
-          key.toLowerCase() === 'content-encoding' ||
-          key.toLowerCase() === 'content-length'
-        ) {
-          return;
-        }
-        res.setHeader(key, value);
-      });
-      res.end(buffer);
-      return;
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to proxy session asset request:', error);
-      res.status(500).json({
-        error: 'Proxy Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy session asset request',
-      });
-    }
+  // Retired references never reach an upstream, including through loopback aliases.
+  const retiredSessionAssetHandler: RequestHandler = (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(410).json({ error: 'asset_url_retired' });
   };
-  app.use(LOOPBACK_SESSION_ASSETS_PROXY_PREFIX, requireLoopbackHost, sessionAssetsHandler);
+  app.use('/session-assets', retiredSessionAssetHandler);
+  app.use(LOOPBACK_SESSION_ASSETS_PROXY_PREFIX, requireLoopbackHost, retiredSessionAssetHandler);
 
   const handleToolApproval = async (
     req: any,

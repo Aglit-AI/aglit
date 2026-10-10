@@ -44,9 +44,7 @@
     "dev": "tsc",
     "watch": "tsc --watch --preserveWatchOutput",
     "clean": "rm -rf dist",
-    "type-check": "pnpm run generate && tsc --noEmit",
-    "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,json,css,md}\"",
-    "format:check": "prettier --check \"src/**/*.{ts,tsx,js,jsx,json,css,md}\""
+    "type-check": "pnpm run generate && tsc --noEmit"
   },
   "files": [
     "dist",
@@ -59,7 +57,6 @@
   },
   "devDependencies": {
     "@types/node": "^20.19.39",
-    "prettier": "^3.6.2",
     "typescript": "^5.5.4"
   }
 }

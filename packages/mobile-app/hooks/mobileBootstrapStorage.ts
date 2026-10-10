@@ -7,7 +7,6 @@ export type MobileBootstrapStorageKeys = {
   remoteSessionId: string;
   remoteSessionMap: string;
   activeRemoteDevice: string;
-  activeRemoteWorkspace?: string | null;
   clientInstance: string;
   signingKeys: string;
   encryptionKeys: string;
@@ -27,7 +26,6 @@ export const readMobileBootstrapStorage = async (
     storedRemoteSessionId,
     storedSessionMap,
     storedActiveDeviceId,
-    storedActiveWorkspaceId,
     storedClientInstanceId,
     storedSigningKeys,
     storedEncryptionKeys,
@@ -41,7 +39,6 @@ export const readMobileBootstrapStorage = async (
     readItem(keys.remoteSessionId),
     readItem(keys.remoteSessionMap),
     readItem(keys.activeRemoteDevice),
-    keys.activeRemoteWorkspace ? readItem(keys.activeRemoteWorkspace) : Promise.resolve(null),
     readItem(keys.clientInstance),
     readItem(keys.signingKeys),
     readItem(keys.encryptionKeys),
@@ -57,7 +54,6 @@ export const readMobileBootstrapStorage = async (
     storedRemoteSessionId,
     storedSessionMap,
     storedActiveDeviceId,
-    storedActiveWorkspaceId,
     storedClientInstanceId,
     storedSigningKeys,
     storedEncryptionKeys,

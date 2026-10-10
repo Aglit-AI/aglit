@@ -2,7 +2,7 @@ $defs:
   P1TaskReviewer:
     type: object
     additionalProperties: false
-    required: [id, name, instructions]
+    required: [ id, name, instructions ]
     properties:
       id:
         type: string
@@ -18,7 +18,7 @@ $defs:
   P1TaskReviewerConfiguration:
     type: object
     additionalProperties: false
-    required: [workspaceId, reviewers, defaultReviewerId]
+    required: [ workspaceId, reviewers, defaultReviewerId ]
     properties:
       reviewers:
         type: array
@@ -31,7 +31,7 @@ $defs:
   P1TaskGetReviewersInput:
     type: object
     additionalProperties: false
-    required: [action, workspace_id]
+    required: [ action ]
     properties:
       action:
         type: string
@@ -39,7 +39,7 @@ $defs:
   P1TaskSetReviewersInput:
     type: object
     additionalProperties: false
-    required: [action, workspace_id, reviewers, default_reviewer_id]
+    required: [ action, reviewers, default_reviewer_id ]
     properties:
       action:
         type: string
@@ -56,7 +56,7 @@ $defs:
   P1TaskGetReviewersOutput:
     type: object
     additionalProperties: false
-    required: [action, success, configuration]
+    required: [ action, success, configuration ]
     properties:
       action:
         type: string
@@ -68,7 +68,7 @@ $defs:
   P1TaskSetReviewersOutput:
     type: object
     additionalProperties: false
-    required: [action, success, configuration]
+    required: [ action, success, configuration ]
     properties:
       action:
         type: string

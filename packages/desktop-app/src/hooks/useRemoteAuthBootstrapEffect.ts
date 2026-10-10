@@ -1,4 +1,23 @@
-import { useCallback, useEffect, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
+import { requestMobileRemoteSessionMaterial } from '../utils/mobileEmbed';
+import { readDocumentVisibility, subscribeToDocumentVisibility } from './useDocumentVisibility';
+
+/** A suspended initial bootstrap has no mounted chat to reconnect it. */
+export function useRemoteBootstrapResumeRecovery(recoverable: boolean, recover: () => void): void {
+  const visible = useRef(readDocumentVisibility());
+  const inputs = useRef({ recoverable, recover });
+  inputs.current = { recoverable, recover };
+  useEffect(
+    () =>
+      subscribeToDocumentVisibility(() => {
+        const nextVisible = readDocumentVisibility();
+        const resumed = nextVisible && !visible.current;
+        visible.current = nextVisible;
+        if (resumed && inputs.current.recoverable) inputs.current.recover();
+      }),
+    []
+  );
+}
 
 export function useRemoteAuthRecoveryAction(options: {
   hasOAuthCallbackFailed: boolean;
@@ -63,7 +82,16 @@ export function useRemoteAuthBootstrapEffect(options: {
     if (isOAuthCallbackPending || hasOAuthCallbackFailed) {
       return;
     }
-    if (isMobileEmbed && (!mobileBridgeReady || !mobileAuthBootstrapReady)) {
+    if (isMobileEmbed && !mobileBridgeReady) {
+      return;
+    }
+    if (isMobileEmbed && !mobileAuthBootstrapReady) {
+      // A fresh install has no restored keys/session. Ask the native owner to
+      // establish the scoped material instead of waiting for it indefinitely.
+      // The readiness gate remains closed until the authenticated bridge update.
+      void requestMobileRemoteSessionMaterial(deviceId).catch(error => {
+        console.warn('[RemoteSurface] Failed to request native session material:', error);
+      });
       return;
     }
     void runAuthCheckRef.current();

@@ -16,9 +16,6 @@ $defs:
       prioritize_actionable:
         type: boolean
         description: Order active and paused tasks before draft and completed tasks.
-      strict_workspace_scope:
-        type: boolean
-        description: Exclude legacy tasks that do not declare the resolved workspace. The workspace is resolved from authenticated execution context, not supplied by the caller.
       range_start:
         type: string
         format: date-time
@@ -29,7 +26,7 @@ $defs:
         description: Exclusive upper bound for date_field, as an ISO timestamp.
       date_field:
         type: string
-        enum: [activity, created, updated]
+        enum: [ activity, created, updated ]
         default: activity
         description: Date used for filtering and ordering. Activity uses lastRunAt when present, otherwise createdAt; metadata edits do not move tasks between activity ranges.
       search:
@@ -43,9 +40,12 @@ $defs:
           - paused
           - completed
         description: Optional task status filter.
+      needs_attention:
+        type: boolean
+        description: When true, return only tasks with a persisted acceptance or review attention reason. Does not include separate runtime approval or error states. Can be combined with status and normal bounded pagination.
       kind:
         type: string
-        enum: [task, project]
+        enum: [ task, project ]
         description: Project selects task-backed projects; task includes legacy tasks without kind.
       project_id:
         type: string
@@ -101,13 +101,14 @@ $defs:
   TaskNavigationSummary:
     type: object
     additionalProperties: false
-    required: [id, name, status]
+    required: [ id, name, status ]
     properties:
       id: { type: string }
       ticketId: { type: string }
       name: { type: string }
-      kind: { type: string, enum: [task, project] }
-      status: { type: string, enum: [draft, active, paused, completed] }
+      kind: { type: string, enum: [ task, project ] }
+      status: { type: string, enum: [ draft, active, paused, completed ] }
+      attentionReason: { type: [ string, 'null' ] }
       description: { type: string, maxLength: 1200 }
       descriptionTruncated: { type: boolean }
       workspaceId: { type: string }
@@ -126,7 +127,7 @@ $defs:
       latestRunSummary: { type: string, maxLength: 600 }
       createdAt: { type: string }
       updatedAt: { type: string }
-      nextRunAt: { type: [string, 'null'] }
+      nextRunAt: { type: [ string, 'null' ] }
       projectReference:
         type: object
         additionalProperties: true

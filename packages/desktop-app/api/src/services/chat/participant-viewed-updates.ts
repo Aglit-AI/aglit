@@ -6,7 +6,6 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 
 export type ViewedUpdateScope = {
   deviceId: string;
-  workspaceId: string;
   agentId: string;
   sessionId: string;
 };
@@ -23,7 +22,7 @@ export const participantReceiptKey = (email: string): string => {
 };
 
 const namespace = (scope: ViewedUpdateScope): string => {
-  const parts = [scope.deviceId, scope.workspaceId, scope.agentId, scope.sessionId];
+  const parts = [scope.deviceId, scope.agentId, scope.sessionId];
   if (parts.some(part => !part.trim())) throw new Error('Explicit chat scope required');
   return `chat-viewed-updates/${digest(parts)}`;
 };
@@ -41,6 +40,44 @@ export class ViewedUpdateConflict extends Error {
 export class ParticipantViewedUpdates {
   constructor(private readonly storage: Storage) {}
 
+  private readonly prepared = new Map<string, Promise<void>>();
+
+  private async prepare(scope: ViewedUpdateScope): Promise<string> {
+    const database = namespace(scope);
+    let pending = this.prepared.get(database);
+    if (!pending) {
+      pending = (async () => {
+        const configuredStorage = this.storage as Partial<FileStorageManager>;
+        if (typeof configuredStorage.getFullFilePath !== 'function') return;
+        const { getConfiguredTeamId } = await import('../tool/first-party-providers/system/tools/workspace-scope');
+        const configurationId = await getConfiguredTeamId(configuredStorage as FileStorageManager);
+        if (!configurationId) return;
+        // Adopt the old opaque journal using trusted configuration only. Saved
+        // chat/task fields and caller hints cannot select a historical journal.
+        const previous = `chat-viewed-updates/${digest([
+          scope.deviceId, configurationId, scope.agentId, scope.sessionId,
+        ])}`;
+        const keys = await this.storage.list(previous);
+        if (keys.length > 5000) throw new Error('Chat receipt migration exceeds its bounded journal');
+        for (const key of keys) {
+          if (!/^(update|view|close):/.test(key)) continue;
+          if (await this.storage.get(database, key) !== null) continue;
+          const value = await this.storage.get(previous, key);
+          if (typeof value === 'boolean') await this.storage.put(database, key, value);
+        }
+      })();
+      this.prepared.set(database, pending);
+      pending.catch(() => this.prepared.delete(database));
+    }
+    try {
+      await pending;
+      return database;
+    } finally {
+      // An older in-flight generation can still append immutable revisions.
+      this.prepared.delete(database);
+    }
+  }
+
   async recordUpdate(
     scope: ViewedUpdateScope,
     update: { id: string; occurredAt: string }
@@ -50,8 +87,9 @@ export class ParticipantViewedUpdates {
       throw new Error('Persisted meaningful update identity required');
     }
     const revision = `${String(occurredAt).padStart(16, '0')}:${digest(update.id)}`;
-    await this.storage.put(namespace(scope), `update:${revision}`, true);
-    return this.latestRevision(namespace(scope));
+    const database = await this.prepare(scope);
+    await this.storage.put(database, `update:${revision}`, true);
+    return this.latestRevision(database);
   }
 
   private async latestRevision(database: string): Promise<string> {
@@ -63,8 +101,8 @@ export class ParticipantViewedUpdates {
   }
 
   async read(scope: ViewedUpdateScope, participantEmail: string): Promise<ChatViewedUpdateState> {
-    const database = namespace(scope);
     const participantKey = participantReceiptKey(participantEmail);
+    const database = await this.prepare(scope);
     const latestRevision = await this.latestRevision(database);
     const suffix = `${participantKey}:${latestRevision ?? 'empty'}`;
     const closed = (await this.storage.get(database, `close:${suffix}`)) === true;

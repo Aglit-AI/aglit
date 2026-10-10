@@ -14,6 +14,7 @@
  */
 
 import {
+  type ActiveSessionSnapshot,
   isNativeApprovalPausedAction,
   type P1ChatConversationSummary,
   type SessionPausedAction,
@@ -34,6 +35,7 @@ export type { SessionActivityState } from './sessionActivityState';
 // ============================================================================
 
 interface ActiveSessionMetadata {
+  deviceId?: string;
   agentId?: string;
   agentName?: string;
   title?: string;
@@ -45,6 +47,7 @@ interface ActiveSessionMetadata {
   streamingUpdatedAt?: number;
   isStreaming?: boolean;
   providerProcessAlive?: boolean;
+  turnEnded?: boolean;
   hasPendingApproval?: boolean;
   prewarm?: boolean;
   showInRecentConversations?: boolean;
@@ -93,6 +96,10 @@ interface SessionStreamingState {
 
   // Fresh history is reconciled at the data boundary, never by a mounted view.
   reconcileHistorySummaries: (summaries: P1ChatConversationSummary[]) => void;
+  reconcileSessionSnapshot: (
+    snapshot: ActiveSessionSnapshot,
+    scope?: { deviceId: string }
+  ) => void;
 
   // Session lifecycle
   markSessionEnded: (sessionId: string) => void;
@@ -132,6 +139,7 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     title: session.title,
     provider: session.provider,
     providerProcessAlive: session.providerProcessAlive,
+    turnEnded: session.turnEnded,
     lastActivity: session.lastActivity,
     streamId: session.streamId,
     status: session.status,
@@ -353,10 +361,15 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         const entry: ActiveSessionEntry = {
           startedAt: metadata?.startedAt ?? existing?.startedAt ?? now,
           agentId: metadata?.agentId ?? existing?.agentId,
+          deviceId: metadata?.deviceId ?? existing?.deviceId,
           agentName: metadata?.agentName ?? existing?.agentName,
           title: metadata?.title ?? existing?.title,
           provider: metadata?.provider ?? existing?.provider,
           providerProcessAlive: metadata?.providerProcessAlive ?? existing?.providerProcessAlive,
+          turnEnded: completed
+            ? true
+            : (metadata?.turnEnded ??
+              (metadata?.isStreaming === true ? false : existing?.turnEnded)),
           lastActivity: metadata?.lastActivity ?? now,
           streamId: metadata?.streamId ?? existing?.streamId ?? null,
           status: nextStatus,
@@ -405,6 +418,65 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       });
     },
 
+    reconcileSessionSnapshot: (snapshot, scope) => {
+      const sessionId = snapshot.sessionId;
+      if (!sessionId || !snapshot.agentId || !snapshot.streamId) return;
+      const existing = get().activeSessions[sessionId];
+      if (existing?.agentId && existing.agentId !== snapshot.agentId) return;
+      if (
+        existing?.deviceId &&
+        scope &&
+        existing.deviceId !== scope.deviceId
+      )
+        return;
+      // Reconnect is not an explicit resume. Preserve a local Stop for the same invocation.
+      if (
+        sseSubscriptionManager.hasLocalStoppedSession(sessionId) &&
+        (!existing?.streamId || existing.streamId === snapshot.streamId)
+      )
+        return;
+      const active = snapshot.status === 'active' || snapshot.status === 'starting';
+      if (!active && snapshot.status !== 'stopped' && snapshot.status !== 'ended') return;
+      if (active && sseSubscriptionManager.hasLocalStoppedSession(sessionId)) {
+        sseSubscriptionManager.clearLocalStoppedSession(sessionId);
+      }
+      get().markSessionActive(sessionId, {
+        ...scope,
+        agentId: snapshot.agentId,
+        streamId: snapshot.streamId,
+        startedAt: snapshot.startTime,
+        lastActivity: Math.max(
+          snapshot.lastActivity ?? snapshot.startTime,
+          existing?.lastActivity ?? 0
+        ),
+        executionStatus:
+          snapshot.executionStatus ??
+          (active
+            ? 'running'
+            : snapshot.awaitingUserMessage
+              ? 'blocked'
+              : (existing?.executionStatus ?? 'completed')),
+        providerProcessAlive: snapshot.providerProcessAlive === true,
+        turnEnded: !active && snapshot.awaitingUserMessage !== true,
+        isStreaming: false,
+        hasPendingApproval: snapshot.hasPendingApproval === true,
+        pausedAction: snapshot.pausedAction ?? null,
+        awaitingUserMessage: snapshot.awaitingUserMessage === true,
+        prewarm: snapshot.prewarm === true,
+      });
+      if (!active) {
+        set(state => ({
+          activeSessions: {
+            ...state.activeSessions,
+            [sessionId]: {
+              ...state.activeSessions[sessionId],
+              status: snapshot.status as 'stopped' | 'ended',
+            },
+          },
+        }));
+      }
+    },
+
     reconcileHistorySummaries: summaries => {
       for (const summary of summaries) {
         const context = summary.sessionContext as Record<string, unknown> | undefined;
@@ -418,7 +490,12 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         const existing = get().activeSessions[summary.id];
         if (existing && lastActivity < (existing.lastActivity ?? existing.startedAt)) continue;
         // Provider liveness is authoritative even when durable history reports completion.
-        if (executionStatus === 'completed' && existing?.providerProcessAlive === true) continue;
+        if (
+          (executionStatus === 'completed' || executionStatus === 'interrupted') &&
+          existing?.providerProcessAlive === true &&
+          existing.turnEnded !== true
+        )
+          continue;
         const awaitingUserMessage =
           summary.awaitingUserMessage === true || context?.awaitingUserMessage === true;
         get().markSessionActive(summary.id, {
@@ -472,6 +549,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           nextEnded[sessionId] = true;
         }
         const stoppedEntry: ActiveSessionEntry = {
+          deviceId: existing?.deviceId,
           startedAt: existing?.startedAt ?? Date.now(),
           agentId: existing?.agentId,
           agentName: existing?.agentName,
@@ -481,6 +559,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           streamId: existing?.streamId ?? null,
           recentStopAt: Date.now(),
           status: 'stopped',
+          turnEnded: true,
           streamingOutput: existing?.streamingOutput ?? null,
           streamingUpdatedAt: Date.now(),
           isStreaming: false,
@@ -554,6 +633,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             [sessionId]: {
               ...existing,
               status: 'active',
+              turnEnded: false,
               recentStopAt: undefined,
             },
           },
@@ -564,13 +644,32 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
 
     applySseSnapshot: (nextActiveSessions, recentlyEnded = []) => {
       set(currentState => {
+        const remoteScope = useRemoteScopeStore.getState();
         const nextEnded = { ...currentState.endedSessions };
         const reconciledActiveSessions = { ...nextActiveSessions };
+        if (remoteScope.enabled && remoteScope.deviceId) {
+          for (const [sessionId, entry] of Object.entries(reconciledActiveSessions)) {
+            reconciledActiveSessions[sessionId] = {
+              ...entry,
+              deviceId: remoteScope.deviceId,
+            };
+          }
+        }
 
         // Provider snapshots describe transient process/turn state. Preserve the durable task
         // execution state supplied by recent-chat reconciliation so a tool-level session_stop or
         // a provider handoff cannot make unfinished work disappear from the Tasks UI.
         for (const [sessionId, existing] of Object.entries(currentState.activeSessions)) {
+          if (
+            remoteScope.enabled &&
+            existing.deviceId &&
+            existing.deviceId !== remoteScope.deviceId &&
+            !reconciledActiveSessions[sessionId]
+          ) {
+            // This complete snapshot belongs to the selected employee, not every docked chat.
+            reconciledActiveSessions[sessionId] = existing;
+            continue;
+          }
           if (!isDurablyUnfinishedExecutionStatus(existing.executionStatus)) {
             if (
               !reconciledActiveSessions[sessionId] &&
@@ -594,6 +693,17 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             ...existing,
             status: existing.status === 'ended' ? 'active' : existing.status,
             isStreaming: false,
+            // Keep task progress, but never carry cached provider activity beyond a terminal
+            // snapshot. The manager preserves explicit pending sends in its active map.
+            ...(recentlyEnded.includes(sessionId)
+              ? {
+                  status: 'stopped' as const,
+                  turnEnded: true,
+                  hasPendingApproval: false,
+                  awaitingUserMessage: false,
+                  pausedAction: null,
+                }
+              : {}),
           };
         }
 
@@ -718,7 +828,6 @@ const buildRemoteScopeSignature = (
     authReady: state.authReady,
     cacheEpoch: state.cacheEpoch,
     authenticatedEmail: state.activeContext?.authenticatedEmail ?? null,
-    workspaceId: state.workspaceId ?? state.activeContext?.workspaceId ?? null,
     deviceId: state.deviceId ?? state.activeContext?.deviceId ?? null,
   });
 
@@ -727,7 +836,6 @@ const subscribeRemoteScopeChanges = () => {
   let previousSignature = buildRemoteScopeSignature(initial);
   let previousEnabled = initial.enabled;
   let previousEpoch = initial.cacheEpoch;
-  let authenticatedWorkspace = initial.workspaceId ?? initial.activeContext?.workspaceId ?? null;
   let authenticatedEmail = initial.activeContext?.authenticatedEmail ?? null;
   return useRemoteScopeStore.subscribe(state => {
     const nextSignature = buildRemoteScopeSignature(state);
@@ -735,18 +843,15 @@ const subscribeRemoteScopeChanges = () => {
       return;
     }
     previousSignature = nextSignature;
-    const workspace = state.workspaceId ?? state.activeContext?.workspaceId ?? null;
     const email = state.activeContext?.authenticatedEmail ?? null;
     // Employee navigation temporarily removes resolved context. Only an actual
     // account/workspace boundary invalidates activity for all conversations.
     const invalidate =
       previousEnabled !== state.enabled ||
       previousEpoch !== state.cacheEpoch ||
-      Boolean(workspace && authenticatedWorkspace && workspace !== authenticatedWorkspace) ||
       Boolean(email && authenticatedEmail && email !== authenticatedEmail);
     previousEnabled = state.enabled;
     previousEpoch = state.cacheEpoch;
-    if (workspace) authenticatedWorkspace = workspace;
     if (email) authenticatedEmail = email;
     if (invalidate) useSessionStreamingStore.getState().clearAll();
     sseSubscriptionManager.forceReconnectForScopeChange(!invalidate);

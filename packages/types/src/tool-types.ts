@@ -4,6 +4,7 @@ import type { components as DesktopApiComponents } from './generated/desktop-api
 export type EmployeeTaskHandoffMetadata = DesktopApiComponents['schemas']['EmployeeTaskHandoff'];
 import type { AgentToolContext } from './generated/tool-schemas';
 import type { LiveStreamFrameEntry } from './live-stream-types';
+import type { ToolPreviewNavigation } from './session-chat-types';
 
 /**
  * Source of a tool invocation.
@@ -25,7 +26,6 @@ export interface AglitToolRequestMeta extends RequestMeta {
   /** Agent version to use for tool execution */
   agentVersion?: string | number;
   /** Whether this tool execution should be hidden from the conversation UI */
-  hiddenFromConversation?: boolean;
   /** Invocation source; mcp_stdio identifies the native provider MCP transport. */
   source?: ToolInvocationSource | 'mcp_stdio';
   /** Tool context containing agent-specific settings */
@@ -57,6 +57,21 @@ export interface AglitToolRequestMeta extends RequestMeta {
  * is set. System tools that don't produce streams should use "system" as windowId.
  */
 export interface ToolResultMeta {
+  /** Durable event in the affected task's own timeline. Actor and source are trusted backend data. */
+  taskLifecycle?: {
+    eventId: string;
+    action: 'created' | 'paused' | 'completed';
+    actorLabel: string;
+    taskId: string;
+    ticketId?: string;
+    navigation?: ToolPreviewNavigation;
+  };
+  /** Audited cross-chat message receipt; routing and sender identity are backend-owned. */
+  taskMessage?: {
+    senderName: string;
+    destinationLabel: string;
+    message: string;
+  };
   /** Backend receipt rendered as a persistent task card on web and mobile. */
   employeeTask?: {
     handoff?: EmployeeTaskHandoffMetadata;
@@ -64,7 +79,6 @@ export interface ToolResultMeta {
     manager?: {
       taskId: string;
       ticketId?: string;
-      workspaceId: string;
       deviceId: string;
       agentId: string;
       sessionId: string;
@@ -73,7 +87,6 @@ export interface ToolResultMeta {
     employee?: {
       employeeId: string;
       deviceId: string;
-      workspaceId: string;
       agentId: string;
       taskId: string;
       result: Record<string, unknown>;

@@ -7,8 +7,8 @@ export async function openStreamAuditTarget({
   stream,
   agentId,
   sessionId,
-  workspaceId,
   deviceId,
+  onOpening,
   onFocused,
   onOpenFrames,
   onOpenHistory,
@@ -17,8 +17,8 @@ export async function openStreamAuditTarget({
   stream: LiveStream;
   agentId?: string | null;
   sessionId?: string | null;
-  workspaceId?: string | null;
   deviceId?: string | null;
+  onOpening?: () => void;
   onFocused: () => void;
   onOpenFrames: () => void;
   onOpenHistory: () => void;
@@ -33,24 +33,26 @@ export async function openStreamAuditTarget({
     onOpenHistory();
     return;
   }
-  // Saved frames are local chat evidence. Never make opening them wait for a
-  // remote tool round trip, or mistake missing ownership for a closed tab.
-  onOpenFrames();
+  // Prepare the live view immediately. Historical frames are a fallback, not
+  // evidence that the exact target has closed or an overlay on a live target.
+  onOpening?.();
   try {
     const focused = await focusLiveStreamPreviewTarget({
       stream,
       agentId,
       sessionId,
-      workspaceId,
       deviceId,
     });
     if (focused) onFocused();
+    else onOpenFrames();
   } catch (error) {
+    onOpenFrames();
     const message = error instanceof Error ? error.message : 'Could not focus this tab or window.';
     const unavailable =
       message.includes('No persisted ownership for the requested browser tab in this session') ||
       message.includes('Persisted browser target is no longer present') ||
-      message.includes('Tab no longer exists');
+      message.includes('Tab no longer exists') ||
+      message.includes('That tab is no longer available to this chat');
     if (!unavailable) onError(message);
   }
 }

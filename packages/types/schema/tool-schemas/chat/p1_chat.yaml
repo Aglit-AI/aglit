@@ -366,9 +366,6 @@ $defs:
       provider:
         type: string
         description: Provider.
-      hiddenFromConversation:
-        type: boolean
-        description: Hidden from conversation.
       source:
         type: string
         enum:

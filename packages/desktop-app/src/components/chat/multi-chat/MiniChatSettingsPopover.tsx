@@ -67,9 +67,9 @@ type AuditAction = ToolExecutionRecord & {
 
 const chatUrl = (chat: MiniChatDescriptor) => {
   if (typeof window === 'undefined') return '';
-  if (!chat.deviceId || !chat.workspaceId) return window.location.href;
+  if (!chat.deviceId) return window.location.href;
   return new URL(
-    buildRemoteAccessViewPath(chat.deviceId, chat.workspaceId, {
+    buildRemoteAccessViewPath(chat.deviceId, {
       page: 'chat',
       sessionId: chat.sessionId,
     }),
@@ -156,7 +156,7 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
   );
   const streamMap = useLiveStreamStore(state => state.streams[chat.sessionId]);
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<Tab>('participants');
+  const [tab, setTab] = useState<Tab>('task');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [activityStream, setActivityStream] = useState<LiveStream | null>(null);
   const [email, setEmail] = useState('');
@@ -183,7 +183,7 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
 
   useEffect(() => {
     if (!open) {
-      setTab('participants');
+      setTab('task');
       setNotice(null);
       return;
     }
@@ -290,7 +290,20 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
         : await executeTool({
             ...requestContext,
             toolName: 'p1_chat',
-            args: { action, session_id: chat.sessionId, agent_id: chat.agentId, email: value },
+            args:
+              action === 'add_participant'
+                ? {
+                    action: 'add_participant',
+                    session_id: chat.sessionId,
+                    agent_id: chat.agentId,
+                    email: value,
+                  }
+                : {
+                    action: 'remove_participant',
+                    session_id: chat.sessionId,
+                    agent_id: chat.agentId,
+                    email: value,
+                  },
           });
       if (!result.success) throw new Error(result.error || 'Participant update failed');
       const fallback =
@@ -338,8 +351,8 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
   };
 
   const tabs: Array<{ id: Tab; label: string; Icon: typeof UserPlus }> = [
-    { id: 'participants', label: 'Participants', Icon: UserPlus },
     { id: 'task', label: identity.label, Icon: CalendarClock },
+    { id: 'participants', label: 'Participants', Icon: UserPlus },
     ...(identity.kind === 'project'
       ? [{ id: 'tasks' as const, label: 'Tasks', Icon: CalendarClock }]
       : []),
@@ -376,6 +389,7 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
               <button
                 key={id}
                 type="button"
+                aria-current={tab === id ? 'page' : undefined}
                 onClick={() => {
                   setTab(id);
                   setNotice(null);
@@ -388,7 +402,6 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
             ))}
           </nav>
           <section className="min-w-0">
-            <ChatNameEditor chat={chat} />
             {notice ? (
               <div className="mb-3 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-[11px] text-neutral-700">
                 {notice}
@@ -399,12 +412,12 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
                 projectId={identity.taskId}
                 agentId={chat.agentId}
                 deviceId={chat.deviceId}
-                workspaceId={chat.workspaceId}
                 onClose={() => setOpen(false)}
               />
             ) : null}
             {tab === 'task' ? (
               <div className="space-y-3">
+                <ChatNameEditor chat={chat} />
                 <header>
                   <h3 className="text-sm font-semibold">{identity.settingsLabel}</h3>
                   <p className="mt-1 text-[11px] text-neutral-500">
@@ -422,14 +435,12 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
                       sessionId={chat.sessionId}
                       agentId={chat.agentId}
                       deviceId={chat.deviceId}
-                      workspaceId={chat.workspaceId}
                     />
                     <TaskTriggerSettingsCard
                       taskId={identity.taskId}
                       sessionId={chat.sessionId}
                       agentId={chat.agentId}
                       deviceId={chat.deviceId}
-                      workspaceId={chat.workspaceId}
                     />
                   </>
                 ) : null}
@@ -538,17 +549,20 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
                               stream,
                               agentId: chat.agentId,
                               sessionId: chat.sessionId,
-                              workspaceId: chat.workspaceId,
                               deviceId: chat.deviceId,
+                              onOpening: () => setNotice('Opening tab or window…'),
                               onOpenFrames: () => {
                                 setNotice(null);
                                 setOpen(false);
                                 setActivityStream(stream);
                               },
-                              onFocused: () =>
+                              onFocused: () => {
+                                setNotice(null);
+                                setOpen(false);
                                 setActivityStream(current =>
                                   current?.streamId === stream.streamId ? null : current
-                                ),
+                                );
+                              },
                               onOpenHistory: () => setHistoryOpen(true),
                               onError: message => setNotice(message),
                             })
@@ -745,7 +759,6 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
         stream={activityStream}
         sessionId={chat.sessionId}
         agentId={chat.agentId}
-        workspaceId={chat.workspaceId}
         deviceId={chat.deviceId}
         interactionBlocked
         onClose={() => setActivityStream(null)}
