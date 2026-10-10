@@ -1,5 +1,33 @@
 # Employee realtime voice selection
 
+## Team persistence foundation
+
+The team Durable Object has a private `updateRealtimeVoicePreference` RPC with an internal
+read/write contract. It stores the explicit catalog voice (or null to clear it) transactionally
+under `realtime-voice-preference:v1`, separately from access and invitation policy. Reads reuse
+the existing tenant-scope and membership checks; writes require an accepted team administrator.
+The worker must supply its authenticated principal email, never an input actor or claimed role.
+Unknown inputs and unsupported voices are rejected before storage access. Repeated identical
+writes retain the original update attribution. Employee configuration and version history stay intact.
+
+This is internal storage groundwork, not a usable team setting. Public OpenAPI/client contracts,
+authorized HTTP read/write, shared web/mobile control and preference forwarding remain unfinished.
+The existing public team access action allowlist does not expose this RPC. Actual storage readback,
+390px product rendering and gateway audio acceptance remain unverified.
+
+```mermaid
+sequenceDiagram
+  participant Worker as Trusted worker (future public contract)
+  participant State as Team Durable Object
+  participant Storage as Tenant-scoped durable storage
+  Worker->>State: Internal read/write and authenticated principal
+  State->>State: Reject unknown inputs and unsupported voice
+  State->>Storage: Begin transaction, read access policy
+  State->>State: Check tenant and membership; writes require accepted admin
+  State->>Storage: Read preference or persist explicit voice/null
+  Storage-->>Worker: Committed preference
+```
+
 ## Explicit employee preference
 
 The shared Home employee Intelligence settings contain a Voice panel. An editable employee can
