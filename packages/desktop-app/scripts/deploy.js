@@ -1053,9 +1053,11 @@ function readDeployLock() {
   }
 }
 
-function writeDeployLock(lockData) {
+function writeDeployLock(lockData, { exclusive = false } = {}) {
   fs.mkdirSync(DEPLOY_LOCK_DIR, { recursive: true });
-  fs.writeFileSync(DEPLOY_LOCK_PATH, JSON.stringify(lockData, null, 2) + '\n', 'utf8');
+  fs.writeFileSync(DEPLOY_LOCK_PATH, JSON.stringify(lockData, null, 2) + '\n', {
+    encoding: 'utf8', flag: exclusive ? 'wx' : 'w',
+  });
 }
 
 function releaseDeployLock() {
@@ -1139,12 +1141,24 @@ function registerDeployLockSignalHandlers() {
   process.on('SIGTERM', () => terminate('SIGTERM'));
 }
 
-function acquireDeployLock({ forceUnlock = false, preserveLiveOwner = false } = {}) {
+async function acquireDeployLock({ forceUnlock = false, preserveLiveOwner = false } = {}) {
+  const configuredWaitMs = Number(process.env.AGLIT_DEPLOY_LOCK_WAIT_MS ?? 7200000);
+  if (!Number.isSafeInteger(configuredWaitMs) || configuredWaitMs < 0 || configuredWaitMs > 7200000) {
+    throw new Error('AGLIT_DEPLOY_LOCK_WAIT_MS must be an integer from 0 to 7200000.');
+  }
+  // Match the heavy-build queue's two-hour default. Zero requests an
+  // immediate fail-closed result; waiting never grants a live-owner takeover.
+  const deadline = Date.now() + configuredWaitMs;
+  let reportedOwner = '';
+  for (;;) {
   const staleMs = parseOptionalInt(
     process.env.AGLIT_DEPLOY_LOCK_STALE_MS,
     DEFAULT_DEPLOY_LOCK_STALE_MS
   );
   const existingLock = readDeployLock();
+  if (!existingLock && fs.existsSync(DEPLOY_LOCK_PATH)) {
+    throw new Error('Deploy lock is unreadable; refusing to overwrite unknown ownership.');
+  }
   if (existingLock) {
     const lockPid = Number(existingLock.pid);
     const inheritedLockToken = normalizeOptionalString(process.env.AGLIT_DEPLOY_LOCK_TOKEN);
@@ -1167,6 +1181,21 @@ function acquireDeployLock({ forceUnlock = false, preserveLiveOwner = false } = 
         : 0;
     const lockAgeMs = lockRefMs > 0 ? Date.now() - lockRefMs : Number.POSITIVE_INFINITY;
     const lockProcessAlive = processExists(lockPid);
+    // The build lease may be released during external rollout polling, while this
+    // lock still protects the entire deployment. A stale heartbeat is not proof
+    // that a live owner has finished. Never steal it just because it is old.
+    if (lockProcessAlive && lockPid !== process.pid) {
+      const owner = `${lockPid}:${existingLock.token || ''}`;
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for live deploy owner pid=${lockPid}; its lock was preserved.`);
+      }
+      if (owner !== reportedOwner) {
+        log(`Waiting for live deploy owner pid=${lockPid} to release its deployment lock (bounded wait ${configuredWaitMs}ms).`);
+        reportedOwner = owner;
+      }
+      await new Promise(resolve => setTimeout(resolve, Math.min(1000, deadline - Date.now())));
+      continue;
+    }
     const lockIsStale = !lockProcessAlive || lockAgeMs > staleMs;
 
     const allowLiveForceUnlock =
@@ -1189,6 +1218,15 @@ function acquireDeployLock({ forceUnlock = false, preserveLiveOwner = false } = 
       process.exit(1);
     }
 
+    // Recheck the exact stale owner immediately before removal. Another
+    // contender may have acquired the path since our first observation.
+    const currentLock = readDeployLock();
+    if (!currentLock || currentLock.pid !== existingLock.pid ||
+        currentLock.token !== existingLock.token ||
+        currentLock.startedAt !== existingLock.startedAt ||
+        processExists(Number(currentLock.pid))) {
+      continue;
+    }
     log(
       `Removing stale/existing deploy lock (forceUnlock=${forceUnlock ? 'yes' : 'no'}): ${DEPLOY_LOCK_PATH}`
     );
@@ -1199,6 +1237,7 @@ function acquireDeployLock({ forceUnlock = false, preserveLiveOwner = false } = 
 
   const lockToken = crypto.randomUUID();
   process.env.AGLIT_DEPLOY_LOCK_TOKEN = lockToken;
+  try {
   writeDeployLock({
     pid: process.pid,
     token: lockToken,
@@ -1208,10 +1247,20 @@ function acquireDeployLock({ forceUnlock = false, preserveLiveOwner = false } = 
     command: process.argv.join(' '),
     startedAt: new Date().toISOString(),
     heartbeatAt: new Date().toISOString(),
-  });
+  }, { exclusive: true });
+  } catch (lockError) {
+    if (lockError?.code === 'EEXIST') {
+      if (Date.now() >= deadline) throw new Error('Timed out acquiring deploy lock; competing ownership was preserved.');
+      await new Promise(resolve => setTimeout(resolve, 1));
+      continue;
+    }
+    throw lockError;
+  }
   DEPLOY_LOCK_HELD = true;
   startDeployLockHeartbeat();
   log(`Acquired deploy lock: ${DEPLOY_LOCK_PATH}`);
+  return;
+  }
 }
 
 // Ensure log directory exists
@@ -11346,7 +11395,7 @@ async function main() {
     prepareDeployWorkspaceDirs();
     try {
       registerDeployLockSignalHandlers();
-      acquireDeployLock({ preserveLiveOwner: true });
+      await acquireDeployLock({ preserveLiveOwner: true });
       runDeployStartupCleanup({
         args, repoRoot: REPO_ROOT, stateDir: DEPLOY_STATE_DIR,
         pruneSources: pruneCommittedSourcePayloads, log,
@@ -11626,7 +11675,7 @@ async function main() {
 
   try {
     registerDeployLockSignalHandlers();
-    acquireDeployLock({ forceUnlock });
+    await acquireDeployLock({ forceUnlock });
     runDeployStartupCleanup({
       args, repoRoot: REPO_ROOT, stateDir: DEPLOY_STATE_DIR,
       pruneSources: pruneCommittedSourcePayloads, log,
