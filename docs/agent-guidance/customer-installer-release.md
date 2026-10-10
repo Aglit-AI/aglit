@@ -55,6 +55,23 @@ Asset routes are pinned to `/versions/<tagName>/assets/<assetName>`. R2 stores
 immutable bytes at `desktop/customer-releases/mac/versions/<tagName>/assets/`
 and a `latest.json` pointer in the customer prefix. Promote its customer latest pointer
 only after verifying the immutable artifact bytes and manifest.
+The customer publisher uses the existing Cloudflare credential resolver and shared
+release lease. It rejects existing version objects, incomplete or changed checksums,
+symlinks and invalid manifests before upload. It uploads serially in bounded chunks,
+reads back every object, and writes only the customer latest pointer after all bytes
+match. No fleet object is written. After the physical acceptance gates, run:
+
+```sh
+node scripts/deploy/publish-customer-mac.cjs \
+  --app <reviewed-notarized-customer-app> --release-dir <packaged-output> \
+  --version <actual-version> --source <frozen-40-character-commit> \
+  --publish customer-r2
+```
+
+This is a consequential publication command, not a readiness check. A partial upload
+fails closed; inspect its original receipt instead of blindly retrying or overwriting
+the immutable version. Local source fixtures validate storage behavior only and do
+not prove a signed or published installer.
 The customer-host bundle ID differs from the installed legacy desktop bundle.
 Do not promote its `latest-mac.yml` into the legacy desktop/fleet updater feed;
 never write under the legacy `desktop/releases/mac` prefix. The customer feed has
