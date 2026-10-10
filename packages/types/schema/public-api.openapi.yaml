@@ -1395,6 +1395,141 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /api/users/me/desktop/customer-releases/{platform}:
+    get:
+      operationId: get_api_users_me_desktop_customer_releases_platform
+      summary: GET /api/users/me/desktop/customer-releases/{platform}
+      description: Schema entry for GET /api/users/me/desktop/customer-releases/{platform}.
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema:
+            type: string
+            enum:
+              - mac
+              - win
+              - linux
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiDesktopReleaseMetadataResponse'
+  /api/users/me/desktop/customer-releases/{platform}/assets/{assetName}:
+    get:
+      operationId: get_api_users_me_desktop_customer_releases_platform_assets_assetName
+      summary: GET /api/users/me/desktop/customer-releases/{platform}/assets/{assetName}
+      description: Schema entry for GET
+        /api/users/me/desktop/customer-releases/{platform}/assets/{assetName}.
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema:
+            type: string
+            enum:
+              - mac
+              - win
+              - linux
+        - name: assetName
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+  /api/users/me/desktop/customer-releases/{platform}/latest-mac.yml:
+    get:
+      operationId: get_api_users_me_desktop_customer_releases_platform_latest_mac_yml
+      summary: GET /api/users/me/desktop/customer-releases/{platform}/latest-mac.yml
+      description: Schema entry for GET
+        /api/users/me/desktop/customer-releases/{platform}/latest-mac.yml.
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema:
+            type: string
+            enum:
+              - mac
+              - win
+              - linux
+      responses:
+        '200':
+          description: Success
+          content:
+            text/yaml:
+              schema:
+                type: string
+                format: binary
+    head:
+      operationId: head_api_users_me_desktop_customer_releases_platform_latest_mac_yml
+      summary: HEAD /api/users/me/desktop/customer-releases/{platform}/latest-mac.yml
+      description: Schema entry for HEAD
+        /api/users/me/desktop/customer-releases/{platform}/latest-mac.yml.
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema:
+            type: string
+            enum:
+              - mac
+              - win
+              - linux
+      responses:
+        '200':
+          description: Success
+  /api/users/me/desktop/customer-releases/{platform}/latest.yml:
+    get:
+      operationId: get_api_users_me_desktop_customer_releases_platform_latest_yml
+      summary: GET /api/users/me/desktop/customer-releases/{platform}/latest.yml
+      description: Schema entry for GET
+        /api/users/me/desktop/customer-releases/{platform}/latest.yml.
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema:
+            type: string
+            enum:
+              - mac
+              - win
+              - linux
+      responses:
+        '200':
+          description: Success
+          content:
+            text/yaml:
+              schema:
+                type: string
+                format: binary
+    head:
+      operationId: head_api_users_me_desktop_customer_releases_platform_latest_yml
+      summary: HEAD /api/users/me/desktop/customer-releases/{platform}/latest.yml
+      description: Schema entry for HEAD
+        /api/users/me/desktop/customer-releases/{platform}/latest.yml.
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema:
+            type: string
+            enum:
+              - mac
+              - win
+              - linux
+      responses:
+        '200':
+          description: Success
   /api/users/me/desktop/releases/{platform}:
     get:
       operationId: get_api_users_me_desktop_releases_platform

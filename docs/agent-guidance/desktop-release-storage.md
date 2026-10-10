@@ -58,3 +58,21 @@ sequenceDiagram
 Choosing GitHub for future uploads does not remove previously published R2
 releases. R2-first reads remain backward compatible; retire old R2 latest pointers
 only after verifying the replacement GitHub release and updater assets.
+
+
+## Customer unmanaged host channel
+
+The authenticated `/api/users/me/desktop/customer-releases/{platform}` metadata,
+`assets/{assetName}`, and updater manifest routes use only
+`desktop/customer-releases/{platform}` in the existing private artifact bucket.
+They do not inherit fleet prefix overrides or GitHub fallback. Metadata URLs and
+updater asset URLs stay in the customer channel. Existing `/desktop/releases/`
+routes and release destinations retain their fleet behavior.
+
+Publish reviewed, signed customer installers to this separate namespace, with
+`latest.json` metadata and assets including `customer-installer.json`. Multipart
+customer assets must keep every part under
+`desktop/customer-releases/{platform}/assets/{assetName}.parts/`; a manifest that
+references fleet keys or another asset is rejected before part reads. Stage and
+validate first, then promote the customer pointer through the existing sole
+publisher. This API change alone does not publish an installer or prove installation.

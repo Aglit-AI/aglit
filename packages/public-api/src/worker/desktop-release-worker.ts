@@ -307,7 +307,8 @@ const findFirstR2Object = async (
 const createR2MultipartAssetResponse = async (
   env: DesktopReleaseWorkerEnv,
   prefix: string,
-  assetName: string
+  assetName: string,
+  restrictPartKeys = false
 ): Promise<Response | null> => {
   const manifestKey = buildR2Key(prefix, 'assets', `${assetName}.parts`, 'manifest.json');
   const manifestObject = await fetchR2Object(env, manifestKey);
@@ -324,6 +325,15 @@ const createR2MultipartAssetResponse = async (
       : partKeys.length;
   if (partCount <= 0 && partKeys.length === 0) {
     return null;
+  }
+
+  if (restrictPartKeys && Array.isArray(manifest?.partKeys)) {
+    const partPrefix = buildR2Key(prefix, 'assets', `${assetName}.parts`) + '/';
+    if (manifest.partKeys.some(key => typeof key !== 'string' ||
+      !key.startsWith(partPrefix) ||
+      key.slice(partPrefix.length).split('/').some(segment => !segment || segment === '.' || segment === '..'))) {
+      return null;
+    }
   }
 
   let partIndex = 0;
@@ -631,7 +641,46 @@ const rewriteDesktopReleaseManifest = (
 
 type DesktopReleaseContext = Context<{ Bindings: DesktopReleaseWorkerEnv }>;
 
-export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencies) => {
+export const createDesktopReleaseWorker = (
+  deps: DesktopReleaseWorkerDependencies,
+  customerChannel = false
+): Hono<{ Bindings: DesktopReleaseWorkerEnv }> => {
+  // Customer bundles have a different identity/update contract. Never read the
+  // fleet prefix or fall back to its GitHub repository for this channel.
+  const releaseBase = customerChannel ? '/me/desktop/customer-releases' : '/me/desktop/releases';
+  const releaseEnv = (env: DesktopReleaseWorkerEnv): DesktopReleaseWorkerEnv =>
+    customerChannel
+      ? {
+          ...env,
+          PUBLIC_API_DESKTOP_RELEASE_STORAGE: 'r2',
+          PUBLIC_API_DESKTOP_RELEASE_ALLOW_GITHUB_FALLBACK: '0',
+          PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_DEFAULT: 'desktop/customer-releases',
+          PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_MAC: 'desktop/customer-releases/mac',
+          PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_WIN: 'desktop/customer-releases/win',
+          PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_LINUX: 'desktop/customer-releases/linux',
+        }
+      : env;
+  const channelUrl = (url: string) =>
+    customerChannel
+      ? url.replace(
+          /\/api\/users\/me\/desktop\/releases\//g,
+          '/api/users/me/desktop/customer-releases/'
+        )
+      : url;
+  const channelMetadata = (metadata: DesktopReleaseMetadata): DesktopReleaseMetadata => ({
+    ...metadata,
+    downloadUrl: channelUrl(metadata.downloadUrl),
+    manifestUrl: channelUrl(metadata.manifestUrl),
+    releasePageUrl: channelUrl(metadata.releasePageUrl),
+    managedUpdateAsset: {
+      ...metadata.managedUpdateAsset,
+      url: channelUrl(metadata.managedUpdateAsset.url),
+    },
+    assets: metadata.assets.map((asset) => ({
+      ...asset,
+      url: channelUrl(asset.url),
+    })),
+  });
   const app = new Hono<{ Bindings: DesktopReleaseWorkerEnv }>();
 
   const requireDesktopReleaseAuth: MiddlewareHandler<{
@@ -655,17 +704,17 @@ export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencie
     await next();
   };
 
-  app.get('/me/desktop/releases/:platform', requireDesktopReleaseAuth, async c => {
+  app.get(`${releaseBase}/:platform`, requireDesktopReleaseAuth, async (c) => {
     const platform = toPlatform(c.req.param('platform'));
     if (!platform) {
       return c.json({ error: 'Bad Request', message: 'Unsupported desktop platform' }, 400);
     }
 
-    const r2Metadata = await fetchR2ReleaseMetadata(c.env, platform, c.req.url);
+    const r2Metadata = await fetchR2ReleaseMetadata(releaseEnv(c.env), platform, c.req.url);
     if (r2Metadata) {
-      return c.json(r2Metadata);
+      return c.json(channelMetadata(r2Metadata));
     }
-    if (!shouldAllowGitHubFallback(c.env)) {
+    if (!shouldAllowGitHubFallback(releaseEnv(c.env))) {
       return c.json(
         {
           error: 'Not Found',
@@ -675,8 +724,8 @@ export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencie
       );
     }
 
-    const target = getReleaseTarget(c.env, platform);
-    const release = await fetchLatestRelease(c.env, target);
+    const target = getReleaseTarget(releaseEnv(c.env), platform);
+    const release = await fetchLatestRelease(releaseEnv(c.env), target);
     const primaryAsset = findFirstAssetByExtensions(release, target.primaryAssetExtensions);
     const managedUpdateAsset = findFirstAssetByExtensions(
       release,
@@ -698,8 +747,8 @@ export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencie
     }
 
     const assets = (release.assets ?? [])
-      .filter(asset => typeof asset.name === 'string' && asset.name.length > 0)
-      .map(asset => serializeReleaseAsset(platform, asset));
+      .filter((asset) => typeof asset.name === 'string' && asset.name.length > 0)
+      .map((asset) => serializeReleaseAsset(platform, asset));
 
     return c.json({
       success: true,
@@ -716,73 +765,79 @@ export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencie
       manifestUrl: buildApiManifestPath(platform, manifestAsset.name),
       manifestName: manifestAsset.name,
       releasePageUrl: release.html_url ?? `https://github.com/${target.repo}/releases/latest`,
-      assetNames: assets.map(asset => asset.name),
+      assetNames: assets.map((asset) => asset.name),
       assets,
     });
   });
 
-  app.get(
-    '/me/desktop/releases/:platform/assets/:assetName',
-    requireDesktopReleaseAuth,
-    async c => {
-      const platform = toPlatform(c.req.param('platform'));
-      const assetName = c.req.param('assetName');
-      if (!platform || !assetName) {
-        return c.json(
-          { error: 'Bad Request', message: 'Unsupported desktop release asset request' },
-          400
-        );
-      }
-
-      const prefix = getR2ReleasePrefix(c.env, platform);
-      const sanitizedAssetName = sanitizeAssetName(assetName);
-      if (!sanitizedAssetName) {
-        return c.json(
-          { error: 'Bad Request', message: 'Unsupported desktop release asset request' },
-          400
-        );
-      }
-      const r2Asset = await findFirstR2Object(c.env, [
-        buildR2Key(prefix, 'assets', sanitizedAssetName),
-        buildR2Key(prefix, sanitizedAssetName),
-      ]);
-      if (r2Asset) {
-        const headers = new Headers();
-        headers.set(
-          'Content-Type',
-          r2Asset.object.httpMetadata?.contentType ?? 'application/octet-stream'
-        );
-        headers.set('Content-Length', String(r2Asset.object.size));
-        headers.set('Cache-Control', 'private, max-age=60');
-        headers.set(
-          'Content-Disposition',
-          r2Asset.object.httpMetadata?.contentDisposition ??
-            `attachment; filename="${sanitizedAssetName.replace(/"/g, '')}"`
-        );
-        return new Response(r2Asset.object.body as unknown as BodyInit, { status: 200, headers });
-      }
-      const multipartAssetResponse = await createR2MultipartAssetResponse(
-        c.env,
-        prefix,
-        sanitizedAssetName
+  app.get(`${releaseBase}/:platform/assets/:assetName`, requireDesktopReleaseAuth, async (c) => {
+    const platform = toPlatform(c.req.param('platform'));
+    const assetName = c.req.param('assetName');
+    if (!platform || !assetName) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'Unsupported desktop release asset request',
+        },
+        400
       );
-      if (multipartAssetResponse) {
-        return multipartAssetResponse;
-      }
-      if (!shouldAllowGitHubFallback(c.env)) {
-        return c.json({ error: 'Not Found', message: 'Release asset not found' }, 404);
-      }
-
-      const target = getReleaseTarget(c.env, platform);
-      const release = await fetchLatestRelease(c.env, target);
-      const asset = findAssetByName(release, sanitizedAssetName);
-      if (!asset) {
-        return c.json({ error: 'Not Found', message: 'Release asset not found' }, 404);
-      }
-
-      return createAssetProxyResponse(c.env, asset);
     }
-  );
+
+    const prefix = getR2ReleasePrefix(releaseEnv(c.env), platform);
+    const sanitizedAssetName = sanitizeAssetName(assetName);
+    if (!sanitizedAssetName) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'Unsupported desktop release asset request',
+        },
+        400
+      );
+    }
+    const r2Asset = await findFirstR2Object(releaseEnv(c.env), [
+      buildR2Key(prefix, 'assets', sanitizedAssetName),
+      buildR2Key(prefix, sanitizedAssetName),
+    ]);
+    if (r2Asset) {
+      const headers = new Headers();
+      headers.set(
+        'Content-Type',
+        r2Asset.object.httpMetadata?.contentType ?? 'application/octet-stream'
+      );
+      headers.set('Content-Length', String(r2Asset.object.size));
+      headers.set('Cache-Control', 'private, max-age=60');
+      headers.set(
+        'Content-Disposition',
+        r2Asset.object.httpMetadata?.contentDisposition ??
+          `attachment; filename="${sanitizedAssetName.replace(/"/g, '')}"`
+      );
+      return new Response(r2Asset.object.body as unknown as BodyInit, {
+        status: 200,
+        headers,
+      });
+    }
+    const multipartAssetResponse = await createR2MultipartAssetResponse(
+      releaseEnv(c.env),
+      prefix,
+      sanitizedAssetName,
+      customerChannel
+    );
+    if (multipartAssetResponse) {
+      return multipartAssetResponse;
+    }
+    if (!shouldAllowGitHubFallback(releaseEnv(c.env))) {
+      return c.json({ error: 'Not Found', message: 'Release asset not found' }, 404);
+    }
+
+    const target = getReleaseTarget(releaseEnv(c.env), platform);
+    const release = await fetchLatestRelease(releaseEnv(c.env), target);
+    const asset = findAssetByName(release, sanitizedAssetName);
+    if (!asset) {
+      return c.json({ error: 'Not Found', message: 'Release asset not found' }, 404);
+    }
+
+    return createAssetProxyResponse(releaseEnv(c.env), asset);
+  });
 
   const handleManifestRequest = async (c: DesktopReleaseContext) => {
     const platform = toPlatform(c.req.param('platform'));
@@ -791,29 +846,32 @@ export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencie
       return c.json({ error: 'Bad Request', message: 'Unsupported desktop platform' }, 400);
     }
 
-    const prefix = getR2ReleasePrefix(c.env, platform);
-    const r2Manifest = await findFirstR2Object(c.env, [
+    const prefix = getR2ReleasePrefix(releaseEnv(c.env), platform);
+    const r2Manifest = await findFirstR2Object(releaseEnv(c.env), [
       buildR2Key(prefix, manifestName),
       buildR2Key(prefix, 'latest.yml'),
     ]);
     if (r2Manifest) {
       const manifestText = await readR2Text(r2Manifest.object);
-      const metadata = await fetchR2ReleaseMetadata(c.env, platform, c.req.url);
+      const metadata = await fetchR2ReleaseMetadata(releaseEnv(c.env), platform, c.req.url);
       const knownAssetNames = metadata?.assetNames ?? [];
-      return new Response(rewriteManifestAssetUrls(manifestText, platform, knownAssetNames), {
-        status: 200,
-        headers: {
-          'Content-Type': 'text/yaml; charset=utf-8',
-          'Cache-Control': 'private, max-age=60',
-        },
-      });
+      return new Response(
+        channelUrl(rewriteManifestAssetUrls(manifestText, platform, knownAssetNames)),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/yaml; charset=utf-8',
+            'Cache-Control': 'private, max-age=60',
+          },
+        }
+      );
     }
-    if (!shouldAllowGitHubFallback(c.env)) {
+    if (!shouldAllowGitHubFallback(releaseEnv(c.env))) {
       return c.json({ error: 'Not Found', message: 'Release manifest not found' }, 404);
     }
 
-    const target = getReleaseTarget(c.env, platform);
-    const release = await fetchLatestRelease(c.env, target);
+    const target = getReleaseTarget(releaseEnv(c.env), platform);
+    const release = await fetchLatestRelease(releaseEnv(c.env), target);
     const asset = findAssetByName(release, manifestName);
     if (!asset) {
       return c.json({ error: 'Not Found', message: 'Release manifest not found' }, 404);
@@ -831,7 +889,10 @@ export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencie
 
     const response = await fetch(downloadUrl, {
       headers: downloadUrl.includes('/repos/')
-        ? { ...createGitHubHeaders(c.env), Accept: 'application/octet-stream' }
+        ? {
+            ...createGitHubHeaders(releaseEnv(c.env)),
+            Accept: 'application/octet-stream',
+          }
         : undefined,
       redirect: 'follow',
     });
@@ -855,16 +916,17 @@ export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencie
 
   app.on(
     ['GET', 'HEAD'],
-    '/me/desktop/releases/:platform/latest-mac.yml',
+    `${releaseBase}/:platform/latest-mac.yml`,
     requireDesktopReleaseAuth,
     handleManifestRequest
   );
   app.on(
     ['GET', 'HEAD'],
-    '/me/desktop/releases/:platform/latest.yml',
+    `${releaseBase}/:platform/latest.yml`,
     requireDesktopReleaseAuth,
     handleManifestRequest
   );
 
+  if (!customerChannel) app.route('/', createDesktopReleaseWorker(deps, true));
   return app;
 };
