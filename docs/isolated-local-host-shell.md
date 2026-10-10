@@ -1,6 +1,74 @@
 # Isolated physical Mac setup shell
 
-AGLI-2564 adds a separate, held Electron entry. It is never imported by the
+## Installed customer host session
+
+The production customer entry now mounts `electron/customer-host-session.ts`
+from the existing `electron/main.ts` service composition. It uses the installed
+private `Aglit Customer Host` profile, canonical chat/task storage, and a separate sandboxed setup window;
+it does not import or launch the development shell described below. Packaged
+unmanaged macOS is required; managed, guest and unpackaged entries do not mount
+the ingress. The signed app's `ai.aglit.customer-host` bundle identity selects
+this dedicated OS profile before shared storage initializes. Inherited runtime
+profile/SDK/device overrides, symlinks and nonprivate directories deny startup;
+the customer app never opens the existing managed or regular Aglit profile.
+SDK config readers and writers share the private profile's `ipc/sdk-ipc.json`;
+the IPC directory and both config overrides are pinned before SDK startup and
+checked again during live host authorization.
+Native-only composition loads lazily, preserving pure Node and managed entries.
+A bounded native hardware probe rejects VirtualMac before any
+confirmation or window allocation.
+
+`POST /local-host-session` is declared in the Runtime API OpenAPI schema with
+both `localSdk` and `oauth` security. Loopback transport, the exact persisted
+OAuth login and its active account index are required; signed worker email,
+IDs, roles or caller approval flags cannot grant authority. Closed request
+unions accept `approve` with routing agent/session IDs, or `execute` with an
+opaque lease and the existing closed native target operation. The task linked
+by the canonical conversation must be active and requested by the OAuth owner.
+Canonical terminal state and in-memory user cancellation both deny access.
+
+Approval requires an individual native Allow/Deny confirmation. It reviews the
+owner, task, session, installed `app.asar` SHA-256 and fixed setup-scope digest,
+and writes a canonical chat audit before issuing a nonrenewing five-minute
+lease. A delayed confirmation cannot extend the expiry; Stop while confirmation
+is pending prevents issuance even if the session later resumes. The real archive
+bytes are read through Electron's `original-fs`; changed archive identity/stat
+requires restart and a fresh approval. Build attestations never grant authority.
+
+The lease mounts real open, capture, exact-webContents click and close callbacks
+through `LocalHostShellTargetReceiver`. Each operation checks the original owner
+before and after native work. Foreign caller failures deny that caller and preserve
+the owner's target. The window stays hidden, rejects foreign navigation/new windows,
+and uses the shipped `/setup/local-employee` route. Network access permits only
+fixed local static asset paths and never injects OAuth or SDK credentials. Its
+minimal preload permits only owner-checked main-frame metadata and `/oauth/user`
+reads through IPC. No arbitrary API, launcher, profile, OS window or focus input
+is accepted. Setup capabilities remain held; this lease does not opt into a guest,
+inference, protected account enrollment or Anywhere Access.
+
+Canonical terminal persistence synchronously invalidates leases before writing
+Stop/completed/cancelled state. Cleanup does not delay persistence. Clearing
+terminal state cannot resurrect a lease. Idle leases recheck the account and
+canonical session each second, so sign-out/account changes revoke without another
+tool call; in-flight operations immediately suppress revoked pixels/results.
+Accepted app quit removes the IPC/terminal callbacks and closes owned targets.
+
+The trusted signer integration boundary is `CustomerHostSessionService`, registered
+in the installed main container under that name. `resolveScope(principal, leaseId)`
+returns only the original live `HostControllerSessionScope`; the principal contains
+the persisted owner ID/email and OAuth session ID. Protected inference/account
+grant resolution remains AGLI-2565's separate boundary and must not infer inference
+authority from a setup-window approval.
+
+Packaging must regenerate Runtime API types, include
+`customer-host-session-preload.js` from `build-electron-main.js`, and use the normal
+production main bundle. AGLE-2737 owns the `ai.aglit.customer-host` signed app,
+frozen source/version attestation, checksums and web download publication. The
+development bootstrap below is not the customer installer. Focused fixtures prove
+the mounted route/callback code with simulated native I/O; real customer physical
+hardware, rendered app and guest activation proof remain separate acceptance work.
+
+The development shell uses a separate, held Electron entry. It is never imported by the
 managed `electron/main.ts` and starts no supervisor, guest, inference service,
 provider login, enrollment, tunnel, device registration or publishing process.
 
