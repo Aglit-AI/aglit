@@ -6,7 +6,7 @@ export const TODO_PROGRESS_HINT =
   'Todo reminder: Mark completed todos done as you go with a concise completionSummary and matching evidence; leave unfinished or unverified work open.';
 
 export const PROOF_QUALITY_HINT =
-  'Proof reminder: Match evidence to this todo’s claimed outcome. UI: show the actual changed component and title; retain action/result together when needed. PR: actual title, number, current state and live URL. Checks: actual command, checked target, output and exit status. Reading: inspected original file plus relevant passage/lines; no screenshot required. For images, inspect the exact attachment at about 390px wide; keep result and identifying text readable. Preserve originals and add a short honest caption. Use proof.filePath, proof.assetUri or an earlier successful source proof.toolExecutionId. A written completion receipt does not prove a fix.';
+  'Proof reminder: Match evidence to the claimed outcome. Before completing UI work, inspect the actual design and exact phone-size image. Fix poor layout, spacing, legibility or clipping within task scope, recapture and inspect again. Show the changed component and identifying context. PR: actual title, number, state and live URL. Checks: actual command, target, output and exit status. Reading: inspected original file plus relevant passage; no screenshot required. Inspect image proof at about 390px wide; result text must be readable. Preserve originals and add a short honest caption. Use proof.filePath, proof.assetUri or an earlier successful source proof.toolExecutionId.';
 
 export const isTodoCompletionCheckpoint = (toolId: string, action?: string): boolean =>
   (toolId === 'p1_todo' && ['add', 'view', 'mark_done'].includes(action ?? '')) ||
