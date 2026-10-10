@@ -42,6 +42,8 @@ run_worker_first = true
 
 # Environment variables for main API worker
 [vars]
+MUSIC_WORKER_OWNER_ID = "google_100000000000000000001"
+MUSIC_ENABLED_DEVICE_ID = "ac89116073c26299"
 ENVIRONMENT = "production"
 # Full app downloads: github bypasses R2; r2 serves only R2; unset reads R2 first.
 PUBLIC_API_DESKTOP_RELEASE_STORAGE = "github"
@@ -206,3 +208,11 @@ new_sqlite_classes = ["TeamAccessState"]
 [[migrations]]
 tag = "vm-restart-state-v1"
 new_sqlite_classes = ["VmRestartState"]
+
+[[durable_objects.bindings]]
+name = "MUSIC_JOBS"
+class_name = "MusicJobState"
+
+[[migrations]]
+tag = "music-jobs-v1"
+new_sqlite_classes = ["MusicJobState"]
