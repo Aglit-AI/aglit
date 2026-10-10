@@ -33,7 +33,7 @@ async function fixture(t, scenario, traceWriter) {
   upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening');
   const gate = createConcurrencyGate(2, 2);
   const config = { authMode: 'managed-device', deviceId: 'fixture-device', privateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }),
-    targetBaseUrl: `http://127.0.0.1:${upstream.address().port}`, upstreamIdleTimeoutMs: 35 };
+    targetBaseUrl: `http://127.0.0.1:${upstream.address().port}`, upstreamIdleTimeoutMs: scenario === 'idle' ? 35 : 1000 };
   const proxy = http.createServer((req, res) => {
     handleRequest(req, res, config, { gate, traceWriter: traceWriter || (line => logs.push(JSON.parse(line))) })
       .catch(error => res.destroy(error));
