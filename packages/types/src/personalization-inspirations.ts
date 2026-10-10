@@ -308,13 +308,13 @@ export const SHARED_PERSONALIZATION_MUSIC_STYLES: readonly SharedMusicStyleInspi
       {
         id: 'listen',
         title: 'Listen to me sing and make an opera-styled song.',
-        prompt: 'Listen to me sing and use Suno to turn this into a dramatic opera aria.',
+        prompt: 'Listen to me sing and use Music generation with YuE2 to turn this into a dramatic opera aria.',
       },
       {
         id: 'news-provider',
         title: 'Find the top article from {provider} and make an opera-styled song with it.',
         prompt:
-          'Find the top article from {provider} and use Suno to turn it into a dramatic opera aria.',
+          'Find the top article from {provider} and use Music generation with YuE2 to turn it into a dramatic opera aria.',
       },
     ],
   },
@@ -325,13 +325,13 @@ export const SHARED_PERSONALIZATION_MUSIC_STYLES: readonly SharedMusicStyleInspi
       {
         id: 'listen',
         title: 'Listen to me sing and make a jazz-styled song.',
-        prompt: 'Listen to me sing and use Suno to turn this into a smoky late-night jazz track.',
+        prompt: 'Listen to me sing and use Music generation with YuE2 to turn this into a smoky late-night jazz track.',
       },
       {
         id: 'news-provider',
         title: 'Find the top article from {provider} and make a jazz-styled song with it.',
         prompt:
-          'Find the top article from {provider} and use Suno to turn it into a smoky late-night jazz track.',
+          'Find the top article from {provider} and use Music generation with YuE2 to turn it into a smoky late-night jazz track.',
       },
     ],
   },
@@ -342,13 +342,13 @@ export const SHARED_PERSONALIZATION_MUSIC_STYLES: readonly SharedMusicStyleInspi
       {
         id: 'listen',
         title: 'Listen to me sing and make an indie-pop-styled song.',
-        prompt: 'Listen to me sing and use Suno to turn this into an upbeat indie-pop anthem.',
+        prompt: 'Listen to me sing and use Music generation with YuE2 to turn this into an upbeat indie-pop anthem.',
       },
       {
         id: 'news-provider',
         title: 'Find the top article from {provider} and make an indie-pop-styled song with it.',
         prompt:
-          'Find the top article from {provider} and use Suno to turn it into an upbeat indie-pop anthem.',
+          'Find the top article from {provider} and use Music generation with YuE2 to turn it into an upbeat indie-pop anthem.',
       },
     ],
   },
@@ -359,14 +359,14 @@ export const SHARED_PERSONALIZATION_MUSIC_STYLES: readonly SharedMusicStyleInspi
       {
         id: 'listen',
         title: 'Listen to me sing and make a lo-fi chillhop-styled song.',
-        prompt: 'Listen to me sing and use Suno to turn this into a mellow lo-fi chillhop loop.',
+        prompt: 'Listen to me sing and use Music generation with YuE2 to turn this into a mellow lo-fi chillhop loop.',
       },
       {
         id: 'news-provider',
         title:
           'Find the top article from {provider} and make a lo-fi chillhop-styled song with it.',
         prompt:
-          'Find the top article from {provider} and use Suno to turn it into a mellow lo-fi chillhop loop.',
+          'Find the top article from {provider} and use Music generation with YuE2 to turn it into a mellow lo-fi chillhop loop.',
       },
     ],
   },
@@ -377,14 +377,14 @@ export const SHARED_PERSONALIZATION_MUSIC_STYLES: readonly SharedMusicStyleInspi
       {
         id: 'listen',
         title: 'Listen to me sing and make a cinematic-score-styled song.',
-        prompt: 'Listen to me sing and use Suno to turn this into a sweeping cinematic score.',
+        prompt: 'Listen to me sing and use Music generation with YuE2 to turn this into a sweeping cinematic score.',
       },
       {
         id: 'news-provider',
         title:
           'Find the top article from {provider} and make a cinematic-score-styled song with it.',
         prompt:
-          'Find the top article from {provider} and use Suno to turn it into a sweeping cinematic score.',
+          'Find the top article from {provider} and use Music generation with YuE2 to turn it into a sweeping cinematic score.',
       },
     ],
   },
@@ -395,13 +395,13 @@ export const SHARED_PERSONALIZATION_MUSIC_STYLES: readonly SharedMusicStyleInspi
       {
         id: 'listen',
         title: 'Listen to me sing and make a soul-ballad-styled song.',
-        prompt: 'Listen to me sing and use Suno to turn this into a soulful ballad.',
+        prompt: 'Listen to me sing and use Music generation with YuE2 to turn this into a soulful ballad.',
       },
       {
         id: 'news-provider',
         title: 'Find the top article from {provider} and make a soul-ballad-styled song with it.',
         prompt:
-          'Find the top article from {provider} and use Suno to turn it into a soulful ballad.',
+          'Find the top article from {provider} and use Music generation with YuE2 to turn it into a soulful ballad.',
       },
     ],
   },
@@ -412,13 +412,13 @@ export const SHARED_PERSONALIZATION_MUSIC_STYLES: readonly SharedMusicStyleInspi
       {
         id: 'listen',
         title: 'Listen to me sing and make a bossa-nova-styled song.',
-        prompt: 'Listen to me sing and use Suno to turn this into a breezy bossa nova song.',
+        prompt: 'Listen to me sing and use Music generation with YuE2 to turn this into a breezy bossa nova song.',
       },
       {
         id: 'news-provider',
         title: 'Find the top article from {provider} and make a bossa-nova-styled song with it.',
         prompt:
-          'Find the top article from {provider} and use Suno to turn it into a breezy bossa nova song.',
+          'Find the top article from {provider} and use Music generation with YuE2 to turn it into a breezy bossa nova song.',
       },
     ],
   },
@@ -429,13 +429,13 @@ export const SHARED_PERSONALIZATION_MUSIC_STYLES: readonly SharedMusicStyleInspi
       {
         id: 'listen',
         title: 'Listen to me sing and make a gospel-choir-styled song.',
-        prompt: 'Listen to me sing and use Suno to turn this into a lifted gospel choir piece.',
+        prompt: 'Listen to me sing and use Music generation with YuE2 to turn this into a lifted gospel choir piece.',
       },
       {
         id: 'news-provider',
         title: 'Find the top article from {provider} and make a gospel-choir-styled song with it.',
         prompt:
-          'Find the top article from {provider} and use Suno to turn it into a lifted gospel choir piece.',
+          'Find the top article from {provider} and use Music generation with YuE2 to turn it into a lifted gospel choir piece.',
       },
     ],
   },
@@ -446,14 +446,14 @@ export const SHARED_PERSONALIZATION_MUSIC_STYLES: readonly SharedMusicStyleInspi
       {
         id: 'listen',
         title: 'Listen to me sing and make an acoustic-folk-styled song.',
-        prompt: 'Listen to me sing and use Suno to turn this into an intimate acoustic folk song.',
+        prompt: 'Listen to me sing and use Music generation with YuE2 to turn this into an intimate acoustic folk song.',
       },
       {
         id: 'news-provider',
         title:
           'Find the top article from {provider} and make an acoustic-folk-styled song with it.',
         prompt:
-          'Find the top article from {provider} and use Suno to turn it into an intimate acoustic folk song.',
+          'Find the top article from {provider} and use Music generation with YuE2 to turn it into an intimate acoustic folk song.',
       },
     ],
   },
@@ -464,13 +464,13 @@ export const SHARED_PERSONALIZATION_MUSIC_STYLES: readonly SharedMusicStyleInspi
       {
         id: 'listen',
         title: 'Listen to me sing and make an EDM-festival-styled song.',
-        prompt: 'Listen to me sing and use Suno to turn this into a festival EDM drop.',
+        prompt: 'Listen to me sing and use Music generation with YuE2 to turn this into a festival EDM drop.',
       },
       {
         id: 'news-provider',
         title: 'Find the top article from {provider} and make an EDM-festival-styled song with it.',
         prompt:
-          'Find the top article from {provider} and use Suno to turn it into a festival EDM drop.',
+          'Find the top article from {provider} and use Music generation with YuE2 to turn it into a festival EDM drop.',
       },
     ],
   },
@@ -481,13 +481,13 @@ export const SHARED_PERSONALIZATION_MUSIC_STYLES: readonly SharedMusicStyleInspi
       {
         id: 'listen',
         title: 'Listen to me sing and make a synthwave-styled song.',
-        prompt: 'Listen to me sing and use Suno to turn this into a neon synthwave track.',
+        prompt: 'Listen to me sing and use Music generation with YuE2 to turn this into a neon synthwave track.',
       },
       {
         id: 'news-provider',
         title: 'Find the top article from {provider} and make a synthwave-styled song with it.',
         prompt:
-          'Find the top article from {provider} and use Suno to turn it into a neon synthwave track.',
+          'Find the top article from {provider} and use Music generation with YuE2 to turn it into a neon synthwave track.',
       },
     ],
   },
@@ -499,13 +499,13 @@ export const SHARED_PERSONALIZATION_MUSIC_STYLES: readonly SharedMusicStyleInspi
         id: 'listen',
         title: 'Listen to me sing and make a country-pop-styled song.',
         prompt:
-          'Listen to me sing and use Suno to turn this into a country-pop chorus. If you need more audio from me first, start audio recording and then use the request clarification action to tell me to say "stop recording" when I am done.',
+          'Listen to me sing and use Music generation with YuE2 to turn this into a country-pop chorus. If you need more audio from me first, start audio recording and then use the request clarification action to tell me to say "stop recording" when I am done.',
       },
       {
         id: 'news-provider',
         title: 'Find the top article from {provider} and make a country-pop-styled song with it.',
         prompt:
-          'Find the top article from {provider} and use Suno to turn it into a country-pop chorus.',
+          'Find the top article from {provider} and use Music generation with YuE2 to turn it into a country-pop chorus.',
       },
     ],
   },
@@ -516,13 +516,13 @@ export const SHARED_PERSONALIZATION_MUSIC_STYLES: readonly SharedMusicStyleInspi
       {
         id: 'listen',
         title: 'Listen to me sing and make an R&B-styled song.',
-        prompt: 'Listen to me sing and use Suno to turn this into a velvet R&B slow jam.',
+        prompt: 'Listen to me sing and use Music generation with YuE2 to turn this into a velvet R&B slow jam.',
       },
       {
         id: 'news-provider',
         title: 'Find the top article from {provider} and make an R&B-styled song with it.',
         prompt:
-          'Find the top article from {provider} and use Suno to turn it into a velvet R&B slow jam.',
+          'Find the top article from {provider} and use Music generation with YuE2 to turn it into a velvet R&B slow jam.',
       },
     ],
   },
@@ -533,13 +533,13 @@ export const SHARED_PERSONALIZATION_MUSIC_STYLES: readonly SharedMusicStyleInspi
       {
         id: 'listen',
         title: 'Listen to me sing and make a rock-styled song.',
-        prompt: 'Listen to me sing and use Suno to turn this into a big rock anthem.',
+        prompt: 'Listen to me sing and use Music generation with YuE2 to turn this into a big rock anthem.',
       },
       {
         id: 'news-provider',
         title: 'Find the top article from {provider} and make a rock-styled song with it.',
         prompt:
-          'Find the top article from {provider} and use Suno to turn it into a big rock anthem.',
+          'Find the top article from {provider} and use Music generation with YuE2 to turn it into a big rock anthem.',
       },
     ],
   },
@@ -550,13 +550,13 @@ export const SHARED_PERSONALIZATION_MUSIC_STYLES: readonly SharedMusicStyleInspi
       {
         id: 'listen',
         title: 'Listen to me sing and make a Latin-pop-styled song.',
-        prompt: 'Listen to me sing and use Suno to turn this into a bright Latin pop song.',
+        prompt: 'Listen to me sing and use Music generation with YuE2 to turn this into a bright Latin pop song.',
       },
       {
         id: 'news-provider',
         title: 'Find the top article from {provider} and make a Latin-pop-styled song with it.',
         prompt:
-          'Find the top article from {provider} and use Suno to turn it into a bright Latin pop song.',
+          'Find the top article from {provider} and use Music generation with YuE2 to turn it into a bright Latin pop song.',
       },
     ],
   },

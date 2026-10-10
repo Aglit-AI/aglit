@@ -56,7 +56,6 @@ const SOURCE_ICON_MAP: Record<string, ImageSourcePropType | undefined> = {
   claude: require('../../assets/anthropic.png'),
   qwen: require('../../assets/qwen.png'),
   copilot: require('../../assets/copilot.png'),
-  suno: require('../../assets/suno.png'),
   spotify: require('../../assets/spotify.png'),
 };
 
@@ -156,9 +155,6 @@ const resolveSourceDescriptor = (
   }
   if (normalized.includes('qwen') || normalized === 'tongyi') {
     return { id: 'qwen', label: 'Qwen', iconSource: SOURCE_ICON_MAP.qwen };
-  }
-  if (normalized.includes('suno') || normalized.includes('custom_web_suno')) {
-    return { id: 'suno', label: 'Suno', iconSource: SOURCE_ICON_MAP.suno };
   }
   if (normalized.includes('spotify')) {
     return { id: 'spotify', label: 'Spotify', iconSource: SOURCE_ICON_MAP.spotify };

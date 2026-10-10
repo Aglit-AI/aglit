@@ -373,7 +373,7 @@ export class CustomTool {
       query: {
         type: 'string',
         description:
-          'Keywords to find relevant tools. Include: task words (e.g., "play music", "watch video", "order food"), website/app names (e.g., "suno", "spotify", "youtube", "doordash"), or domains (e.g., "suno.com"). Matching tools are ranked first.',
+          'Keywords to find relevant tools. Include: task words (e.g., "play music", "watch video", "order food"), website/app names (e.g., "music", "spotify", "youtube", "doordash"), or domains (e.g., "spotify.com"). Matching tools are ranked first.',
       },
       limit: {
         type: 'number',
@@ -1160,7 +1160,7 @@ export class CustomTool {
       .map(u => u.utterance.toLowerCase());
 
     for (const keyword of keywords) {
-      // Exact match in ID (e.g., "suno" in "custom_web_suno")
+      // Exact match in ID (e.g., "spotify" in "custom_web_spotify")
       if (toolId === `custom_${keyword}` || toolId === keyword) {
         score += 10;
       } else if (toolId.includes(keyword)) {

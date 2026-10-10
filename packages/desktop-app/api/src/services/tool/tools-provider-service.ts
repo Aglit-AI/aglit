@@ -479,9 +479,6 @@ export class ToolsProviderService {
         if (categoryTokens.has('music')) {
           score += 30;
         }
-        if (idTokens.has('suno') || nameTokens.has('suno')) {
-          score += 20;
-        }
       }
       if (has3dIntent && categoryTokens.has('3d')) {
         score += 25;

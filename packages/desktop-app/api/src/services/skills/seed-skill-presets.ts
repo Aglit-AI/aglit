@@ -225,54 +225,6 @@ const CHATGPT_IMAGE_UPLOAD_GUIDANCE = [
   'If ChatGPT rejects the image as duplicate or the attachment disappears, clear stale attachments and retry once in the same chat before starting over.',
 ].join('\n');
 
-const SUNO_SHARED_GUIDANCE = [
-  'Prefer `custom_web_suno` first for Suno tasks when that tool is available. Use this skill to continue or recover with direct browser/desktop steps when the custom tool needs help.',
-  'Reuse the existing Suno tab or window whenever possible. Keep working in the same song, create, or library tab instead of starting over unless the page is clearly broken.',
-  'Work in Chrome when possible. Suno flows and Google account chooser handling are most stable there.',
-  'If the song is based on an article, news story, webpage, or attached text, read the source content first and carry forward concrete facts, names, places, stakes, and tone. Do not generate from a headline or search snippet alone when fuller source text is available.',
-  'Treat login, consent, and upgrade blockers separately: a sign-in gate should trigger the login actions; a TOS or consent modal should be dismissed only if it is a clear Suno consent step; an upgrade or paywall should not be accepted silently.',
-  'For visible blockers, inspect buttons and links under `button`, `a`, `[role="button"]`, `[role="link"]`, and buttons inside `[role="dialog"]`. Match text, `aria-label`, and `title`.',
-  'For TOS and consent banners, prefer buttons whose combined text contains `accept`, `agree`, `continue`, `got it`, or `dismiss`, but only when the surrounding dialog is clearly Suno consent, cookie, or TOS UI.',
-  'If Suno shows a sign-in gate, search for a visible control whose text, `aria-label`, or `title` contains `log in`, `login`, or `sign in`.',
-  'For Google provider login, click a control whose text, `aria-label`, or `title` contains both `google` and one of `continue`, `sign in`, `log in`, or `login`.',
-  'For Google account chooser pages, scan `[data-identifier], [data-email], div[role="link"], a[role="link"], li[role="link"], div[role="button"], button` and extract emails from `data-identifier`, `data-email`, `aria-label`, or visible text.',
-  'If Google AccountChooser lands on a bad-request page, recover by navigating to `https://accounts.google.com/AccountChooser` and retrying the account selection.',
-  'For upload flows, do not rely on bare `input[type="file"]` immediately. First click the visible Audio Input, Upload, Add, or File control so the real file input is mounted.',
-  'Before audio upload, prefer a cropped music-only clip with spoken commands removed. If the clip is large, re-encode to MP3 first.',
-  'Suno generation can take a while to surface below `My Workspace`. If `custom_web_suno` already returned a `windowId` or tab, keep checking that same returned tab/window and the workspace area before declaring failure or starting a duplicate fallback flow.',
-].join('\n');
-
-const SUNO_SONG_FORM_GUIDANCE = [
-  'Open `https://suno.com/create`.',
-  'If the workflow needs lyrics, style, or title fields, switch Suno into `Advanced` mode first.',
-  'If lyrics are provided, click the `Lyric` control so the lyrics-oriented form is visible before filling any fields.',
-  'In lyric mode, treat the textarea whose placeholder mentions `Write some lyrics` or `leave blank for instrumental` as the canonical lyrics field.',
-  'When lyrics are provided by the user or prepared earlier in the workflow, treat them as the source text to preserve. Keep the lyrics substantially intact unless the user explicitly asked for a rewrite, shortening, or a different lyrical treatment.',
-  'When lyrics are present, use the prompt and style fields to guide arrangement, genre, instrumentation, and mood around those lyrics rather than replacing the lyrical content.',
-  'Treat the other visible descriptive textarea in `Advanced` mode as the style/direction field, and the input with placeholder `Song Title (Optional)` as the title field.',
-  'If the workflow has no lyrics, use the main visible prompt textarea for the concept and mood description instead.',
-  'If instrumental mode is requested, click a `button` or `[role="button"]` whose visible text is exactly `instrumental`.',
-  'After filling fields, verify the visible values actually stuck before submitting. If the form rerendered and lost the text, refill it instead of pressing submit.',
-  'Submit by preferring the real bottom `Create` button whose `aria-label` mentions `Create song`. Exclude workspace-management controls such as `Create New Workspace` and helper controls such as `Generate random song description`.',
-  'If the submit button exists but stays disabled, wait and retry instead of refreshing immediately.',
-].join('\n');
-
-const SUNO_AUDIO_UPLOAD_GUIDANCE = [
-  'Start on `https://suno.com/create` and clear login or consent blockers first.',
-  'Click a visible upload trigger before attaching the file. Search `button`, `[role="button"]`, `label`, `[data-testid]`, and `[aria-label]` for text containing `audio`, `upload`, `input`, `add`, `file`, or `local`.',
-  'Then search for file inputs in this order: `input[data-aglit-suno-upload="1"]`, `input[type="file"][accept*="audio" i]`, `input[type="file"][accept*="video" i]`, `input[type="file"][name*="audio" i]`, `input[type="file"][data-testid*="upload" i]`, then `input[type="file"]`.',
-  'If the first file-select attempt is blocked by navigation or permissions, re-navigate the current Suno page in the same background tab and retry the same selector order.',
-  'After attaching the file, verify that at least one matching file input now has `files.length > 0` before continuing.',
-  'Only use a JS or DataTransfer fallback if a real file input exists and the file is small enough for that path to be safe. Prefer native file selection first.',
-  'Once the file is attached, use the standard create or generate submit-button search and wait for a new `/song/<id>` link to appear on the page.',
-].join('\n');
-
-const SUNO_LIBRARY_GUIDANCE = [
-  'Open `https://suno.com/library`.',
-  'Treat anchors matching `a[href*="/song/"]` and `a[href*="/tracks/"]` as the canonical song cards.',
-  'Use anchor text as the title first. If empty, walk up to the closest `article`, `[data-testid]`, or card-like container and read `h1`, `h2`, `h3`, or `[class*="title" i]`.',
-  'For cover art, inspect `img` inside the closest song card container.',
-].join('\n');
 
 const buildWebsiteActionDescription = (spec: BasicWebsiteSeedSpec, action: string): string => {
   switch (action) {
@@ -894,7 +846,7 @@ const UDIO_SKILL_PRESET: SeedSkillPreset = {
   website: 'udio.com',
   tags: ['udio', 'music', 'audio', 'songwriting', 'fallback'],
   content: [
-    'Use this as the first browser-skill fallback when Suno is blocked, signed out, out of credits, or only produces weak results.',
+    'Use this browser skill for explicitly requested Udio tasks.',
     'Stay in one Udio tab once the create or library surface is usable. Do not restart in a new tab unless the current page is clearly broken.',
     'If Udio is signed out, complete the standard in-site sign-in flow in that same tab before generation or download work. Do not mark the site as ready just because the landing page loaded.',
     'Do not claim success unless Udio produced a clearly new, playable, downloadable track for the requested concept.',
@@ -991,7 +943,7 @@ const TADAI_SKILL_PRESET: SeedSkillPreset = {
   website: 'tad.ai',
   tags: ['tad-ai', 'tad', 'music', 'audio', 'fallback'],
   content: [
-    'Use this as the second browser-skill fallback when Suno and Udio cannot produce enough finalized tracks.',
+    'Use this browser skill for explicitly requested music-provider tasks.',
     'Stay in one Tad AI tab once the create or library surface is usable. Do not bounce between tabs for one generation request.',
     'If Tad AI is signed out, complete the standard in-site sign-in flow in that same tab before generation or download work.',
     'Do not claim success unless Tad AI produced a clearly new, playable, downloadable track for the requested concept.',
@@ -1266,169 +1218,6 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
           'Return the visible emails and whether manual user action is still required.',
         ].join('\n'),
         tags: ['chatgpt', 'google', 'oauth', 'accounts', 'login'],
-      },
-    ],
-  },
-  {
-    id: 'seed_custom_web_suno',
-    name: 'Suno',
-    description:
-      'Direct UI runbook for Suno actions including login, consent handling, audio upload, generation, library search, playback, and download.',
-    kind: 'website',
-    website: 'suno.com',
-    tags: ['suno', 'music', 'audio', 'songwriting', 'web', 'login', 'google'],
-    content: [
-      'Prefer `custom_web_suno` first. Use this skill when button-by-button browser automation is needed to continue or recover after the custom tool path.',
-      SUNO_SHARED_GUIDANCE,
-      'Prefer these page targets by action: `https://suno.com/create` for generation and audio upload, `https://suno.com/library` for browsing or searching existing songs, and `https://suno.com/song/<id>` for play, edit, remix, extend, and download flows.',
-      'If the current Suno tab is already on the right page, continue in that tab rather than opening a new one.',
-    ].join('\n\n'),
-    actions: [
-      {
-        id: 'action_open',
-        name: 'open',
-        description: 'Open or recover a usable Suno tab',
-        content: [
-          'Navigate to `https://suno.com` or reuse the current Suno tab if one is already open.',
-          'If Suno redirects to a deeper page like `/create`, `/library`, or `/song/...`, keep that page if it matches the user intent.',
-          'Clear only obvious consent, cookie, or TOS popups. Do not click upgrade or subscription prompts unless the user asked for that.',
-          'If a sign-in gate is visible, complete the normal in-site sign-in flow in that same Suno tab before trying generation or download work.',
-        ].join('\n'),
-        tags: ['suno', 'open', 'navigation'],
-      },
-      {
-        id: 'action_generate_song',
-        name: 'generate_song',
-        description: 'Create a new Suno song from prompt, lyrics, style, and title fields',
-        content: [
-          SUNO_SONG_FORM_GUIDANCE,
-          'When converting an article into a song, first prepare the article-grounded lyrics or source text outside Suno, then paste those lyrics into the lyrics field and keep them substantially intact.',
-          'If `custom_web_suno` already returned a `windowId` or tab, keep checking that same returned tab/window after submit; new songs often appear lower in `My Workspace` rather than in the first visible area.',
-          'Do not accept an old workspace song as success just because a `/song/<id>` link is visible. Capture the pre-submit song IDs first, then require a genuinely new result or a returned song page whose title still matches the requested title closely.',
-          'After submit, stay on the page and wait for either a new song card or a `/song/<id>` result page to appear.',
-          'If the create button or surrounding UI says the account is out of songs/credits, stop and report that exact blocker instead of retrying blindly.',
-        ].join('\n'),
-        tags: ['suno', 'generate', 'song', 'lyrics'],
-      },
-      {
-        id: 'action_generate_from_audio',
-        name: 'generate_from_audio',
-        description: 'Upload an audio clip to Suno and create a new song from it',
-        content: [
-          'Prepare the clip first: crop out spoken commands and long silence; convert to MP3 if the file is large.',
-          SUNO_AUDIO_UPLOAD_GUIDANCE,
-          'Capture the set of visible `/song/<id>` links before submit so you can distinguish the new result from older songs already on the page.',
-          'If `custom_web_suno` already returned a `windowId` or tab, keep checking that same returned tab/window and scroll the `My Workspace` area before assuming the upload flow failed.',
-          'If Suno never surfaces a new `/song/<id>` link after upload, or it only surfaces an older unrelated workspace song, treat that as an incomplete generation rather than silently succeeding.',
-          'If Suno surfaces an out-of-credits or out-of-songs message, report that blocker clearly and pivot to the configured fallback provider instead of claiming success.',
-        ].join('\n'),
-        tags: ['suno', 'generate', 'audio-upload', 'humming', 'song'],
-      },
-      {
-        id: 'action_extend_song',
-        name: 'extend_song',
-        description: 'Open a song page and run Suno Extend',
-        content: [
-          'Open the target song page (`/song/<id>`).',
-          'Search `button`, `a`, `[role="button"]`, and `[role="link"]` for the first non-disabled control whose text or `aria-label` contains `extend`.',
-          'After opening the extend UI, reuse the same prompt, lyrics, style, and title selectors from `generate_song`.',
-          'Submit via the first enabled `create` or `generate` button and then watch the page URL and visible `/song/<id>` links for the resulting track.',
-        ].join('\n'),
-        tags: ['suno', 'extend', 'song-edit'],
-      },
-      {
-        id: 'action_remix_song',
-        name: 'remix_song',
-        description: 'Open a song page and run Suno Remix',
-        content: [
-          'Open the target song page (`/song/<id>`).',
-          'Search `button`, `a`, `[role="button"]`, and `[role="link"]` for the first non-disabled control whose text or `aria-label` contains `remix`.',
-          'After the remix UI opens, fill prompt, lyrics, style, and title using the same selectors as `generate_song`.',
-          'Submit via the first enabled `create` or `generate` button and keep the resulting song URL.',
-        ].join('\n'),
-        tags: ['suno', 'remix', 'song-edit'],
-      },
-      {
-        id: 'action_edit_song',
-        name: 'edit_song',
-        description: 'Open a song page and run Suno Edit',
-        content: [
-          'Open the target song page (`/song/<id>`).',
-          'Search `button`, `a`, `[role="button"]`, and `[role="link"]` for the first non-disabled control whose text or `aria-label` contains `edit`. If there is no dedicated edit control, fall back to the first matching `remix` or `extend` control only if the user intent still fits.',
-          'After the edit UI opens, fill prompt, lyrics, style, and title using the same selectors as `generate_song`.',
-          'Submit via the first enabled `create` or `generate` button and record the resulting song URL.',
-        ].join('\n'),
-        tags: ['suno', 'edit', 'song-edit'],
-      },
-      {
-        id: 'action_list_songs',
-        name: 'list_songs',
-        description: 'List songs from the Suno library page',
-        content: [
-          SUNO_LIBRARY_GUIDANCE,
-          'Return at most the strongest visible matches first and include title, URL, and cover image when present.',
-        ].join('\n'),
-        tags: ['suno', 'library', 'browse'],
-      },
-      {
-        id: 'action_search_songs',
-        name: 'search_songs',
-        description: 'Search the visible Suno library page by title or song URL',
-        content: [
-          SUNO_LIBRARY_GUIDANCE,
-          'Filter visible library songs by case-insensitive substring match against the normalized query in the song title or URL.',
-          'If no matches are visible, keep the session on the library page and report that nothing matched instead of fabricating results.',
-        ].join('\n'),
-        tags: ['suno', 'library', 'search'],
-      },
-      {
-        id: 'action_play_song',
-        name: 'play_song',
-        description: 'Play a Suno song from its song page',
-        content: [
-          'Open the target `/song/<id>` page.',
-          'Search enabled `button` elements for the first control whose text or `aria-label` contains `play` but not `playlist`.',
-          'Click once and verify either playback UI changes or an `<audio>` element begins exposing a `src` or `currentSrc`.',
-        ].join('\n'),
-        tags: ['suno', 'playback', 'audio'],
-      },
-      {
-        id: 'action_download_audio',
-        name: 'download_audio',
-        description: 'Download the audio file for a Suno song',
-        content: [
-          'Open the target song page. If only a query is available, search the library first and open the strongest matching song URL.',
-          'If no `<audio>` source is present yet, click the play button first and poll `audio.currentSrc`, `audio.src`, or `audio source.src` until a real URL appears.',
-          'Prefer a direct browser download once the audio URL is known. Use the song title to derive the filename when possible.',
-          'If direct download is unsupported, fall back to fetching the audio into a data URL and save that file instead.',
-          'When available, also capture song title and cover art from `meta[property="og:title"]`, `meta[name="twitter:title"]`, `meta[property="og:image"]`, `meta[name="twitter:image"]`, or the main song heading or image.',
-        ].join('\n'),
-        tags: ['suno', 'download', 'audio'],
-      },
-      {
-        id: 'action_google_login_assist',
-        name: 'google_login_assist',
-        description: 'Drive Suno sign-in through Google account selection',
-        content: [
-          'On the current Suno page, click a visible `log in` / `login` / `sign in` control.',
-          'Then click the first provider control whose combined text, `aria-label`, or `title` contains both `google` and one of `continue`, `sign in`, `log in`, or `login`.',
-          'If the Google chooser opens, extract emails from `[data-identifier], [data-email], div[role="link"], a[role="link"], li[role="link"], div[role="button"], button` and auto-pick the first visible account unless the user named a different email.',
-          'If the chooser is broken with a bad-request page, navigate to `https://accounts.google.com/AccountChooser` and retry.',
-          'If the page still shows Suno login buttons after the chooser step, return `needs user action` instead of pretending login finished.',
-        ].join('\n'),
-        tags: ['suno', 'login', 'google', 'oauth'],
-      },
-      {
-        id: 'action_list_google_accounts',
-        name: 'list_google_accounts',
-        description: 'Open Google AccountChooser and list visible account emails for Suno sign-in',
-        content: [
-          'Navigate to `https://accounts.google.com/AccountChooser` with the Suno return URL when available.',
-          'Read visible account emails from `[data-identifier], [data-email], div[role="link"], a[role="link"], li[role="link"], div[role="button"], button`.',
-          'If the chooser is broken with a bad-request page, reload plain `https://accounts.google.com/AccountChooser` and retry.',
-          'Return the visible emails and whether manual user action is still required.',
-        ].join('\n'),
-        tags: ['suno', 'login', 'google', 'accounts'],
       },
     ],
   },

@@ -1,6 +1,5 @@
 import { CartesiaService, type CartesiaProxyEnv } from './third-party-api/cartesia-service';
 import { MeshyService, type MeshyProxyEnv } from './third-party-api/meshy-service';
-import { SunoService, type SunoProxyEnv } from './third-party-api/suno-service';
 import { XaiService, type XaiProxyEnv } from './third-party-api/xai-service';
 import {
   verifyThirdPartyDeviceRequest,
@@ -9,7 +8,6 @@ import {
 
 type ThirdPartyAPIWorkerEnv = CartesiaProxyEnv &
   MeshyProxyEnv &
-  SunoProxyEnv &
   XaiProxyEnv &
   ThirdPartyDeviceAuthEnv & {
     ENVIRONMENT?: string;
@@ -68,10 +66,9 @@ export default {
           Response.json({
             ok: true,
             worker: '3PAPIWorker',
-            services: ['cartesia', 'meshy', 'suno', 'xai'],
+            services: ['cartesia', 'meshy', 'xai'],
             cartesiaConfigured: Boolean(env.CARTESIA_API_KEY?.trim()),
             meshyConfigured: Boolean(env.MESHY_API_KEY?.trim()),
-            sunoConfigured: Boolean(env.SUNO_COOKIE?.trim() || env.SUNO_BEARER_TOKEN?.trim()),
             xaiConfigured: Boolean(
               env.XAI_API_KEY?.trim() ||
                 env.XAI_OAUTH_TOKEN?.trim() ||
@@ -84,7 +81,6 @@ export default {
       const services = [
         new CartesiaService(env),
         new MeshyService(env),
-        new SunoService(env),
         new XaiService(env),
       ];
       const service = services.find(candidate => candidate.supports(url.pathname));

@@ -36,7 +36,7 @@ $defs:
         description: Optional preview image URL shown on the task card/pill.
       source:
         type: string
-        description: Optional source label (for example Spotify, Suno).
+        description: Optional source label (for example Spotify, Music).
       topic:
         type: string
         description: Optional topic label (for example music, focus, workout).

@@ -11,7 +11,7 @@ import {
   trackTabId,
 } from './genai-e2e-helpers';
 
-type Provider = 'suno' | 'gemini' | 'grok';
+type Provider = 'gemini' | 'grok';
 
 type ProviderRun = {
   provider: Provider;
@@ -91,7 +91,6 @@ async function main(): Promise<void> {
       'p1_custom',
       'p1_browser',
       'p1_system',
-      'custom_web_suno',
       'custom_web_gemini',
       'custom_web_grok',
     ],
@@ -113,46 +112,6 @@ async function main(): Promise<void> {
         description: message || 'unknown error',
       });
     };
-
-    const sunoPrompt =
-      'Use the uploaded melody as motif and generate one short song with clear vocals using the exact provided lyrics.';
-    console.log('➡️ running suno open/generate_song');
-    try {
-      const sunoOpen = await invokeCustomTool({
-        harness,
-        agentId: agent.id,
-        sessionId: SESSION_ID,
-        toolId: 'custom_web_suno',
-        payload: { action: 'open' },
-      });
-      trackTabId(tabIds, sunoOpen);
-      const suno = await invokeCustomTool({
-        harness,
-        agentId: agent.id,
-        sessionId: SESSION_ID,
-        toolId: 'custom_web_suno',
-        payload: {
-          action: 'generate_song',
-          prompt: sunoPrompt,
-          lyrics: [
-            'Neon clocks tick in perfect time,',
-            'Pixel rain and silver chime,',
-            'Step by step the skyline glows,',
-            'From dusk to dawn the rhythm flows.',
-          ].join('\n'),
-          style: 'chiptune-pop, clear female lead vocal, 118 bpm, bright mix',
-          title: `Aglit Matrix ${Date.now().toString(36)}`,
-          instrumental: false,
-          maxWaitMs: 300_000,
-          ...(sunoOpen?.windowId ? { windowId: sunoOpen.windowId } : {}),
-        },
-        timeoutMs: null,
-      });
-      trackTabId(tabIds, suno);
-      runs.push(toRunResult('suno', sunoPrompt, suno));
-    } catch (error) {
-      recordProviderError('suno', sunoPrompt, error);
-    }
 
     const geminiPrompt =
       'Generate a short electronic music loop and provide downloadable audio output.';
