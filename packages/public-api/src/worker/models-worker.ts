@@ -629,6 +629,11 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   })();
   console.log('[ModelsWorker] Dispatching model request', {
     dispatchId,
+    // Join the local signer attempt to this Worker dispatch without logging auth.
+    signedRequestNonce:
+      /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(c.req.header('x-aglit-request-nonce') ?? '')
+        ? c.req.header('x-aglit-request-nonce')
+        : null,
     method: c.req.method,
     proxyPath,
     upstreamOrigin: sanitizedBaseUrl,

@@ -1107,6 +1107,76 @@ function rewriteResponsesRequestPathForUpstream(requestPath, method, targetBaseU
   return requestPath;
 }
 
+// Retain only bounded diagnostic metadata, never request/response payloads.
+function createStreamTrace(req, protocol, write = line => process.stdout.write(line)) {
+  const enabled = req.method === 'POST' && isResponsesRequestPath(req.url || '/');
+  const uuid = value =>
+    typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
+      ? value
+      : null;
+  const metadata = {
+    traceId: randomUUID(),
+    protocol,
+    nativeSessionId: uuid(req.headers.session_id || req.headers['x-codex-session-id']),
+    aglitSessionId: uuid(req.headers['x-aglit-session-id']),
+    nativeTurnId: uuid(req.headers['x-codex-turn-id']),
+    requestNonce: null,
+    dispatchId: null,
+    cfRay: null,
+    status: null,
+    responseEncoding: null,
+    responseContentLength: null,
+    requestBodyBytes: 0,
+    responseBodyBytes: 0,
+  };
+  const startedAt = Date.now();
+  let abortCause = null;
+  let finished = false;
+  const emit = (event, fields = {}) => {
+    if (!enabled) return;
+    // Diagnostics must not turn a healthy inference stream into a failure.
+    try { write(`${JSON.stringify({ event, ...metadata, ...fields })}\n`); } catch {}
+  };
+  return {
+    request(headers, bytes) {
+      metadata.requestNonce = uuid(headers['x-aglit-request-nonce']);
+      metadata.requestBodyBytes = bytes;
+      emit('signed_proxy_request_started');
+    },
+    response(status, get) {
+      metadata.status = status;
+      metadata.dispatchId = uuid(get('x-aglit-dispatch-id'));
+      const ray = get('cf-ray');
+      metadata.cfRay = typeof ray === 'string' && /^[a-f0-9]{16}-[a-z]{3}$/i.test(ray) ? ray : null;
+      const encoding = get('content-encoding');
+      metadata.responseEncoding = !encoding ? 'identity' :
+        ['gzip', 'br', 'deflate', 'identity'].includes(encoding) ? encoding : 'other';
+      const length = get('content-length');
+      metadata.responseContentLength = typeof length === 'string' && /^\d{1,15}$/.test(length)
+        ? Number(length) : null;
+    },
+    chunk(bytes) { metadata.responseBodyBytes += bytes; },
+    abort(cause) {
+      if (['client_request_aborted', 'client_response_closed', 'upstream_idle_timeout'].includes(cause))
+        abortCause ||= cause;
+    },
+    finish(error) {
+      if (finished) return;
+      finished = true;
+      const code = error?.cause?.code || error?.code;
+      const errorCode = ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE',
+        'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT',
+        'UND_ERR_BODY_TIMEOUT', 'ERR_STREAM_PREMATURE_CLOSE', 'AGLIT_PROXY_QUEUE_FULL'].includes(code)
+        ? code : error ? 'other' : null;
+      emit('signed_proxy_stream_ended', {
+        outcome: abortCause || (error ? 'upstream_stream_error' : 'completed'),
+        errorCode,
+        elapsedMs: Date.now() - startedAt,
+      });
+    },
+  };
+}
+
 async function pipeResponseBody(upstream, res, onChunk) {
   if (!upstream.body) {
     res.end();
@@ -1114,7 +1184,7 @@ async function pipeResponseBody(upstream, res, onChunk) {
   }
 
   for await (const chunk of upstream.body) {
-    onChunk?.();
+    onChunk?.(chunk.length);
     if (!res.write(Buffer.from(chunk))) {
       await Promise.race([once(res, 'drain'), once(res, 'close')]);
       if (res.destroyed || res.writableEnded) return;
@@ -1124,8 +1194,9 @@ async function pipeResponseBody(upstream, res, onChunk) {
   res.end();
 }
 
-async function pipeHttp2ResponseBody(stream, res) {
+async function pipeHttp2ResponseBody(stream, res, onChunk) {
   for await (const chunk of stream) {
+    onChunk?.(chunk.length);
     if (!res.write(Buffer.from(chunk))) {
       await Promise.race([once(res, 'drain'), once(res, 'close')]);
       if (res.destroyed || res.writableEnded) {
@@ -1163,7 +1234,8 @@ async function forwardHttp2Request(
   transport,
   prepared,
   upstreamRequestPath,
-  onTransportAccepted
+  onTransportAccepted,
+  trace
 ) {
   const release = await transport.gate.acquire(transport.abortController.signal);
   try {
@@ -1176,6 +1248,7 @@ async function forwardHttp2Request(
         body: prepared.fullBody,
         requestPath: upstreamRequestPath,
       });
+      trace.request(signedHeaders, wireBody.length);
       if (mode !== 'none') {
         signedHeaders['x-aglit-responses-transport'] = `${mode}-v1`;
         signedHeaders['x-aglit-responses-cache-key'] = prepared.cacheKey;
@@ -1218,8 +1291,9 @@ async function forwardHttp2Request(
       onTransportAccepted?.();
     }
     try {
+      trace.response(status, name => responseHeaders[name]);
       res.writeHead(status, http2ResponseHeaders(responseHeaders));
-      await Promise.race([pipeHttp2ResponseBody(stream, res), sessionFailure]);
+      await Promise.race([pipeHttp2ResponseBody(stream, res, bytes => trace.chunk(bytes)), sessionFailure]);
       return status;
     } finally {
       if (res.destroyed || !res.writableEnded || !stream.readableEnded) {
@@ -1281,6 +1355,7 @@ async function handleRequest(req, res, config, sharedTransport) {
   );
 
   if (sharedTransport.http2Pools && config.authMode !== 'managed-device') {
+    const trace = createStreamTrace(req, 'h2', sharedTransport.traceWriter);
     const prepared = prepareResponsesTransport(
       body,
       requestPath,
@@ -1289,10 +1364,16 @@ async function handleRequest(req, res, config, sharedTransport) {
       sharedTransport.responsesBodyCache
     );
     const abortController = new AbortController();
-    const abort = () => abortController.abort();
+    const abort = () => {
+      trace.abort('client_request_aborted');
+      abortController.abort();
+    };
     req.once('aborted', abort);
     res.once('close', () => {
-      if (!res.writableEnded) abort();
+      if (!res.writableEnded) {
+        trace.abort('client_response_closed');
+        abortController.abort();
+      }
     });
     try {
       await forwardHttp2Request(
@@ -1307,8 +1388,13 @@ async function handleRequest(req, res, config, sharedTransport) {
             sharedTransport.responsesBodyCache,
             prepared.cacheUpdate,
             config.responsesBodyCacheDir
-          )
+          ),
+        trace
       );
+      trace.finish();
+    } catch (error) {
+      trace.finish(error);
+      throw error;
     } finally {
       req.removeListener('aborted', abort);
     }
@@ -1317,10 +1403,18 @@ async function handleRequest(req, res, config, sharedTransport) {
 
   const upstreamUrl = new URL(upstreamRequestPath, config.targetBaseUrl);
   const headers = buildSignedHeaders({ req, config, body, requestPath: upstreamRequestPath });
+  const trace = createStreamTrace(req, 'http/1.1', sharedTransport.traceWriter);
+  trace.request(headers, body.length);
   const abortController = new AbortController();
-  const abort = () => abortController.abort();
+  const abort = () => {
+    trace.abort('client_request_aborted');
+    abortController.abort();
+  };
   const onClose = () => {
-    if (!res.writableEnded) abort();
+    if (!res.writableEnded) {
+      trace.abort('client_response_closed');
+      abortController.abort();
+    }
   };
   req.once('aborted', abort);
   res.once('close', onClose);
@@ -1329,6 +1423,7 @@ async function handleRequest(req, res, config, sharedTransport) {
   const resetIdleTimer = () => {
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
+      trace.abort('upstream_idle_timeout');
       abortController.abort(new Error('HTTP/1.1 upstream stream exceeded its idle timeout.'));
     }, config.upstreamIdleTimeoutMs || DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS);
     idleTimer.unref?.();
@@ -1356,6 +1451,8 @@ async function handleRequest(req, res, config, sharedTransport) {
 
     resetIdleTimer();
     const responseHeaders = {};
+    trace.response(upstream.status, name => upstream.headers.get?.(name) ??
+      (() => { let value; upstream.headers.forEach((v, k) => { if (k === name) value = v; }); return value; })());
     upstream.headers.forEach((value, key) => {
       if (key.toLowerCase() === 'content-encoding') {
         return;
@@ -1365,7 +1462,14 @@ async function handleRequest(req, res, config, sharedTransport) {
     });
 
     res.writeHead(upstream.status, responseHeaders);
-    await pipeResponseBody(upstream, res, resetIdleTimer);
+    await pipeResponseBody(upstream, res, bytes => {
+      trace.chunk(bytes);
+      resetIdleTimer();
+    });
+    trace.finish();
+  } catch (error) {
+    trace.finish(error);
+    throw error;
   } finally {
     clearTimeout(idleTimer);
     abort();
@@ -1699,5 +1803,5 @@ function main() {
   });
 }
 
-module.exports = { rewriteResponsesRequestPathForUpstream };
+module.exports = { rewriteResponsesRequestPathForUpstream, createStreamTrace, handleRequest, createConcurrencyGate };
 if (require.main === module) main();
