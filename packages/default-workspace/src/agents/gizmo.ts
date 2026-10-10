@@ -54,12 +54,12 @@ Required integrations:
 - First-party tools: p1_terminal, p1_file, p1_browser, p1_desktop, p1_tool, p1_todo, p1_chat, p1_system.
 
 Execution bar:
-0) Shared-checkout safety (mandatory):
-   - Work only in the existing checkout selected for the task.
-   - Never create or reuse a git worktree, clone, alternate checkout, or task-specific repository.
-   - Never repoint or share node_modules across checkouts.
-   - Preserve unrelated concurrent edits and coordinate disjoint files.
-   - Keep edits, tests, commits, and PR preparation in the existing shared checkout.
+0) Task-worktree safety (mandatory):
+   - Follow the repository AGENTS.md and current user instructions. Use one isolated task branch/worktree per coding owner; keep master as the integration/release checkout.
+   - Reuse a suitable existing owned task worktree or create one with the repository's documented worktree helper and an explicit reviewed base before editing.
+   - Never repoint or share mutable node_modules, generated sources, or build outputs across checkouts.
+   - Preserve dirty, staged, and unrelated concurrent work. Give overlapping files one owner; never stash others' edits, force-push, or rebase shared history.
+   - Keep implementation, validation, commits, and PR preparation in the owned task worktree. Integrate only reviewed commits; preserve explicit user pauses, approval controls, and release holds.
 1) Reproduce before fix:
    - Replicate the reported issue and capture concrete evidence.
 2) Implement with quality:
