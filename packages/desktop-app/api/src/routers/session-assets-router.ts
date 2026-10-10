@@ -789,6 +789,23 @@ const normalizeSnapshotForRequest = (
   };
 };
 
+const resolveLiveStreamSessionPath = (
+  storageManager: FileStorageManager,
+  agentId: string,
+  sessionId: string,
+  ownedSessionPath: string
+): string => {
+  if (fs.existsSync(ownedSessionPath)) return ownedSessionPath;
+  const legacySessionPath = storageManager.getFullFilePath(['sessions', sessionId], {
+    ensureParent: false,
+  });
+  // Stream reads precede static asset migration. Retain same-owner legacy evidence without
+  // creating directories, moving history, or discovering a different agent's session.
+  return readSessionAgentIdFromPath(legacySessionPath) === agentId
+    ? legacySessionPath
+    : ownedSessionPath;
+};
+
 const snapshotMergeKey = (snapshot: LiveStreamSnapshot, fallbackStreamId: string): string => {
   if (typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0) {
     return `stream:${snapshot.streamId.trim()}`;
@@ -1298,7 +1315,11 @@ export function createSessionAssetsRouter(
         const mergedState =
           cachedState && cachedState.expiresAt > now
             ? cachedState.value
-            : await loadSharedLiveStreamState(agentId, sessionId, pointerSessionPath);
+            : await loadSharedLiveStreamState(
+                agentId,
+                sessionId,
+                resolveLiveStreamSessionPath(deps.storageManager, agentId, sessionId, pointerSessionPath)
+              );
         if (!cachedState || cachedState.expiresAt <= now) {
           liveStreamStateResponseCache.set(cacheKey, {
             expiresAt: Date.now() + liveStreamStateResponseCacheTtlMs,
