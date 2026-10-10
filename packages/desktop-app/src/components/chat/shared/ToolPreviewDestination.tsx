@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import type { ToolPreviewNavigation } from '@aglit-ai/types';
 
-import { navigateToRemoteScopedChatSession } from '../../../utils/remoteScopedNavigation';
+import { navigateEmployeeChatLink } from '../../employeeChatLinkNavigation';
 import { resolveTaskChatHref } from '../../tasks/TaskChatLink';
 
 const readString = (value: unknown): string | null =>
@@ -53,21 +53,7 @@ export function ToolPreviewDestination({
       data-tool-preview-destination="chat"
       onClick={event => {
         event.stopPropagation();
-        if (
-          event.defaultPrevented ||
-          event.button !== 0 ||
-          event.metaKey ||
-          event.ctrlKey ||
-          event.shiftKey ||
-          event.altKey
-        )
-          return;
-        event.preventDefault();
-        navigateToRemoteScopedChatSession(target.sessionId, {
-          agentId: target.agentId,
-          deviceId: target.deviceId,
-          mode: 'text',
-        });
+        navigateEmployeeChatLink(target.path, event);
       }}
     >
       {children}

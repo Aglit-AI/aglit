@@ -16,6 +16,7 @@ export {
   type EmployeeTaskReference,
 } from './employee-task-receipts';
 import { resolveEmployeeActor } from './employee-directory';
+import { employeeTaskSessionRequester } from './employee-task-session-requester';
 export { listManagedEmployees, getManagedEmployeeComputerLoad } from './employee-directory';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolveEmployeeHandoffState } from './employee-task-handoff-state';
@@ -367,6 +368,15 @@ export async function executeEmployeeTaskOperation(
       args.task_id = top!.taskId;
     }
   }
+  const callerSessionPath = path.join(
+    storage.userDataPath,
+    'agents',
+    context.agentId,
+    'sessions',
+    context.sessionId
+  );
+  const callerConfig = readSessionConfig(callerSessionPath);
+  const requestedByEmail = employeeTaskSessionRequester(callerConfig);
   const coordinationOnly =
     args.action !== 'create' && isEmployeePeerCoordinationAction(String(args.action));
   if (coordinationOnly) {
@@ -390,6 +400,7 @@ export async function executeEmployeeTaskOperation(
         originSessionId: context.sessionId,
         employeeTaskId: canonicalTaskId,
         requestId,
+        ...(requestedByEmail ? { requestedByEmail } : {}),
       },
       parentTaskId: canonicalTaskId,
       employeeDisplayName: employeeProfile.name,
@@ -409,14 +420,6 @@ export async function executeEmployeeTaskOperation(
       }
       requestedProjectId = project.id;
     }
-    const callerSessionPath = path.join(
-      storage.userDataPath,
-      'agents',
-      context.agentId,
-      'sessions',
-      context.sessionId
-    );
-    const callerConfig = readSessionConfig(callerSessionPath);
     const legacyManagerTaskId =
       typeof callerConfig?.taskId === 'string' ? callerConfig.taskId.trim() : '';
     if (isLegacyManagerInboxTask(callerConfig)) {
@@ -430,9 +433,6 @@ export async function executeEmployeeTaskOperation(
         task_id: undefined,
       }));
     }
-    const requester = callerConfig?.remoteAuth?.userEmail ?? callerConfig?.requestedByEmail;
-    const requestedByEmail =
-      typeof requester === 'string' ? requester.trim().toLowerCase() : undefined;
     const duplicate = findRecentDuplicateCreation(
       await listOutboundReceipts(storage, context.agentId),
       {
@@ -845,13 +845,20 @@ export async function executeEmployeeTaskOperation(
   reference.updatedAt = new Date().toISOString();
   let canonicalManagerTask: Task | undefined;
   if ((!peerCoordination && !coordinationOnly) || args.action === 'create') {
-    await saveEmployeeTaskReference(storage, context.agentId, reference);
+    const hasAcceptanceEvidence =
+      (reference.latestResult?.task as Partial<Task> | undefined)?.acceptanceEvidence !== undefined;
+    if (hasAcceptanceEvidence && (peerCoordination || result.isError))
+      throw new Error('Acceptance evidence requires a successful manager delegation response');
+    // Preserve ordinary dispatch receipt durability; evidence must validate before any receipt write.
+    if (!hasAcceptanceEvidence)
+      await saveEmployeeTaskReference(storage, context.agentId, reference);
     if (!peerCoordination && !result.isError)
       canonicalManagerTask = await syncCanonicalManagerTaskResult(
         container.resolve(TaskService),
         reference,
         context.agentId
       );
+    if (hasAcceptanceEvidence) await saveEmployeeTaskReference(storage, context.agentId, reference);
   }
   const continuationOutcome = outcome as Record<string, unknown> | undefined;
   const continuationTicketId =
@@ -859,9 +866,11 @@ export async function executeEmployeeTaskOperation(
     typeof continuationOutcome.selectedTicketId === 'string'
       ? continuationOutcome.selectedTicketId
       : reference.delegation.canonicalTicketId;
-  const employeeSessionId = canonicalManagerTask?.delegatedExecution?.sessionId ??
+  const employeeSessionId =
+    canonicalManagerTask?.delegatedExecution?.sessionId ??
     (typeof continuationOutcome?.selectedChatSessionId === 'string'
-      ? continuationOutcome.selectedChatSessionId : undefined);
+      ? continuationOutcome.selectedChatSessionId
+      : undefined);
   const navigation =
     !result.isError && employeeSessionId
       ? {
@@ -873,8 +882,11 @@ export async function executeEmployeeTaskOperation(
         }
       : undefined;
   const messagePresentation =
-    args.action === 'continue' && !result.isError && continuationOutcome?.followUpQueued === true &&
-    managerProfile?.name && employeeSessionId
+    args.action === 'continue' &&
+    !result.isError &&
+    continuationOutcome?.followUpQueued === true &&
+    managerProfile?.name &&
+    employeeSessionId
       ? buildTaskMessagePresentation(
           { kind: 'agent', id: manager.agentId, displayName: managerProfile.name },
           {
@@ -898,7 +910,12 @@ export async function executeEmployeeTaskOperation(
       },
       ...(Array.isArray(result.content) ? result.content : []),
     ],
-    _meta: { ...result._meta, employeeTask: reference, ...(navigation ? { navigation } : {}), ...messagePresentation },
+    _meta: {
+      ...result._meta,
+      employeeTask: reference,
+      ...(navigation ? { navigation } : {}),
+      ...messagePresentation,
+    },
   };
 }
 

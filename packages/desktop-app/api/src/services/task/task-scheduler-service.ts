@@ -1,4 +1,5 @@
 import type { TaskContinuationSender } from '../chat/task-continuation-sender';
+import { cancelOrphanedDurableTaskRun } from './orphaned-task-run-cancellation';
 import { createHash, randomUUID } from 'crypto';
 import { getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { execFile } from 'child_process';
@@ -379,9 +380,10 @@ class TaskCancelledError extends Error {
 }
 
 class InvalidTaskDefinitionError extends Error {
-  constructor(taskId: string, taskName?: string) {
+  constructor(taskId: string, taskName?: string, reason?: string) {
     super(
-      `Task "${taskName || taskId}" has no executable tool sequence. Repair the task definition before running it.`
+      reason ??
+        `Task "${taskName || taskId}" has no executable tool sequence. Repair the task definition before running it.`
     );
     this.name = 'InvalidTaskDefinitionError';
   }
@@ -4913,6 +4915,14 @@ export class TaskSchedulerService {
       return false;
     }
 
+    if (!(await cancelOrphanedDurableTaskRun(this.durableRuntime, task.id, latestRun.id))) {
+      appendTaskSchedulerDebugLog('task.run.orphan_cancel_rejected', {
+        taskId: task.id,
+        runId: latestRun.id,
+        reason: 'durable_run_not_cancelled',
+      });
+      return false;
+    }
     const finishedAt = new Date().toISOString();
     const auditReason =
       'Cancellation reconciled an orphaned durable run after no active scheduler execution, provider invocation, or provider process was found.';
@@ -6303,7 +6313,11 @@ export class TaskSchedulerService {
         persistedTask.workspaceId !== owner.workspaceId ||
         configuredAgentId !== owner.agentId
       ) {
-        throw new Error('Maintenance task does not belong to the enrolled device owner');
+        throw new InvalidTaskDefinitionError(
+          task.id,
+          task.name,
+          'Maintenance task does not belong to the enrolled device owner'
+        );
       }
     }
     const persistentChat = persistentReport || persistentMaintenance;
@@ -6459,9 +6473,7 @@ export class TaskSchedulerService {
             ? `time:once:${onceTriggerIdentity}`
             : `time:${task.nextRunAt ?? startedAt.toISOString()}`
           : `${triggerSource}:${runId}`;
-    // durableRun is updated after queue reconciliation; deduplicated remains stable.
-    // eslint-disable-next-line prefer-const
-    let { run: durableRun, deduplicated } = await this.taskRunEnqueue.enqueue({
+    const enqueueRequest: Parameters<TaskRunEnqueueService['enqueue']>[0] = {
       taskId: task.id,
       runId,
       sessionId: taskSessionId,
@@ -6493,9 +6505,26 @@ export class TaskSchedulerService {
         occurredAt: startedAt.getTime(),
         payload: { event: options?.triggerEvent ?? null },
       },
-    });
+    };
+    let { run: durableRun, deduplicated } = await this.taskRunEnqueue.enqueue(enqueueRequest);
     // Older enqueued rows may contain a replaced/foreign chat. Check the durable
     // identity before any reuse, schedule write, claim or run persistence.
+    if (
+      persistentChat &&
+      durableRun.taskId === task.id &&
+      durableRun.sessionId !== canonicalReportSessionId
+    ) {
+      const priorRun = await this.taskService.getTaskRun(task.id, durableRun.id);
+      // Old cancellation wrote only the history projection, leaving a paused queue row
+      // that wins every enqueue. Repair only an already-cancelled, providerless occurrence.
+      if (
+        priorRun?.status === 'cancelled' &&
+        !(await this.isTaskRunProviderActive(priorRun)) &&
+        (await cancelOrphanedDurableTaskRun(this.durableRuntime, task.id, durableRun.id))
+      ) {
+        ({ run: durableRun, deduplicated } = await this.taskRunEnqueue.enqueue(enqueueRequest));
+      }
+    }
     if (
       persistentChat &&
       (durableRun.taskId !== task.id || durableRun.sessionId !== canonicalReportSessionId)

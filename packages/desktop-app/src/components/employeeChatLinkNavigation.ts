@@ -1,3 +1,4 @@
+import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { useToastStore } from '../hooks/useToast';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
@@ -7,9 +8,39 @@ import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 import type { MiniChatDescriptor } from '../stores/webChatDockStore';
 import type { GetChatResponse } from '../api/runtime-api';
 
+// A full-size route must switch the employee before any authenticated reads.
+// The mounted chat resolves ownership and task bindings after scope bootstrap.
+const openFullSizeEmployeeChat = (
+  deviceId: string,
+  sessionId: string,
+  mode: 'text' | 'voice' = 'text'
+): boolean => {
+  if (typeof window === 'undefined' || isFloatingChatViewport(window)) return false;
+  useRemoteRouteStore.getState().pushRoute({
+    deviceId,
+    view: 'chat',
+    sessionId,
+    mode,
+    agentId: null,
+    sessionInitAgentId: null,
+  });
+  return true;
+};
+
 const openWindowedChat = (chat: MiniChatDescriptor): void => {
-  useWebChatDockStore.getState().openChat(chat, { authenticatedOwner: true });
   const current = useRemoteRouteStore.getState();
+  if (typeof window !== 'undefined' && !isFloatingChatViewport(window)) {
+    current.pushRoute({
+      deviceId: chat.deviceId,
+      view: 'chat',
+      sessionId: chat.sessionId,
+      mode: 'text',
+      agentId: chat.agentId === 'root-agent' ? null : chat.agentId,
+      sessionInitAgentId: chat.agentId,
+    });
+    return;
+  }
+  useWebChatDockStore.getState().openChat(chat, { authenticatedOwner: true });
   if (current.deviceId === chat.deviceId && current.sessionId === chat.sessionId) {
     // The expanded route excludes this identity from the dock. Return it to
     // the windowed layout before the dock consumes the reveal request.
@@ -100,6 +131,15 @@ type LinkClick = Pick<
   'defaultPrevented' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'button' | 'preventDefault'
 >;
 
+export const openWindowedEmployeeChat = (deviceId: string, sessionId: string): void => {
+  if (openFullSizeEmployeeChat(deviceId, sessionId)) return;
+  void openLinkedChat(deviceId, sessionId).catch(error => {
+    useToastStore
+      .getState()
+      .addToast(error instanceof Error ? error.message : 'Unable to open this chat.', 'error');
+  });
+};
+
 export const navigateEmployeeChatLink = (
   href: string,
   event: LinkClick,
@@ -112,7 +152,7 @@ export const navigateEmployeeChatLink = (
     event.shiftKey ||
     event.altKey ||
     event.button !== 0 ||
-    target ||
+    (target && target !== '_self') ||
     typeof window === 'undefined'
   ) {
     return false;
@@ -131,14 +171,23 @@ export const navigateEmployeeChatLink = (
     !route.deviceId ||
     !route.sessionId ||
     url.hash ||
-    [...url.searchParams.keys()].some(key => !['mode', 'taskId'].includes(key))
+    url.searchParams.get('fullScreen') === 'true' ||
+    [...url.searchParams.keys()].some(key => !['mode', 'taskId', 'fullScreen'].includes(key))
   ) {
     return false;
   }
 
   event.preventDefault();
   const taskId = url.searchParams.get('taskId')?.trim();
-  // Every internal link uses the dock, including links to the current route.
+  if (
+    openFullSizeEmployeeChat(
+      route.deviceId,
+      taskId || route.sessionId,
+      url.searchParams.get('mode') === 'voice' ? 'voice' : 'text'
+    )
+  )
+    return true;
+  // Desktop links use the dock; small screens use the full-size existing chat.
   // openChat queues an identity-scoped reveal which the dock consumes after mount.
   void openLinkedChat(
     route.deviceId,
@@ -150,4 +199,18 @@ export const navigateEmployeeChatLink = (
       .addToast(error instanceof Error ? error.message : 'Unable to open this chat.', 'error');
   });
   return true;
+};
+
+/** Intercept in-app anchors before individual cards can replace the full-screen route. */
+export const installEmployeeChatLinkInterceptor = (): (() => void) => {
+  const handleClick = (event: MouseEvent): void => {
+    const element = event.target instanceof Element ? event.target : null;
+    const anchor = element?.closest<HTMLAnchorElement>('a[href]');
+    if (!anchor || anchor.hasAttribute('download')) return;
+    if (navigateEmployeeChatLink(anchor.href, event, anchor.target)) {
+      event.stopPropagation();
+    }
+  };
+  document.addEventListener('click', handleClick, true);
+  return () => document.removeEventListener('click', handleClick, true);
 };

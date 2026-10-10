@@ -7,8 +7,6 @@
     "convert:safari": "mkdir -p ../../.generated && xcrun safari-web-extension-converter . --project-location ../../.generated/safari-extension --app-name \"Aglit Safari\" --bundle-identifier \"ai.agli.Aglit-Safari\" --macos-only --swift --no-open --no-prompt --force",
     "dev:bridge-server": "node dev-bridge-server.js",
     "open:controller": "node open-controller-tab.js",
-    "watch:registered-db": "node watch-registered-content-scripts-db.js",
-    "test:native-bridge": "node run-native-bridge-test.js",
-    "test:webdriver": "node run-safaridriver-test.js"
+    "watch:registered-db": "node watch-registered-content-scripts-db.js"
   }
 }

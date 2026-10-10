@@ -43,6 +43,7 @@ import {
   leaveMiniChatSession,
   minimizeMiniChatSession,
 } from '../components/chat/multi-chat/miniChatNavigation';
+import { RemoteChatLoadingState } from '../components/remote/RemoteChatLoadingState';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import { resolveScopedSecureMediaUrl } from '../components/shared/SecureMedia';
 import {
@@ -76,7 +77,10 @@ import {
   isUserRemoteRuntime,
 } from '../config/remote-runtime';
 import { isFloatingChatViewport } from '../constants/responsiveLayout';
-import { INITIAL_LATEST_TOOL_EXECUTION_LIMIT } from '../constants/sessionHistoryPagination';
+import {
+  INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
+  INITIAL_SESSION_HISTORY_PAGE_SIZE,
+} from '../constants/sessionHistoryPagination';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useChatRouteTarget } from '../hooks/useChatRouteTarget';
 import { useChatViewedUpdate } from '../hooks/useChatViewedUpdate';
@@ -104,7 +108,10 @@ import {
   useWebChatDockStore,
 } from '../stores/webChatDockStore';
 import type { ApiAgent } from '../types/api';
-import { readChatRouteSession } from '../utils/chatRouteSessionRead';
+import {
+  readChatRouteSession,
+  type AuthorizedChatHistorySnapshot,
+} from '../utils/chatRouteSessionRead';
 import { resolveChatRouteTarget } from '../utils/chatRouteTarget';
 import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
@@ -325,7 +332,6 @@ const logRemoteChatDebug = (event: string, payload: Record<string, unknown>): vo
   console.log(`[RemoteChatDebug] ${event}`, payload);
 };
 
-const REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT = 40;
 
 interface TwoFactorChallengePayload {
   challengeId: string;
@@ -1193,23 +1199,53 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
     typeof window === 'undefined' ? null : matchRemoteRoute(window.location.pathname);
   const identifier = matchedRoute?.page === 'chat' ? matchedRoute.sessionId : null;
   const deviceId = route.deviceId || scope.activeContext?.deviceId || scope.deviceId;
-  const agentId = scope.activeContext?.resolvedAgentId;
-  const key = JSON.stringify([identifier, deviceId, agentId, scope.cacheEpoch]);
+  const savedOwner = useWebChatDockStore(
+    state => state.chats.find(chat =>
+      chat.sessionId === identifier && chat.deviceId === deviceId
+    )?.agentId ?? null
+  );
+  // A saved owner is a routing hint only. The fresh scoped read still authorizes history.
+  const agentId = route.sessionInitAgentId || route.agentId || savedOwner ||
+    (scope.activeContext?.deviceId === deviceId ? scope.activeContext.resolvedAgentId : null);
+  const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
+  const [retryRevision, setRetryRevision] = useState(0);
+  const key = JSON.stringify([
+    identifier, deviceId, agentId, scope.cacheEpoch, accountScopeKey, retryRevision,
+  ]);
+  const authorizedHistory = useRef<{
+    key: string;
+    snapshot: AuthorizedChatHistorySnapshot;
+  } | null>(null);
+  const historyGeneration = useRef(0);
   const resolveTarget = useCallback(async () => {
     if (!identifier || !deviceId || !agentId) return null;
+    const generation = ++historyGeneration.current;
     return resolveChatRouteTarget(
       identifier,
       { deviceId, agentId },
       {
         readSession: (sessionId, targetScope) =>
-          readChatRouteSession(getRuntimeAPI(), sessionId, targetScope),
+          readChatRouteSession(getRuntimeAPI(), sessionId, targetScope, {
+            account: accountScopeKey,
+            cachedConversation: useSessionConversationStore
+              .getState()
+              .getConversation(sessionId, targetScope),
+            onAuthorized: snapshot => {
+              if (
+                historyGeneration.current === generation &&
+                useWebChatDockStore.getState().accountScopeKey === accountScopeKey
+              ) {
+                authorizedHistory.current = { key, snapshot };
+              }
+            },
+          }),
         findTasks: async (search, targetScope) => {
           const { readChatRouteTasks } = await import('../utils/readChatRouteTasks');
           return readChatRouteTasks(search, targetScope);
         },
       }
     );
-  }, [identifier, deviceId, agentId]);
+  }, [identifier, deviceId, agentId, key, accountScopeKey]);
   const applyTarget = useCallback(
     (target: import('../utils/chatRouteTarget').ChatRouteTarget) => {
       if (target.sessionId !== identifier || target.deviceId !== deviceId) {
@@ -1221,18 +1257,28 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   const resolution = useChatRouteTarget(
     key,
     Boolean(
-      identifier && !props.embeddedPanel && scope.authReady && deviceId && agentId
+      identifier && deviceId && agentId
     ),
     resolveTarget,
-    applyTarget
+    applyTarget,
+    !scope.authReady
   );
 
-  if (identifier && !props.embeddedPanel) {
-    if (resolution === 'loading') return <div role="status">Loading chat…</div>;
+  if (identifier) {
+    if (resolution === 'loading') return (
+      <RemoteChatLoadingState key={key} onRetry={() => setRetryRevision(value => value + 1)} />
+    );
     if (resolution === 'unavailable')
-      return <div role="alert">Chat unavailable. Check the link and your team access.</div>;
+      return (
+        <RemoteChatLoadingState unavailable onRetry={() => setRetryRevision(value => value + 1)} />
+      );
   }
-  return <ResolvedRemoteChatPage {...props} />;
+  return (
+    <ResolvedRemoteChatPage
+      {...props}
+      routeHistory={authorizedHistory.current?.key === key ? authorizedHistory.current.snapshot : null}
+    />
+  );
 }
 
 function ResolvedRemoteChatPage({
@@ -1244,7 +1290,11 @@ function ResolvedRemoteChatPage({
   chatParticipants,
   onEmbeddedClose,
   onRequestStreamSelect,
-}: RemoteChatPageProps = {}) {
+  routeHistory = null,
+}: RemoteChatPageProps & { routeHistory?: AuthorizedChatHistorySnapshot | null } = {}) {
+  // This receipt exists only after the route's fresh authenticated, device-scoped read.
+  // It authorizes showing history while the mutable native transport finishes switching.
+  const hasAuthorizedRouteHistory = Boolean(routeHistory);
   const { t } = useTypedTranslation();
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
   const remoteRouteView = useRemoteRouteStore(state => state.view);
@@ -1312,9 +1362,10 @@ function ResolvedRemoteChatPage({
     return 'public';
   };
   const [agent, setAgent] = useState<ApiAgent | null>(null);
-  const [isInitializing, setIsInitializing] = useState(() => !hasOptimisticScopedRemoteChatAuth());
+  const [isInitializing, setIsInitializing] = useState(() =>
+    !hasAuthorizedRouteHistory && !hasOptimisticScopedRemoteChatAuth());
   const [hasCompletedInitialAuthValidation, setHasCompletedInitialAuthValidation] = useState(() =>
-    hasOptimisticScopedRemoteChatAuth()
+    hasAuthorizedRouteHistory || hasOptimisticScopedRemoteChatAuth()
   );
   const [error, setError] = useState<string | null>(null);
   const [, setConnectionNotice] = useState<string | null>(null);
@@ -1323,7 +1374,8 @@ function ResolvedRemoteChatPage({
   // Loading screen transition state
   const readyEventDispatchedRef = useRef(false);
   const [agentId, setAgentId] = useState<string | null>(() => readInjectedAgentId());
-  const [isAuthenticated, setIsAuthenticated] = useState(() => hasOptimisticScopedRemoteChatAuth());
+  const [isAuthenticated, setIsAuthenticated] = useState(() =>
+    hasAuthorizedRouteHistory || hasOptimisticScopedRemoteChatAuth());
   const [showLoginDialog, setShowLoginDialog] = useState(false);
   const [streamPreferencesOverride, setStreamPreferencesOverride] = useState<{
     browser?: boolean;
@@ -1409,7 +1461,13 @@ function ResolvedRemoteChatPage({
     agentId: string;
     deviceId: string;
   } | null>(null);
-  const authenticatedScopeAgentId = resolveAuthenticatedConversationAgentId(
+  const authorizedRouteConversation = routeHistory?.conversation;
+  const authorizedRouteAgentId =
+    authorizedRouteConversation?.id === sessionIdParam &&
+    authorizedRouteConversation.sessionContext?.deviceId === remoteRouteDeviceId
+      ? authorizedRouteConversation.agentId
+      : null;
+  const authenticatedScopeAgentId = authorizedRouteAgentId || resolveAuthenticatedConversationAgentId(
     remoteResolvedContext,
     remoteRouteDeviceId,
     {
@@ -1551,6 +1609,7 @@ function ResolvedRemoteChatPage({
   const publicCryptoUpgradeAttemptedRef = useRef(false);
   const missingDeviceVerificationRecoveryRef = useRef(false);
   const auditRefreshTriggeredRef = useRef(false);
+  const consumedRouteHistoryRef = useRef<AuthorizedChatHistorySnapshot | null>(null);
   const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
     () => {
       const snapshot = readEmbeddedInitialSessionSnapshot();
@@ -2914,7 +2973,7 @@ function ResolvedRemoteChatPage({
         isInitializing,
         bypassValidation: shouldBypassWorkspaceSessionValidation(),
       });
-      if (shouldBypassWorkspaceSessionValidation()) {
+      if (hasAuthorizedRouteHistory || shouldBypassWorkspaceSessionValidation()) {
         logRemoteChatDebug('runSessionValidation:bypass', {
           pathname: typeof window !== 'undefined' ? window.location.pathname : null,
           sessionIdParam,
@@ -4063,6 +4122,7 @@ function ResolvedRemoteChatPage({
       syncRecoveredWorkspaceDeviceId,
       t,
       hasCompletedInitialAuthValidation,
+      hasAuthorizedRouteHistory,
     ]
   );
 
@@ -4088,7 +4148,7 @@ function ResolvedRemoteChatPage({
       mobileBridgeReady,
       bypassValidation: shouldBypassWorkspaceSessionValidation(),
     });
-    if (shouldBypassWorkspaceSessionValidation()) {
+    if (hasAuthorizedRouteHistory || shouldBypassWorkspaceSessionValidation()) {
       setIsAuthenticated(true);
       setHasCompletedInitialAuthValidation(true);
       setIsInitializing(false);
@@ -4101,7 +4161,8 @@ function ResolvedRemoteChatPage({
       return;
     }
     void runSessionValidation();
-  }, [runSessionValidation, signingKeysRestored, isMobileEmbed, mobileBridgeReady]);
+  }, [runSessionValidation, signingKeysRestored, isMobileEmbed, mobileBridgeReady,
+    hasAuthorizedRouteHistory]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -5345,16 +5406,6 @@ function ResolvedRemoteChatPage({
       setIsInitialSessionSnapshotReady(true);
       return;
     }
-    // Owner discovery uses the same authenticated chat read, scoped to this device
-    // and workspace. Never substitute the currently selected employee.
-    if (
-      remoteRouteDeviceId &&
-      remoteResolvedContext?.deviceId !== remoteRouteDeviceId
-    ) {
-      setIsInitialSessionSnapshotLoading(true);
-      setIsInitialSessionSnapshotReady(false);
-      return;
-    }
     const placeholderAgentId = sessionAgentId ?? 'root-agent';
     if (!explicitSessionIdsRef.current.has(sessionIdParam)) {
       console.log('[RemoteChatPage] preload skipped', {
@@ -5378,6 +5429,53 @@ function ResolvedRemoteChatPage({
       });
       setIsInitialSessionSnapshotLoading(false);
       setIsInitialSessionSnapshotReady(true);
+      return;
+    }
+
+    const authorizedSnapshot = routeHistory?.conversation;
+    const hasMatchingRouteHistory =
+      !isAuditMode &&
+      !includeFullToolDataForAudit &&
+      authorizedSnapshot?.id === sessionIdParam &&
+      authorizedSnapshot.sessionContext?.deviceId === remoteRouteDeviceId;
+    // Resolving employee metadata can rerun preload after the authorized page was
+    // adopted. The same fresh receipt already covers this history window.
+    if (
+      hasMatchingRouteHistory &&
+      routeHistory!.freshHistory &&
+      consumedRouteHistoryRef.current === routeHistory
+    )
+      return;
+    const canAdoptRouteHistory =
+      hasMatchingRouteHistory && consumedRouteHistoryRef.current !== routeHistory;
+    if (canAdoptRouteHistory) {
+      consumedRouteHistoryRef.current = routeHistory;
+      useSessionConversationStore.getState().updateConversation(sessionIdParam, authorizedSnapshot);
+      setInitialSessionSnapshot(authorizedSnapshot);
+      setHydratedConversationIdentity({
+        sessionId: sessionIdParam,
+        agentId: authorizedSnapshot.agentId,
+        deviceId: remoteRouteDeviceId!,
+      });
+      setInitialSessionLoadError(null);
+      setIsInitialSessionSnapshotReady(true);
+      setIsInitialSessionSnapshotLoading(false);
+      // The route check already fetched this page under current credentials.
+      if (routeHistory!.freshHistory) return;
+    }
+
+    // The receipt above already proves access to this exact device/session. Selected
+    // employee metadata may still belong to the previous device during a switch;
+    // it must not hide authorized history or trigger another foreground load.
+    // Reads without a matching receipt still wait for the selected transport scope.
+    if (
+      remoteRouteDeviceId &&
+      remoteResolvedContext?.deviceId !== remoteRouteDeviceId
+    ) {
+      if (!hasMatchingRouteHistory) {
+        setIsInitialSessionSnapshotLoading(true);
+        setIsInitialSessionSnapshotReady(false);
+      }
       return;
     }
 
@@ -5409,7 +5507,7 @@ function ResolvedRemoteChatPage({
 
     // A concrete hosted route must not paint a placeholder as if it were authoritative history.
     // Keep the existing shell mounted while the bounded initial page hydrates.
-    const shouldBlockOnInitialPreload = true;
+    const shouldBlockOnInitialPreload = !canAdoptRouteHistory;
     setInitialSessionLoadError(null);
     setInitialSessionSnapshot(preloadSnapshot);
     setIsInitialSessionSnapshotReady(!shouldBlockOnInitialPreload);
@@ -5463,7 +5561,7 @@ function ResolvedRemoteChatPage({
               // window so the latest action pill is visible; older reasoning paginates later.
               includeToolExecutions: true,
               includeFullToolData: includeFullToolDataForAudit,
-              messageLimit: isAuditMode ? 50 : REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT,
+              messageLimit: isAuditMode ? 50 : INITIAL_SESSION_HISTORY_PAGE_SIZE,
               messageOffset: 0,
               toolExecutionLimit: isAuditMode ? 50 : INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
               toolExecutionOffset: 0,
@@ -5606,6 +5704,7 @@ function ResolvedRemoteChatPage({
       cancelled = true;
     };
   }, [
+    routeHistory,
     sessionIdParam,
     remoteRouteDeviceId,
     remoteResolvedContext?.deviceId,

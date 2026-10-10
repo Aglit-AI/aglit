@@ -1,7 +1,7 @@
 # Managed generation cleanup
 
-Activation hands new work to a verified candidate. Deployment success additionally requires
-verified retirement of every prior draining or terminal generation recorded at activation.
+Activation hands new work to a verified candidate. Runtime rollout and retirement of prior
+generations have separate receipts: live work may keep cleanup pending after a successful rollout.
 Preparation is not deployment success: `/__aglit/deploy/prepare` only stages a candidate.
 
 ```mermaid
@@ -34,10 +34,13 @@ owner continues its in-flight work. The normal reaper can keep making progress a
 Retry `/__aglit/deploy/promote` with the same active `generationId` to finish cleanup. It does
 not spawn a second runtime or reuse a consumed staging path. The persisted cleanup receipt
 contains `generationIds`, `verifiedGenerationIds`, `status`, `completedAt`, and any last error.
-Exited generation records remain retained until deletion is verified. A client recovering an
-ambiguous response must require the exact active generation's complete receipt; activation
-or a healthy PID alone is insufficient. Both Mac rollout paths and Windows promotion checks
-enforce that gate. An older supervisor without this receipt cannot satisfy it.
+Exited generation records remain retained until deletion is verified. Fast Windows clients
+recover only `409 generation_cleanup_incomplete` with the exact requested and active generation
+IDs, unchanged supervisor PID, matching staged commit/build and fresh coherent main/remote
+health. They preserve the pending cleanup receipt and report it separately; an old healthy
+alias or arbitrary error cannot prove promotion. Deferred cleanup never authorizes killing
+providers or deleting their dependencies. The ordinary reaper continues after activation;
+same-generation cleanup is maintenance, not a reason to launch another deployment.
 
 Only generation-owned immutable bundle directories and Electron profiles are disposable.
 The canonical installation belongs to the stable controller; it is not a prior-generation

@@ -1,8 +1,20 @@
 import { execFileSync } from 'node:child_process';
 import process from 'node:process';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import viteWorktreeConfig from '../../../scripts/dev/vite-worktree-config.cjs';
 
 const DEFAULT_PORTS = ['5173', '6173', '7173'];
 const isWindows = process.platform === 'win32';
+const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const surfacesByDefaultPort = { '5173': 'web', '6173': 'app' };
+
+const selectedPort = port => {
+  const surface = surfacesByDefaultPort[port];
+  return surface
+    ? String(viteWorktreeConfig.resolveViteWorktreeConfig(packageRoot, surface, process.env, Number(port)).server.port)
+    : port;
+};
 
 const normalizePorts = values => {
   const unique = new Set();
@@ -48,7 +60,7 @@ const listListeningPids = port => {
 
 const main = () => {
   const ports = normalizePorts(process.argv.slice(2));
-  const effectivePorts = ports.length > 0 ? ports : DEFAULT_PORTS;
+  const effectivePorts = [...new Set((ports.length > 0 ? ports : DEFAULT_PORTS).map(selectedPort))];
   for (const port of effectivePorts) {
     const pids = listListeningPids(port);
     if (pids.length > 0) {

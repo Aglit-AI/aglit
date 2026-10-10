@@ -121,6 +121,7 @@ import { useMobileRemoteSelectionStore } from './stores/mobile-remote-selection-
 import { mobileAppStyles as styles } from './styles/mobileAppStyles';
 import type { ActiveChatTarget } from './types/mobileApp';
 import { injectSafeMobileJavaScript } from './utils/mobileInjectedJavaScript';
+import { resolveMobileLaunchTarget, serializeMobileReopenTarget } from './utils/mobileReopenTarget';
 import {
   matchesNotificationChatScope,
   reconcileNotificationChatTargetForUrl,
@@ -181,19 +182,12 @@ function normalizeDurableMobileChatSessionId(value: string | null | undefined): 
   return normalized;
 }
 
-function persistScopedMobileChatTarget(target: ScopedMobileChatTarget): void {
-  const sessionId = normalizeDurableMobileChatSessionId(target.sessionId);
-  if (!sessionId) {
-    return;
-  }
-  void SecureStore.setItemAsync(
-    ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY,
-    JSON.stringify({
-      agentId: target.agentId.trim(),
-      deviceId: target.deviceId.trim(),
-      sessionId,
-    })
-  ).catch(() => {});
+function persistScopedMobileChatTarget(target: ScopedMobileChatTarget, email: string | null): void {
+  if (!email) return;
+  const saved = serializeMobileReopenTarget(target, email);
+  void (saved
+    ? SecureStore.setItemAsync(ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY, saved)
+    : SecureStore.deleteItemAsync(ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY)).catch(() => {});
 }
 
 function parseScopedMobileChatUrl(url: string): ScopedMobileChatTarget | null {
@@ -434,6 +428,7 @@ function AppContent(): React.JSX.Element {
   const [isPublicLoginRequired, setIsPublicLoginRequired] = useState(false);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
   const [initialLinkHydrationReady, setInitialLinkHydrationReady] = useState(false);
+  const initialScopedLaunchHydratedRef = useRef(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -512,6 +507,14 @@ function AppContent(): React.JSX.Element {
   }, [activeRemoteDeviceId]);
 
   useEffect(() => {
+    if (!hasSession) {
+      initialScopedLaunchHydratedRef.current = false;
+      setInitialLinkHydrationReady(false);
+    }
+  }, [hasSession]);
+
+  useEffect(() => {
+    let cancelled = false;
     const openScopedChatTarget = async (target: ScopedMobileChatTarget) => {
       const remoteSession = remoteSessionByDeviceRef.current[target.deviceId];
       const hasCompleteRemoteSessionMaterial = Boolean(
@@ -537,7 +540,7 @@ function AppContent(): React.JSX.Element {
       setScopedChatTarget(target);
       setLaunchScopedChatTarget(target);
       setExternalLaunchRevision(value => value + 1);
-      persistScopedMobileChatTarget(target);
+      persistScopedMobileChatTarget(target, userEmail);
       void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, target.deviceId).catch(
         () => {}
       );
@@ -608,15 +611,27 @@ function AppContent(): React.JSX.Element {
 
     void Linking.getInitialURL()
       .then(async initialUrl => {
-        // Cold start should land on new-chat unless a deep link or notification
-        // asked for a concrete session. Restoring the last stored chat made
-        // relaunch open a previous/random conversation.
-        await openScopedChatUrl(initialUrl);
+        if (cancelled || initialScopedLaunchHydratedRef.current) return;
+        const canRestore = hasSession && remoteAuthBootstrapReady;
+        const target = await resolveMobileLaunchTarget({
+          initialUrl,
+          parseUrl: parseScopedMobileChatUrl,
+          canRestore,
+          email: userEmail,
+          readSaved: () => SecureStore.getItemAsync(ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY),
+        });
+        if (cancelled) return;
+        if (!target && !canRestore) return;
+        initialScopedLaunchHydratedRef.current = true;
+        if (target) await openScopedChatTarget(target);
       })
-      .catch(() => {})
-      .finally(() => setInitialLinkHydrationReady(true));
+      .catch(() => { if (!cancelled) initialScopedLaunchHydratedRef.current = true; })
+      .finally(() => {
+        if (!cancelled && initialScopedLaunchHydratedRef.current) setInitialLinkHydrationReady(true);
+      });
 
     return () => {
+      cancelled = true;
       subscription.remove();
     };
   }, [
@@ -628,6 +643,7 @@ function AppContent(): React.JSX.Element {
     remoteSessionTokenRef,
     hasSession,
     remoteAuthBootstrapReady,
+    userEmail,
     setActiveRemoteDeviceId,
   ]);
 
@@ -760,7 +776,7 @@ function AppContent(): React.JSX.Element {
   }, [shouldShowNativeLogin]);
 
   const mobileWebChatTarget = useMemo<ActiveChatTarget | null>(() => {
-    if (!hasSession || !initialLinkHydrationReady || !mobileWebChatDeviceId) {
+    if (!hasSession || !initialLinkHydrationReady || !initialScopedLaunchHydratedRef.current || !mobileWebChatDeviceId) {
       return null;
     }
     return {
@@ -911,7 +927,7 @@ function AppContent(): React.JSX.Element {
     (
       deviceId: string | null,
       session?: { sessionId: string; sessionToken: string; serverPublicKey: string } | null,
-      options?: { reloadWebView?: boolean }
+      options?: { reloadWebView?: boolean; updateWebView?: boolean }
     ) => {
       if (!deviceId) {
         activeRemoteDeviceIdRef.current = null;
@@ -990,7 +1006,7 @@ function AppContent(): React.JSX.Element {
       if (options?.reloadWebView === true) {
         setRemoteSessionCookieResetKey(value => value + 1);
         setWebViewReloadKey(value => value + 1);
-      } else {
+      } else if (options?.updateWebView !== false) {
         injectMobileWebViewBridgeRepair(chatWebViewRef, 'mobile-web-shell-remote-session-applied');
       }
     },
@@ -2076,9 +2092,7 @@ function AppContent(): React.JSX.Element {
       };
       scopedChatTargetRef.current = nextScopedChatTarget;
       setScopedChatTarget(nextScopedChatTarget);
-      if (nextScopedChatTarget.sessionId) {
-        persistScopedMobileChatTarget(nextScopedChatTarget);
-      }
+      persistScopedMobileChatTarget(nextScopedChatTarget, userEmail);
       setNotificationChatTarget(previous => {
         if (previous && previous.deviceId.trim() === route.deviceId) {
           return previous;
@@ -2088,11 +2102,7 @@ function AppContent(): React.JSX.Element {
       if (!employeeScopeChanged) {
         return;
       }
-      activeRemoteDeviceIdRef.current = route.deviceId;
       setRemoteSelection({ deviceId: route.deviceId });
-      void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, route.deviceId).catch(
-        () => {}
-      );
 
       const remoteSession = remoteSessionByDeviceRef.current[route.deviceId] ?? null;
       const completeRemoteSession =
@@ -2103,9 +2113,17 @@ function AppContent(): React.JSX.Element {
               serverPublicKey: remoteSession.serverPublicKey,
             }
           : null;
-      applyRemoteSessionForDevice(route.deviceId, completeRemoteSession, { reloadWebView: false });
+      // Keep the previous native device until this binding commits, so an
+      // uncached employee clears the previous employee's remote token/AES key.
+      // The web runtime already owns this employee switch. Reapplying the old
+      // document bridge here would restore the employee we just left before
+      // React commits the new native scope.
+      applyRemoteSessionForDevice(route.deviceId, completeRemoteSession, {
+        reloadWebView: false,
+        updateWebView: false,
+      });
     },
-    [applyRemoteSessionForDevice, setRemoteSelection]
+    [applyRemoteSessionForDevice, setRemoteSelection, userEmail]
   );
 
   const runtime = {

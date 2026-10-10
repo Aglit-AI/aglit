@@ -143,3 +143,19 @@ in-memory transcripts. Legacy dock descriptors keep their recorded identity, inc
 scope. Unknown-account v3 transcripts are rehydrated from the authenticated owner rather than
 adopted into a new account. A matching session ID never authorizes retargeting an older descriptor
 or cache entry. Authorized-scope filtering and authenticated owner validation remain required.
+
+## Recent-chat request controls
+
+In remote recent chats, the yellow warning control beside Filters opens the shared pending-requests dialog, with Clarifications first and Tool approvals second. Request inventory uses the authorized original-chat API and remains independent of recent-chat filters. Keep nested dialogs above their parent menu through the shared overlay layer context. Filters remain an anchored popover on mobile and render above the island controls; track anchor and panel resizing as well as viewport movement.
+
+## Recent chat performance
+
+The shared web/mobile WebView history path uses fresh route authorization, a bounded initial transcript, and encrypted local restart snapshots. See [recent chat history cache](recent-chat-history-cache.md) for its request sequence, limits, invalidation, and offline boundary.
+
+### Existing-chat startup
+
+The shared remote chat route can use an exact device/session dock owner as a routing hint before employee bootstrap completes. It still makes a fresh authenticated scoped chat read before mounting any history; saved identifiers never grant access. Route reads use an eight-second transport timeout with one existing transient retry. The route loader offers retry after eight seconds and becomes unavailable after twenty seconds, including when bootstrap context never arrives. Late results cannot mount a timed-out route, and a retry starts a new route revision.
+
+An early failed read stays loading while authentication bootstrap is pending. Authentication completion retries that failed read, but retains an already freshly authorized chat instead of unmounting it and issuing a duplicate read. Authentication loss, account/device changes, explicit retry, and failed foreground recovery still invalidate the authorized generation.
+
+Fresh chat permission reads must pass the target chat's runtime-session ID to the scoped transport, just like ordinary chat reads. The supervisor can retain a running chat on an older runtime; its handshake and protected GET must resolve to that same generation, with separate connection-cache entries.

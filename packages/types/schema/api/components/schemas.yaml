@@ -2205,6 +2205,33 @@ components:
         agentId: { type: string }
         scopeEvidenceId: { type: string }
         capturedByAgentId: { type: string }
+    DelegatedAcceptanceEvidence:
+      type: object
+      additionalProperties: false
+      required: [teamId, taskId, agentId, deviceId, managerAgentId, sessionId, runId, observedAt, scope, items]
+      description: Response-only original acceptance evidence from an authenticated employee detail read. Immutable scope; never caller-authored progress or manager acceptance.
+      properties:
+        teamId: { type: string, minLength: 1, maxLength: 256 }
+        taskId: { type: string, minLength: 1, maxLength: 256 }
+        agentId: { type: string, minLength: 1, maxLength: 256 }
+        deviceId: { type: string, minLength: 1, maxLength: 256 }
+        managerAgentId: { type: string, minLength: 1, maxLength: 256 }
+        sessionId: { type: string, minLength: 1, maxLength: 256 }
+        runId: { type: string, minLength: 1, maxLength: 256 }
+        observedAt: { type: string, format: date-time }
+        scope:
+          $ref: '#/components/schemas/CanonicalProgressScope'
+        items:
+          type: array
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, status, updatedAt]
+            properties:
+              id: { type: string, minLength: 1, maxLength: 256 }
+              status: { type: string, enum: [pending, in_progress, processing, completed, cancelled] }
+              updatedAt: { type: string, format: date-time }
     CanonicalDeliveryReview:
       type: object
       additionalProperties: false
@@ -2323,11 +2350,33 @@ components:
           $ref: '#/components/schemas/ProgressMeasure'
         deployment:
           $ref: '#/components/schemas/ProgressMeasure'
+    TaskCompletionArtifact:
+      type: object
+      additionalProperties: false
+      required: [title, url, kind]
+      description: User-supplied result link; never completion evidence or manager acceptance. No automatic external fetch.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+        url:
+          type: string
+          format: uri
+          pattern: '^https://'
+          maxLength: 2048
+          description: Absolute HTTPS URL without embedded credentials.
+        kind:
+          type: string
+          enum: [link, image]
     Task:
       type: object
       additionalProperties: true
       required: [id, name, status, trigger, sequence, createdAt, updatedAt]
       properties:
+        acceptanceEvidence:
+          readOnly: true
+          $ref: '#/components/schemas/DelegatedAcceptanceEvidence'
         percentageComplete:
           type: [number, 'null']
           readOnly: true
@@ -2381,6 +2430,12 @@ components:
         resolutionNote:
           type: string
           description: Human-readable explanation for the task resolution.
+        completionArtifacts:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/TaskCompletionArtifact'
+          description: Optional labeled results, retained on the canonical task independently of acceptance evidence.
         source:
           type: string
         isSystemTask:
@@ -2766,6 +2821,12 @@ components:
           type: string
           nullable: true
           description: Human-readable explanation for the task resolution.
+        completionArtifacts:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/TaskCompletionArtifact'
+          description: Replace optional labeled results; an empty array clears them. Does not establish acceptance.
         trigger:
           type: array
           items:

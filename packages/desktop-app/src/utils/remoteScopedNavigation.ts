@@ -1,7 +1,9 @@
 import type { ChatUIMode, LiveStream } from '@aglit-ai/types';
 
 import type { View } from '../stores/pageStore';
+import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
+import { openWindowedEmployeeChat } from '../components/employeeChatLinkNavigation';
 import { readMetaContent } from '../config/api-auth-storage';
 import { isRemoteDevHostLocation, matchRemoteRoute } from '../config/remote-route-paths';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
@@ -341,6 +343,7 @@ export function navigateToRemoteScopedChatSession(
     mode?: ChatUIMode;
     agentId?: string;
     deviceId?: string | null;
+    fullScreen?: boolean;
   }
 ): void {
   const state = useRemoteRouteStore.getState();
@@ -358,6 +361,10 @@ export function navigateToRemoteScopedChatSession(
     return;
   }
   const trimmedAgentId = typeof options?.agentId === 'string' ? options.agentId.trim() : '';
+  if (!options?.fullScreen && typeof window !== 'undefined' && isFloatingChatViewport(window)) {
+    openWindowedEmployeeChat(deviceId, trimmedSessionId);
+    return;
+  }
   state.pushRoute({
     deviceId,
     view: 'chat',

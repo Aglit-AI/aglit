@@ -58,12 +58,14 @@
 import {
   privateAssetRequest,
   Chat,
+  type SessionConversation,
   RuntimeApiEndpoint,
   buildRuntimeApiPath,
   createRuntimeApiClient,
   isBrowserHostedAppHostname,
   isCloudflareTunnelTransportText,
   type GetAgentOutput,
+  type RuntimeApi,
   type ListAgentsOutput,
   type ProviderStreamPublicInput,
   type RuntimeApiEndpointType,
@@ -464,7 +466,7 @@ export interface InitSessionResponse {
 export interface GetChatResponse {
   success?: boolean;
   chat?: Chat;
-  conversation?: Chat;
+  conversation?: SessionConversation;
   messages?: any[];
   sessionId?: string;
   error?: string;
@@ -1178,7 +1180,11 @@ const parseResponsePayload = async (
   const rawText = await response.text();
   if (requireEncryptedResponse && response.ok) {
     let envelope: unknown;
-    try { envelope = JSON.parse(rawText); } catch { throw new Error('Unencrypted asset response refused'); }
+    try {
+      envelope = JSON.parse(rawText);
+    } catch {
+      throw new Error('Unencrypted asset response refused');
+    }
     if (!isEncryptedEnvelope(envelope)) throw new Error('Unencrypted asset response refused');
   }
   const trimmedText = rawText.trim();
@@ -1533,9 +1539,7 @@ interface RemoteSessionBindingContext {
 const getRemoteSessionBindingContext = (): RemoteSessionBindingContext | null => {
   const deviceId = getRemoteDeviceId();
   const clientInstanceId = getRemoteSessionClientId();
-  return deviceId && clientInstanceId
-    ? { deviceId, clientInstanceId }
-    : null;
+  return deviceId && clientInstanceId ? { deviceId, clientInstanceId } : null;
 };
 
 const hasCurrentRemoteSessionBinding = (): boolean => {
@@ -2015,11 +2019,7 @@ const makeRequest = async <T>(
   if (context === 'remote' && !isPublicAuthPath(path) && typeof window !== 'undefined') {
     const target = new URL(path, window.location.origin);
     const deviceId = target.searchParams.get('deviceId');
-    if (
-      deviceId &&
-      deviceId !== getRemoteDeviceId() &&
-      globalThis.crypto?.subtle
-    ) {
+    if (deviceId && deviceId !== getRemoteDeviceId() && globalThis.crypto?.subtle) {
       const { requestScopedRemoteJson } = await import('./scoped-remote-request');
       return requestScopedRemoteJson<T>({ deviceId }, path, method, body, {
         ...options,
@@ -2235,8 +2235,12 @@ const makeRequest = async <T>(
   }
 
   // Capture the desktop's direct URL from the proxy origin header (for WebSocket connections)
-  if (isRemoteSessionContext && response.ok && path.split('?')[0].endsWith('/assets/read') &&
-      response.headers.get('x-aglit-encrypted') !== '1') {
+  if (
+    isRemoteSessionContext &&
+    response.ok &&
+    path.split('?')[0].endsWith('/assets/read') &&
+    response.headers.get('x-aglit-encrypted') !== '1'
+  ) {
     throw new Error('Unencrypted asset response refused');
   }
   const proxiedOrigin = response.headers.get('x-aglit-proxied-origin');
@@ -2583,11 +2587,7 @@ const makeRawRequest = async (
     );
     const target = new URL(path, 'https://aglit.invalid');
     const deviceId = target.searchParams.get('deviceId');
-    if (
-      deviceId &&
-      deviceId !== getRemoteDeviceId() &&
-      globalThis.crypto?.subtle
-    ) {
+    if (deviceId && deviceId !== getRemoteDeviceId() && globalThis.crypto?.subtle) {
       const { requestScopedRemoteRaw } = await import('./scoped-remote-request');
       return requestScopedRemoteRaw({ deviceId }, path, { ...options, method, body });
     }
@@ -2749,7 +2749,10 @@ const makeRawRequest = async (
   });
 
   if (isRemoteSessionContext && response.ok && path.split('?')[0].endsWith('/assets/read')) {
-    const envelope = await response.clone().json().catch(() => null);
+    const envelope = await response
+      .clone()
+      .json()
+      .catch(() => null);
     if (response.headers.get('x-aglit-encrypted') !== '1' || !isEncryptedEnvelope(envelope)) {
       throw new Error('Unencrypted asset response refused');
     }
@@ -3206,7 +3209,7 @@ export class RuntimeAPI {
     agentId?: string | null,
     options?: GetChatOptions,
     deviceId?: string | null,
-    readPolicy?: { revalidateAuthorization?: boolean }
+    readPolicy?: { revalidateAuthorization?: boolean; timeoutMs?: number }
   ): Promise<GetChatResponse> {
     const targetSessionId = sessionId ?? this.sessionId;
     if (!targetSessionId) {
@@ -3272,7 +3275,21 @@ export class RuntimeAPI {
       });
     // Permission checks must neither join an older in-flight read nor replay its
     // short-lived result, even when credentials rotate without changing account.
-    if (readPolicy?.revalidateAuthorization) return request();
+    if (readPolicy?.revalidateAuthorization) {
+      if (this.context === 'remote' && deviceId && globalThis.crypto?.subtle) {
+        const { requestScopedRemoteJson } = await import('./scoped-remote-request');
+        // A route read is durable state. Do not wait for the selected page's mutable
+        // native credential bootstrap or pin its handshake to a retained provider.
+        return requestScopedRemoteJson<GetChatResponse>(
+          { deviceId },
+          scopedPath,
+          'GET',
+          undefined,
+          { sessionId: targetSessionId, cache: 'no-store', timeoutMs: readPolicy.timeoutMs }
+        );
+      }
+      return request();
+    }
     return coalesceChatRead(`${this.context}:${scopedPath}`, request);
   }
 
@@ -3286,6 +3303,32 @@ export class RuntimeAPI {
     }
     const basePath = this.getRoutePath(RuntimeApiEndpoint.LIST_CHATS);
     return makeRequest<{ chats: Chat[] }>(this.context, 'GET', basePath);
+  }
+  async listApprovalOversightTargets(
+    deviceId: string,
+    offset: number,
+    agentId?: string | null
+  ): Promise<RuntimeApiOutput<typeof RuntimeApiEndpoint.LIST_CHATS>> {
+    if (
+      this.context !== 'remote' ||
+      !deviceId.trim() ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0
+    )
+      throw new Error('Authorized remote chat page required');
+    const query: RuntimeApiInput<typeof RuntimeApiEndpoint.LIST_CHATS> = {
+      limit: 50,
+      offset,
+      includeHidden: true,
+      ...(agentId ? { agentId } : {}),
+    };
+    const params = new URLSearchParams({ deviceId });
+    for (const [key, value] of Object.entries(query)) params.set(key, String(value));
+    return makeRequest<RuntimeApiOutput<typeof RuntimeApiEndpoint.LIST_CHATS>>(
+      this.context,
+      'GET',
+      `${this.getRoutePath(RuntimeApiEndpoint.LIST_CHATS)}?${params}`
+    );
   }
 
   /**
@@ -3579,11 +3622,7 @@ export class RuntimeAPI {
       throw new Error('Agent ID is required');
     }
     if (this.isSharedRemoteContext() || isScopedRemoteAccessRoute) {
-      const state = await this.getLiveStreamState(
-        sessionId,
-        targetAgentId,
-        deviceId
-      );
+      const state = await this.getLiveStreamState(sessionId, targetAgentId, deviceId);
       return state ? { events: [], snapshots: state } : null;
     } else {
       // Desktop and agent-bound remote sessions: use full snapshots endpoint.
@@ -3632,9 +3671,7 @@ export class RuntimeAPI {
   /**
    * Check authentication status.
    */
-  async checkAuth(
-    _requestedSessionId?: string
-  ): Promise<AuthCheckResponse> {
+  async checkAuth(_requestedSessionId?: string): Promise<AuthCheckResponse> {
     const forceScopedRemoteAuth = typeof window !== 'undefined' && hasRemoteAccessContext();
     const effectiveContext: ChatContext = forceScopedRemoteAuth ? 'remote' : this.context;
     if (effectiveContext !== 'remote' && isElectronDesktopContext()) {
@@ -3755,7 +3792,7 @@ export class RuntimeAPI {
     return buildUrlForContext(this.context, path);
   }
 
-  getTaskChangesStreamUrl(scope?: { deviceId: string; }): string {
+  getTaskChangesStreamUrl(scope?: { deviceId: string }): string {
     let path = appendQueryParamIfMissing(
       this.getRoutePath(RuntimeApiEndpoint.ACTIVE_CHATS_STREAM),
       'tasksOnly',
@@ -4228,6 +4265,52 @@ export class RuntimeAPI {
     return this.fetchJson<T>('POST', path, requestWithAgentContext, options);
   }
 
+  async listApprovalOversight(
+    sessionId: string,
+    agentId: string,
+    scope: { deviceId: string }
+  ): Promise<RuntimeApi.ListApprovalOversightOutput> {
+    const path = this.getRoutePath(RuntimeApiEndpoint.LIST_APPROVAL_OVERSIGHT, { sessionId });
+    const url = new URL(path, 'https://aglit.invalid');
+    url.searchParams.set('agentId', agentId);
+    url.searchParams.set('deviceId', scope.deviceId);
+    return makeRequest(this.context, 'GET', url.pathname + url.search, undefined, { sessionId });
+  }
+
+  async decideApprovalOversight(
+    row: RuntimeApi.ApprovalOversightApproval,
+    action: 'approve' | 'reject'
+  ): Promise<RuntimeApi.ApprovalOversightDecisionResult> {
+    const binding = readSessionRequestBinding(row.sessionId, {
+      deviceId: row.deviceId,
+      agentId: row.agentId,
+    });
+    const selected = useRemoteScopeStore.getState();
+    const exactBinding =
+      binding?.deviceId === row.deviceId && (!binding.agentId || binding.agentId === row.agentId);
+    const exactSelected = selected.deviceId === row.deviceId;
+    if (this.context !== 'remote' || (!exactBinding && !exactSelected)) {
+      return {
+        id: row.id,
+        status: 'denied',
+        message: 'Reopen the original chat on its owning device.',
+      };
+    }
+    const path = this.getRoutePath(RuntimeApiEndpoint.DECIDE_APPROVAL_OVERSIGHT, {
+      sessionId: row.sessionId,
+    });
+    const url = new URL(path, 'https://aglit.invalid');
+    url.searchParams.set('agentId', row.agentId);
+    url.searchParams.set('deviceId', row.deviceId);
+    return makeRequest(
+      this.context,
+      'POST',
+      url.pathname + url.search,
+      { id: row.id, action },
+      { sessionId: row.sessionId }
+    );
+  }
+
   async approvePendingTool(
     toolExecutionId: string,
     options?: {
@@ -4566,11 +4649,15 @@ export const runtimeAPI = {
   },
 
   // Convenience methods that delegate to the singleton
+  listApprovalOversightTargets(deviceId: string, offset: number, agentId?: string | null) {
+    return getRuntimeAPI().listApprovalOversightTargets(deviceId, offset, agentId);
+  },
+
   getActiveSessionsStreamUrl(agentId?: string | null): string {
     return getRuntimeAPI().getActiveSessionsStreamUrl(agentId ?? null);
   },
 
-  getTaskChangesStreamUrl(scope?: { deviceId: string; }): string {
+  getTaskChangesStreamUrl(scope?: { deviceId: string }): string {
     return getRuntimeAPI().getTaskChangesStreamUrl(scope);
   },
 
@@ -4641,12 +4728,7 @@ export const runtimeAPI = {
     options?: LiveStreamSnapshotQueryOptions,
     deviceId?: string | null
   ): Promise<{ events?: any[]; snapshots?: Record<string, any> } | null> {
-    return getRuntimeAPI().getLiveStreamSnapshots(
-      sessionId,
-      agentId,
-      options,
-      deviceId
-    );
+    return getRuntimeAPI().getLiveStreamSnapshots(sessionId, agentId, options, deviceId);
   },
 
   // Generic fetch method
@@ -4781,6 +4863,14 @@ export const runtimeAPI = {
   },
 
   // Session management methods
+  listApprovalOversight(sessionId: string, agentId: string, scope: { deviceId: string }) {
+    return getRuntimeAPI().listApprovalOversight(sessionId, agentId, scope);
+  },
+
+  decideApprovalOversight(row: RuntimeApi.ApprovalOversightApproval, action: 'approve' | 'reject') {
+    return getRuntimeAPI().decideApprovalOversight(row, action);
+  },
+
   initSession(params: InitSessionParams): Promise<InitSessionResponse> {
     return getRuntimeAPI().initSession(params);
   },

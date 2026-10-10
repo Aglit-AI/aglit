@@ -122,6 +122,7 @@ export function EmployeeStreamThumbnail({
       {src ? (
         <SecureImage
           src={refreshedSrc}
+          loading="eager"
           alt=""
           className="h-full w-full object-cover"
           draggable={false}

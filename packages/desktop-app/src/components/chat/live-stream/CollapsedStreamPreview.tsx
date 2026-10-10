@@ -510,6 +510,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           ) : displayFrameSrc ? (
             <SecureImage
               src={displayFrameSrc}
+              loading="eager"
               assetId={displayFrameAssetId ?? undefined}
               alt=""
               draggable={false}

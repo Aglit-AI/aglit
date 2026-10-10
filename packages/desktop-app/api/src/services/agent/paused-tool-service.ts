@@ -1737,6 +1737,18 @@ export class PausedToolService {
               ? this.readApprovalToolUseRecord(existingEntry, approvalFilePath)?.record
               : null;
             const status = persisted?.metadata?.approvalStatus;
+            // Cancellation can be recorded by a different runtime generation. It must
+            // release the original waiter without authorizing or replaying the command.
+            if (
+              status === 'cancelled' ||
+              status === 'expired' ||
+              persisted?.metadata?.status === 'cancelled' ||
+              persisted?.metadata?.status === 'expired'
+            ) {
+              this.consumePendingApproval(toolExecutionId);
+              reject(new Error('Approval execution cancelled or expired'));
+              return;
+            }
             if (status !== 'approved' && status !== 'rejected') return;
             const response = persisted?.response;
             const resolvedEntry: PendingApprovalEntry = {

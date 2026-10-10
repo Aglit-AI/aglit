@@ -2,7 +2,8 @@
 import React from 'react';
 
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
-import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
+import { buildRemoteBrowserRoutePath, parseTaskCompletionArtifacts, type TaskCompletionArtifact } from '@aglit-ai/types';
+import { TaskResults, TaskResultsEditor, readTaskResults } from '../components/tasks/TaskResults';
 import {
   CalendarClock,
   Clock,
@@ -1720,6 +1721,7 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
 type TaskSettingsPriority = '' | 'p0' | 'p1' | 'p2';
 
 type TaskSettingsDraft = {
+  completionArtifacts: TaskCompletionArtifact[];
   name: string;
   description: string;
   status: TaskStatusBucket;
@@ -1806,6 +1808,7 @@ const buildInitialTaskSettingsDraft = (summary: P1ChatConversationSummary): Task
     parentTaskId:
       readTrimmedString(task.parentTaskId) ?? readTrimmedString(context?.parentTaskId) ?? '',
     blockedByTaskIdsText: getTaskDependencyIds(summary).join(', '),
+    completionArtifacts: readTaskResults(task.completionArtifacts),
   };
 };
 
@@ -2108,6 +2111,11 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
                 </>
               ) : null}
             </section>
+            <TaskResults key={summary.id} artifacts={readTaskResults(taskRecord.completionArtifacts)} />
+            {!isSystemTask && (draft.status === 'completed' || draft.completionArtifacts.length > 0) && (
+              <TaskResultsEditor artifacts={draft.completionArtifacts} disabled={isBusy}
+                onChange={completionArtifacts => setDraft(current => current ? { ...current, completionArtifacts } : current)} />
+            )}
             {!isSystemTask ? (
               <section className="rounded-lg border border-red-200 bg-red-50/70 p-4">
                 <NewTaskFieldLabel>Resolve task</NewTaskFieldLabel>
@@ -3058,6 +3066,7 @@ export const TasksPage = React.memo(function TasksPage() {
         .filter(Boolean);
       setTaskSettingsBusyAction('save');
       try {
+        const completionArtifacts = parseTaskCompletionArtifacts(draft.completionArtifacts);
         await updateTaskMutation.mutateAsync({
           taskId,
           updates:
@@ -3067,6 +3076,7 @@ export const TasksPage = React.memo(function TasksPage() {
                   name: draft.name,
                   description: draft.description,
                   status: draft.status,
+                  completionArtifacts,
                   categories,
                   parentTaskId: draft.parentTaskId || null,
                   blockedByTaskIds,
@@ -3511,15 +3521,6 @@ export const TasksPage = React.memo(function TasksPage() {
               </p>
             </div>
             <div className="aglit-tasks-actions relative flex min-w-0 flex-wrap items-center gap-1.5 lg:gap-2">
-              <button
-                type="button"
-                onClick={() => setNewTaskDialogOpen(true)}
-                disabled={!employeeDirectory.ready || creatingTask}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-neutral-950 px-3 text-sm font-medium text-white shadow-sm hover:bg-neutral-800 disabled:opacity-50 sm:h-10"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                New task
-              </button>
               <button
                 type="button"
                 onClick={() => setMobileTaskSearchOpen(open => !open)}

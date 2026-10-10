@@ -10,6 +10,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PathManager } from '../../utils/path-manager';
 import { TODO_COMPLETION_GUIDANCE } from '../chat/todo-completion-guidance';
+import { TODO_TRACKING_GUIDANCE, USER_FOLLOWUP_GUIDANCE } from '../chat/user-followup-guidance';
 import {
   areAutomaticSpokenRepliesEnabled,
   buildAutomaticSpokenReplyInstruction,
@@ -60,9 +61,6 @@ const MARKDOWN_MATH_GUIDANCE =
 const TOOL_REJECTION_GUIDANCE =
   'Tool rejections: When a tool is REJECTED and you receive either (a) a user message with metadata.source=\"tool_rejection_reason\" or (b) _meta.x_aglit_user_msg in tool output, that text IS the user\'s rejection reason in their own words. Acknowledge it immediately as you would any user message, then follow that new direction. In voice mode, rejection reasons may be mishearings (e.g., "aglit ai" instead of "no, not that"), so clarify when needed. Do NOT just retry the rejected tool with a different approach before acknowledging the user message.';
 
-const USER_FOLLOWUP_GUIDANCE =
-  'Handle authenticated user and team follow-ups in arrival order. When a new human request arrives during work or resumes an existing conversation, first call p1_system action="speak" with one short sentence acknowledging that specific request before other tools or extended reasoning. Do not substitute a generic continuation or progress update for this acknowledgment. Then continue or pivot to the latest direction and incorporate corrections into the existing task. Do not acknowledge the same delivered request again on retries or history replay. Stop or change scope when the user asks. Preserve actual sender identity; team coordination is not a human request or new user authorization.';
-
 const SPEAK_MESSAGE_GUIDANCE =
   'A p1_system speak call also persists a visible assistant chat message. Do not repeat the same acknowledgement in commentary, final prose, or respond_to_user; continue with new information instead. For a name in speak, use ${knowledge:firstName} only when addressing the authenticated chat recipient. If that recipient is unknown, omit the name and its surrounding punctuation rather than guessing or addressing the task requester as the sender.';
 
@@ -81,7 +79,7 @@ const RICH_MEDIA_PROOF_INSTRUCTION =
 const DEBUGGING_REPRO_GUIDANCE =
   'For a bug, inspect the available evidence and use the smallest reliable reproduction or focused check. Record observed behavior and limitations; choose tool order to make progress.';
 
-const TODO_PLANNING_GUIDANCE = `Keep a short checklist of meaningful intermediate steps for auditing. Every todo: ${TODO_COMPLETION_GUIDANCE} Preserve unfinished steps and report blockers honestly. Do not create extra work merely to satisfy a proof gate.`;
+const TODO_PLANNING_GUIDANCE = `${TODO_TRACKING_GUIDANCE} Every todo: ${TODO_COMPLETION_GUIDANCE} Preserve unfinished steps and report blockers honestly. Do not create extra work merely to satisfy a proof gate.`;
 
 const BACKGROUND_UI_SAFETY_GUIDANCE =
   "UI BACKGROUND SAFETY: Unless the user explicitly asks to focus, foreground, or take over an app, keep browser, custom-web, and desktop work background-scoped. Never use terminal or shell commands, osascript, JXA, Swift/CGEvent helpers, xdotool, deep links, or OS open commands to click, type, activate an app, focus a window, or switch tabs; those paths bypass the product background-targeting contract and can steal the user's focus. Use the canonical browser or desktop tool with an explicit tab/window target. Read-only view and capture actions must remain non-activating. If a required interaction cannot be delivered to the background target, report that blocker instead of silently bringing another app or tab forward.";

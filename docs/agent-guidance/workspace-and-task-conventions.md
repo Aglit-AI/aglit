@@ -1,5 +1,11 @@
 ## Conventions
 
+- Orphan cancellation must release the exact durable queue row before task history reports cancellation. A cancelled history record with a paused queue row can block every subsequent standup launch. Persistent-chat launch may repair that legacy mismatch only from the exact cancelled run, after confirming no live provider or unexpired owner lease; preserve live runs, genuine pauses, other tasks and the canonical chat. Complete each bounded standup report occurrence separately from its employees' unfinished tasks.
+
+- Runtime follow-up and todo-tracking instructions live in `packages/desktop-app/api/src/services/chat/user-followup-guidance.ts`. The shared system prompt and both tool-result barge-in variants consume that source. Direct native user turns rely on the same system instructions; preserve their original user message rather than inserting instructions into user-authored history. Multi-step work requires actual `p1_todo` items, not only a prose checklist; related new work extends those todos without duplicating existing asks.
+
+- Acknowledge human barge-ins with `p1_system action="speak"` first. Route unrelated actionable asks into a matching separate task and its original chat, or create a separate task/chat and start or queue it through supported task tools. Continue the original task in the current chat afterward. Related corrections, clarifications and follow-ups remain in the existing task; todos alone do not separate unrelated work. Honor explicit stops, pauses and priority changes, and never treat teammate coordination as new user authorization.
+
 - Use one task branch and isolated Git worktree per coding owner. Keep master as the integration/release checkout and preserve all existing dirty, staged and untracked work. Record the base commit, branch, worktree path and owned files with the existing task. Fetch before starting and before integration; review upstream ancestry and overlapping changes rather than blindly pulling. Never force-push or rebase shared/published history.
 - After an interrupted provider run, device restart, explicit task resumption, or roughly 15 minutes idle, re-read the canonical task and recent manager/employee updates before consequential work. Check owner, status, todos, blockers, merged commits, deployment, and remaining proof; skip work already completed elsewhere. For code, fetch and compare upstream with the dirty shared checkout, then coordinate safe integration. Keep checks bounded and avoid repeating them in rapid retries with no state change.
 
@@ -113,3 +119,11 @@ Git object packs or erase captures already materialized in other active worktree
 - Commit feature and fix work with Conventional Commits.
 - Split unrelated work into multiple focused commits.
 - Push completed commits to the active branch after validation unless the user explicitly asks not to.
+
+## Agent approval feature flag
+
+`AGLIT_AGENT_PEER_APPROVALS_ENABLED` controls approval decisions made through the existing signed `p1_employee` / `p1_task` boundary. Unset or `1` enables approvals by a different authorized teammate, including terminal deployments. `0` (or an invalid value) restores the existing assigned-manager policy for reversible file actions. The flag is backend configuration, not an agent tool argument.
+
+The configured team, signed source device, persisted task/run/session bindings and original requester remain mandatory. Same-device/self approval, manual user input, stopped or held tasks, missing risk classification and stale approval ownership remain denied. Approval does not create task scope or authorize an unrequested release. Decisions retain the existing exact-approval audit record; its legacy `manager_employee_id` field records the verified source approver, without granting a manager role.
+
+Flow: authenticated teammate -> existing signed employee boundary -> task/run/session authorization -> backend flag policy -> exact pending approval revalidation -> audited decision -> original paused execution resumes. Disabling the flag restores the manager relationship and routine-file/risk limits; it never removes authentication or task access checks.

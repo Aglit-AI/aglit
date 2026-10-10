@@ -1,0 +1,85 @@
+openapi: 3.1.0
+info:
+  title: Private managed deployment control
+  version: 1.0.0
+  description: Loopback supervisor control only. Never expose through remote/public proxy clients.
+servers:
+  - url: http://127.0.0.1:49118
+security:
+  - localSdk: []
+components:
+  securitySchemes:
+    localSdk:
+      type: apiKey
+      in: header
+      name: x-aglit-sdk-authorization
+      description: Existing runtime-local SDK credential; IDs never authorize requests.
+  schemas:
+    DeploymentServingProof:
+      type: object
+      additionalProperties: false
+      required: [generationId, appPath, fingerprint, gitCommit, verifiedAt]
+      properties:
+        generationId: { type: string }
+        appPath: { type: string }
+        fingerprint: { type: string }
+        gitCommit: { type: string }
+        verifiedAt: { type: number }
+    DeploymentCompletion:
+      type: string
+      enum: [cleanup, serving]
+      default: cleanup
+      description: Serving completion verifies active endpoints, capture and exact build identity after publisher reconciliation; retirement remains independently pending.
+    PromoteRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        appPath: { type: string, minLength: 1 }
+        generationId: { type: string, minLength: 1 }
+        phase: { type: string, const: activate }
+        completion:
+          $ref: '#/components/schemas/DeploymentCompletion'
+      allOf:
+        - if:
+            required: [phase]
+          then:
+            required: [generationId]
+paths:
+  /__aglit/deploy/promote:
+    post:
+      operationId: promoteManagedGeneration
+      description: Omitted completion retains synchronous verified cleanup. Serving mode requires servingDeploymentCompletionVersion >= 1. A pending cleanup receipt never certifies deletion. Do not resubmit consumed staged paths after ambiguous responses.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromoteRequest'
+      responses:
+        '200':
+          description: Requested completion gate passed and durable state persisted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, requestedGenerationId, activeGenerationId]
+                properties:
+                  success: { type: boolean, const: true }
+                  requestedGenerationId: { type: string }
+                  activeGenerationId: { type: string }
+                  completion:
+                    $ref: '#/components/schemas/DeploymentCompletion'
+                  deployServing:
+                    $ref: '#/components/schemas/DeploymentServingProof'
+                  deployCleanup:
+                    type: object
+                    properties:
+                      status: { type: string, enum: [pending, complete] }
+        '400':
+          description: Unknown or invalid lifecycle input rejected before side effects.
+        '401':
+          description: Runtime-local SDK credential missing or invalid.
+        '409':
+          description: Promotion conflict or requested serving/cleanup gate unverified; inspect authenticated exact generation state.
+        '500':
+          description: Promotion failed; inspect preserved active generation.

@@ -17,6 +17,8 @@ export type ApprovalScope = {
   deviceId: string;
   employeeId?: string;
   delegation?: EmployeeTaskDelegation;
+  /** Resolved by the backend feature flag, never a tool input. */
+  peerApprovalsEnabled?: boolean;
 };
 export type ApprovalSession = { id: string; held: boolean };
 export type ApprovalDependencies = {
@@ -53,7 +55,12 @@ export function managerApprovalDenial(
   entry: PendingApprovalEntry
 ): string {
   if (!scope.delegation)
-    return 'Agents cannot resolve their own approvals; an authenticated assigned manager is required.';
+    return 'Agents cannot resolve their own approvals; a different authorized agent is required.';
+  if (
+    scope.delegation.sourceDeviceId === scope.delegation.targetDeviceId ||
+    scope.delegation.managerEmployeeId === scope.delegation.employeeId
+  )
+    return 'Agents cannot resolve their own approvals; a different authorized agent is required.';
   if (!scope.delegation.requestedByEmail)
     return 'The original authenticated requester is unavailable.';
   if (scope.task.status === 'paused' || scope.task.status === 'completed' || session.held)
@@ -62,8 +69,10 @@ export function managerApprovalDenial(
   if (entry.pausedType === 'manual') return 'User input requires the original user.';
   if (entry.agentId !== scope.agentId || entry.sessionId !== session.id)
     return 'Pending approval ownership does not match the authorized task session.';
-  if (!Number.isFinite(entry.riskScore) || entry.riskScore! < 0 || entry.riskScore! > 75)
-    return 'Unknown or high risk requires user approval.';
+  if (!Number.isFinite(entry.riskScore) || entry.riskScore! < 0 || entry.riskScore! > 100)
+    return 'Unknown risk requires user approval.';
+  if (scope.peerApprovalsEnabled) return '';
+  if (entry.riskScore! > 75) return 'High risk requires user approval in manager-only mode.';
   const tool = entry.presentation.resolvedToolId || entry.toolName;
   if (tool !== 'p1_file' || !ROUTINE_FILE_ACTIONS.has(String(entry.arguments.action)))
     return 'This action requires user approval; release and consequential effects are not delegated.';

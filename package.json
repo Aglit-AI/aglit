@@ -12,9 +12,6 @@
     "dev:mobile-sim": "AGLIT_DEV_WITH_MOBILE=1 AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0 node scripts/dev/dev.js",
     "dev:web-mobile": "AGLIT_DEV_DESKTOP_ONLY=1 AGLIT_DEV_WITH_PUBLIC_API=1 AGLIT_DEV_WITH_WEB=1 AGLIT_DEV_WITH_MOBILE=1 AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0 node scripts/dev/dev.js",
     "dev:desktop-only": "node scripts/dev-desktop-only.js",
-    "test:mcp-lifecycle": "tsx --test scripts/test/mcp-stdio-lifecycle.test.ts",
-    "test:office-retirement": "node scripts/test/verify-office-retirement.mjs",
-    "test:focused": "node scripts/test/run-focused-jest.mjs",
     "deploy": "npm exec --yes --package=pnpm@12.6.0 -- pnpm run deploy:desktop:managed",
     "deploy:desktop:managed": "pnpm --filter @aglit-ai/desktop-app run deploy:managed",
     "deploy:desktop:managed:fast": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast",
@@ -152,8 +149,6 @@
   "devDependencies": {
     "@commitlint/cli": "^21.0.1",
     "@commitlint/config-conventional": "^21.0.1",
-    "@trivago/prettier-plugin-sort-imports": "^6.0.2",
-    "lint-staged": "^17.0.5",
     "nx": "22.7.1",
     "openapi-typescript": "^7.13.0",
     "systeminformation": "5.33.1",
