@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -200,7 +200,52 @@ process.on('SIGINT', () => terminate('SIGINT'));
 process.on('SIGTERM', () => terminate('SIGTERM'));
 process.on('exit', release);
 
+function verifyBoundReleaseSource() {
+  if (!Object.prototype.hasOwnProperty.call(process.env, 'AGLIT_DEPLOY_SOURCE_REVISION')) return;
+  const revision = process.env.AGLIT_DEPLOY_SOURCE_REVISION;
+  if (!revision || revision.trim() !== revision) {
+    throw new Error('Bound deployment source revision is missing or invalid.');
+  }
+  const sourceRoot = fs.realpathSync(path.resolve(__dirname, '../..'));
+  const cwd = fs.realpathSync(process.cwd());
+  const relativeCwd = path.relative(sourceRoot, cwd);
+  if (relativeCwd === '..' || relativeCwd.startsWith(`..${path.sep}`) || path.isAbsolute(relativeCwd)) {
+    throw new Error('Bound deployment must execute inside its source checkout.');
+  }
+  const committedSource = process.env.AGLIT_DEPLOY_COMMITTED_SOURCE === '1';
+  const gitRoot = committedSource
+    ? process.env.AGLIT_DEPLOY_SOURCE_GIT_ROOT
+    : sourceRoot;
+  if (!gitRoot) throw new Error('Bound deployment Git provenance is missing.');
+  const git = args => execFileSync('git', args, {
+    cwd: gitRoot,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+  const actualGitRoot = fs.realpathSync(git(['rev-parse', '--show-toplevel']));
+  if (actualGitRoot !== fs.realpathSync(gitRoot)) {
+    throw new Error('Bound deployment Git root does not match its source checkout.');
+  }
+  const expected = git(['rev-parse', '--verify', '--end-of-options', `${revision}^{commit}`]);
+  if (committedSource) {
+    const manifestPath = process.env.AGLIT_DEPLOY_SOURCE_MANIFEST;
+    if (!manifestPath) throw new Error('Bound deployment source manifest is missing.');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    if (typeof manifest.sourceRoot !== 'string' ||
+        fs.realpathSync(manifest.sourceRoot) !== sourceRoot ||
+        manifest.sourceCommit !== expected ||
+        process.env.AGLIT_DEPLOY_SOURCE_COMMIT !== expected ||
+        manifest.sourceTree !== git(['rev-parse', `${expected}^{tree}`])) {
+      throw new Error('Bound deployment archive provenance does not match the expected revision.');
+    }
+  } else if (git(['rev-parse', 'HEAD']) !== expected) {
+    throw new Error('Bound deployment source revision does not match the executing checkout HEAD.');
+  }
+  console.log(`[HeavyDeployLease] Verified bound source ${expected}.`);
+}
+
 async function main() {
+  verifyBoundReleaseSource();
   await acquire();
   // Apply before spawn so build subprocesses inherit the lower scheduling priority.
   // Keep any already-lower priority; never compete with interactive device control.
