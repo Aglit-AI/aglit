@@ -19,7 +19,9 @@ import {
   type TeamPolicy,
   TeamPolicyError,
   requestTeamPolicy,
+  requestTeamRealtimeVoicePreference,
 } from './team-access-state';
+import { OPENAI_CODEX_REALTIME_VOICES } from '../../../types/src/realtime-voice-selection';
 import {
   type TeamNotificationMembershipEnv,
   syncTeamNotificationMembership,
@@ -127,6 +129,32 @@ app.get('/me/team-invitations', async c => {
     if (invitation) invitations.push(invitation);
   }
   return c.json({ invitations });
+});
+app.post('/teams/:teamId/voice-preference', async c => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (
+    !body || Array.isArray(body) || typeof body.action !== 'string' ||
+    !['read', 'write'].includes(String(body.action)) ||
+    Object.keys(body).some(key =>
+      !['action', ...(body.action === 'write' ? ['realtimeVoice'] : [])].includes(key)
+    ) ||
+    (body.action === 'write' && body.realtimeVoice !== null &&
+      !OPENAI_CODEX_REALTIME_VOICES.some(voice => voice === body.realtimeVoice))
+  ) return c.json({ error: 'Invalid or unknown inputs' }, 400);
+  if (body.action === 'write' && c.get('authContext')?.isImpersonating)
+    return c.json({ error: 'Use your own team administrator account' }, 403);
+  const team = teamDefinition(c.req.param('teamId'));
+  if (!team) return c.json({ error: 'Forbidden' }, 403);
+  const email = c.get('authenticatedUser')!.email;
+  const access = await requestTeamPolicy<TeamPolicy & { canManage: boolean }>(c.env, team, {
+    action: 'view', email,
+  });
+  const preference = await requestTeamRealtimeVoicePreference(c.env, team,
+    body.action === 'read'
+      ? { action: 'read', email }
+      : { action: 'write', email, realtimeVoice: body.realtimeVoice as typeof OPENAI_CODEX_REALTIME_VOICES[number] | null }
+  );
+  return c.json({ realtimeVoice: preference.realtimeVoice, canManage: access.canManage === true });
 });
 app.get('/teams/:teamId/access', async c => {
   const team = teamDefinition(c.req.param('teamId'));

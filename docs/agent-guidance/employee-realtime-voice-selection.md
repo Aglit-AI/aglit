@@ -10,14 +10,22 @@ The worker must supply its authenticated principal email, never an input actor o
 Unknown inputs and unsupported voices are rejected before storage access. Repeated identical
 writes retain the original update attribution. Employee configuration and version history stay intact.
 
-This is internal storage groundwork, not a usable team setting. Public OpenAPI/client contracts,
-authorized HTTP read/write, shared web/mobile control and preference forwarding remain unfinished.
-The existing public team access action allowlist does not expose this RPC. Actual storage readback,
-390px product rendering and gateway audio acceptance remain unverified.
+The schema-generated public client exposes `POST /api/companies/teams/{teamId}/voice-preference`.
+Its strict request union accepts only `{ action: 'read' }` or
+`{ action: 'write', realtimeVoice: <catalog voice or null> }`. Consolidated authentication supplies
+the principal; accepted members can read and accepted administrators can write. Impersonating writes
+are denied. Unknown inputs and unsupported voices fail before namespace access. The response exposes
+only `realtimeVoice` and `canManage`, with private no-store caching, never update attribution.
+The existing public team access action allowlist does not expose the private RPC.
+
+This is source API groundwork, not yet a usable team setting. Shared web/mobile controls and
+preference forwarding remain unfinished. Direct fixtures exercise the real HTTP handler, private
+RPC and state methods using in-memory storage and an authenticated-principal seam; they do not prove
+real consolidated authentication, live storage, 390px product rendering or gateway audio acceptance.
 
 ```mermaid
 sequenceDiagram
-  participant Worker as Trusted worker (future public contract)
+  participant Worker as Authenticated public worker
   participant State as Team Durable Object
   participant Storage as Tenant-scoped durable storage
   Worker->>State: Internal read/write and authenticated principal

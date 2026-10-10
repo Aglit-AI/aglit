@@ -696,3 +696,25 @@ export async function requestTeamPolicy<T = TeamPolicy>(
   }
   return data;
 }
+
+/** Private namespace RPC. Principal email must come from consolidated authentication. */
+export async function requestTeamRealtimeVoicePreference(
+  env: TeamAccessEnv,
+  team: TeamDefinition,
+  operation: TeamRealtimeVoicePreferenceOperation
+): Promise<TeamRealtimeVoicePreference> {
+  const namespace = env.TEAM_ACCESS_STATE;
+  if (!namespace) throw new Error('Consistent team access storage unavailable');
+  const stub = namespace.get(namespace.idFromName(`team-access:v1:${team.companyId}:${team.teamId}`)) as unknown as {
+    updateRealtimeVoicePreference: (
+      team: TeamDefinition,
+      operation: TeamRealtimeVoicePreferenceOperation
+    ) => Promise<
+      | { ok: true; preference: TeamRealtimeVoicePreference }
+      | { ok: false; status: 400 | 403 | 409; message: string }
+    >;
+  };
+  const result = await stub.updateRealtimeVoicePreference(team, operation);
+  if (!result.ok) throw new TeamPolicyError(result.message, result.status);
+  return result.preference;
+}

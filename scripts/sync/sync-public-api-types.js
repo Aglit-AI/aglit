@@ -425,7 +425,8 @@ ${clientRouteTypeMetadata
       if (pieces.length === 1) {
         return pieces[0];
       }
-      return pieces.join(' & ');
+      // Keep every path/query requirement on every branch of a body union.
+      return pieces.map(piece => piece.includes(' | ') ? `(${piece})` : piece).join(' & ');
     });
     const outputTypes = route.operations.map(operation => {
       return operation.responseType || 'unknown';
