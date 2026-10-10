@@ -333,6 +333,10 @@ $installedReadinessScript = Join-Path $verificationRoot 'managed-windows-host-re
 Copy-Item -LiteralPath $RuntimeReadinessScriptPath -Destination $installedReadinessScript -Force
 $verificationScript = Join-Path $verificationRoot 'verify-runtime.ps1'
 [IO.File]::WriteAllText($verificationScript, @"
+`$desktopPrincipal = (Get-ScheduledTask -TaskName 'Aglit AI Prod Startup' -ErrorAction Stop).Principal
+if ([string]`$desktopPrincipal.RunLevel -ne 'Limited' -or [string]`$desktopPrincipal.LogonType -ne 'Interactive') {
+  throw 'Desktop startup must use a Limited interactive user token; elevation can deny Windows Graphics Capture.'
+}
 & '$($runtimeNode.Replace("'", "''"))' '$($installedReadinessScript.Replace("'", "''"))' runtime '$($resourcesRoot.Replace("'", "''"))' '$ManagedRuntimeConfigurationBase64'
 exit `$LASTEXITCODE
 "@, (New-Object Text.UTF8Encoding($false)))
@@ -395,6 +399,10 @@ $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
 $settingsSet = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName 'Aglit AI Prod Startup' -Action $action -Trigger $trigger -Principal $principal -Settings $settingsSet -Force | Out-Null
+$desktopPrincipal = (Get-ScheduledTask -TaskName 'Aglit AI Prod Startup' -ErrorAction Stop).Principal
+if ([string]$desktopPrincipal.RunLevel -ne 'Limited' -or [string]$desktopPrincipal.LogonType -ne 'Interactive') {
+  throw 'Desktop startup must use a Limited interactive user token; elevation can deny Windows Graphics Capture.'
+}
 
 if ($DeferLaunch) {
   Write-JsonResult @{

@@ -4131,6 +4131,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   $scheduledTaskPrincipal = New-ScheduledTaskPrincipal -UserId $runtimeUserName -LogonType Interactive -RunLevel Limited
   $scheduledTaskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
   Register-ScheduledTask -TaskName $scheduledTaskName -Action $scheduledTaskAction -Trigger @($scheduledTaskLogonTrigger, $scheduledTaskWatchdogTrigger) -Principal $scheduledTaskPrincipal -Settings $scheduledTaskSettings -Force | Out-Null
+  $desktopPrincipal = (Get-ScheduledTask -TaskName $scheduledTaskName -ErrorAction Stop).Principal
+  if ([string]$desktopPrincipal.RunLevel -ne 'Limited' -or [string]$desktopPrincipal.LogonType -ne 'Interactive') {
+    throw 'Desktop startup must use a Limited interactive user token; elevation can deny Windows Graphics Capture.'
+  }
   $bridgePath = Join-Path $startupDir 'Bridge To User.cmd'
   if (Test-Path -LiteralPath $bridgePath) {
     Remove-Item -LiteralPath $bridgePath -Force
