@@ -153,7 +153,12 @@ function Remove-ExtractedReparsePoints {
 
 function Assert-ManagedCompleteWindowsAppPayload {
   param([string]$Root, [string]$ExpectedReceiptSha256)
-  $receiptPath = Join-Path $Root 'managed-full-windows-app.json'
+  # Windows PowerShell otherwise treats existing dependency paths over MAX_PATH as missing.
+  $Root = [IO.Path]::GetFullPath($Root)
+  if (-not $Root.StartsWith('\\?\')) {
+    $Root = if ($Root.StartsWith('\\')) { '\\?\UNC\' + $Root.Substring(2) } else { '\\?\' + $Root }
+  }
+  $receiptPath = [IO.Path]::Combine($Root, 'managed-full-windows-app.json')
   if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf) -or
       (Get-Item -LiteralPath $receiptPath).Length -gt 16777216) { throw 'Complete Windows app receipt is missing or oversized.' }
   if ($ExpectedReceiptSha256 -cnotmatch '^[a-f0-9]{64}$' -or
@@ -190,7 +195,7 @@ function Assert-ManagedCompleteWindowsAppPayload {
   }
   if ($actualCount -ne $seen.Count) { throw 'Complete Windows app file inventory is incomplete.' }
   foreach ($file in $receipt.files) {
-    $item = Get-Item -LiteralPath (Join-Path $Root $file.path) -ErrorAction Stop
+    $item = Get-Item -LiteralPath ([IO.Path]::Combine($Root, $file.path.Replace('/', '\'))) -ErrorAction Stop
     if ($item.PSIsContainer -or $item.Length -ne $file.size -or
         (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash -ine $file.sha256) {
       throw 'Complete Windows app bytes do not match their receipt.'
@@ -202,11 +207,11 @@ function Assert-ManagedCompleteWindowsAppPayload {
     'resources/app.asar','resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json',
     'resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js',
     'resources/app.asar.unpacked/dist-electron/runtime/node.exe')) {
-    if (-not $seen.Contains($required) -or (Get-Item -LiteralPath (Join-Path $Root $required)).Length -le 0) {
+    if (-not $seen.Contains($required) -or (Get-Item -LiteralPath ([IO.Path]::Combine($Root, $required.Replace('/', '\')))).Length -le 0) {
       throw 'Complete Windows app is missing a required native/runtime file.'
     }
   }
-  $build = Get-Content -LiteralPath (Join-Path $Root 'resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json') -Raw | ConvertFrom-Json
+  $build = Get-Content -LiteralPath ([IO.Path]::Combine($Root, 'resources\app.asar.unpacked\dist-electron\desktop-app\build-info.json')) -Raw | ConvertFrom-Json
   if ($build.dirty -isnot [bool] -or $build.dirty -ne $false -or $build.gitCommit -cne $receipt.gitCommit -or
       $build.buildId -cne $receipt.buildId -or $build.fingerprint -cne $receipt.fingerprint) {
     throw 'Complete Windows app build identity does not match its receipt.'
