@@ -80,6 +80,32 @@ scope and disk use; a filter does not guarantee root development dependencies di
 Sparse Git rules do not constrain untracked installs. Only an immutable package store
 may be reused; generated sources, native outputs and caches remain task-local.
 
+For source work needing only existing external tools and local workspace imports, add
+`--workspace-package packages/<selected-package>` to the same creation command (repeatable).
+Explicitly include each selected package and its declared workspace dependency closure,
+including their `package.json` files and needed source. The helper links declared
+`workspace:*`, `workspace:^` and `workspace:~` dependencies in each package's own
+`node_modules`, including transitive workspace dependencies. Missing local manifests,
+unsupported workspace aliases, existing dependency entries and shared/symlinked dependency
+directories fail before linking. The initial checkout remains dependency-free by default.
+This option installs no external packages and never links a whole shared `node_modules`;
+use a deliberate filtered install with an immutable store when external dependencies are
+needed. Node/TypeScript resolve task-local workspace packages before any root dependency
+fallback, so building enterprise/aglit workspaces cannot silently import another checkout's
+types/root/demo workspace copies. Builds and generated outputs remain separate steps.
+
+For example, a workspace-only preparation can use:
+
+```sh
+python3 scripts/dev/create-task-worktree.py /private/tmp/task-workspace-build \
+  --branch fix/task-workspace-build --base <reviewed-commit> \
+  --include packages/types --include packages/root-workspace \
+  --include packages/demo-workspace --include packages/aglit-workspace \
+  --include packages/enterprise-workspace \
+  --workspace-package packages/aglit-workspace \
+  --workspace-package packages/enterprise-workspace
+```
+
 If an older parent checkout lacks the helper, read the helper and its sibling profile
 from the reviewed base with `git show` into one unique task-owned temporary directory.
 Invoke that copy with an explicit `--repo`, `--base` and `--branch`. Do not reset or switch

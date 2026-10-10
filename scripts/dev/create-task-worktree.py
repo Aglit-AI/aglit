@@ -5,6 +5,7 @@ import fnmatch
 import json
 import math
 import os
+import re
 from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
@@ -40,6 +41,65 @@ def excluded(path, profile, with_media):
         path == prefix or path.startswith(prefix + "/")
         for prefix in profile["mediaExcludes"]
     )
+
+
+def link_workspace_dependencies(destination, package_paths, profile):
+    """Link only the explicitly selected packages' materialized workspace closure."""
+    destination = Path(destination).resolve()
+    packages = {}
+    for pattern in profile["workspaceManifests"]:
+        for manifest in sorted(destination.glob(pattern)):
+            package_dir = manifest.parent
+            if manifest.is_symlink() or package_dir.resolve() != package_dir:
+                raise ValueError("Workspace manifests must be task-local regular files")
+            data = json.loads(manifest.read_text())
+            name = data.get("name")
+            if not isinstance(name, str) or not re.fullmatch(r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*", name):
+                raise ValueError("Invalid workspace package name")
+            if name in packages:
+                raise ValueError("Duplicate workspace package name: " + name)
+            packages[name] = (package_dir, data)
+    selected = []
+    for value in package_paths:
+        package_dir = destination / relative_path(value)
+        matches = [name for name, (directory, _) in packages.items() if directory == package_dir]
+        if len(matches) != 1:
+            raise ValueError("Materialize the selected workspace package manifest: " + value)
+        selected += matches
+    pending = list(dict.fromkeys(selected))
+    visited = set()
+    links = []
+    while pending:
+        name = pending.pop(0)
+        if name in visited:
+            continue
+        visited.add(name)
+        directory, data = packages[name]
+        for section in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
+            for dependency, version in data.get(section, {}).items():
+                if not isinstance(version, str) or not version.startswith("workspace:"):
+                    continue
+                if dependency not in packages:
+                    raise ValueError("Materialize workspace dependency " + dependency + " required by " + name)
+                # Alias/path workspace specifiers need package-manager resolution, not guessing.
+                if version not in ("workspace:*", "workspace:^", "workspace:~"):
+                    raise ValueError("Use filtered package-manager installation for " + dependency + " " + version)
+                target = packages[dependency][0]
+                link = directory / "node_modules" / dependency
+                links.append((link, target))
+                pending.append(dependency)
+    # Preflight the complete closure before creating any directories or links.
+    links = list(dict.fromkeys(links))
+    for link, target in links:
+        for parent in (link.parent, link.parent.parent):
+            if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+                raise ValueError("Workspace dependency directories must be task-local: " + str(parent))
+        if os.path.lexists(link):
+            raise ValueError("Existing dependency entries are never replaced: " + str(link))
+    for link, target in links:
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(os.path.relpath(target, link.parent), target_is_directory=True)
+    return {"packages": sorted(visited), "linksCreated": len(links)}
 
 
 def create(args):
@@ -104,7 +164,9 @@ def create(args):
             raise RuntimeError("Unexpected dependency tree in a new worktree")
         return {"path": str(destination), "branch": args.branch, "base": head,
                 "includes": includes, "proofMediaAllowed": args.with_proof_media,
-                "excludedFilesVerified": True, "dependenciesInstalled": False}
+                "excludedFilesVerified": True, "dependenciesInstalled": False,
+                "workspaceDependencies": link_workspace_dependencies(destination, args.workspace_package, profile)
+                if args.workspace_package else None}
     except Exception as error:
         raise RuntimeError(str(error) + "; new checkout retained for inspection at " + str(destination)) from error
 
@@ -116,6 +178,8 @@ def main():
     parser.add_argument("--branch", required=True)
     parser.add_argument("--base", required=True, help="Explicit reviewed commit or ref; resolved once")
     parser.add_argument("--include", action="append", default=[], help="Needed source/test file or directory; repeatable")
+    parser.add_argument("--workspace-package", action="append", default=[],
+                        help="Opt in to local workspace dependency links for an included package directory; repeatable, no install")
     parser.add_argument("--with-proof-media", action="store_true", help="Explicit opt-in for tasks that need proof/media paths")
     parser.add_argument("--min-free-gib", type=float, default=10)
     args = parser.parse_args()

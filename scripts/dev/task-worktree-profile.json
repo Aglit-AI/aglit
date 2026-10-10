@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "workspaceManifests": ["packages/*/package.json", "packages/sdk/typescript/package.json"],
   "rootFiles": [
     "AGENTS.md",
     "agents/README.md",
