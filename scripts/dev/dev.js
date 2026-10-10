@@ -21,6 +21,21 @@ function main() {
   const presetArgument = process.argv.find(argument => argument.startsWith('--preset='));
   if (presetArgument) {
     const presets = {
+      lean: {
+        AGLIT_DEV_LEAN: '1',
+        AGLIT_SKIP_LEAN_VM: '1',
+        AGLIT_DEV_WITH_PUBLIC_API: '0',
+        AGLIT_DEV_WITH_WEB: '0',
+        AGLIT_DEV_WITH_ELECTRON: '1',
+        AGLIT_DEV_ELECTRON_ENABLED: '1',
+        AGLIT_DEV_WITH_MOBILE: '0',
+        AGLIT_DEV_WATCH_WORKSPACES: '0',
+        AGLIT_DEV_WATCH_INTERFACES: '0',
+        AGLIT_DEV_WATCH_PUBLIC_CHAT: '0',
+        AGLIT_DEV_BUILD_NATIVE_HELPERS: '0',
+        AGLIT_DEV_PARALLEL_HELPER_BUILDS: '0',
+        AGLIT_DEV_BOOT_MOBILE_SIMULATOR: '0',
+      },
       default: {
         AGLIT_DEV_WITH_PUBLIC_API: '1',
         AGLIT_DEV_WITH_WEB: '1',
@@ -46,7 +61,7 @@ function main() {
   process.env.AGLIT_DEV_BOOT_MOBILE_SIMULATOR = '0';
   const selection = selectDevCommands();
   if (process.argv.includes('--print-command-selection')) {
-    process.stdout.write(`${JSON.stringify(selection, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ ...selection, environment: Object.fromEntries(['AGLIT_DEV_LEAN', 'AGLIT_DEV_WITH_PUBLIC_API', 'AGLIT_DEV_WITH_WEB', 'AGLIT_DEV_WITH_ELECTRON', 'AGLIT_DEV_WITH_MOBILE', 'AGLIT_DEV_WATCH_WORKSPACES', 'AGLIT_DEV_WATCH_INTERFACES', 'AGLIT_DEV_WATCH_PUBLIC_CHAT', 'AGLIT_DEV_BUILD_NATIVE_HELPERS', 'AGLIT_DEV_BOOT_MOBILE_SIMULATOR'].map(name => [name, process.env[name]])) }, null, 2)}\n`);
     return;
   }
 

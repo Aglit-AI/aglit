@@ -337,6 +337,7 @@ async function main() {
       args: [vite, '--host', '127.0.0.1', '--port', String(rendererPort), '--strictPort'],
     },
     {
+      enabled: process.env.AGLIT_DEV_WITH_WEB !== '0',
       name: 'Hosted web',
       ports: [webPort],
       cwd: 'packages/web-app',
@@ -352,13 +353,14 @@ async function main() {
       ],
     },
     {
+      enabled: process.env.AGLIT_DEV_WITH_PUBLIC_API !== '0',
       name: 'Hosted API and HTTPS proxy',
       ports: [8787, 8788, 8789],
       reservedPorts: [9229, 9230],
       cwd: 'packages/public-api',
       args: [path.join(root, 'packages/public-api/infra/scripts/dev-local.js'), '--local'],
     },
-  ];
+  ].filter(service => service.enabled !== false);
   const existing = listeners();
   for (const service of services) {
     const occupied = existing.filter(listener =>
