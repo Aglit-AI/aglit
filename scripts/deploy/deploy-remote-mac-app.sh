@@ -5330,11 +5330,11 @@ payload['ProgramArguments'] = program_args
 payload['WorkingDirectory'] = os.path.expanduser('~')
 environment = dict(payload.get('EnvironmentVariables') or {})
 environment['AGLIT_PUBLIC_API_BASE_URL'] = 'https://console.aglit.ai'
-# Bootstrap precedes controller logging. Keep its startup trace with this immutable
-# controller, preserving an operator's explicit diagnostic destination.
+# Bootstrap precedes controller logging. Use one owned controller trace destination,
+# preserving an operator's explicit diagnostic destination across controller updates.
 environment.setdefault('AGLIT_BOOTSTRAP_LOG_PATH', os.path.join(
     os.path.expanduser('~/Library/Logs/Aglit AI'),
-    f'managed-bootstrap-{os.path.basename(os.path.dirname(app_path))}.log',
+    'managed-controller-bootstrap.log',
 ))
 environment['AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT'] = os.path.join(
     app_path, 'Contents', 'Resources', 'workspaces'
@@ -10328,11 +10328,11 @@ payload['ProgramArguments'] = program_args
 payload['WorkingDirectory'] = os.path.expanduser('~')
 environment = dict(payload.get('EnvironmentVariables') or {})
 environment['AGLIT_PUBLIC_API_BASE_URL'] = 'https://console.aglit.ai'
-# Bootstrap precedes controller logging. Keep its startup trace with this immutable
-# controller, preserving an operator's explicit diagnostic destination.
+# Bootstrap precedes controller logging. Use one owned controller trace destination,
+# preserving an operator's explicit diagnostic destination across controller updates.
 environment.setdefault('AGLIT_BOOTSTRAP_LOG_PATH', os.path.join(
     os.path.expanduser('~/Library/Logs/Aglit AI'),
-    f'managed-bootstrap-{os.path.basename(os.path.dirname(app_path))}.log',
+    'managed-controller-bootstrap.log',
 ))
 environment['AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT'] = os.path.join(
     app_path, 'Contents', 'Resources', 'workspaces'
