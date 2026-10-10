@@ -1198,15 +1198,15 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   const matchedRoute =
     typeof window === 'undefined' ? null : matchRemoteRoute(window.location.pathname);
   const identifier = matchedRoute?.page === 'chat' ? matchedRoute.sessionId : null;
-  const deviceId = route.deviceId || scope.activeContext?.deviceId || scope.deviceId;
+  const deviceId =
+    matchedRoute?.deviceId || route.deviceId || scope.activeContext?.deviceId || scope.deviceId;
   const savedOwner = useWebChatDockStore(
     state => state.chats.find(chat =>
       chat.sessionId === identifier && chat.deviceId === deviceId
     )?.agentId ?? null
   );
   // A saved owner is a routing hint only. The fresh scoped read still authorizes history.
-  const agentId = route.sessionInitAgentId || route.agentId || savedOwner ||
-    (scope.activeContext?.deviceId === deviceId ? scope.activeContext.resolvedAgentId : null);
+  const agentId = route.sessionInitAgentId || route.agentId || savedOwner || null;
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const [retryRevision, setRetryRevision] = useState(0);
   const key = JSON.stringify([
@@ -1218,9 +1218,10 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   } | null>(null);
   const historyGeneration = useRef(0);
   const resolveTarget = useCallback(async () => {
-    if (!identifier || !deviceId || !agentId) return null;
+    if (!identifier || !deviceId) return null;
     const generation = ++historyGeneration.current;
-    return resolveChatRouteTarget(
+    const authorizedOwners = new Map<string, string>();
+    const target = await resolveChatRouteTarget(
       identifier,
       { deviceId, agentId },
       {
@@ -1231,6 +1232,10 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
               .getState()
               .getConversation(sessionId, targetScope),
             onAuthorized: snapshot => {
+              authorizedOwners.set(
+                JSON.stringify([targetScope.deviceId, sessionId]),
+                snapshot.conversation.agentId
+              );
               if (
                 historyGeneration.current === generation &&
                 useWebChatDockStore.getState().accountScopeKey === accountScopeKey
@@ -1245,20 +1250,31 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
         },
       }
     );
+    if (!target) return null;
+    const resolvedAgentId = authorizedOwners.get(
+      JSON.stringify([target.deviceId, target.sessionId])
+    );
+    // The selected employee and saved owner are hints, never the conversation owner.
+    // Commit only the owner returned by the fresh authenticated history read.
+    return resolvedAgentId ? { ...target, agentId: resolvedAgentId } : null;
   }, [identifier, deviceId, agentId, key, accountScopeKey]);
   const applyTarget = useCallback(
     (target: import('../utils/chatRouteTarget').ChatRouteTarget) => {
-      if (target.sessionId !== identifier || target.deviceId !== deviceId) {
+      if (
+        target.sessionId !== identifier ||
+        target.deviceId !== deviceId ||
+        route.deviceId !== target.deviceId ||
+        route.agentId !== target.agentId ||
+        route.sessionInitAgentId !== target.agentId
+      ) {
         route.replaceRoute({ ...target, view: 'chat', sessionInitAgentId: target.agentId });
       }
     },
-    [identifier, deviceId, route.replaceRoute]
+    [identifier, deviceId, route.deviceId, route.agentId, route.sessionInitAgentId, route.replaceRoute]
   );
   const resolution = useChatRouteTarget(
     key,
-    Boolean(
-      identifier && deviceId && agentId
-    ),
+    Boolean(identifier && deviceId),
     resolveTarget,
     applyTarget,
     !scope.authReady

@@ -50,7 +50,7 @@ export async function readChatRouteSession(
       cached.sessionContext?.__aglitPlaceholderSnapshot
     )
       cached = null;
-    const includeHistory = Boolean(history && !cached);
+    let includeHistory = Boolean(history && !cached);
     const read = (agentId: string | null = scope.agentId, timeoutMs = 8_000) =>
       api.getChat(
         sessionId,
@@ -100,7 +100,7 @@ export async function readChatRouteSession(
       throw new Error('Chat unavailable');
     }
     if (history) {
-      const conversation = (result.conversation ?? result.chat) as unknown as SessionConversation;
+      let conversation = (result.conversation ?? result.chat) as unknown as SessionConversation;
       if (
         conversation.id !== sessionId ||
         !conversation.agentId ||
@@ -108,6 +108,23 @@ export async function readChatRouteSession(
           conversation.sessionContext.deviceId !== scope.deviceId)
       )
         throw new Error('Chat identity mismatch');
+      if (cached && cached.agentId !== conversation.agentId) {
+        // Discovery authorized a different owner. The hinted owner's cached history
+        // cannot serve that chat; read the actual owner's history before delivery.
+        const actualOwner = conversation.agentId;
+        cached = null;
+        includeHistory = true;
+        result = await read(actualOwner);
+        conversation = (result.conversation ?? result.chat) as unknown as SessionConversation;
+        if (
+          result.success === false ||
+          conversation?.id !== sessionId ||
+          conversation.agentId !== actualOwner ||
+          (conversation.sessionContext?.deviceId &&
+            conversation.sessionContext.deviceId !== scope.deviceId)
+        )
+          throw new Error('Chat identity mismatch');
+      }
       const normalized = {
         ...conversation,
         sessionContext: { ...conversation.sessionContext, deviceId: scope.deviceId },
