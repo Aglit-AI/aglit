@@ -265,7 +265,12 @@ backend-approved scope; grants remain private to backend composition.
 lookup, or launch. The authorizer receives opaque backend invocation context,
 not request-supplied IDs or roles, and must resolve a live authenticated owner,
 task/session and explicit reviewed physical-host installation approval. Each
-operation reauthorizes; the first binding cannot change owner, session, host,
+operation checks the original owner's opaque context separately from the caller.
+An unauthenticated, failed or foreign caller cannot revoke the owner's bootstrap
+or registered target. Owner authorization loss still revokes before signing and
+after native work or registration. Explicit disposal during asynchronous
+authorization prevents launch; disposal during native work suppresses its result.
+The first binding cannot change owner, session, host,
 build, config, or extend its lease. Canonical registration happens only after
 the controller validates the real native owner and returns its opaque target.
 Registered callbacks accept only view/click/close for that target and reauthorize
@@ -335,12 +340,18 @@ consolidated-release task coordinates any overlapping canonical tool/session fil
 and reviewed integration. Mike owns the scoped approval/provenance decision.
 The inspected ordinary approval ingress is `routers/remote-access-router.ts`
 (`handleToolApproval`), calling `AgentManagementService.approvePendingTool`.
-`PausedToolService.resolvePendingApproval` persists status/time/message but no
-authenticated approver, task/device binding, approved host installation fingerprint
-or revocation lease. An ordinary approved tool record therefore cannot supply the
-required host-use provenance. Adding that provenance requires an agreed change
-at the canonical authenticated ingress, not a standalone reinterpretation of the
-stored decision. Reviewed integration must supply the missing
+Current `PausedToolService` already persists `ApprovalDecisionActor` for
+authenticated manager decisions, including original requester and delegated
+task/device/session provenance. The consolidated remote middleware also mints
+`authorizedApprovalOversight` after human authentication, canonical session and
+registered-device admission; `chats-router.ts` rechecks the requester and task/chat
+hold and uses native biometric confirmation for an individual approval. These
+existing capabilities must be reused rather than duplicated. They do not bind
+a reviewed physical-host installation, build/config fingerprints, protected
+issuer or finite revocable host-use lease. Generic `approvedExecution`, a manager
+decision actor or a setup draft cannot substitute for that explicit host scope.
+This is an implementation boundary, not a request for generic manager approval.
+Reviewed integration must supply the missing
 canonical ingress rather than trust request IDs, copy managed SDK identity or
 repurpose an employee file-transfer/phone/browser credential. Installation and
 physical proof remain held independently of Google MFA.
@@ -352,7 +363,10 @@ hardware, encryption and canonical principal/publication adapters remain explici
 fixtures; this test does not claim a live registered physical-host resource.
 
 The bridge releases a previously bound child and registration immediately when
-the live resolver denies or fails before dispatch. It also reauthorizes after
+the original owner's live resolver denies or fails before dispatch. Caller
+authorization remains separate so a foreign request cannot cause this cleanup.
+A shortened owner lease takes effect before signing and cannot be renewed by a
+later resolver snapshot. It also reauthorizes after
 asynchronous resource registration, preventing approval revoked during publication
 from returning a target. Cleanup is idempotent. These focused fixture checks do
 not establish installed principal, native UI or supervisor continuity proof.
