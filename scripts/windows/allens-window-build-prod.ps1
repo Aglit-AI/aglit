@@ -1,3 +1,6 @@
+# Frozen releases must invoke these reviewed adapter bytes with the sync receipt arguments.
+# An older exported application revision may contain a legacy, ungated copy of this script.
+# Use the current reviewed adapter or select reviewed source containing this gate.
 param(
   [string]$FrozenSourceRoot,
   [string]$ExpectedSourceCommit,
@@ -6,7 +9,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Join-Path $env:USERPROFILE 'Projects\aglit-ai'
-if ($FrozenSourceRoot) {
+$frozenRequested = $PSBoundParameters.ContainsKey('FrozenSourceRoot')
+if ($frozenRequested) {
+  if ([string]::IsNullOrWhiteSpace($FrozenSourceRoot)) { throw 'FrozenSourceRoot must not be empty' }
   if ($ExpectedSourceCommit -cnotmatch '^[a-f0-9]{40}$' -or
       $ExpectedManifestSha256 -cnotmatch '^[a-f0-9]{64}$' -or
       $ExpectedArchiveSha256 -cnotmatch '^[a-f0-9]{64}$') {
@@ -141,7 +146,7 @@ function Invoke-CheckedCmd {
 
 Set-Location $repoRoot
 
-if ($FrozenSourceRoot) {
+if ($frozenRequested) {
   # The fresh export owns its dependencies and store; never reuse another checkout's modules.
   $installStore = Join-Path $repoRoot '.pnpm-install-store'
   $installArch = & node -p process.arch
@@ -149,7 +154,7 @@ if ($FrozenSourceRoot) {
     throw 'Unable to determine the trusted Windows builder architecture'
   }
   try {
-    Invoke-Checked pnpm install --prefer-offline --frozen-lockfile `
+    Invoke-Checked pnpm install --prefer-offline --frozen-lockfile --prod=false `
       --filter @aglit-ai/desktop-app... --filter @aglit-ai/public-api... `
       --filter @aglit-ai/aglit-workspace... --filter @aglit-ai/enterprise-workspace... `
       --os win32 --cpu $installArch --store-dir $installStore --network-concurrency 4
