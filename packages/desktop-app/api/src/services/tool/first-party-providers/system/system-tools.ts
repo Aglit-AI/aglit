@@ -1,3 +1,4 @@
+import { replaceJsonFileDurably } from '../../../agent/native-mcp-durable-json';
 ﻿/**
  * System Tools Provider
  * Provides core system functionality for agent operations
@@ -7,6 +8,7 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { advanceApprovalCoverage, fenceToolUseWrite, inspectApprovalProjection, inspectApprovalRecordStatus, withApprovalCoverageFence } from '../../../agent/native-mcp-approval-projection';
 
 import {
   AppMemoryUpdate,
@@ -107,6 +109,8 @@ import {
   clearClarificationFlag,
 } from '../../../chat/chat-orchestrator-service';
 import { PendingUserMessageService } from '../../../chat/pending-user-message-service';
+import { reconcileNativeMcpGeneration } from '../../../provider/codex-pending-mcp-ownership';
+import { nativeMcpLegacyCancel } from '../../../provider/native-mcp-legacy-cancel';
 import { coldStopResidentProviderProcessesForSession } from '../../../chat/provider-process-tree-service';
 import { isInternalQueuedMessageSource } from '../../../chat/hidden-user-message-projection';
 import { persistSessionTerminalState } from '../../../chat/session-lifecycle-state-service';
@@ -118,7 +122,7 @@ import {
 } from '../../../core/desktop-automation-service';
 import { SessionManager } from '../../../core/session-manager';
 import { FileStorageManager } from '../../../core/file-storage-manager';
-import { resolveSessionPath } from '../../../chat/session-path-resolver';
+import { resolveSessionPath, getAgentSessionPath } from '../../../chat/session-path-resolver';
 import { WindowRecordingService } from '../../../core/window/window-recording-service';
 import { AgentSyncService } from '../../../default/agent-sync-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
@@ -661,6 +665,97 @@ export class SystemToolsProvider {
             );
           case 'wait':
             return this.waitTool.execute(args, context);
+          case 'native_mcp_approval_coverage': {
+            const allowed = new Set(['action','mode','expected_epoch','x_aglit_ai_tool_reason',
+              'x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image']);
+            if (Object.keys(args).some(key=>!allowed.has(key)) ||
+                !['inspect','advance'].includes(args.mode) ||
+                (args.expected_epoch !== undefined && (typeof args.expected_epoch !== 'string' ||
+                  !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(args.expected_epoch))))
+              return this.createErrorResult('Invalid approval coverage input');
+            const sessionId = context?.sessionId, agentId = context?.agentId;
+            if (!sessionId || !agentId) return this.createErrorResult('Authenticated original session required');
+            const storage = container.resolve(FileStorageManager);
+            const sessionPath = resolveSessionPath(storage,{agentId,sessionId,ensureDirectory:false});
+            const writablePath = getAgentSessionPath(storage,agentId,sessionId,{ensureParent:false});
+            if (path.resolve(sessionPath)!==path.resolve(writablePath))
+              return this.createErrorResult('Read-only session fallback cannot establish coverage');
+            try {
+              const result = args.mode === 'advance'
+                ? await advanceApprovalCoverage(sessionPath,agentId,args.expected_epoch)
+                : { action:'native_mcp_approval_coverage', ...inspectApprovalProjection(sessionPath,agentId) };
+              return { content:[{type:'text',text:JSON.stringify(result)}], _meta:{result} };
+            } catch (error) { return this.createErrorResult(error instanceof Error?error.message:String(error)); }
+          }
+          case 'native_mcp_legacy_cancel': {
+            const allowed = new Set(['action','mode','selected_ids','expected_snapshot_sha256','reason',
+              'x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image']);
+            if (Object.keys(args).some(key => !allowed.has(key)) ||
+                (args.mode !== 'preview' && args.mode !== 'request_cancel') ||
+                !Array.isArray(args.selected_ids) || !args.selected_ids.length || args.selected_ids.length > 32 ||
+                new Set(args.selected_ids).size !== args.selected_ids.length ||
+                args.selected_ids.some((id: unknown) => typeof id !== 'string' ||
+                  !/^exec-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id)) ||
+                (args.expected_snapshot_sha256 !== undefined &&
+                  (typeof args.expected_snapshot_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(args.expected_snapshot_sha256))) ||
+                (args.reason !== undefined && (typeof args.reason !== 'string' || !args.reason.trim() || args.reason.length > 1000)) ||
+                (args.mode === 'request_cancel' && (!args.expected_snapshot_sha256 || !args.reason ||
+                  !Number.isInteger(args.x_aglit_ai_risk_score) || args.x_aglit_ai_risk_score < 70))) {
+              return this.createErrorResult('Invalid audited legacy cancellation input');
+            }
+            const sessionId = context?.sessionId, agentId = context?.agentId;
+            if (!sessionId || !agentId) return this.createErrorResult('Authenticated original session required');
+            const storage = container.resolve(FileStorageManager);
+            const sessionPath = resolveSessionPath(storage, { agentId, sessionId, ensureDirectory: false });
+            const writablePath = getAgentSessionPath(storage, agentId, sessionId, { ensureParent: false });
+            if (path.resolve(sessionPath) !== path.resolve(writablePath))
+              return this.createErrorResult('Read-only session fallback cannot be cancelled');
+            try {
+              const result = nativeMcpLegacyCancel({
+                statePath: path.join(sessionPath,'.codex-home','.codex','pending-native-mcp.json'),
+                sessionPath, sessionId, agentId, store: storage.getToolApprovalRecoveryStore(),
+                input: { mode: args.mode, selectedIds: args.selected_ids,
+                  expectedSnapshotSha256: args.expected_snapshot_sha256, reason: args.reason },
+                inspectVolatileState: () => this.toolApprovalService.inspectApprovalsForNativeMcpRecovery(sessionId, agentId, sessionPath),
+              });
+              return { content: [{ type: 'text', text: JSON.stringify(result) }], _meta: { result } };
+            } catch (error) {
+              return this.createErrorResult(error instanceof Error ? error.message : String(error));
+            }
+          }
+          case 'native_mcp_reconcile': {
+            const allowed = new Set(['action', 'generation_id', 'mode', 'x_aglit_ai_tool_reason',
+              'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image']);
+            if (Object.keys(args).some(key => !allowed.has(key)) ||
+                typeof args.generation_id !== 'string' ||
+                !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(args.generation_id) ||
+                (args.mode !== 'inspect' && args.mode !== 'reconcile')) {
+              return this.createErrorResult('Invalid native MCP reconciliation input');
+            }
+            const sessionId = context?.sessionId;
+            const agentId = context?.agentId;
+            if (!sessionId || !agentId) return this.createErrorResult('Authenticated original session required');
+            const storage = container.resolve(FileStorageManager);
+            const sessionPath = resolveSessionPath(storage, {
+              agentId, sessionId, ensureDirectory: false,
+            });
+            const writablePath = getAgentSessionPath(storage, agentId, sessionId, { ensureParent: false });
+            if (path.resolve(sessionPath) !== path.resolve(writablePath)) {
+              return this.createErrorResult('Read-only session fallback cannot be reconciled');
+            }
+            const statePath = path.join(sessionPath, '.codex-home', '.codex', 'pending-native-mcp.json');
+            try {
+              const result = withApprovalCoverageFence(sessionPath, () =>
+                reconcileNativeMcpGeneration(statePath, args.generation_id, sessionId,
+                  args.mode, () => this.toolApprovalService.inspectApprovalsForNativeMcpRecovery(sessionId, agentId, sessionPath)));
+              return {
+                content: [{ type: 'text', text: 'Native MCP generation ' + result.status }],
+                _meta: { result: { action: 'native_mcp_reconcile', generation_id: args.generation_id, ...result } },
+              };
+            } catch (error) {
+              return this.createErrorResult(error instanceof Error ? error.message : String(error));
+            }
+          }
           case 'respond_to_user':
             return this.finalizeTask(args, context);
           case 'set_chat_title':
@@ -4247,7 +4342,7 @@ export class SystemToolsProvider {
         ? (this.agentService as any).isToolExecutionActiveForSession(sessionId, toolExecutionId)
         : null;
 
-    const orphanedExecutionDetected =
+    let orphanedExecutionDetected =
       !pendingNativeApproval &&
       isExecuting &&
       isToolExecutionStillActive === false &&
@@ -4264,6 +4359,17 @@ export class SystemToolsProvider {
         .filter(Boolean)
         .join(' ');
       try {
+        await fenceToolUseWrite(toolUseFilePath, async () => {
+          const current = JSON.parse(await fs.promises.readFile(toolUseFilePath, 'utf-8'));
+          // Re-evaluate activity and record identity while holding the mutation fence.
+          const activeNow = typeof (this.agentService as any).isToolExecutionActiveForSession === 'function'
+            ? (this.agentService as any).isToolExecutionActiveForSession(sessionId, toolExecutionId)
+            : null;
+          if (JSON.stringify(current) !== JSON.stringify(parsed) || activeNow !== false ||
+              inspectApprovalRecordStatus(current) !== 'running') {
+            orphanedExecutionDetected = false;
+            return;
+          }
         const nextMetadata = {
           ...metadata,
           isExecuting: false,
@@ -4271,7 +4377,7 @@ export class SystemToolsProvider {
           completedAt: new Date().toISOString(),
         };
         const nextRecord = {
-          ...parsed,
+          ...current,
           isError: true,
           response: {
             isError: true,
@@ -4279,9 +4385,11 @@ export class SystemToolsProvider {
           },
           metadata: nextMetadata,
         };
-        await fs.promises.writeFile(toolUseFilePath, JSON.stringify(nextRecord, null, 2), 'utf-8');
+          await replaceJsonFileDurably(toolUseFilePath, JSON.stringify(nextRecord, null, 2));
+        });
       } catch {
-        // Best effort only: surface the orphaned hint even if persistence fails.
+        // Unconfirmed replacement cannot publish a persisted orphan disposition.
+        orphanedExecutionDetected = false;
       }
     }
 

@@ -1,5 +1,6 @@
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
+import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
@@ -15,6 +16,8 @@ import {
   type CodexPendingMcpGeneration,
 } from './codex-pending-mcp-guard';
 import { codexNativeErrorSummary } from './codex-native-error-summary';
+import { captureNativeMcpChildBinding } from './codex-pending-mcp-ownership';
+import { resolveCodexNativeCommand } from './codex-native-command';
 import { nativeUserHistory, NativeUserHistory } from './codex-native-user-history';
 import { isNativeMailboxContinuation } from '../chat/native-mailbox-continuation';
 
@@ -67,6 +70,8 @@ export class CodexNativeConversation {
   private retryNotificationCount = 0;
   private pendingMcpCalls = new Set<string>();
   private pendingMcpGeneration: CodexPendingMcpGeneration | null = null;
+  private readonly invocationId = randomUUID();
+  private nativeChild: Awaited<ReturnType<typeof captureNativeMcpChildBinding>> = null;
   private completedTurns = new Set<string>();
   private completingTurn = false;
   private pendingTurnCompletion = false;
@@ -112,6 +117,7 @@ export class CodexNativeConversation {
   }
 
   async start(): Promise<void> {
+    if (this.stopped) return;
     try {
       this.persistPendingMcpCalls();
       await this.request('initialize', {
@@ -138,6 +144,7 @@ export class CodexNativeConversation {
           : { experimentalRawEvents: true }
       );
       this.threadId = response.thread.id;
+      this.pendingMcpGeneration?.bindThread(this.threadId!);
       this.rolloutPath = response.thread.path ?? null;
       this.options.emit({ type: 'thread.started', thread_id: this.threadId });
       this.options.mailbox.registerNativeUserDelivery?.(this.options.sessionId);
@@ -659,7 +666,9 @@ export class CodexNativeConversation {
   private persistPendingMcpCalls(): void {
     const statePath = this.options.guard?.stopGuard?.statePath;
     if (!statePath) return;
-    this.pendingMcpGeneration ??= beginCodexPendingMcpGeneration(statePath);
+    this.pendingMcpGeneration ??= beginCodexPendingMcpGeneration(statePath, this.nativeChild ? {
+      sessionId: this.options.sessionId, invocationId: this.invocationId, ...this.nativeChild,
+    } : undefined);
     this.pendingMcpGeneration.write(this.pendingMcpCalls);
   }
 
@@ -668,7 +677,7 @@ export class CodexNativeConversation {
     this.stop();
     if (!this.pendingMcpGeneration) return;
     const generationId = this.pendingMcpGeneration.id;
-    this.pendingMcpGeneration.retireAfterProcessExit();
+    this.pendingMcpGeneration.retireAfterProcessExit(code, signal);
     this.options.emit({
       type: 'native.pending_mcp_generation_retired',
       generationId,
@@ -677,6 +686,15 @@ export class CodexNativeConversation {
     });
     this.pendingMcpGeneration = null;
     this.pendingMcpCalls.clear();
+  }
+
+  async bindNativeChild(childPid: number, command: string, originalChildIsLive: () => boolean): Promise<void> {
+    if (this.pendingMcpGeneration || this.nativeChild) throw new Error('Native child already bound');
+    if (!originalChildIsLive()) return;
+    const binding = await captureNativeMcpChildBinding(childPid, command);
+    // The original ChildProcess object is stronger provenance than ps lstart.
+    // Exit can precede close while inherited stdio stays open; never bind a reused PID.
+    if (originalChildIsLive()) this.nativeChild = binding;
   }
 
   stop(): void {
@@ -744,12 +762,13 @@ export const spawnCodexNativeInvocation = (options: {
       setImmediate(() => exits.emit('exit', value.code, value.signal));
     }
   });
+  const nativeCommand = resolveCodexNativeCommand(options.command, options.args, options.env);
   const child = spawn(
-    options.command,
-    options.args,
+    nativeCommand.command,
+    nativeCommand.args,
     withWindowsHideSpawn({
       cwd: options.cwd,
-      env: options.env,
+      env: nativeCommand.env,
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
     })
@@ -837,7 +856,19 @@ export const spawnCodexNativeInvocation = (options: {
     stderr.emit('close');
     void cleanup();
   });
-  child.once('spawn', () => void conversation.start());
+  child.once('spawn', () => {
+    void (async () => {
+      const originalChildIsLive = () => !closed && child.exitCode === null && child.signalCode === null;
+      if (child.pid) await conversation.bindNativeChild(child.pid, nativeCommand.command, originalChildIsLive);
+      // No input is submitted after the original process exited, even before stdio close.
+      if (originalChildIsLive()) await conversation.start();
+    })().catch(error => {
+      conversation.stop();
+      failed = true;
+      exits.emit('error', error);
+      terminate();
+    });
+  });
   return {
     provider: 'codex',
     stdout,

@@ -1,0 +1,41 @@
+$defs:
+  P1SystemNativeMcpReconcileInput:
+    type: object
+    additionalProperties: false
+    required: [action, generation_id, mode, x_aglit_ai_tool_reason]
+    properties:
+      action:
+        type: string
+        const: native_mcp_reconcile
+      generation_id:
+        type: string
+        pattern: '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$'
+        description: Exact generation in the authenticated original session; never an authorization claim.
+      mode:
+        type: string
+        enum: [inspect, reconcile]
+        description: Reconcile only a matching durable runtime-owned confirmed-child-close receipt. Unknown ownership remains blocked.
+      x_aglit_ai_tool_reason:
+        type: string
+        minLength: 1
+      x_aglit_ai_risk_score:
+        type: integer
+        minimum: 0
+        maximum: 100
+      x_aglit_ai_approval_request:
+        type: string
+      x_aglit_ai_tool_approval_image:
+        type: string
+  P1SystemNativeMcpReconcileOutput:
+    type: object
+    additionalProperties: false
+    required: [action, generation_id, status]
+    properties:
+      action:
+        type: string
+        const: native_mcp_reconcile
+      generation_id:
+        type: string
+      status:
+        type: string
+        enum: [terminal_verified, retired]

@@ -23,6 +23,9 @@ p1_system:
     oneOf:
       - $ref: ./speak.yaml#/$defs/P1SystemSpeakInput
       - $ref: ./wait.yaml#/$defs/P1SystemWaitInput
+      - $ref: ./native_mcp_reconcile.yaml#/$defs/P1SystemNativeMcpReconcileInput
+      - $ref: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelInput
+      - $ref: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageInput
       - $ref: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationInput
       - $ref: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserInput
       - $ref: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyInput
@@ -63,6 +66,9 @@ p1_system:
       mapping:
         speak: ./speak.yaml#/$defs/P1SystemSpeakInput
         wait: ./wait.yaml#/$defs/P1SystemWaitInput
+        native_mcp_reconcile: ./native_mcp_reconcile.yaml#/$defs/P1SystemNativeMcpReconcileInput
+        native_mcp_legacy_cancel: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelInput
+        native_mcp_approval_coverage: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageInput
         request_clarification: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationInput
         respond_to_user: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserInput
         create_api_key: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyInput
@@ -102,6 +108,9 @@ p1_system:
     oneOf:
       - $ref: ./speak.yaml#/$defs/P1SystemSpeakOutput
       - $ref: ./wait.yaml#/$defs/P1SystemWaitOutput
+      - $ref: ./native_mcp_reconcile.yaml#/$defs/P1SystemNativeMcpReconcileOutput
+      - $ref: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelOutput
+      - $ref: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageOutput
       - $ref: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationOutput
       - $ref: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserOutput
       - $ref: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyOutput

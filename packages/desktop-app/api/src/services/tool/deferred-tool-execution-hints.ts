@@ -1,5 +1,7 @@
+import { replaceJsonFileDurably } from '../agent/native-mcp-durable-json';
 import * as fs from 'fs';
 import * as path from 'path';
+import { fenceToolUseWrite } from '../agent/native-mcp-approval-projection';
 
 type DeferredToolStatus = 'executing' | 'completed' | 'failed';
 
@@ -78,14 +80,25 @@ export async function stampDeferredToolSoftTimeout(params: {
     return;
   }
   try {
-    const raw = await fs.promises.readFile(params.toolUseFilePath, 'utf-8');
+    const toolUseFilePath = params.toolUseFilePath;
+    await fenceToolUseWrite(toolUseFilePath, async () => {
+    const raw = await fs.promises.readFile(toolUseFilePath, 'utf-8');
     const parsed = JSON.parse(raw) as unknown;
     const record = toRecord(parsed);
     if (!record) {
       return;
     }
+    const currentMetadata = toRecord(record.metadata) ?? {};
+    const response = toRecord(record.response) ?? {};
+    // A delayed timeout must not revive a completed call or replace an approval decision.
+    if (currentMetadata.isExecuting !== true ||
+        currentMetadata.approvalStatus != null ||
+        ['pending', 'pending_approval', 'approved', 'rejected', 'expired', 'cancelled',
+         'completed', 'failed', 'error'].includes(String(currentMetadata.status)) ||
+        ['pending', 'pending_approval', 'approved', 'rejected', 'expired', 'cancelled',
+         'completed', 'failed', 'error'].includes(String(response.status))) return;
     const metadata = {
-      ...(toRecord(record.metadata) ?? {}),
+      ...currentMetadata,
       deferredSoftTimeout: true,
       toolExecutionId: params.toolExecutionId,
       softTimeoutAt: params.softTimeoutAt ?? new Date().toISOString(),
@@ -93,11 +106,8 @@ export async function stampDeferredToolSoftTimeout(params: {
       status: 'executing',
       isExecuting: true,
     };
-    await fs.promises.writeFile(
-      params.toolUseFilePath,
-      JSON.stringify({ ...record, metadata }, null, 2),
-      'utf-8'
-    );
+    await replaceJsonFileDurably(toolUseFilePath, JSON.stringify({ ...record, metadata }, null, 2));
+    });
   } catch (error) {
     console.warn('⚠️ [DeferredToolExecutionHints] Failed to stamp soft-timeout tool-use record:', {
       toolExecutionId: params.toolExecutionId,
@@ -109,16 +119,21 @@ export async function stampDeferredToolSoftTimeout(params: {
 
 export async function stampDeferredToolResultViewed(toolUseFilePath: string): Promise<void> {
   try {
+    await fenceToolUseWrite(toolUseFilePath, async () => {
     const record = toRecord(JSON.parse(await fs.promises.readFile(toolUseFilePath, 'utf-8')));
     if (!record) return;
     const metadata = toRecord(record.metadata) ?? {};
     // Pending reads are not delivery of a final result. Leave their recovery hint intact.
     if (metadata.deferredSoftTimeout !== true || metadata.isExecuting === true ||
+        ['pending', 'pending_approval', 'PENDING_APPROVAL'].includes(String(metadata.status)) ||
+        ['pending', 'pending_approval', 'PENDING_APPROVAL'].includes(String(metadata.approvalStatus)) ||
+        ['pending', 'pending_approval', 'PENDING_APPROVAL'].includes(String(toRecord(record.response)?.status)) ||
         metadata.deferredResultViewedAt) return;
-    await fs.promises.writeFile(toolUseFilePath, JSON.stringify({
+    await replaceJsonFileDurably(toolUseFilePath, JSON.stringify({
       ...record,
       metadata: { ...metadata, deferredResultViewedAt: new Date().toISOString() },
-    }, null, 2), 'utf-8');
+    }, null, 2));
+    });
   } catch (error) {
     console.warn('[DeferredToolExecutionHints] Failed to record final result delivery:', error);
   }
