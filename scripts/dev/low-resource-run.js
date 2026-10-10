@@ -7,7 +7,6 @@ const http = require('http');
 const https = require('https');
 const os = require('os');
 const path = require('path');
-const { evaluateMemoryPressure, sampleMemoryPressure } = require('./resource-pressure');
 const { getCpuWorkCapacity } = require('./cpu-work-capacity');
 
 const separatorIndex = process.argv.indexOf('--');
@@ -84,27 +83,10 @@ async function acquireFiniteWorkLease() {
   let nextWaitNoticeAt = Date.now() + waitNoticeMs;
   let announcedWait = false;
   let announcedReserve = false;
-  let memoryWaitStartedAt = null;
-  const memoryWaitMs = Math.max(0, Number(process.env.AGLIT_LOW_RESOURCE_MEMORY_WAIT_MS) || 30000);
 
   fs.mkdirSync(lockRoot, { recursive: true });
   for (;;) {
     const capacity = await getCpuWorkCapacity();
-    if (capacity.memoryBlocked) {
-      if (memoryWaitStartedAt === null) {
-        memoryWaitStartedAt = Date.now();
-        console.error(`[low-resource-run] Waiting for memory headroom: available=${capacity.availableMemoryMb}MB, required=${capacity.requiredMemoryMb}MB (runtime reserve plus build budget).`);
-      }
-      if (Date.now() - memoryWaitStartedAt >= memoryWaitMs) {
-        const error = new Error('Build admission stopped: insufficient memory headroom. No child was started; retry after pressure falls.');
-        error.exitCode = 75;
-        throw error;
-      }
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      continue;
-    }
-    memoryWaitStartedAt = null;
-
     if (capacity.idlePercent < admissionIdlePercent && Date.now() < reserveDeadline) {
       if (!announcedReserve) {
         console.error(
@@ -229,27 +211,6 @@ const healthTimeoutMs = Math.max(
   250,
   parseInt(process.env.AGLIT_LOW_RESOURCE_HEALTH_TIMEOUT_MS || '1500', 10)
 );
-const memoryGuardEnabled = !alreadyActive && process.env.AGLIT_LOW_RESOURCE_MEMORY_GUARD === '1';
-const memoryThresholds = {
-  minAvailableBytes:
-    Math.max(0, Number.parseInt(process.env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_MB || '3072', 10)) *
-    1024 ** 2,
-  minAvailableRatio: Math.max(
-    0,
-    Number.parseFloat(process.env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_RATIO || '0.2')
-  ),
-  maxSwapRatio: Math.min(
-    1,
-    Math.max(0, Number.parseFloat(process.env.AGLIT_LOW_RESOURCE_MAX_SWAP_RATIO || '1'))
-  ),
-  hysteresisBytes:
-    Math.max(0, Number.parseInt(process.env.AGLIT_LOW_RESOURCE_MEMORY_HYSTERESIS_MB || '512', 10)) *
-    1024 ** 2,
-  swapHysteresis: Math.max(
-    0,
-    Number.parseFloat(process.env.AGLIT_LOW_RESOURCE_SWAP_HYSTERESIS || '0.05')
-  ),
-};
 function quoteForShell(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
@@ -297,21 +258,6 @@ if (!isWin && !alreadyActive) {
     : `exec /bin/sh -c ${quoteForShell(commandLine)}`;
   childCommand = '/bin/sh';
   childArgs = ['-c', priorityPrefix];
-}
-
-let memoryBlocked = false;
-if (memoryGuardEnabled) {
-  const admission = evaluateMemoryPressure(sampleMemoryPressure(), memoryThresholds, false);
-  memoryBlocked = admission.blocked;
-  if (admission.blocked && process.env.AGLIT_LOW_RESOURCE_ALLOW_PRESSURE_BYPASS !== '1') {
-    console.error(
-      `[low-resource-run] Refusing to start under memory pressure (${admission.reasons.join(', ')}): ` +
-        `available=${Math.round(admission.availableBytes / 1024 ** 2)}MB ` +
-        `availableRatio=${admission.availableRatio.toFixed(3)} swapRatio=${admission.swapRatio.toFixed(3)}. ` +
-        'Set AGLIT_LOW_RESOURCE_ALLOW_PRESSURE_BYPASS=1 only for an audited emergency override.'
-    );
-    process.exit(75);
-  }
 }
 
 const child = spawn(childCommand, childArgs, {
@@ -408,25 +354,8 @@ function scheduleGovernorRun() {
   }
   const cpuCount = Math.max(1, os.cpus().length);
   const loadRatio = os.loadavg()[0] / cpuCount;
-  let memoryExtreme = false;
-  if (memoryGuardEnabled) {
-    const previousMemoryBlocked = memoryBlocked;
-    const pressure = evaluateMemoryPressure(
-      sampleMemoryPressure(),
-      memoryThresholds,
-      previousMemoryBlocked
-    );
-    memoryBlocked = pressure.blocked;
-    memoryExtreme = pressure.extreme;
-    if (previousMemoryBlocked !== memoryBlocked && process.env.AGLIT_LOW_RESOURCE_DEBUG === '1') {
-      console.error(
-        `[low-resource-run] Memory pressure ${memoryBlocked ? 'blocked' : 'cleared'}: ` +
-          `${pressure.reasons.join(', ') || 'reserve restored'}`
-      );
-    }
-  }
-  const extreme = memoryExtreme || loadRatio >= extremeLoadRatio;
-  const shouldYield = memoryBlocked || alwaysYield || loadRatio >= highLoadRatio;
+  const extreme = loadRatio >= extremeLoadRatio;
+  const shouldYield = alwaysYield || loadRatio >= highLoadRatio;
   if (!shouldYield) {
     if (childStopped) {
       signalChildGroup('SIGCONT');

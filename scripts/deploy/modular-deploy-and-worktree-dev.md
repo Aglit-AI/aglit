@@ -92,13 +92,12 @@ full-bundle/rebuild flags are rejected before deployment work.
 Real Miki readiness-only preflight completed in 0.788 seconds in the dependency-free
 owning worktree. Separately, real strict sealed-payload/SDK/types verification
 completed in 7.918 seconds. Neither is a complete deployment timing, and neither
-activated or restarted Miki's runtime. Full rollout remains subject to unchanged
-memory admission and guest signing/identity/capture/extension/promotion gates.
+activated or restarted Miki's runtime. Full rollout remains subject to
+the shared build lease and guest signing/identity/capture/extension/promotion gates.
 
-Run cleanup before admission, keep the shared deploy lock through rollout, and
-use a measured transfer-only memory budget for adapter-only execution. The normal
-compiler budget still applies whenever compilation is possible. Record both app
-and deploy-tooling revisions in benchmark evidence.
+Run cleanup before compilation and keep the shared deploy lock through rollout.
+Memory headroom does not block admission. Worker caps and lower build priority
+remain in effect. Record both app and deploy-tooling revisions in benchmark evidence.
 
 ## Measured progress: October 9, 2026
 
@@ -123,7 +122,7 @@ and deploy-tooling revisions in benchmark evidence.
   temporary launch worktrees do not exclude project sibling checkouts. Three old,
   merged, clean, inactive worktrees were removed across bounded cleanup runs.
   Native references, dirty/unmerged/locked work, signing artifacts and required
-  generations remain protected. Cleanup precedes memory admission.
+  generations remain protected. Cleanup precedes compilation.
 
 Only Agle has fresh rollout/serving evidence in this workstream. Eglit, Milly,
 Iris, Mike, Miki and Brian still require target-specific readiness, benchmarks
