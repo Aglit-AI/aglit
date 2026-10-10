@@ -19,12 +19,14 @@ interface AudioLiveStreamPreviewProps {
   src: string;
   title?: string;
   compact?: boolean;
+  autoPlay?: boolean;
 }
 
 export const AudioLiveStreamPreview = memo(function AudioLiveStreamPreview({
   src,
   title,
   compact = false,
+  autoPlay = false,
 }: AudioLiveStreamPreviewProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -55,6 +57,16 @@ export const AudioLiveStreamPreview = memo(function AudioLiveStreamPreview({
       audio.pause();
     }
   }, []);
+
+  useEffect(() => {
+    if (!autoPlay || readySrc !== src || !audioRef.current) return;
+    const audio = audioRef.current;
+    void audio.play().catch(() => {
+      setIsPlaying(false);
+      setError("Tap Play to listen to this audio.");
+    });
+    return () => audio.pause();
+  }, [autoPlay, readySrc, src]);
 
   const progressPercent = useMemo(() => {
     if (!Number.isFinite(duration) || duration <= 0) {

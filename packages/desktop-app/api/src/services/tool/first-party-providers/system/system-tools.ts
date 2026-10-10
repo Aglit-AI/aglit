@@ -4869,6 +4869,8 @@ export class SystemToolsProvider {
       emitEventToSession(sessionId, {
         type: 'play_media',
         mediaType: 'audio',
+        playbackId: randomUUID(),
+        title: path.basename(expandedPath),
         path: expandedPath,
         sessionAssetUri,
         startTime,

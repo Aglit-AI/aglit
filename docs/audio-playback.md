@@ -1,10 +1,12 @@
 # Generated audio playback
 
-When a user asks to listen to a generated or downloaded song, call
+Immediately after generating or editing requested music, or when a user asks
+to listen to a generated or downloaded song, call
 `p1_system` with `action: "play_audio"` and the local audio `path`.
 `copy_to_session` defaults to `true`: the tool preserves an independent copy
 under the active agent session's `artifacts/audio/<unique-id>/<filename>`.
-It returns a scoped `sessionAssetUri` and publishes a file stream that the
+It returns a scoped `sessionAssetUri`, emits a live `play_media` request, and
+publishes a file stream that the
 shared browser/mobile chat renders as an audio player. Share that URI in the
 reply so clicking the link also opens an authenticated audio preview.
 An active agent/session is required; copying errors fail the tool before
@@ -18,10 +20,11 @@ sequenceDiagram
     participant Chat as Browser/mobile chat
     Agent->>System: local path
     System->>Assets: copy into active agent session
-    System->>Chat: publish file stream with scoped asset URI
+    System->>Chat: play_media with unique playback ID and scoped asset URI
+    System->>Chat: publish file stream for persistent preview
     System-->>Agent: sessionAssetUri, audio ready
     Chat->>Assets: authenticated media fetch
-    Chat->>Chat: user taps Play
+    Chat->>Chat: attempt immediate playback; offer Play if blocked
 ```
 
 The existing session asset authentication and authorization apply to the
@@ -29,7 +32,10 @@ preview and link. No public media route is added. `copy_to_session: false`
 remains an explicit opt-out for local-path consumers and does not publish a
 remote audio player.
 
-Browser autoplay policies can require a tap. The tool reports that the audio
+The shared chat handles live audio requests with a visible, dismissible player.
+Each new generation/edit can play immediately; duplicate event delivery and
+historical chat hydration do not replay audio. Closing the player or chat stops
+playback. Browser autoplay policies can require a tap. The tool reports that the audio
 is ready, rather than claiming the listener heard it. The stream preview
 enables Play once its authenticated source is ready, without waiting for
 metadata that mobile browsers may defer until a user gesture. Loading and
@@ -55,3 +61,18 @@ cancelled. Pending work continues; a concrete missing user answer uses
 `request_clarification` while preserving unresolved todos. Agents must not
 cancel unfinished work merely to permit replying. This is prompt guidance;
 it does not add a new runtime rejection to the reply API.
+
+The inherited `music_creation` skill directs agents to play each generated or
+edited result immediately. The root prompt and voice guidance explain that
+voice clips may contain background music, subject to microphone capture and
+echo cancellation; playback is not proof a recording exists. Use scoped
+`list_speech_clips` searches to find and inspect the intended recording.
+
+## Focused validation
+
+Thirteen component/helper checks cover copying, native file previews, live
+playback, duplicate/history isolation, autoplay rejection and stopping on close.
+A local browser harness using the real player and event subscription played a
+four-second PCM WAV from start to end automatically (native media readyState 4,
+currentTime 4, ended true). That harness substitutes the authenticated-source
+boundary; it is not proof of deployment or authenticated playback on Joe.
