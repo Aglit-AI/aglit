@@ -167,11 +167,11 @@ for (const pattern of [
 // to main.js. A separate file set preserves it despite the general *.md exclusion.
 const { rootSkillRuntimeResources } = require('./scripts/utils/root-skill-runtime-resources.cjs');
 for (const relativePath of rootSkillRuntimeResources) {
-  const resourceDirectory = `dist-electron/desktop-app/electron/${relativePath.slice(0, -'/SKILL.md'.length)}`;
+  const resourceDirectory = `dist-electron/desktop-app/electron/${path.posix.dirname(relativePath)}`;
   config.files.push({
     from: resourceDirectory,
     to: resourceDirectory,
-    filter: ['SKILL.md'],
+    filter: [path.posix.basename(relativePath)],
   });
 }
 
