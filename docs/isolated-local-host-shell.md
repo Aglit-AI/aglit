@@ -103,6 +103,14 @@ deny before target effects. Duplicate concurrent opens reuse one owner-bound
 native target. No URL, path, environment, launcher, OS window ID or focus option
 is caller-controlled.
 
+The receiver also validates its closed request contract for direct native callers.
+It rechecks the live owner after asynchronous native creation, capture and input,
+before returning any pixels or success result. Authorization loss detaches the
+owned opaque target before native cleanup, so cleanup failure cannot restore the
+capability. A different owner's request cannot revoke the existing owner's target.
+A fresh authorized open receives a new target ID after revocation. These checks
+do not issue task-scoped host approval or publish a canonical session resource.
+
 Open creates the exact hidden sandboxed shipped setup window. View captures PNG
 from that window's webContents after checking its live owner and exact setup URL.
 View repeats those checks after capture before exporting pixels. Click checks
