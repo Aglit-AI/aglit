@@ -305,3 +305,7 @@ export const normalizeManagedDeviceRegistry = (value: unknown): ManagedDeviceReg
 
   return assertManagedDeviceRegistryInvariants(registry);
 };
+
+/** Registry-owned placement only; ordinary viewer/team authorization still applies. */
+export const isManagedNativeWindowsRuntime = (entry: ManagedDeviceRegistryEntry): boolean =>
+  entry.platform === 'win' && entry.runtimeTarget === 'host' && entry.rolloutEnabled === true;

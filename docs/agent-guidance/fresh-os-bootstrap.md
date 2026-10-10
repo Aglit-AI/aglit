@@ -23,17 +23,19 @@ images are optional backups; routine bootstrap does not restore or replace a VM.
 
 ## Windows
 
-1. Install Windows into a Hyper-V guest and complete the initial login. Use the
-   canonical runtime account `User` (`C:\Users\User`), with administrator access
-   available for PowerShell Direct/bootstrap. Register the host/VM and seed its
+1. Install Windows and complete first login with the runtime account. Enable
+   OpenSSH Server, authorize the controller's public key, and verify SSH over
+   Tailscale. Register the device with `runtimeTarget: "host"` and seed its
    managed identity through the existing registry workflow.
-2. Set `AGLIT_MANAGED_WINDOWS_GUEST_USER` and
-   `AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD` to the installed guest's credentials.
-   Run `pnpm run bootstrap:managed-windows -- --device-id <device-id>`.
-   Bootstrap uses the existing VM, sets disk/memory/display/power policy and
-   installs Chrome if absent. The MSI must have a valid Google signature.
-3. Run the existing full managed Windows app deploy. It installs the app,
-   registered identity, native host and extension resources. Complete first
+2. Run `pnpm run bootstrap:managed-windows -- --device-id <device-id> --wifi-profile <saved-profile-name>`.
+   Bootstrap runs directly on Windows,
+   configures power and service recovery, verifies Wi-Fi automatic reconnect,
+   seeds the registered identity, and installs Chrome if absent. The MSI must
+   have a valid Google signature. An existing different identity is preserved
+   and rejected. No OS replacement or automatic restart is performed.
+3. Install a complete packaged native Windows app for that device. A fresh
+   installation requires its executable, supporting DLLs and resources; a
+   runtime delta alone is insufficient. Complete first
    browser launch/extension enablement and required account sign-ins, then
    verify app health, live browser connection and stable device alias. Existing
    deploy readiness checks still apply; missing prerequisites fail explicitly.

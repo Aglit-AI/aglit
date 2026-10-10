@@ -7,6 +7,7 @@ import { requestTeamPolicy, type TeamAccessEnv } from '../team-access-state';
 import managedDeviceRegistryRaw from '../managed-device-registry.json';
 import {
   normalizeManagedDeviceRegistry,
+  isManagedNativeWindowsRuntime,
   type ManagedDeviceRegistryEntry,
 } from '../managed-device-registry-types';
 
@@ -23,7 +24,7 @@ export const isManagedDeviceViewerAuthorized = (
 ): boolean => {
   const entry = MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId.trim().toLowerCase());
   if (!entry) return true;
-  if (entry.remoteAccess?.enabled === false || entry.runtimeTarget === 'host') return false;
+  if (entry.remoteAccess?.enabled === false || (entry.runtimeTarget === 'host' && !isManagedNativeWindowsRuntime(entry))) return false;
   const email = viewerEmail?.trim().toLowerCase();
   if (!email) return false;
   return (
@@ -42,7 +43,7 @@ export async function isManagedDeviceViewerAuthorizedWithTeamAccess(
 ): Promise<boolean> {
   const entry = MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId.trim().toLowerCase());
   if (!entry) return true; // Ordinary ownership middleware remains authoritative for unmanaged devices.
-  if (entry.remoteAccess?.enabled === false || entry.runtimeTarget === 'host' || !viewerEmail) return false;
+  if (entry.remoteAccess?.enabled === false || (entry.runtimeTarget === 'host' && !isManagedNativeWindowsRuntime(entry)) || !viewerEmail) return false;
   const team = teamForDevice(deviceId.trim().toLowerCase());
   if (!team) return isManagedDeviceViewerAuthorized(deviceId, viewerEmail);
   // Missing binding is a deployment error, never permission to use a stale allowlist.

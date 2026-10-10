@@ -167,13 +167,21 @@ for (const pattern of [
 // to main.js. A separate file set preserves it despite the general *.md exclusion.
 const { rootSkillRuntimeResources } = require('./scripts/utils/root-skill-runtime-resources.cjs');
 for (const relativePath of rootSkillRuntimeResources) {
-  const resourceDirectory = `dist-electron/desktop-app/electron/${relativePath.slice(0, -'/SKILL.md'.length)}`;
+  const resourceDirectory = `dist-electron/desktop-app/electron/${path.posix.dirname(relativePath)}`;
   config.files.push({
     from: resourceDirectory,
     to: resourceDirectory,
-    filter: ['SKILL.md'],
+    filter: [path.posix.basename(relativePath)],
   });
 }
+
+// API instruction resources are part of the compiled build manifest. Preserve
+// them through the general Markdown exclusion, just like root skill resources.
+config.files.push({
+  from: 'dist-electron/desktop-app/api',
+  to: 'dist-electron/desktop-app/api',
+  filter: ['**/*.md'],
+});
 
 // The managed supervisor verifies a candidate bundle before replacing the
 // canonical app. Keep the generated identity manifest explicit: broad
@@ -188,6 +196,12 @@ if (!Array.isArray(config.asarUnpack)) {
 }
 if (!config.asarUnpack.includes(managedBuildIdentityPattern)) {
   config.asarUnpack.push(managedBuildIdentityPattern);
+}
+
+// Native managed Windows cold installs verify and launch the complete compiled
+// runtime on disk, including the API used by standalone Node helpers.
+if (process.platform === 'win32' && !config.asarUnpack.includes('dist-electron/desktop-app/**')) {
+  config.asarUnpack.push('dist-electron/desktop-app/**');
 }
 
 // The storage backend also runs from the standalone MCP/Node runtime, which cannot read files

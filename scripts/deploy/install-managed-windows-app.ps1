@@ -3284,7 +3284,7 @@ const path = require('path');
         throw 'Complete Windows app bytes do not match their receipt.'
       }
     }
-    foreach ($required in @('Aglit AI.exe','chrome_elf.dll','ffmpeg.dll','icudtl.dat','resources.pak',
+    foreach ($required in @('Aglit AI.exe','ffmpeg.dll','icudtl.dat','resources.pak',
       'd3dcompiler_47.dll','libEGL.dll','libGLESv2.dll','v8_context_snapshot.bin',
       'chrome_100_percent.pak','chrome_200_percent.pak','locales/en-US.pak',
       'resources/app.asar','resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json',
