@@ -384,6 +384,20 @@ export function validateGeneratedToolInput(
   }
   const issues: GeneratedToolInputIssue[] = [];
   const actionArgs = validateExecutionEnvelope(validationArgs, issues);
+  // Envelope validation must not hide fields explicitly declared by the action contract.
+  // Keep internal authority flags separate; restore only public presentation inputs.
+  for (const key of [
+    'x_aglit_ai_tool_reason',
+    'x_aglit_ai_risk_score',
+    'x_aglit_ai_approval_request',
+    'x_aglit_ai_tool_approval_image',
+    'x_aglit_ai_set_chat_title',
+  ]) {
+    if (isRecord(schema.properties) && Object.prototype.hasOwnProperty.call(schema.properties, key) &&
+        Object.prototype.hasOwnProperty.call(validationArgs, key)) {
+      actionArgs[key] = validationArgs[key];
+    }
+  }
   validateValue(schema, actionArgs, '$', issues);
   if (issues.length === 0) return { ok: true };
   return {
