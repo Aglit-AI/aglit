@@ -1,0 +1,68 @@
+$defs:
+  P1SystemNativeMcpApprovalCoverageInput:
+    type: object
+    additionalProperties: false
+    required: [action, mode, x_aglit_ai_tool_reason]
+    properties:
+      action:
+        type: string
+        const: native_mcp_approval_coverage
+      mode:
+        type: string
+        enum: [inspect, advance]
+      expected_epoch:
+        type: string
+        pattern: '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$'
+        description: Server-returned migration cursor, never session or approval authority.
+      x_aglit_ai_tool_reason:
+        type: string
+        minLength: 1
+      x_aglit_ai_risk_score:
+        type: integer
+        minimum: 0
+        maximum: 100
+      x_aglit_ai_approval_request:
+        type: string
+      x_aglit_ai_tool_approval_image:
+        type: string
+  P1SystemNativeMcpApprovalCoverageOutput:
+    type: object
+    additionalProperties: false
+    required: [action, status]
+    properties:
+      action:
+        type: string
+        const: native_mcp_approval_coverage
+      status:
+        type: string
+        enum: [pending, clear, unknown]
+      epoch:
+        type: string
+      revision:
+        type: integer
+      complete:
+        type: boolean
+      phase:
+        type: string
+        enum: [backfill, verify, complete]
+      processed:
+        type: integer
+        minimum: 0
+        maximum: 32
+      bytes:
+        type: integer
+        minimum: 0
+        maximum: 8388608
+      counts:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [state, count]
+          properties:
+            state:
+              type: string
+              enum: [unscanned, pending, clear, unknown]
+            count:
+              type: integer
+              minimum: 0

@@ -1,8 +1,10 @@
+import { replaceJsonFileDurably } from '../../../../agent/native-mcp-durable-json';
 import type { CallToolResult } from '@aglit-ai/types';
 
 import { container } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
+import { fenceToolUseWrite, inspectApprovalRecordStatus } from '../../../../agent/native-mcp-approval-projection';
 
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
@@ -123,17 +125,28 @@ const resolveToolRecordAgeMs = (
 const markToolExecutionOrphaned = async (
   parsed: Record<string, unknown>,
   toolUseFilePath: string,
-  message: string
-): Promise<void> => {
+  message: string,
+  isStillActive: () => boolean | null
+): Promise<boolean> => fenceToolUseWrite(toolUseFilePath, async () => {
+  const current = JSON.parse(await fs.promises.readFile(toolUseFilePath, 'utf-8'));
+  if (!current || typeof current !== 'object' || Array.isArray(current) ||
+      JSON.stringify(current) !== JSON.stringify(parsed) ||
+      current.metadata?.isExecuting !== true ||
+      inspectApprovalRecordStatus(current) !== 'running' ||
+      isPendingNativeApprovalRecord(current) ||
+      [current.metadata?.status, current.response?.status].some(status =>
+        ['pending', 'pending_approval', 'approved', 'rejected', 'expired', 'cancelled',
+         'completed', 'failed', 'error'].includes(String(status).toLowerCase())) ||
+      current.metadata?.approvalStatus != null || isStillActive() !== false) return false;
   const metadata =
-    parsed.metadata && typeof parsed.metadata === 'object'
-      ? ({ ...(parsed.metadata as Record<string, unknown>) } as Record<string, unknown>)
+    current.metadata && typeof current.metadata === 'object'
+      ? ({ ...(current.metadata as Record<string, unknown>) } as Record<string, unknown>)
       : {};
   metadata.isExecuting = false;
   metadata.orphanedExecution = true;
   metadata.completedAt = new Date().toISOString();
   const nextRecord = {
-    ...parsed,
+    ...current,
     isError: true,
     response: {
       isError: true,
@@ -141,8 +154,9 @@ const markToolExecutionOrphaned = async (
     },
     metadata,
   };
-  await fs.promises.writeFile(toolUseFilePath, JSON.stringify(nextRecord, null, 2), 'utf-8');
-};
+  await replaceJsonFileDurably(toolUseFilePath, JSON.stringify(nextRecord, null, 2));
+  return true;
+});
 
 async function findToolUseFilePath(params: {
   sessionPaths: string[];
@@ -509,11 +523,15 @@ export class WaitTool extends BaseTool {
                   .filter(Boolean)
                   .join('\n');
                 if (toolUseFilePath) {
-                  await markToolExecutionOrphaned(
+                  const marked = await markToolExecutionOrphaned(
                     parsed as Record<string, unknown>,
                     toolUseFilePath,
-                    orphanedMessage
-                  ).catch(() => undefined);
+                    orphanedMessage,
+                    () => typeof agentService?.isToolExecutionActiveForSession === 'function'
+                      ? agentService.isToolExecutionActiveForSession(sessionId, toolExecutionId)
+                      : null
+                  ).catch(() => false);
+                  if (!marked) continue;
                 }
                 return this.createErrorResult(orphanedMessage, {
                   windowId: 'system',
