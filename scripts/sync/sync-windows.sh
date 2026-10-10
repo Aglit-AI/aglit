@@ -21,10 +21,21 @@
 set -euo pipefail
 
 # Parse command line arguments
+FROZEN_SOURCE="${AGLIT_WINDOWS_FROZEN_SOURCE:-}"
+FROZEN_REQUESTED=0
+if [ "${AGLIT_WINDOWS_FROZEN_SOURCE+x}" = x ]; then FROZEN_REQUESTED=1; fi
 INITIAL_SYNC="${INITIAL_SYNC:-0}"
 INITIAL_ONLY="${INITIAL_ONLY:-0}"
 for arg in "$@"; do
   case $arg in
+    --frozen-source=*)
+      FROZEN_REQUESTED=1
+      FROZEN_SOURCE="${arg#*=}"
+      ;;
+    --frozen-source)
+      echo "Use --frozen-source=<reviewed-commit>; a nonempty revision is required" >&2
+      exit 2
+      ;;
     --rsync)
       INITIAL_SYNC=1
       ;;
@@ -197,7 +208,115 @@ do_sync() {
   return $?
 }
 
+# Explicit release export: committed tracked bytes only, never overlay a dev tree.
+# Usage: pnpm run sync:windows -- --frozen-source=<reviewed-commit>
+# The receipt's three hashes are required by allens-window-build-prod.ps1.
+frozen_export() {
+  command -v python3 >/dev/null || { echo "python3 is required for frozen exports" >&2; return 1; }
+  python3 - "$REPO_ROOT" "$FROZEN_SOURCE" "$WINDOWS_USER" "$WINDOWS_HOST" <<'PY_FROZEN'
+import base64, hashlib, io, json, os, pathlib, subprocess, sys, tarfile, tempfile, uuid
+root, revision, user, host = sys.argv[1:]
+import re
+if not re.fullmatch(r'allens-[a-z0-9-]+(?:\.tail[0-9a-z]+\.ts\.net)?',host) or not re.fullmatch(r'[A-Za-z0-9_-]+',user):
+    raise SystemExit('Frozen exports require an existing trusted allens-* builder account')
+def git(*args):
+    return subprocess.check_output(['git','-C',root,*args])
+commit = git('rev-parse','--verify','--end-of-options',revision+'^{commit}').decode().strip()
+if len(commit) != 40 or any(c not in '0123456789abcdef' for c in commit):
+    raise SystemExit('Exact committed source required')
+# Keep runtime/configuration, generated output and proof media outside source exports.
+def excluded(name):
+    parts = pathlib.PurePosixPath(name).parts
+    blocked = {'.git','.agents','.codex','node_modules','.pnpm-store','.build','dist','dist-electron',
+               'dist-dev','dist-test','out','coverage','test-artifacts','test-results','playwright-report',
+               '.wrangler','__pycache__','.cache','generated','screenshots','proof-media'}
+    return (any(p in blocked for p in parts) or any(p.startswith('.env') for p in parts) or
+        name.startswith(('scripts/vm/','docs/remote-access/','packages/desktop-app/python-standalone',
+                         'packages/desktop-app/resources/python-standalone')) or
+        name.endswith(('.sqlite','.sqlite-wal','.sqlite-shm','.safetensors','.gguf','.p12','.p8',
+                       '.jks','.keystore','.mobileprovision','.icns','.swift','.mp4','.mov','.webm')) or
+        parts[-1] in {'credentials.json','oauth-tokens.json','CLAUDE.md','GEMINI.md','QWEN.md'} or parts[-1].startswith('gha-creds-'))
+entries = []; object_ids = {}
+for row in git('ls-tree','-rz','--full-tree',commit).split(b'\0'):
+    if not row: continue
+    metadata, raw = row.split(b'\t',1); name = raw.decode('utf8')
+    if excluded(name): continue
+    mode, kind, oid = metadata.decode().split()
+    if kind != 'blob' or mode not in ('100644','100755'):
+        raise SystemExit('Unsupported frozen source entry: '+name)
+    if (name.startswith('/') or any(p in ('.','..') for p in name.split('/')) or
+        any(ord(c)<32 or c in '\\:<>"|?*' for c in name) or len(name) > 220 or
+        any(p.endswith((' ','.')) or re.match(r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)',p,re.I) for p in name.split('/'))):
+        raise SystemExit('Unsafe Windows source path: '+name)
+    if name.startswith('.aglit-frozen-source'): raise SystemExit('Reserved export proof path')
+    entries.append(name); object_ids[name] = oid
+if not entries or len(entries) > 30000: raise SystemExit('Frozen source inventory exceeds bounds')
+if len({name.lower() for name in entries}) != len(entries): raise SystemExit('Windows path collision')
+entry_names = set(entries)
+with tempfile.TemporaryDirectory(prefix='aglit-frozen-windows-') as stage:
+    archive = os.path.join(stage,'source.tar'); inventory = []; total = 0
+    with tarfile.open(archive,'w') as output:
+        for offset in range(0,len(entries),128):
+            payload = git('archive','--format=tar',commit,'--',*entries[offset:offset+128])
+            with tarfile.open(fileobj=io.BytesIO(payload)) as batch:
+                for member in batch:
+                    if member.isdir(): continue
+                    if not member.isfile() or member.name not in entry_names: raise SystemExit('Unexpected archive entry')
+                    if member.size > 128*1024*1024: raise SystemExit('Source file exceeds bound')
+                    total += member.size
+                    if total > 1024*1024*1024: raise SystemExit('Source archive exceeds bound')
+                    data = batch.extractfile(member).read()
+                    if hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest() != object_ids[member.name]:
+                        raise SystemExit('Archive bytes differ from committed source: '+member.name)
+                    inventory.append({'path':member.name,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()})
+                    output.addfile(member,io.BytesIO(data))
+        if {entry['path'] for entry in inventory} != entry_names or len(inventory) != len(entries):
+            raise SystemExit('Git export attributes omitted or duplicated committed source')
+        inventory.sort(key=lambda value:value['path'])
+        manifest = json.dumps({'version':1,'sourceCommit':commit,'sourceTree':git('rev-parse',commit+'^{tree}').decode().strip(),
+            'files':inventory},sort_keys=True,separators=(',',':')).encode()
+        info = tarfile.TarInfo('.aglit-frozen-source.json'); info.size=len(manifest); info.mode=0o600
+        output.addfile(info,io.BytesIO(manifest))
+    manifest_hash=hashlib.sha256(manifest).hexdigest()
+    with open(archive,'rb') as stream:
+        archive_hash=hashlib.file_digest(stream,'sha256').hexdigest() if hasattr(hashlib,'file_digest') else hashlib.sha256(stream.read()).hexdigest()
+    def sftp_quote(path):
+        if any(ord(c)<32 or ord(c)==127 or c in '\\"*?[]' for c in path):
+            raise SystemExit('Unsafe SFTP batch path')
+        return '"'+path+'"'
+    local_archive=sftp_quote(archive)
+    folder='aglit-frozen-'+commit[:12]+'-'+uuid.uuid4().hex[:12]
+    # SFTP owns binary transport; PowerShell stdin is never used for archive bytes.
+    def remote(script):
+        command=['ssh','-o','BatchMode=yes','-o','ConnectTimeout=10',user+'@'+host,
+            'powershell -NoProfile -NonInteractive -EncodedCommand '+base64.b64encode(script.encode('utf-16le')).decode()]
+        return subprocess.check_output(command,stdin=subprocess.DEVNULL,timeout=120).decode().strip()
+    scope="$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $p=Join-Path $env:USERPROFILE 'Projects/"+folder+"'; $parent=Split-Path -Parent $p; if(-not(Test-Path -LiteralPath $parent -PathType Container)){throw 'Projects directory missing'}; $check=$parent; while($check){if((Get-Item -LiteralPath $check).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Export ancestor is a link'}; $next=Split-Path -Parent $check; if($next -eq $check){break}; $check=$next}; "
+    destination=json.loads(remote(scope+"if(Test-Path -LiteralPath $p){throw 'Frozen destination already exists'}; ConvertTo-Json -Compress -InputObject $p"))
+    destination=destination.replace('\\','/')
+    if not re.fullmatch(r'[A-Za-z]:/[^\x00-\x1f\x7f"\\*?\[\]<>|]+',destination) or not destination.endswith('/Projects/'+folder):
+        raise SystemExit('Unexpected account-owned SFTP destination')
+    # mkdir is exclusive and batch mode aborts on failure before put; never overlay a root.
+    sftp_path='/'+destination
+    batch='mkdir '+sftp_quote(sftp_path)+'\nput '+local_archive+' '+sftp_quote(sftp_path+'/.aglit-frozen-source.tar')+'\n'
+    subprocess.run(['sftp','-b','-','-o','BatchMode=yes','-o','ConnectTimeout=10',
+        '-o','ServerAliveInterval=15','-o','ServerAliveCountMax=3',user+'@'+host],
+        input=batch.encode(),check=True,timeout=600)
+    # Recheck account path/links, verify bytes, then extract only into the new owned root.
+    remote(scope+"if(-not(Test-Path -LiteralPath $p -PathType Container) -or ((Get-Item -LiteralPath $p).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Frozen destination changed'}; $a=Join-Path $p '.aglit-frozen-source.tar'; if(-not(Test-Path -LiteralPath $a -PathType Leaf) -or ((Get-Item -LiteralPath $a).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Frozen archive missing or linked'}; if((Get-FileHash -LiteralPath $a -Algorithm SHA256).Hash.ToLower() -ne '"+archive_hash+"'){throw 'Frozen archive hash mismatch'}; tar.exe -xf $a -C $p; if($LASTEXITCODE -ne 0){throw 'Frozen extraction failed'}")
+    print(json.dumps({'sourceCommit':commit,'sourceTree':git('rev-parse',commit+'^{tree}').decode().strip(),
+        'archiveSha256':archive_hash,'manifestSha256':manifest_hash,'files':len(inventory),
+        'windowsRoot':'%USERPROFILE%/Projects/'+folder}))
+PY_FROZEN
+}
+
 # --- Main ---
+
+if [ "$FROZEN_REQUESTED" = 1 ]; then
+  [ -n "$FROZEN_SOURCE" ] || { echo "Frozen source revision must not be empty" >&2; exit 2; }
+  frozen_export
+  exit $?
+fi
 
 check_prereqs
 check_ssh

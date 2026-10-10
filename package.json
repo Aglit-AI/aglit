@@ -5,6 +5,7 @@
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
   "scripts": {
+    "sync:windows": "bash scripts/sync/sync-windows.sh",
     "dev": "node scripts/dev/dev.js --preset=default",
     "dev:all": "node scripts/dev/dev.js --preset=all",
     "dev:lean": "node scripts/dev/dev.js --preset=lean",

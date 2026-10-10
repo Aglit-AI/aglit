@@ -233,7 +233,7 @@ const loadPrivateKeyBase64 = (device: ManagedRegistryDevice): string => {
       restorePrivateKeyFromGuest({
         deviceId,
         host: `${resolveHostUser(device)}@${resolveRolloutHostDns(device)}`,
-        guest: device.dns,
+        vmName: device.vmName,
         expectedPublicKey: publicKey,
         expectedPublicKeyFingerprint: publicKeyFingerprint,
         identityRoot: resolveIdentityRoot(),

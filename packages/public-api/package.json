@@ -13,7 +13,7 @@
     "prepare-remote-access": "node scripts/copy-chat-dist.cjs",
     "prepare-remote-access:dev": "node scripts/copy-chat-dist.cjs --dev",
     "build": "pnpm run build:raw",
-    "build:raw": "pnpm run generate:enterprise-workspaces && pnpm run validate:generated-workspaces && pnpm --filter @aglit-ai/types run generate:interfaces && pnpm --filter @aglit-ai/types exec tsc && pnpm --dir ../public-api-client run build && pnpm run prepare-chat && tsc && pnpm run build:workers",
+    "build:raw": "pnpm --filter @aglit-ai/types run generate:interfaces && pnpm --filter @aglit-ai/types exec tsc && pnpm --filter @aglit-ai/enterprise-workspace run build && pnpm --filter @aglit-ai/aglit-workspace run build && pnpm run generate:enterprise-workspaces && pnpm run validate:generated-workspaces && pnpm --filter @aglit-ai/crypto run build && pnpm --dir ../public-api-client run build && pnpm run prepare-chat && tsc && pnpm run build:workers",
     "build:workers": "pnpm run build:worker-public-api && pnpm run build:worker-subdomain && pnpm run build:worker-third-party-api && pnpm run build:worker-notification",
     "build:worker-public-api": "wrangler deploy --dry-run --outdir dist/bundle/public-api",
     "build:worker-subdomain": "wrangler deploy --dry-run --outdir dist/bundle/subdomain --config wrangler-subdomain-proxy.toml",
