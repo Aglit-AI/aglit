@@ -249,6 +249,7 @@ describe('sessionHistoryStore remote recents', () => {
       await load();
       expect(useSessionHistoryStore.getState().summaries.map(item => item.id)).toEqual(initialIds);
       expect(useSessionHistoryStore.getState().defaultSummaries).toHaveLength(2);
+      expect(useSessionHistoryStore.getState().nextOffset).toBe(initialIds.length);
       unavailable = false;
       mockedAccountDevices.reverse();
       jest.advanceTimersByTime(6000);

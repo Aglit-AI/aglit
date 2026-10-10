@@ -904,7 +904,9 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
               : data.hasMore ||
                 (retainedSummaries.length > 0 && state.hasMore) ||
                 data.summaries.length + retainedSummaries.length > limit,
-            nextOffset: shouldPreserveRemoteRows ? state.nextOffset : data.nextOffset,
+            nextOffset: shouldPreserveRemoteRows
+              ? state.nextOffset
+              : Math.max(data.nextOffset, retainedSummaries.length > 0 ? refreshedSummaries.length : 0),
             loading: false,
           };
         });
