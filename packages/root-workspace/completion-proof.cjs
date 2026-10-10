@@ -12,6 +12,9 @@ const procedures = [
   ['rapidfire_20261009', 'Rapid-fire hint trial results', 'Six submitted real chats, five persisted outcomes, preview failures and unverified trials.', 'proof-experiment-2026-10-09-rapidfire.md'],
   ['ui_hints_v5', 'UI proof hints v5', 'Preserved generic, focus, before/after and component-crop comparisons.', 'proof-hints-v5-ui.md'],
   ['ui_results_20261009', 'Real UI proof results', 'Inspected saved navigation and modal proof, rejected crops and honest blocked search.', 'proof-experiment-2026-10-09-ui.md'],
+  ['task_prompts_v7', 'Task-specific proof prompts v7', 'Core plus UI, PR, checks or reading guidance; preserves v6 regressions.', 'proof-prompts-v7-task-types.md'],
+  ['existing_tasks', 'Improve proof in existing tasks', 'Reach ongoing todos and review historical attachments without resetting work.', 'proof-existing-tasks.md'],
+  ['task_results_20261010', 'Real task-type proof results', 'Inspected PR, check and reading iterations with explicit acceptance limits.', 'proof-experiment-2026-10-10-task-types.md'],
 ];
 // Native skill materialization writes actions/<index>.md. Keep the packaged
 // canonical Markdown readable both in the checkout and in that runtime layout.
