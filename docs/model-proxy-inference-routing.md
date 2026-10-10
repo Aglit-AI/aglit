@@ -12,6 +12,26 @@ Related: [Codex native session lifecycle](./codex-native-session-lifecycle.md),
 
 ## Required path
 
+### Packaged Codex launch gate (October 10, 2026)
+
+The October 10 native-launch optimization resolved an Electron ASAR member as a
+regular executable. Electron's filesystem API accepted the path, but OS process
+creation returned `ENOTDIR` before any model request. This affected Mike and Agle;
+successful proxy health and model discovery did not establish agent readiness.
+The deployed runtime at `8a75c8537` contained the faulty resolver introduced in
+`53b530ac3`. The resolver correction is `533c15d5e`.
+
+Managed Mac deployment now bundles `codex-native-preflight.js` alongside the
+runtime, using the same `resolveCodexNativeCommand` implementation. Before
+promotion, packaged Electron resolves the candidate's archived CLI and executes
+the selected command with `--version`. Full bundles, sealed runtime deltas,
+reused sealed payloads, and both guest transports reject a missing probe or
+failed launch. The guest check also covers deltas assembled on the target.
+The probe runs with an empty temporary home and a minimal child environment;
+it reads no provider credentials, attaches no native thread, and spends no
+inference quota. It proves executable launch only; authorized rollout must still
+verify a fresh chat response and the exact active generation.
+
 All employee and manager inference uses the authenticated Aglit public model
 proxy. The desktop Grok or Codex CLI is a local runtime. It is not allowed to
 call grok.com, api.x.ai, or ChatGPT with a personal OAuth file as a recovery

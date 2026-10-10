@@ -4613,6 +4613,25 @@ async function validateManagedMacBundle({ releaseDir }) {
   assertManagedMacBundlePtySpawns(getManagedMacAppPath(releaseDir));
   assertManagedMacBundleStorageWorkerStarts(getManagedMacAppPath(releaseDir));
   assertManagedMacBundleSdkLoads(getManagedMacAppPath(releaseDir));
+  assertManagedMacBundleCodexStarts(getManagedMacAppPath(releaseDir));
+}
+
+function assertManagedMacBundleCodexStarts(appPath) {
+  const resources = path.join(appPath, 'Contents', 'Resources');
+  const root = path.join(resources, fs.existsSync(path.join(resources, 'app.asar'))
+    ? 'app.asar.unpacked' : 'app');
+  const probe = path.join(root, 'dist-electron', 'desktop-app', 'electron', 'codex-native-preflight.js');
+  if (!fs.existsSync(probe)) throw new Error('Managed macOS bundle lacks the Codex native preflight');
+  const result = spawnSync(path.join(appPath, 'Contents', 'MacOS', 'Aglit AI'), [probe, appPath], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (result.error || result.status !== 0) {
+    throw new Error(`Managed macOS packaged Codex preflight failed: ${String(
+      result.error?.message || result.stderr || result.stdout || result.signal || result.status
+    ).trim()}`);
+  }
+  success('Managed macOS packaged Codex native launch check passed');
 }
 
 function assertManagedMacBundleSdkLoads(appPath) {
@@ -6059,6 +6078,7 @@ function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
     fs.rmSync(sealedApp, { recursive: true, force: true });
     return null;
   }
+  assertManagedMacBundleCodexStarts(sealedApp);
   return sealedApp;
 }
 
@@ -7826,6 +7846,7 @@ function reusePreparedManagedFastPayloads({ hosts, changedFiles, skipChecks, pre
   if (!payload) {
     throw new Error('No verified sealed payload covers the requested app revision, check mode and delta. Prepare it with the normal managed build first; adapter-only execution never compiles or falls back to an unsigned payload.');
   }
+  assertManagedMacBundleCodexStarts(payload.sourceApp);
   log(`Reusing verified sealed managed macOS payload for app revision ${sourceCommit}; deploy tooling remains ${getCurrentCommitSha()}.`);
   return { mac: payload };
 }
@@ -12288,6 +12309,7 @@ function supportsManagedDeploymentEntry({ platform, buildOnly, managedOs }) {
 }
 
 module.exports = {
+  assertManagedMacBundleCodexStarts,
   supportsManagedDeploymentEntry,
   prepareManagedWindowsFastPayload,
   findLatestCompletedCommittedSourceCommit,
