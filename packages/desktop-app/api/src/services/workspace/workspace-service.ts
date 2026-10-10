@@ -1772,8 +1772,10 @@ async function resolvePackageRootsFromReference(
 
 async function loadPackageContextFromReference(
   storageManager: FileStorageManager,
-  reference: PackageReferenceRecord
+  reference: PackageReferenceRecord,
+  readOnly = false
 ): Promise<LoadedPackageContext | null> {
+  readOnly = readOnly || storageManager.isCapacityReadOnly();
   const failedReferenceKey =
     typeof reference.id === 'string' && reference.id.trim().length > 0 ? reference.id.trim() : null;
   const failedReferences = failedReferenceCache.get(storageManager);
@@ -1784,6 +1786,9 @@ async function loadPackageContextFromReference(
   }
 
   let roots = await resolvePackageRootsFromReference(reference);
+  if (!roots && reference.sourceType === 'zip_url' && readOnly) {
+    throw new Error('Capacity managed package source is not available locally');
+  }
   if (!roots && reference.sourceType === 'zip_url') {
     const session = await getCurrentOAuthSession(storageManager);
     try {
@@ -2504,8 +2509,9 @@ export async function resolveManagedWorkspacePrimaryAgentId(
 
 export async function getManagedResourcesSnapshot(
   storageManager: FileStorageManager,
-  options?: { bustCache?: boolean }
+  options?: { bustCache?: boolean; readOnly?: boolean }
 ): Promise<ManagedResourcesSnapshot> {
+  if (options?.readOnly) storageManager = storageManager.getCapacityReadView();
   const active = snapshotInFlight.get(storageManager);
   if (!options?.bustCache && active) {
     return active;
@@ -2517,7 +2523,7 @@ export async function getManagedResourcesSnapshot(
     // A refresh can supersede this read while package files are still loading.
     // Only the current computation may publish; its callers also receive fresh data.
     if (snapshotInFlight.get(storageManager) !== computation) {
-      return getManagedResourcesSnapshot(storageManager);
+      return getManagedResourcesSnapshot(storageManager, options);
     }
     if (snapshotCache.get(storageManager)?.snapshot !== snapshot) {
       snapshotCache.set(storageManager, {
@@ -2535,7 +2541,7 @@ export async function getManagedResourcesSnapshot(
 
 async function computeManagedResourcesSnapshot(
   storageManager: FileStorageManager,
-  options?: { bustCache?: boolean }
+  options?: { bustCache?: boolean; readOnly?: boolean }
 ): Promise<ManagedResourcesSnapshot> {
   const now = Date.now();
   const cached = snapshotCache.get(storageManager);
@@ -2564,7 +2570,7 @@ async function computeManagedResourcesSnapshot(
   const seenWidgetIds = new Map<string, ManagedResourceSelection>();
 
   for (const reference of references) {
-    const context = await loadPackageContextFromReference(storageManager, reference);
+    const context = await loadPackageContextFromReference(storageManager, reference, options?.readOnly);
     if (!context) {
       continue;
     }

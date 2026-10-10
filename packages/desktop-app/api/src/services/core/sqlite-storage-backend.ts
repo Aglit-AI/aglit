@@ -1,5 +1,5 @@
 import type { TaskListPage, TaskListQuery } from './task-list-query';
-import type { AuthorizedTaskDiscoveryQuery, TaskDiscoveryPage } from './task-discovery-query';
+import type { TaskCapacityQuery, TaskCapacityPage, AuthorizedTaskDiscoveryQuery, TaskDiscoveryPage } from './task-discovery-query';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -16,7 +16,10 @@ type StorageOperation =
   | 'task-runtime'
   | 'task-list'
   | 'email-routing'
-  | 'task-discovery';
+  | 'task-discovery'
+  | 'task-capacity'
+  | 'get-readonly'
+  | 'entries-readonly';
 
 type StorageFlight = {
   dispatched: () => void;
@@ -291,6 +294,20 @@ export class SqliteStorageBackend {
 
   async queryTaskDiscovery(query: AuthorizedTaskDiscoveryQuery): Promise<TaskDiscoveryPage> {
     return (await this.request('task-discovery', 'tasks', query)) as TaskDiscoveryPage;
+  }
+
+  async queryTaskCapacity(query: TaskCapacityQuery): Promise<TaskCapacityPage> {
+    return (await this.request('task-capacity', 'tasks', query)) as TaskCapacityPage;
+  }
+
+  async readOnlyGet<T>(namespace: string, key: string): Promise<T | null> {
+    const value = await this.request('get-readonly', namespace, { key });
+    return value === null ? null : JSON.parse(value as string) as T;
+  }
+
+  async readOnlyEntries<T>(namespace: string, prefix: string): Promise<Array<[string, T]>> {
+    const rows = await this.request('entries-readonly', namespace, { prefix }) as Array<[string, string]>;
+    return rows.map(([key, value]) => [key, JSON.parse(value) as T]);
   }
 
   /** Execute a purpose-built durable task-runtime transaction in the shared WAL worker. */
