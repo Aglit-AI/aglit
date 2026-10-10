@@ -175,6 +175,14 @@ for (const relativePath of rootSkillRuntimeResources) {
   });
 }
 
+// API instruction resources are part of the compiled build manifest. Preserve
+// them through the general Markdown exclusion, just like root skill resources.
+config.files.push({
+  from: 'dist-electron/desktop-app/api',
+  to: 'dist-electron/desktop-app/api',
+  filter: ['**/*.md'],
+});
+
 // The managed supervisor verifies a candidate bundle before replacing the
 // canonical app. Keep the generated identity manifest explicit: broad
 // directory globs can omit root-level files when electron-builder merges
