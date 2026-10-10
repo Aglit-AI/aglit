@@ -1,0 +1,66 @@
+# Customer Mac installer release
+
+The public web entry is `/download`. It reads authenticated desktop-release
+metadata and `customer-installer.json` through the existing release asset API.
+The download button appears only when the customer manifest matches the release
+version, exact DMG name, byte size and content type. Old desktop installers and
+managed runtime payloads without this manifest remain unavailable on this page.
+Authentication failures offer the existing sign-in flow with a return to download.
+
+## Production app handoff
+
+Host composition must provide a production, signed and notarized Apple silicon
+`.app` with bundle ID `ai.aglit.customer-host`. Its version must match the release.
+The signed bundle must contain `Contents/Resources/customer-host-entry.json`,
+validated by `scripts/deploy/customer-host-entry.schema.json`. This build-time
+attestation records frozen source, default-off guest/Anywhere Access, no managed
+identity and mounted owner lease/session revocation/protected account adapters.
+It grants no runtime authority and does not replace source review, security scans
+or physical owner authentication and installation acceptance.
+
+## Package without publishing
+
+From a clean, committed isolated release checkout:
+
+```sh
+node scripts/deploy/package-customer-mac.cjs --verify-only \
+  --app /path/to/Aglit.Customer.app --version 5.0.82 --source <frozen-40-character-commit>
+
+node scripts/deploy/package-customer-mac.cjs \
+  --app /path/to/Aglit.Customer.app --version 5.0.82 --source <frozen-40-character-commit> \
+  --output /path/to/new/versioned-output \
+  --identity 'Developer ID Application: <configured signer>' \
+  --notary-profile <existing-keychain-profile>
+```
+
+Use the actual reviewed app version and source, not these example values.
+The packaging command automatically takes the existing shared heavy-build lease
+with a bounded one-minute admission wait. It verifies app signature, hardened
+runtime, Gatekeeper and stapled notarization; stages a private copy; signs and
+notarizes its DMG; and emits ZIP, ZIP blockmap, `latest-mac.yml`, SHA256SUMS and
+`customer-installer.json`. It never copies signing credentials, installs, launches
+or publishes. No managed payload or unsigned development shell passes its bundle
+and entry checks. Borrowed dependency locations must be configured explicitly in
+the release environment; do not mutate another checkout's dependencies.
+
+## Publish and verify
+
+Keep existing packaged security/native/OAuth smoke gates and source protections.
+After those gates and actual physical download/open/install acceptance, the sole
+publisher uploads the complete versioned artifact set to the configured Mac
+release repository using the existing release workflow. Promote latest pointers
+only at the normal publish step and only in a customer-host release channel.
+The customer-host bundle ID differs from the installed legacy desktop bundle.
+Do not promote its `latest-mac.yml` into the legacy desktop/fleet updater feed;
+resolve a compatible customer release destination and authenticated metadata
+mapping before publication. The current shared Mac feed serves legacy 5.0.81
+assets and has no customer manifest. Production installer storage remains GitHub;
+this change does not switch it to R2 or relax asset authentication.
+
+Check authenticated metadata includes the exact DMG and customer manifest, with
+DMG content type `application/x-apple-diskimage` and matching size. Download the
+published bytes and verify SHA-256; inspect `/download`, sign-in return, actual
+disk-image open/install and fresh owner startup. A source preview, signed bundle,
+published artifact, reachable download and installed product are separate gates.
+Windows and Intel Mac remain unavailable until their own artifacts and physical
+acceptance exist.
