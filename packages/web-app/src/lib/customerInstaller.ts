@@ -80,6 +80,6 @@ export function customerReleaseUrl(
   apiBase: string,
   assetName?: string,
 ): string {
-  const base = apiBase.replace(/\/+$/, "") + "/users/me/desktop/releases/mac";
+  const base = apiBase.replace(/\/+$/, "") + "/users/me/desktop/customer-releases/mac";
   return assetName ? base + "/assets/" + encodeURIComponent(assetName) : base;
 }

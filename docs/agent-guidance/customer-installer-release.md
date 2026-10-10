@@ -1,7 +1,7 @@
 # Customer Mac installer release
 
-The public web entry is `/download`. It reads authenticated desktop-release
-metadata and `customer-installer.json` through the existing release asset API.
+The public web entry is `/download`. It reads authenticated customer-release
+metadata and `customer-installer.json` through `/api/users/me/desktop/customer-releases/mac`.
 The download button appears only when the customer manifest matches the release
 version, exact DMG name, byte size and content type. Old desktop installers and
 managed runtime payloads without this manifest remain unavailable on this page.
@@ -47,15 +47,16 @@ the release environment; do not mutate another checkout's dependencies.
 
 Keep existing packaged security/native/OAuth smoke gates and source protections.
 After those gates and actual physical download/open/install acceptance, the sole
-publisher uploads the complete versioned artifact set to the configured Mac
-release repository using the existing release workflow. Promote latest pointers
-only at the normal publish step and only in a customer-host release channel.
+publisher uploads the complete versioned artifact set to the separate private R2
+customer namespace `desktop/customer-releases/mac`. The feed owner supplies the
+reviewed version/manifest layout before upload. Promote its customer latest pointer
+only after verifying the immutable artifact bytes and manifest.
 The customer-host bundle ID differs from the installed legacy desktop bundle.
 Do not promote its `latest-mac.yml` into the legacy desktop/fleet updater feed;
-resolve a compatible customer release destination and authenticated metadata
-mapping before publication. The current shared Mac feed serves legacy 5.0.81
-assets and has no customer manifest. Production installer storage remains GitHub;
-this change does not switch it to R2 or relax asset authentication.
+never write under the legacy `desktop/releases/mac` prefix. The customer feed has
+no GitHub or legacy fallback. A separate GitHub destination requires its own
+verified authorization and configured credentials. The current legacy feed serves
+5.0.81 assets; those bytes do not prove customer readiness.
 
 Check authenticated metadata includes the exact DMG and customer manifest, with
 DMG content type `application/x-apple-diskimage` and matching size. Download the
