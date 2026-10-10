@@ -129,7 +129,7 @@ cleanup_opt_out_services() {
 }
 
 desktop_pane_command() {
-  printf '%s' "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && AGLIT_DEV_WITH_PUBLIC_API=0 pnpm --dir '$PROJECT_ROOT/packages/desktop-app' run dev"
+  printf '%s' "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && AGLIT_DEV_WITH_PUBLIC_API=0 pnpm --dir '$PROJECT_ROOT/packages/desktop-app' run dev:lean"
 }
 
 desktop_vite_recovery_command() {
@@ -406,6 +406,16 @@ if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
   exit 0
 fi
 
+# Lean startup never claims existing process ownership from a name or port.
+# Reuse the tmux owner above; otherwise require an unoccupied desktop stack.
+if [[ "${AGLIT_DEV_LEAN:-0}" == "1" ]]; then
+  for port in 5174 "$SERVER_PORT" "$REMOTE_ACCESS_SERVER_PORT" "$REMOTE_CHAT_PORT" "$ELECTRON_BRIDGE_PORT" "$MODEL_PROXY_PORT"; do
+    if is_port_listening "$port"; then
+      echo "Lean dev refused: port $port already has an owner. Reuse or ask that owner to stop it; no processes were killed." >&2
+      exit 1
+    fi
+  done
+else
 # Kill stale dev processes from previous sessions
 pkill -9 -f "sync-.*-interface.js" 2>/dev/null || true
 pkill -9 -f "aglit-ai.*vite" 2>/dev/null || true
@@ -429,6 +439,8 @@ kill_listening_port "$ELECTRON_BRIDGE_PORT"
 kill_listening_port "$MODEL_PROXY_PORT"
 
 cleanup_opt_out_services
+
+fi
 
 # Clear old logs
 > "$LOG_DIR/dev-desktop.log"

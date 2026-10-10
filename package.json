@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "node scripts/dev/dev.js --preset=default",
     "dev:all": "node scripts/dev/dev.js --preset=all",
-    "dev:lean": "AGLIT_DEV_WITH_PUBLIC_API=0 AGLIT_DEV_WITH_WEB=0 AGLIT_DEV_WITH_MOBILE=0 AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0 node scripts/dev/dev.js",
+    "dev:lean": "node scripts/dev/dev.js --preset=lean",
     "dev:mobile": "AGLIT_DEV_WITH_MOBILE=1 AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0 node scripts/dev/dev.js",
     "dev:mobile-sim": "AGLIT_DEV_WITH_MOBILE=1 AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0 node scripts/dev/dev.js",
     "dev:web-mobile": "AGLIT_DEV_DESKTOP_ONLY=1 AGLIT_DEV_WITH_PUBLIC_API=1 AGLIT_DEV_WITH_WEB=1 AGLIT_DEV_WITH_MOBILE=1 AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0 node scripts/dev/dev.js",

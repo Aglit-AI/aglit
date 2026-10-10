@@ -6,6 +6,7 @@ const { spawnSync } = require('child_process');
 
 const projectRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(projectRoot, '..', '..');
+const lean = process.env.AGLIT_DEV_LEAN === '1';
 const forceBootstrap = String(process.env.AGLIT_DEV_BOOTSTRAP || '0') === '1';
 const electronExplicitlyDisabled = process.env.AGLIT_DEV_WITH_ELECTRON === '0';
 
@@ -22,7 +23,7 @@ const run = args => {
   }
 };
 
-if (process.env.AGLIT_SKIP_LEAN_VM !== '1') {
+if (!lean && process.env.AGLIT_SKIP_LEAN_VM !== '1') {
   const leanVmPreflight = path.join(repoRoot, 'scripts', 'dev', 'run-lean-vm-preflight.js');
   const result = spawnSync(process.execPath, [leanVmPreflight], {
     cwd: repoRoot,
@@ -53,6 +54,11 @@ const hasElectronInstall = electronInstallMarkerCandidates.some(candidate =>
   fs.existsSync(candidate)
 );
 
+if (lean && (forceBootstrap || (!electronExplicitlyDisabled && !hasElectronInstall))) {
+  console.error('[dev] Lean startup requires existing Electron/native artifacts; run the explicit bootstrap separately.');
+  process.exit(1);
+}
+
 if (forceBootstrap || (!electronExplicitlyDisabled && !hasElectronInstall)) {
   console.log('[dev] Running native/electron bootstrap before desktop dev startup.');
   run(['run', 'rebuild']);
@@ -65,5 +71,6 @@ if (forceBootstrap || (!electronExplicitlyDisabled && !hasElectronInstall)) {
   );
 }
 
-run(['exec', 'node', 'scripts/cleanup-stale-dev-servers.js']);
+// Lean mode must not infer stale ownership or stop unrelated runtime services.
+if (!lean) run(['exec', 'node', 'scripts/cleanup-stale-dev-servers.js']);
 run(['exec', 'node', 'scripts/run-dev.js']);
