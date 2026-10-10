@@ -789,7 +789,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: [],
+    requestBodyKeys: ["provider","authorizationCode","accessToken","loginIdentityToken","redirectUri","oauthClientId","oauthCredentialSource","identityToken","firstName","lastName","oauthToken","oauthVerifier","oauthTokenSecret","codeVerifier"],
   },
   '/users/me': {
     pathTemplate: '/users/me',
@@ -925,7 +925,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: [],
+    requestBodyKeys: ["action","audio_base64","asset_id","idempotency_key","original_text","replacement_text","start_seconds","end_seconds","seed","job_id"],
   },
   '/users/me/music/worker': {
     pathTemplate: '/users/me/music/worker',
@@ -933,7 +933,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: [],
+    requestBodyKeys: ["action","job_id","lease_token","result","error","asset_id","audio_base64"],
   },
   '/users/me/opened-chats': {
     pathTemplate: '/users/me/opened-chats',

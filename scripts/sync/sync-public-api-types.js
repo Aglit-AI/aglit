@@ -239,10 +239,15 @@ function getJsonRequestBodyMetadata(operation, spec) {
     return { requestBodyKeys: null, requestBodyType: null };
   }
   const resolvedSchema = resolveLocalRef(spec, mediaType.schema);
-  const requestBodyKeys =
-    resolvedSchema?.properties && typeof resolvedSchema.properties === 'object'
-      ? Object.keys(resolvedSchema.properties)
-      : [];
+  const collectKeys = (schema, seen = new Set()) => {
+    const resolved = resolveLocalRef(spec, schema);
+    if (!resolved || seen.has(resolved)) return [];
+    const next = new Set(seen).add(resolved);
+    return [...Object.keys(resolved.properties || {}),
+      ...['oneOf', 'anyOf', 'allOf'].flatMap(kind =>
+        (resolved[kind] || []).flatMap(branch => collectKeys(branch, next)))];
+  };
+  const requestBodyKeys = [...new Set(collectKeys(resolvedSchema))];
   return {
     requestBodyKeys,
     requestBodyType: schemaToTs(mediaType.schema),
