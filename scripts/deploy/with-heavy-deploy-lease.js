@@ -200,23 +200,6 @@ process.on('SIGINT', () => terminate('SIGINT'));
 process.on('SIGTERM', () => terminate('SIGTERM'));
 process.on('exit', release);
 
-async function waitForBuildMemoryCapacity() {
-  const configuredWait = Number(process.env.AGLIT_LOW_RESOURCE_MEMORY_WAIT_MS ?? 30000);
-  const waitMs = Number.isFinite(configuredWait)
-    ? Math.max(0, Math.min(60000, configuredWait)) : 30000;
-  const deadline = Date.now() + waitMs;
-  let capacity = await getCpuWorkCapacity();
-  if (capacity.memoryBlocked && waitMs > 0) {
-    console.log(`[HeavyDeployLease] Waiting up to ${waitMs}ms for memory headroom: ` +
-      `available=${capacity.availableMemoryMb}MB, required=${capacity.requiredMemoryMb}MB.`);
-  }
-  while (capacity.memoryBlocked && Date.now() < deadline) {
-    await new Promise(resolve => setTimeout(resolve, Math.min(1000, deadline - Date.now())));
-    capacity = await getCpuWorkCapacity();
-  }
-  return capacity;
-}
-
 async function main() {
   await acquire();
   // Apply before spawn so build subprocesses inherit the lower scheduling priority.
@@ -235,7 +218,7 @@ async function main() {
     if (!fs.readFileSync(scriptPath, 'utf8').includes("args.includes('--cleanup-only')")) {
       throw new Error('Deploy maintenance entrypoint is unavailable in this tooling revision.');
     }
-    console.log('[HeavyDeployLease] Running locked deploy cleanup before build-memory admission.');
+    console.log('[HeavyDeployLease] Running locked deploy cleanup before starting the build.');
     await new Promise((resolve, reject) => {
       child = spawn(process.execPath, [scriptPath, '--cleanup-only'], {
         cwd: process.cwd(), env: process.env, stdio: 'inherit', windowsHide: true,
@@ -252,12 +235,7 @@ async function main() {
   }
   // Cap Go (esbuild), Rayon (SWC), and Node's background thread pool only
   // for the build process tree. The serving runtime keeps its own CPU budget.
-  const capacity = await waitForBuildMemoryCapacity();
-  if (capacity.memoryBlocked) {
-    const error = new Error(`Build admission stopped: available=${capacity.availableMemoryMb}MB, required=${capacity.requiredMemoryMb}MB. No deploy child was started.`);
-    error.exitCode = 75;
-    throw error;
-  }
+  const capacity = await getCpuWorkCapacity();
 
   const buildMaxProcs = String(
     Math.max(
