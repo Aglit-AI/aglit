@@ -786,6 +786,9 @@ app.post('/api/device-recovery/result', c => c.json({ error: 'Device signature r
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
 app.post('/api/devices/heartbeat', handleDeviceHeartbeat);
 app.route('/api/subdomains', publicSubdomainManagementApp);
+// Music has already passed consolidated auth. Keep its dedicated worker
+// principal out of the human-only service catch-all middleware.
+app.route('/api/users', musicApp);
 app.route('/', userManagementApp);
 app.route('/', pushNotificationManagementApp);
 app.route('/', desktopReleaseApp);
@@ -793,7 +796,6 @@ app.route('/api/users', userManagementApp);
 app.route('/api/users', pushNotificationManagementApp);
 app.route('/api/users', desktopReleaseApp);
 app.route('/api/users', chatStarApp);
-app.route('/api/users', musicApp);
 app.route('/api/users', openedChatApp);
 app.route('/api/companies', companyManagementApp);
 app.route('/api/subscriptions', subscriptionManagementApp);

@@ -16,7 +16,7 @@ def request(config, payload):
     canonical = f'method=POST\npath={path}\ntimestamp={timestamp}\nnonce={nonce}\ndeviceId=allen-rtx-music\nbodySha256={digest}'
     key = serialization.load_pem_private_key(pathlib.Path(config['private_key']).read_bytes(), password=None)
     signature = base64.urlsafe_b64encode(key.sign(canonical.encode(), padding.PKCS1v15(), hashes.SHA256())).decode().rstrip('=')
-    headers = {'content-type': 'application/json', 'x-aglit-device-id': 'allen-rtx-music', 'x-aglit-request-timestamp': timestamp, 'x-aglit-request-nonce': nonce, 'x-aglit-signed-path': path, 'x-aglit-body-sha256': digest, 'x-aglit-signature-version': 'v1', 'x-aglit-signature-algorithm': 'RSA-SHA256', 'x-aglit-request-signature': signature}
+    headers = {'user-agent': 'Aglit-Music-Worker/0.1 (+https://aglit.ai)', 'content-type': 'application/json', 'x-aglit-device-id': 'allen-rtx-music', 'x-aglit-request-timestamp': timestamp, 'x-aglit-request-nonce': nonce, 'x-aglit-signed-path': path, 'x-aglit-body-sha256': digest, 'x-aglit-signature-version': 'v1', 'x-aglit-signature-algorithm': 'RSA-SHA256', 'x-aglit-request-signature': signature}
     req = urllib.request.Request(config['origin'].rstrip('/') + path, data=body, headers=headers, method='POST')
     with urllib.request.urlopen(req, timeout=45) as r:
         return json.load(r)
