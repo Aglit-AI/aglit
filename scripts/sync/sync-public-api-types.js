@@ -489,3 +489,5 @@ ${clientRouteTypeMetadata
 }
 
 generateTypes();
+
+require('../music/generate-contract.cjs');

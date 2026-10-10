@@ -1,0 +1,160 @@
+p1_music:
+  displayName: Music
+  description: Create asynchronous GPU jobs to separate vocals, transcribe lyrics,
+    or replace a bounded sung phrase while preserving the original outside the
+    edit. Import local audio first. Inspect capabilities before submitting; poll
+    get_job and retrieve result assets. Lyric edits require listening review;
+    ASR is only diagnostic.
+  categories:
+    - App
+  x_aglit_ai_autoexecute:
+    - capabilities
+    - get_job
+    - get_asset
+  inputSchema:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: capabilities
+        required:
+          - action
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            const: import_audio
+            type: string
+          audio_path:
+            type: string
+            minLength: 1
+        required:
+          - action
+          - audio_path
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: separate
+          asset_id:
+            type: string
+            minLength: 1
+            maxLength: 200
+          idempotency_key:
+            type: string
+            minLength: 1
+            maxLength: 200
+        required:
+          - action
+          - asset_id
+          - idempotency_key
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: transcribe_lyrics
+          asset_id:
+            type: string
+            minLength: 1
+            maxLength: 200
+          idempotency_key:
+            type: string
+            minLength: 1
+            maxLength: 200
+        required:
+          - action
+          - asset_id
+          - idempotency_key
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: replace_lyrics
+          asset_id:
+            type: string
+            minLength: 1
+            maxLength: 200
+          idempotency_key:
+            type: string
+            minLength: 1
+            maxLength: 200
+          original_text:
+            type: string
+            minLength: 1
+            maxLength: 500
+          replacement_text:
+            type: string
+            minLength: 1
+            maxLength: 500
+          start_seconds:
+            type: number
+            minimum: 0
+            maximum: 300
+          end_seconds:
+            type: number
+            exclusiveMinimum: 0
+            maximum: 300
+          seed:
+            type: integer
+            minimum: 0
+            maximum: 2147483647
+        required:
+          - action
+          - asset_id
+          - idempotency_key
+          - original_text
+          - replacement_text
+          - start_seconds
+          - end_seconds
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: get_job
+          job_id:
+            type: string
+            minLength: 1
+            maxLength: 200
+        required:
+          - action
+          - job_id
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: cancel_job
+          job_id:
+            type: string
+            minLength: 1
+            maxLength: 200
+        required:
+          - action
+          - job_id
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: get_asset
+          asset_id:
+            type: string
+            minLength: 1
+            maxLength: 200
+        required:
+          - action
+          - asset_id
+    discriminator:
+      propertyName: action
+  outputSchema:
+    type: object
+    description: Job status, capability availability or scoped asset. Audio outputs
+      are lossless WAV. Replacement results include the actual edit bounds and
+      outside-region preservation error.
+    additionalProperties: true

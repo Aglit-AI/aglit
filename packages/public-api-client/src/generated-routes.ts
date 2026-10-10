@@ -234,6 +234,14 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
+  '/users/me/music': {
+    input: components['schemas']['MusicRequest'];
+    output: components['schemas']['MusicResult'];
+  };
+  '/users/me/music/worker': {
+    input: components['schemas']['MusicWorkerRequest'];
+    output: components['schemas']['MusicResult'];
+  };
   '/users/me/opened-chats': {
     input: {} | {
   "chats": components['schemas']['PublicApiOpenedChat'][];
@@ -910,6 +918,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/users/me/music': {
+    pathTemplate: '/users/me/music',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: [],
+  },
+  '/users/me/music/worker': {
+    pathTemplate: '/users/me/music/worker',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: [],
   },
   '/users/me/opened-chats': {
     pathTemplate: '/users/me/opened-chats',

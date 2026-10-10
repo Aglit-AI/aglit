@@ -152,6 +152,11 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       loader: async () => require('./first-party-providers/draw/draw-provider').DrawProvider,
     },
     {
+      key: 'music',
+      matchPaths: ['music'],
+      loader: async () => require('./first-party-providers/music/music-provider').MusicProvider,
+    },
+    {
       key: 'pdf',
       matchPaths: ['pdf'],
       loader: async () => require('./first-party-providers/pdf/pdf-provider').PdfProvider,
@@ -223,6 +228,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     file: 'System',
     draw: 'App',
     image: 'App',
+    music: 'App',
     pdf: 'System',
     modelmanagement: 'System',
     terminal: 'Shell',
