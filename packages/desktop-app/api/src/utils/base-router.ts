@@ -14,6 +14,11 @@ import { container } from 'tsyringe';
 import { csrfMiddleware } from '../middleware/csrf-middleware';
 import { RouteDefinition, RouteRegistry } from './route-registry';
 import { SystemSettingsService } from '../services/system-settings-service';
+import {
+  readHttpRouteAdmission,
+  readRouteAdmission,
+  RouteAdmissionTimeoutError,
+} from './route-admission';
 
 export type RouterMode = 'rest' | 'ipc' | 'both';
 
@@ -138,6 +143,7 @@ export class BaseRouter {
               }
             }
 
+            if (req.aborted || res.destroyed || res.writableEnded) return;
             await handler(req, res);
           } catch (error) {
             console.error(`Stream ${method} ${path} error:`, error);
@@ -156,6 +162,7 @@ export class BaseRouter {
             if (routeShouldProxy && (await this.proxyToVmIfNeeded(req, res))) {
               return;
             }
+            if (req.aborted || res.destroyed || res.writableEnded) return;
             await handler(req, res);
           } catch (error) {
             console.error(`${method} ${path} error:`, error);
@@ -629,7 +636,7 @@ export class BaseRouter {
       }
 
       const systemSettingsService = container.resolve<SystemSettingsService>(SystemSettingsService);
-      const settings = await systemSettingsService.getSettings();
+      const settings = await readRouteAdmission(() => systemSettingsService.getSettings());
       if (settings.runInVirtualMachine !== true) {
         return { handled: false };
       }
@@ -779,7 +786,10 @@ export class BaseRouter {
       }
 
       const systemSettingsService = container.resolve<SystemSettingsService>(SystemSettingsService);
-      const settings = await systemSettingsService.getSettings();
+      const settings = await readHttpRouteAdmission(req, res, () =>
+        systemSettingsService.getSettings()
+      );
+      if (req.aborted || res.destroyed || res.writableEnded) return true;
       if (settings.runInVirtualMachine !== true) {
         return false;
       }
@@ -854,11 +864,14 @@ export class BaseRouter {
 
       return true;
     } catch (error) {
+      if (req.aborted || res.destroyed || res.writableEnded) return true;
       console.error('❌ [BaseRouter] VM proxy attempt failed:', error);
       res.status(502).json({
         success: false,
         error:
-          'Unable to reach the VM agent. Ensure the VM is running with the Aglit AI desktop app active, then try again.',
+          error instanceof RouteAdmissionTimeoutError
+            ? error.message
+            : 'Unable to reach the VM agent. Ensure the VM is running with the Aglit AI desktop app active, then try again.',
       });
       return true;
     }
