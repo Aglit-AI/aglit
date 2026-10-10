@@ -28,7 +28,8 @@ export function useRestoredDockChatState(
   });
   const [restoredAccount, setRestoredAccount] = useState<string | null>(null);
   const [refreshEpoch, setRefreshEpoch] = useState(0);
-  const [queue] = useState(() => new IdentityBoundedQueue(1));
+  const [queue] = useState(() => new IdentityBoundedQueue(2));
+  const deviceRequests = useRef(new Map<string, Promise<void>>());
   const generation = useRef(0);
   const checked = useRef({ account: accountScopeKey, epoch: 0, keys: new Set<string>() });
   const accountRef = useRef(accountScopeKey);
@@ -126,64 +127,80 @@ export function useRestoredDockChatState(
           })
         )
     );
+    const publish = () => {
+      const next = {
+        account: accountScopeKey,
+        keys: [...identities].filter(key => keys.has(key)),
+      };
+      verifiedRef.current = next;
+      setVerified(next);
+    };
     void (async () => {
-      for (const chat of missing) {
-        if (cancelled || accountRef.current !== accountScopeKey) break;
-        const key = miniChatIdentityKey(chat);
-        try {
-          const result = await queue.run(
-            JSON.stringify([accountScopeKey, key, requestGeneration]),
-            () =>
-              cancelled || accountRef.current !== accountScopeKey
-                ? Promise.resolve(null)
-                : getRuntimeAPI().getChat(
-                    chat.sessionId,
-                    chat.agentId,
-                    { includeMessages: false, includeToolExecutions: false },
-                    chat.deviceId,
-                    { revalidateAuthorization: true }
-                  )
-          );
-          if (cancelled || accountRef.current !== accountScopeKey) break;
-          if (!result || result.success === false) {
+      await Promise.all(missing.map(chat => {
+        // Wait outside the global queue so one device's saved windows cannot
+        // occupy both lanes. Keep tails across effects while old reads finish.
+        const deviceKey = chat.deviceId!;
+        const previous = deviceRequests.current.get(deviceKey) ?? Promise.resolve();
+        const request = previous.then(async () => {
+          if (cancelled || accountRef.current !== accountScopeKey) return;
+          const key = miniChatIdentityKey(chat);
+          try {
+            const result = await queue.run(
+              JSON.stringify([accountScopeKey, key, requestGeneration]),
+              () =>
+                cancelled || accountRef.current !== accountScopeKey
+                  ? Promise.resolve(null)
+                  : getRuntimeAPI().getChat(
+                      chat.sessionId,
+                      chat.agentId,
+                      { includeMessages: false, includeToolExecutions: false },
+                      chat.deviceId,
+                      { revalidateAuthorization: true }
+                    )
+            );
+            if (cancelled || accountRef.current !== accountScopeKey) return;
+            if (!result || result.success === false) {
+              checkedKeys.add(key);
+              revoke(key);
+              return;
+            }
+            const conversation = (result.conversation ?? result.chat) as
+              | SessionConversation
+              | undefined;
+            const context = conversation?.sessionContext as Record<string, unknown> | undefined;
+            if (
+              !conversation ||
+              conversation.id !== chat.sessionId ||
+              conversation.agentId !== chat.agentId ||
+              (context?.deviceId && context.deviceId !== chat.deviceId)
+            ) {
+              checkedKeys.add(key);
+              revoke(key);
+              return;
+            }
+            keys.add(key);
             checkedKeys.add(key);
-            revoke(key);
-            continue;
-          }
-          const conversation = (result.conversation ?? result.chat) as
-            | SessionConversation
-            | undefined;
-          const context = conversation?.sessionContext as Record<string, unknown> | undefined;
-          if (
-            !conversation ||
-            conversation.id !== chat.sessionId ||
-            conversation.agentId !== chat.agentId ||
-            (context?.deviceId && context.deviceId !== chat.deviceId)
-          ) {
+            // Publish each authenticated identity in saved layout order without
+            // waiting for another device. The dock reserves pending positions.
+            publish();
+          } catch {
+            if (cancelled || accountRef.current !== accountScopeKey) return;
             checkedKeys.add(key);
+            // Saved descriptors are layout only. Failed reads never grant or retain visibility.
             revoke(key);
-            continue;
           }
-          keys.add(key);
-          checkedKeys.add(key);
-          // Publish each authenticated identity without waiting for another
-          // employee's slow request. The dock reserves pending layout positions.
-          const next = { account: accountScopeKey, keys: [...keys] };
-          verifiedRef.current = next;
-          setVerified(next);
-        } catch {
-          if (cancelled || accountRef.current !== accountScopeKey) break;
-          checkedKeys.add(key);
-          // Saved descriptors are layout only. Failed reads never grant or retain visibility.
-          revoke(key);
-        }
-      }
+        }).finally(() => {
+          if (deviceRequests.current.get(deviceKey) === request) {
+            deviceRequests.current.delete(deviceKey);
+          }
+        });
+        deviceRequests.current.set(deviceKey, request);
+        return request;
+      }));
       if (!cancelled && accountRef.current === accountScopeKey) {
         // These grants remain in memory and are reset on credential changes.
         keys.forEach(key => checkedKeys.add(key));
-        const next = { account: accountScopeKey, keys: [...keys] };
-        verifiedRef.current = next;
-        setVerified(next);
+        publish();
         setRestoredAccount(accountScopeKey);
       }
     })();
