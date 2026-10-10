@@ -781,8 +781,15 @@ if [[ "$RUNTIME_TARGET" == "host" ]]; then
   HOST_RUNTIME_ARG_JSON="$(
     node -e 'const args = process.argv.slice(1); process.stdout.write(JSON.stringify(args));' -- "${host_runtime_args[@]}"
   )"
-  HOST_RUNTIME_ARG_JSON_B64="$(printf '%s' "$HOST_RUNTIME_ARG_JSON" | base64 | tr -d '\n')"
-  run_timed "run-host-runtime-installer" "${SSH_CMD[@]}" "powershell -NoProfile -Command \"\$json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$(printf '%s' "$HOST_RUNTIME_ARG_JSON_B64")')); \$argList = ConvertFrom-Json \$json; & powershell.exe @argList; exit \$LASTEXITCODE\""
+  # Keep the SSH command below cmd.exe's limit as the reviewed roster/resource
+  # configuration grows. The file stays in the runtime user's private profile
+  # and is removed by PowerShell even when installation returns failure.
+  HOST_RUNTIME_ARGS_PATH="${REMOTE_HOME_WINDOWS}\\managed-runtime-arguments-${RUN_ID}.json"
+  HOST_RUNTIME_ARGS_PS="$(powershell_single_quote "$HOST_RUNTIME_ARGS_PATH")"
+  printf '%s' "$HOST_RUNTIME_ARG_JSON" > "$LOCAL_CONFIG_PATH"
+  chmod 600 "$LOCAL_CONFIG_PATH"
+  run_timed "upload-host-runtime-arguments" run_scp "$LOCAL_CONFIG_PATH" "${SSH_HOST}:$(to_scp_remote_path "$HOST_RUNTIME_ARGS_PATH")"
+  run_timed "run-host-runtime-installer" "${SSH_CMD[@]}" "powershell -NoProfile -Command \"\$result = 1; try { \$argList = Get-Content -LiteralPath $HOST_RUNTIME_ARGS_PS -Raw | ConvertFrom-Json; & powershell.exe @argList; \$result = \$LASTEXITCODE } finally { Remove-Item -LiteralPath $HOST_RUNTIME_ARGS_PS -Force -ErrorAction SilentlyContinue }; exit \$result\""
   if [[ -n "$MANAGED_DEVICE_ID" ]]; then
     if ! public_remote_access_health_ready "$MANAGED_DEVICE_ID"; then
       echo "Managed Windows public alias did not become healthy for host runtime $MANAGED_DEVICE_ID." >&2
