@@ -305,6 +305,12 @@ $settings.settings | Add-Member -NotePropertyName enableAnywhereAccess -NoteProp
 [IO.File]::WriteAllText($settingsPath, ($settings | ConvertTo-Json -Depth 32), (New-Object Text.UTF8Encoding($false)))
 
 $startupPowerShell = @"
+`$userPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
+if (`$userPath) { `$env:PATH = `$userPath + ';' + `$env:PATH }
+foreach (`$name in @('AGLIT_CODEX_SIGNED_PROXY_BIN', 'AGLIT_REAL_CODEX', 'AGLIT_PROXY_DUMMY_TOKEN')) {
+  `$value = [Environment]::GetEnvironmentVariable(`$name, 'User')
+  if (`$value) { [Environment]::SetEnvironmentVariable(`$name, `$value, 'Process') }
+}
 `$env:NODE_ENV = 'production'
 `$env:AGLIT_RUNTIME_MODE = 'production'
 `$env:AGLIT_IS_PACKAGED = '1'
