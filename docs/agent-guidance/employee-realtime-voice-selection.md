@@ -30,7 +30,13 @@ choose No team override to persist null. Closing or switching teams discards uns
 aborted read/write responses do not update the unmounted control. Save errors preserve the draft.
 The UI uses the generated client and does not write employee settings or version history.
 
-Team preference forwarding remains unfinished, so this source setting does not yet change calls.
+The shared chat resolves the saved team preference through the authenticated generated client on
+each new call, before browser microphone ownership or the native bridge. Source-managed employee
+configuration and explicit employee realtime/supported TTS choices take precedence. Otherwise a
+named team voice overrides configured gender/legacy defaults; null preserves the existing defaults.
+Team IDs route the read and grant no access. Failed reads and unsupported saved voices reject the
+start before capture. Stop, unmount, changed chat/configuration and duplicate starts discard pending
+results. Existing calls keep their selected voice until reconnect; no employee settings/history are written.
 Direct fixtures exercise the real HTTP handler, private
 RPC and state methods using in-memory storage and an authenticated-principal seam; they do not prove
 real consolidated authentication, live storage, 390px product rendering or gateway audio acceptance.
@@ -64,7 +70,7 @@ option; they are never silently replaced. Unsupported values cannot be saved by 
 
 Managed/source-owned employees retain the existing read-only policy in both UI and backend.
 This panel does not create team-level persistence or override source-managed preferences.
-Team-default editing source is described above; preference forwarding, actual responsive product
+Team-default editing and forwarding source are described above; actual responsive product
 proof and authenticated audio/gender acceptance remain unfinished. Named catalog options do not prove audible
 provider support or a gender assessment.
 
