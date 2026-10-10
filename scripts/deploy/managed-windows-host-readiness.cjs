@@ -81,14 +81,22 @@ function configure(resourcesRoot, config) {
   }
   payload(resourcesRoot, config);
 }
-async function nativeComponents(resourcesRoot) {
+async function nativeComponents(resourcesRoot, baselineRoot) {
   const unpacked = path.join(resourcesRoot, 'app.asar.unpacked');
+  const nativePackage = name => {
+    const incoming = path.join(unpacked, 'node_modules', name);
+    // Fast deltas deliberately omit unchanged native packages. Only an absent
+    // package may use the identity-verified installed baseline; damaged incoming
+    // packages must fail rather than being masked by that baseline.
+    return !fs.existsSync(incoming) && baselineRoot
+      ? path.join(baselineRoot, 'app.asar.unpacked', 'node_modules', name) : incoming;
+  };
   try {
-    const Sqlite = require(path.join(unpacked, 'node_modules', 'better-sqlite3'));
+    const Sqlite = require(nativePackage('better-sqlite3'));
     const db = new Sqlite(':memory:');
     try { if (db.prepare('SELECT 1 AS ready').get().ready !== 1) throw new Error('SQLite result mismatch'); }
     finally { db.close(); }
-    const pty = require(path.join(unpacked, 'node_modules', 'node-pty'));
+    const pty = require(nativePackage('node-pty'));
     await new Promise((resolve, reject) => {
       const child = pty.spawn('cmd.exe', ['/d', '/c', 'echo AGLIT_BOOTSTRAP_PTY_READY'], { cols: 80, rows: 24, env: process.env });
       let output = '';
@@ -96,8 +104,8 @@ async function nativeComponents(resourcesRoot) {
       child.onData(data => { output = (output + data).slice(-512); });
       child.onExit(event => { clearTimeout(timer); event.exitCode === 0 && output.includes('AGLIT_BOOTSTRAP_PTY_READY') ? resolve() : reject(new Error('ConPTY failed')); });
     });
-  } catch {
-    fail('native_components_not_ready', 'Bundled Node must load SQLite and run ConPTY. Check the complete app payload and Microsoft-signed VC++ x64 runtime before installing or launching.');
+  } catch (error) {
+    fail('native_components_not_ready', `Bundled Node must load SQLite and run ConPTY. Check the payload/native baseline and Microsoft-signed VC++ x64 runtime: ${String(error?.message || error).slice(0, 800)}`);
   }
 }
 async function runtime(resourcesRoot, config) {
@@ -164,7 +172,7 @@ async function runtime(resourcesRoot, config) {
 }
 async function main() {
   const [phase, first, second, third] = process.argv.slice(2);
-  if (process.argv.length !== (phase === 'configuration' ? 6 : 5)) fail('invalid_arguments', 'Unexpected or missing readiness arguments.');
+  if (process.argv.length !== (phase === 'configuration' || (phase === 'payload' && third) ? 6 : 5)) fail('invalid_arguments', 'Unexpected or missing readiness arguments.');
   if (phase === 'configuration') {
     const catalogPath = path.join(path.dirname(first), 'registered-device-catalog.json');
     const config = configuration(read(first), read(second), third, read(catalogPath));
@@ -178,7 +186,7 @@ async function main() {
     const report = await runtime(first, config); console.log(JSON.stringify(report)); process.exitCode = report.status === 'blocked' ? 1 : 0;
   } else {
     if (phase === 'configure') configure(first, config); else payload(first, config);
-    if (phase === 'payload') { installedIdentity(config, false); await nativeComponents(first); }
+    if (phase === 'payload') { installedIdentity(config, Boolean(third)); await nativeComponents(first, third); }
     console.log(JSON.stringify({ status: phase === 'configure' ? 'workspace-configured' : 'payload-verified', deviceId: config.deviceId, team: config.teamName }));
   }
 }

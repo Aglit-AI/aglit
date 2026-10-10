@@ -253,7 +253,9 @@ if (-not (Test-Path -LiteralPath $validationNode)) { $validationNode = Join-Path
 if (-not (Test-Path -LiteralPath $validationNode) -or -not (Test-Path -LiteralPath $RuntimeReadinessScriptPath)) {
   throw 'Bundled Node and the managed readiness helper are required before installation.'
 }
-& $validationNode $RuntimeReadinessScriptPath payload $incomingResources $ManagedRuntimeConfigurationBase64
+$payloadValidationArgs = @($RuntimeReadinessScriptPath, 'payload', $incomingResources, $ManagedRuntimeConfigurationBase64)
+if ($UnpackedRuntimeOnly) { $payloadValidationArgs += $resourcesRoot }
+& $validationNode @payloadValidationArgs
 if ($LASTEXITCODE -ne 0) { throw 'Workspace/team payload validation failed; existing runtime preserved.' }
 
 Stop-AglitRuntime
