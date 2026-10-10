@@ -64,6 +64,7 @@ export {
 } from './managed-device-viewer-access';
 import {
   normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries,
+  isManagedNativeWindowsRuntime,
   type ManagedDeviceRegistryEntry,
 } from '../managed-device-registry-types';
 import { buildManagedDeviceAgentEmailBoxes } from '../managed-device-email-boxes';
@@ -195,7 +196,7 @@ const MANAGED_DEVICE_REGISTRY_BY_ID = new Map(
   ).map(entry => [entry.deviceId!.trim(), entry])
 );
 
-const isHostRuntimeTarget = (value: unknown): boolean => {
+const isHiddenHostRuntimeTarget = (value: unknown): boolean => {
   if (!value || typeof value !== 'object') {
     return false;
   }
@@ -204,7 +205,7 @@ const isHostRuntimeTarget = (value: unknown): boolean => {
   const registryEntry = deviceId ? MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId) : undefined;
   // Registry placement wins over a stale stored host flag.
   if (registryEntry) {
-    return registryEntry.runtimeTarget === 'host';
+    return registryEntry.runtimeTarget === 'host' && !isManagedNativeWindowsRuntime(registryEntry);
   }
   return record.runtimeTarget === 'host';
 };
@@ -618,7 +619,7 @@ const loadManagedRegistryDeviceForViewer = async (
   if (!entry || entry.remoteAccess?.enabled === false) {
     return null;
   }
-  if (entry.runtimeTarget === 'host') {
+  if (entry.runtimeTarget === 'host' && !isManagedNativeWindowsRuntime(entry)) {
     return null;
   }
 
@@ -1385,7 +1386,7 @@ const scopedRemoteDeviceToDeviceRegistration = (
     device.deviceId,
     device.managedByRegistry
   );
-  if (isHostRuntimeTarget(device) || registryMetadata?.runtimeTarget === 'host') {
+  if (isHiddenHostRuntimeTarget(device)) {
     return null;
   }
   const registryOwnsRuntimeTarget = MANAGED_DEVICE_REGISTRY_BY_ID.has(device.deviceId.trim());
@@ -1827,7 +1828,7 @@ const orderDevicesByHealthAndRecency = <T extends DeviceRegistration>(
 ): T[] => {
   const now = Date.now();
   return devices
-    .filter(device => !isHostRuntimeTarget(device))
+    .filter(device => !isHiddenHostRuntimeTarget(device))
     .sort((left, right) => {
       const leftHealthy = isRemoteDeviceHealthy(left, now);
       const rightHealthy = isRemoteDeviceHealthy(right, now);
@@ -1857,7 +1858,7 @@ const mergeDeviceRegistrationMetadata = <T extends DeviceRegistration>(previous:
 const mergeUniqueDevicesById = <T extends DeviceRegistration>(devices: readonly T[]): T[] => {
   const byDeviceId = new Map<string, T>();
   for (const device of devices) {
-    if (isHostRuntimeTarget(device)) {
+    if (isHiddenHostRuntimeTarget(device)) {
       continue;
     }
     const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
@@ -4336,7 +4337,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
   });
   if (
     directPinnedDevice &&
-    !isHostRuntimeTarget(directPinnedDevice) &&
+    !isHiddenHostRuntimeTarget(directPinnedDevice) &&
     (!sharedOwnerUserId || sharedOwnerUserId === userId)
   ) {
     infoLog('[RemoteChatProxy] Requested device tunnel selection', {
@@ -4377,7 +4378,7 @@ const resolveTunnelRegistrationForRequestedDevice = async (
     if (
       directPinnedDevice &&
       directPinnedDevice.enabled !== false &&
-      !isHostRuntimeTarget(directPinnedDevice)
+      !isHiddenHostRuntimeTarget(directPinnedDevice)
     ) {
       candidateDevices.push(directPinnedDevice);
     }

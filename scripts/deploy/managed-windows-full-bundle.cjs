@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 const receiptName = 'managed-full-windows-app.json';
 const buildPath = 'resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json';
 const requiredFiles = [
-  'Aglit AI.exe', 'chrome_elf.dll', 'ffmpeg.dll', 'icudtl.dat', 'resources.pak',
+  'Aglit AI.exe', 'ffmpeg.dll', 'icudtl.dat', 'resources.pak',
   'd3dcompiler_47.dll', 'libEGL.dll', 'libGLESv2.dll', 'v8_context_snapshot.bin',
   'chrome_100_percent.pak', 'chrome_200_percent.pak', 'locales/en-US.pak',
   'resources/app.asar', buildPath,
