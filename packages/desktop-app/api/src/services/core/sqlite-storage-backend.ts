@@ -29,7 +29,7 @@ type BackendDiagnostics = {
 
 // Same physical CJS module already packaged beside the storage worker.
 const createBackendDiagnostics = require('./sqlite-storage-diagnostics.cjs')
-  .createBackendDiagnostics as () => BackendDiagnostics;
+  .createBackendDiagnostics as (options: { logDirectory: () => string }) => BackendDiagnostics;
 
 type PendingRequest = {
   resolve: (value: unknown) => void;
@@ -161,7 +161,9 @@ const resolveStorageWorkerPath = (): string => {
 
 export class SqliteStorageBackend {
   private readonly worker: Worker;
-  private readonly diagnostics = createBackendDiagnostics();
+  private readonly diagnostics = createBackendDiagnostics({
+    logDirectory: () => PathManager.getHelperLogDirectory(),
+  });
   private readonly pending = new Map<number, PendingRequest>();
   // Share only unfinished reads, never completed values. Other runtimes can write the same WAL
   // database, so a time-based cache here would hide their updates (including access revocation).
