@@ -76,7 +76,8 @@ $defs:
         type: array
         items:
           type: string
-        description: "Array of todo names to add. Complete each with evidence matching its claimed outcome: inspected product images for UI changes, actual PR state or check output, or the inspected original file for reading. Before completing UI work, inspect the actual design and exact phone-size proof. Fix poor layout, spacing, legibility or clipping within task scope, recapture and inspect again. File reading does not require a screenshot. Never use the completion call's own ID or a status receipt. For agent-generated names, use 3-7 concise words (preferably <=50 characters), start with an imperative verb, and name one observable outcome. Preserve an exact name explicitly supplied by the user."
+        description: >-
+          Array of todo names. For coding work, name useful outcomes rather than source reads or status updates. For a UI or visible bug fix, exercise the original failing case in the tested app and attach a real screenshot or short recording of the changed component and resulting state. Inspect that exact capture at about 390px wide; correct poor design or framing and recapture. For a nonvisual bug, show actual reproducer or regression output. Files are appropriate for reading/review. Explicitly call p1_todo action="mark_done" when a verified outcome is finished, before the final reply; leave blocked or unverified work open. For agent-generated names, use 3-7 concise words (preferably <=50 characters), start with an imperative verb, and name one observable outcome. Preserve an exact name explicitly supplied by the user.
         minItems: 1
     required:
       - action
@@ -95,7 +96,8 @@ $defs:
         description: ID of the todo to mark.
       proof:
         type: object
-        description: Required completion evidence. Supply exactly one inspected file/image reference or an earlier successful source tool execution ID that proves the claimed result; a notification image is derived automatically. Before completing UI work, inspect the actual design and exact image at about 390px wide. Fix poor layout, spacing, legibility or clipping within task scope, recapture and inspect again. Show the changed component with identifying context and readable result text. For reading, use the original file and cite the relevant passage; no screenshot is required. Never reference this completion execution, another todo execution, or a task-status receipt.
+        description: >-
+          Required evidence of this todo's verified outcome. Supply exactly one inspected file/image reference or earlier successful source tool execution ID from this session. UI or visible bug fixes require a real capture of the changed component and resulting state after exercising the original failing case in the tested app; source files, diffs and PR receipts do not establish a UI fix. Inspect the exact capture at about 390px wide, correct poor design or framing and recapture. Caption the tested environment, action and observed result. Nonvisual bugs need actual reproducer or regression output. Reading/review uses the original file and relevant passage; no screenshot is required. A notification preview is derived automatically. Never reference this completion execution, another todo execution, or a task-status receipt. Keep blocked or unverified outcomes open.
         oneOf:
           - required:
               - filePath
@@ -109,7 +111,7 @@ $defs:
           filePath:
             type: string
             minLength: 1
-            description: Preferred evidence input. Exact absolute path of an existing file you inspected. Attach the inspected original for reading, or the actual outcome image for UI work. Inspect the same image that will be attached at phone width, preserving identifying context and readable result text. A stable copy and iPhone notification preview are saved automatically; reading does not require an image conversion. Supply filePath or assetUri, not both.
+            description: Preferred evidence input. Exact absolute path of the inspected original file for reading/review, or the actual product screenshot/recording for a UI or visible bug fix. A code file or written success note is not visual proof of fixed behavior. Inspect the exact capture at phone width with identifying context and readable result text. A stable copy and notification preview are saved automatically. Supply filePath or assetUri, not both.
           assetUri:
             type: string
             minLength: 1

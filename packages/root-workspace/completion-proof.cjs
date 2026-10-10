@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const directory = path.join(__dirname, 'skills/completion-proof');
 const procedures = [
-  ['phone_v2', 'Phone-focused proof v2', 'Recommended task-specific proof selection for phone viewing.', 'proof-guidance-v2-phone.md'],
+  ['phone_v2', 'Phone-focused proof v2', 'Preserved baseline for task-specific proof selection for phone viewing.', 'proof-guidance-v2-phone.md'],
   ['minimal_v1', 'Minimal proof v1', 'Preserved control for comparing proof guidance.', 'proof-guidance-v1-minimal.md'],
   ['evolve_skills', 'Evolve skills through real tasks', 'Compare a small candidate and encourage useful improvements through standups.', 'skill-experiments.md'],
   ['results_20261009', 'Real-chat proof results 2026-10-09', 'Six inspection trials, actual outcomes and remaining acceptance gaps.', 'proof-experiment-2026-10-09.md'],
@@ -17,6 +17,7 @@ const procedures = [
   ['task_results_20261010', 'Real task-type proof results', 'Inspected PR, check and reading iterations with explicit acceptance limits.', 'proof-experiment-2026-10-10-task-types.md'],
   ['actionable_followup_v8', 'Actionable todo follow-up v8', 'Advance executable original work; preserve blocked acceptance and verify persisted completion.', 'proof-follow-up-v8.md'],
   ['design_review_v9', 'Inspect, improve and recapture v9', 'Review actual UI design and exact phone proof, then fix and inspect again before completion.', 'proof-review-loop-v9.md'],
+  ['actual_result_v10', 'Actual result and explicit completion v10', 'Exercise fixed UI/bug behavior, inspect the real capture and explicitly mark verified todos done.', 'proof-guidance-v10-actual-result.md'],
 ];
 // Native skill materialization writes actions/<index>.md. Keep the packaged
 // canonical Markdown readable both in the checkout and in that runtime layout.
