@@ -1,0 +1,88 @@
+# Customer Mac installer release
+
+The public web entry is `/download`. It reads authenticated customer-release
+metadata and `customer-installer.json` through `/api/users/me/desktop/customer-releases/mac`.
+The download button appears only when the customer manifest matches the release
+version, exact DMG name, byte size and content type. Old desktop installers and
+managed runtime payloads without this manifest remain unavailable on this page.
+Authentication failures offer the existing sign-in flow with a return to download.
+
+## Production app handoff
+
+Host composition must provide a production, signed and notarized Apple silicon
+`.app` with bundle ID `ai.aglit.customer-host`. Its version must match the release.
+The signed bundle must contain `Contents/Resources/customer-host-entry.json`,
+validated by `scripts/deploy/customer-host-entry.schema.json`. This build-time
+attestation records frozen source, default-off guest/Anywhere Access, no managed
+identity and mounted owner lease/session revocation/protected account adapters.
+It grants no runtime authority and does not replace source review, security scans
+or physical owner authentication and installation acceptance.
+
+## Package without publishing
+
+From a clean, committed isolated release checkout:
+
+```sh
+node scripts/deploy/package-customer-mac.cjs --verify-only \
+  --app /path/to/Aglit.Customer.app --version 5.0.82 --source <frozen-40-character-commit>
+
+node scripts/deploy/package-customer-mac.cjs \
+  --app /path/to/Aglit.Customer.app --version 5.0.82 --source <frozen-40-character-commit> \
+  --output /path/to/new/versioned-output \
+  --identity 'Developer ID Application: <configured signer>' \
+  --notary-profile <existing-keychain-profile>
+```
+
+Use the actual reviewed app version and source, not these example values.
+The packaging command automatically takes the existing shared heavy-build lease
+with a bounded one-minute admission wait. It verifies app signature, hardened
+runtime, Gatekeeper and stapled notarization; stages a private copy; signs and
+notarizes its DMG; and emits ZIP, ZIP blockmap, `latest-mac.yml`, SHA256SUMS and
+`customer-installer.json`. It never copies signing credentials, installs, launches
+or publishes. No managed payload or unsigned development shell passes its bundle
+and entry checks. Borrowed dependency locations must be configured explicitly in
+the release environment; do not mutate another checkout's dependencies.
+
+## Publish and verify
+
+Keep existing packaged security/native/OAuth smoke gates and source protections.
+After those gates and actual physical download/open/install acceptance, the sole
+publisher uploads the complete versioned artifact set to the separate private R2
+customer namespace `desktop/customer-releases/mac`. The feed owner supplies the
+reviewed feed commit before upload. The metadata response contains asset entries
+and a `tagName`; manifests are fetched as assets, not embedded in metadata.
+Asset routes are pinned to `/versions/<tagName>/assets/<assetName>`. R2 stores
+immutable bytes at `desktop/customer-releases/mac/versions/<tagName>/assets/`
+and a `latest.json` pointer in the customer prefix. Promote its customer latest pointer
+only after verifying the immutable artifact bytes and manifest.
+The customer publisher uses the existing Cloudflare credential resolver and shared
+release lease. It rejects existing version objects, incomplete or changed checksums,
+symlinks and invalid manifests before upload. It uploads serially in bounded chunks,
+reads back every object, and writes only the customer latest pointer after all bytes
+match. No fleet object is written. After the physical acceptance gates, run:
+
+```sh
+node scripts/deploy/publish-customer-mac.cjs \
+  --app <reviewed-notarized-customer-app> --release-dir <packaged-output> \
+  --version <actual-version> --source <frozen-40-character-commit> \
+  --publish customer-r2
+```
+
+This is a consequential publication command, not a readiness check. A partial upload
+fails closed; inspect its original receipt instead of blindly retrying or overwriting
+the immutable version. Local source fixtures validate storage behavior only and do
+not prove a signed or published installer.
+The customer-host bundle ID differs from the installed legacy desktop bundle.
+Do not promote its `latest-mac.yml` into the legacy desktop/fleet updater feed;
+never write under the legacy `desktop/releases/mac` prefix. The customer feed has
+no GitHub or legacy fallback. A separate GitHub destination requires its own
+verified authorization and configured credentials. The current legacy feed serves
+5.0.81 assets; those bytes do not prove customer readiness.
+
+Check authenticated metadata includes the exact DMG and customer manifest, with
+DMG content type `application/x-apple-diskimage` and matching size. Download the
+published bytes and verify SHA-256; inspect `/download`, sign-in return, actual
+disk-image open/install and fresh owner startup. A source preview, signed bundle,
+published artifact, reachable download and installed product are separate gates.
+Windows and Intel Mac remain unavailable until their own artifacts and physical
+acceptance exist.

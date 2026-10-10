@@ -259,6 +259,45 @@ components:
             Exact target pointer events were dispatched; visible outcome requires a subsequent
             inspected capture.
 
+    CustomerHostSessionRequest:
+      description: Closed customer native session ingress. IDs select canonical records; they grant no authority.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action, agent_id, session_id]
+          properties:
+            action: { type: string, enum: [approve] }
+            agent_id: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+            session_id: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        - type: object
+          additionalProperties: false
+          required: [action, lease_id, request]
+          properties:
+            action: { type: string, enum: [execute] }
+            lease_id: { type: string, format: uuid }
+            request: { $ref: '#/components/schemas/LocalHostShellTargetRequest' }
+    CustomerHostSessionLease:
+      type: object
+      additionalProperties: false
+      required: [lease_id, expires_at, agent_id, scope]
+      properties:
+        lease_id: { type: string, format: uuid }
+        expires_at: { type: integer }
+        agent_id: { type: string }
+        scope:
+          type: object
+          additionalProperties: false
+          required: [host_binding, task_id, session_id, owner_id, owner_email, approved_build_sha256, approved_config_sha256, issued_at, expires_at]
+          properties:
+            host_binding: { type: string }
+            task_id: { type: string }
+            session_id: { type: string }
+            owner_id: { type: string }
+            owner_email: { type: string, format: email }
+            approved_build_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+            approved_config_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+            issued_at: { type: integer }
+            expires_at: { type: integer }
     LocalHostShellMetadata:
       type: object
       additionalProperties: false
@@ -1418,6 +1457,41 @@ components:
 # =============================================================================
 
 paths:
+  /local-host-session:
+    post:
+      operationId: controlCustomerHostSession
+      tags: [Auth]
+      summary: Approve or control an authenticated customer native setup session
+      description:
+        Mounted only in the packaged unmanaged physical Mac customer entry. Requires private
+        local SDK and persisted owner OAuth, loopback ingress and an active canonical session
+        requested by that owner. Approval requires a native individual confirmation of the
+        installed build and fixed setup capability scope. Five-minute nonrenewing leases are
+        revoked on terminal state, account loss and shutdown. No VM, inference or publishing
+        authority is granted. Missing native callbacks fail closed.
+      security:
+        - localSdk: []
+          oauth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerHostSessionRequest' }
+      responses:
+        '200':
+          description: Explicit native approval lease or owned target result
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/CustomerHostSessionLease' }
+                  - { $ref: '#/components/schemas/LocalHostShellTargetResult' }
+        '400': { description: Unknown or invalid input }
+        '401': { description: Missing live persisted OAuth owner or SDK authority }
+        '403': { description: Denied confirmation, owner mismatch or terminal session }
+        '404': { description: Expired lease or unknown target }
+        '409': { description: Another confirmation is pending }
+        '503': { description: Native customer binding unavailable }
   /local-host-shell/target:
     post:
       operationId: controlLocalHostShellTarget

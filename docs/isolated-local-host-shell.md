@@ -1,6 +1,74 @@
 # Isolated physical Mac setup shell
 
-AGLI-2564 adds a separate, held Electron entry. It is never imported by the
+## Installed customer host session
+
+The production customer entry now mounts `electron/customer-host-session.ts`
+from the existing `electron/main.ts` service composition. It uses the installed
+private `Aglit Customer Host` profile, canonical chat/task storage, and a separate sandboxed setup window;
+it does not import or launch the development shell described below. Packaged
+unmanaged macOS is required; managed, guest and unpackaged entries do not mount
+the ingress. The signed app's `ai.aglit.customer-host` bundle identity selects
+this dedicated OS profile before shared storage initializes. Inherited runtime
+profile/SDK/device overrides, symlinks and nonprivate directories deny startup;
+the customer app never opens the existing managed or regular Aglit profile.
+SDK config readers and writers share the private profile's `ipc/sdk-ipc.json`;
+the IPC directory and both config overrides are pinned before SDK startup and
+checked again during live host authorization.
+Native-only composition loads lazily, preserving pure Node and managed entries.
+A bounded native hardware probe rejects VirtualMac before any
+confirmation or window allocation.
+
+`POST /local-host-session` is declared in the Runtime API OpenAPI schema with
+both `localSdk` and `oauth` security. Loopback transport, the exact persisted
+OAuth login and its active account index are required; signed worker email,
+IDs, roles or caller approval flags cannot grant authority. Closed request
+unions accept `approve` with routing agent/session IDs, or `execute` with an
+opaque lease and the existing closed native target operation. The task linked
+by the canonical conversation must be active and requested by the OAuth owner.
+Canonical terminal state and in-memory user cancellation both deny access.
+
+Approval requires an individual native Allow/Deny confirmation. It reviews the
+owner, task, session, installed `app.asar` SHA-256 and fixed setup-scope digest,
+and writes a canonical chat audit before issuing a nonrenewing five-minute
+lease. A delayed confirmation cannot extend the expiry; Stop while confirmation
+is pending prevents issuance even if the session later resumes. The real archive
+bytes are read through Electron's `original-fs`; changed archive identity/stat
+requires restart and a fresh approval. Build attestations never grant authority.
+
+The lease mounts real open, capture, exact-webContents click and close callbacks
+through `LocalHostShellTargetReceiver`. Each operation checks the original owner
+before and after native work. Foreign caller failures deny that caller and preserve
+the owner's target. The window stays hidden, rejects foreign navigation/new windows,
+and uses the shipped `/setup/local-employee` route. Network access permits only
+fixed local static asset paths and never injects OAuth or SDK credentials. Its
+minimal preload permits only owner-checked main-frame metadata and `/oauth/user`
+reads through IPC. No arbitrary API, launcher, profile, OS window or focus input
+is accepted. Setup capabilities remain held; this lease does not opt into a guest,
+inference, protected account enrollment or Anywhere Access.
+
+Canonical terminal persistence synchronously invalidates leases before writing
+Stop/completed/cancelled state. Cleanup does not delay persistence. Clearing
+terminal state cannot resurrect a lease. Idle leases recheck the account and
+canonical session each second, so sign-out/account changes revoke without another
+tool call; in-flight operations immediately suppress revoked pixels/results.
+Accepted app quit removes the IPC/terminal callbacks and closes owned targets.
+
+The trusted signer integration boundary is `CustomerHostSessionService`, registered
+in the installed main container under that name. `resolveScope(principal, leaseId)`
+returns only the original live `HostControllerSessionScope`; the principal contains
+the persisted owner ID/email and OAuth session ID. Protected inference/account
+grant resolution remains AGLI-2565's separate boundary and must not infer inference
+authority from a setup-window approval.
+
+Packaging must regenerate Runtime API types, include
+`customer-host-session-preload.js` from `build-electron-main.js`, and use the normal
+production main bundle. AGLE-2737 owns the `ai.aglit.customer-host` signed app,
+frozen source/version attestation, checksums and web download publication. The
+development bootstrap below is not the customer installer. Focused fixtures prove
+the mounted route/callback code with simulated native I/O; real customer physical
+hardware, rendered app and guest activation proof remain separate acceptance work.
+
+The development shell uses a separate, held Electron entry. It is never imported by the
 managed `electron/main.ts` and starts no supervisor, guest, inference service,
 provider login, enrollment, tunnel, device registration or publishing process.
 
@@ -102,6 +170,14 @@ owner changes, expired/revoked sessions, foreign targets and disposed receivers
 deny before target effects. Duplicate concurrent opens reuse one owner-bound
 native target. No URL, path, environment, launcher, OS window ID or focus option
 is caller-controlled.
+
+The receiver also validates its closed request contract for direct native callers.
+It rechecks the live owner after asynchronous native creation, capture and input,
+before returning any pixels or success result. Authorization loss detaches the
+owned opaque target before native cleanup, so cleanup failure cannot restore the
+capability. A different owner's request cannot revoke the existing owner's target.
+A fresh authorized open receives a new target ID after revocation. These checks
+do not issue task-scoped host approval or publish a canonical session resource.
 
 Open creates the exact hidden sandboxed shipped setup window. View captures PNG
 from that window's webContents after checking its live owner and exact setup URL.
@@ -257,7 +333,12 @@ backend-approved scope; grants remain private to backend composition.
 lookup, or launch. The authorizer receives opaque backend invocation context,
 not request-supplied IDs or roles, and must resolve a live authenticated owner,
 task/session and explicit reviewed physical-host installation approval. Each
-operation reauthorizes; the first binding cannot change owner, session, host,
+operation checks the original owner's opaque context separately from the caller.
+An unauthenticated, failed or foreign caller cannot revoke the owner's bootstrap
+or registered target. Owner authorization loss still revokes before signing and
+after native work or registration. Explicit disposal during asynchronous
+authorization prevents launch; disposal during native work suppresses its result.
+The first binding cannot change owner, session, host,
 build, config, or extend its lease. Canonical registration happens only after
 the controller validates the real native owner and returns its opaque target.
 Registered callbacks accept only view/click/close for that target and reauthorize
@@ -327,12 +408,18 @@ consolidated-release task coordinates any overlapping canonical tool/session fil
 and reviewed integration. Mike owns the scoped approval/provenance decision.
 The inspected ordinary approval ingress is `routers/remote-access-router.ts`
 (`handleToolApproval`), calling `AgentManagementService.approvePendingTool`.
-`PausedToolService.resolvePendingApproval` persists status/time/message but no
-authenticated approver, task/device binding, approved host installation fingerprint
-or revocation lease. An ordinary approved tool record therefore cannot supply the
-required host-use provenance. Adding that provenance requires an agreed change
-at the canonical authenticated ingress, not a standalone reinterpretation of the
-stored decision. Reviewed integration must supply the missing
+Current `PausedToolService` already persists `ApprovalDecisionActor` for
+authenticated manager decisions, including original requester and delegated
+task/device/session provenance. The consolidated remote middleware also mints
+`authorizedApprovalOversight` after human authentication, canonical session and
+registered-device admission; `chats-router.ts` rechecks the requester and task/chat
+hold and uses native biometric confirmation for an individual approval. These
+existing capabilities must be reused rather than duplicated. They do not bind
+a reviewed physical-host installation, build/config fingerprints, protected
+issuer or finite revocable host-use lease. Generic `approvedExecution`, a manager
+decision actor or a setup draft cannot substitute for that explicit host scope.
+This is an implementation boundary, not a request for generic manager approval.
+Reviewed integration must supply the missing
 canonical ingress rather than trust request IDs, copy managed SDK identity or
 repurpose an employee file-transfer/phone/browser credential. Installation and
 physical proof remain held independently of Google MFA.
@@ -344,7 +431,10 @@ hardware, encryption and canonical principal/publication adapters remain explici
 fixtures; this test does not claim a live registered physical-host resource.
 
 The bridge releases a previously bound child and registration immediately when
-the live resolver denies or fails before dispatch. It also reauthorizes after
+the original owner's live resolver denies or fails before dispatch. Caller
+authorization remains separate so a foreign request cannot cause this cleanup.
+A shortened owner lease takes effect before signing and cannot be renewed by a
+later resolver snapshot. It also reauthorizes after
 asynchronous resource registration, preventing approval revoked during publication
 from returning a target. Cleanup is idempotent. These focused fixture checks do
 not establish installed principal, native UI or supervisor continuity proof.
