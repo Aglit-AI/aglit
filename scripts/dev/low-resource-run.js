@@ -250,6 +250,17 @@ applyAbsoluteLowPriority();
 let childCommand = commandArgs[0];
 let childArgs = commandArgs.slice(1);
 
+// Windows cannot execute pnpm's .cmd/.ps1 shim through spawn without a shell.
+// pnpm supplies its exact CLI entrypoint to package scripts; run that entrypoint
+// with Node so arguments remain separate and need no shell interpretation.
+if (isWin && /^pnpm(?:\.cmd|\.ps1)?$/i.test(path.basename(childCommand))) {
+  const pnpmCli = process.env.npm_execpath;
+  if (pnpmCli && /^pnpm\.(?:cjs|mjs|js)$/i.test(path.basename(pnpmCli)) && fs.existsSync(pnpmCli)) {
+    childCommand = process.execPath;
+    childArgs = [pnpmCli, ...childArgs];
+  }
+}
+
 if (!isWin && !alreadyActive) {
   const commandLine = commandArgs.map(quoteForShell).join(' ');
   const taskPolicyAvailable = process.platform === 'darwin' && fs.existsSync('/usr/bin/taskpolicy');
