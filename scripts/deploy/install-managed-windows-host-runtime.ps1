@@ -274,8 +274,22 @@ if ($FullAppBundle) {
   }
   if (Test-Path -LiteralPath $incomingDistElectron) {
     $destinationDistElectron = Join-Path $runtimeRoot 'dist-electron'
+    # Fast payloads can omit Node/native dependencies while carrying workspace
+    # package deltas in runtime/. Preserve that installed native baseline first,
+    # then overlay the reviewed incoming runtime packages.
+    $installedRuntime = Join-Path $destinationDistElectron 'runtime'
+    $preservedRuntime = $null
+    if ((Test-Path -LiteralPath $installedRuntime) -and
+        -not (Test-Path -LiteralPath (Join-Path $incomingDistElectron 'runtime\node.exe'))) {
+      $preservedRuntime = Join-Path $env:TEMP ('aglit-native-runtime-' + [guid]::NewGuid().ToString('N'))
+      Move-Item -LiteralPath $installedRuntime -Destination $preservedRuntime
+    }
     if (Test-Path -LiteralPath $destinationDistElectron) {
       Remove-Item -LiteralPath $destinationDistElectron -Recurse -Force
+    }
+    New-Item -ItemType Directory -Path $destinationDistElectron -Force | Out-Null
+    if ($preservedRuntime) {
+      Move-Item -LiteralPath $preservedRuntime -Destination (Join-Path $destinationDistElectron 'runtime')
     }
     Copy-DirectoryContents -Source $incomingDistElectron -Destination $destinationDistElectron
   }
