@@ -4750,9 +4750,9 @@ def promotion_failure_classifier_source():
     gate = "unknown"
     for needles, label in (
         (("MCP verification failed", "Candidate MCP", "Candidate packaged SDK", "Cannot find module"), "mcp"),
-        (("desktop capture", "Desktop capture", "capture readiness", "capture became ready", "no verified capture owner"), "capture"),
+        (("desktop capture", "Desktop capture", "capture readiness", "capture became ready", "no verified capture owner", "publisher_scope_required"), "capture"),
         (("extension", "browser bundle identity"), "extension"),
-        (("routed verification", "candidate verification", "generation routing"), "routing"),
+        (("routed verification", "candidate verification", "generation routing", "serving build identity was not verified"), "routing"),
         (("invalid_generation_lifecycle_request", "generation_not_prepared", "generation_already_exists", "generation_promotion_in_progress", "stale_generation_promotion", "prepare_requires_active_generation"), "lifecycle"),
         (("native_artifact_provenance_invalid", "code object is not signed", "invalid resource directory", "a sealed resource is missing or invalid"), "signature"),
         (("immutable generation path", "Generation executable does not exist", "Generation app bundle does not exist", "Generation application archive is missing", "ENOENT:", "ENOSPC:", "EACCES:", "EPERM:", "EEXIST:"), "staging"),
@@ -4769,6 +4769,8 @@ def promotion_failure_classifier_source():
     reason = ""
     for needle, label in (
         ("no verified capture owner", "publisher-not-ready"),
+        ("publisher_scope_required", "publisher-scope-required"),
+        ("serving build identity was not verified", "serving-build-unverified"),
         ("content changed without a version bump", "extension-version-reused"),
         ("Managed unpacked source does not match", "extension-source-mismatch"),
         ("Live extension identity does not match", "extension-identity-mismatch"),
@@ -4829,7 +4831,7 @@ def sanitized_deploy_failure(exc):
     for phase in ('post-promotion', 'candidate', 'unknown'):
         if f'promotion_phase={phase}' in detail:
             labels.append(f'phase={phase}')
-    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified', 'immutable-generation-exists', 'generation-executable-missing', 'generation-bundle-missing', 'generation-archive-missing', 'packaged-module-missing', 'generation-not-prepared', 'generation-already-exists', 'promotion-in-progress', 'stale-generation', 'active-generation-required', 'native-provenance-invalid', 'signature-missing', 'signature-resource-invalid', 'filesystem-path-missing', 'filesystem-disk-full', 'filesystem-permission-denied', 'filesystem-path-exists'):
+    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified', 'immutable-generation-exists', 'generation-executable-missing', 'generation-bundle-missing', 'generation-archive-missing', 'packaged-module-missing', 'generation-not-prepared', 'generation-already-exists', 'promotion-in-progress', 'stale-generation', 'active-generation-required', 'native-provenance-invalid', 'signature-missing', 'signature-resource-invalid', 'filesystem-path-missing', 'filesystem-disk-full', 'filesystem-permission-denied', 'filesystem-path-exists', 'publisher-not-ready', 'publisher-scope-required', 'serving-build-unverified', 'serving-unverified'):
         if f'reason={reason}' in detail:
             labels.append(f'reason={reason}')
     return type(exc).__name__ + ': ' + ('; '.join(labels) or 'details withheld to protect credentials')
@@ -9840,9 +9842,9 @@ def promotion_failure_classifier_source():
     gate = "unknown"
     for needles, label in (
         (("MCP verification failed", "Candidate MCP", "Candidate packaged SDK", "Cannot find module"), "mcp"),
-        (("desktop capture", "Desktop capture", "capture readiness", "capture became ready", "no verified capture owner"), "capture"),
+        (("desktop capture", "Desktop capture", "capture readiness", "capture became ready", "no verified capture owner", "publisher_scope_required"), "capture"),
         (("extension", "browser bundle identity"), "extension"),
-        (("routed verification", "candidate verification", "generation routing"), "routing"),
+        (("routed verification", "candidate verification", "generation routing", "serving build identity was not verified"), "routing"),
         (("invalid_generation_lifecycle_request", "generation_not_prepared", "generation_already_exists", "generation_promotion_in_progress", "stale_generation_promotion", "prepare_requires_active_generation"), "lifecycle"),
         (("native_artifact_provenance_invalid", "code object is not signed", "invalid resource directory", "a sealed resource is missing or invalid"), "signature"),
         (("immutable generation path", "Generation executable does not exist", "Generation app bundle does not exist", "Generation application archive is missing", "ENOENT:", "ENOSPC:", "EACCES:", "EPERM:", "EEXIST:"), "staging"),
@@ -9859,6 +9861,8 @@ def promotion_failure_classifier_source():
     reason = ""
     for needle, label in (
         ("no verified capture owner", "publisher-not-ready"),
+        ("publisher_scope_required", "publisher-scope-required"),
+        ("serving build identity was not verified", "serving-build-unverified"),
         ("content changed without a version bump", "extension-version-reused"),
         ("Managed unpacked source does not match", "extension-source-mismatch"),
         ("Live extension identity does not match", "extension-identity-mismatch"),
@@ -9919,7 +9923,7 @@ def sanitized_deploy_failure(exc):
     for phase in ('post-promotion', 'candidate', 'unknown'):
         if f'promotion_phase={phase}' in detail:
             labels.append(f'phase={phase}')
-    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified', 'immutable-generation-exists', 'generation-executable-missing', 'generation-bundle-missing', 'generation-archive-missing', 'packaged-module-missing', 'generation-not-prepared', 'generation-already-exists', 'promotion-in-progress', 'stale-generation', 'active-generation-required', 'native-provenance-invalid', 'signature-missing', 'signature-resource-invalid', 'filesystem-path-missing', 'filesystem-disk-full', 'filesystem-permission-denied', 'filesystem-path-exists'):
+    for reason in ('extension-version-reused', 'extension-source-mismatch', 'extension-identity-mismatch', 'extension-version-not-live', 'extension-disconnected', 'extension-install-not-verified', 'immutable-generation-exists', 'generation-executable-missing', 'generation-bundle-missing', 'generation-archive-missing', 'packaged-module-missing', 'generation-not-prepared', 'generation-already-exists', 'promotion-in-progress', 'stale-generation', 'active-generation-required', 'native-provenance-invalid', 'signature-missing', 'signature-resource-invalid', 'filesystem-path-missing', 'filesystem-disk-full', 'filesystem-permission-denied', 'filesystem-path-exists', 'publisher-not-ready', 'publisher-scope-required', 'serving-build-unverified', 'serving-unverified'):
         if f'reason={reason}' in detail:
             labels.append(f'reason={reason}')
     return type(exc).__name__ + ': ' + ('; '.join(labels) or 'details withheld to protect credentials')
