@@ -7153,11 +7153,15 @@ done''',
                     (pre_promotion_handoff.get('currentBuild') or {}).get('publisherFingerprint')
                     != (pre_promotion_handoff.get('candidateBuild') or {}).get('publisherFingerprint')
                 )
-                # Publisher protocol updates must adopt the matching controller before promotion;
-                # otherwise a compatible-but-old controller can still reject the new publisher.
+                # Explicit maintenance adopts changed controller bytes even when the publisher
+                # protocol is unchanged. Normal rollouts may defer a compatible controller update.
+                # Publisher protocol updates also require the matching controller before promotion.
+                controller_adopted_before_promotion = False
                 if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or (
-                    not supervisor_bootstrap_verified
-                    and supervisor_fingerprint_changed and publisher_fingerprint_changed
+                    supervisor_fingerprint_changed and (
+                        allow_active_webrtc_promotion
+                        or (not supervisor_bootstrap_verified and publisher_fingerprint_changed)
+                    )
                 ):
                     if not supervisor_fingerprint_changed and not supervisor_bundle_mismatch:
                         raise RuntimeError(
@@ -7234,12 +7238,13 @@ done''',
                             'upgraded supervisor did not report the current safe-promotion readiness contract'
                         )
                     supervisor_bootstrap_verified = True
+                    controller_adopted_before_promotion = True
                 if supervisor_fingerprint_changed:
                     current_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
                     print(
-                        ('supervisor code changed; explicitly reloaded controller for maintenance '
-                         if allow_active_webrtc_promotion else
+                        ('supervisor code changed; verified controller adoption before '
+                         if controller_adopted_before_promotion else
                          'supervisor code changed; preserving the stable supervisor process during ')
                         + f'promotion ({current_fingerprint} -> {candidate_fingerprint})'
                     )
@@ -12199,11 +12204,15 @@ done''',
                     (pre_promotion_handoff.get('currentBuild') or {}).get('publisherFingerprint')
                     != (pre_promotion_handoff.get('candidateBuild') or {}).get('publisherFingerprint')
                 )
-                # Publisher protocol updates must adopt the matching controller before promotion;
-                # otherwise a compatible-but-old controller can still reject the new publisher.
+                # Explicit maintenance adopts changed controller bytes even when the publisher
+                # protocol is unchanged. Normal rollouts may defer a compatible controller update.
+                # Publisher protocol updates also require the matching controller before promotion.
+                controller_adopted_before_promotion = False
                 if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or (
-                    not supervisor_bootstrap_verified
-                    and supervisor_fingerprint_changed and publisher_fingerprint_changed
+                    supervisor_fingerprint_changed and (
+                        allow_active_webrtc_promotion
+                        or (not supervisor_bootstrap_verified and publisher_fingerprint_changed)
+                    )
                 ):
                     if not supervisor_fingerprint_changed and not supervisor_bundle_mismatch:
                         raise RuntimeError(
@@ -12280,12 +12289,13 @@ done''',
                             'upgraded supervisor did not report the current safe-promotion readiness contract'
                         )
                     supervisor_bootstrap_verified = True
+                    controller_adopted_before_promotion = True
                 if supervisor_fingerprint_changed:
                     current_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
                     print(
-                        ('supervisor code changed; explicitly reloaded controller for maintenance '
-                         if allow_active_webrtc_promotion else
+                        ('supervisor code changed; verified controller adoption before '
+                         if controller_adopted_before_promotion else
                          'supervisor code changed; preserving the stable supervisor process during ')
                         + f'promotion ({current_fingerprint} -> {candidate_fingerprint})'
                     )
