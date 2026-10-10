@@ -6,7 +6,7 @@ import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import { getToolSchema } from '@aglit-ai/types';
 import type { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import { deriveProviderMetadata, type ProviderTool, type ToolExecutionContext } from '../../tool-provider-types';
-import { validateGeneratedToolInput } from '../../tool-input-schema-validation';
+import { musicApiInput } from './music-api-input';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import { RemoteAccessService } from '../../../remote/remote-access-service';
 
@@ -36,10 +36,8 @@ export class MusicProvider implements FirstPartyToolProvider {
   async executeTool(name: string, args: Record<string, any>, context?: ToolExecutionContext) {
     const error = (message: string) => ({content:[{type:'text' as const,text:message}],isError:true});
     if (name !== 'p1_music') return error('Unknown music tool');
-    const validation = validateGeneratedToolInput(name,args);
-    if (!validation.ok) return error('Invalid music input: '+JSON.stringify(validation.issues));
     try {
-      let body = {...args};
+      let body = musicApiInput(args);
       if (args.action === 'import_audio') {
         const stat = await fs.stat(args.audio_path);
         if (!stat.isFile() || stat.size > 30*1024*1024) throw new Error('Audio must be a file smaller than 30 MB');
