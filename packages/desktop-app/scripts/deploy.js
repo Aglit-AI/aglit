@@ -2028,11 +2028,16 @@ function loadEnvFile() {
   // Frozen source archives contain code, not operator credentials. The outer
   // launcher passes its configuration directory through to the child instead
   // of duplicating secret files into each retained source/cache generation.
-  const configRoot = process.env.AGLIT_DEPLOY_CONFIG_ROOT || REPO_ROOT;
+  const argv = process.argv.slice(2);
+  const configIndexes = argv.flatMap((arg, index) => arg === '--deploy-config-root' ? [index] : []);
+  const configuredRoot = configIndexes.length ? argv[configIndexes[0] + 1] : null;
+  if (configIndexes.length > 1 || (configIndexes.length && (!configuredRoot || configuredRoot.startsWith('--')))) {
+    throw new Error('--deploy-config-root requires one existing absolute directory');
+  }
+  const configRoot = configuredRoot || process.env.AGLIT_DEPLOY_CONFIG_ROOT || REPO_ROOT;
   if (!path.isAbsolute(configRoot) || !fs.statSync(configRoot).isDirectory()) {
     throw new Error('AGLIT_DEPLOY_CONFIG_ROOT must name an existing absolute directory');
   }
-  const argv = process.argv.slice(2);
   const envPreset =
     (process.env.AGLIT_ENV_PRESET || process.env.ENV_PRESET || '').trim().toLowerCase() ||
     (argv.includes('--prod') || argv.includes('--production') ? 'production' : '') ||
@@ -2148,6 +2153,11 @@ function loadEnvFile() {
     }
   } else {
     log('No .env files found - code signing may be disabled');
+  }
+  // Keep operator configuration outside frozen source archives, including existing identities.
+  process.env.AGLIT_DEPLOY_CONFIG_ROOT = configRoot;
+  if (!normalizeOptionalString(process.env.AGLIT_MANAGED_DEVICES_SECRETS_ROOT)) {
+    process.env.AGLIT_MANAGED_DEVICES_SECRETS_ROOT = path.join(configRoot, 'packages', 'managed-devices', 'secrets');
   }
 }
 
@@ -7600,14 +7610,67 @@ async function prepareManagedWindowsFastPayload({
   };
 }
 
-function preparedManagedMacPayloadKey({ changedFiles, skipChecks, sourceCommit = null }) {
+function preparedManagedMacPayloadKey({ changedFiles, skipChecks, sourceCommit = null, includeUi = process.env.AGLIT_MANAGED_FAST_INCLUDE_UI === '1' }) {
   if ((!sourceCommit && process.env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1') || !Array.isArray(changedFiles)) return null;
   return crypto.createHash('sha256').update(JSON.stringify({
     schemaVersion: 1,
     sourceCommit: sourceCommit || getCurrentCommitSha(),
     skipChecks,
-    includeUi: process.env.AGLIT_MANAGED_FAST_INCLUDE_UI === '1',
+    includeUi,
   })).digest('hex');
+}
+
+function resolvePreparedManagedMacPayloadPlan({ receipt, sourceCommit, skipChecks, includeUiOverride, changedFilesOverride }) {
+  if (!receipt || !Array.isArray(receipt.changedFiles) ||
+      !receipt.changedFiles.every(file => typeof file === 'string' && file.length > 0 &&
+        !path.isAbsolute(file) && !/^[a-z]:/i.test(file) && !file.includes('\\') &&
+        !file.split('/').some(segment => !segment || segment === '.' || segment === '..')) ||
+      typeof receipt.key !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.key) ||
+      typeof receipt.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.fingerprint)) {
+    throw new Error('Prepared runtime payload receipt has an invalid plan.');
+  }
+  let includeUi;
+  if (receipt.schemaVersion === undefined) {
+    // Older receipts encoded the UI plan in the key. Decode only the two valid
+    // plans for this exact requested source/check mode; never guess from outputs.
+    const matches = [false, true].filter(candidate => receipt.key === preparedManagedMacPayloadKey({
+      changedFiles: receipt.changedFiles, sourceCommit, skipChecks, includeUi: candidate,
+    }));
+    if (matches.length !== 1) throw new Error('Prepared runtime payload source or check mode does not match.');
+    includeUi = matches[0];
+  } else {
+    if (receipt.schemaVersion !== 2 || receipt.sourceCommit !== sourceCommit ||
+        receipt.skipChecks !== skipChecks || typeof receipt.includeUi !== 'boolean') {
+      throw new Error('Prepared runtime payload source, check mode or schema does not match.');
+    }
+    includeUi = receipt.includeUi;
+  }
+  if (includeUiOverride !== undefined && includeUiOverride !== '' &&
+      (!['0', '1'].includes(includeUiOverride) || (includeUiOverride === '1') !== includeUi)) {
+    throw new Error('Prepared runtime payload UI plan does not match the explicit requested plan.');
+  }
+  const key = preparedManagedMacPayloadKey({ changedFiles: receipt.changedFiles, sourceCommit, skipChecks, includeUi });
+  if (key !== receipt.key || (changedFilesOverride !== null &&
+      (!Array.isArray(changedFilesOverride) || !changedFilesOverride.every(file => receipt.changedFiles.includes(file))))) {
+    throw new Error('Prepared runtime payload key or changed-file coverage does not match.');
+  }
+  return { key, includeUi, changedFiles: changedFilesOverride ?? [...receipt.changedFiles] };
+}
+
+function adoptPreparedManagedMacPayloadPlan({ skipChecks }) {
+  const sourceCommit = execFileSync('git', ['rev-parse', '--verify',
+    `${normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION) || getCurrentCommitSha()}^{commit}`],
+  { cwd: REPO_ROOT, encoding: 'utf8' }).trim();
+  const receiptPath = path.join(path.dirname(MANAGED_FAST_MAC_RUNTIME_APP_PATH), 'prepared-runtime-payload.json');
+  const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+  const plan = resolvePreparedManagedMacPayloadPlan({
+    receipt, sourceCommit, skipChecks,
+    includeUiOverride: process.env.AGLIT_MANAGED_FAST_INCLUDE_UI,
+    changedFilesOverride: getManagedRolloutChangedFilesOverride(),
+  });
+  process.env.AGLIT_MANAGED_FAST_INCLUDE_UI = plan.includeUi ? '1' : '0';
+  process.env.AGLIT_MANAGED_ROLLOUT_CHANGED_FILES = JSON.stringify(plan.changedFiles);
+  log(`Prepared runtime payload plan: source ${sourceCommit}, key ${plan.key}, include UI ${plan.includeUi}, ${plan.changedFiles.length} changed files. Artifact verification and promotion gates remain required.`);
 }
 
 function readVerifiedPreparedManagedMacPayload({ key, changedFiles, sourceCommit = getCurrentCommitSha() }) {
@@ -7633,7 +7696,7 @@ function readVerifiedPreparedManagedMacPayload({ key, changedFiles, sourceCommit
   };
 }
 
-function recordPreparedManagedMacPayload({ key, payload, changedFiles }) {
+function recordPreparedManagedMacPayload({ key, payload, changedFiles, skipChecks }) {
   if (!key || payload?.signedForStableTcc !== true || payload?.patchMode !== 'unpacked-runtime-only') return;
   const infoPath = path.join(payload.sourceApp, 'Contents', 'Resources', 'app.asar.unpacked',
     'dist-electron', 'desktop-app', 'build-info.json');
@@ -7641,7 +7704,7 @@ function recordPreparedManagedMacPayload({ key, payload, changedFiles }) {
   if (!normalizeOptionalString(info.fingerprint) || info.gitCommit !== getCurrentCommitSha() || info.dirty !== false) return;
   const receiptPath = path.join(path.dirname(MANAGED_FAST_MAC_RUNTIME_APP_PATH), 'prepared-runtime-payload.json');
   const temporary = `${receiptPath}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify({ key, changedFiles: [...new Set(changedFiles)].sort(), fingerprint: info.fingerprint, createdAt: new Date().toISOString() })}\n`);
+  fs.writeFileSync(temporary, `${JSON.stringify({ schemaVersion: 2, sourceCommit: info.gitCommit, skipChecks, includeUi: process.env.AGLIT_MANAGED_FAST_INCLUDE_UI === '1', key, changedFiles: [...new Set(changedFiles)].sort(), fingerprint: info.fingerprint, createdAt: new Date().toISOString() })}\n`);
   fs.renameSync(temporary, receiptPath);
 }
 
@@ -7702,7 +7765,7 @@ async function prepareManagedFastPayloads({
       preferUnpackedRuntimeOnly,
     });
     try {
-      recordPreparedManagedMacPayload({ key: preparedKey, payload: payloads.mac, changedFiles });
+      recordPreparedManagedMacPayload({ key: preparedKey, payload: payloads.mac, changedFiles, skipChecks });
     } catch (error) {
       log(`Prepared runtime payload receipt deferred: ${error.message}`);
     }
@@ -10134,6 +10197,8 @@ function showHelp() {
 🚀 Desktop App Deployment
 
 Usage: pnpm run deploy [version-type] [options]
+  --deploy-config-root <absolute-path>  Existing operator env and managed identity configuration
+  --reuse-managed-fast-payload          Verify and reuse the recorded source/check/UI/delta plan
 
 Version Types:
   patch (default) - Increment patch version (0.1.0 → 0.1.1)
@@ -11202,9 +11267,13 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       !hasReusablePackagedBundleForSource &&
       !canUseScopedRuntimeOnlyBuild &&
       !args.includes('--force-rebuild-managed');
+    // Older frozen deploy scripts do not parse launcher-only configuration flags.
+    // Their existing environment selector carries the normalized operator root.
+    const sourceArgs = args.filter((arg, index) =>
+      arg !== '--deploy-config-root' && args[index - 1] !== '--deploy-config-root');
     const innerArgs = needsFullCommittedSourceBuild
-      ? [...args, '--force-rebuild-managed']
-      : [...args];
+      ? [...sourceArgs, '--force-rebuild-managed']
+      : sourceArgs;
     const childEnv = {
       ...process.env,
       AGLIT_DEPLOY_COMMITTED_SOURCE: '1',
@@ -11460,6 +11529,7 @@ async function main() {
   }
 
   loadEnvFile();
+  if (reuseManagedFastPayload) adoptPreparedManagedMacPayloadPlan({ skipChecks });
   const positionalArgs = [];
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
@@ -11467,6 +11537,7 @@ async function main() {
       continue;
     }
     if (
+      arg === '--deploy-config-root' ||
       arg === '--managed-host' ||
       arg === '--managed-device' ||
       arg === '--tags' ||
@@ -11742,7 +11813,12 @@ async function main() {
             )));
 
       if (isDryRun) {
-        if (useManagedFastPath) {
+        if (reuseManagedFastPayload) {
+          if (!managedUnpackedRuntimeOnly || rolloutHosts.some(host => host.platform !== 'mac')) {
+            throw new Error('--reuse-managed-fast-payload requires macOS --managed-unpacked-runtime-only targets.');
+          }
+          log('Would verify the sealed payload for the recorded source/check/UI/delta plan and deploy it without building or signing.');
+        } else if (useManagedFastPath) {
           if (rolloutHosts.some(host => host.platform === 'mac')) {
             log('Would build managed fast-path artifacts and prepare runtime delta payloads');
           } else {
@@ -11755,6 +11831,7 @@ async function main() {
         }
         log(`Would deploy the managed bundle to ${rolloutHosts.length} managed host(s)`);
         if (
+          !reuseManagedFastPayload &&
           !skipPublicApiRemoteAccessDeploy &&
           shouldDeployPublicApiRemoteAccessBundleForManagedRollout(managedRolloutChangedFiles)
         ) {
