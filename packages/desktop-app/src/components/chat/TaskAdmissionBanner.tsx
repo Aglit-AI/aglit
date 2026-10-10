@@ -124,6 +124,7 @@ export function TaskAdmissionBanner({
         task,
         durableState,
         latestRunId: latestRun?.id ? String(latestRun.id) : null,
+        latestRunStatus: latestRun?.status ? String(latestRun.status) : null,
         hasRun: runs.length > 0 || task.source === 'chat-session' || Boolean(task.lastRunAt),
         hasPreviousRun: runs.length > 1,
         ...resolveTaskAdmissionRunActivity({
@@ -239,6 +240,12 @@ export function TaskAdmissionBanner({
   const bannerState = resolveTaskAdmissionBannerState({
     executionStatus,
     userStopped,
+    admissionState: state,
+    latestRunStatus: query.data?.latestRunStatus,
+    nextRunAt: typeof task.nextRunAt === 'string' ? task.nextRunAt : null,
+    scheduleTimezone: Array.isArray(task.trigger)
+      ? task.trigger.find((trigger: Record<string, unknown>) => trigger.type === 'time')?.timezone
+      : null,
     hasRun: query.data?.hasRun,
     taskStatus,
     taskPaused,

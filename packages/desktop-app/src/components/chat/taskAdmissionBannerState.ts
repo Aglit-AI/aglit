@@ -2,7 +2,7 @@ export type TaskAdmissionBannerState = {
   visible: boolean;
   title: string;
   description?: string;
-  kind?: 'not-started' | 'queued' | 'paused' | 'retrying' | 'continuing';
+  kind?: 'not-started' | 'queued' | 'paused' | 'retrying' | 'continuing' | 'scheduled' | 'failed';
 };
 
 const TERMINAL_TASK_STATUSES = new Set([
@@ -54,6 +54,10 @@ export const resolveTaskAdmissionRunActivity = ({
 export const resolveTaskAdmissionBannerState = ({
   executionStatus,
   userStopped,
+  admissionState,
+  latestRunStatus,
+  nextRunAt,
+  scheduleTimezone,
   hasRun,
   taskStatus,
   taskPaused,
@@ -71,6 +75,10 @@ export const resolveTaskAdmissionBannerState = ({
 }: {
   executionStatus?: string | null;
   userStopped?: boolean;
+  admissionState?: string | null;
+  latestRunStatus?: string | null;
+  nextRunAt?: string | null;
+  scheduleTimezone?: string | null;
   hasRun?: boolean;
   taskStatus?: string | null;
   taskPaused?: boolean;
@@ -117,6 +125,18 @@ export const resolveTaskAdmissionBannerState = ({
   }
   // Durable admission can remain waiting while a continuing provider already owns the session.
   if (providerOwnerPresent) return { visible: false, title: '' };
+  // Failed admission must not look like unstarted or scheduled work.
+  if (
+    (!normalizedStatus || ['queued', 'failed', 'interrupted'].includes(normalizedStatus)) &&
+    (admissionState === 'failed' || (latestRunStatus === 'failed' && !queued))
+  ) {
+    return {
+      visible: true,
+      title: hasStartedRun ? 'Task attempt failed' : 'Task could not start',
+      description: 'Review the failed attempt before requesting another run.',
+      kind: 'failed',
+    };
+  }
   if (normalizedStatus === 'interrupted') {
     return {
       visible: true,
@@ -127,11 +147,39 @@ export const resolveTaskAdmissionBannerState = ({
   }
   // The chat execution stream is authoritative once work has moved beyond
   // admission. Polled task-run state can briefly remain `waiting`/`starting`.
-  if (normalizedStatus && normalizedStatus !== 'queued') {
+  const betweenScheduledRuns =
+    normalizedTaskStatus === 'active' &&
+    !queued &&
+    Boolean(nextRunAt && Number.isFinite(Date.parse(nextRunAt))) &&
+    Boolean(
+      normalizedStatus && ['completed', 'complete', 'succeeded', 'ended'].includes(normalizedStatus)
+    );
+  if (normalizedStatus && normalizedStatus !== 'queued' && !betweenScheduledRuns) {
     return { visible: false, title: '' };
   }
   if (paused || normalizedStatus === 'paused') return { visible: false, title: '' };
   if (!queued) {
+    if (normalizedTaskStatus === 'active' && nextRunAt && Number.isFinite(Date.parse(nextRunAt))) {
+      let formattedStart: string;
+      let displayTimezone = scheduleTimezone?.trim() || 'UTC';
+      try {
+        formattedStart = new Intl.DateTimeFormat('en-US', {
+          dateStyle: 'medium',
+          timeStyle: 'short',
+          timeZone: displayTimezone,
+        }).format(new Date(nextRunAt));
+      } catch {
+        formattedStart = new Date(nextRunAt).toISOString();
+        displayTimezone = '';
+      }
+      return {
+        visible: true,
+        title: 'Scheduled task',
+        description:
+          'Next run: ' + formattedStart + (displayTimezone ? ' ' + displayTimezone : '') + '.',
+        kind: 'scheduled',
+      };
+    }
     if (hasRun === false && normalizedTaskStatus && !hasStartedRun) {
       return {
         visible: true,
@@ -146,7 +194,7 @@ export const resolveTaskAdmissionBannerState = ({
     return {
       visible: true,
       title: 'Task waiting to continue',
-      description: 'A previous attempt ran into an issue. Send a message here to continue.',
+      description: 'A previous attempt ran into an issue. This task is queued to retry.',
       kind: 'retrying',
     };
   }
@@ -154,7 +202,7 @@ export const resolveTaskAdmissionBannerState = ({
     return {
       visible: true,
       title: 'Task waiting to continue',
-      description: 'This task has already started. Send a message here to continue.',
+      description: 'This task has already started. This task is queued to continue.',
       kind: 'continuing',
     };
   }

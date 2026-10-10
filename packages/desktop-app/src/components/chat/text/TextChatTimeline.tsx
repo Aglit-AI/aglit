@@ -4172,6 +4172,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const userActionCardElement = (
     <UserActionChatDialogArea
       className={timelineMessagePaddingClass}
+      approvalPending={pendingToolApproval?.status === 'pending'}
       approval={
         isNativeApprovalPausedAction(pendingApproval) && canOpenApprovalDialog
           ? {
