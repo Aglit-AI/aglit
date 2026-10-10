@@ -30,6 +30,8 @@ import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManag
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
 import { useEscapeToClose } from '../../../hooks/useEscapeToClose';
 import { useOAuthRealtimeVoice } from '../../../hooks/useOAuthRealtimeVoice';
+import { createDesktopPublicApiClient } from '../../../lib/publicApiClient';
+import { resolveTeamRealtimeVoiceSettings } from '../../../utils/teamRealtimeVoiceSettings';
 import { useOAuthVoiceTimeline } from '../../../hooks/useOAuthVoiceTimeline';
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { useTaskProjectChat } from '../../../hooks/useTaskProjectChat';
@@ -4013,6 +4015,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Realtime endpointing dispatches through the canonical chat handler on every platform.
   const voiceServerLoopEnabled = false;
 
+  const managedVoiceSource = agentConfig ? resolveManagedAgentSource(agentConfig as Agent) : null;
+  const voiceTeamId = managedVoiceSource?.teamId ?? effectiveRemoteDevice?.employeeTeam?.id;
+  const sourceManagedVoice = Boolean(managedVoiceSource);
+  const resolveVoiceProviderSettings = useCallback(
+    () => resolveTeamRealtimeVoiceSettings(
+      agent?.providerSettings, voiceTeamId, sourceManagedVoice,
+      teamId => createDesktopPublicApiClient().invoke(
+        '/companies/teams/:teamId/voice-preference', { teamId, action: 'read' }
+      )
+    ),
+    [agent?.providerSettings, voiceTeamId, sourceManagedVoice]
+  );
+
   const {
     recordingState,
     speakText: speakOAuthText,
@@ -4033,6 +4048,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     agentId, // Required prop - validation is done before starting voice mode
     agentName: resolvedAgentName, // For intent classification context
     providerSettings: agent?.providerSettings,
+    resolveProviderSettings: resolveVoiceProviderSettings,
     ttsVoiceOverride: agent?.providerSettings?.ttsVoice ?? null,
     ttsSpeedOverride: agent?.providerSettings?.ttsSpeed ?? null,
     deviceId: selectedAudioDeviceId, // User-selected microphone

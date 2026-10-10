@@ -15,6 +15,8 @@ let stopActiveBrowserVoice: (() => void) | null = null;
 export type UseOAuthRealtimeVoiceOptions = UseVoiceServiceOptions & {
   /** Settings from the authorized employee record rendered by the chat. */
   providerSettings?: ProviderModelSettings | null;
+  /** Resolve persisted cosmetic preferences before microphone/native ownership. */
+  resolveProviderSettings?: () => Promise<ProviderModelSettings | null | undefined>;
   /** Completed OpenAI turns bypass all legacy Cartesia transcript processing. */
   onRealtimeTurn?: (text: string) => void;
   /** Recognition preview only; never an invitation to dispatch a partial turn. */
@@ -37,9 +39,13 @@ export function useOAuthRealtimeVoice(
   const [transcription, setTranscription] = useState<string | null>(null);
   const [speaking, setSpeaking] = useState(false);
   const scope = useRef<string | null>(null);
+  const preferenceRequest = useRef(0);
+  const resolvingPreference = useRef(false);
   const activeAgentId = useVoiceServiceStore(state => state.activeAgentId);
   const activeSessionId = useVoiceServiceStore(state => state.activeSessionId);
   const stop = useCallback(() => {
+    preferenceRequest.current += 1;
+    resolvingPreference.current = false;
     const ownedScope = scope.current;
     if (stopActiveBrowserVoice === stop) stopActiveBrowserVoice = null;
     call.current?.stop();
@@ -54,13 +60,35 @@ export function useOAuthRealtimeVoice(
   }, []);
   const startRecording = useCallback(
     async (overrideSessionId?: string) => {
-      if (callbacks.current.disabled || call.current) return;
-      const sessionId = overrideSessionId ?? callbacks.current.sessionId;
-      if (!sessionId || !callbacks.current.agentId)
+      if (callbacks.current.disabled || call.current || resolvingPreference.current) return;
+      const starting = callbacks.current;
+      const sessionId = overrideSessionId ?? starting.sessionId;
+      if (!sessionId || !starting.agentId)
         throw new Error('Select a chat before starting voice.');
+      const request = ++preferenceRequest.current;
+      const preferenceIsCurrent = () =>
+        request === preferenceRequest.current && !callbacks.current.disabled && !call.current &&
+        callbacks.current.agentId === starting.agentId &&
+        callbacks.current.sessionId === starting.sessionId &&
+        callbacks.current.resolveProviderSettings === starting.resolveProviderSettings;
+      let providerSettings = starting.providerSettings;
+      if (starting.resolveProviderSettings) {
+        resolvingPreference.current = true;
+        try {
+          providerSettings = await starting.resolveProviderSettings();
+        } catch (cause) {
+          if (!preferenceIsCurrent()) return;
+          setError(cause instanceof Error ? cause.message : 'Unable to read team voice.');
+          setRecordingState('error');
+          throw cause;
+        } finally {
+          if (request === preferenceRequest.current) resolvingPreference.current = false;
+        }
+        if (!preferenceIsCurrent()) return;
+      }
       const voiceSettings = {
-        ...callbacks.current.providerSettings,
-        ttsVoice: callbacks.current.ttsVoiceOverride ?? callbacks.current.providerSettings?.ttsVoice,
+        ...providerSettings,
+        ttsVoice: starting.ttsVoiceOverride ?? providerSettings?.ttsVoice,
       };
       // Reject unsupported preferences before acquiring microphone ownership.
       const voice = selectEmployeeRealtimeVoice(voiceSettings, OPENAI_CODEX_REALTIME_VOICE_CATALOG).voice;
