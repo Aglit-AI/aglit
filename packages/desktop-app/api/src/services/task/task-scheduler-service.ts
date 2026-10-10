@@ -4114,6 +4114,8 @@ export class TaskSchedulerService {
       const config = JSON.parse(await fs.promises.readFile(path.join(sessionPath, 'session-config.json'), 'utf8'));
       return config.agentId === agentId && config.taskId === task.id && config.taskRunId === run.id &&
         config.terminalReason == null && config.pausedAction == null &&
+        (config.pausedByUser == null || config.pausedByUser === false) &&
+        (config.pauseReason == null || config.pauseReason === '') &&
         (config.pendingApprovals == null ||
           (Array.isArray(config.pendingApprovals) && config.pendingApprovals.length === 0));
     };

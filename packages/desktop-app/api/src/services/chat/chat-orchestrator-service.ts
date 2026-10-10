@@ -3308,6 +3308,19 @@ export function registerProviderInvocation(
   const targetSessionId = entry.sessionId ?? existing?.sessionId;
   let inheritedCodexSessionId = existing?.codexSessionId;
   let inheritedGrokSessionId = existing?.grokSessionId;
+  // A genuinely new admitted stream starts with explicit lifecycle state. Refreshes
+  // retain unknown legacy fields; positive holds always survive replacement/deduplication.
+  let inheritedPausedByUser = existing?.pausedByUser === true ||
+    Boolean(targetSessionId && userCancelledSessions.has(targetSessionId));
+  let inheritedFinalized = existing?.finalized === true ||
+    Boolean(targetSessionId && finalizedSessions.has(targetSessionId));
+  if (targetSessionId) {
+    for (const resident of activeProviderInvocations.values()) {
+      if (resident.sessionId !== targetSessionId) continue;
+      inheritedPausedByUser ||= resident.pausedByUser === true;
+      inheritedFinalized ||= resident.finalized === true;
+    }
+  }
   let inheritedPendingApproval = existing?.hasPendingApproval === true;
   let inheritedPausedAction = existing?.pausedAction ?? null;
   const overrideAutoApprove =
@@ -3353,6 +3366,8 @@ export function registerProviderInvocation(
       inheritedCodexSessionId ??= orphan.codexSessionId;
       inheritedGrokSessionId ??= orphan.grokSessionId;
       inheritedPendingApproval ||= orphan.hasPendingApproval === true;
+      inheritedPausedByUser ||= orphan.pausedByUser === true;
+      inheritedFinalized ||= orphan.finalized === true;
       removePersistedInvocationRecord(orphan.streamId);
     }
   }
@@ -3391,12 +3406,19 @@ export function registerProviderInvocation(
     }
   }
   const entryWithStatus: ProviderInvocationRegistryEntry = {
+    ...(!existing && targetSessionId ? {
+      pausedByUser: inheritedPausedByUser,
+      finalized: inheritedFinalized,
+      hasPendingApproval: inheritedPendingApproval,
+    } : {}),
     ...(existing ?? {}),
     ...entry,
     codexSessionId: entry.codexSessionId ?? inheritedCodexSessionId,
     grokSessionId: entry.grokSessionId ?? inheritedGrokSessionId,
     status: entry.status ?? existing?.status ?? 'active',
   };
+  if (inheritedPausedByUser) entryWithStatus.pausedByUser = true;
+  if (inheritedFinalized) entryWithStatus.finalized = true;
   // Provider refreshes are not authoritative approval resolutions. Preserve an
   // existing pending action until PausedToolService explicitly clears it.
   if (inheritedPendingApproval) {
