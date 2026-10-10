@@ -34,6 +34,7 @@ export const AGLIT_JOE_AGENT: AgentConfig = {
   name: 'Joe',
   version: 1,
   orgRole: 'manager',
+  toolIds: [...AGLIT_MIKE_AGENT.toolIds],
   shortDescription: 'Family assistant',
   description: 'Helps Allen with family planning, household tasks, and everyday requests.',
   providerSettings: {
