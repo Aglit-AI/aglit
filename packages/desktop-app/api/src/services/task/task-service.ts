@@ -3380,6 +3380,79 @@ export class TaskService {
     return normalizeTask(synchronizeGeneratedChatTaskObjective(local));
   }
 
+  /** Read-only definitions for a bounded active-run snapshot; never prepares task execution. */
+  async getTasksForCapacity(taskIds: string[], workspaceId?: string): Promise<Map<string, Task>> {
+    if (taskIds.length > 500 || taskIds.some(id => typeof id !== 'string' || !id || id.length > 1024))
+      throw new Error('Invalid task capacity selectors');
+    const ids = [...new Set(taskIds)];
+    if (!ids.length) return new Map();
+    const reader = this.storageManager.getCapacityReadView();
+    const snapshot = await getManagedResourcesSnapshot(reader, { readOnly: true });
+    const configuredWorkspaceId = workspaceId
+      ? (await resolveWorkspaceScope(reader, {})).workspaceId
+      : undefined;
+    if (workspaceId && configuredWorkspaceId !== workspaceId) return new Map();
+    const managedById = new Map(snapshot.tasks.map(entry => [entry.id, entry.task]));
+    const managed = new Map(ids.map(id => [id, snapshot.tasks.find(entry =>
+      entry.id === id || toTrimmedString(asRecord(entry.task.managedSource)?.resourceId) === id ||
+      matchesLegacyImportedTaskId(entry.id, id))?.task]));
+    const bundled = new Map(ids.map(id => [id, this.readBundledTaskForExecution(id, workspaceId)]));
+    const runtimeTaskIds = [...new Set(ids.map(id => bundled.get(id)?.id ?? managed.get(id)?.id)
+      .filter((id): id is string => typeof id === 'string'))];
+    const page = await this.storageManager.queryTaskCapacity({ taskIds: ids, runtimeTaskIds });
+    const runtime = new Map(page.runtime);
+    const result = new Map<string, Task>();
+    const parseTask = (value: string | null): Task | null => {
+      if (value === null) return null;
+      try {
+        const task = JSON.parse(value);
+        return task && typeof task === 'object' && !Array.isArray(task) ? task as Task : null;
+      } catch { return null; }
+    };
+    for (const row of page.tasks) {
+      const exact = parseTask(row.exact);
+      if (row.exact !== null && !exact) continue;
+      const execution = exact?.delegatedExecution;
+      const tool = exact?.sequence?.tool?.config;
+      const isManagerReplica = execution?.role === 'manager' || tool?.toolId === 'p1_employee';
+      let task: Task | null;
+      let codeOwned = false;
+      if (isManagerReplica) {
+        const args = tool?.arguments as Record<string, unknown> | undefined;
+        if (execution?.role !== 'manager' || execution.taskId !== row.requestedId ||
+            !execution.managerEmployeeId || !execution.managerDeviceId || !execution.managerAgentId ||
+            !execution.employeeId || !execution.employeeDeviceId || !execution.employeeAgentId || !execution.originSessionId ||
+            tool?.toolId !== 'p1_employee' || tool.agentId !== execution.managerAgentId ||
+            args?.action !== 'run' || args.taskId !== row.requestedId || args.employee_id !== execution.employeeId)
+          continue;
+        task = exact;
+      } else {
+        // Preserve execution lookup precedence: exact manager, bundled, managed, exact local, alias.
+        const source = bundled.get(row.requestedId) ?? managed.get(row.requestedId) ??
+          (!exact && row.aliasId ? managedById.get(row.aliasId) : undefined);
+        codeOwned = Boolean(source);
+        task = source ?? exact ?? parseTask(row.alias);
+      }
+      if (!task || isTaskExpired(task)) continue;
+      // Definitions and runtime values are copied before in-memory migration/normalization.
+      let candidate = JSON.parse(JSON.stringify(task)) as Task;
+      if (codeOwned) {
+        const state = runtime.get(candidate.id);
+        let runtimeState: ManagedTaskRuntimeState | null = null;
+        if (state) {
+          const parsed = JSON.parse(state);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) runtimeState = parsed;
+        }
+        candidate = this.applyManagedTaskRuntimeState(candidate, runtimeState);
+      }
+      const synchronized = synchronizeGeneratedChatTaskObjective(candidate);
+      const admission = codeOwned ? validateTaskDefinition(synchronized, { persisted: false })
+        : migrateAndValidatePersistedTaskDefinition(synchronized);
+      if (admission.accepted) result.set(row.requestedId, normalizeTask(admission.task));
+    }
+    return result;
+  }
+
   /**
    * Resolve the durable task definition without hydrating run timelines, todo summaries, or
    * lifecycle backfills. Launch/cancel paths use this bounded read so a stale or large prior

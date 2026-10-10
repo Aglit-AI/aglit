@@ -1,3 +1,4 @@
+import type { TaskCapacityQuery, TaskCapacityPage } from './task-discovery-query';
 import type { TaskListPage, TaskListQuery } from './task-list-query';
 import type { StorageInterface } from '@aglit-ai/types/storage-types';
 import * as fs from 'fs';
@@ -87,6 +88,7 @@ export class FileStorageManager implements StorageInterface {
   private readonly writeQueue = new Map<string, Promise<void>>();
   private readonly readQueue = new Map<string, Promise<Record<string, any> | null>>();
   private sqliteBackend: SqliteStorageBackend | null = null;
+  private capacityReadView: FileStorageManager | null = null;
   private ownsSqliteBackend = false;
   private taskRuntimeBackend: SqliteStorageBackend | null = null;
   private ownsTaskRuntimeBackend = false;
@@ -652,6 +654,40 @@ export class FileStorageManager implements StorageInterface {
       console.error('[FileStorageManager] Health check failed:', error);
       return false;
     }
+  }
+
+  isCapacityReadOnly(): boolean { return false; }
+
+  /** Stable read-only configuration reader: never imports legacy files or materializes packages. */
+  getCapacityReadView(): FileStorageManager {
+    if (this.capacityReadView) return this.capacityReadView;
+    const requireNamespace = (database: string): string => {
+      const namespace = this.normalizeDatabaseName(database);
+      if (!['workspaces', 'oauth'].includes(namespace) || !this.usesSqlite(namespace))
+        throw new Error('Capacity configuration requires an initialized SQLite namespace');
+      return namespace;
+    };
+    const reader = {
+      userDataPath: this.userDataPath,
+      getCapacityReadView: () => this.getCapacityReadView(),
+      isCapacityReadOnly: () => true,
+      get: <T>(database: string, key: string) =>
+        this.getSqliteBackend().readOnlyGet<T>(requireNamespace(database), key),
+      entries: <T>(database: string, prefix?: string) => {
+        if (typeof prefix !== 'string' || !prefix)
+          throw new Error('Capacity configuration requires a bounded reference prefix');
+        return this.getSqliteBackend().readOnlyEntries<T>(requireNamespace(database), prefix);
+      },
+    };
+    // Only the existing configuration reader methods are exposed; no write/import API exists.
+    this.capacityReadView = reader as FileStorageManager;
+    return this.capacityReadView;
+  }
+
+  async queryTaskCapacity(query: TaskCapacityQuery): Promise<TaskCapacityPage> {
+    if (!this.usesSqlite('tasks') || !this.usesSqlite('managed-task-runtime'))
+      throw new Error('Read-only task capacity requires SQLite task namespaces');
+    return this.getSqliteBackend().queryTaskCapacity(query);
   }
 
   /** Indexed email/session routing, sharing the approval namespace's committed SQL records. */
