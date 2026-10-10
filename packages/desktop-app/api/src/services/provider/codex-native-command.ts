@@ -80,8 +80,19 @@ export function resolveCodexNativeCommand(command: string, args: string[], env: 
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'MODULE_NOT_FOUND') return unchanged;
     }
-    const native = fs.realpathSync(path.join(vendor,triple,'bin',process.platform === 'win32' ? 'codex.exe' : 'codex'));
-    if (!fs.statSync(native).isFile()) return unchanged;
+    let native = fs.realpathSync(path.join(vendor,triple,'bin',process.platform === 'win32' ? 'codex.exe' : 'codex'));
+    // Electron fs can report an ASAR member as a file, but OS spawn cannot execute it.
+    // Only use that archive's corresponding unpacked payload; never another binary.
+    const nativeParts = native.split(path.sep);
+    const archiveParts = nativeParts.filter(part => part.endsWith('.asar'));
+    if (archiveParts.length > 1) return unchanged;
+    if (archiveParts.length === 1) {
+      native = fs.realpathSync(nativeParts.map(part =>
+        part.endsWith('.asar') ? part + '.unpacked' : part
+      ).join(path.sep));
+    }
+    if (native.split(path.sep).some(part => part.endsWith('.asar')) ||
+        !fs.statSync(native).isFile()) return unchanged;
     const nativeEnv: NodeJS.ProcessEnv = { ...env, CODEX_MANAGED_PACKAGE_ROOT: root };
     for (const name of ['CODEX_MANAGED_BY_NPM','CODEX_MANAGED_BY_PNPM','CODEX_MANAGED_BY_BUN','CODEX_MANAGED_BY_VITE_PLUS']) delete nativeEnv[name];
     nativeEnv[managedBy(root,args[0],env)] = '1';
