@@ -1,5 +1,29 @@
 # Aglit guidance
 
+## Opening existing chat links
+
+An explicit employee-device/session route can resolve before its conversation
+owner is known. Do not gate its authenticated history read on `agentId` or assume
+the selected employee is the chat owner. The URL's device takes precedence over
+retained page context. Saved owners are hints; only a fresh authorized conversation
+read supplies the owner committed with the resolved device and session.
+
+Task identifiers still resolve through the authorized task binding and a protected
+read of the bound existing conversation. Permission denials remain terminal;
+opening a link never creates or launches a chat. Account and navigation changes
+continue to invalidate pending route results and cached history.
+
+```mermaid
+sequenceDiagram
+  participant Route as Existing chat link
+  participant Read as Scoped authenticated read
+  participant Store as Remote route store
+  Route->>Read: Explicit device/session, optional owner hint
+  Read-->>Route: Authorized conversation and actual owner
+  Route->>Store: Commit device/session/actual owner together
+  Note over Read,Store: Denied reads never commit or launch a chat
+```
+
 ## Restoring activity in employee chats
 
 The authenticated per-chat event stream sends `session_activity` with its current
