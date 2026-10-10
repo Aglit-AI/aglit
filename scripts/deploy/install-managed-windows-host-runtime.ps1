@@ -300,6 +300,11 @@ if ($FullAppBundle) {
     if (Test-Path -LiteralPath $incoming) {
       $destination = Join-Path $resourcesRoot $resourceName
       if ((Get-Item -LiteralPath $incoming).PSIsContainer) {
+        # The action-tools payload is a complete snapshot. Overlaying it leaves
+        # retired tools discoverable after their source has been removed.
+        if ($resourceName -eq 'action-tools' -and (Test-Path -LiteralPath $destination)) {
+          Remove-Item -LiteralPath $destination -Recurse -Force
+        }
         Copy-DirectoryContents -Source $incoming -Destination $destination
       } else {
         Copy-Item -LiteralPath $incoming -Destination $destination -Force
