@@ -1317,6 +1317,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                           ) ? (
                             <ExpandableSecureVideo
                               src={item.proofAssetPath || item.proofImagePath}
+                              poster={item.proofImagePath}
                               dialogTitle={item.content}
                               className="max-h-64 w-full bg-black object-contain"
                               aria-label={item.content}
