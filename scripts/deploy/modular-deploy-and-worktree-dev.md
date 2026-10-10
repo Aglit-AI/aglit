@@ -428,3 +428,24 @@ build outputs and do not constitute proof for other devices.
 The stopped Miki attempt is recorded in
 `/private/tmp/aglit-miki-adapter-rollout-20261009.{log,jsonl}`; its preceding fresh
 serving snapshot is `/private/tmp/aglit-miki-serving-before-20261009.json`.
+
+## Reuse verified Codex packages in the physical-host cache
+
+Mac runtime-delta uploads previously resent the complete Codex wrapper and native
+packages on every rollout. The October 9 artifact allocated roughly 316 MiB under
+its OpenAI package directory. Uploads now compare each candidate package with the
+actual locked physical-host cache using SHA-256 of file contents, paths, modes and
+sizes. A matching package is omitted from the uplink; its complete existing bytes
+remain in the host payload used for guest staging and normal signing checks.
+
+Missing, changed, linked, oversized, unreadable or unstable components are uploaded
+through the existing path. Hashing has a five-second deadline, a 512-entry limit
+and a one-GiB limit; the optional SSH check has a 15-second outer deadline. This
+does not skip guest capture, extension, identity, signing or serving checks.
+
+The real sealed native Codex package hashed locally in 0.31 seconds. A read-only
+comparison with Milly's actual completed host cache matched in 0.784 seconds, and
+the extracted upload-selection function selected reuse against that cache. Five
+temporary identity scenarios covered identical bytes, content changes, extra files,
+mode changes and links. This proves component reuse eligibility; a subsequent
+complete rollout still needs measurement before claiming a deploy-time saving.
