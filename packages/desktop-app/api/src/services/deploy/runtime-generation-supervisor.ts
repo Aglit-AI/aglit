@@ -7485,7 +7485,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     generation.deployServing = undefined;
     await this.verifyCandidateGenerationRouting(generation.id, CANDIDATE_VERIFY_TIMEOUT_MS);
     await this.verifyDesktopCaptureReadyAfterPromotion(generation.id);
-    const publisher = this.options.persistentPublisherLifecycle?.getStatus();
+    // Windows capture belongs to the generation and was just verified with a native
+    // display frame. The persistent ScreenCaptureKit publisher owns capture only on macOS.
+    const publisher = process.platform === 'darwin'
+      ? this.options.persistentPublisherLifecycle?.getStatus()
+      : undefined;
     if (generation.desktopCaptureReady !== true || (publisher && (!publisher.alive || publisher.ready !== true))) {
       throw new Error(`Generation ${generation.id} has no verified capture owner`);
     }
