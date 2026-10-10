@@ -37,10 +37,24 @@ type LoadRecentConversationsResult = {
 
 const recentDeviceRequests = new RemoteRequestGate();
 
+type RecentChatTarget = { deviceId: string };
+class RecentChatResponseError extends Error {
+  constructor(readonly status: number) {
+    super(`Recent chats unavailable (${status})`);
+  }
+}
+const sortRecentSummaries = (summaries: P1ChatConversationSummary[]) =>
+  summaries.sort(
+    (a, b) =>
+      new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime() ||
+      a.id.localeCompare(b.id)
+  );
+
 let recentConversationsLoadPromise: Promise<LoadRecentConversationsResult> | null = null;
 let recentConversationsLastRequestKey: string | null = null;
 let recentConversationsLastRequestAt = 0;
 let recentConversationsActiveScopeKey: string | null = null;
+let recentConversationsActiveFilterKey: string | null = null;
 let recentConversationsRequestGeneration = 0;
 const RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS = 750;
 const RECENT_CONVERSATIONS_MEMORY_CACHE_MS = 30000;
@@ -175,7 +189,8 @@ const REMOTE_RECENTS_STORAGE_KEY_PREFIX = 'aglit-remote-recents-v2-';
 
 function getRemoteRecentsStorageKey(deviceId: string | null): string {
   const d = deviceId ? deviceId.trim() : '';
-  const account = useRemoteScopeStore.getState().activeContext?.authenticatedEmail || getRemoteUserEmail();
+  const account =
+    useRemoteScopeStore.getState().activeContext?.authenticatedEmail || getRemoteUserEmail();
   return `${REMOTE_RECENTS_STORAGE_KEY_PREFIX}${JSON.stringify([account?.toLowerCase(), d])}`;
 }
 
@@ -208,9 +223,7 @@ function persistRemoteRecents(
   }
 }
 
-function loadPersistedRemoteRecents(
-  deviceId: string | null
-): {
+function loadPersistedRemoteRecents(deviceId: string | null): {
   summaries: P1ChatConversationSummary[];
   totalCount: number;
   hasMore: boolean;
@@ -232,9 +245,10 @@ function loadPersistedRemoteRecents(
     return {
       summaries,
       totalCount: typeof parsed.totalCount === 'number' ? parsed.totalCount : summaries.length,
-      nextOffset: typeof parsed.nextOffset === 'number' && Number.isFinite(parsed.nextOffset)
-        ? Math.max(0, parsed.nextOffset)
-        : summaries.length,
+      nextOffset:
+        typeof parsed.nextOffset === 'number' && Number.isFinite(parsed.nextOffset)
+          ? Math.max(0, parsed.nextOffset)
+          : summaries.length,
       hasMore: !!parsed.hasMore,
       lastScanTime: parsed.lastScanTime ? new Date(parsed.lastScanTime) : null,
     };
@@ -397,6 +411,7 @@ const loadRecentConversationSummaries = async (
   lastScanTime: Date | null;
   hasMore: boolean;
   nextOffset: number;
+  unavailableTargets?: RecentChatTarget[];
 }> => {
   if (shouldSuppressRemoteHistory()) {
     return {
@@ -424,12 +439,16 @@ const loadRecentConversationSummaries = async (
   const remoteAuthUserEmail = normalizeRemoteAuthUserEmailFilter(options?.remoteAuthUserEmail);
   if (isGlobalRecentChats()) {
     const targets = (await recentChatTargets()).filter(
-      target =>
-        !options?.employeeScope ||
-        target.deviceId === options.employeeScope.deviceId
+      target => !options?.employeeScope || target.deviceId === options.employeeScope.deviceId
     );
     if (!targets.length)
-      return { summaries: [], totalCount: 0, hasMore: false, nextOffset: 0, lastScanTime: new Date() };
+      return {
+        summaries: [],
+        totalCount: 0,
+        hasMore: false,
+        nextOffset: 0,
+        lastScanTime: new Date(),
+      };
     const results = await Promise.allSettled(
       targets.map(target =>
         recentDeviceRequests.run(
@@ -461,7 +480,7 @@ const loadRecentConversationSummaries = async (
               credentials: 'include',
               signal: AbortSignal.timeout(12000),
             });
-            if (!response.ok) throw new Error(`Recent chats unavailable (${response.status})`);
+            if (!response.ok) throw new RecentChatResponseError(response.status);
             const data = (await response.json()) as {
               summaries?: RemoteSummaryLike[];
               defaultSummaries?: RemoteSummaryLike[];
@@ -503,13 +522,23 @@ const loadRecentConversationSummaries = async (
       )
     );
     const pages = results.flatMap(result => (result.status === 'fulfilled' ? [result.value] : []));
-    if (!pages.length) throw new Error('Recent chats could not be loaded from accessible devices');
-    const summaries = pages
-      .flatMap(page => page.summaries)
-      .sort((a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime());
+    // Only retain display rows for transient failures from targets still in the
+    // authorized inventory. A denied/removed target must disappear immediately.
+    const unavailableTargets = targets.filter((_, index) => {
+      const result = results[index];
+      if (result.status !== 'rejected') return false;
+      return (
+        !(result.reason instanceof RecentChatResponseError) ||
+        result.reason.status >= 500 ||
+        result.reason.status === 408 ||
+        result.reason.status === 429
+      );
+    });
+    const summaries = sortRecentSummaries(pages.flatMap(page => page.summaries));
     const consumedPage = summaries.slice(normalizedOffset, normalizedOffset + limit);
     return {
       summaries: consumedPage.filter(summary => !isInternalHiddenConversationId(summary.id)),
+      unavailableTargets,
       nextOffset: normalizedOffset + consumedPage.length,
       defaultSummaries: pages.flatMap(page => page.defaultSummaries),
       totalCount: pages.reduce(
@@ -696,11 +725,16 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
 
     const requestKey = buildRecentConversationRequestKey(limit, agentId, normalizedOffset, options);
     const scopeKey = buildRecentConversationScopeKey(agentId, options);
+    const filterKey = JSON.stringify([
+      normalizeRemoteAuthUserEmailFilter(options?.remoteAuthUserEmail) ?? null,
+      useProviderSettingsStore.getState().showHiddenChats,
+    ]);
     const cacheContext = buildRecentConversationScopeKey();
     const selectedEmployee = options?.employeeScope?.deviceId ?? null;
     if (
       recentConversationCacheContext !== cacheContext ||
-      (selectedEmployee !== null && recentConversationSelectedEmployee !== null &&
+      (selectedEmployee !== null &&
+        recentConversationSelectedEmployee !== null &&
         recentConversationSelectedEmployee !== selectedEmployee)
     ) {
       recentConversationPages.clear();
@@ -719,13 +753,21 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       recentConversationPages.delete(requestKey);
     }
     const cached = normalizedOffset === 0 ? recentConversationPages.get(requestKey) : undefined;
-    if (cached && (cached.promise || now - cached.requestedAt < RECENT_CONVERSATIONS_MEMORY_CACHE_MS)) {
+    if (
+      cached &&
+      (cached.promise || now - cached.requestedAt < RECENT_CONVERSATIONS_MEMORY_CACHE_MS)
+    ) {
       recentConversationsLastRequestKey = requestKey;
       recentConversationsLastRequestAt = cached.requestedAt;
       recentConversationsLoadPromise = cached.promise ?? null;
       if (cached.page) {
-        set({ ...cached.page, defaultSummaries: cached.page.defaultSummaries ?? [], loading: false });
+        set({
+          ...cached.page,
+          defaultSummaries: cached.page.defaultSummaries ?? [],
+          loading: false,
+        });
         recentConversationsActiveScopeKey = scopeKey;
+        recentConversationsActiveFilterKey = filterKey;
         return { success: true, skipped: true };
       }
       set({
@@ -816,6 +858,28 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             data.summaries.length === 0 &&
             state.summaries.length > 0 &&
             recentConversationsActiveScopeKey === scopeKey;
+          const canRetainUnavailableRows =
+            recentConversationsActiveScopeKey === scopeKey &&
+            recentConversationsActiveFilterKey === filterKey;
+          const retainedSummaries =
+            normalizedOffset === 0 && canRetainUnavailableRows
+              ? state.summaries.filter(summary =>
+                  data.unavailableTargets?.some(
+                    target => summary.sessionContext?.deviceId === target.deviceId
+                  )
+                )
+              : [];
+          const refreshedSummaries =
+            retainedSummaries.length > 0
+              ? sortRecentSummaries([...data.summaries, ...retainedSummaries]).slice(0, limit)
+              : data.summaries;
+          const retainedDefaults = canRetainUnavailableRows
+            ? state.defaultSummaries.filter(summary =>
+                data.unavailableTargets?.some(
+                  target => summary.sessionContext?.deviceId === target.deviceId
+                )
+              )
+            : [];
           const mergedSummaries =
             normalizedOffset > 0
               ? [
@@ -826,19 +890,26 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
                 ]
               : shouldPreserveRemoteRows
                 ? state.summaries
-                : data.summaries;
+                : refreshedSummaries;
 
           return {
             summaries: mergedSummaries,
-            defaultSummaries: data.defaultSummaries ?? [],
-            totalCount: shouldPreserveRemoteRows ? state.totalCount : data.totalCount,
+            defaultSummaries: [...(data.defaultSummaries ?? []), ...retainedDefaults],
+            totalCount: shouldPreserveRemoteRows
+              ? state.totalCount
+              : data.totalCount + retainedSummaries.length,
             lastScanTime: data.lastScanTime,
-            hasMore: shouldPreserveRemoteRows ? state.hasMore : data.hasMore,
+            hasMore: shouldPreserveRemoteRows
+              ? state.hasMore
+              : data.hasMore ||
+                (retainedSummaries.length > 0 && state.hasMore) ||
+                data.summaries.length + retainedSummaries.length > limit,
             nextOffset: shouldPreserveRemoteRows ? state.nextOffset : data.nextOffset,
             loading: false,
           };
         });
         recentConversationsActiveScopeKey = scopeKey;
+        recentConversationsActiveFilterKey = filterKey;
         if (normalizedOffset === 0) {
           const snapshot = get();
           cacheEntry.page = {
@@ -877,9 +948,12 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         if (recentConversationPages.get(requestKey) === cacheEntry) {
           recentConversationPages.delete(requestKey);
         }
-        if (!scopeWasCurrent || recentConversationsLastRequestKey !== requestKey ||
-            cacheEpoch !== recentConversationCacheEpoch ||
-            buildRecentConversationScopeKey(agentId, options) !== scopeKey) {
+        if (
+          !scopeWasCurrent ||
+          recentConversationsLastRequestKey !== requestKey ||
+          cacheEpoch !== recentConversationCacheEpoch ||
+          buildRecentConversationScopeKey(agentId, options) !== scopeKey
+        ) {
           return { success: false, skipped: true };
         }
         if (isRemoteChatMode() && isUnsupportedRemotePublicHistoryError(error)) {
