@@ -39,3 +39,19 @@ controls through `SecureAudio`.
 Playback still depends on browser codec support. This change does not convert
 unsupported source formats. `start_time`, `end_time`, and `duration` remain
 legacy event parameters; the file preview plays the underlying audio file.
+
+## Diagnosed failure
+
+The old `play_audio` path can return success and a local Windows file path
+without a `sessionAssetUri` or file-stream player when `copy_to_session` is
+omitted. This was confirmed in an existing song chat with a readable PCM WAV
+file. A playback receipt does not establish browser playback or prove that
+the agent listened to the song. The default session copy and published player
+address that delivery gap; use returned scoped asset links for the user.
+
+The root assistant prompt also requires a current `p1_todo` `view` before
+`respond_to_user` (Reply to User). All session todos must be completed or
+cancelled. Pending work continues; a concrete missing user answer uses
+`request_clarification` while preserving unresolved todos. Agents must not
+cancel unfinished work merely to permit replying. This is prompt guidance;
+it does not add a new runtime rejection to the reply API.
