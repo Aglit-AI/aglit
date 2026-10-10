@@ -4,7 +4,7 @@ import type { TeamAccessDurableObject } from './team-access-durable-object';
 import {
   OPENAI_CODEX_REALTIME_VOICES,
   type OpenAiCodexRealtimeVoice,
-} from '../../../types/src/realtime-voice-selection';
+} from '@aglit-ai/types';
 import {
   isAllowedEmailForPatterns,
   normalizeRemoteAccessAllowedEmailPatterns,

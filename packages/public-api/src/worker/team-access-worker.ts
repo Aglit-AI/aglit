@@ -21,7 +21,7 @@ import {
   requestTeamPolicy,
   requestTeamRealtimeVoicePreference,
 } from './team-access-state';
-import { OPENAI_CODEX_REALTIME_VOICES } from '../../../types/src/realtime-voice-selection';
+import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
 import {
   type TeamNotificationMembershipEnv,
   syncTeamNotificationMembership,
