@@ -7,11 +7,15 @@ const fingerprint = key => createHash('sha256').update(createPublicKey(key).expo
 const fail = (code, message) => { const error = new Error(message); error.code = code; throw error; };
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 const one = (values, label) => values.length === 1 ? values[0] : fail('invalid_roster', `Expected exactly one ${label}.`);
-function configuration(registry, workspaces, deviceId) {
+function configuration(registry, workspaces, deviceId, catalog) {
   const device = one(registry.filter(x => x.deviceId === deviceId), 'registered device');
   if (device.platform !== 'win' || device.runtimeTarget !== 'host' || device.rolloutEnabled !== true || device.remoteAccess?.enabled !== true)
     fail('invalid_target', 'Expected an enabled native Windows managed runtime.');
   const reference = one(device.workspaces ?? [], 'registered workspace');
+  const descriptor = one((catalog?.devices ?? []).filter(x => x.descriptor?.deviceId === deviceId), 'employee device catalog entry');
+  if (descriptor.descriptor.kind !== 'laptop' || descriptor.descriptor.platform !== 'win' ||
+      !descriptor.workspaceIds?.includes(reference.workspaceId))
+    fail('invalid_device_catalog', 'Employee device catalog must bind this Windows laptop to the registered workspace before rollout.');
   const workspace = one(workspaces.workspaces.filter(x => x.workspaceId === reference.workspaceId), 'generated workspace');
   const team = one((workspace.employeeTeams ?? []).filter(x => [x.managerDeviceId, ...x.icDeviceIds].includes(deviceId)), 'team membership');
   const ids = [team.managerDeviceId, ...team.icDeviceIds];
@@ -162,7 +166,8 @@ async function main() {
   const [phase, first, second, third] = process.argv.slice(2);
   if (process.argv.length !== (phase === 'configuration' ? 6 : 5)) fail('invalid_arguments', 'Unexpected or missing readiness arguments.');
   if (phase === 'configuration') {
-    const config = configuration(read(first), read(second), third);
+    const catalogPath = path.join(path.dirname(first), 'registered-device-catalog.json');
+    const config = configuration(read(first), read(second), third, read(catalogPath));
     process.stdout.write(Buffer.from(JSON.stringify(config)).toString('base64')); return;
   }
   if (!['payload', 'configure', 'runtime'].includes(phase)) fail('invalid_phase', 'Expected configuration, payload, configure, or runtime.');
