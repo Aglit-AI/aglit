@@ -51,13 +51,13 @@ def model_job(job_path):
             if end > len(audio) / sr or end <= start or end - start > 12:
                 raise ValueError('Edit bounds are outside audio or exceed 12 seconds.')
             vocals, vsr = sf.read(stems / 'vocals.wav', dtype='float32', always_2d=True)
-            context_start = max(0, start - 1.75); context_end = min(len(audio) / sr, end + 2.0)
+            context_start = max(0, start - 1.75); context_end = min(len(audio) / sr, end + 3.5)
             crop_start, crop_end = int(context_start * vsr), int(context_end * vsr)
             crop = work / 'context.wav'; sf.write(crop, vocals[crop_start:crop_end], vsr, subtype='FLOAT')
             os.chdir(root)
             from auk.infer.infer_auk import AukInfer, save_audio
             engine = AukInfer('ckpts/AuK/config.yaml', 'ckpts/AuK/auk_base.safetensors', qwen_path='ckpts/Qwen2.5-Omni-3B', cpu_offload=True)
-            instruction = f'Change "{job["original_text"]}" to "{job["replacement_text"]}" in the vocal recording. Preserve the singing melody, timing and all other words.'
+            instruction = f'Change "{job["original_text"]}" to "{job["replacement_text"]}" in the vocal recording.'
             generated, gsr = engine.generate([{'role': 'user', 'content': [{'type': 'text', 'text': instruction}, {'type': 'audio', 'audio': str(crop)}]}], seed=job.get('seed',123), nfe=32)
             gen_path = work / 'generated.wav'; save_audio(generated, gsr, str(gen_path))
             new, gsr = sf.read(gen_path, dtype='float32', always_2d=True)
