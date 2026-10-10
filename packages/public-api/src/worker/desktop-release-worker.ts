@@ -1,5 +1,6 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import type { R2Bucket, R2ObjectBody } from '@cloudflare/workers-types';
+import customerInstallerSchema from '../../../../scripts/deploy/customer-installer-manifest.schema.json';
 import {
   verifyThirdPartyDeviceRequest,
   type ThirdPartyDeviceAuthEnv,
@@ -490,6 +491,40 @@ const buildR2MetadataFromRaw = (
   };
 };
 
+/** Validate untrusted customer release files against the publisher-owned contract. */
+const hasValidCustomerInstaller = async (
+  env: DesktopReleaseWorkerEnv,
+  metadata: DesktopReleaseMetadata
+): Promise<boolean> => {
+  if (metadata.platform !== 'mac' || !metadata.tagName ||
+      !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(metadata.tagName)) return false;
+  const manifestAssets = metadata.assets.filter(asset => asset.name === 'customer-installer.json');
+  if (manifestAssets.length !== 1) return false;
+  const prefix = getR2ReleasePrefix(env, metadata.platform);
+  const manifestObject = await fetchR2Object(env,
+    buildR2Key(prefix, 'versions', metadata.tagName, 'assets', 'customer-installer.json'));
+  if (!manifestObject) return false;
+  const value = await readR2Json<Record<string, unknown>>(manifestObject);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (Object.keys(value).some(name => !Object.hasOwn(customerInstallerSchema.properties, name)) ||
+      customerInstallerSchema.required.some(name => !Object.hasOwn(value, name))) return false;
+  for (const [name, rule] of Object.entries(customerInstallerSchema.properties)) {
+    const actual = value[name];
+    if ('const' in rule && actual !== rule.const) return false;
+    if ('type' in rule && rule.type === 'string' &&
+        (typeof actual !== 'string' || ('pattern' in rule && !new RegExp(rule.pattern).test(actual)))) return false;
+    if ('type' in rule && rule.type === 'integer' &&
+        (!Number.isSafeInteger(actual) || typeof actual !== 'number' ||
+          ('minimum' in rule && actual < rule.minimum))) return false;
+  }
+  if (metadata.tagName !== `v${value.version}` ||
+      value.fileName !== `Aglit.Customer-${value.version}-mac-arm64.dmg` ||
+      metadata.assetName !== value.fileName) return false;
+  const installers = metadata.assets.filter(asset => asset.name === value.fileName);
+  return installers.length === 1 && installers[0].size === value.size &&
+    installers[0].contentType === 'application/x-apple-diskimage';
+};
+
 const fetchR2ReleaseMetadata = async (
   env: DesktopReleaseWorkerEnv,
   platform: DesktopPlatform,
@@ -712,6 +747,9 @@ export const createDesktopReleaseWorker = (
 
     const r2Metadata = await fetchR2ReleaseMetadata(releaseEnv(c.env), platform, c.req.url);
     if (r2Metadata) {
+      if (customerChannel && !(await hasValidCustomerInstaller(releaseEnv(c.env), r2Metadata))) {
+        return c.json({ error: 'Not Found', message: 'No valid customer installer release found' }, 404);
+      }
       return c.json(channelMetadata(r2Metadata));
     }
     if (!shouldAllowGitHubFallback(releaseEnv(c.env))) {
@@ -854,6 +892,29 @@ export const createDesktopReleaseWorker = (
     const manifestName = c.req.path.endsWith('/latest-mac.yml') ? 'latest-mac.yml' : 'latest.yml';
     if (!platform) {
       return c.json({ error: 'Bad Request', message: 'Unsupported desktop platform' }, 400);
+    }
+
+    if (customerChannel) {
+      const env = releaseEnv(c.env);
+      const metadata = await fetchR2ReleaseMetadata(env, platform, c.req.url);
+      if (!metadata || !(await hasValidCustomerInstaller(env, metadata))) {
+        return c.json({ error: 'Not Found', message: 'No valid customer installer release found' }, 404);
+      }
+      const prefix = getR2ReleasePrefix(env, platform);
+      const frozenManifest = await fetchR2Object(env,
+        buildR2Key(prefix, 'versions', metadata.tagName!, 'assets', manifestName));
+      if (!frozenManifest) {
+        return c.json({ error: 'Not Found', message: 'Release manifest not found' }, 404);
+      }
+      const text = await readR2Text(frozenManifest);
+      const rewritten = channelUrl(rewriteManifestAssetUrls(text, platform, metadata.assetNames));
+      return new Response(rewritten.replaceAll(
+        `/api/users/me/desktop/customer-releases/${platform}/assets/`,
+        `/api/users/me/desktop/customer-releases/${platform}/versions/${metadata.tagName}/assets/`
+      ), {
+        status: 200,
+        headers: { 'Content-Type': 'text/yaml; charset=utf-8', 'Cache-Control': 'private, no-store' },
+      });
     }
 
     const prefix = getR2ReleasePrefix(releaseEnv(c.env), platform);

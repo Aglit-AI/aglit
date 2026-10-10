@@ -48,7 +48,30 @@ function fixture() {
       assetName: name,
       assets: [{ name, size: 3, contentType: 'application/x-apple-diskimage' }],
     });
-  return { reads, files, env, request, metadata };
+  const installer = {
+    kind: 'aglit-customer-installer', version: '1.2.3', platform: 'mac', arch: 'arm64',
+    sourceCommit: 'a'.repeat(40), fileName: 'Aglit.Customer-1.2.3-mac-arm64.dmg',
+    sha256: 'b'.repeat(64), size: 3, signed: true, notarized: true,
+  };
+  const customerMetadata = () => {
+    const release = JSON.parse(metadata(installer.fileName));
+    const stem = 'Aglit.Customer-1.2.3-mac-arm64';
+    release.assets.push(
+      { name: stem + '.zip', size: 3, contentType: 'application/zip' },
+      { name: stem + '.zip.blockmap', size: 3, contentType: 'application/octet-stream' },
+      { name: 'latest-mac.yml', size: 3, contentType: 'text/yaml' },
+      { name: 'customer-installer.json', size: 300, contentType: 'application/json' },
+      { name: 'SHA256SUMS', size: 3, contentType: 'text/plain' }
+    );
+    release.managedUpdateAsset = release.assets[1];
+    release.manifestName = 'customer-installer.json';
+    return release;
+  };
+  const publishCustomer = () => {
+    files.set('desktop/customer-releases/mac/latest.json', JSON.stringify(customerMetadata()));
+    files.set('desktop/customer-releases/mac/versions/v1.2.3/assets/customer-installer.json', JSON.stringify(installer));
+  };
+  return { reads, files, env, request, metadata, installer, customerMetadata, publishCustomer };
 }
 
 test('customer release endpoints deny unauthenticated callers before storage', async () => {
@@ -62,12 +85,12 @@ test('customer release endpoints deny unauthenticated callers before storage', a
 test('customer metadata stays isolated from fleet configuration and emits customer URLs', async () => {
   const f = fixture();
   f.files.set('desktop/releases/mac/latest.json', f.metadata('fleet.dmg'));
-  f.files.set('desktop/customer-releases/mac/latest.json', f.metadata('customer.dmg'));
+  f.publishCustomer();
   const customer = (await (await f.request('customer-releases/mac')).json()) as any;
-  assert.equal(customer.assetName, 'customer.dmg');
+  assert.equal(customer.assetName, f.installer.fileName);
   assert.equal(
     customer.downloadUrl,
-    '/api/users/me/desktop/customer-releases/mac/assets/customer.dmg'
+    '/api/users/me/desktop/customer-releases/mac/assets/' + f.installer.fileName
   );
   assert.equal(customer.assets[0].url, customer.downloadUrl);
   assert.match(customer.manifestUrl, /desktop\/customer-releases\/mac\//);
@@ -96,12 +119,13 @@ test('customer asset bytes and updater references use the separate channel', asy
   f.files.set('desktop/releases/mac/assets/customer.dmg', 'old');
   assert.equal(await (await f.request('customer-releases/mac/assets/customer.dmg')).text(), 'new');
   f.files.set(
-    'desktop/customer-releases/mac/latest-mac.yml',
-    'version: 1.2.3\npath: customer.zip\n'
+    'desktop/customer-releases/mac/versions/v1.2.3/assets/latest-mac.yml',
+    'version: 1.2.3\npath: Aglit.Customer-1.2.3-mac-arm64.zip\n'
   );
-  f.files.set('desktop/customer-releases/mac/latest.json', f.metadata('customer.zip'));
+  f.publishCustomer();
+  f.files.set('desktop/customer-releases/mac/latest-mac.yml', 'wrong latest');
   const manifest = await (await f.request('customer-releases/mac/latest-mac.yml')).text();
-  assert.match(manifest, /\/desktop\/customer-releases\/mac\/assets\/customer.zip/);
+  assert.match(manifest, /\/desktop\/customer-releases\/mac\/versions\/v1\.2\.3\/assets\/Aglit\.Customer-1\.2\.3-mac-arm64\.zip/);
   assert.doesNotMatch(manifest, /\/desktop\/releases\//);
   assert.equal((await f.request('customer-releases/mac/latest-mac.yml', true, 'HEAD')).status, 200);
 });
@@ -142,4 +166,49 @@ test('invalid customer version is denied before artifact reads', async () => {
   const f = fixture();
   assert.equal((await f.request('customer-releases/mac/versions/latest/assets/customer-installer.json')).status, 400);
   assert.deepEqual(f.reads, []);
+});
+
+
+test('customer metadata rejects generic fleet metadata without a canonical installer', async () => {
+  const f = fixture();
+  f.files.set('desktop/customer-releases/mac/latest.json', f.metadata('fleet.dmg'));
+  assert.equal((await f.request('customer-releases/mac')).status, 404);
+});
+
+test('customer metadata requires a schema-valid immutable manifest matching release metadata', async () => {
+  const key = 'desktop/customer-releases/mac/versions/v1.2.3/assets/customer-installer.json';
+  const mutations = [
+    (f: ReturnType<typeof fixture>) => f.files.delete(key),
+    (f: ReturnType<typeof fixture>) => f.files.set(key, '{invalid'),
+    (f: ReturnType<typeof fixture>) => f.files.set(key, JSON.stringify({ ...f.installer, signed: false })),
+    (f: ReturnType<typeof fixture>) => f.files.set(key, JSON.stringify({ ...f.installer, notarized: false })),
+    (f: ReturnType<typeof fixture>) => f.files.set(key, JSON.stringify({ ...f.installer, unexpected: true })),
+    (f: ReturnType<typeof fixture>) => f.files.set(key, JSON.stringify({ ...f.installer, sourceCommit: 'invalid' })),
+    (f: ReturnType<typeof fixture>) => f.files.set(key, JSON.stringify({ ...f.installer, sha256: 'invalid' })),
+    (f: ReturnType<typeof fixture>) => f.files.set(key, JSON.stringify({ ...f.installer, size: 0 })),
+    (f: ReturnType<typeof fixture>) => f.files.set(key, JSON.stringify({ ...f.installer, version: '2.3.4' })),
+    (f: ReturnType<typeof fixture>) => f.files.set(key, JSON.stringify({ ...f.installer, fileName: 'Aglit.Customer-2.3.4-mac-arm64.dmg' })),
+    ...['size', 'contentType', 'duplicate', 'manifest'].map(field => (f: ReturnType<typeof fixture>) => {
+      const release = f.customerMetadata();
+      if (field === 'size') release.assets[0].size = 4;
+      if (field === 'contentType') release.assets[0].contentType = 'application/octet-stream';
+      if (field === 'duplicate') release.assets.push(release.assets[0]);
+      if (field === 'manifest') release.assets = release.assets.filter((asset: { name: string }) => asset.name !== 'customer-installer.json');
+      f.files.set('desktop/customer-releases/mac/latest.json', JSON.stringify(release));
+    }),
+  ];
+  for (const mutate of mutations) {
+    const f = fixture(); f.publishCustomer(); mutate(f);
+    // A mutable latest copy must never rescue an absent or invalid frozen manifest.
+    f.files.set('desktop/customer-releases/mac/assets/customer-installer.json', JSON.stringify(f.installer));
+    assert.equal((await f.request('customer-releases/mac')).status, 404);
+  }
+});
+
+
+test('customer updater never falls back to mutable root YAML', async () => {
+  const f = fixture(); f.publishCustomer();
+  f.files.set('desktop/customer-releases/mac/latest-mac.yml', 'version: 9.9.9\npath: wrong.zip\n');
+  assert.equal((await f.request('customer-releases/mac/latest-mac.yml')).status, 404);
+  assert.ok(!f.reads.includes('desktop/customer-releases/mac/latest-mac.yml'));
 });
