@@ -1,12 +1,14 @@
+import { replaceJsonFileDurably, replaceJsonFileDurablySync } from './native-mcp-durable-json';
 import fs from 'fs';
 import path from 'path';
-import { randomUUID } from 'crypto';
 import type { SessionPausedAction, ToolPresentation } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import { setSessionPendingApproval, wasSessionFinalized } from '../chat/chat-orchestrator-service';
 import { resolveSessionPath } from '../chat/session-path-resolver';
 import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { inspectDurableRecoveryApprovals, inspectRecoverySession, type NativeMcpRecoveryGate } from './native-mcp-recovery-gate';
+import { inspectApprovalRecordStatus, fenceToolUseWrite, fenceToolUseWriteSync, withApprovalMutationFence } from './native-mcp-approval-projection';
 
 export type PausedActionType = 'tool' | 'manual';
 export type ApprovalDecisionActor = {
@@ -147,76 +149,141 @@ export class PausedToolService {
       !Number.isFinite(requestedAtMs) || Date.now() - requestedAtMs > MAX_PENDING_APPROVAL_AGE_MS
     );
   }
-  private async atomicWriteToolUseJson(
+  private async mutateToolUseJson(
     toolUseFilePath: string,
-    value: Record<string, any>
-  ): Promise<void> {
-    const directory = path.dirname(toolUseFilePath);
-    const temporaryPath = path.join(
-      directory,
-      `.${path.basename(toolUseFilePath)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
-    );
-    let handle: fs.promises.FileHandle | null = null;
-    try {
-      handle = await fs.promises.open(temporaryPath, 'wx', 0o600);
-      await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, 'utf8');
-      await handle.sync();
-      await handle.close();
-      handle = null;
-      await fs.promises.rename(temporaryPath, toolUseFilePath);
-      let directoryHandle: fs.promises.FileHandle | null = null;
-      try {
-        directoryHandle = await fs.promises.open(directory, 'r');
-        await directoryHandle.sync();
-      } finally {
-        await directoryHandle?.close().catch(() => undefined);
+    mutate: (current: Record<string, any>) => Record<string, any> | null | Promise<Record<string, any> | null>
+  ): Promise<boolean> {
+    return fenceToolUseWrite(toolUseFilePath, async () => {
+      const current = JSON.parse(await fs.promises.readFile(toolUseFilePath, 'utf8'));
+      if (!current || typeof current !== 'object' || Array.isArray(current)) {
+        throw new Error('Unknown approval tool-use record');
       }
-    } finally {
-      await handle?.close().catch(() => undefined);
-      await fs.promises.unlink(temporaryPath).catch(error => {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-          console.warn('[PausedToolService] Failed to clean approval temp file:', error);
-        }
-      });
-    }
+      const next = await mutate(current);
+      if (!next) return false;
+      await this.atomicWriteToolUseJsonUnlocked(toolUseFilePath, next);
+      return true;
+    });
+  }
+
+  private async atomicWriteToolUseJsonUnlocked(toolUseFilePath: string, value: Record<string, any>): Promise<void> {
+    await replaceJsonFileDurably(toolUseFilePath, JSON.stringify(value, null, 2) + '\n');
   }
   private async clearExpiredApprovalState(
     toolExecutionId: string,
-    sessionId?: string
+    sessionId?: string,
+    expectedRequestedAt?: string
   ): Promise<void> {
     const existing = this.pendingApprovals.get(toolExecutionId);
-    this.pendingApprovals.delete(toolExecutionId);
-    await this.deleteFromStorage(toolExecutionId);
-    this.syncSessionPendingApproval(sessionId ?? existing?.sessionId);
+    if (!existing || (sessionId !== undefined && existing.sessionId !== sessionId) ||
+        (expectedRequestedAt !== undefined && existing.requestedAt !== expectedRequestedAt)) return;
+    await this.deleteFromStorage(toolExecutionId, existing);
   }
   private async reconcileExpiredToolUseApproval(
     toolUseFilePath: string,
-    parsed: Record<string, any>,
+    _parsed: Record<string, any>,
     toolExecutionId: string,
     sessionId?: string
   ): Promise<void> {
-    const expiredAt = new Date().toISOString();
-    const metadata =
-      parsed.metadata && typeof parsed.metadata === 'object'
-        ? (parsed.metadata as Record<string, any>)
-        : {};
-    parsed.metadata = {
+    let expiredRecord: Record<string, any> | undefined;
+    const changed = await this.mutateToolUseJson(toolUseFilePath, current => {
+      const metadata = current.metadata && typeof current.metadata === 'object'
+        ? current.metadata as Record<string, any> : {};
+      const requestedAt = this.normalizeNonEmptyString(metadata.requestedAt) ??
+        this.normalizeNonEmptyString(current.timestamp);
+      const pending = current.response?.status === 'pending_approval' ||
+        metadata.status === 'pending' || metadata.approvalStatus === 'pending';
+      if (!pending || this.isResolvedApprovalRecord(current) || !requestedAt ||
+          !this.isPendingApprovalExpired({ requestedAt }) ||
+          this.hasPersistedApprovalResolution(path.dirname(path.dirname(toolUseFilePath)),
+            toolExecutionId, requestedAt)) return null;
+      const expiredAt = new Date().toISOString();
+      expiredRecord = { ...current, metadata: {
       ...metadata,
       status: 'expired',
       approvalStatus: 'expired',
       isExecuting: false,
       expiredAt,
-    };
-    parsed.response = {
+    }, response: {
       status: 'expired',
       error: 'Approval expired before it was resolved.',
       expiredAt,
-    };
-    try {
-      await this.atomicWriteToolUseJson(toolUseFilePath, parsed);
-    } finally {
-      await this.clearExpiredApprovalState(toolExecutionId, sessionId);
+    }};
+      return expiredRecord;
+    });
+    if (changed && expiredRecord) {
+      await this.cleanupResolvedApproval(toolExecutionId, sessionId, [
+        { filePath: toolUseFilePath, record: expiredRecord },
+      ]);
     }
+  }
+
+  private async cleanupResolvedApproval(
+    toolExecutionId: string,
+    sessionId: string | undefined,
+    records: Array<{ filePath: string; record: Record<string, any> }>,
+    expectedEntry?: PendingApprovalEntry,
+    ownsFence = false
+  ): Promise<void> {
+    if (!records.length || records.length > 32) throw new Error('Unknown approval cleanup coverage');
+    const sessionPath = path.dirname(path.dirname(records[0].filePath));
+    const memorySnapshot = this.pendingApprovals.get(toolExecutionId);
+    const memoryBytes = JSON.stringify(memorySnapshot);
+    const cleanup = async () => {
+      const expectedPaths = records.map(record => record.filePath).sort();
+      const exactPaths = this.findToolUseFilesForExactExecutionId(toolExecutionId,
+        sessionId ?? path.basename(sessionPath));
+      if (new Set(expectedPaths).size !== expectedPaths.length ||
+          JSON.stringify(exactPaths) !== JSON.stringify(expectedPaths)) {
+        throw new Error('Incomplete exact-ID approval cleanup coverage');
+      }
+      if (JSON.stringify(this.pendingApprovals.get(toolExecutionId)) !== memoryBytes) return;
+      let requestedAt: string | null = null;
+      for (const expected of records) {
+        if (path.dirname(expected.filePath) !== path.join(sessionPath, 'tool-use')) {
+          throw new Error('Approval cleanup scope mismatch');
+        }
+        const current = JSON.parse(await fs.promises.readFile(expected.filePath, 'utf8'));
+        if (JSON.stringify(current) !== JSON.stringify(expected.record) ||
+            !this.isResolvedApprovalRecord(current)) return;
+        const request = this.normalizeNonEmptyString(current.metadata?.requestedAt) ??
+          this.normalizeNonEmptyString(current.timestamp);
+        if (!request || (requestedAt !== null && request !== requestedAt)) {
+          throw new Error('Unknown approval cleanup invocation');
+        }
+        requestedAt = request;
+      }
+      const entry = await this.storageManager.get<unknown>(STORAGE_NAMESPACE, toolExecutionId);
+      if (JSON.stringify(this.pendingApprovals.get(toolExecutionId)) !== memoryBytes) return;
+      if (JSON.stringify(this.findToolUseFilesForExactExecutionId(toolExecutionId,
+          sessionId ?? path.basename(sessionPath))) !== JSON.stringify(expectedPaths)) {
+        throw new Error('Changed exact-ID approval cleanup coverage');
+      }
+      // Durable reads yield: verify selected bytes again before consuming the request.
+      for (const expected of records) {
+        const current = JSON.parse(fs.readFileSync(expected.filePath, 'utf8'));
+        if (JSON.stringify(current) !== JSON.stringify(expected.record) ||
+            !this.isResolvedApprovalRecord(current)) {
+          throw new Error('Changed exact-ID approval cleanup evidence');
+        }
+      }
+      if (!this.isValidPendingApprovalEntry(entry) || entry.id !== toolExecutionId ||
+          (expectedEntry && JSON.stringify(entry) !== JSON.stringify(expectedEntry)) ||
+          entry.requestedAt !== requestedAt || this.resolveSessionPath(entry) !== sessionPath ||
+          (sessionId !== undefined && entry.sessionId !== sessionId) ||
+          (memorySnapshot && (memorySnapshot.requestedAt !== entry.requestedAt ||
+            memorySnapshot.sessionId !== entry.sessionId))) {
+        throw new Error('Unknown or changed durable approval cleanup owner');
+      }
+      // The enclosing fence owns this strict storage write; do not nest deleteFromStorage.
+      await this.storageManager.delete(STORAGE_NAMESPACE, toolExecutionId);
+      // A newly registered in-memory request may await this fence to persist itself.
+      if (JSON.stringify(this.pendingApprovals.get(toolExecutionId)) !== memoryBytes) return;
+      this.pendingApprovals.delete(toolExecutionId);
+      this.resolvedApprovalTombstones.set(toolExecutionId, Date.now());
+    };
+    if (ownsFence) await cleanup();
+    else await fenceToolUseWrite(records[0].filePath, cleanup);
+    this.syncSessionPendingApproval(sessionId ?? memorySnapshot?.sessionId);
   }
 
   private pruneResolvedDuplicateSessionApprovals(sessionId: string): boolean {
@@ -229,8 +296,6 @@ export class PausedToolService {
       if (!resolution?.terminal) {
         continue;
       }
-      this.pendingApprovals.delete(entry.id);
-      pruned = true;
       void this.reconcileExactIdToolUseDuplicates(entry.id, sessionId, resolution);
     }
     if (pruned) {
@@ -252,11 +317,9 @@ export class PausedToolService {
         this.isLegacyRespondToUserWait(entry)
     );
     for (const entry of staleEntries) {
-      this.resolvedApprovalTombstones.set(entry.id, Date.now());
-      this.pendingApprovals.delete(entry.id);
-      void this.deleteFromStorage(entry.id);
+      void this.deleteFromStorage(entry.id, entry);
     }
-    return staleEntries.length > 0;
+    return false; // Asynchronous cleanup is not a synchronous terminal observation.
   }
 
   private isValidPresentation(value: unknown): value is ToolPresentation {
@@ -459,8 +522,9 @@ export class PausedToolService {
   ): Promise<void> {
     const persisted = this.readApprovalToolUseRecord(entry);
     if (!persisted) throw new Error(`Missing approval execution record: ${entry.id}`);
-    persisted.record.metadata = { ...persisted.record.metadata, executionOwnerPid: ownerPid };
-    await this.atomicWriteToolUseJson(persisted.filePath, persisted.record);
+    await this.mutateToolUseJson(persisted.filePath, current => ({
+      ...current, metadata: { ...current.metadata, executionOwnerPid: ownerPid },
+    }));
   }
 
   public resolvePendingApproval(
@@ -491,21 +555,9 @@ export class PausedToolService {
     };
     // Manager decisions must be attributable on the original durable execution before
     // any resolver/poller can observe the terminal transition. Fail closed if unavailable.
-    if (resolution.decisionActor) this.persistToolUseApprovalResolution(resolvedEntry, true);
+    this.persistToolUseApprovalResolution(resolvedEntry, true);
     this.pendingApprovals.set(toolExecutionId, resolvedEntry);
     this.saveToStorage(resolvedEntry);
-    // The tool-use record is also a rehydration source. Persist the terminal decision there
-    // immediately; otherwise a later list/read after the in-memory tombstone expires can revive
-    // the old pending_approval record and block every subsequent tool in the session again.
-    try {
-      if (!resolution.decisionActor) this.persistToolUseApprovalResolution(resolvedEntry);
-    } catch (error) {
-      console.warn('[PausedToolService] Failed to persist approval resolution to tool-use state', {
-        toolExecutionId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-
     // Clear the pending approval status on the active session
     if (entry.sessionId) {
       this.syncSessionPendingApproval(entry.sessionId);
@@ -553,11 +605,13 @@ export class PausedToolService {
     }
     const toolUseFilePath = path.join(toolUseDir, matchingFileName);
 
+    fenceToolUseWriteSync(toolUseFilePath, () => {
     const raw = fs.readFileSync(toolUseFilePath, 'utf8');
     const parsed = JSON.parse(raw) as Record<string, any>;
     if (
       requireRecord &&
       (parsed.metadata?.id !== entry.id ||
+        (parsed.metadata?.requestedAt ?? parsed.timestamp) !== entry.requestedAt ||
         parsed.metadata?.agentId !== entry.agentId ||
         parsed.metadata?.sessionId !== entry.sessionId ||
         parsed.metadata?.status !== 'pending' ||
@@ -587,31 +641,8 @@ export class PausedToolService {
       resolvedAt,
       ...(entry.message ? { message: entry.message } : {}),
     };
-    const temporaryPath = path.join(
-      toolUseDir,
-      `.${path.basename(toolUseFilePath)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
-    );
-    let writeError: unknown;
-    try {
-      fs.writeFileSync(temporaryPath, `${JSON.stringify(parsed, null, 2)}\n`, {
-        encoding: 'utf8',
-        flag: 'wx',
-        mode: 0o600,
-      });
-      fs.renameSync(temporaryPath, toolUseFilePath);
-    } catch (error) {
-      writeError = error;
-    }
-    let cleanupError: unknown;
-    try {
-      fs.unlinkSync(temporaryPath);
-    } catch (error: any) {
-      if (error?.code !== 'ENOENT') {
-        cleanupError = error;
-      }
-    }
-    if (writeError) throw writeError;
-    if (cleanupError) throw cleanupError;
+    replaceJsonFileDurablySync(toolUseFilePath, JSON.stringify(parsed, null, 2) + '\n');
+    });
   }
 
   private async loadFromStorage(): Promise<void> {
@@ -627,13 +658,12 @@ export class PausedToolService {
           try {
             const entry = await this.storageManager.get<unknown>(STORAGE_NAMESPACE, key);
             if (!this.isValidPendingApprovalEntry(entry)) {
-              console.warn(`⚠️ [PausedToolService] Dropping invalid approval payload: ${key}`);
-              await this.storageManager.delete(STORAGE_NAMESPACE, key);
-              clearedCount++;
+              // Invalid durable evidence cannot be pruned into an apparent clear snapshot.
+              console.warn(`⚠️ [PausedToolService] Retaining unknown approval payload: ${key}`);
               continue;
             }
             if (this.isLegacyRespondToUserWait(entry)) {
-              await this.storageManager.delete(STORAGE_NAMESPACE, key);
+              await this.deleteFromStorage(key, entry);
               clearedCount++;
               continue;
             }
@@ -655,13 +685,12 @@ export class PausedToolService {
               restoredCount++;
             } else {
               // Clear resolved (approved/rejected) approvals
-              await this.storageManager.delete(STORAGE_NAMESPACE, key);
+              await this.deleteFromStorage(key, entry);
               clearedCount++;
             }
           } catch (err) {
             console.warn(`⚠️ [PausedToolService] Failed to restore approval ${key}:`, err);
-            await this.storageManager.delete(STORAGE_NAMESPACE, key);
-            clearedCount++;
+            // A failed read/restore is unknown, never authorization to remove evidence.
           }
         }
         for (const sessionId of restoredSessions) {
@@ -794,70 +823,13 @@ export class PausedToolService {
   }
 
   private isResolvedApprovalRecord(record: Record<string, unknown>): boolean {
-    const metadata =
-      record.metadata && typeof record.metadata === 'object'
-        ? (record.metadata as Record<string, unknown>)
-        : null;
-    const response =
-      record.response && typeof record.response === 'object'
-        ? (record.response as Record<string, unknown>)
-        : null;
-
-    const responseStatus =
-      response && typeof response.status === 'string' ? response.status.toLowerCase() : null;
-    if (responseStatus === 'pending_approval') {
-      return false;
-    }
-    if (responseStatus) {
-      return true;
-    }
-
-    const metadataStatus =
-      metadata && typeof metadata.status === 'string' ? metadata.status.toLowerCase() : null;
-    if (metadataStatus === 'pending') {
-      return false;
-    }
-    if (
-      metadataStatus === 'approved' ||
-      metadataStatus === 'rejected' ||
-      metadataStatus === 'completed' ||
-      metadataStatus === 'expired' ||
-      metadataStatus === 'cancelled' ||
-      metadataStatus === 'failed'
-    ) {
-      return true;
-    }
-
-    const approvalStatus =
-      metadata && typeof metadata.approvalStatus === 'string'
-        ? metadata.approvalStatus.toLowerCase()
-        : null;
-    if (approvalStatus === 'pending') {
-      return false;
-    }
-    if (
-      approvalStatus === 'approved' ||
-      approvalStatus === 'rejected' ||
-      approvalStatus === 'not_required' ||
-      approvalStatus === 'expired' ||
-      approvalStatus === 'cancelled'
-    ) {
-      return true;
-    }
-
-    if (
-      metadata &&
-      typeof metadata.completedAt === 'string' &&
-      metadata.completedAt.trim().length > 0
-    ) {
-      return true;
-    }
-
-    if (response && (Array.isArray(response.content) || typeof response.isError === 'boolean')) {
-      return true;
-    }
-
-    return false;
+    const evidence = inspectApprovalRecordStatus(record);
+    if (evidence === 'unknown' || evidence === 'pending' || evidence === 'running') return false;
+    if (evidence === 'settled') return true;
+    const metadata = record.metadata as Record<string, unknown> | undefined;
+    const response = record.response as Record<string, unknown> | undefined;
+    return (typeof metadata?.completedAt === 'string' && metadata.completedAt.trim().length > 0) ||
+      !!(response && (Array.isArray(response.content) || typeof response.isError === 'boolean'));
   }
 
   private findExactIdToolUseResolution(
@@ -865,16 +837,20 @@ export class PausedToolService {
     sessionId?: string
   ): ExactIdToolUseResolution | null {
     const filePaths = this.findToolUseFilesForExactExecutionId(toolExecutionId, sessionId);
-    if (filePaths.length === 0) {
+    if (filePaths.length === 0 || filePaths.length > 32) {
       return null;
     }
     const records: ExactIdToolUseRecord[] = [];
     for (const filePath of filePaths) {
       try {
+        const stat = fs.lstatSync(filePath);
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 2 * 1024 * 1024) return null;
         const record = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, any>;
+        if (!record || typeof record !== 'object' || Array.isArray(record)) return null;
         records.push({ filePath, record });
       } catch {
-        // An unreadable sibling cannot prove terminal state. Keep scanning exact-ID records.
+        // Never silently drop unreadable exact-ID evidence from cleanup coverage.
+        return null;
       }
     }
     if (records.length === 0) {
@@ -883,7 +859,9 @@ export class PausedToolService {
     const terminal = [...records]
       .reverse()
       .find(({ record }) => this.isResolvedApprovalRecord(record));
-    return { records, terminal: terminal ?? null };
+    // A settled sibling never authorizes consuming protected or unknown evidence.
+    return { records, terminal: records.every(({ record }) =>
+      this.isResolvedApprovalRecord(record)) ? terminal ?? null : null };
   }
 
   private async reconcileExactIdToolUseDuplicates(
@@ -892,58 +870,54 @@ export class PausedToolService {
     resolution: ExactIdToolUseResolution
   ): Promise<void> {
     const terminal = resolution.terminal;
-    if (!terminal) {
-      return;
-    }
-    const terminalMetadata =
-      terminal.record.metadata && typeof terminal.record.metadata === 'object'
-        ? (terminal.record.metadata as Record<string, any>)
-        : {};
-    const terminalResponse =
-      terminal.record.response && typeof terminal.record.response === 'object'
-        ? (terminal.record.response as Record<string, any>)
-        : terminal.record.response;
-    const terminalStatus =
-      this.normalizeNonEmptyString(terminalMetadata.status) ??
-      this.normalizeNonEmptyString(terminalResponse?.status) ??
-      'completed';
-    const terminalApprovalStatus =
-      this.normalizeNonEmptyString(terminalMetadata.approvalStatus) ??
-      (terminalStatus === 'rejected' || terminalStatus === 'expired' ? terminalStatus : 'approved');
-
+    if (!terminal) return;
+    if (resolution.records.length > 32) throw new Error('Unknown approval cleanup coverage');
+    const expectedRecords = new Map(resolution.records.map(record => [record.filePath, record]));
+    expectedRecords.set(terminal.filePath, terminal);
+    let changedSnapshot = false;
     for (const sibling of resolution.records) {
-      if (sibling.filePath === terminal.filePath || this.isResolvedApprovalRecord(sibling.record)) {
-        continue;
-      }
-      const siblingMetadata =
-        sibling.record.metadata && typeof sibling.record.metadata === 'object'
-          ? (sibling.record.metadata as Record<string, any>)
-          : {};
-      const reconciled = {
-        ...sibling.record,
-        response: terminalResponse,
-        isError: terminal.record.isError === true,
-        metadata: {
-          ...siblingMetadata,
-          status: terminalStatus,
-          approvalStatus: terminalApprovalStatus,
-          isExecuting: false,
-          ...(this.normalizeNonEmptyString(terminalMetadata.completedAt)
-            ? { completedAt: terminalMetadata.completedAt }
-            : {}),
-          ...(this.normalizeNonEmptyString(terminalMetadata.resolvedAt)
-            ? { resolvedAt: terminalMetadata.resolvedAt }
-            : {}),
-          resolutionSourceToolUseFile: path.basename(terminal.filePath),
-        },
-      };
-      await this.atomicWriteToolUseJson(sibling.filePath, reconciled);
+      if (sibling.filePath === terminal.filePath) continue;
+      await this.mutateToolUseJson(sibling.filePath, async current => {
+        const terminalRecord = JSON.parse(await fs.promises.readFile(terminal.filePath, 'utf8'));
+        if (JSON.stringify(terminalRecord) !== JSON.stringify(terminal.record) ||
+            JSON.stringify(current) !== JSON.stringify(sibling.record)) {
+          changedSnapshot = true;
+          return null;
+        }
+        if (!this.isResolvedApprovalRecord(terminalRecord)) {
+          changedSnapshot = true;
+          return null;
+        }
+        if (this.isResolvedApprovalRecord(current)) return null;
+        const terminalMetadata = terminalRecord.metadata && typeof terminalRecord.metadata === 'object'
+          ? terminalRecord.metadata as Record<string, any> : {};
+        const terminalResponse = terminalRecord.response;
+        const terminalStatus = this.normalizeNonEmptyString(terminalMetadata.status) ??
+          this.normalizeNonEmptyString(terminalResponse?.status) ?? 'completed';
+        const terminalApprovalStatus = this.normalizeNonEmptyString(terminalMetadata.approvalStatus) ??
+          (terminalStatus === 'rejected' || terminalStatus === 'expired' ? terminalStatus : 'approved');
+        const siblingMetadata = current.metadata && typeof current.metadata === 'object'
+          ? current.metadata as Record<string, any> : {};
+        const reconciled = {
+          ...current, response: terminalResponse, isError: terminalRecord.isError === true,
+          metadata: {
+            ...siblingMetadata, status: terminalStatus, approvalStatus: terminalApprovalStatus,
+            isExecuting: false,
+            ...(this.normalizeNonEmptyString(terminalMetadata.completedAt)
+              ? { completedAt: terminalMetadata.completedAt } : {}),
+            ...(this.normalizeNonEmptyString(terminalMetadata.resolvedAt)
+              ? { resolvedAt: terminalMetadata.resolvedAt } : {}),
+            resolutionSourceToolUseFile: path.basename(terminal.filePath),
+          },
+        };
+        expectedRecords.set(sibling.filePath, { filePath: sibling.filePath, record: reconciled });
+        return reconciled;
+      });
     }
-
-    this.pendingApprovals.delete(toolExecutionId);
-    await this.deleteFromStorage(toolExecutionId);
-    this.resolvedApprovalTombstones.set(toolExecutionId, Date.now());
-    this.syncSessionPendingApproval(sessionId);
+    // A changed sibling/decision must be re-evaluated, not consumed from a stale resolution.
+    if (changedSnapshot) return;
+    // Bind cleanup to the bytes inspected/produced above, never to a later replacement.
+    await this.cleanupResolvedApproval(toolExecutionId, sessionId, [...expectedRecords.values()]);
   }
 
   private hasPersistedRespondToUser(sessionPath: string, afterRequestedAt?: string): boolean {
@@ -1100,33 +1074,44 @@ export class PausedToolService {
       return false;
     }
     for (const entry of entries) {
-      this.pendingApprovals.delete(entry.id);
-      void this.deleteFromStorage(entry.id);
+      void this.deleteFromStorage(entry.id, entry);
     }
-    const remainingEntry =
-      Array.from(this.pendingApprovals.values())
-        .filter(entry => entry.sessionId === sessionId && entry.status === 'pending')
-        .sort((left, right) => Date.parse(right.requestedAt) - Date.parse(left.requestedAt))[0] ??
-      null;
-    setSessionPendingApproval(sessionId, remainingEntry !== null, {
-      pausedAction: remainingEntry ? this.toSessionPausedAction(remainingEntry) : null,
-      agentId: remainingEntry?.agentId ?? entries[0]?.agentId ?? null,
-      title: remainingEntry?.presentation?.displayName ?? remainingEntry?.toolName ?? null,
-    });
-    return true;
+    // Scheduled cleanup is not synchronous proof that approvals were removed.
+    return false;
   }
 
   private async saveToStorage(entry: PendingApprovalEntry): Promise<void> {
     try {
-      await this.storageManager.put(STORAGE_NAMESPACE, entry.id, entry);
+      const sessionPath = this.resolveSessionPath(entry);
+      if (!sessionPath) throw new Error('Approval write scope unknown');
+      await withApprovalMutationFence(sessionPath, () =>
+        this.storageManager.put(STORAGE_NAMESPACE, entry.id, entry));
     } catch (error) {
       console.error(`❌ [PausedToolService] Failed to save approval ${entry.id}:`, error);
     }
   }
 
-  private async deleteFromStorage(toolExecutionId: string): Promise<void> {
+  private async deleteFromStorage(toolExecutionId: string, knownEntry?: PendingApprovalEntry): Promise<void> {
     try {
-      await this.storageManager.delete(STORAGE_NAMESPACE, toolExecutionId);
+      // Preliminary selection supplies scope only; all deletion authority is reread below.
+      const entry = knownEntry ?? this.pendingApprovals.get(toolExecutionId) ??
+        await this.storageManager.get<unknown>(STORAGE_NAMESPACE, toolExecutionId);
+      if (!this.isValidPendingApprovalEntry(entry)) throw new Error('Approval deletion scope unknown');
+      const sessionPath = this.resolveSessionPath(entry);
+      if (!sessionPath) throw new Error('Approval deletion scope unknown');
+      const selectedBytes = JSON.stringify(entry);
+      await withApprovalMutationFence(sessionPath, async () => {
+        const current = await this.storageManager.get<unknown>(STORAGE_NAMESPACE, toolExecutionId);
+        if (!this.isValidPendingApprovalEntry(current) || current.id !== toolExecutionId ||
+            this.resolveSessionPath(current) !== sessionPath ||
+            JSON.stringify(current) !== selectedBytes || current.requestedAt !== entry.requestedAt) {
+          throw new Error('Changed or unknown durable approval deletion request');
+        }
+        const resolution = this.findExactIdToolUseResolution(toolExecutionId, current.sessionId);
+        if (!resolution?.terminal) throw new Error('Incomplete or protected approval deletion coverage');
+        await this.cleanupResolvedApproval(toolExecutionId, current.sessionId,
+          resolution.records, current, true);
+      });
     } catch (error) {
       console.error(`❌ [PausedToolService] Failed to delete approval ${toolExecutionId}:`, error);
     }
@@ -1281,7 +1266,8 @@ export class PausedToolService {
         resolvedSessionId,
         exactIdResolution
       );
-      return null;
+      const current = this.pendingApprovals.get(toolExecutionId);
+      return current?.status === 'pending' ? current : null;
     }
     const existing = this.pendingApprovals.get(toolExecutionId);
     if (existing?.status === 'pending' && !this.isPendingApprovalExpired(existing)) {
@@ -1289,7 +1275,7 @@ export class PausedToolService {
     }
 
     if (existing?.status === 'pending' && this.isPendingApprovalExpired(existing)) {
-      await this.clearExpiredApprovalState(toolExecutionId, existing.sessionId);
+      await this.clearExpiredApprovalState(toolExecutionId, existing.sessionId, existing.requestedAt);
     }
     const toolUseFilePath = this.findPendingApprovalToolUseFile(
       toolExecutionId,
@@ -1351,8 +1337,9 @@ export class PausedToolService {
       if (
         this.hasPersistedApprovalResolution(sessionPath, toolExecutionId, requestedAt ?? undefined)
       ) {
-        await this.clearExpiredApprovalState(toolExecutionId, sessionId);
-        return null;
+        await this.clearExpiredApprovalState(toolExecutionId, sessionId, requestedAt ?? undefined);
+        const current = this.pendingApprovals.get(toolExecutionId);
+        return current?.status === 'pending' ? current : null;
       }
 
       if (!agentId || !toolName || !requestedAt || !sessionId) {
@@ -1365,7 +1352,8 @@ export class PausedToolService {
           toolExecutionId,
           sessionId
         );
-        return null;
+        const current = this.pendingApprovals.get(toolExecutionId);
+        return current?.status === 'pending' ? current : null;
       }
 
       const presentationSource =
@@ -1580,6 +1568,30 @@ export class PausedToolService {
       }
     }
     return Array.from(sessionIds);
+  }
+
+  /** Recovery must neither prune approvals nor hydrate/mutate session state. */
+  inspectApprovalsForNativeMcpRecovery(sessionId: string, agentId: string, sessionPath: string): NativeMcpRecoveryGate {
+    const inspectMemory = (): NativeMcpRecoveryGate => {
+      for (const entry of this.pendingApprovals.values()) {
+        if (!entry.sessionId || !entry.agentId) return 'unknown';
+        if (entry.sessionId !== sessionId) continue;
+        if (entry.agentId !== agentId) return 'unknown';
+        if (!['pending', 'approved', 'rejected'].includes(entry.status)) return 'unknown';
+        if (entry.status === 'pending') return 'pending';
+      }
+      return 'clear';
+    };
+    const memory = inspectMemory();
+    if (memory !== 'clear') return memory;
+    const session = inspectRecoverySession(sessionPath, agentId);
+    if (session !== 'clear') return session;
+    const durable = inspectDurableRecoveryApprovals(
+      this.storageManager.getToolApprovalRecoveryStore(), sessionId, agentId
+    );
+    if (durable !== 'clear') return durable;
+    // Remain synchronous through the final memory check and caller's filesystem mutation.
+    return inspectMemory();
   }
 
   listPendingApprovalsForSession(sessionId: string | undefined): PendingApprovalEntry[] {

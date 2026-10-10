@@ -1,0 +1,78 @@
+$defs:
+  P1SystemNativeMcpLegacyCancelInput:
+    type: object
+    additionalProperties: false
+    required: [action, mode, selected_ids, x_aglit_ai_tool_reason]
+    properties:
+      action:
+        type: string
+        const: native_mcp_legacy_cancel
+      mode:
+        type: string
+        enum: [preview, request_cancel]
+      selected_ids:
+        type: array
+        minItems: 1
+        maxItems: 32
+        uniqueItems: true
+        items:
+          type: string
+          pattern: '^exec-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$'
+        description: Select only unowned legacy base items in the authenticated original session. IDs do not grant authority.
+      expected_snapshot_sha256:
+        type: string
+        pattern: '^[a-f0-9]{64}$'
+        description: Required for request_cancel; exact legacy base bytes and selected IDs. Every generation is independently checked for selected-ID overlap.
+      reason:
+        type: string
+        minLength: 1
+        maxLength: 1000
+        description: Required for request_cancel; honest operator abandonment, never successful completion or human stop.
+      x_aglit_ai_tool_reason:
+        type: string
+        minLength: 1
+      x_aglit_ai_risk_score:
+        type: integer
+        minimum: 0
+        maximum: 100
+      x_aglit_ai_approval_request:
+        type: string
+      x_aglit_ai_tool_approval_image:
+        type: string
+    allOf:
+      - if:
+          properties:
+            mode:
+              const: request_cancel
+        then:
+          required: [expected_snapshot_sha256, reason, x_aglit_ai_risk_score]
+          properties:
+            x_aglit_ai_risk_score:
+              minimum: 70
+  P1SystemNativeMcpLegacyCancelOutput:
+    type: object
+    additionalProperties: false
+    required: [action, status, snapshot_sha256, selected_ids, ownership, registry_mutated]
+    properties:
+      action:
+        type: string
+        const: native_mcp_legacy_cancel
+      status:
+        type: string
+        enum: [preview, operator_abandoned]
+      snapshot_sha256:
+        type: string
+      selected_ids:
+        type: array
+        items:
+          type: string
+      ownership:
+        type: string
+        const: unknown
+      registry_mutated:
+        type: boolean
+        const: false
+      event_id:
+        type: string
+      receipt_key:
+        type: string

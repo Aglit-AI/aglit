@@ -1,7 +1,9 @@
+import { replaceJsonFileDurably, replaceJsonFileDurablySync } from '../agent/native-mcp-durable-json';
 import { createHash } from 'crypto';
 import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
+import { fenceToolUseWrite, fenceToolUseWriteSync } from '../agent/native-mcp-approval-projection';
 
 export const getLocalSessionDeviceId = (): string =>
   process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
@@ -11,9 +13,6 @@ export const getLocalSessionDeviceId = (): string =>
     .slice(0, 16);
 
 const sessionConfigWriteQueue = new Map<string, Promise<void>>();
-const RENAME_RETRY_LIMIT = 5;
-const RENAME_RETRY_DELAY_MS = 25;
-const RETRYABLE_RENAME_ERRORS = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOENT']);
 const DURABLE_SESSION_LINK_FIELDS = [
   'invitationBootstrap',
   'deviceId',
@@ -48,36 +47,6 @@ export const isGenericSessionTitle = (title?: string | null): boolean => {
     /^session\s+[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i.test(normalized) ||
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(normalized)
   );
-};
-
-const isRetryableRenameError = (error: unknown): boolean => {
-  if (!error || typeof error !== 'object') {
-    return false;
-  }
-  const code = (error as NodeJS.ErrnoException).code;
-  return typeof code === 'string' && RETRYABLE_RENAME_ERRORS.has(code);
-};
-
-const delay = (ms: number): Promise<void> =>
-  new Promise(resolve => {
-    setTimeout(resolve, ms);
-  });
-
-const renameWithRetry = async (tempPath: string, configPath: string): Promise<void> => {
-  let lastError: unknown;
-  for (let attempt = 0; attempt <= RENAME_RETRY_LIMIT; attempt += 1) {
-    try {
-      await fs.promises.rename(tempPath, configPath);
-      return;
-    } catch (error) {
-      lastError = error;
-      if (!isRetryableRenameError(error) || attempt === RENAME_RETRY_LIMIT) {
-        break;
-      }
-      await delay(RENAME_RETRY_DELAY_MS * (attempt + 1));
-    }
-  }
-  throw lastError ?? new Error('Failed to replace session config file');
 };
 
 const enqueueSessionConfigWrite = (
@@ -164,24 +133,16 @@ const writeSessionConfigFileUnlocked = async (
     null,
     2
   );
-  const tempPath = `${configPath}.${process.pid}.${Date.now()}.tmp`;
-  await fs.promises.writeFile(tempPath, payload, 'utf-8');
-  try {
-    await renameWithRetry(tempPath, configPath);
-  } catch (error) {
-    try {
-      await fs.promises.writeFile(configPath, payload, 'utf-8');
-    } finally {
-      fs.promises.unlink(tempPath).catch(() => {});
-    }
-  }
+  await replaceJsonFileDurably(configPath, payload);
 };
 
 export const writeSessionConfigFile = async (
   configPath: string,
   config: Record<string, unknown>
 ): Promise<void> =>
-  enqueueSessionConfigWrite(configPath, () => writeSessionConfigFileUnlocked(configPath, config));
+  enqueueSessionConfigWrite(configPath, () =>
+    fenceToolUseWrite(configPath, () => writeSessionConfigFileUnlocked(configPath, config))
+  );
 
 /** Initialize or merge under the same queue used by normal session config writes. */
 export const ensureSessionConfigFile = async (
@@ -190,7 +151,7 @@ export const ensureSessionConfigFile = async (
   update: (current: Record<string, unknown>) => Record<string, unknown>
 ): Promise<boolean> => {
   let created = false;
-  await enqueueSessionConfigWrite(configPath, async () => {
+  await enqueueSessionConfigWrite(configPath, () => fenceToolUseWrite(configPath, async () => {
     let current: Record<string, unknown> | null = null;
     try {
       current = JSON.parse(await fs.promises.readFile(configPath, 'utf-8'));
@@ -205,7 +166,7 @@ export const ensureSessionConfigFile = async (
       await writeSessionConfigFileUnlocked(configPath, next);
     }
     created = current === null;
-  });
+  }));
   return created;
 };
 
@@ -214,7 +175,7 @@ export const patchSessionConfigFile = async (
   configPath: string,
   patch: (current: Record<string, unknown>) => Record<string, unknown> | null
 ): Promise<void> =>
-  enqueueSessionConfigWrite(configPath, async () => {
+  enqueueSessionConfigWrite(configPath, () => fenceToolUseWrite(configPath, async () => {
     let current: Record<string, unknown>;
     try {
       current = JSON.parse(await fs.promises.readFile(configPath, 'utf-8'));
@@ -227,28 +188,16 @@ export const patchSessionConfigFile = async (
     }
     const fields = patch(current);
     if (fields) await writeSessionConfigFileUnlocked(configPath, { ...current, ...fields });
-  });
+  }));
 
 export const repairSessionConfigFileSync = (
   configPath: string,
   config: Record<string, unknown>
 ): void => {
+  fenceToolUseWriteSync(configPath, () => {
   fs.mkdirSync(path.dirname(configPath), { recursive: true });
   const { workspaceId: _retiredWorkspaceId, ...sessionConfig } = config;
   const payload = JSON.stringify(sessionConfig, null, 2);
-  const tempPath = `${configPath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tempPath, payload, 'utf-8');
-  try {
-    fs.renameSync(tempPath, configPath);
-  } catch {
-    try {
-      fs.writeFileSync(configPath, payload, 'utf-8');
-    } finally {
-      try {
-        fs.unlinkSync(tempPath);
-      } catch {
-        // Best-effort cleanup
-      }
-    }
-  }
+  replaceJsonFileDurablySync(configPath, payload);
+  });
 };

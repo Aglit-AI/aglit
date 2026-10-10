@@ -6,6 +6,7 @@ import * as path from 'path';
 import { singleton } from 'tsyringe';
 import { PathManager } from '../../utils/path-manager';
 import { SqliteStorageBackend } from './sqlite-storage-backend';
+import type { RecoveryApprovalStore } from '../agent/native-mcp-recovery-gate';
 
 const RENAME_RETRY_LIMIT = 6;
 const RENAME_RETRY_DELAY_MS = 40;
@@ -343,6 +344,17 @@ export class FileStorageManager implements StorageInterface {
     const namespace = this.normalizeDatabaseName(database);
     if (!this.usesSqlite(namespace)) throw new Error('Subscriptions require SQLite storage');
     return this.getSqliteBackend().subscribe(namespace, listener);
+  }
+
+  /** Server-derived inspection location only; never initializes or migrates a namespace. */
+  getToolApprovalRecoveryStore(): RecoveryApprovalStore {
+    const jsonPath = path.join(this.userDataRoot, 'tool-approvals.json');
+    return {
+      kind: this.usesSqlite('tool-approvals') ? 'sqlite' : 'json',
+      filePath: this.usesSqlite('tool-approvals')
+        ? path.join(this.userDataRoot, 'storage-v2.sqlite') : jsonPath,
+      uncommitted: this.writeQueue.has(jsonPath),
+    };
   }
 
   async entries<T>(database: string, prefix?: string): Promise<Array<[string, T]>> {

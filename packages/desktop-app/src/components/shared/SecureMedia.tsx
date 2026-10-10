@@ -2485,12 +2485,6 @@ export const SecureVideo = memo(function SecureVideo({
   ]);
 
   if (!loadRequested) {
-    const posterIsDirect =
-      typeof poster === 'string' &&
-      (poster.startsWith('http://') ||
-        poster.startsWith('https://') ||
-        poster.startsWith('blob:') ||
-        poster.startsWith('data:'));
     return (
       <button
         type="button"
@@ -2507,8 +2501,12 @@ export const SecureVideo = memo(function SecureVideo({
         }}
         aria-label="Play video"
       >
-        {posterIsDirect ? (
-          <img src={poster} alt="" className="absolute inset-0 h-full w-full object-contain" />
+        {poster ? (
+          <SecureImage
+            src={poster}
+            alt=""
+            className="absolute inset-0 h-full w-full object-contain"
+          />
         ) : null}
         <span className="relative z-10 rounded-full bg-white/90 px-3 py-1.5 text-sm font-medium text-neutral-950">
           Play
@@ -2521,13 +2519,16 @@ export const SecureVideo = memo(function SecureVideo({
     return fallback ? <>{fallback}</> : null;
   }
 
+  // Native poster requests cannot carry the private asset's authenticated headers.
+  const nativePoster = poster && !urlNeedsSecureFetch(poster) ? poster : undefined;
+
   return (
     <video
       src={dataSrc}
       autoPlay={autoPlay || !loadEagerly}
       preload={preload}
       className={className}
-      poster={poster}
+      poster={nativePoster}
       {...props}
       onError={event => {
         onVideoError?.(event);
