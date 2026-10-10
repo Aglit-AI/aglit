@@ -15,8 +15,8 @@ export function ChatNameEditor({ chat }: { chat: MiniChatDescriptor }) {
   const queryClient = useQueryClient();
   const metadata = usePersistedTaskMetadata(chat);
   const updateTask = useUpdateTask(
-    chat.deviceId && chat.workspaceId
-      ? { deviceId: chat.deviceId, workspaceId: chat.workspaceId, agentId: chat.agentId }
+    chat.deviceId
+      ? { deviceId: chat.deviceId, agentId: chat.agentId }
       : undefined
   );
   const label =

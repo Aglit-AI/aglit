@@ -184,7 +184,6 @@ const browserCall = async (
     args: { action, ...args },
     reason,
     timeoutMs,
-    hiddenFromConversation: true,
   });
   return unwrapToolResult(response) || {};
 };
@@ -831,7 +830,6 @@ const captureView = async (
     args: { action: 'view', appId },
     reason: `Capture ${appId} desktop view`,
     timeoutMs: 20_000,
-    hiddenFromConversation: true,
   }).catch(() => null);
 
   if (!response) return undefined;

@@ -23,7 +23,6 @@ const scopeKeys = [
   'recipientEmail',
   'deviceId',
   'agentId',
-  'workspaceId',
   'sessionId',
   'invitationId',
 ] as const;
@@ -42,7 +41,9 @@ export function validateInvitationRuntimeInput(
 ): InvitationRuntimeInput {
   if (!body || typeof body !== 'object' || Array.isArray(body))
     throw new InvitationRuntimeError('Invalid inputs', 400);
-  const record = body as Record<string, unknown>;
+  const record = Object.fromEntries(
+    Object.entries(body).filter(([key]) => !['workspaceId', 'workspace_id'].includes(key))
+  ) as Record<string, unknown>;
   const requiredKeys = [...scopeKeys, 'action', 'inviterEmail', 'inviterName', 'welcome'];
   const keys = [
     ...requiredKeys,
@@ -93,7 +94,6 @@ function assertBinding(config: Record<string, unknown>, input: InvitationRuntime
     !binding ||
     scopeKeys.some(key => binding[key] !== input[key]) ||
     config.agentId !== input.agentId ||
-    config.workspaceId !== input.workspaceId ||
     config.deviceId !== input.deviceId
   )
     throw new InvitationRuntimeError('Conflicting persisted invitation scope');
@@ -125,7 +125,6 @@ export async function readInvitationConversation(
   const task = await deps.tasks.resolveTaskBySessionId(input.sessionId);
   if (
     !task ||
-    task.workspaceId !== input.workspaceId ||
     task.chatSessionId !== input.sessionId ||
     !task.ticketId ||
     config.taskId !== task.id ||
@@ -148,7 +147,6 @@ export async function readInvitationConversation(
     recipientEmail: input.recipientEmail,
     deviceId: input.deviceId,
     agentId: input.agentId,
-    workspaceId: input.workspaceId,
     sessionId: input.sessionId,
     taskId: task.id,
     ticketId: task.ticketId,
@@ -241,7 +239,6 @@ async function prepareInvitationConversationSerial(
     configPath,
     {
       agentId: input.agentId,
-      workspaceId: input.workspaceId,
       deviceId: input.deviceId,
       sessionId: input.sessionId,
       title: 'Meet ' + teamDefinition(input.teamId)!.managerName,
@@ -263,7 +260,7 @@ async function prepareInvitationConversationSerial(
   const linked = await deps.tasks.resolveTaskBySessionId(input.sessionId);
   if (
     linked &&
-    (linked.workspaceId !== input.workspaceId || linked.chatSessionId !== input.sessionId)
+    linked.chatSessionId !== input.sessionId
   )
     throw new InvitationRuntimeError('Conflicting persisted invitation task');
   const task =
@@ -272,7 +269,6 @@ async function prepareInvitationConversationSerial(
       : await deps.tasks.ensureTaskForChatSession({
           sessionId: input.sessionId,
           agentId: input.agentId,
-          workspaceId: input.workspaceId,
           title: 'Meet ' + teamDefinition(input.teamId)!.managerName,
           // A linked task may contain deliberate requester edits. Repair only its
           // missing ticket/config link; seed a new task from the preserved config.

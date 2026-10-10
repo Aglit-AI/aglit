@@ -1,28 +1,33 @@
 import { Hono } from 'hono';
+
 import type { GmailSendEnv } from './gmail-send-service';
+import { GmailSendUncertainError, sendGmailRawMessage } from './gmail-send-service';
 import {
   bootstrapInvitationConversation,
   resolveInvitationConversationScope,
 } from './team-access-bootstrap';
 import { invitationBootstrapPolicy } from './team-access-bootstrap-policy';
-import { sendGmailRawMessage, GmailSendUncertainError } from './gmail-send-service';
 import {
   TEAM_ACCESS_CATALOG,
+  type TeamDefinition,
   teamDefinition,
   teamForDevice,
-  type TeamDefinition,
 } from './team-access-catalog';
 import {
-  requestTeamPolicy,
-  TeamPolicyError,
-  type TeamAccessEnv,
   type TeamMember,
-  type TeamPolicy,
   type TeamOperation,
+  type TeamPolicy,
+  TeamPolicyError,
+  requestTeamPolicy,
 } from './team-access-state';
+import {
+  type TeamNotificationMembershipEnv,
+  syncTeamNotificationMembership,
+} from './team-notification-recipient-policy';
+import { buildTeamWelcomeEmail } from './team-welcome-email';
 
 type Principal = { id: string; email: string; given_name?: string; family_name?: string };
-type TeamInvitationEnv = TeamAccessEnv & GmailSendEnv & { ENVIRONMENT?: string };
+type TeamInvitationEnv = TeamNotificationMembershipEnv & GmailSendEnv & { ENVIRONMENT?: string };
 type Environment = {
   Bindings: TeamInvitationEnv;
   Variables: {
@@ -44,7 +49,7 @@ app.onError((error, c) =>
     error instanceof TeamPolicyError ? error.status : 503
   )
 );
-import { buildTeamWelcomeEmail } from './team-welcome-email';
+
 export { buildTeamWelcomeEmail } from './team-welcome-email';
 export async function deliverTeamInvitation(
   env: TeamInvitationEnv,
@@ -188,6 +193,7 @@ app.post('/teams/:teamId/access', async c => {
     reason: body.reason as string | undefined,
     requestId: body.requestId as string | undefined,
   });
+  if (body.action === 'revoke') await syncTeamNotificationMembership(c.env, team, value);
   if (administrator && ['invite', 'approve_invite', 'retry_invitation'].includes(body.action)) {
     const approved = await requestTeamPolicy<TeamPolicy>(c.env, team, {
       action: 'view',
@@ -231,11 +237,11 @@ app.post('/teams/:teamId/accept', async c => {
   if ((await c.req.text()).trim()) return c.json({ error: 'Acceptance takes no inputs' }, 400);
   const team = teamDefinition(c.req.param('teamId'));
   if (!team) return c.json({ error: 'Forbidden' }, 403);
-  return c.json(
-    await requestTeamPolicy(c.env, team, {
-      action: 'accept',
-      email: c.get('authenticatedUser')!.email,
-    })
-  );
+  const result = await requestTeamPolicy(c.env, team, {
+    action: 'accept',
+    email: c.get('authenticatedUser')!.email,
+  });
+  await syncTeamNotificationMembership(c.env, team, c.get('authenticatedUser')!.email);
+  return c.json(result);
 });
 export default app;

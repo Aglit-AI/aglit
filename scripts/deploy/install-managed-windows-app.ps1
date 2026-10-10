@@ -22,6 +22,8 @@ param(
   [string]$CodexSignedProxyJsBase64 = '',
   [string]$CodexSetupConfigPath = '',
   [switch]$UnpackedRuntimeOnly,
+  [switch]$FullAppBundle,
+  [string]$FullAppReceiptSha256 = '',
   [switch]$AllowDisruptiveCutover,
   [int]$LaunchWaitSeconds = 45,
   [ValidateRange(5, 900)]
@@ -29,6 +31,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($FullAppBundle -and ($UnpackedRuntimeOnly -or $FullAppReceiptSha256 -cnotmatch '^[a-f0-9]{64}$' -or $RepairPackageSource)) { throw 'FullAppBundle requires its exact receipt hash, no runtime-only mode and no repair payload.' }
 $script:ManagedInstallStartedAt = Get-Date
 
 if (
@@ -925,6 +928,8 @@ $guestInstallPayloadJson = [ordered]@{
   repairCopyMethod = $repairCopyMethod
   hostSourceIsDirectory = $hostSourceIsDirectory
   unpackedRuntimeOnly = [bool]$UnpackedRuntimeOnly
+  fullAppBundle = [bool]$FullAppBundle
+  fullAppReceiptSha256 = $FullAppReceiptSha256
   staleManagedArtifactPaths = $guestStaleManagedArtifactPaths
   allowDisruptiveCutover = [bool]$AllowDisruptiveCutover
   resultPath = $guestInstallResultTemp
@@ -972,6 +977,12 @@ try {
   }
   $hostSourceIsDirectory = [bool]$payload.hostSourceIsDirectory
   $unpackedRuntimeOnly = [bool]$payload.unpackedRuntimeOnly
+  if ($payload.PSObject.Properties['fullAppBundle'] -and $payload.fullAppBundle -isnot [bool]) {
+    throw 'fullAppBundle must be a boolean.'
+  }
+  $fullAppBundle = $payload.fullAppBundle -is [bool] -and $payload.fullAppBundle
+  $completeAppPayloadRoot = $null
+  $fullAppReceiptSha256 = [string]$payload.fullAppReceiptSha256
   $staleManagedArtifactPaths = @($payload.staleManagedArtifactPaths | ForEach-Object { [string]$_ })
   $allowDisruptiveCutover = [bool]$payload.allowDisruptiveCutover
   $managedDeviceId = [string]$payload.managedDeviceId
@@ -1086,13 +1097,120 @@ try {
 
   function Get-ManagedWindowsSupervisorStatus {
     param([hashtable]$Headers)
-    try {
-      return (Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -TimeoutSec 10)
-    } catch {
-      if (-not $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 401) { throw }
-      if (-not $Headers -or [string]::IsNullOrWhiteSpace([string]$Headers['x-aglit-sdk-authorization'])) { throw }
-      return (Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -Headers $Headers -TimeoutSec 10)
+    if (-not $Headers -or [string]::IsNullOrWhiteSpace([string]$Headers['x-aglit-sdk-authorization'])) {
+      throw 'Managed Windows supervisor status requires the existing local SDK credential.'
     }
+    return (Invoke-RestMethod -Uri 'http://127.0.0.1:49118/__aglit/deploy/status' -Headers $Headers -TimeoutSec 10)
+  }
+
+  function Invoke-ManagedWindowsGenerationPromotion {
+    param([string]$CandidateExe, [string]$GenerationId, $ExpectedBuild,
+          [int]$ExpectedSupervisorPid, [hashtable]$Headers)
+    $before = Get-ManagedWindowsSupervisorStatus -Headers $Headers
+    $controllerFingerprint = [string]$before.supervisor.process.buildInfo.supervisorFingerprint
+    if ($before.success -ne $true -or $before.supervisor.process.pid -ne $ExpectedSupervisorPid -or
+        [string]::IsNullOrWhiteSpace($controllerFingerprint)) {
+      throw 'Windows controller ownership changed before promotion.'
+    }
+    $servingVersion = $before.supervisor.capabilities.servingDeploymentCompletionVersion
+    $servingCompletion = ($servingVersion -is [int] -or $servingVersion -is [long]) -and $servingVersion -ge 1
+    $completion = if ($servingCompletion) { 'serving' } else { 'cleanup' }
+    $request = @{appPath=$CandidateExe;generationId=$GenerationId}
+    if ($servingCompletion) { $request.completion = 'serving' }
+    $requestStartedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $deferredCleanup = $false
+    $promotion = $null
+    try {
+      # Promotion consumes its stage. Never retry this POST after uncertain observation.
+      $promotion = Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49118/__aglit/deploy/promote' -Headers $Headers -ContentType 'application/json' -Body ($request | ConvertTo-Json -Compress) -TimeoutSec 600
+      if ($promotion.success -ne $true -or $promotion.activeGenerationId -cne $GenerationId) {
+        throw 'Windows promotion did not activate the exact candidate.'
+      }
+    } catch {
+      # Preserve the legacy exact cleanup-error recovery. Serving rejection and arbitrary
+      # errors are failures even when an alias or generation happens to look healthy.
+      if ($servingCompletion -or -not $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 409) { throw }
+      $receipt = $null
+      try { $receipt = $_.ErrorDetails.Message | ConvertFrom-Json } catch {}
+      if ($receipt.error -cne 'generation_cleanup_incomplete' -or
+          $receipt.requestedGenerationId -cne $GenerationId -or
+          $receipt.activeGenerationId -cne $GenerationId) { throw }
+      $deferredCleanup = $true
+    }
+    $after = Get-ManagedWindowsSupervisorStatus -Headers $Headers
+    $active = $after.supervisor.generations.($GenerationId)
+    if ($after.success -ne $true -or $after.supervisor.activeGenerationId -cne $GenerationId -or
+        $after.supervisor.process.pid -ne $ExpectedSupervisorPid -or $active.status -ne 'ready' -or
+        $after.supervisor.process.buildInfo.supervisorFingerprint -cne $controllerFingerprint -or
+        -not ($active.pid -is [int] -or $active.pid -is [long]) -or $active.pid -lt 1 -or
+        [string]::IsNullOrWhiteSpace([string]$active.appPath)) {
+      throw 'Windows promotion did not retain the stable supervisor and exact active candidate.'
+    }
+    foreach ($port in @($active.mainPort, $active.remotePort)) {
+      if (-not ($port -is [int] -or $port -is [long]) -or $port -lt 1 -or $port -gt 65535) {
+        throw 'Windows promoted candidate has invalid endpoint ports.'
+      }
+    }
+    $canary = Invoke-RestMethod -Uri ('http://127.0.0.1:49118/__aglit/deploy/canary/' + $GenerationId + '/health') -Headers $Headers -TimeoutSec 15
+    if ($canary.success -ne $true -or $canary.generationId -cne $GenerationId -or
+        $canary.generationHealth.ok -ne $true -or $canary.generationHealth.mainOk -ne $true -or
+        $canary.generationHealth.remoteOk -ne $true -or
+        $canary.generationHealth.mainGenerationId -cne $GenerationId -or
+        $canary.generationHealth.remoteGenerationId -cne $GenerationId) {
+      throw 'Windows promoted candidate does not serve both generation endpoints.'
+    }
+    $main = Invoke-RestMethod -Uri ('http://127.0.0.1:' + $active.mainPort + '/health') -TimeoutSec 10
+    $remote = Invoke-RestMethod -Uri ('http://127.0.0.1:' + $active.remotePort + '/health') -TimeoutSec 10
+    $buildPath = Join-Path (Split-Path -Parent $active.appPath) 'resources\app.asar.unpacked\dist-electron\desktop-app\build-info.json'
+    $actualBuild = Get-Content -LiteralPath $buildPath -Raw | ConvertFrom-Json
+    if ([string]::IsNullOrWhiteSpace([string]$ExpectedBuild.gitCommit) -or
+        [string]::IsNullOrWhiteSpace([string]$ExpectedBuild.buildId) -or
+        [string]::IsNullOrWhiteSpace([string]$ExpectedBuild.fingerprint) -or
+        $actualBuild.gitCommit -cne $ExpectedBuild.gitCommit -or $actualBuild.buildId -cne $ExpectedBuild.buildId -or
+        $actualBuild.fingerprint -cne $ExpectedBuild.fingerprint -or
+        $main.status -cne 'ok' -or $remote.status -cne 'ok' -or
+        $main.generationId -cne $GenerationId -or $remote.generationId -cne $GenerationId -or
+        $main.buildInfo.gitCommit -cne $ExpectedBuild.gitCommit -or
+        $main.buildInfo.fingerprint -cne $ExpectedBuild.fingerprint) {
+      throw 'Windows active candidate live build does not match the staged release.'
+    }
+    if ($servingCompletion) {
+      $proof = $active.deployServing
+      $verifiedAt = $proof.verifiedAt
+      if ($promotion.completion -cne 'serving' -or -not ($active.desktopCaptureReady -is [bool]) -or
+          $active.desktopCaptureReady -ne $true -or
+          $proof.generationId -cne $GenerationId -or $proof.appPath -cne $active.appPath -or
+          $proof.fingerprint -cne $ExpectedBuild.fingerprint -or $proof.gitCommit -cne $ExpectedBuild.gitCommit -or
+          -not ($verifiedAt -is [int] -or $verifiedAt -is [long] -or $verifiedAt -is [double]) -or
+          [double]::IsNaN([double]$verifiedAt) -or [double]::IsInfinity([double]$verifiedAt) -or
+          $verifiedAt -lt $requestStartedAt -or $verifiedAt -gt ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 5000)) {
+        throw 'Windows promotion has no fresh persisted serving proof.'
+      }
+      foreach ($key in @('generationId','appPath','fingerprint','gitCommit','verifiedAt')) {
+        if ($promotion.deployServing.$key -cne $proof.$key) { throw 'Windows serving response and durable proof disagree.' }
+      }
+    }
+    # Health reads yield. Confirm the same controller, runtime and proof still own serving.
+    $final = Get-ManagedWindowsSupervisorStatus -Headers $Headers
+    $finalActive = $final.supervisor.generations.($GenerationId)
+    if ($final.success -ne $true -or $final.supervisor.activeGenerationId -cne $GenerationId -or
+        $final.supervisor.process.pid -ne $ExpectedSupervisorPid -or
+        $final.supervisor.process.buildInfo.supervisorFingerprint -cne $controllerFingerprint) {
+      throw 'Windows serving ownership changed during verification.'
+    }
+    foreach ($key in @('appPath','pid','status','mainPort','remotePort','desktopCaptureReady')) {
+      if ($finalActive.$key -cne $active.$key) { throw 'Windows generation identity changed during verification.' }
+    }
+    if ($servingCompletion) {
+      foreach ($key in @('generationId','appPath','fingerprint','gitCommit','verifiedAt')) {
+        if ($finalActive.deployServing.$key -cne $proof.$key) { throw 'Windows durable serving proof changed during verification.' }
+      }
+    }
+    if ($deferredCleanup -or $finalActive.deployCleanup.status -ne 'complete') {
+      Write-Warning ('Windows promotion verified; older generation cleanup deferred: ' + $finalActive.deployCleanup.error)
+    }
+    $final | Add-Member -NotePropertyName deploymentCompletion -NotePropertyValue $completion -Force
+    return $final
   }
 
   function Assert-ManagedWindowsColdRefreshIdle {
@@ -1193,15 +1311,9 @@ try {
           # remains a separate post-deploy QA check.
           if ($canary.success -eq $true -and $canary.generationId -ceq $observedActiveGenerationId -and
               $canary.generationHealth.ok -eq $true) {
-            # Cold recovery creates a pending receipt. Finish that exact active
-            # generation before accepting controller continuity; health alone is
-            # only the prerequisite for this cleanup retry.
-            if ($active.deployCleanup.status -ne 'complete' -and
-                $observed.supervisor.capabilities.verifiedGenerationRetirementVersion -ge 1) {
-              Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49118/__aglit/deploy/promote' -Headers $currentHeaders -ContentType 'application/json' -Body (@{generationId=$observedActiveGenerationId} | ConvertTo-Json -Compress) -TimeoutSec 180 | Out-Null
-              continue
-            }
-            if ($active.deployCleanup.status -eq 'complete') { return $observed }
+            # Live controller continuity is independent of old-generation drain.
+            # Preserve the cleanup receipt; do not repeat promotion just to reap files.
+            return $observed
           }
         }
       } catch {
@@ -1518,6 +1630,9 @@ try {
   }
   $useGenerationPromotion = $supervisorStatus.success -eq $true -and
     $supervisorStatus.supervisor.capabilities.activeWorkCutoverContinuityVersion -ge 2
+  if ($fullAppBundle -and (-not $useGenerationPromotion -or $unpackedRuntimeOnly)) {
+    throw 'Full-app upgrade requires the managed generation supervisor and cannot use runtime-only mode.'
+  }
   if (-not $useGenerationPromotion -and -not $allowDisruptiveCutover) {
     throw 'Windows requires its one-time supervisor bootstrap with native archive staging before noninterrupting updates. Serving processes were preserved.'
   }
@@ -3124,6 +3239,69 @@ const path = require('path');
     }
   }
 
+  function Assert-ManagedCompleteWindowsAppPayload {
+    param([string]$Root, [string]$ExpectedReceiptSha256)
+    $receiptPath = Join-Path $Root 'managed-full-windows-app.json'
+    if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf) -or
+        (Get-Item -LiteralPath $receiptPath).Length -gt 16777216) { throw 'Complete Windows app receipt is missing or oversized.' }
+    if ($ExpectedReceiptSha256 -cnotmatch '^[a-f0-9]{64}$' -or
+        (Get-FileHash -LiteralPath $receiptPath -Algorithm SHA256).Hash -ine $ExpectedReceiptSha256) { throw 'Complete Windows app receipt does not match the requested artifact.' }
+    $receipt = Get-Content -LiteralPath $receiptPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($receipt.version -ne 1 -or $receipt.platform -cne 'win32' -or $receipt.arch -cne 'x64' -or
+        $receipt.executable -cne 'Aglit AI.exe' -or $receipt.gitCommit -cnotmatch '^[a-f0-9]{40}$' -or
+        $receipt.fingerprint -cnotmatch '^[a-f0-9]{64}$' -or [string]::IsNullOrWhiteSpace($receipt.buildId) -or
+        @($receipt.files).Count -eq 0 -or @($receipt.files).Count -gt 50000) { throw 'Invalid complete Windows app receipt.' }
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($file in $receipt.files) {
+      $relative = [string]$file.path
+      if ($relative -match '(^/|[\\:]|(^|/)\.{1,2}(/|$)|//)' -or [string]::IsNullOrWhiteSpace($relative) -or
+          $relative -eq 'managed-full-windows-app.json' -or -not $seen.Add($relative) -or
+          $file.sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+          -not ($file.size -is [int] -or $file.size -is [long]) -or $file.size -lt 0) {
+        throw 'Unsafe or duplicate complete Windows app file record.'
+      }
+    }
+    $queue = New-Object 'System.Collections.Generic.Queue[string]'
+    $queue.Enqueue($Root); $actualCount = 0; $entryCount = 0
+    while ($queue.Count) {
+      foreach ($item in @(Get-ChildItem -LiteralPath $queue.Dequeue() -Force -ErrorAction Stop)) {
+        $entryCount++
+        if ($entryCount -gt 100000 -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+          throw 'Complete Windows app contains links or exceeds the bounded inventory.'
+        }
+        if ($item.PSIsContainer) { $queue.Enqueue($item.FullName); continue }
+        if ($item.FullName -ieq $receiptPath) { continue }
+        $relative = $item.FullName.Substring($Root.TrimEnd('\','/').Length + 1).Replace('\','/')
+        if (-not $seen.Contains($relative)) { throw 'Complete Windows app contains an unrecorded file.' }
+        $actualCount++
+      }
+    }
+    if ($actualCount -ne $seen.Count) { throw 'Complete Windows app file inventory is incomplete.' }
+    foreach ($file in $receipt.files) {
+      $item = Get-Item -LiteralPath (Join-Path $Root $file.path) -ErrorAction Stop
+      if ($item.PSIsContainer -or $item.Length -ne $file.size -or
+          (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash -ine $file.sha256) {
+        throw 'Complete Windows app bytes do not match their receipt.'
+      }
+    }
+    foreach ($required in @('Aglit AI.exe','chrome_elf.dll','ffmpeg.dll','icudtl.dat','resources.pak',
+      'd3dcompiler_47.dll','libEGL.dll','libGLESv2.dll','v8_context_snapshot.bin',
+      'chrome_100_percent.pak','chrome_200_percent.pak','locales/en-US.pak',
+      'resources/app.asar','resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json',
+      'resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js',
+      'resources/app.asar.unpacked/dist-electron/runtime/node.exe')) {
+      if (-not $seen.Contains($required) -or (Get-Item -LiteralPath (Join-Path $Root $required)).Length -le 0) {
+        throw 'Complete Windows app is missing a required native/runtime file.'
+      }
+    }
+    $build = Get-Content -LiteralPath (Join-Path $Root 'resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json') -Raw | ConvertFrom-Json
+    if ($build.dirty -isnot [bool] -or $build.dirty -ne $false -or $build.gitCommit -cne $receipt.gitCommit -or
+        $build.buildId -cne $receipt.buildId -or $build.fingerprint -cne $receipt.fingerprint) {
+      throw 'Complete Windows app build identity does not match its receipt.'
+    }
+    return $receipt
+  }
+
   function Install-ManagedFullResourcesPayload {
     param(
       [string]$PayloadRoot
@@ -3288,7 +3466,7 @@ const path = require('path');
     }
     New-Item -ItemType Directory -Path $stagedResourcesDir -ErrorAction Stop | Out-Null
     $baselineResourcesDir = Join-Path $generationBaselineRoot 'resources'
-    if (Test-Path -LiteralPath $baselineResourcesDir) {
+    if (-not $fullAppBundle -and (Test-Path -LiteralPath $baselineResourcesDir)) {
       & robocopy.exe $baselineResourcesDir $stagedResourcesDir /E /XJ /MT:8 /R:2 /W:2 /NFL /NDL /NJH /NJS /NC /NS /XD 'resources.managed-failed' 'resources.managed-previous-*' | Out-Null
       if ($LASTEXITCODE -gt 7) {
         throw "Failed to stage existing Windows resources (robocopy $LASTEXITCODE); live installation unchanged. stage=$stagedResourcesDir"
@@ -3323,11 +3501,36 @@ const path = require('path');
 
   $earlyRepairArchivePresent = -not [string]::IsNullOrWhiteSpace($repairTempPath) -and (Test-Path -LiteralPath $repairTempPath -PathType Leaf)
   $guestStepStartedAt = Get-Date
-  Install-ManagedRootNodeModulesRepairPayload -RepairArchivePath $repairTempPath
+  if (-not $fullAppBundle) { Install-ManagedRootNodeModulesRepairPayload -RepairArchivePath $repairTempPath }
   Add-GuestTiming -Name 'apply-root-package-repair-before-delta-assert' -StartedAt $guestStepStartedAt -Details "present=$earlyRepairArchivePresent"
 
   $guestStepStartedAt = Get-Date
-  if ($hostSourceIsDirectory) {
+  if ($fullAppBundle) {
+    $completeAppPayloadRoot = "$tempPath.full-app"
+    if (Test-Path -LiteralPath $completeAppPayloadRoot) { throw 'Complete Windows app stage already exists.' }
+    # Validate archive paths before extracting; only our own bounded full bundle is accepted.
+    $members = @(& tar.exe -tf $tempPath)
+    if ($LASTEXITCODE -ne 0 -or $members.Count -gt 100000 -or $members.Count -eq 0) { throw 'Invalid complete Windows app archive.' }
+    foreach ($member in $members) {
+      if ($member -match '(^/|[\\:]|(^|/)\.\.(/|$))') { throw 'Unsafe complete Windows app archive path.' }
+    }
+    $details = @(& tar.exe -tvf $tempPath)
+    if ($LASTEXITCODE -ne 0 -or $details.Count -ne $members.Count) { throw 'Unable to verify complete Windows archive entry types.' }
+    foreach ($detail in $details) {
+      if ($detail -cnotmatch '^[-d]' -or $detail -match ' link to | -> ') { throw 'Complete Windows archive cannot contain links or special entries.' }
+    }
+    New-Item -ItemType Directory -Path $completeAppPayloadRoot -ErrorAction Stop | Out-Null
+    & tar.exe -xf $tempPath -C $completeAppPayloadRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Complete Windows app extraction failed; serving runtime preserved.' }
+    $completeReceipt = Assert-ManagedCompleteWindowsAppPayload -Root $completeAppPayloadRoot -ExpectedReceiptSha256 $fullAppReceiptSha256
+    # Full mode does not preserve or repair native modules from an older generation.
+    Remove-Item -LiteralPath $stagedResourcesDir -Recurse -Force -ErrorAction Stop
+    [IO.Directory]::Move((Join-Path $completeAppPayloadRoot 'resources'), $stagedResourcesDir)
+    $destPath = Join-Path $stagedResourcesDir 'app.asar'
+    $appRuntimeRoot = Join-Path $stagedResourcesDir 'app.asar.unpacked'
+    $destUnpackedDistElectron = Join-Path $appRuntimeRoot 'dist-electron'
+    Remove-Item -LiteralPath $tempPath -Force
+  } elseif ($hostSourceIsDirectory) {
     if ($unpackedRuntimeOnly) {
       $incomingRuntimeRoot = $null
       foreach ($candidate in @(
@@ -3506,11 +3709,11 @@ const path = require('path');
 
   $repairArchivePresent = -not [string]::IsNullOrWhiteSpace($repairTempPath) -and (Test-Path -LiteralPath $repairTempPath -PathType Leaf)
   $guestStepStartedAt = Get-Date
-  Install-ManagedRootNodeModulesRepairPayload -RepairArchivePath $repairTempPath
+  if (-not $fullAppBundle) { Install-ManagedRootNodeModulesRepairPayload -RepairArchivePath $repairTempPath }
   Add-GuestTiming -Name 'apply-root-package-repair' -StartedAt $guestStepStartedAt -Details "present=$repairArchivePresent"
 
   $guestStepStartedAt = Get-Date
-  $peerRuntimeRepairApplied = Repair-ManagedWindowsRuntimeBaselineFromPeerInstall
+  $peerRuntimeRepairApplied = if ($fullAppBundle) { $false } else { Repair-ManagedWindowsRuntimeBaselineFromPeerInstall }
   Add-GuestTiming -Name 'repair-runtime-packages-from-peer-install' -StartedAt $guestStepStartedAt -Details "applied=$peerRuntimeRepairApplied"
 
   $guestStepStartedAt = Get-Date
@@ -3551,10 +3754,27 @@ const path = require('path');
       # Legacy provider homes and Git metadata belong to the baseline/user-data root,
       # never to a disposable application generation.
       $excludedResources += @('.codex', '.codex-home', 'codex-home', 'codex-proxy-home', '.git') | ForEach-Object { Join-Path $generationBaselineRoot $_ }
-      & robocopy.exe $generationBaselineRoot $generationStage /E /XJ /MT:8 /R:2 /W:2 /NFL /NDL /NJH /NJS /NC /NS /XD $excludedResources /XF "$liveResourcesDir.managed-install.lock" | Out-Null
+      $outerBundleRoot = if ($fullAppBundle) { $completeAppPayloadRoot } else { $generationBaselineRoot }
+      & robocopy.exe $outerBundleRoot $generationStage /E /XJ /MT:8 /R:2 /W:2 /NFL /NDL /NJH /NJS /NC /NS /XD $excludedResources /XF "$liveResourcesDir.managed-install.lock" 'managed-full-windows-app.json' | Out-Null
       if ($LASTEXITCODE -gt 7) { throw "Failed to stage the Windows executable and DLLs (robocopy $LASTEXITCODE); serving runtime preserved." }
       [System.IO.Directory]::Move($stagedResourcesDir, (Join-Path $generationStage 'resources'))
-      $candidateExe = Join-Path $generationStage (Split-Path -Leaf $exePath)
+      if ($fullAppBundle) {
+        # Extraction can retain the provisioning account's ACLs. Grant only the
+        # interactive runtime user read/execute access to this private candidate.
+        & icacls.exe $generationStage /grant "${runtimeUserName}:(OI)(CI)(RX)" /T /C /Q | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to grant runtime access to the complete Windows candidate.' }
+        foreach ($file in $completeReceipt.files) {
+          if ($file.path.StartsWith('resources/', [StringComparison]::OrdinalIgnoreCase)) { continue }
+          $copied = Get-Item -LiteralPath (Join-Path $generationStage $file.path) -ErrorAction Stop
+          if ($copied.Length -ne $file.size -or
+              (Get-FileHash -LiteralPath $copied.FullName -Algorithm SHA256).Hash -ine $file.sha256) {
+            throw 'Staged Windows native shell does not match the incoming full bundle; serving runtime preserved.'
+          }
+        }
+        Remove-Item -LiteralPath $completeAppPayloadRoot -Recurse -Force -ErrorAction Stop
+        $completeAppPayloadRoot = $null
+      }
+      $candidateExe = Join-Path $generationStage $(if ($fullAppBundle) { $completeReceipt.executable } else { Split-Path -Leaf $exePath })
       $candidateBuildPath = Join-Path $generationStage 'resources\app.asar.unpacked\dist-electron\desktop-app\build-info.json'
       $candidateBuild = Get-Content -LiteralPath $candidateBuildPath -Raw | ConvertFrom-Json
       if ([string]$candidateBuild.supervisorFingerprint -cne [string]$supervisorStatus.supervisor.process.buildInfo.supervisorFingerprint) {
@@ -3570,17 +3790,13 @@ const path = require('path');
       $supervisorStatus = Refresh-ManagedWindowsIdleController -CandidateExe $candidateExe -CandidateBuild $candidateBuild -Expected $supervisorStatus -Headers $sdkHeaders
       $sdkConfig = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
       $sdkHeaders = @{ 'x-aglit-sdk-authorization' = [string]$sdkConfig.token }
-      $promotion = Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49118/__aglit/deploy/promote' -Headers $sdkHeaders -ContentType 'application/json' -Body (@{appPath=$candidateExe;generationId=$generationId} | ConvertTo-Json -Compress) -TimeoutSec 600
-      $after = Get-ManagedWindowsSupervisorStatus -Headers $sdkHeaders
-      if ($promotion.success -ne $true -or $promotion.deployCleanup.status -ne 'complete' -or
-          $after.supervisor.generations.($generationId).deployCleanup.status -ne 'complete' -or
-          $after.supervisor.activeGenerationId -ne $generationId -or
-          $after.supervisor.process.pid -ne $supervisorStatus.supervisor.process.pid) {
-        throw 'Windows promotion did not retain the stable supervisor and activate the exact candidate.'
-      }
+      $after = Invoke-ManagedWindowsGenerationPromotion -CandidateExe $candidateExe -GenerationId $generationId -ExpectedBuild $candidateBuild -ExpectedSupervisorPid $supervisorStatus.supervisor.process.pid -Headers $sdkHeaders
+      $active = $after.supervisor.generations.($generationId)
       $installResultJson = [ordered]@{
         status='ok'; healthReady=$true; mode='generation-promotion'; generationId=$generationId
-        supervisorPid=$after.supervisor.process.pid; appExe=$promotion.activeGeneration.appPath
+        supervisorPid=$after.supervisor.process.pid; appExe=$active.appPath
+        deploymentCompletion=$after.deploymentCompletion; deployServing=$active.deployServing
+        deployCleanup=$active.deployCleanup
         runtimeUserName=$runtimeUserName; runtimeProfileRoot=$runtimeProfileRoot
       } | ConvertTo-Json -Depth 6 -Compress
       # This branch returns before legacy resource retirement. Run immutable
@@ -3589,7 +3805,7 @@ const path = require('path');
         $cleanup = & ([scriptblock]::Create([string]$payload.deploymentCleanupScript)) -AppRoot $appRoot -SdkConfigPath $sdkConfigPath -RollbackAppPaths $cleanupRollbackAppPaths -ObservedBefore $cleanupObservedBefore
         Write-Output ("Managed Windows deployment cleanup: " + $cleanup)
       } catch {
-        throw ("Managed Windows deployment cleanup incomplete; serving runtime preserved: " + $_.Exception.Message)
+        Write-Warning ("Managed Windows deployment cleanup deferred; serving runtime preserved: " + $_.Exception.Message)
       }
       Set-Content -LiteralPath $resultPath -Value $installResultJson -Encoding UTF8
       'managed-install-result-written'
@@ -4211,7 +4427,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       $cleanup = & ([scriptblock]::Create([string]$payload.deploymentCleanupScript)) -AppRoot $appRoot -SdkConfigPath $sdkConfigPath -RollbackAppPaths $rollbackPaths -ObservedBefore $cleanupObservedBefore
       Write-Output ("Managed Windows deployment cleanup: " + $cleanup)
     } catch {
-      throw ("Managed Windows deployment cleanup incomplete; serving runtime preserved: " + $_.Exception.Message)
+      Write-Warning ("Managed Windows deployment cleanup deferred; serving runtime preserved: " + $_.Exception.Message)
     }
   }
 

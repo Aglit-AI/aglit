@@ -1,5 +1,6 @@
 param(
   [switch]$CandidateReadiness,
+  [switch]$ResolveCredentialOnly,
   [string]$VmName = 'Aglit-Windows-VM',
   [string]$GuestUser = 'aglit',
   [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD'
@@ -53,6 +54,11 @@ function Resolve-GuestCredential {
 
 $resolved = Resolve-GuestCredential -VmName $VmName -PreferredUser $GuestUser -Password $GuestPassword
 $cred = $resolved.Credential
+
+if ($ResolveCredentialOnly) {
+  Write-Output ([string]$resolved.User)
+  exit 0
+}
 
 if ($CandidateReadiness) {
   $readiness = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {

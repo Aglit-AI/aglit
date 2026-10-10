@@ -2,6 +2,12 @@ import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './list
 import { protectConsoleOutput } from '../shared/console-output';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
 import {
+  CUSTOMER_HOST_PROFILE_NAME,
+  assertFreshCustomerProfileEnvironment,
+  configureCustomerHostProfile,
+  isCustomerHostPackage,
+} from './customer-host-package';
+import {
   LocalMacGuestController,
   canControlLocalMacGuest,
   type LocalMacGuestOptions,
@@ -393,6 +399,11 @@ const STARTUP_PROFILE_T0_MS = Date.now();
 // This constructs the expected Electron userData path before app is loaded
 // Shared task data uses the packaged remote API; early runtime paths stay isolated.
 function resolveUserDataAppNameEarly(): string {
+  if (isCustomerHostPackage({
+    packaged: Boolean(process.versions.electron) && !process.defaultApp,
+    platform: process.platform,
+    resourcesPath: process.resourcesPath,
+  })) return CUSTOMER_HOST_PROFILE_NAME;
   if (isDevModeEarly()) {
     return 'Aglit AI (Dev)';
   }
@@ -416,6 +427,11 @@ function rewriteManagedDevUserDataPathEarly(userDataPath: string): string {
 }
 
 function getUserDataPathEarly(): string {
+  if (isCustomerHostPackage({
+    packaged: Boolean(process.versions.electron) && !process.defaultApp,
+    platform: process.platform,
+    resourcesPath: process.resourcesPath,
+  })) assertFreshCustomerProfileEnvironment();
   const override = process.env.AGLIT_USER_DATA_PATH;
   if (override) {
     const expanded = override.startsWith('~/')
@@ -1687,7 +1703,7 @@ try {
   // Set app name based on dev/prod mode for platform-standard userData paths
   // This must happen before any getPath() calls
   const appNameSuffix = isDevModeEarly() ? ' (Dev)' : '';
-  app.setName(`Aglit AI${appNameSuffix}`);
+  if (!configureCustomerHostProfile(app)) app.setName(`Aglit AI${appNameSuffix}`);
   if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
     app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
   }
@@ -1782,6 +1798,7 @@ try {
   }
 } catch (error) {
   // Running as pure Node.js (Claude Desktop scenario)
+  if ((error as { code?: string })?.code === 'AGLIT_CUSTOMER_PROFILE_DENIED') throw error;
   console.log('🔧 Running as pure Node.js MCP server (no Electron context)');
 }
 
@@ -8323,6 +8340,26 @@ async function initializeServices() {
       });
       console.log('✅ User settings router created');
 
+      // Same installed profile, real native callbacks. Managed/guest/dev entries
+      // do not mount customer host approval ingress or initialize its resources.
+      // Load native-only dependencies after confirming a packaged Electron entry.
+      const customerHostModule = app?.isPackaged && isCustomerHostPackage({
+        packaged: true,
+        platform: process.platform,
+        resourcesPath: process.resourcesPath,
+      }) ? await import('./customer-host-session') : undefined;
+      const customerHostSession = customerHostModule?.isCustomerHostRuntime()
+        ? customerHostModule.mountCustomerHostSession({
+            storage: storageManager,
+            chats: sessionService,
+            tasks: container.resolve(TaskService),
+            origin: `http://localhost:${parseInt(process.env.SERVER_PORT || '49117', 10)}`,
+          })
+        : undefined;
+      if (customerHostSession) {
+        container.registerInstance('CustomerHostSessionService', customerHostSession.service);
+      }
+
       // Create public API router
       console.log('🔧 Creating public API router...');
       const publicApiRouter = createPublicApiRouter({
@@ -8486,6 +8523,7 @@ async function initializeServices() {
       // Electron invokes before-quit listeners in registration order, so doing this work there
       // stopped the scheduler before the later generation guard could reject an incidental quit.
       app?.on?.('will-quit', async () => {
+        if (customerHostSession) await customerHostSession.dispose();
         workspaceStartStreamHeartbeatService.stop();
         if (proactiveIdlePollInterval) {
           clearInterval(proactiveIdlePollInterval);
@@ -8848,6 +8886,9 @@ async function initializeServices() {
       validateAndMountRouter('/agents', agentRouter, 'Agents');
       validateAndMountRouter('/api/agents', agentRouter, 'Agents (API compatibility)');
       validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
+      if (customerHostSession) {
+        validateAndMountRouter('/', customerHostSession.router, 'Customer Host Session');
+      }
       validateAndMountRouter('/user', userRouter, 'User');
       validateAndMountRouter('/', canonicalUserApiRouter, 'Canonical User API');
       validateAndMountRouter(

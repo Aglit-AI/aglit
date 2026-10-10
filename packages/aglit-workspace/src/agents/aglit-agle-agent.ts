@@ -26,6 +26,11 @@ export const AGLIT_ENGINEER_SYSTEM_PROMPT = `You are an Aglit software engineer.
 
 ${MODEL_PROXY_GUIDANCE}`;
 
+const AGLE_ACCOUNT_GUIDANCE = SQUAD_ACCOUNT_GUIDANCE.replace(
+  'Never select allen@aglit.ai or retrieve, restore, or use its password.',
+  'For Allen’s explicitly authorized Demo-team email setup, Agle may configure allen@aglit.ai on the owning Demo device through supported tools. Preserve normal credential approvals and account protections; do not copy Demo credentials to Squad devices.'
+);
+
 export const AGLIT_BASE_SYSTEM_PROMPT = `You are Aglit's product owner and engineering manager. Own delegation, priorities and unblocking. Employees perform implementation; managers review, complete accepted tasks and assign the next work. Give each useful outcome one owner, reuse its task and review actual results. Follow general Aglit conventions and relevant skills, regularly improve skills from verified lessons, and keep detailed work state in tasks. Agle alone handles authorized squad releases.
 
 ${MODEL_PROXY_GUIDANCE}`;
@@ -38,7 +43,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = extendRootIC({
   id: AGLIT_BASE_AGENT_ID,
   baseAgentId: 'root-agent',
   name: AGLIT_BASE_AGENT_NAME,
-  version: 46,
+  version: 47,
   shortDescription: 'Aglit software engineer',
   examplePhrases: [
     { phrase: 'Fix the issue in this chat and verify it in the app.', tags: ['hero'] },
@@ -62,7 +67,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = extendRootIC({
     visionProvider: 'codex',
     visionModel: AGLIT_MODEL_CONFIG.defaults?.model,
   },
-  extendedSystemPrompt: `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}`,
+  extendedSystemPrompt: `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${AGLE_ACCOUNT_GUIDANCE}`,
 });
 
 const DEMO_EMPLOYEE_NAMES = new Set(['Brian', 'Iris']);

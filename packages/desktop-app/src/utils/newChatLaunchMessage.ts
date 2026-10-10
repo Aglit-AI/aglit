@@ -31,7 +31,7 @@ export function appendNewChatLaunchMessage(input: NewChatLaunchMessage): string 
 
 export function markNewChatLaunchMessageSent(input: NewChatLaunchMessage, clientMessageId: string) {
   const key =
-    input.deviceId && input.workspaceId && input.agentId
+    input.deviceId && input.agentId
       ? scopedConversationKey(input.sessionId, input)
       : input.sessionId;
   useSessionConversationStore.getState().markMessageAsSent(key, clientMessageId);

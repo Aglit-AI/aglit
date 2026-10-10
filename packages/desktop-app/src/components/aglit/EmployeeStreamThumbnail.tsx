@@ -14,7 +14,7 @@ import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
 
 export const normalizeDevicePreviewSrc = (
   src: string,
-  options: { deviceId: string; workspaceId: string }
+  options: { deviceId: string }
 ): string => {
   const trimmed = src.trim();
   if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
@@ -25,6 +25,7 @@ export const normalizeDevicePreviewSrc = (
     const baseOrigin =
       typeof window !== 'undefined' ? window.location.origin : 'http://aglit.local';
     const url = new URL(trimmed, baseOrigin);
+    url.searchParams.delete('workspaceId');
     const devicesProxyMatch = url.pathname.match(
       /^\/devices\/([^/]+)\/remote-access\/api\/session-assets\/(.+)$/i
     );
@@ -32,14 +33,11 @@ export const normalizeDevicePreviewSrc = (
       const encodedRest = devicesProxyMatch[2] ?? '';
       url.pathname = `/remote-access/api/session-assets/${encodedRest}`;
       url.searchParams.set('deviceId', options.deviceId);
-      url.searchParams.set('workspaceId', options.workspaceId);
     } else if (url.pathname.startsWith('/session-assets/')) {
       url.pathname = `/remote-access/api${url.pathname}`;
       url.searchParams.set('deviceId', options.deviceId);
-      url.searchParams.set('workspaceId', options.workspaceId);
     } else if (url.pathname.startsWith('/remote-access/api/session-assets/')) {
       url.searchParams.set('deviceId', options.deviceId);
-      url.searchParams.set('workspaceId', options.workspaceId);
     }
 
     if (
@@ -50,7 +48,6 @@ export const normalizeDevicePreviewSrc = (
         '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png';
       url.searchParams.set('agentId', 'root-agent');
       url.searchParams.set('deviceId', options.deviceId);
-      url.searchParams.set('workspaceId', options.workspaceId);
     }
 
     return /^https?:\/\//i.test(trimmed)
@@ -125,6 +122,7 @@ export function EmployeeStreamThumbnail({
       {src ? (
         <SecureImage
           src={refreshedSrc}
+          loading="eager"
           alt=""
           className="h-full w-full object-cover"
           draggable={false}
@@ -141,22 +139,14 @@ export function EmployeeStreamThumbnail({
 }
 
 export function resolveEmployeeDesktopPreview(
-  device: RemoteHeaderDeviceOption,
-  selectedWorkspaceId?: string | null
-): { workspaceId: string; src: string | null } {
-  const workspaceId =
-    device.managedWorkspaces?.find(workspace => workspace.workspaceId === selectedWorkspaceId)
-      ?.workspaceId ||
-    device.managedWorkspaces?.find(workspace => workspace.workspaceId)?.workspaceId ||
-    selectedWorkspaceId ||
-    '';
+  device: RemoteHeaderDeviceOption
+): { src: string | null } {
   const rawPreview = device.lastDesktopFrameUrl?.trim();
   return {
-    workspaceId,
     src:
-      workspaceId && rawPreview
+      rawPreview
         ? appendDevicePreviewVersionParam(
-            normalizeDevicePreviewSrc(rawPreview, { deviceId: device.deviceId, workspaceId }),
+            normalizeDevicePreviewSrc(rawPreview, { deviceId: device.deviceId }),
             device.lastDesktopFrameUpdatedAt
           )
         : null,
@@ -166,16 +156,14 @@ export function resolveEmployeeDesktopPreview(
 /** Warm the same authenticated, versioned image cache used by the recent-chat rows. */
 export function EmployeeDesktopPreviewPrefetch({
   devices,
-  workspaceId,
 }: {
   devices: readonly RemoteHeaderDeviceOption[];
-  workspaceId?: string | null;
 }) {
   const visible = useDocumentVisibility();
   const sources = Array.from(
     new Set(
       devices
-        .map(device => resolveEmployeeDesktopPreview(device, workspaceId).src)
+        .map(device => resolveEmployeeDesktopPreview(device).src)
         .filter((src): src is string => Boolean(src))
     )
   ).slice(0, 8);

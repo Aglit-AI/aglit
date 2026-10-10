@@ -25,7 +25,6 @@
     "@aglit-ai/root-workspace": "workspace:*"
   },
   "devDependencies": {
-    "@aglit-ai/testing": "workspace:*",
     "@types/uuid": "^10.0.0",
     "@types/adm-zip": "^0.5.5",
     "@types/node": "^20.0.0",

@@ -52,7 +52,6 @@ interface ChatSettingsDialogPortalProps {
   participants?: readonly ChatSettingsParticipant[];
   auditStreams?: readonly LiveStream[];
   onOpenAuditStream?: (stream: LiveStream) => void;
-  workspaceId?: string | null;
   deviceId?: string | null;
 }
 
@@ -104,7 +103,6 @@ export function ChatSettingsDialogPortal({
   participants,
   auditStreams,
   onOpenAuditStream,
-  workspaceId,
   deviceId,
 }: ChatSettingsDialogPortalProps) {
   const resolvedSessionId = sessionId ?? null;
@@ -419,7 +417,6 @@ export function ChatSettingsDialogPortal({
       participants={participants}
       auditStreams={auditStreams}
       onOpenAuditStream={handleOpenAuditStream}
-      workspaceId={workspaceId}
       deviceId={deviceId}
     />
   );

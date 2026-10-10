@@ -170,6 +170,14 @@ const ensurePackagedMcpRuntime = appPath => {
     log('📦 Mirrored managed plain-file MCP runtime into app.asar.unpacked compatibility paths');
   }
 
+  const runtimeRoot = fs.existsSync(plainResourcesRoot) ? plainResourcesRoot : unpackedResourcesRoot;
+  for (const relativeFile of ['package.json', path.join('dist', 'index.js')]) {
+    const typesPath = path.join(runtimeRoot, 'node_modules', '@aglit-ai', 'types', relativeFile);
+    if (!fs.existsSync(typesPath)) {
+      throw new Error(`Packaged shared runtime contracts are missing: ${typesPath}`);
+    }
+  }
+
   const nodePath = path.join(unpackedResourcesRoot, 'dist-electron', 'runtime', 'node');
   const mcpServerPath = path.join(
     unpackedResourcesRoot,

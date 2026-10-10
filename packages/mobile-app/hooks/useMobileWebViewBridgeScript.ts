@@ -28,6 +28,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     surfaceMode,
     remoteApiBaseUrl,
     remoteDeviceId,
+    nativeSessionScopeId,
   } = params;
   // Inject the access token as a cookie so <img> tags can authenticate
   // The security middleware checks for 'aglit_access_token' cookie
@@ -89,6 +90,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   return `
 (function () {
   var embeddedDeviceId = ${JSON.stringify(embeddedDeviceId)};
+  window.__AGLIT_NATIVE_SESSION_SCOPE__ = ${JSON.stringify(nativeSessionScopeId ?? null)};
   var aglitMobileBridgeBootStartedAt =
     typeof performance !== 'undefined' && typeof performance.now === 'function'
       ? performance.now()
@@ -532,10 +534,42 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       console.warn('aglit-mobile-bridge-signing-keys-error', error);
     }
 
+    // Clear stale remote session cookies when we intentionally reset device auth
+    try {
+      var remoteSessionCookieResetKey = ${JSON.stringify(remoteSessionCookieResetKey)};
+      if (remoteSessionCookieResetKey && window.__aglitMobileConsumedCookieResetKey !== remoteSessionCookieResetKey) {
+        window.__aglitMobileConsumedCookieResetKey = remoteSessionCookieResetKey;
+        document.cookie = 'aglit_remote_session=; path=/; Max-Age=0; SameSite=Lax';
+        document.cookie = 'aglit_remote_session_token=; path=/; Max-Age=0; SameSite=Lax';
+        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+          window.ReactNativeWebView.postMessage(
+            JSON.stringify({
+              type: 'remoteSessionCookiesCleared',
+              resetKey: remoteSessionCookieResetKey
+            })
+          );
+        }
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-remote-session-cookie-error', error);
+    }
+
     // Inject remote session ID separately (for signing header generation)
     try {
       var remoteSessionDeviceId = embeddedDeviceId;
       if (remoteSessionDeviceId) {
+        var previousRemoteSessionDeviceId = window.__AGLIT_REMOTE_SESSION_DEVICE_ID__;
+        if (previousRemoteSessionDeviceId && previousRemoteSessionDeviceId !== remoteSessionDeviceId) {
+          // Never relabel one employee's remote credentials as another's.
+          window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = null;
+          window.__AGLIT_REMOTE_SESSION_ID__ = null;
+          window.__AGLIT_REMOTE_SESSION_TOKEN__ = null;
+          window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = null;
+          try {
+            window.localStorage.removeItem('aglit.remoteSession.sessionId');
+            window.localStorage.removeItem('aglit.remoteSession.token');
+          } catch (storageError) {}
+        }
         window.__AGLIT_REMOTE_SESSION_DEVICE_ID__ = remoteSessionDeviceId;
         try {
           window.localStorage.setItem('aglit.remoteSession.deviceId', remoteSessionDeviceId);
@@ -600,25 +634,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       }
     } catch (error) {
       console.warn('aglit-mobile-bridge-session-token-error', error);
-    }
-
-    // Clear stale remote session cookies when we intentionally reset device auth
-    try {
-      var remoteSessionCookieResetKey = ${JSON.stringify(remoteSessionCookieResetKey)};
-      if (remoteSessionCookieResetKey) {
-        document.cookie = 'aglit_remote_session=; path=/; Max-Age=0; SameSite=Lax';
-        document.cookie = 'aglit_remote_session_token=; path=/; Max-Age=0; SameSite=Lax';
-        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-          window.ReactNativeWebView.postMessage(
-            JSON.stringify({
-              type: 'remoteSessionCookiesCleared',
-              resetKey: remoteSessionCookieResetKey
-            })
-          );
-        }
-      }
-    } catch (error) {
-      console.warn('aglit-mobile-bridge-remote-session-cookie-error', error);
     }
 
     // Inject remote client instance ID (device fingerprinting)
@@ -1234,139 +1249,11 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         if (reason === 'csrf_invalid' || reason === 'public_session_expired') {
           return;
         }
-        var canRepairInWebView =
-          reason === 'missing_session' ||
-          reason === 'invalid_session' ||
-          reason === 'expired' ||
-          reason === 'revoked' ||
-          reason === 'no_encryption_key' ||
-          reason === 'e2e_decrypt_failed';
-        if (canRepairInWebView && !window.__aglitMobileWebViewRemoteAuthRepairInFlight) {
-          var signingKeys = window.__AGLIT_RESTORED_SIGNING_KEYS__;
-          var encryptionKeys = window.__AGLIT_RESTORED_ENCRYPTION_KEYS__;
-          var deviceId = ${JSON.stringify(embeddedDeviceId)};
-          var clientInstanceId =
-            window.__AGLIT_REMOTE_CLIENT_ID__ ||
-            (typeof crypto !== 'undefined' && crypto.randomUUID
-              ? crypto.randomUUID()
-              : String(Date.now()) + '-' + Math.random().toString(36).slice(2));
-          if (
-            deviceId &&
-            signingKeys &&
-            signingKeys.publicKeyBase64 &&
-            encryptionKeys &&
-            encryptionKeys.publicKeyBase64
-          ) {
-            window.__aglitMobileWebViewRemoteAuthRepairInFlight = true;
-            var authUrl = '/remote-access/api/auth?deviceId=' + encodeURIComponent(deviceId);
-            fetch(authUrl, {
-              method: 'POST',
-              credentials: 'include',
-              headers: {
-                'Content-Type': 'application/json',
-                'X-Requested-With': 'XMLHttpRequest',
-                'Cache-Control': 'no-cache',
-                'X-Aglit-Client-Instance': clientInstanceId,
-                'X-Aglit-Device-Label': 'Mobile Device'
-              },
-              body: JSON.stringify({
-                deviceLabel: 'Mobile Device',
-                clientInstanceId: clientInstanceId,
-                signingPublicKey: signingKeys.publicKeyBase64,
-                signingKeyAlgorithm: signingKeys.algorithm || 'Ed25519',
-                encryptionPublicKey: encryptionKeys.publicKeyBase64
-              })
-            })
-              .then(function(response) {
-                return response
-                  .json()
-                  .catch(function() { return null; })
-                  .then(function(payload) {
-                    return { response: response, payload: payload };
-                  });
-              })
-              .then(function(result) {
-                var payload = result.payload || {};
-                if (
-                  !result.response.ok ||
-                  !payload.authenticated ||
-                  !payload.sessionId ||
-                  !payload.sessionToken ||
-                  !payload.serverEncryptionPublicKey
-                ) {
-                  window.ReactNativeWebView.postMessage(JSON.stringify({
-                    type: 'remoteSessionWebRepairFailed',
-                    reason: reason,
-                    status: result.response.status,
-                    payloadReason: payload.reason || payload.code || null,
-                    payloadMessage: payload.message || payload.error || null
-                  }));
-                  window.ReactNativeWebView.postMessage(JSON.stringify({
-                    type: 'remoteSessionAuthRequired',
-                    detail: Object.assign({}, detail, { webRepairFailed: true })
-                  }));
-                  return;
-                }
-
-                window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = String(payload.sessionId);
-                window.__AGLIT_REMOTE_SESSION_ID__ = String(payload.sessionId);
-                window.__AGLIT_REMOTE_SESSION_TOKEN__ = String(payload.sessionToken);
-                window.__AGLIT_REMOTE_CLIENT_ID__ = clientInstanceId;
-                window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = Object.assign({}, encryptionKeys, {
-                  serverPublicKeyBase64: String(payload.serverEncryptionPublicKey),
-                  aesKeyBase64: undefined
-                });
-                try {
-                  window.localStorage.setItem('aglit.remoteSession.sessionId', String(payload.sessionId));
-                  window.localStorage.setItem('aglit.remoteSession.token', String(payload.sessionToken));
-                  window.localStorage.setItem('aglit.remoteSession.clientId', clientInstanceId);
-                } catch (error) {}
-                document.cookie = 'aglit_remote_session=' + encodeURIComponent(String(payload.sessionToken)) + '; path=/; SameSite=Lax';
-                document.cookie = 'aglit_remote_session_token=' + encodeURIComponent(String(payload.sessionToken)) + '; path=/; SameSite=Lax';
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'remoteSessionId',
-                  sessionId: String(payload.sessionId)
-                }));
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'remoteSessionToken',
-                  token: String(payload.sessionToken)
-                }));
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'serverEncryptionPublicKey',
-                  serverPublicKeyBase64: String(payload.serverEncryptionPublicKey)
-                }));
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'remoteSessionWebRepairSucceeded',
-                  reason: reason,
-                  sessionId: String(payload.sessionId)
-                }));
-                window.dispatchEvent(new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
-                  detail: { source: 'remoteSessionWebRepair', reason: reason }
-                }));
-              })
-              .catch(function(error) {
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'remoteSessionWebRepairFailed',
-                  reason: reason,
-                  errorMessage: error && error.message ? String(error.message) : String(error)
-                }));
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'remoteSessionAuthRequired',
-                  detail: Object.assign({}, detail, { webRepairFailed: true })
-                }));
-              })
-              .finally(function() {
-                window.__aglitMobileWebViewRemoteAuthRepairInFlight = false;
-              });
-            return;
-          }
-        }
+        // Recovery policy lives in the shared runtime. Native coordinates the
+        // result for Voice and supplies a fallback only before that runtime loads.
         window.ReactNativeWebView.postMessage(JSON.stringify({
           type: 'remoteSessionAuthRequired',
-          detail:
-            reason === 'client_key_mismatch'
-              ? Object.assign({}, detail, { webRepairFailed: true })
-              : detail
+          detail: Object.assign({}, detail, { webRepairFailed: true })
         }));
       }
     });
@@ -1464,26 +1351,29 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     }
   }
 
+  // Repairs must use the most recent employee/auth closure, including when
+  // the native bridge is updated without replacing the current document.
+  window.__aglitMobileBridgeApply = apply;
+  var applyCurrentBridge = function () { window.__aglitMobileBridgeApply(); };
   if (window.__aglitMobileBridgeInitialized) {
     apply();
     return true;
   }
   window.__aglitMobileBridgeInitialized = true;
-  window.__aglitMobileBridgeApply = apply;
   apply();
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', apply);
+    document.addEventListener('DOMContentLoaded', applyCurrentBridge);
   } else {
-    setTimeout(apply, 0);
+    setTimeout(applyCurrentBridge, 0);
   }
 
   if (!window.__aglitMobileBridgeLoadListenerInstalled) {
     window.__aglitMobileBridgeLoadListenerInstalled = true;
     window.addEventListener('load', function () {
-      setTimeout(apply, 0);
-      setTimeout(apply, 250);
-      setTimeout(apply, 1000);
+      setTimeout(applyCurrentBridge, 0);
+      setTimeout(applyCurrentBridge, 250);
+      setTimeout(applyCurrentBridge, 1000);
     });
   }
 

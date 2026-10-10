@@ -276,6 +276,9 @@ export class ToolExecutionStreamingInterceptor {
       // Browser actions own their capture. A fire-and-forget before-frame can
       // hold the tab debugger while navigation or input begins.
       toolId === 'p1_browser' ||
+      // Native phone streams are registered by their assigned-device adapter.
+      // A mobile bundleId must never start Mac application capture.
+      toolId === 'p1_iphone' ||
       this.shouldSuppressStreaming(args)
     ) {
       return;
@@ -346,6 +349,7 @@ export class ToolExecutionStreamingInterceptor {
     result: CallToolResult,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (toolId === 'p1_iphone') return result;
     if (!context?.sessionId || !context?.agentId) {
       return result;
     }

@@ -80,10 +80,9 @@ const shouldRetryRemoteAuthCheckWithoutSession = (
 };
 
 const buildRemoteSurfaceSetupKey = (
-  workspaceId: string | null,
   deviceId: string | null,
   clientInstanceId: string | null
-): string => `${workspaceId ?? ''}:${deviceId ?? ''}:${clientInstanceId ?? ''}`;
+): string => `${deviceId ?? ''}:${clientInstanceId ?? ''}`;
 
 const hasReadyMobileRuntimeBootstrap = (expectedDeviceId?: string | null): boolean => {
   if (typeof window === 'undefined' || !detectMobileEmbed()) {
@@ -101,7 +100,6 @@ const hasReadyMobileRuntimeBootstrap = (expectedDeviceId?: string | null): boole
 export function useRemoteSurfaceAuthGate(
   enabled: boolean,
   routeContext?: {
-    workspaceId?: string | null;
     deviceId?: string | null;
   }
 ) {
@@ -234,16 +232,12 @@ export function useRemoteSurfaceAuthGate(
           }
 
           const remoteScope = useRemoteScopeStore.getState();
-          const workspaceId =
-            readTrimmedString(routeContext?.workspaceId) ??
-            readTrimmedString(remoteScope.workspaceId);
           const deviceId =
             readTrimmedString(routeContext?.deviceId) ?? readTrimmedString(remoteScope.deviceId);
           const clientInstanceId = getRemoteSessionClientId();
           const runCheckAuthRequest = async (includeRemoteSessionToken: boolean) => {
             const result = await withRemoteSurfaceAuthTimeout(
               checkRemoteSurfaceAuth({
-                workspaceId,
                 deviceId,
                 includeRemoteSessionToken,
               }),
@@ -256,7 +250,6 @@ export function useRemoteSurfaceAuthGate(
           let existingToken = includeInitialRemoteSessionToken ? getRemoteSessionToken() : null;
           setDebugState({
             phase: 'check-auth:start',
-            workspaceId,
             deviceId,
             hasExistingToken: Boolean(existingToken),
             includeRemoteSessionToken: includeInitialRemoteSessionToken,
@@ -353,20 +346,17 @@ export function useRemoteSurfaceAuthGate(
               if (mobileEncryptionKeyInfo?.publicKeyBase64) {
                 setDebugState({
                   phase: 'mobile-authenticate:start',
-                  workspaceId,
                   deviceId,
                   hasEncryptionPublicKey: true,
                 });
                 const authenticateResult = await withRemoteSurfaceAuthTimeout(
                   authenticateRemoteSurface({
-                    workspaceId,
                     deviceId,
                     includeRemoteSessionToken: false,
                     body: {
                       clientInstanceId,
                       encryptionPublicKey: mobileEncryptionKeyInfo.publicKeyBase64,
                       encryptionKeyAlgorithm: 'ECDH-P256',
-                      ...(workspaceId ? { workspaceId } : {}),
                       ...(deviceId ? { deviceId } : {}),
                     },
                   }),
@@ -468,7 +458,7 @@ export function useRemoteSurfaceAuthGate(
             }
 
             if (!mobileEmbed) {
-              const setupKey = buildRemoteSurfaceSetupKey(workspaceId, deviceId, clientInstanceId);
+              const setupKey = buildRemoteSurfaceSetupKey(deviceId, clientInstanceId);
               const existingSetup = remoteSurfaceSessionSetupInFlight.get(setupKey);
               if (existingSetup) {
                 setDebugState({
@@ -513,11 +503,9 @@ export function useRemoteSurfaceAuthGate(
                   logPrefix: '[useRemoteSurfaceAuthGate]',
                   request: async authBody => {
                     const authenticateResult = await authenticateRemoteSurface({
-                      workspaceId,
                       deviceId,
                       body: {
                         ...authBody,
-                        ...(workspaceId ? { workspaceId } : {}),
                         ...(deviceId ? { deviceId } : {}),
                       },
                     });
@@ -683,7 +671,7 @@ export function useRemoteSurfaceAuthGate(
         }
       }
     },
-    [enabled, routeContext?.deviceId, routeContext?.workspaceId]
+    [enabled, routeContext?.deviceId]
   );
 
   useEffect(() => {

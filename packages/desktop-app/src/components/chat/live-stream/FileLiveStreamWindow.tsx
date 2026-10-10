@@ -1239,7 +1239,6 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           agentId,
           sessionId,
           source: 'user',
-          hiddenFromConversation: hideUserActionsFromAgent === true,
           userInitiated: true,
         }
       );
@@ -1306,7 +1305,6 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           agentId,
           sessionId,
           source: 'user',
-          hiddenFromConversation: hideUserActionsFromAgent === true,
           userInitiated: true,
         }
       );

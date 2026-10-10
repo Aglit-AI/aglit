@@ -44,7 +44,6 @@ import { shouldCollectRemoteDesktopHostStats } from './remoteDesktopWebRtcHostSt
 
 type RemoteDesktopWebRtcRequest = {
   registeredDeviceId?: string;
-  workspaceId?: string;
   primaryLaptopDeviceId?: string;
   streamId: string;
   webrtcSessionId: string;
@@ -79,7 +78,6 @@ type LocalWebRtcPendingSessionsResult = {
     iceServers?: RTCIceServer[];
     target?: {
       registeredDeviceId?: string;
-      workspaceId?: string;
       primaryLaptopDeviceId?: string;
       streamType?: 'desktop' | 'app' | 'browser';
       appId?: string;
@@ -956,7 +954,6 @@ const dispatchWebRtcInputMessage = async (
       ...message,
       agentId,
       registeredDeviceId: request.registeredDeviceId,
-      workspaceId: request.workspaceId,
       deviceId: request.primaryLaptopDeviceId,
     };
     await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
@@ -2694,7 +2691,6 @@ export function RemoteDesktopWebRtcHostProvider({
           try {
             const capture = await createRegisteredDeviceWebRtcCapture({
               registeredDeviceId: normalizedRequest.registeredDeviceId,
-              workspaceId: normalizedRequest.workspaceId ?? '',
               primaryLaptopDeviceId: normalizedRequest.primaryLaptopDeviceId ?? '',
               agentId: normalizedRequest.agentId ?? '',
               chatSessionId: normalizedRequest.chatSessionId ?? '',
@@ -4278,7 +4274,6 @@ export function RemoteDesktopWebRtcHostProvider({
           }
           const request: RemoteDesktopWebRtcRequest = {
             registeredDeviceId: sessionRecord.target?.registeredDeviceId,
-            workspaceId: sessionRecord.target?.workspaceId,
             primaryLaptopDeviceId: sessionRecord.target?.primaryLaptopDeviceId,
             streamId: String(sessionRecord?.streamId ?? ''),
             webrtcSessionId: sessionKey,

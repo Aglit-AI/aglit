@@ -127,7 +127,6 @@ interface ChatSessionSettingsDialogProps {
   participants?: readonly ChatSettingsParticipant[];
   auditStreams?: readonly LiveStream[];
   onOpenAuditStream?: (stream: LiveStream) => void;
-  workspaceId?: string | null;
   deviceId?: string | null;
 }
 
@@ -172,7 +171,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   participants = [],
   auditStreams = [],
   onOpenAuditStream,
-  workspaceId,
   deviceId,
 }: ChatSessionSettingsDialogProps) {
   const { t } = useTypedTranslation();
@@ -180,14 +178,13 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     sessionId,
     agentId: analyticsContext?.agentId,
     deviceId,
-    workspaceId,
   });
   // Suppress unused variable warnings - these may be used in future iterations
   void _onNavigateToBrowserProfile;
   void _onNavigateToTerminalProfile;
 
   const closeReasonRef = useRef<'header_close' | 'dialog_dismiss' | 'unknown'>('unknown');
-  const previousIsOpenRef = useRef(isOpen);
+  const previousIsOpenRef = useRef(false);
 
   const trackSettingsEvent = useCallback(
     (eventName: string, params?: Record<string, unknown>) => {
@@ -214,6 +211,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     const wasOpen = previousIsOpenRef.current;
     if (!wasOpen && isOpen) {
       closeReasonRef.current = 'unknown';
+      onTabChange('details');
       trackSettingsEvent('chat_settings_dialog_opened');
     } else if (wasOpen && !isOpen) {
       trackSettingsEvent('chat_settings_dialog_closed', {
@@ -222,7 +220,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
       closeReasonRef.current = 'unknown';
     }
     previousIsOpenRef.current = isOpen;
-  }, [isOpen, trackSettingsEvent]);
+  }, [isOpen, onTabChange, trackSettingsEvent]);
 
   // Handle dialog close with optional resource cleanup
   const handleDialogClose = useCallback(
@@ -319,11 +317,10 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   );
 
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
-    { id: 'name', label: 'Name' },
+    { id: 'details', label: identity.label },
     { id: 'participants', label: 'Participants' },
     { id: 'approval', label: 'Approval method' },
     { id: 'audit', label: 'Audit' },
-    { id: 'details', label: identity.label },
     ...(identity.kind === 'project' ? [{ id: 'tasks' as const, label: 'Tasks' }] : []),
     { id: 'models', label: 'Models' },
     { id: 'audio', label: t('common.sessionSettings.tabs.audio') },
@@ -441,6 +438,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
                 <button
                   key={tab.id}
                   type="button"
+                  aria-pressed={isActive}
                   onClick={() => handleTabChange(tab.id)}
                   className={`px-3 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors border-b-2 whitespace-nowrap ${
                     isActive
@@ -535,7 +533,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
                     displayName={
                       stream.displayName ?? stream.tabName ?? stream.windowName ?? stream.appName
                     }
-                    workspaceId={workspaceId}
                     deviceId={deviceId}
                     allowLiveWebRtcPreview={false}
                     onExpand={() => onOpenAuditStream?.(stream)}
@@ -555,34 +552,32 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             projectId={identity.taskId}
             agentId={identity.agentId || 'root-agent'}
             deviceId={deviceId}
-            workspaceId={workspaceId}
             onClose={onClose}
           />
         ) : null}
-        {activeTab === 'name' ? (
-          <SessionNameTab
-            label={identity.label}
-            displaySessionId={displaySessionId}
-            chatTitle={chatTitle}
-            onSaveChatTitle={onSaveChatTitle}
-            renameSaving={renameSaving}
-          />
-        ) : null}
-        {activeTab === 'details' || activeTab === 'session' ? (
-          <SessionDetailsTab
-            sessionConfigSummary={sessionConfigSummary}
-            displaySessionId={displaySessionId}
-            autoApproveTools={autoApproveTools}
-            onAutoApproveChange={onAutoApproveChange}
-            onCloseResources={onCloseResources}
-            closeResourcesLoading={closeResourcesLoading}
-            hasExportData={hasExportData}
-            onDownloadExport={handleDownloadExport}
-            onDeleteChat={onDeleteChat}
-            deleteDisabled={deleteDisabled}
-            deviceId={deviceId}
-            workspaceId={workspaceId}
-          />
+        {activeTab === 'name' || activeTab === 'details' || activeTab === 'session' ? (
+          <div className="space-y-3">
+            <SessionNameTab
+              label={identity.label}
+              displaySessionId={displaySessionId}
+              chatTitle={chatTitle}
+              onSaveChatTitle={onSaveChatTitle}
+              renameSaving={renameSaving}
+            />
+            <SessionDetailsTab
+              sessionConfigSummary={sessionConfigSummary}
+              displaySessionId={displaySessionId}
+              autoApproveTools={autoApproveTools}
+              onAutoApproveChange={onAutoApproveChange}
+              onCloseResources={onCloseResources}
+              closeResourcesLoading={closeResourcesLoading}
+              hasExportData={hasExportData}
+              onDownloadExport={handleDownloadExport}
+              onDeleteChat={onDeleteChat}
+              deleteDisabled={deleteDisabled}
+              deviceId={deviceId}
+            />
+          </div>
         ) : null}
         {activeTab === 'models' ? (
           <SessionModelsTab

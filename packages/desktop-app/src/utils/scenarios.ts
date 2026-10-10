@@ -139,7 +139,6 @@ export async function runAgentScenario({
           agentId,
           sessionId: sessionId ?? undefined,
           userHidden: false,
-          hiddenFromConversation: false,
           x_aglit_ai_tool_reason: `UI: Launch scenario-backed task ${scenario.name}`,
         })
       : executeTool({
@@ -148,7 +147,6 @@ export async function runAgentScenario({
           agentId,
           sessionId: sessionId ?? undefined,
           userHidden: false,
-          hiddenFromConversation: false,
           x_aglit_ai_tool_reason: `UI: Launch scenario ${scenario.name}`,
         });
 

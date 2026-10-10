@@ -104,6 +104,9 @@ if [[ "${AGLIT_CODEX_WRAPPER_DEBUG:-}" == "1" ]]; then
 fi
 
 CONFIG_ARGS=(
+  -c 'features.code_mode=false'
+  -c 'features.code_mode_host=true'
+  -c 'features.code_mode_only=false'
   -c 'model_provider="aglit"'
   -c 'model_providers.aglit.name="Aglit"'
   -c "model_providers.aglit.base_url=\"${SIGNED_PROXY_BASE_URL}\""

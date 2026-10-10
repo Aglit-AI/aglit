@@ -603,7 +603,11 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           '../public-api-client/src/mobile-remote-session-client.ts'
         ),
         '@aglit-ai/public-api-client': path.resolve(__dirname, '../public-api-client/src/index.ts'),
-        // Types package: resolve subpaths before main entry for generated modules
+        // Types package: resolve subpaths before the main entry.
+        '@aglit-ai/types/device-metadata-refresh': path.resolve(
+          __dirname,
+          '../types/src/device-metadata-refresh.ts'
+        ),
         '@aglit-ai/types/generated': path.resolve(__dirname, '../types/src/generated'),
         '@aglit-ai/types': path.resolve(__dirname, '../types/src/index.ts'),
         // Local aliases

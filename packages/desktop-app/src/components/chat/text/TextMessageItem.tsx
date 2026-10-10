@@ -1,5 +1,6 @@
 /* eslint-disable max-lines */
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+import { TaskLifecycleCard } from '../shared/TaskLifecycleCard';
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
@@ -43,6 +44,7 @@ import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus
 import { TimelinePreviewViewport } from '../tool-previews/TimelinePreviewViewport';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { isTaskAssignment } from '../tools/response/system/TaskAssignmentPreview';
+import { isTaskMessage, TaskMessagePreview } from '../tools/response/system/TaskMessagePreview';
 import { ChatCard, getChatCardBubbleClass } from './ChatCard';
 import { MessageOriginLink } from './MessageOriginLink';
 import { TimelineToolTransition } from './TimelineToolTransition';
@@ -718,7 +720,23 @@ const AttachmentList = ({
   );
 };
 
-export const MessageItem = memo(function MessageItem({
+export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
+  if (props.item.data.metadata?.source === 'task_message') {
+    return (
+      <div className="px-1 sm:px-3" data-task-message-entry>
+        <TaskMessagePreview args={{}} result={null} _meta={props.item.data.metadata} />
+      </div>
+    );
+  }
+  if (props.item.data.metadata?.source === 'task_lifecycle') {
+    return <div className="flex justify-start px-1 sm:px-3">
+      <TaskLifecycleCard metadata={props.item.data.metadata} />
+    </div>;
+  }
+  return <ConversationMessageItem {...props} />;
+});
+
+const ConversationMessageItem = memo(function ConversationMessageItem({
   deviceId,
   item,
   index: _index,
@@ -949,6 +967,7 @@ export const MessageItem = memo(function MessageItem({
       if (
         candidate &&
         !isTaskAssignment(candidate) &&
+        !isTaskMessage(candidate) &&
         !isWaitPreviewExecution(candidate) &&
         (!isFinalMessage || isPersistentFilePreviewExecution(candidate)) &&
         hasMeaningfulInlineFormattedPreview(candidate)
@@ -1243,7 +1262,6 @@ export const MessageItem = memo(function MessageItem({
                       deviceId: deviceId ?? undefined,
                       agentId: session.agentId,
                       sessionId: session.id,
-                      workspaceId: session.sessionContext?.workspaceId,
                     }}
                     inlineMediaExclusions={completedTodoProofItems
                       .map(item => item.proofAssetPath)

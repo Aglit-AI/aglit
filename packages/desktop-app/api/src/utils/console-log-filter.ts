@@ -12,6 +12,7 @@
  */
 
 import './windows-hide-child-process';
+import { formatLoggingArgs } from './logging-context';
 
 type LogLevel = 'error' | 'warn' | 'info' | 'debug';
 
@@ -37,6 +38,14 @@ const originalLog = console.log;
 const originalInfo = console.info;
 const originalWarn = console.warn;
 const originalDebug = console.debug;
+const originalError = console.error;
+
+// Add request context to direct console calls as well as the shared loggers.
+console.log = (...args) => originalLog(...formatLoggingArgs(args));
+console.info = (...args) => originalInfo(...formatLoggingArgs(args));
+console.warn = (...args) => originalWarn(...formatLoggingArgs(args));
+console.debug = (...args) => originalDebug(...formatLoggingArgs(args));
+console.error = (...args) => originalError(...formatLoggingArgs(args));
 
 // Override console methods based on log level
 if (LOG_LEVEL_PRIORITY['info'] > LOG_LEVEL_PRIORITY[currentLevel]) {
@@ -58,7 +67,7 @@ export const rawConsole = {
   info: originalInfo,
   warn: originalWarn,
   debug: originalDebug,
-  error: console.error, // Never filtered
+  error: originalError, // Never filtered
 };
 
 // Log the current level once (using error so it always shows)

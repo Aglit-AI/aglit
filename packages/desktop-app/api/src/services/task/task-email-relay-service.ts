@@ -671,8 +671,7 @@ function deriveWorkspaceSubdomain(slug: string | undefined, companyId?: string):
   return normalized.length > 0 ? normalized : null;
 }
 
-function buildWorkspaceLink(
-  workspaceId: string,
+function buildTeamLink(
   slug?: string,
   companyId?: string,
   options?: {
@@ -680,7 +679,7 @@ function buildWorkspaceLink(
     runtimePath?: boolean;
   }
 ): string {
-  const params = new URLSearchParams({ workspaceId });
+  const params = new URLSearchParams();
   const trimmedDeviceId =
     typeof options?.deviceId === 'string' && options.deviceId.trim().length > 0
       ? options.deviceId.trim()
@@ -697,48 +696,38 @@ function buildWorkspaceLink(
   if (subdomain) {
     return `https://${subdomain}.aglit.ai${targetPath}?${query}`;
   }
-  return `${APP_BASE_URL}${targetPath}?${query}`;
+  return `${APP_BASE_URL}${targetPath}${query ? `?${query}` : ''}`;
 }
 
 function readUrlContext(value: string | null | undefined): {
   deviceId: string | null;
-  workspaceId: string | null;
 } {
   const trimmed = toNonEmptyString(value);
   if (!trimmed) {
-    return { deviceId: null, workspaceId: null };
+    return { deviceId: null };
   }
   try {
     const url = new URL(trimmed);
     const pathParts = url.pathname.split('/').filter(Boolean);
     const employeeRoute = matchRemoteBrowserRoute(url.pathname);
     const devicesIndex = pathParts.indexOf('devices');
-    const workspacesIndex = pathParts.indexOf('workspaces');
     const deviceId =
       toNonEmptyString(employeeRoute?.params.employeeId) ??
       toNonEmptyString(url.searchParams.get('deviceId')) ??
       (devicesIndex >= 0 ? toNonEmptyString(pathParts[devicesIndex + 1]) : null);
-    const workspaceId =
-      toNonEmptyString(url.searchParams.get('workspaceId')) ??
-      (workspacesIndex >= 0 ? toNonEmptyString(pathParts[workspacesIndex + 1]) : null);
-    return { deviceId, workspaceId };
+    return { deviceId };
   } catch {
-    return { deviceId: null, workspaceId: null };
+    return { deviceId: null };
   }
 }
 
 function buildMobileNativeDashboardDeepLink(context?: {
   deviceId?: string | null;
-  workspaceId?: string | null;
 }): string {
   const params = new URLSearchParams();
   const deviceId = toNonEmptyString(context?.deviceId);
-  const workspaceId = toNonEmptyString(context?.workspaceId);
   if (deviceId) {
     params.set('deviceId', deviceId);
-  }
-  if (workspaceId) {
-    params.set('workspaceId', workspaceId);
   }
   const query = params.toString();
   return `aglit-ai://dashboard${query ? `?${query}` : ''}`;
@@ -3137,7 +3126,6 @@ export class TaskEmailRelayService {
     mailboxEmail: string;
     replyAlias: string;
     agentName: string;
-    workspaceId: string;
     emailTaskId: string;
   }): Promise<EmailPostResult> {
     const recipientEmail = normalizeEmailAddress(input.recipientEmail);
@@ -3158,7 +3146,6 @@ export class TaskEmailRelayService {
       !recipientEmail ||
       !mailboxEmail ||
       !replyAlias ||
-      !input.workspaceId || config.workspaceId !== input.workspaceId ||
       (normalizeEmailAddress(config.remoteAuth?.userEmail) ??
         (config.emailIntro?.emailTaskId === input.emailTaskId
           ? normalizeEmailAddress(config.emailIntro?.recipientEmail)
@@ -3429,9 +3416,8 @@ export class TaskEmailRelayService {
       const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
       const snapshot = await getManagedResourcesSnapshot(this.storageManager);
       const managedAgent = snapshot.agents.find(entry => entry.id === trimmedAgentId);
-      if (managedAgent?.source?.workspaceId) {
-        return buildWorkspaceLink(
-          managedAgent.source.workspaceId,
+      if (managedAgent?.source) {
+        return buildTeamLink(
           managedAgent.source.slug,
           managedAgent.source.companyId,
           {
@@ -3466,8 +3452,7 @@ export class TaskEmailRelayService {
           // Best effort only.
         }
 
-        return buildWorkspaceLink(
-          reference.id,
+        return buildTeamLink(
           reference.slug || fallbackSlug,
           reference.companyId || fallbackCompanyId,
           {

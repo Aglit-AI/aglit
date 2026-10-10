@@ -1,4 +1,5 @@
 import type { EventEmitter } from 'events';
+import { NATIVE_MAILBOX_RECOVERY_PROMPT } from './native-mailbox-continuation';
 import {
   findOrphanedProviderReplacements,
   isBoundOrphanGrokProcess,
@@ -162,7 +163,7 @@ import {
   type SessionTimelineLogEntry,
 } from './session-timeline-log';
 import { SessionTodoService } from './session-todo-service';
-import { canQueuePendingTodoFollowUp, queuePendingTodoFollowUp } from './pending-todo-follow-up';
+import { canQueuePendingTodoFollowUp, queuePendingTodoFollowUp, readPendingTodoFollowUpState } from './pending-todo-follow-up';
 import { ProviderDispatchResourceGuard } from './provider-dispatch-resource-guard';
 type AutomaticProviderOwnership = {
   sessionIds?: readonly string[];
@@ -1793,6 +1794,31 @@ export interface ProviderSessionReleaseResult {
   errors: string[];
 }
 
+/** Leave the native owner intact until its reply result and successful turn are recorded. */
+export const deferNativePendingTodoReply = async (
+  sessionId: string,
+  agentId: string
+): Promise<boolean> => {
+  const { PausedToolService } = await import('../agent/paused-tool-service');
+  // Read current ownership and holds after the asynchronous dependency load.
+  const entry = Array.from(activeProviderInvocations.values()).find(value =>
+    value.agentId === agentId && value.sessionId === sessionId && value.status === 'active');
+  if (!entry || entry.prewarm || entry.pausedByUser || entry.awaitingUserMessage ||
+    entry.hasPendingApproval || !entry.sessionPath ||
+    wasSessionUserCancelled(sessionId) || wasSessionClarificationRequested(sessionId) ||
+    isSessionPersistentlyTerminal(sessionId, entry.agentId, entry.sessionPath) ||
+    isSessionProviderExplicitlyReleased(sessionId)) return false;
+  const mailbox = container.resolve(PendingUserMessageService);
+  if (!mailbox.usesNativeUserInput(sessionId)) return false;
+  const config = readSessionConfig(entry.sessionPath);
+  if (config?.pausedByUser === true) return false;
+  if (container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(sessionId))
+    return false;
+  // The completion hook rechecks durable run ownership and stop/input state after this
+  // tool finishes. This read only retains the owner; it never queues or steers a turn.
+  return readPendingTodoFollowUpState(entry.sessionPath) !== null;
+};
+
 export const releaseProviderInvocationsForSession = async (
   sessionId: string,
   options: {
@@ -2571,8 +2597,6 @@ const getTimelineToolAction = (entry: SessionTimelineLogEntry): string => {
 const isVisibleUserRequestEntry = (entry: SessionTimelineLogEntry): boolean =>
   entry.role === 'user' &&
   entry.hidden !== true &&
-  entry.hidden_from_conversation !== true &&
-  entry.hiddenFromConversation !== true &&
   typeof entry.content === 'string' &&
   entry.content.trim().length > 0;
 
@@ -7436,7 +7460,7 @@ export class ChatOrchestratorService {
         // Restart with a continuation prompt that includes conversation history
         // This is critical for Gemini which doesn't have a --resume flag like Claude
         const continuationMessage = hasQueuedFollowUps
-          ? 'Continue this existing native conversation. Follow-ups arrived before the previous process exited. Call p1_system wait with seconds=1 to receive the durable mailbox before taking further action. Handle every queued message in arrival order, distinguishing reviewer feedback from human direction.'
+          ? NATIVE_MAILBOX_RECOVERY_PROMPT
           : `The previous provider process was interrupted. Recovery attempt ${attemptNumber} of ${maxAttempts}. ` +
             `Continue the existing request from its latest checkpoint and preserve completed work. ` +
             `Use tools to advance the next useful outcome, or report a concrete blocker. ` +

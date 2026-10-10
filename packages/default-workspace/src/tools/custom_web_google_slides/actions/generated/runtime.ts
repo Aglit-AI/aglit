@@ -26,7 +26,6 @@ type RuntimeFns = {
     args: Record<string, unknown>;
     reason: string;
     timeoutMs?: number;
-    hiddenFromConversation?: boolean;
   }) => Promise<unknown>;
   unwrapToolResult: (response: unknown) => any;
   sleep: (ms: number) => Promise<void>;
@@ -244,7 +243,6 @@ export const browserCall = async (
     args: { action, ...args },
     reason,
     timeoutMs,
-    hiddenFromConversation: true,
   });
   return runtime.unwrapToolResult(response) || {};
 };

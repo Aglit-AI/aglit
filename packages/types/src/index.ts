@@ -190,6 +190,8 @@ export type {
   TaskRunResponse,
 } from './task-types';
 export { DEFAULT_WORKFLOW_CONTEXT_ENV } from './task-types';
+export { parseTaskCompletionArtifacts } from './task-completion-artifacts';
+export type { TaskCompletionArtifact } from './task-completion-artifacts';
 
 // Drive types
 export * from './drive-types';
@@ -394,6 +396,7 @@ export * from './docs/docs-examples';
 export * from './root-agent-contexts';
 export * from './example-phrase-filterer';
 export * from './runtime-api-client';
+export * from './session-asset-reference';
 
 // Worker-safe exports (no Node.js dependencies)
 export type {

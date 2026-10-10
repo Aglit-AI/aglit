@@ -12,7 +12,6 @@ export type PersistentDesktopPublisherOrchestration = {
   streamId: string;
   streamType: 'desktop' | 'app' | 'browser';
   sessionId: string;
-  workspaceId: string;
   appId?: string;
   appName?: string;
   windowId?: string;
@@ -105,7 +104,6 @@ export class PersistentDesktopPublisherLifecycle {
   private orchestrationScopeKey(request: PersistentDesktopPublisherOrchestration): string {
     return [
       request.deviceId,
-      request.workspaceId,
       request.sessionId,
       request.agentId,
       request.streamId,

@@ -2,11 +2,9 @@ import type { AglitWebsiteBranding } from '@/components/aglit/aglitWorkspaceMode
 import { create } from 'zustand';
 
 import { matchRemoteRoute } from '../config/remote-route-paths';
-import { useSelectedWorkspaceStore } from './selectedWorkspaceStore';
 
 export interface RemoteResolvedContext {
   authenticatedEmail?: string;
-  workspaceId?: string;
   deviceId?: string;
   resolvedAgentId?: string;
   resolvedAgentName?: string;
@@ -25,14 +23,13 @@ export interface RemoteResolvedContext {
 
 type RemoteScopeState = {
   cacheEpoch: number;
-  workspaceId: string | null;
   deviceId: string | null;
   enabled: boolean;
   apiBasePath: string | null;
   pageBasePath: string | null;
   authReady: boolean;
   activeContext: RemoteResolvedContext | null;
-  setRouteScope: (scope: { workspaceId?: string | null; deviceId?: string | null }) => void;
+  setRouteScope: (scope: { deviceId?: string | null }) => void;
   setRuntime: (runtime: {
     enabled?: boolean;
     apiBasePath?: string | null;
@@ -74,8 +71,6 @@ const normalizeRemoteResolvedContext = (payload: unknown): RemoteResolvedContext
       ? (record.aglitAccess as Record<string, unknown>)
       : null;
 
-  const workspaceId =
-    readTrimmedString(record.workspaceId) ?? readTrimmedString(aglitAccess?.workspaceId);
   const resolvedAgentId =
     readTrimmedString(record.resolvedAgentId) ??
     readTrimmedString(record.primaryAssistantAgentId) ??
@@ -88,7 +83,6 @@ const normalizeRemoteResolvedContext = (payload: unknown): RemoteResolvedContext
 
   const context: RemoteResolvedContext = {
     authenticatedEmail: readTrimmedString(record.authenticatedEmail)?.toLowerCase() ?? undefined,
-    workspaceId,
     deviceId: readTrimmedString(record.deviceId) ?? readTrimmedString(record.selectedDeviceId),
     resolvedAgentId,
     resolvedAgentName:
@@ -134,7 +128,7 @@ const normalizeRemoteResolvedContext = (payload: unknown): RemoteResolvedContext
       (aglitAccess?.websiteBranding as AglitWebsiteBranding | undefined),
   };
 
-  if (!context.workspaceId && !context.resolvedAgentId && !context.authenticatedEmail) {
+  if (!context.deviceId && !context.resolvedAgentId && !context.authenticatedEmail) {
     return null;
   }
   return context;
@@ -154,16 +148,12 @@ const areContextsEqual = (
 
 const isContextCompatibleWithScope = (
   context: RemoteResolvedContext | null,
-  scope: { workspaceId: string | null; deviceId: string | null }
+  scope: { deviceId: string | null }
 ): boolean => {
   if (!context) {
     return true;
   }
-  const contextWorkspaceId = context.workspaceId?.trim() || null;
   const contextDeviceId = context.deviceId?.trim() || null;
-  if (contextWorkspaceId && scope.workspaceId && contextWorkspaceId !== scope.workspaceId) {
-    return false;
-  }
   if (contextDeviceId && scope.deviceId && contextDeviceId !== scope.deviceId) {
     return false;
   }
@@ -171,18 +161,15 @@ const isContextCompatibleWithScope = (
 };
 
 const readInitialRouteScope = (): {
-  workspaceId: string | null;
   deviceId: string | null;
 } => {
   if (typeof window === 'undefined') {
     return {
-      workspaceId: null,
       deviceId: null,
     };
   }
   const route = matchRemoteRoute(window.location.pathname ?? '');
   return {
-    workspaceId: route.workspaceId,
     deviceId: route.deviceId,
   };
 };
@@ -191,7 +178,6 @@ const initialRouteScope = readInitialRouteScope();
 
 export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
   cacheEpoch: 0,
-  workspaceId: initialRouteScope.workspaceId,
   deviceId: initialRouteScope.deviceId,
   enabled: false,
   apiBasePath: null,
@@ -201,24 +187,12 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
   setRouteScope: scope =>
     set(current => {
       const deviceId = scope.deviceId?.trim() || null;
-      // Employee URLs omit workspace metadata. Rehydrating the same employee
-      // must retain its authenticated backend context; switching employees clears it.
-      const workspaceId =
-        scope.workspaceId?.trim() ||
-        (deviceId && current.deviceId === deviceId && current.activeContext?.deviceId === deviceId
-          ? current.workspaceId
-          : null);
-      if (workspaceId) {
-        useSelectedWorkspaceStore
-          .getState()
-          .setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
-      }
-      if (current.workspaceId === workspaceId && current.deviceId === deviceId) {
+      // Rehydrating the same employee retains its authenticated context.
+      if (current.deviceId === deviceId) {
         return current;
       }
       return {
         ...current,
-        workspaceId,
         deviceId,
         // A context without scope fields is not portable between employees. Wait for
         // the new scope's authenticated response instead of retaining its old agent.
@@ -258,13 +232,11 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
     set(current => (current.authReady === authReady ? current : { ...current, authReady })),
   applyContext: payload => {
     const normalized = normalizeRemoteResolvedContext(payload);
-    const normalizedWorkspaceId = normalized?.workspaceId?.trim() || null;
     const normalizedDeviceId = normalized?.deviceId?.trim() || null;
     let appliedContext: RemoteResolvedContext | null = null;
     set(current => {
-      const workspaceId = current.workspaceId || normalizedWorkspaceId;
       const deviceId = current.deviceId || normalizedDeviceId;
-      const nextScope = { workspaceId, deviceId };
+      const nextScope = { deviceId };
       // Participant requests can authenticate another device while this route stays
       // selected. Their responses must not erase the selected employee's context.
       if (!isContextCompatibleWithScope(normalized, nextScope)) {
@@ -273,20 +245,13 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
       const nextContext = normalized;
       appliedContext = nextContext;
       if (
-        current.workspaceId === workspaceId &&
         current.deviceId === deviceId &&
         areContextsEqual(current.activeContext, nextContext)
       ) {
         return current;
       }
-      if (workspaceId && current.workspaceId !== workspaceId) {
-        useSelectedWorkspaceStore
-          .getState()
-          .setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
-      }
       return {
         ...current,
-        workspaceId,
         deviceId,
         activeContext: nextContext,
       };

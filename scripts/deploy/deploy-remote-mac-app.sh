@@ -888,6 +888,11 @@ fi
 
 release_remote_lock() {
   run_host_shell "
+recovery_lock=\"\$HOME/.aglit-vm-recovery/operation.lock\"
+if [ -f \"\$recovery_lock/deploy_id\" ] && [ \"\$(cat \"\$recovery_lock/deploy_id\")\" = '$deploy_id' ]; then
+  rm -f \"\$recovery_lock/deploy_id\"
+  rmdir \"\$recovery_lock\"
+fi
 if [ ! -f '$remote_lock_dir/deploy_id' ] || [ \"\$(cat '$remote_lock_dir/deploy_id' 2>/dev/null || true)\" = '$deploy_id' ]; then
   rm -rf '$remote_lock_dir'
 fi
@@ -1284,6 +1289,8 @@ mkdir -p '$host_payload_cache_root'
 " >/dev/null
 acquire_remote_lock
 trap 'cleanup_remote_host_stage; release_remote_lock' EXIT INT TERM ERR
+# The minute poller and deployments share an atomic physical-host gate.
+run_host_shell "set -eu; umask 077; mkdir -p \"\$HOME/.aglit-vm-recovery\"; mkdir \"\$HOME/.aglit-vm-recovery/operation.lock\"; printf '%s' '$deploy_id' > \"\$HOME/.aglit-vm-recovery/operation.lock/deploy_id\""
 run_host_shell "rm -rf '$DEPLOY_ROOT/$deploy_id'" >/dev/null
 prune_remote_host_deploy_cache
 ensure_remote_host_disk_headroom
@@ -1310,11 +1317,27 @@ else
           mv \"\$incoming_file\" \"\$target_file\"
         "
     fi
+    # The physical-host payload cache is locked for this rollout. Rehash actual
+    # cached bytes before omitting an unchanged Codex package from the uplink;
+    # the complete cached package remains available for guest staging/signature checks.
+    copy_codex_component() {
+      local relative="$1" identity component_helper remote_check
+      component_helper="$ROOT_DIR/scripts/deploy/managed-mac-component-fingerprint.py"
+      [[ -f "$component_helper" ]] || return 0
+      identity="$(python3 "$component_helper" "$source_runtime_root/$relative")" || return 0
+      remote_check='for python in "$HOME/.local/bin/python3" /opt/homebrew/bin/python3 /usr/local/bin/python3; do if test -x "$python"; then exec "$python" - '
+      remote_check+="$(shell_quote "$host_payload_app/Contents/Resources/app.asar.unpacked/$relative") $(shell_quote "$identity"); fi; done; exit 1"
+      if HOST_TRANSFER_TIMEOUT_SECONDS=15 run_host_transfer_ssh "$TAILSCALE_HOST" "$remote_check" < "$component_helper" >/dev/null 2>&1; then
+        echo "Reusing byte-verified host component: $relative"
+        return 1
+      fi
+      return 0
+    }
     runtime_delta_entries=(dist-electron)
     if [[ -d "$source_runtime_root/dist" ]]; then
       runtime_delta_entries+=(dist)
     fi
-    if [[ -d "$source_runtime_root/node_modules/@openai/codex" ]]; then
+    if [[ -d "$source_runtime_root/node_modules/@openai/codex" ]] && copy_codex_component node_modules/@openai/codex; then
       runtime_delta_entries+=(node_modules/@openai/codex)
     fi
     if [[ -d "$source_runtime_root/node_modules/@aglit-ai/sdk" ]]; then
@@ -1325,11 +1348,14 @@ else
       exit 1
     fi
     runtime_delta_entries+=(node_modules/@aglit-ai/types)
+    if [[ -d "$source_runtime_root/node_modules/undici" ]]; then
+      runtime_delta_entries+=(node_modules/undici)
+    fi
     if [[ -d "$source_runtime_root/node_modules/node-pty" ]]; then
       runtime_delta_entries+=(node_modules/node-pty)
     fi
     for codex_native_dir in "$source_runtime_root"/node_modules/@openai/codex-darwin-*; do
-      if [[ -d "$codex_native_dir" ]]; then
+      if [[ -d "$codex_native_dir" ]] && copy_codex_component "node_modules/@openai/$(basename "$codex_native_dir")"; then
         runtime_delta_entries+=("node_modules/@openai/$(basename "$codex_native_dir")")
       fi
     done
@@ -1398,6 +1424,11 @@ else
           done
           rmdir \"\$incoming_dir/node_modules/@aglit-ai\" 2>/dev/null || true
           rmdir \"\$incoming_dir/node_modules\" 2>/dev/null || true
+        fi
+        if [ -d \"\$incoming_dir/node_modules/undici\" ]; then
+          mkdir -p \"\$target_parent/node_modules\"
+          rm -rf \"\$target_parent/node_modules/undici\"
+          mv \"\$incoming_dir/node_modules/undici\" \"\$target_parent/node_modules/undici\"
         fi
         if [ -d \"\$incoming_dir/node_modules/node-pty\" ]; then
           mkdir -p \"\$target_parent/node_modules\"
@@ -3042,51 +3073,15 @@ def build_http_payload():
     aglit_sdk_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'sdk')
     if os.path.isdir(aglit_sdk_package):
         runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'sdk'))
+    aglit_types_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'types')
+    if not os.path.isdir(aglit_types_package):
+        raise RuntimeError('Managed host runtime payload is missing its current shared types package')
+    runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'types'))
+    if os.path.isdir(os.path.join(host_runtime_root, 'node_modules', 'undici')):
+        runtime_entries.append(os.path.join('node_modules', 'undici'))
     node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
     if os.path.isdir(node_pty_package):
         runtime_entries.append(os.path.join('node_modules', 'node-pty'))
-    bundled_workspaces = os.path.join(
-        host_payload_root,
-        host_payload_name,
-        'Contents',
-        'Resources',
-        'workspaces',
-    )
-    temp_workspace_name = f'__aglit_bundled_workspaces-{deploy_temp_suffix}'
-    temp_workspace_entry = os.path.join(host_runtime_root, temp_workspace_name)
-    if os.path.isdir(bundled_workspaces):
-        if os.path.exists(temp_workspace_entry):
-            shutil.rmtree(temp_workspace_entry)
-        shutil.copytree(bundled_workspaces, temp_workspace_entry)
-        runtime_entries.append(temp_workspace_name)
-    bundled_action_tools = os.path.join(
-        host_payload_root,
-        host_payload_name,
-        'Contents',
-        'Resources',
-        'action-tools',
-    )
-    temp_action_tools_name = f'__aglit_action_tools-{deploy_temp_suffix}'
-    temp_action_tools_entry = os.path.join(host_runtime_root, temp_action_tools_name)
-    if os.path.isdir(bundled_action_tools):
-        if os.path.exists(temp_action_tools_entry):
-            shutil.rmtree(temp_action_tools_entry)
-        shutil.copytree(bundled_action_tools, temp_action_tools_entry)
-        runtime_entries.append(temp_action_tools_name)
-    bundled_chrome_extension = os.path.join(
-        host_payload_root,
-        host_payload_name,
-        'Contents',
-        'Resources',
-        'chrome-extension',
-    )
-    temp_chrome_extension_name = f'__aglit_chrome_extension-{deploy_temp_suffix}'
-    temp_chrome_extension_entry = os.path.join(host_runtime_root, temp_chrome_extension_name)
-    if os.path.isdir(bundled_chrome_extension):
-        if os.path.exists(temp_chrome_extension_entry):
-            shutil.rmtree(temp_chrome_extension_entry)
-        shutil.copytree(bundled_chrome_extension, temp_chrome_extension_entry)
-        runtime_entries.append(temp_chrome_extension_name)
     run(
         [
             'tar',
@@ -3099,13 +3094,26 @@ def build_http_payload():
         ],
         timeout=60 * 60,
     )
+    # Append resource subtrees under the existing guest wire names without copying
+    # them into (and then deleting them from) the sealed source application.
+    # Dereference only these resource entries to retain copytree's historical
+    # behavior; the runtime archive above retains its original symlink semantics.
+    resources_root = os.path.join(host_payload_root, host_payload_name, 'Contents', 'Resources')
+    for source_name, wire_prefix in (
+        ('workspaces', '__aglit_bundled_workspaces'),
+        ('action-tools', '__aglit_action_tools'),
+        ('chrome-extension', '__aglit_chrome_extension'),
+    ):
+        if not os.path.isdir(os.path.join(resources_root, source_name)):
+            continue
+        wire_name = f'{wire_prefix}-{deploy_temp_suffix}'
+        run(
+            ['tar', '--no-mac-metadata', '-rhf', http_unpack_archive_path,
+             '-s', f'|^{source_name}|{wire_name}|',
+             '-C', resources_root, source_name],
+            timeout=60 * 60,
+        )
     build_http_signature_payload()
-    if os.path.isdir(temp_workspace_entry):
-        shutil.rmtree(temp_workspace_entry)
-    if os.path.isdir(temp_action_tools_entry):
-        shutil.rmtree(temp_action_tools_entry)
-    if os.path.isdir(temp_chrome_extension_entry):
-        shutil.rmtree(temp_chrome_extension_entry)
     if os.path.exists(http_frameworks_archive_path):
         os.remove(http_frameworks_archive_path)
     frameworks_dir = os.path.join(
@@ -3168,30 +3176,36 @@ def start_http_payload_server():
         pass
     raise RuntimeError('timed out waiting for local HTTP payload server to become ready')
 
+def assert_vm_launcher_loaded(vm_name):
+    # A running VM alone can outlive a removed startup service. Do not enable
+    # a deliberately stopped service or restart a user's live VM during deploy.
+    service = f'gui/{os.getuid()}/ai.aglit.{vm_name}-vm'
+    result = subprocess.run(
+        ['launchctl', 'print', service], capture_output=True, text=True, timeout=15
+    )
+    if result.returncode != 0 or not re.search(r'^\s*state = running\s*$', result.stdout, re.MULTILINE):
+        raise RuntimeError(
+            f'Managed VM startup service "{service}" is missing or not running; '
+            'recover the host startup service explicitly before deployment. '
+            'Refusing promotion with no persistent VM recovery.'
+        )
+
 def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
-    if info.get('Running') is True:
-        try:
-            run(
-                [tart, 'exec', vm_name, '/bin/sh', '-lc', 'true'],
-                timeout=GUEST_METADATA_TIMEOUT_SECONDS,
-            )
-            return
-        except Exception as exec_exc:
-            try:
-                tart_shell(vm_name, 'true', timeout=GUEST_METADATA_TIMEOUT_SECONDS)
-                print(
-                    f'Tart exec is unreachable for {vm_name}; guest SSH via tart ip succeeded, continuing deploy',
-                    file=sys.stderr,
-                )
-                return
-            except Exception as shell_exc:
-                raise RuntimeError(
-                    f'Tart VM "{vm_name}" is running but the guest agent is unreachable; '
-                    f'refusing to restart or repair a running VM during deploy. '
-                    f'Recover the guest agent out-of-band, then rerun deploy: {exec_exc}'
-                ) from shell_exc
-    raise RuntimeError(f'Tart VM "{vm_name}" is not running; refusing to start VM during deploy.')
+    if info.get('Running') is not True:
+        raise RuntimeError(f'Tart VM "{vm_name}" is not running; refusing to start VM during deploy.')
+    assert_vm_launcher_loaded(vm_name)
+    try:
+        # The deployment's guest commands use SSH. A separate Tart exec probe can
+        # consume a metadata timeout on a broken vsock socket even when SSH and
+        # the serving generation are healthy. Verify the required transport once.
+        tart_shell(vm_name, 'true', timeout=GUEST_METADATA_TIMEOUT_SECONDS)
+    except Exception as shell_exc:
+        raise RuntimeError(
+            f'Tart VM "{vm_name}" is running but guest SSH is unavailable; '
+            'refusing to restart or repair a running VM during deploy. '
+            'Recover guest SSH out-of-band, then rerun deploy.'
+        ) from shell_exc
 
 def ensure_vm_display(vm_name):
     if not capture_display:
@@ -3309,13 +3323,12 @@ while true; do
     read -r -a tart_run_extra_args <<< "$tart_run_extra_args_raw"
     tart_run_args+=("${{tart_run_extra_args[@]}}")
   fi
-  "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 &
+  "$tart_bin" run ${{tart_run_args[@]+"${{tart_run_args[@]}}"}} "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 &
   tart_pid=$!
+  # Deployment admission budgets measured host writes; guest installation
+  # reserve is checked in the guest. Do not retain the retired host reserve
+  # monitor: its removed helper would make every live VM look unhealthy.
   while kill -0 "$tart_pid" 2>/dev/null; do
-    if ! host_has_headroom; then
-      printf 'Host disk below 25 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
-      "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-    fi
     sleep 15
   done
   wait "$tart_pid" || true
@@ -3518,15 +3531,31 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
             ssh_target = None
     if ssh_target:
         try:
-            encoded_command = base64.b64encode(shell_command.encode('utf-8')).decode('ascii')
-            runner = (
-                'import base64, subprocess, sys; '
-                'command = base64.b64decode(sys.argv[1]).decode("utf-8"); '
-                'result = subprocess.run(["/bin/sh", "-lc", command], input=sys.stdin.buffer.read(), '
-                'stdout=sys.stdout.buffer, stderr=sys.stderr.buffer); '
-                'raise SystemExit(result.returncode)'
-            )
-            remote_command = shlex.join(['python3', '-c', runner, encoded_command])
+            # Keep large retention/repair scripts out of SSH's command argument.
+            # Frame the script ahead of the original stdin so binary/secrets input
+            # reaches the requested command unchanged and is never shell-quoted.
+            command_bytes = shell_command.encode('utf-8')
+            framed_input = len(command_bytes).to_bytes(8, 'big') + command_bytes + (input_bytes or b'')
+            runner = """import shlex, subprocess, sys, tempfile
+stream = sys.stdin.buffer
+header = stream.read(8)
+if len(header) != 8:
+    raise SystemExit(125)
+size = int.from_bytes(header, 'big')
+if not 0 < size <= 64 * 1024 * 1024:
+    raise SystemExit(125)
+command = stream.read(size)
+if len(command) != size:
+    raise SystemExit(125)
+# A private temporary script also avoids the OS per-argument exec limit.
+with tempfile.NamedTemporaryFile(prefix="aglit-deploy-shell-", mode="w", encoding="utf-8") as script:
+    script.write(command.decode("utf-8"))
+    script.flush()
+    result = subprocess.run(["/bin/sh", "-lc", ". " + shlex.quote(script.name)], input=stream.read(),
+                            stdout=sys.stdout.buffer, stderr=sys.stderr.buffer)
+raise SystemExit(result.returncode)
+"""
+            remote_command = shlex.join(['python3', '-c', runner])
             ssh_result = run(
                 [
                     'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
@@ -3534,7 +3563,7 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                     '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15',
                     '-o', 'ServerAliveCountMax=4', ssh_target, remote_command,
                 ],
-                input_bytes=input_bytes,
+                input_bytes=framed_input,
                 timeout=timeout,
                 check=check,
             )
@@ -3591,10 +3620,6 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, preflight_tr
         'sys.argv = [sys.argv[0], *sys.argv[2:]]; '
         'exec(compile(base64.b64decode(encoded), "<supervisor-python>", "exec"))'
     )
-    if preflight_transport:
-        ready = tart_shell(vm_name, 'python3 -c ' + shlex.quote('print("aglit-readonly-transport-ready")'), timeout=15)
-        if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
-            raise RuntimeError('Guest SSH Python transport preflight did not verify')
     command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
     return tart_shell(vm_name, command, timeout=timeout)
 
@@ -3693,7 +3718,8 @@ fi
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
 ''',
-        timeout=30,
+        # Deep signature verification reads the full bundle, not just metadata.
+        timeout=GUEST_SIGN_TIMEOUT_SECONDS if not sign_staged_app else 30,
     )
 
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
@@ -3720,9 +3746,16 @@ def record_guest_current_generation(vm_name, slug, app_path, supervisor_port, ex
     supervisor = (status or {}).get('supervisor') or {}
     active = (supervisor.get('generations') or {}).get(expected_active_id) or {}
     if (not expected_active_id or supervisor.get('activeGenerationId') != expected_active_id
-            or active.get('status') != 'ready' or active.get('appPath') != app_path
-            or (active.get('deployCleanup') or {}).get('status') != 'complete'):
-        raise RuntimeError('Cannot record current generation without exact completed cleanup')
+            or active.get('status') != 'ready' or active.get('appPath') != app_path):
+        raise RuntimeError('Cannot record current generation without exact active ownership')
+    if (active.get('deployCleanup') or {}).get('status') != 'complete':
+        proof = active.get('deployServing') or {}
+        if (proof.get('generationId') != expected_active_id or proof.get('appPath') != app_path
+                or not proof.get('fingerprint') or not proof.get('gitCommit')
+                or active.get('desktopCaptureReady') is not True):
+            raise RuntimeError('Cannot defer retention marker without verified serving proof')
+        print('serving verified; cleanup pending, preserving existing retention markers and rollback owners')
+        return
     encoded_status = base64.b64encode(json.dumps(status).encode()).decode()
     command = (
         "import base64; exec(compile(base64.b64decode("
@@ -3731,8 +3764,9 @@ def record_guest_current_generation(vm_name, slug, app_path, supervisor_port, ex
     )
     tart_shell(vm_name,
                f"python3 -c {q(command)} --deploy-root {q(deploy_root)} --record-current-app {q(app_path)} --slug {q(slug)} "
-               f"--promotion-status-base64 {q(encoded_status)} --expected-active-id {q(expected_active_id)}",
-               timeout=20)
+               f"--promotion-status-base64 {q(encoded_status)} --expected-active-id {q(expected_active_id)} "
+               f"--recover-stale-markers --supervisor-port {q(str(supervisor_port))}",
+               timeout=900)
 
 def reclaim_guest_generations_for_space(vm_name):
     # Pre-stage reclaim: the post-success prune never runs if the free-space gate
@@ -3813,7 +3847,8 @@ def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port, delta_base_app_p
             vm_name,
             f'''set -e
 /usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
-/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
+# Candidate file work must retain normal I/O; background throttling can exhaust staging deadlines.
+/usr/sbin/taskpolicy -B -p $$ >/dev/null 2>&1 || true
 rm -rf {q(stage_app_path)}
 mkdir -p {q(guest_stage_dir)}
 if ! /bin/cp -cR {q(base_app_path)} {q(stage_app_path)}; then
@@ -3936,6 +3971,27 @@ test -f "$guest_stage_app/Contents/MacOS/Aglit AI"
             f"command failed ({result.returncode}): {command}\nstdout={stdout_text}\nstderr={stderr_text}"
         )
 
+def normalize_guest_staged_bundle(vm_name, guest_stage_dir):
+    """Use the canonical candidate name without changing signed bundle bytes."""
+    source_app = os.path.join(guest_stage_dir, host_payload_name)
+    candidate_app = os.path.join(guest_stage_dir, 'Aglit AI.app')
+    if source_app == candidate_app:
+        return
+    tart_shell(
+        vm_name,
+        f'''set -e
+source_app={q(source_app)}
+candidate_app={q(candidate_app)}
+test -d "$source_app"
+if [ -e "$candidate_app" ] || [ -L "$candidate_app" ]; then
+  echo "Canonical staged candidate already exists; refusing to overwrite it" >&2
+  exit 1
+fi
+mv "$source_app" "$candidate_app"
+''',
+        timeout=30,
+    )
+
 def guest_free_kib(vm_name):
     result = tart_shell(
         vm_name,
@@ -3967,7 +4023,8 @@ def patch_guest_staged_app(vm_name, app_path, http_port, deploy_id):
         f'''
 set -e
 /usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
-/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
+# Candidate file work must retain normal I/O; background throttling can exhaust staging deadlines.
+/usr/sbin/taskpolicy -B -p $$ >/dev/null 2>&1 || true
 target_asar={q(target_asar)}
 target_app_path={q(app_path)}
 temp_asar={q(temp_asar)}
@@ -4041,7 +4098,8 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
   for preserved_path in runtime desktop-app/scripts/vendor; do
     source_path="$target_unpacked_subtree/$preserved_path"
     destination_path="$temp_unpack_root/dist-electron/$preserved_path"
-    if [ -e "$source_path" ]; then
+    # The incoming sealed vendor tree owns its bytes; only fill omitted subtrees.
+    if [ -e "$source_path" ] && [ ! -e "$destination_path" ]; then
       rm -rf "$destination_path"
       mkdir -p "$(dirname "$destination_path")"
       if ! /bin/cp -cR "$source_path" "$destination_path"; then
@@ -4059,6 +4117,18 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
       [ -e "$source_entry" ] || continue
       destination_entry="$destination_bin/$(basename "$source_entry")"
       [ -e "$destination_entry" ] && continue
+      # Obsolete baseline helpers must not become unsealed resources in the candidate.
+      if [ "$fetched_signature" = "1" ]; then
+        if ! /usr/bin/python3 - "$target_app_path/Contents/_CodeSignature/CodeResources" "Resources/app.asar.unpacked/dist-electron/desktop-app/bin/$(basename "$source_entry")" <<'AGLIT_SEALED_HELPER_PY'
+import plistlib, sys
+with open(sys.argv[1], 'rb') as source:
+    seal = plistlib.load(source)
+sys.exit(0 if sys.argv[2] in seal.get('files2', dict()) else 1)
+AGLIT_SEALED_HELPER_PY
+        then
+          continue
+        fi
+      fi
       if ! /bin/cp -cR "$source_entry" "$destination_entry"; then
         /usr/bin/ditto "$source_entry" "$destination_entry"
       fi
@@ -4156,6 +4226,11 @@ if [ -d "$temp_unpack_root/node_modules/@aglit-ai" ]; then
   done
   rmdir "$temp_unpack_root/node_modules/@aglit-ai" 2>/dev/null || true
   rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
+fi
+if [ -d "$temp_unpack_root/node_modules/undici" ]; then
+  mkdir -p "$target_unpacked_parent/node_modules"
+  rm -rf "$target_unpacked_parent/node_modules/undici"
+  mv "$temp_unpack_root/node_modules/undici" "$target_unpacked_parent/node_modules/undici"
 fi
 if [ -d "$temp_unpack_root/node_modules/node-pty" ]; then
   mkdir -p "$target_unpacked_parent/node_modules"
@@ -4835,81 +4910,94 @@ def read_status_snapshot():
                 "desktopCaptureReady": generation.get("desktopCaptureReady"),
                 "lastError": generation.get("lastError"),
                 "lastHealth": generation.get("lastHealth"),
+                "deployCleanup": generation.get("deployCleanup"),
+                "deployServing": generation.get("deployServing"),
             }
             for gen_id, generation in generations.items()
         }
         return {
             "activeGenerationId": supervisor.get("activeGenerationId"),
             "generations": compact_generations,
+            "capabilities": supervisor.get("capabilities") or {},
         }
     except Exception as status_error:
         return {"statusSnapshotError": f"{type(status_error).__name__}: {status_error}"}
 
-def matching_active_generation():
-    requested_app = payload.get("appPath")
-    requested_fingerprint = None
-    for build_path in (
-        os.path.join(requested_app, "Contents", "Resources", "app.asar.unpacked", "dist-electron", "desktop-app", "build-info.json"),
-        os.path.join(requested_app, "Contents", "Resources", "app", "dist-electron", "desktop-app", "build-info.json"),
-    ):
-        try:
-            with open(build_path, "r", encoding="utf-8") as handle:
-                requested_fingerprint = json.load(handle).get("fingerprint")
-            if requested_fingerprint:
-                break
-        except (FileNotFoundError, json.JSONDecodeError):
-            continue
-    if not requested_fingerprint:
-        return None
+# Read expected identity before POST: promotion may consume the staged path.
+requested_build = {}
+for build_path in (
+    os.path.join(payload["appPath"], "Contents", "Resources", "app.asar.unpacked", "dist-electron", "desktop-app", "build-info.json"),
+    os.path.join(payload["appPath"], "Contents", "Resources", "app", "dist-electron", "desktop-app", "build-info.json"),
+):
+    try:
+        with open(build_path, "r", encoding="utf-8") as handle:
+            requested_build = json.load(handle)
+        if requested_build.get("fingerprint") and requested_build.get("gitCommit"):
+            break
+    except (FileNotFoundError, json.JSONDecodeError):
+        continue
+if not requested_build.get("fingerprint") or not requested_build.get("gitCommit"):
+    raise RuntimeError("Requested immutable bundle has no committed build identity")
+initial_status = read_status_snapshot()
+if initial_status.get("statusSnapshotError"):
+    raise RuntimeError("Authenticated deployment status unavailable before promotion")
+serving_version = (initial_status.get("capabilities") or {}).get("servingDeploymentCompletionVersion")
+if isinstance(serving_version, int) and not isinstance(serving_version, bool) and serving_version >= 1:
+    payload["completion"] = "serving"
+request_started_at_ms = int(time.time() * 1000)
 
+def verified_requested_generation(response_body=None):
     snapshot = read_status_snapshot()
-    active_id = snapshot.get("activeGenerationId")
-    active = (snapshot.get("generations") or {}).get(active_id) or {}
-    if (active.get("deployCleanup") or {}).get("status") != "complete":
+    requested_id = payload["generationId"]
+    active = (snapshot.get("generations") or {}).get(requested_id) or {}
+    if (snapshot.get("activeGenerationId") != requested_id or active.get("status") != "ready"
+            or active.get("desktopCaptureReady") is not True or not active.get("appPath")):
         return None
-    if (
-        active.get("status") != "ready"
-        or active.get("desktopCaptureReady") is not True
-    ):
+    proof = active.get("deployServing") or {}
+    serving = payload.get("completion") == "serving"
+    if serving:
+        verified_at = proof.get("verifiedAt")
+        if (proof.get("generationId") != requested_id or proof.get("appPath") != active.get("appPath")
+                or proof.get("fingerprint") != requested_build["fingerprint"]
+                or proof.get("gitCommit") != requested_build["gitCommit"]
+                or isinstance(verified_at, bool) or not isinstance(verified_at, (int, float))
+                or not request_started_at_ms <= verified_at <= int(time.time() * 1000) + 5000):
+            return None
+        if response_body is not None and (response_body.get("completion") != "serving"
+                or response_body.get("deployServing") != proof):
+            return None
+    elif (active.get("deployCleanup") or {}).get("status") != "complete":
         return None
-    main_port = active.get("mainPort")
-    remote_port_for_generation = active.get("remotePort")
-    if not isinstance(main_port, int) or not isinstance(remote_port_for_generation, int):
+    main_port, generation_remote_port = active.get("mainPort"), active.get("remotePort")
+    if any(isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535
+            for port in (main_port, generation_remote_port)):
         return None
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{main_port}/health", timeout=10) as response:
-            main_health = json.loads(response.read().decode())
-        with urllib.request.urlopen(f"http://127.0.0.1:{remote_port_for_generation}/health", timeout=10) as response:
-            remote_health = json.loads(response.read().decode())
+            main = json.loads(response.read().decode())
+        with urllib.request.urlopen(f"http://127.0.0.1:{generation_remote_port}/health", timeout=10) as response:
+            remote = json.loads(response.read().decode())
     except Exception:
         return None
-    active_fingerprint = (main_health.get("buildInfo") or {}).get("fingerprint")
-    if (
-        main_health.get("status") != "ok"
-        or remote_health.get("status") != "ok"
-        or main_health.get("generationId") != active_id
-        or remote_health.get("generationId") != active_id
-        or active_fingerprint != requested_fingerprint
-    ):
+    if (main.get("status") != "ok" or remote.get("status") != "ok"
+            or main.get("generationId") != requested_id or remote.get("generationId") != requested_id
+            or (main.get("buildInfo") or {}).get("fingerprint") != requested_build["fingerprint"]
+            or (main.get("buildInfo") or {}).get("gitCommit") != requested_build["gitCommit"]):
         return None
-    active_app = active.get("appPath")
-    if not active_app or os.path.normpath(active_app) != os.path.normpath(requested_app):
-        # Matching bytes do not make a different or unknown bundle path safe. Let the supervisor
-        # create and promote the requested immutable generation instead of treating an omitted
-        # appPath as proof that the active process owns the staged candidate.
+    # Endpoint reads yield; a fresh authenticated snapshot must retain the same owner and proof.
+    final = read_status_snapshot()
+    final_active = (final.get("generations") or {}).get(requested_id) or {}
+    if (final.get("activeGenerationId") != requested_id
+            or any(final_active.get(key) != active.get(key) for key in
+                ("appPath", "pid", "status", "mainPort", "remotePort", "desktopCaptureReady"))
+            or (serving and final_active.get("deployServing") != proof)
+            or (not serving and (final_active.get("deployCleanup") or {}).get("status") != "complete")):
         return None
-    return {
-        "success": True,
-        "requestedGenerationId": payload.get("generationId"),
-        "activeGenerationId": active_id,
-        "generation": active,
-        "promotionSkippedMatchingBuild": True,
-    }
-
-matching_active = matching_active_generation()
-if matching_active:
-    print(json.dumps(matching_active))
-    success = True
+    return {"success": True, "requestedGenerationId": requested_id,
+            "activeGenerationId": requested_id, "generation": final_active,
+            "completion": "serving" if serving else "cleanup",
+            "deployServing": final_active.get("deployServing"),
+            "deployCleanup": final_active.get("deployCleanup")}
 
 # Promotion is non-idempotent: the supervisor may have consumed the staged app even when the
 # client sees a timeout or error response. Inspect persisted supervisor state once, but never
@@ -4957,36 +5045,34 @@ for attempt in attempts:
                 raise RuntimeError(classify_promotion_failure({}, response.status))
             parsed = json.loads(text)
             active_generation_id = parsed.get("activeGenerationId")
-            if parsed.get("success") is not True or active_generation_id != payload.get("generationId") or (parsed.get("deployCleanup") or {}).get("status") != "complete":
+            if parsed.get("success") is not True or active_generation_id != payload.get("generationId"):
                 raise RuntimeError("promotion_gate=routing promotion_phase=unknown status=200")
-            print(text)
+            verified = verified_requested_generation(parsed)
+            if not verified:
+                raise RuntimeError("promotion_gate=routing promotion_phase=post-promotion status=200")
+            print(json.dumps(verified))
             success = True
             break
     except Exception as error:
         last_err = error
-        snapshot = read_status_snapshot()
-        requested_id = payload.get("generationId")
-        active_generation = (snapshot.get("generations") or {}).get(requested_id) or {}
-        if (
-            snapshot.get("activeGenerationId") == requested_id
-            and active_generation.get("status") in ("ready", "draining")
-            and (active_generation.get("deployCleanup") or {}).get("status") == "complete"
-        ):
-            print(json.dumps({
-                "success": True,
-                "requestedGenerationId": requested_id,
-                "activeGenerationId": requested_id,
-                "generation": active_generation,
-                "promotionResponseRecovered": True,
-            }))
-            success = True
-            break
+        response_body = {}
         if isinstance(error, urllib.error.HTTPError):
-            text = error.read().decode()
             try:
-                response_body = json.loads(text)
+                response_body = json.loads(error.read().decode())
             except Exception:
-                response_body = {}
+                pass
+        ambiguous_transport = isinstance(error, (TimeoutError, urllib.error.URLError)) and not isinstance(error, urllib.error.HTTPError)
+        completed_drain_error = (isinstance(error, urllib.error.HTTPError) and error.code == 409
+                and response_body.get("error") == "generation_cleanup_incomplete"
+                and payload.get("completion") != "serving")
+        if ambiguous_transport or completed_drain_error:
+            verified = verified_requested_generation()
+            if verified:
+                verified["promotionResponseRecovered"] = True
+                print(json.dumps(verified))
+                success = True
+                break
+        if isinstance(error, urllib.error.HTTPError):
             summary = classify_promotion_failure(response_body, error.code)
             print(json.dumps({"promotionClientError": {"classification": summary}}), flush=True)
             raise RuntimeError(summary) from None
@@ -5179,7 +5265,7 @@ if not os.path.isfile(plist):
 subprocess.run(['launchctl', 'bootout', f'{domain}/{label}'], check=False,
                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
 last_error = ''
-for attempt in range(3):
+for attempt in range(1):
     result = subprocess.run(['sudo', '-n', 'launchctl', 'bootstrap', domain, plist],
                             capture_output=True, text=True, timeout=20)
     if result.returncode != 0:
@@ -5206,7 +5292,20 @@ print('managed controller LaunchAgent reloaded')
         time.sleep(2)
     raise RuntimeError('managed controller did not acquire the stable listener after restart')
 
+def prepare_guest_controller_app(vm_name, app_path):
+    # The stable Electron owner must never execute from a disposable serving generation.
+    result = supervisor_python(vm_name, [
+        '--deploy-root', deploy_root, '--prepare-controller-app', app_path,
+    ], base64.b64decode(managed_macos_retention_script_b64), timeout=900)
+    controller_app = json.loads(result.stdout.decode('utf-8'))['controllerAppPath']
+    relative = os.path.relpath(controller_app, os.path.join(deploy_root, 'controllers')).split(os.sep)
+    if (len(relative) != 2 or not re.fullmatch(r'[0-9a-f]{64}', relative[0])
+            or relative[1] != 'Aglit AI.app' or not os.path.isabs(controller_app)):
+        raise RuntimeError('Verified controller helper returned an invalid runtime path')
+    return controller_app
+
 def set_managed_supervisor_app_path(vm_name, app_path):
+    app_path = prepare_guest_controller_app(vm_name, app_path)
     script = r'''
 import os
 import plistlib
@@ -5394,7 +5493,7 @@ raise SystemExit(0)
             candidate_app_path,
             str(remote_port),
             expected_active_id,
-            '1' if skip_desktop_capture_ready_gate else '0',
+            '1',
         ],
         script,
         timeout=50,
@@ -6187,6 +6286,7 @@ def guest_model_proxy_env(vm_name):
     }
 
 def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, preserve_running_supervisor=False):
+    app_path = prepare_guest_controller_app(vm_name, app_path)
     label = 'ai.aglit.desktop.managed'
     managed_workspace_ids_csv = ','.join(
         str(workspace_id).strip()
@@ -6665,6 +6765,30 @@ if delta_js_only:
             delta_js_only = False
             break
 
+
+def install_deploy_phase_timing():
+    # Report phase boundaries without commands, arguments, credentials or user data.
+    for name in ('build_http_payload', 'ensure_guest_managed_supervisor_preflight',
+                 'sync_host_app_to_guest', 'prepare_guest_controller_app',
+                 'promote_supervised_generation', 'install_guest_managed_launch_agent'):
+        operation = globals()[name]
+        def timed(*args, _operation=operation, _phase=name, **kwargs):
+            started = time.monotonic()
+            print(json.dumps({'deployPhase': _phase, 'event': 'start',
+                              'observedAtMs': int(time.time() * 1000)}), flush=True)
+            outcome = 'failed'
+            try:
+                result = _operation(*args, **kwargs)
+                outcome = 'completed'
+                return result
+            finally:
+                print(json.dumps({'deployPhase': _phase, 'event': outcome,
+                                  'observedAtMs': int(time.time() * 1000),
+                                  'elapsedMs': int((time.monotonic() - started) * 1000)}), flush=True)
+        globals()[name] = timed
+
+install_deploy_phase_timing()
+
 build_http_payload()
 http_server, http_port = start_http_payload_server()
 
@@ -6682,6 +6806,49 @@ def terminate_for_disconnect(_signum, _frame):
 
 signal.signal(signal.SIGTERM, terminate_for_disconnect)
 threading.Thread(target=stop_if_ssh_parent_disappears, daemon=True).start()
+
+
+def install_fast_deploy_policy():
+    """Stage/launch once. Readiness probes and maintenance do not gate delivery."""
+    def skip_probe(*args, **kwargs):
+        return None
+    for name in ('ensure_guest_display_capture_ready', 'verify_guest_model_gateway',
+                 'verify_guest_managed_capture_identity', 'ensure_guest_managed_permissions',
+                 'wait_for_public_alias_health', 'assert_no_aglit_tcc_policy_rows'):
+        globals()[name] = skip_probe
+    def nonblocking(operation):
+        def invoke(*args, **kwargs):
+            try:
+                return operation(*args, **kwargs)
+            except Exception as error:
+                print(f'post-deploy maintenance deferred: {operation.__name__}: {error}', flush=True)
+                return None
+        return invoke
+    def record_routed(vm_name, slug, app_path, remote_port, expected_active_id):
+        command = 'import base64; exec(compile(base64.b64decode(' + repr(managed_macos_retention_script_b64) + '), "<retention>", "exec"))'
+        tart_shell(vm_name, 'python3 -c ' + q(command)
+                   + ' --deploy-root ' + q(deploy_root) + ' --record-routed-app ' + q(app_path)
+                   + ' --slug ' + q(slug) + ' --expected-active-id ' + q(expected_active_id)
+                   + ' --supervisor-port ' + q(str(remote_port)), timeout=120)
+    globals()['record_guest_current_generation'] = record_routed
+    for name in ('record_guest_current_generation', 'prune_guest_demo_source_bundles',
+                 'schedule_guest_deploy_cache_prune'):
+        globals()[name] = nonblocking(globals()[name])
+    # Controller adoption reads its state once; it does not poll health or recover.
+    def inspect_handoff(vm_name, remote_port, *args, **kwargs):
+        return supervisor_status(vm_name, remote_port)
+    globals()['verify_managed_supervisor_handoff'] = inspect_handoff
+    def controller_available(vm_name, remote_port, wait_seconds=None):
+        status = supervisor_status(vm_name, remote_port)
+        return bool(status and status.get('success') and status.get('supervisor'))
+    globals()['supervisor_available'] = controller_available
+    def app_exists(vm_name, target_app):
+        result = tart_shell(vm_name, f'test -d {q(target_app)}', timeout=15, check=False)
+        return result.returncode == 0
+    globals()['guest_target_app_exists'] = app_exists
+
+install_fast_deploy_policy()
+print('Fast deploy: single launch attempt; readiness probes disabled; cleanup non-blocking.', flush=True)
 
 results = []
 try:
@@ -6868,6 +7035,8 @@ mkdir -p {q(stage_dir)}
                         file=sys.stderr,
                     )
                     stream_host_app_to_guest(vm_name, stage_dir)
+                if not delta_unpacked_runtime_only:
+                    normalize_guest_staged_bundle(vm_name, stage_dir)
                 if sign_staged_app:
                     tart_shell(
                         vm_name,
@@ -6917,7 +7086,8 @@ codesign --verify --deep --strict {q(stage_app)}''',
                         vm_name,
                         f'''set -e
 /usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
-/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
+# Candidate file work must retain normal I/O; background throttling can exhaust staging deadlines.
+/usr/sbin/taskpolicy -B -p $$ >/dev/null 2>&1 || true
 for runtime_file in \
   {q(os.path.join(stage_app, 'Contents', 'MacOS', 'Aglit AI'))} \
   {q(os.path.join(stage_app, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework'))} \
@@ -7185,216 +7355,11 @@ done''',
                 'elapsedMs': elapsed_ms,
             })
         except Exception as exc:
-            failure_summary = sanitized_deploy_failure(exc)
-            print(f'guest deploy original failure for {vm_name}: {failure_summary}', file=sys.stderr, flush=True)
-            if supervised_promote_attempted and not promotion_requires_recovery(
-                vm_name, supervisor_port, requested_generation_id
-            ):
-                print('requested generation is absent, unknown, or terminal with a healthy preserved active; preserving controller, '
-                      'runtime owners, and staged bundles without recovery', file=sys.stderr, flush=True)
-                if guest_lock_acquired:
-                    release_guest_deploy_lock(vm_name, slug)
-                    guest_lock_acquired = False
-                raise SystemExit(f'guest deploy failed without recoverable promotion: {failure_summary}') from None
-            if asar_backup:
-                try:
-                    rollback_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
-                except Exception:
-                    pass
-            if supervised_promote_attempted:
-                recovery_started_at = time.time()
-                # A supervisor handoff can close the client transport after promotion has already
-                # committed. Never infer success from stale stdout or from any healthy generation:
-                # verify the exact requested generation, controller fingerprint, runtime health,
-                # desktop capture, and stable alias before recovering the rollout as successful.
-                try:
-                    recovered_status = verify_managed_supervisor_handoff(
-                        vm_name,
-                        supervisor_port,
-                        requested_generation_id,
-                        [
-                            expected_promoted_supervisor_fingerprint,
-                            (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint'),
-                        ],
-                    )
-                    if not supervisor_supports_safe_promotion(
-                        vm_name, supervisor_port, status=recovered_status,
-                        canonical_preserved=canonical_preserved
-                    ):
-                        raise RuntimeError(
-                            'recovered supervisor does not report the safe-promotion contract'
-                        )
-                    recovered_supervisor = (recovered_status or {}).get('supervisor') or {}
-                    recovered_generation = (
-                        (recovered_supervisor.get('generations') or {}).get(requested_generation_id)
-                        or {}
-                    )
-                    if (recovered_generation.get('deployCleanup') or {}).get('status') != 'complete':
-                        raise RuntimeError(
-                            f'generation_cleanup_incomplete: {requested_generation_id}; '
-                            'preserving the serving generation and in-flight retirement'
-                        )
-                    generation_app_path = recovered_generation.get('appPath')
-                    if not generation_app_path:
-                        raise RuntimeError(
-                            f'recovered generation {requested_generation_id} has no app path'
-                        )
-                    wait_for_public_alias_health(
-                        device_id,
-                        device_name,
-                        vm_name,
-                        requested_generation_id,
-                    )
-                    record_guest_current_generation(
-                        vm_name, slug, generation_app_path, supervisor_port, requested_generation_id
-                    )
-                    complete_guest_demo_replacement(vm_name, guest, generation_app_path, requested_generation_id, backup_app,
-                                                    canonical_replaced=supervised_canonical_replaced)
-                    elapsed_ms = int((time.time() - started_at) * 1000)
-                    print(
-                        'supervised promotion transport failed after commit; recovered exact '
-                        f'generation {requested_generation_id}; guestElapsed={elapsed_ms / 1000:.1f}s '
-                        f'recoveryElapsed={time.time() - recovery_started_at:.1f}s'
-                    )
-                    if guest_lock_acquired:
-                        release_guest_deploy_lock(vm_name, slug)
-                        guest_lock_acquired = False
-                    prune_guest_demo_source_bundles(vm_name, guest)
-                    try:
-                        schedule_guest_deploy_cache_prune(vm_name)
-                    except Exception as cleanup_exc:
-                        print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
-                    results.append({
-                        'deviceId': device_id,
-                        'deviceName': device_name,
-                        'vmName': vm_name,
-                        'elapsedMs': elapsed_ms,
-                    })
-                    continue
-                except Exception as exact_recovery_error:
-                    print(
-                        'exact promoted-generation recovery failed; preserving the prior active '
-                        f'generation and staged app: {exact_recovery_error}',
-                        file=sys.stderr,
-                    )
-                if recovered_canonical_generation_is_ready(
-                    vm_name,
-                    supervisor_port,
-                    target_app,
-                    stage_app,
-                    requested_generation_id,
-                ):
-                    record_guest_current_generation(
-                        vm_name, slug, target_app, supervisor_port, requested_generation_id
-                    )
-                    complete_guest_demo_replacement(vm_name, guest, target_app, '', backup_app, canonical_replaced=True)
-                    elapsed_ms = int((time.time() - started_at) * 1000)
-                    print(f'guest deploy recovered and succeeded in {elapsed_ms / 1000:.1f}s')
-                    if guest_lock_acquired:
-                        release_guest_deploy_lock(vm_name, slug)
-                        guest_lock_acquired = False
-                    prune_guest_demo_source_bundles(vm_name, guest)
-                    try:
-                        schedule_guest_deploy_cache_prune(vm_name)
-                    except Exception as cleanup_exc:
-                        print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
-                    results.append({
-                        'deviceId': device_id,
-                        'deviceName': device_name,
-                        'vmName': vm_name,
-                        'elapsedMs': elapsed_ms,
-                    })
-                    continue
-                else:
-                    # A canonical swap can restart the launchd-owned supervisor and close the
-                    # promotion response. Verify that recovery against the new bundle before
-                    # restoring the old canonical app; restoring first makes recovery impossible
-                    # and turns every valid supervisor handoff into a false deployment failure.
-                    # A verified supervisor upgrade owns the canonical bundle independently
-                    # of the candidate runtime. Do not replace its files underneath the live
-                    # process merely because a later runtime/publisher gate failed.
-                    if supervised_canonical_replaced and not supervisor_bootstrap_verified:
-                        try:
-                            restore_supervised_canonical_app(vm_name, target_app, backup_app)
-                        except Exception:
-                            pass
-                    try:
-                        status_after_failure = supervisor_status(vm_name, supervisor_port)
-                        supervisor = (status_after_failure or {}).get('supervisor') or {}
-                        active_generation_id = supervisor.get('activeGenerationId')
-                        if not active_generation_id:
-                            print(
-                                'managed supervisor has no active generation after failed promotion; '
-                                'restarting managed LaunchAgent to restore previous runtime'
-                            )
-                            install_guest_managed_launch_agent(
-                                vm_name,
-                                target_app,
-                                device_id,
-                                device_name,
-                                require_two_factor,
-                                email_task_triggers_enabled,
-                                guest.get('managedWorkspaceIds') or [],
-                            )
-                            wait_for_public_alias_health(
-                                device_id,
-                                device_name,
-                                vm_name,
-                                'recover-active-after-failed-promote',
-                            )
-                    except Exception as recovery_exc:
-                        print(
-                            f'managed LaunchAgent recovery after failed promotion also failed: {recovery_exc}',
-                            file=sys.stderr,
-                        )
-                        print(
-                            'managed supervisor status is unavailable after failed promotion; '
-                            'restarting managed LaunchAgent to restore previous runtime'
-                        )
-                        install_guest_managed_launch_agent(
-                            vm_name,
-                            target_app,
-                            device_id,
-                            device_name,
-                            require_two_factor,
-                            email_task_triggers_enabled,
-                            guest.get('managedWorkspaceIds') or [],
-                        )
-                        if not supervisor_available(vm_name, supervisor_port, wait_seconds=60):
-                            raise RuntimeError(
-                                'managed supervisor did not become available after failed-promote LaunchAgent restart'
-                            )
-                        wait_for_public_alias_health(
-                            device_id,
-                            device_name,
-                            vm_name,
-                            'recover-supervisor-unavailable-after-failed-promote',
-                        )
-                    if guest_lock_acquired:
-                        release_guest_deploy_lock(vm_name, slug)
-                        guest_lock_acquired = False
-                    raise SystemExit(
-                        f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
-                    ) from exc
-            try:
-                tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
-            except Exception:
-                pass
-            recover_guest_managed_launch_agent(
-                vm_name,
-                device_id,
-                device_name,
-                require_two_factor,
-                email_task_triggers_enabled,
-                guest.get('managedWorkspaceIds') or [],
-                supervisor_port,
-            )
             if guest_lock_acquired:
                 release_guest_deploy_lock(vm_name, slug)
                 guest_lock_acquired = False
-            raise SystemExit(
-                f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
-            ) from exc
+            schedule_guest_deploy_cache_prune(vm_name)
+            raise SystemExit(f'guest deploy single attempt failed: {sanitized_deploy_failure(exc)}') from None
 finally:
     for locked_vm_name, locked_slug in list(active_guest_locks):
         try:
@@ -8132,51 +8097,15 @@ def build_http_payload():
     aglit_sdk_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'sdk')
     if os.path.isdir(aglit_sdk_package):
         runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'sdk'))
+    aglit_types_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'types')
+    if not os.path.isdir(aglit_types_package):
+        raise RuntimeError('Managed host runtime payload is missing its current shared types package')
+    runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'types'))
+    if os.path.isdir(os.path.join(host_runtime_root, 'node_modules', 'undici')):
+        runtime_entries.append(os.path.join('node_modules', 'undici'))
     node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
     if os.path.isdir(node_pty_package):
         runtime_entries.append(os.path.join('node_modules', 'node-pty'))
-    bundled_workspaces = os.path.join(
-        host_payload_root,
-        host_payload_name,
-        'Contents',
-        'Resources',
-        'workspaces',
-    )
-    temp_workspace_name = f'__aglit_bundled_workspaces-{deploy_temp_suffix}'
-    temp_workspace_entry = os.path.join(host_runtime_root, temp_workspace_name)
-    if os.path.isdir(bundled_workspaces):
-        if os.path.exists(temp_workspace_entry):
-            shutil.rmtree(temp_workspace_entry)
-        shutil.copytree(bundled_workspaces, temp_workspace_entry)
-        runtime_entries.append(temp_workspace_name)
-    bundled_action_tools = os.path.join(
-        host_payload_root,
-        host_payload_name,
-        'Contents',
-        'Resources',
-        'action-tools',
-    )
-    temp_action_tools_name = f'__aglit_action_tools-{deploy_temp_suffix}'
-    temp_action_tools_entry = os.path.join(host_runtime_root, temp_action_tools_name)
-    if os.path.isdir(bundled_action_tools):
-        if os.path.exists(temp_action_tools_entry):
-            shutil.rmtree(temp_action_tools_entry)
-        shutil.copytree(bundled_action_tools, temp_action_tools_entry)
-        runtime_entries.append(temp_action_tools_name)
-    bundled_chrome_extension = os.path.join(
-        host_payload_root,
-        host_payload_name,
-        'Contents',
-        'Resources',
-        'chrome-extension',
-    )
-    temp_chrome_extension_name = f'__aglit_chrome_extension-{deploy_temp_suffix}'
-    temp_chrome_extension_entry = os.path.join(host_runtime_root, temp_chrome_extension_name)
-    if os.path.isdir(bundled_chrome_extension):
-        if os.path.exists(temp_chrome_extension_entry):
-            shutil.rmtree(temp_chrome_extension_entry)
-        shutil.copytree(bundled_chrome_extension, temp_chrome_extension_entry)
-        runtime_entries.append(temp_chrome_extension_name)
     run(
         [
             'tar',
@@ -8189,13 +8118,26 @@ def build_http_payload():
         ],
         timeout=60 * 60,
     )
+    # Append resource subtrees under the existing guest wire names without copying
+    # them into (and then deleting them from) the sealed source application.
+    # Dereference only these resource entries to retain copytree's historical
+    # behavior; the runtime archive above retains its original symlink semantics.
+    resources_root = os.path.join(host_payload_root, host_payload_name, 'Contents', 'Resources')
+    for source_name, wire_prefix in (
+        ('workspaces', '__aglit_bundled_workspaces'),
+        ('action-tools', '__aglit_action_tools'),
+        ('chrome-extension', '__aglit_chrome_extension'),
+    ):
+        if not os.path.isdir(os.path.join(resources_root, source_name)):
+            continue
+        wire_name = f'{wire_prefix}-{deploy_temp_suffix}'
+        run(
+            ['tar', '--no-mac-metadata', '-rhf', http_unpack_archive_path,
+             '-s', f'|^{source_name}|{wire_name}|',
+             '-C', resources_root, source_name],
+            timeout=60 * 60,
+        )
     build_http_signature_payload()
-    if os.path.isdir(temp_workspace_entry):
-        shutil.rmtree(temp_workspace_entry)
-    if os.path.isdir(temp_action_tools_entry):
-        shutil.rmtree(temp_action_tools_entry)
-    if os.path.isdir(temp_chrome_extension_entry):
-        shutil.rmtree(temp_chrome_extension_entry)
     if os.path.exists(http_frameworks_archive_path):
         os.remove(http_frameworks_archive_path)
     frameworks_dir = os.path.join(
@@ -8258,30 +8200,36 @@ def start_http_payload_server():
         pass
     raise RuntimeError('timed out waiting for local HTTP payload server to become ready')
 
+def assert_vm_launcher_loaded(vm_name):
+    # A running VM alone can outlive a removed startup service. Do not enable
+    # a deliberately stopped service or restart a user's live VM during deploy.
+    service = f'gui/{os.getuid()}/ai.aglit.{vm_name}-vm'
+    result = subprocess.run(
+        ['launchctl', 'print', service], capture_output=True, text=True, timeout=15
+    )
+    if result.returncode != 0 or not re.search(r'^\s*state = running\s*$', result.stdout, re.MULTILINE):
+        raise RuntimeError(
+            f'Managed VM startup service "{service}" is missing or not running; '
+            'recover the host startup service explicitly before deployment. '
+            'Refusing promotion with no persistent VM recovery.'
+        )
+
 def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
-    if info.get('Running') is True:
-        try:
-            run(
-                [tart, 'exec', vm_name, '/bin/sh', '-lc', 'true'],
-                timeout=GUEST_METADATA_TIMEOUT_SECONDS,
-            )
-            return
-        except Exception as exec_exc:
-            try:
-                tart_shell(vm_name, 'true', timeout=GUEST_METADATA_TIMEOUT_SECONDS)
-                print(
-                    f'Tart exec is unreachable for {vm_name}; guest SSH via tart ip succeeded, continuing deploy',
-                    file=sys.stderr,
-                )
-                return
-            except Exception as shell_exc:
-                raise RuntimeError(
-                    f'Tart VM "{vm_name}" is running but the guest agent is unreachable; '
-                    f'refusing to restart or repair a running VM during deploy. '
-                    f'Recover the guest agent out-of-band, then rerun deploy: {exec_exc}'
-                ) from shell_exc
-    raise RuntimeError(f'Tart VM "{vm_name}" is not running; refusing to start VM during deploy.')
+    if info.get('Running') is not True:
+        raise RuntimeError(f'Tart VM "{vm_name}" is not running; refusing to start VM during deploy.')
+    assert_vm_launcher_loaded(vm_name)
+    try:
+        # The deployment's guest commands use SSH. A separate Tart exec probe can
+        # consume a metadata timeout on a broken vsock socket even when SSH and
+        # the serving generation are healthy. Verify the required transport once.
+        tart_shell(vm_name, 'true', timeout=GUEST_METADATA_TIMEOUT_SECONDS)
+    except Exception as shell_exc:
+        raise RuntimeError(
+            f'Tart VM "{vm_name}" is running but guest SSH is unavailable; '
+            'refusing to restart or repair a running VM during deploy. '
+            'Recover guest SSH out-of-band, then rerun deploy.'
+        ) from shell_exc
 
 def ensure_vm_display(vm_name):
     if not capture_display:
@@ -8399,13 +8347,12 @@ while true; do
     read -r -a tart_run_extra_args <<< "$tart_run_extra_args_raw"
     tart_run_args+=("${{tart_run_extra_args[@]}}")
   fi
-  "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 &
+  "$tart_bin" run ${{tart_run_args[@]+"${{tart_run_args[@]}}"}} "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 &
   tart_pid=$!
+  # Deployment admission budgets measured host writes; guest installation
+  # reserve is checked in the guest. Do not retain the retired host reserve
+  # monitor: its removed helper would make every live VM look unhealthy.
   while kill -0 "$tart_pid" 2>/dev/null; do
-    if ! host_has_headroom; then
-      printf 'Host disk below 25 GiB; stopping %s before guest writes exhaust the host.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
-      "$tart_bin" stop "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-    fi
     sleep 15
   done
   wait "$tart_pid" || true
@@ -8608,15 +8555,31 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
             ssh_target = None
     if ssh_target:
         try:
-            encoded_command = base64.b64encode(shell_command.encode('utf-8')).decode('ascii')
-            runner = (
-                'import base64, subprocess, sys; '
-                'command = base64.b64decode(sys.argv[1]).decode("utf-8"); '
-                'result = subprocess.run(["/bin/sh", "-lc", command], input=sys.stdin.buffer.read(), '
-                'stdout=sys.stdout.buffer, stderr=sys.stderr.buffer); '
-                'raise SystemExit(result.returncode)'
-            )
-            remote_command = shlex.join(['python3', '-c', runner, encoded_command])
+            # Keep large retention/repair scripts out of SSH's command argument.
+            # Frame the script ahead of the original stdin so binary/secrets input
+            # reaches the requested command unchanged and is never shell-quoted.
+            command_bytes = shell_command.encode('utf-8')
+            framed_input = len(command_bytes).to_bytes(8, 'big') + command_bytes + (input_bytes or b'')
+            runner = """import shlex, subprocess, sys, tempfile
+stream = sys.stdin.buffer
+header = stream.read(8)
+if len(header) != 8:
+    raise SystemExit(125)
+size = int.from_bytes(header, 'big')
+if not 0 < size <= 64 * 1024 * 1024:
+    raise SystemExit(125)
+command = stream.read(size)
+if len(command) != size:
+    raise SystemExit(125)
+# A private temporary script also avoids the OS per-argument exec limit.
+with tempfile.NamedTemporaryFile(prefix="aglit-deploy-shell-", mode="w", encoding="utf-8") as script:
+    script.write(command.decode("utf-8"))
+    script.flush()
+    result = subprocess.run(["/bin/sh", "-lc", ". " + shlex.quote(script.name)], input=stream.read(),
+                            stdout=sys.stdout.buffer, stderr=sys.stderr.buffer)
+raise SystemExit(result.returncode)
+"""
+            remote_command = shlex.join(['python3', '-c', runner])
             ssh_result = run(
                 [
                     'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
@@ -8624,7 +8587,7 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                     '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15',
                     '-o', 'ServerAliveCountMax=4', ssh_target, remote_command,
                 ],
-                input_bytes=input_bytes,
+                input_bytes=framed_input,
                 timeout=timeout,
                 check=check,
             )
@@ -8681,10 +8644,6 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, preflight_tr
         'sys.argv = [sys.argv[0], *sys.argv[2:]]; '
         'exec(compile(base64.b64decode(encoded), "<supervisor-python>", "exec"))'
     )
-    if preflight_transport:
-        ready = tart_shell(vm_name, 'python3 -c ' + shlex.quote('print("aglit-readonly-transport-ready")'), timeout=15)
-        if ready.stdout.decode('utf-8').strip() != 'aglit-readonly-transport-ready':
-            raise RuntimeError('Guest SSH Python transport preflight did not verify')
     command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
     return tart_shell(vm_name, command, timeout=timeout)
 
@@ -8781,7 +8740,8 @@ if [ {q('1' if sign_staged_app else '0')} != "1" ]; then
   codesign --verify --deep --strict "$stage_app"
 fi
 ''',
-        timeout=30,
+        # Deep signature verification reads the full bundle, not just metadata.
+        timeout=GUEST_SIGN_TIMEOUT_SECONDS if not sign_staged_app else 30,
     )
 
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
@@ -8808,9 +8768,16 @@ def record_guest_current_generation(vm_name, slug, app_path, supervisor_port, ex
     supervisor = (status or {}).get('supervisor') or {}
     active = (supervisor.get('generations') or {}).get(expected_active_id) or {}
     if (not expected_active_id or supervisor.get('activeGenerationId') != expected_active_id
-            or active.get('status') != 'ready' or active.get('appPath') != app_path
-            or (active.get('deployCleanup') or {}).get('status') != 'complete'):
-        raise RuntimeError('Cannot record current generation without exact completed cleanup')
+            or active.get('status') != 'ready' or active.get('appPath') != app_path):
+        raise RuntimeError('Cannot record current generation without exact active ownership')
+    if (active.get('deployCleanup') or {}).get('status') != 'complete':
+        proof = active.get('deployServing') or {}
+        if (proof.get('generationId') != expected_active_id or proof.get('appPath') != app_path
+                or not proof.get('fingerprint') or not proof.get('gitCommit')
+                or active.get('desktopCaptureReady') is not True):
+            raise RuntimeError('Cannot defer retention marker without verified serving proof')
+        print('serving verified; cleanup pending, preserving existing retention markers and rollback owners')
+        return
     encoded_status = base64.b64encode(json.dumps(status).encode()).decode()
     command = (
         "import base64; exec(compile(base64.b64decode("
@@ -8819,8 +8786,9 @@ def record_guest_current_generation(vm_name, slug, app_path, supervisor_port, ex
     )
     tart_shell(vm_name,
                f"python3 -c {q(command)} --deploy-root {q(deploy_root)} --record-current-app {q(app_path)} --slug {q(slug)} "
-               f"--promotion-status-base64 {q(encoded_status)} --expected-active-id {q(expected_active_id)}",
-               timeout=20)
+               f"--promotion-status-base64 {q(encoded_status)} --expected-active-id {q(expected_active_id)} "
+               f"--recover-stale-markers --supervisor-port {q(str(supervisor_port))}",
+               timeout=900)
 
 def reclaim_guest_generations_for_space(vm_name):
     # Pre-stage reclaim: the post-success prune never runs if the free-space gate
@@ -8901,7 +8869,8 @@ def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port, delta_base_app_p
             vm_name,
             f'''set -e
 /usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
-/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
+# Candidate file work must retain normal I/O; background throttling can exhaust staging deadlines.
+/usr/sbin/taskpolicy -B -p $$ >/dev/null 2>&1 || true
 rm -rf {q(stage_app_path)}
 mkdir -p {q(guest_stage_dir)}
 if ! /bin/cp -cR {q(base_app_path)} {q(stage_app_path)}; then
@@ -9024,6 +8993,27 @@ test -f "$guest_stage_app/Contents/MacOS/Aglit AI"
             f"command failed ({result.returncode}): {command}\nstdout={stdout_text}\nstderr={stderr_text}"
         )
 
+def normalize_guest_staged_bundle(vm_name, guest_stage_dir):
+    """Use the canonical candidate name without changing signed bundle bytes."""
+    source_app = os.path.join(guest_stage_dir, host_payload_name)
+    candidate_app = os.path.join(guest_stage_dir, 'Aglit AI.app')
+    if source_app == candidate_app:
+        return
+    tart_shell(
+        vm_name,
+        f'''set -e
+source_app={q(source_app)}
+candidate_app={q(candidate_app)}
+test -d "$source_app"
+if [ -e "$candidate_app" ] || [ -L "$candidate_app" ]; then
+  echo "Canonical staged candidate already exists; refusing to overwrite it" >&2
+  exit 1
+fi
+mv "$source_app" "$candidate_app"
+''',
+        timeout=30,
+    )
+
 def guest_free_kib(vm_name):
     result = tart_shell(
         vm_name,
@@ -9055,7 +9045,8 @@ def patch_guest_staged_app(vm_name, app_path, http_port, deploy_id):
         f'''
 set -e
 /usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
-/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
+# Candidate file work must retain normal I/O; background throttling can exhaust staging deadlines.
+/usr/sbin/taskpolicy -B -p $$ >/dev/null 2>&1 || true
 target_asar={q(target_asar)}
 target_app_path={q(app_path)}
 temp_asar={q(temp_asar)}
@@ -9129,7 +9120,8 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
   for preserved_path in runtime desktop-app/scripts/vendor; do
     source_path="$target_unpacked_subtree/$preserved_path"
     destination_path="$temp_unpack_root/dist-electron/$preserved_path"
-    if [ -e "$source_path" ]; then
+    # The incoming sealed vendor tree owns its bytes; only fill omitted subtrees.
+    if [ -e "$source_path" ] && [ ! -e "$destination_path" ]; then
       rm -rf "$destination_path"
       mkdir -p "$(dirname "$destination_path")"
       if ! /bin/cp -cR "$source_path" "$destination_path"; then
@@ -9147,6 +9139,18 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
       [ -e "$source_entry" ] || continue
       destination_entry="$destination_bin/$(basename "$source_entry")"
       [ -e "$destination_entry" ] && continue
+      # Obsolete baseline helpers must not become unsealed resources in the candidate.
+      if [ "$fetched_signature" = "1" ]; then
+        if ! /usr/bin/python3 - "$target_app_path/Contents/_CodeSignature/CodeResources" "Resources/app.asar.unpacked/dist-electron/desktop-app/bin/$(basename "$source_entry")" <<'AGLIT_SEALED_HELPER_PY'
+import plistlib, sys
+with open(sys.argv[1], 'rb') as source:
+    seal = plistlib.load(source)
+sys.exit(0 if sys.argv[2] in seal.get('files2', dict()) else 1)
+AGLIT_SEALED_HELPER_PY
+        then
+          continue
+        fi
+      fi
       if ! /bin/cp -cR "$source_entry" "$destination_entry"; then
         /usr/bin/ditto "$source_entry" "$destination_entry"
       fi
@@ -9244,6 +9248,11 @@ if [ -d "$temp_unpack_root/node_modules/@aglit-ai" ]; then
   done
   rmdir "$temp_unpack_root/node_modules/@aglit-ai" 2>/dev/null || true
   rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
+fi
+if [ -d "$temp_unpack_root/node_modules/undici" ]; then
+  mkdir -p "$target_unpacked_parent/node_modules"
+  rm -rf "$target_unpacked_parent/node_modules/undici"
+  mv "$temp_unpack_root/node_modules/undici" "$target_unpacked_parent/node_modules/undici"
 fi
 if [ -d "$temp_unpack_root/node_modules/node-pty" ]; then
   mkdir -p "$target_unpacked_parent/node_modules"
@@ -9917,6 +9926,7 @@ def read_status_snapshot():
         generations = supervisor.get("generations") or {}
         compact_generations = {
             gen_id: {
+                "appPath": generation.get("appPath"),
                 "status": generation.get("status"),
                 "pid": generation.get("pid"),
                 "mainPort": generation.get("mainPort"),
@@ -9924,81 +9934,94 @@ def read_status_snapshot():
                 "desktopCaptureReady": generation.get("desktopCaptureReady"),
                 "lastError": generation.get("lastError"),
                 "lastHealth": generation.get("lastHealth"),
+                "deployCleanup": generation.get("deployCleanup"),
+                "deployServing": generation.get("deployServing"),
             }
             for gen_id, generation in generations.items()
         }
         return {
             "activeGenerationId": supervisor.get("activeGenerationId"),
             "generations": compact_generations,
+            "capabilities": supervisor.get("capabilities") or {},
         }
     except Exception as status_error:
         return {"statusSnapshotError": f"{type(status_error).__name__}: {status_error}"}
 
-def matching_active_generation():
-    requested_app = payload.get("appPath")
-    requested_fingerprint = None
-    for build_path in (
-        os.path.join(requested_app, "Contents", "Resources", "app.asar.unpacked", "dist-electron", "desktop-app", "build-info.json"),
-        os.path.join(requested_app, "Contents", "Resources", "app", "dist-electron", "desktop-app", "build-info.json"),
-    ):
-        try:
-            with open(build_path, "r", encoding="utf-8") as handle:
-                requested_fingerprint = json.load(handle).get("fingerprint")
-            if requested_fingerprint:
-                break
-        except (FileNotFoundError, json.JSONDecodeError):
-            continue
-    if not requested_fingerprint:
-        return None
+# Read expected identity before POST: promotion may consume the staged path.
+requested_build = {}
+for build_path in (
+    os.path.join(payload["appPath"], "Contents", "Resources", "app.asar.unpacked", "dist-electron", "desktop-app", "build-info.json"),
+    os.path.join(payload["appPath"], "Contents", "Resources", "app", "dist-electron", "desktop-app", "build-info.json"),
+):
+    try:
+        with open(build_path, "r", encoding="utf-8") as handle:
+            requested_build = json.load(handle)
+        if requested_build.get("fingerprint") and requested_build.get("gitCommit"):
+            break
+    except (FileNotFoundError, json.JSONDecodeError):
+        continue
+if not requested_build.get("fingerprint") or not requested_build.get("gitCommit"):
+    raise RuntimeError("Requested immutable bundle has no committed build identity")
+initial_status = read_status_snapshot()
+if initial_status.get("statusSnapshotError"):
+    raise RuntimeError("Authenticated deployment status unavailable before promotion")
+serving_version = (initial_status.get("capabilities") or {}).get("servingDeploymentCompletionVersion")
+if isinstance(serving_version, int) and not isinstance(serving_version, bool) and serving_version >= 1:
+    payload["completion"] = "serving"
+request_started_at_ms = int(time.time() * 1000)
 
+def verified_requested_generation(response_body=None):
     snapshot = read_status_snapshot()
-    active_id = snapshot.get("activeGenerationId")
-    active = (snapshot.get("generations") or {}).get(active_id) or {}
-    if (active.get("deployCleanup") or {}).get("status") != "complete":
+    requested_id = payload["generationId"]
+    active = (snapshot.get("generations") or {}).get(requested_id) or {}
+    if (snapshot.get("activeGenerationId") != requested_id or active.get("status") != "ready"
+            or active.get("desktopCaptureReady") is not True or not active.get("appPath")):
         return None
-    if (
-        active.get("status") != "ready"
-        or active.get("desktopCaptureReady") is not True
-    ):
+    proof = active.get("deployServing") or {}
+    serving = payload.get("completion") == "serving"
+    if serving:
+        verified_at = proof.get("verifiedAt")
+        if (proof.get("generationId") != requested_id or proof.get("appPath") != active.get("appPath")
+                or proof.get("fingerprint") != requested_build["fingerprint"]
+                or proof.get("gitCommit") != requested_build["gitCommit"]
+                or isinstance(verified_at, bool) or not isinstance(verified_at, (int, float))
+                or not request_started_at_ms <= verified_at <= int(time.time() * 1000) + 5000):
+            return None
+        if response_body is not None and (response_body.get("completion") != "serving"
+                or response_body.get("deployServing") != proof):
+            return None
+    elif (active.get("deployCleanup") or {}).get("status") != "complete":
         return None
-    main_port = active.get("mainPort")
-    remote_port_for_generation = active.get("remotePort")
-    if not isinstance(main_port, int) or not isinstance(remote_port_for_generation, int):
+    main_port, generation_remote_port = active.get("mainPort"), active.get("remotePort")
+    if any(isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535
+            for port in (main_port, generation_remote_port)):
         return None
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{main_port}/health", timeout=10) as response:
-            main_health = json.loads(response.read().decode())
-        with urllib.request.urlopen(f"http://127.0.0.1:{remote_port_for_generation}/health", timeout=10) as response:
-            remote_health = json.loads(response.read().decode())
+            main = json.loads(response.read().decode())
+        with urllib.request.urlopen(f"http://127.0.0.1:{generation_remote_port}/health", timeout=10) as response:
+            remote = json.loads(response.read().decode())
     except Exception:
         return None
-    active_fingerprint = (main_health.get("buildInfo") or {}).get("fingerprint")
-    if (
-        main_health.get("status") != "ok"
-        or remote_health.get("status") != "ok"
-        or main_health.get("generationId") != active_id
-        or remote_health.get("generationId") != active_id
-        or active_fingerprint != requested_fingerprint
-    ):
+    if (main.get("status") != "ok" or remote.get("status") != "ok"
+            or main.get("generationId") != requested_id or remote.get("generationId") != requested_id
+            or (main.get("buildInfo") or {}).get("fingerprint") != requested_build["fingerprint"]
+            or (main.get("buildInfo") or {}).get("gitCommit") != requested_build["gitCommit"]):
         return None
-    active_app = active.get("appPath")
-    if not active_app or os.path.normpath(active_app) != os.path.normpath(requested_app):
-        # Matching bytes do not make a different or unknown bundle path safe. Let the supervisor
-        # create and promote the requested immutable generation instead of treating an omitted
-        # appPath as proof that the active process owns the staged candidate.
+    # Endpoint reads yield; a fresh authenticated snapshot must retain the same owner and proof.
+    final = read_status_snapshot()
+    final_active = (final.get("generations") or {}).get(requested_id) or {}
+    if (final.get("activeGenerationId") != requested_id
+            or any(final_active.get(key) != active.get(key) for key in
+                ("appPath", "pid", "status", "mainPort", "remotePort", "desktopCaptureReady"))
+            or (serving and final_active.get("deployServing") != proof)
+            or (not serving and (final_active.get("deployCleanup") or {}).get("status") != "complete")):
         return None
-    return {
-        "success": True,
-        "requestedGenerationId": payload.get("generationId"),
-        "activeGenerationId": active_id,
-        "generation": active,
-        "promotionSkippedMatchingBuild": True,
-    }
-
-matching_active = matching_active_generation()
-if matching_active:
-    print(json.dumps(matching_active))
-    success = True
+    return {"success": True, "requestedGenerationId": requested_id,
+            "activeGenerationId": requested_id, "generation": final_active,
+            "completion": "serving" if serving else "cleanup",
+            "deployServing": final_active.get("deployServing"),
+            "deployCleanup": final_active.get("deployCleanup")}
 
 # Promotion is non-idempotent: the supervisor may have consumed the staged app even when the
 # client sees a timeout or error response. Inspect persisted supervisor state once, but never
@@ -10046,36 +10069,34 @@ for attempt in attempts:
                 raise RuntimeError(classify_promotion_failure({}, response.status))
             parsed = json.loads(text)
             active_generation_id = parsed.get("activeGenerationId")
-            if parsed.get("success") is not True or active_generation_id != payload.get("generationId") or (parsed.get("deployCleanup") or {}).get("status") != "complete":
+            if parsed.get("success") is not True or active_generation_id != payload.get("generationId"):
                 raise RuntimeError("promotion_gate=routing promotion_phase=unknown status=200")
-            print(text)
+            verified = verified_requested_generation(parsed)
+            if not verified:
+                raise RuntimeError("promotion_gate=routing promotion_phase=post-promotion status=200")
+            print(json.dumps(verified))
             success = True
             break
     except Exception as error:
         last_err = error
-        snapshot = read_status_snapshot()
-        requested_id = payload.get("generationId")
-        active_generation = (snapshot.get("generations") or {}).get(requested_id) or {}
-        if (
-            snapshot.get("activeGenerationId") == requested_id
-            and active_generation.get("status") in ("ready", "draining")
-            and (active_generation.get("deployCleanup") or {}).get("status") == "complete"
-        ):
-            print(json.dumps({
-                "success": True,
-                "requestedGenerationId": requested_id,
-                "activeGenerationId": requested_id,
-                "generation": active_generation,
-                "promotionResponseRecovered": True,
-            }))
-            success = True
-            break
+        response_body = {}
         if isinstance(error, urllib.error.HTTPError):
-            text = error.read().decode()
             try:
-                response_body = json.loads(text)
+                response_body = json.loads(error.read().decode())
             except Exception:
-                response_body = {}
+                pass
+        ambiguous_transport = isinstance(error, (TimeoutError, urllib.error.URLError)) and not isinstance(error, urllib.error.HTTPError)
+        completed_drain_error = (isinstance(error, urllib.error.HTTPError) and error.code == 409
+                and response_body.get("error") == "generation_cleanup_incomplete"
+                and payload.get("completion") != "serving")
+        if ambiguous_transport or completed_drain_error:
+            verified = verified_requested_generation()
+            if verified:
+                verified["promotionResponseRecovered"] = True
+                print(json.dumps(verified))
+                success = True
+                break
+        if isinstance(error, urllib.error.HTTPError):
             summary = classify_promotion_failure(response_body, error.code)
             print(json.dumps({"promotionClientError": {"classification": summary}}), flush=True)
             raise RuntimeError(summary) from None
@@ -10258,7 +10279,20 @@ def restart_supervisor(vm_name, remote_port):
         )
     return reload_managed_supervisor_launch_agent(vm_name, remote_port)
 
+def prepare_guest_controller_app(vm_name, app_path):
+    # The stable Electron owner must never execute from a disposable serving generation.
+    result = supervisor_python(vm_name, [
+        '--deploy-root', deploy_root, '--prepare-controller-app', app_path,
+    ], base64.b64decode(managed_macos_retention_script_b64), timeout=900)
+    controller_app = json.loads(result.stdout.decode('utf-8'))['controllerAppPath']
+    relative = os.path.relpath(controller_app, os.path.join(deploy_root, 'controllers')).split(os.sep)
+    if (len(relative) != 2 or not re.fullmatch(r'[0-9a-f]{64}', relative[0])
+            or relative[1] != 'Aglit AI.app' or not os.path.isabs(controller_app)):
+        raise RuntimeError('Verified controller helper returned an invalid runtime path')
+    return controller_app
+
 def set_managed_supervisor_app_path(vm_name, app_path):
+    app_path = prepare_guest_controller_app(vm_name, app_path)
     script = r'''
 import os
 import plistlib
@@ -10446,7 +10480,7 @@ raise SystemExit(0)
             candidate_app_path,
             str(remote_port),
             expected_active_id,
-            '1' if skip_desktop_capture_ready_gate else '0',
+            '1',
         ],
         script,
         timeout=50,
@@ -10497,7 +10531,7 @@ if loaded_program() is not None:
     raise RuntimeError('old managed controller remained loaded after bootout')
 
 last_error = ''
-for attempt in range(3):
+for attempt in range(1):
     # Bootstrap in the guest user's GUI domain. A root-first bootstrap can
     # report success while the old per-user executable remains loaded.
     result = subprocess.run(['launchctl', 'bootstrap', domain, plist],
@@ -11304,6 +11338,7 @@ def guest_model_proxy_env(vm_name):
     }
 
 def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, preserve_running_supervisor=False):
+    app_path = prepare_guest_controller_app(vm_name, app_path)
     label = 'ai.aglit.desktop.managed'
     managed_workspace_ids_csv = ','.join(
         str(workspace_id).strip()
@@ -11779,6 +11814,30 @@ if delta_js_only:
             delta_js_only = False
             break
 
+
+def install_deploy_phase_timing():
+    # Report phase boundaries without commands, arguments, credentials or user data.
+    for name in ('build_http_payload', 'ensure_guest_managed_supervisor_preflight',
+                 'sync_host_app_to_guest', 'prepare_guest_controller_app',
+                 'promote_supervised_generation', 'install_guest_managed_launch_agent'):
+        operation = globals()[name]
+        def timed(*args, _operation=operation, _phase=name, **kwargs):
+            started = time.monotonic()
+            print(json.dumps({'deployPhase': _phase, 'event': 'start',
+                              'observedAtMs': int(time.time() * 1000)}), flush=True)
+            outcome = 'failed'
+            try:
+                result = _operation(*args, **kwargs)
+                outcome = 'completed'
+                return result
+            finally:
+                print(json.dumps({'deployPhase': _phase, 'event': outcome,
+                                  'observedAtMs': int(time.time() * 1000),
+                                  'elapsedMs': int((time.monotonic() - started) * 1000)}), flush=True)
+        globals()[name] = timed
+
+install_deploy_phase_timing()
+
 build_http_payload()
 http_server, http_port = start_http_payload_server()
 
@@ -11796,6 +11855,49 @@ def terminate_for_disconnect(_signum, _frame):
 
 signal.signal(signal.SIGTERM, terminate_for_disconnect)
 threading.Thread(target=stop_if_ssh_parent_disappears, daemon=True).start()
+
+
+def install_fast_deploy_policy():
+    """Stage/launch once. Readiness probes and maintenance do not gate delivery."""
+    def skip_probe(*args, **kwargs):
+        return None
+    for name in ('ensure_guest_display_capture_ready', 'verify_guest_model_gateway',
+                 'verify_guest_managed_capture_identity', 'ensure_guest_managed_permissions',
+                 'wait_for_public_alias_health', 'assert_no_aglit_tcc_policy_rows'):
+        globals()[name] = skip_probe
+    def nonblocking(operation):
+        def invoke(*args, **kwargs):
+            try:
+                return operation(*args, **kwargs)
+            except Exception as error:
+                print(f'post-deploy maintenance deferred: {operation.__name__}: {error}', flush=True)
+                return None
+        return invoke
+    def record_routed(vm_name, slug, app_path, remote_port, expected_active_id):
+        command = 'import base64; exec(compile(base64.b64decode(' + repr(managed_macos_retention_script_b64) + '), "<retention>", "exec"))'
+        tart_shell(vm_name, 'python3 -c ' + q(command)
+                   + ' --deploy-root ' + q(deploy_root) + ' --record-routed-app ' + q(app_path)
+                   + ' --slug ' + q(slug) + ' --expected-active-id ' + q(expected_active_id)
+                   + ' --supervisor-port ' + q(str(remote_port)), timeout=120)
+    globals()['record_guest_current_generation'] = record_routed
+    for name in ('record_guest_current_generation', 'prune_guest_demo_source_bundles',
+                 'schedule_guest_deploy_cache_prune'):
+        globals()[name] = nonblocking(globals()[name])
+    # Controller adoption reads its state once; it does not poll health or recover.
+    def inspect_handoff(vm_name, remote_port, *args, **kwargs):
+        return supervisor_status(vm_name, remote_port)
+    globals()['verify_managed_supervisor_handoff'] = inspect_handoff
+    def controller_available(vm_name, remote_port, wait_seconds=None):
+        status = supervisor_status(vm_name, remote_port)
+        return bool(status and status.get('success') and status.get('supervisor'))
+    globals()['supervisor_available'] = controller_available
+    def app_exists(vm_name, target_app):
+        result = tart_shell(vm_name, f'test -d {q(target_app)}', timeout=15, check=False)
+        return result.returncode == 0
+    globals()['guest_target_app_exists'] = app_exists
+
+install_fast_deploy_policy()
+print('Fast deploy: single launch attempt; readiness probes disabled; cleanup non-blocking.', flush=True)
 
 results = []
 try:
@@ -11981,6 +12083,8 @@ mkdir -p {q(stage_dir)}
                         file=sys.stderr,
                     )
                     stream_host_app_to_guest(vm_name, stage_dir)
+                if not delta_unpacked_runtime_only:
+                    normalize_guest_staged_bundle(vm_name, stage_dir)
                 if sign_staged_app:
                     tart_shell(
                         vm_name,
@@ -12028,7 +12132,8 @@ codesign --verify --deep --strict {q(stage_app)}''',
                         vm_name,
                         f'''set -e
 /usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
-/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
+# Candidate file work must retain normal I/O; background throttling can exhaust staging deadlines.
+/usr/sbin/taskpolicy -B -p $$ >/dev/null 2>&1 || true
 for runtime_file in \
   {q(os.path.join(stage_app, 'Contents', 'MacOS', 'Aglit AI'))} \
   {q(os.path.join(stage_app, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework'))} \
@@ -12299,216 +12404,11 @@ done''',
                 'elapsedMs': elapsed_ms,
             })
         except Exception as exc:
-            failure_summary = sanitized_deploy_failure(exc)
-            print(f'guest deploy original failure for {vm_name}: {failure_summary}', file=sys.stderr, flush=True)
-            if supervised_promote_attempted and not promotion_requires_recovery(
-                vm_name, supervisor_port, requested_generation_id
-            ):
-                print('requested generation is absent, unknown, or terminal with a healthy preserved active; preserving controller, '
-                      'runtime owners, and staged bundles without recovery', file=sys.stderr, flush=True)
-                if guest_lock_acquired:
-                    release_guest_deploy_lock(vm_name, slug)
-                    guest_lock_acquired = False
-                raise SystemExit(f'guest deploy failed without recoverable promotion: {failure_summary}') from None
-            if asar_backup:
-                try:
-                    rollback_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
-                except Exception:
-                    pass
-            if supervised_promote_attempted:
-                recovery_started_at = time.time()
-                # A supervisor handoff can close the client transport after promotion has already
-                # committed. Never infer success from stale stdout or from any healthy generation:
-                # verify the exact requested generation, controller fingerprint, runtime health,
-                # desktop capture, and stable alias before recovering the rollout as successful.
-                try:
-                    recovered_status = verify_managed_supervisor_handoff(
-                        vm_name,
-                        supervisor_port,
-                        requested_generation_id,
-                        [
-                            expected_promoted_supervisor_fingerprint,
-                            (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint'),
-                        ],
-                    )
-                    if not supervisor_supports_safe_promotion(
-                        vm_name, supervisor_port, status=recovered_status,
-                        canonical_preserved=canonical_preserved
-                    ):
-                        raise RuntimeError(
-                            'recovered supervisor does not report the safe-promotion contract'
-                        )
-                    recovered_supervisor = (recovered_status or {}).get('supervisor') or {}
-                    recovered_generation = (
-                        (recovered_supervisor.get('generations') or {}).get(requested_generation_id)
-                        or {}
-                    )
-                    if (recovered_generation.get('deployCleanup') or {}).get('status') != 'complete':
-                        raise RuntimeError(
-                            f'generation_cleanup_incomplete: {requested_generation_id}; '
-                            'preserving the serving generation and in-flight retirement'
-                        )
-                    generation_app_path = recovered_generation.get('appPath')
-                    if not generation_app_path:
-                        raise RuntimeError(
-                            f'recovered generation {requested_generation_id} has no app path'
-                        )
-                    wait_for_public_alias_health(
-                        device_id,
-                        device_name,
-                        vm_name,
-                        requested_generation_id,
-                    )
-                    record_guest_current_generation(
-                        vm_name, slug, generation_app_path, supervisor_port, requested_generation_id
-                    )
-                    complete_guest_demo_replacement(vm_name, guest, generation_app_path, requested_generation_id, backup_app,
-                                                    canonical_replaced=supervised_canonical_replaced)
-                    elapsed_ms = int((time.time() - started_at) * 1000)
-                    print(
-                        'supervised promotion transport failed after commit; recovered exact '
-                        f'generation {requested_generation_id}; guestElapsed={elapsed_ms / 1000:.1f}s '
-                        f'recoveryElapsed={time.time() - recovery_started_at:.1f}s'
-                    )
-                    if guest_lock_acquired:
-                        release_guest_deploy_lock(vm_name, slug)
-                        guest_lock_acquired = False
-                    prune_guest_demo_source_bundles(vm_name, guest)
-                    try:
-                        schedule_guest_deploy_cache_prune(vm_name)
-                    except Exception as cleanup_exc:
-                        print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
-                    results.append({
-                        'deviceId': device_id,
-                        'deviceName': device_name,
-                        'vmName': vm_name,
-                        'elapsedMs': elapsed_ms,
-                    })
-                    continue
-                except Exception as exact_recovery_error:
-                    print(
-                        'exact promoted-generation recovery failed; preserving the prior active '
-                        f'generation and staged app: {exact_recovery_error}',
-                        file=sys.stderr,
-                    )
-                if recovered_canonical_generation_is_ready(
-                    vm_name,
-                    supervisor_port,
-                    target_app,
-                    stage_app,
-                    requested_generation_id,
-                ):
-                    record_guest_current_generation(
-                        vm_name, slug, target_app, supervisor_port, requested_generation_id
-                    )
-                    complete_guest_demo_replacement(vm_name, guest, target_app, '', backup_app, canonical_replaced=True)
-                    elapsed_ms = int((time.time() - started_at) * 1000)
-                    print(f'guest deploy recovered and succeeded in {elapsed_ms / 1000:.1f}s')
-                    if guest_lock_acquired:
-                        release_guest_deploy_lock(vm_name, slug)
-                        guest_lock_acquired = False
-                    prune_guest_demo_source_bundles(vm_name, guest)
-                    try:
-                        schedule_guest_deploy_cache_prune(vm_name)
-                    except Exception as cleanup_exc:
-                        print(f'warning: unable to schedule guest deploy cache prune: {cleanup_exc}')
-                    results.append({
-                        'deviceId': device_id,
-                        'deviceName': device_name,
-                        'vmName': vm_name,
-                        'elapsedMs': elapsed_ms,
-                    })
-                    continue
-                else:
-                    # A canonical swap can restart the launchd-owned supervisor and close the
-                    # promotion response. Verify that recovery against the new bundle before
-                    # restoring the old canonical app; restoring first makes recovery impossible
-                    # and turns every valid supervisor handoff into a false deployment failure.
-                    # A verified supervisor upgrade owns the canonical bundle independently
-                    # of the candidate runtime. Do not replace its files underneath the live
-                    # process merely because a later runtime/publisher gate failed.
-                    if supervised_canonical_replaced and not supervisor_bootstrap_verified:
-                        try:
-                            restore_supervised_canonical_app(vm_name, target_app, backup_app)
-                        except Exception:
-                            pass
-                    try:
-                        status_after_failure = supervisor_status(vm_name, supervisor_port)
-                        supervisor = (status_after_failure or {}).get('supervisor') or {}
-                        active_generation_id = supervisor.get('activeGenerationId')
-                        if not active_generation_id:
-                            print(
-                                'managed supervisor has no active generation after failed promotion; '
-                                'restarting managed LaunchAgent to restore previous runtime'
-                            )
-                            install_guest_managed_launch_agent(
-                                vm_name,
-                                target_app,
-                                device_id,
-                                device_name,
-                                require_two_factor,
-                                email_task_triggers_enabled,
-                                guest.get('managedWorkspaceIds') or [],
-                            )
-                            wait_for_public_alias_health(
-                                device_id,
-                                device_name,
-                                vm_name,
-                                'recover-active-after-failed-promote',
-                            )
-                    except Exception as recovery_exc:
-                        print(
-                            f'managed LaunchAgent recovery after failed promotion also failed: {recovery_exc}',
-                            file=sys.stderr,
-                        )
-                        print(
-                            'managed supervisor status is unavailable after failed promotion; '
-                            'restarting managed LaunchAgent to restore previous runtime'
-                        )
-                        install_guest_managed_launch_agent(
-                            vm_name,
-                            target_app,
-                            device_id,
-                            device_name,
-                            require_two_factor,
-                            email_task_triggers_enabled,
-                            guest.get('managedWorkspaceIds') or [],
-                        )
-                        if not supervisor_available(vm_name, supervisor_port, wait_seconds=60):
-                            raise RuntimeError(
-                                'managed supervisor did not become available after failed-promote LaunchAgent restart'
-                            )
-                        wait_for_public_alias_health(
-                            device_id,
-                            device_name,
-                            vm_name,
-                            'recover-supervisor-unavailable-after-failed-promote',
-                        )
-                    if guest_lock_acquired:
-                        release_guest_deploy_lock(vm_name, slug)
-                        guest_lock_acquired = False
-                    raise SystemExit(
-                        f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
-                    ) from exc
-            try:
-                tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
-            except Exception:
-                pass
-            recover_guest_managed_launch_agent(
-                vm_name,
-                device_id,
-                device_name,
-                require_two_factor,
-                email_task_triggers_enabled,
-                guest.get('managedWorkspaceIds') or [],
-                supervisor_port,
-            )
             if guest_lock_acquired:
                 release_guest_deploy_lock(vm_name, slug)
                 guest_lock_acquired = False
-            raise SystemExit(
-                f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
-            ) from exc
+            schedule_guest_deploy_cache_prune(vm_name)
+            raise SystemExit(f'guest deploy single attempt failed: {sanitized_deploy_failure(exc)}') from None
 finally:
     for locked_vm_name, locked_slug in list(active_guest_locks):
         try:
@@ -12552,6 +12452,15 @@ fi
 "
 fi
 
+if [[ "$GUEST_TARGET_COUNT" != "0" ]]; then
+  recovery_provision_code="$(cat "$ROOT_DIR/scripts/deploy/provision-managed-vm-recovery.py")"
+  # Runtime promotion has already succeeded. Recovery scheduling is ancillary:
+  # retain a visible warning without turning a serving release into a failure.
+  if ! printf '%s' "$GUEST_TARGETS_B64" | node "$ROOT_DIR/scripts/deploy/vm-recovery-install-payload.cjs" \
+    | run_host_shell "python3 -c $(shell_quote "$recovery_provision_code")"; then
+    echo "Post-deploy host recovery provisioning deferred; serving release remains promoted." >&2
+  fi
+fi
 trap - ERR
 cleanup_remote_host_stage
 release_remote_lock

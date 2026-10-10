@@ -14,7 +14,9 @@ Options:
   --host-id <host-id>             Managed host ID resolved via the shared registry
   --device-id <vm-device-id>      Managed VM device ID; resolves to the owning host
   --source-app <path>             Local packaged Windows resources dir, app.asar artifact, or runtime tar
+                                  With --full-app-bundle: complete native win-unpacked directory
                                   Default: release/win-unpacked/resources
+  --full-app-bundle              Install a complete native win-unpacked directory, including executable/DLLs
   --host-staging-path <path>      Host-local staging path on the Windows host
                                   Default: C:\Users\<host-user>\app.asar.new
   --allow-disruptive-cutover      Permit the brief guest app stop needed to switch validated
@@ -47,6 +49,8 @@ HOST_RUNNER_SCRIPT_PATH=""
 GUEST_USER="${AGLIT_MANAGED_WINDOWS_GUEST_USER:-aglit}"
 GUEST_PASSWORD="${AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD:-REDACTED_GUEST_PASSWORD}"
 UNPACKED_RUNTIME_ONLY=0
+FULL_APP_BUNDLE=0
+FULL_APP_RECEIPT_SHA256=""
 INSTALL_TIMEOUT_SECONDS="${AGLIT_MANAGED_WINDOWS_INSTALL_TIMEOUT_SECONDS:-5400}"
 GUEST_HEALTH_WAIT_SECONDS="${AGLIT_MANAGED_WINDOWS_GUEST_HEALTH_WAIT_SECONDS:-180}"
 POLL_INTERVAL_SECONDS="${AGLIT_MANAGED_WINDOWS_INSTALL_POLL_SECONDS:-2}"
@@ -369,6 +373,21 @@ verify_managed_guest_anywhere_access() {
   local is_ready=""
   local cloudflared_count="0"
 
+  # The installer can select a valid fallback account. Authenticate the same
+  # bounded candidate list once rather than retrying the rejected preferred login.
+  local probe_q vm_q guest_user_q guest_password_q resolved_user
+  probe_q="$(powershell_single_quote "${HOST_INSTALL_SCRIPT_PATH/install-managed-windows-app.ps1/probe-managed-windows-guest.ps1}")"
+  vm_q="$(powershell_single_quote "$vm_name")"
+  guest_user_q="$(powershell_single_quote "$guest_user")"
+  guest_password_q="$(powershell_single_quote "$guest_password")"
+  resolved_user="$(capture_ssh "powershell -NoProfile -Command \"& $probe_q -ResolveCredentialOnly -VmName $vm_q -GuestUser $guest_user_q -GuestPassword $guest_password_q\"")" || return 1
+  resolved_user="$(printf '%s' "$resolved_user" | tr -d '\r\n')"
+  if ! [[ "$resolved_user" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+    echo 'Managed Windows guest credential resolution returned no verified account.' >&2
+    return 1
+  fi
+  guest_user="$resolved_user"
+
   sync_managed_guest_time "$vm_name" "$guest_user" "$guest_password"
 
   if ! [[ "$max_attempts" =~ ^[0-9]+$ ]] || (( max_attempts < 1 )); then
@@ -426,6 +445,10 @@ while [[ $# -gt 0 ]]; do
       ALLOW_DISRUPTIVE_CUTOVER=1
       shift
       ;;
+    --full-app-bundle)
+      FULL_APP_BUNDLE=1
+      shift
+      ;;
     --unpacked-runtime-only)
       UNPACKED_RUNTIME_ONLY=1
       shift
@@ -455,6 +478,14 @@ fi
 if [[ ! -f "$SOURCE_APP" && ! -d "$SOURCE_APP" ]]; then
   echo "Source app artifact or patch directory not found: $SOURCE_APP" >&2
   exit 1
+fi
+if [[ "$FULL_APP_BUNDLE" == "1" ]]; then
+  if [[ "$UNPACKED_RUNTIME_ONLY" == "1" || ! -d "$SOURCE_APP" ]]; then
+    echo 'Full-app mode requires a complete directory and cannot use runtime-only mode.' >&2
+    exit 1
+  fi
+  node "$ROOT_DIR/scripts/deploy/managed-windows-full-bundle.cjs" "$SOURCE_APP" "${AGLIT_DEPLOY_SOURCE_REVISION:-$(git -C "$ROOT_DIR" rev-parse HEAD)}"
+  FULL_APP_RECEIPT_SHA256="$(node -e 'const fs=require("node:fs"),crypto=require("node:crypto");process.stdout.write(crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex"))' "$SOURCE_APP/managed-full-windows-app.json")"
 fi
 if [[ -n "$REPAIR_PACKAGE_ARCHIVE" && ! -f "$REPAIR_PACKAGE_ARCHIVE" ]]; then
   echo "Repair package archive not found: $REPAIR_PACKAGE_ARCHIVE" >&2
@@ -665,6 +696,10 @@ if [[ -z "$REMOTE_HOME_WINDOWS" ]]; then
   exit 1
 fi
 
+if [[ "$FULL_APP_BUNDLE" == "1" && "$RUNTIME_TARGET" == "host" ]]; then
+  echo 'Full-app mode targets managed guests only.' >&2
+  exit 1
+fi
 HOST_STAGING_PATH="${HOST_STAGING_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_CHROME_EXTENSION_PATH="${HOST_CHROME_EXTENSION_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_REPAIR_PACKAGE_PATH="${HOST_REPAIR_PACKAGE_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
@@ -772,6 +807,8 @@ const [
   stderrPath,
   exitCodePath,
   unpackedRuntimeOnly,
+  fullAppBundle,
+  fullAppReceiptSha256,
   installTimeoutSeconds,
   guestHealthWaitSeconds,
   allowDisruptiveCutover,
@@ -797,11 +834,13 @@ fs.writeFileSync(outputPath, JSON.stringify({
   stderrPath,
   exitCodePath,
   unpackedRuntimeOnly: unpackedRuntimeOnly === "1",
+  fullAppBundle: fullAppBundle === "1",
+  fullAppReceiptSha256,
   allowDisruptiveCutover: allowDisruptiveCutover === "1",
   installTimeoutSeconds: Number.parseInt(installTimeoutSeconds, 10) || 0,
   guestHealthWaitSeconds: Number.parseInt(guestHealthWaitSeconds, 10) || 0,
 }, null, 2));
-' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$HOST_CHROME_EXTENSION_PATH" "$EXPECTED_CHROME_EXTENSION_VERSION" "$HOST_REPAIR_PACKAGE_PATH" "$GUEST_USER" "$GUEST_PASSWORD" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_WORKSPACE_IDS" "$MANAGED_EMAIL_TASK_TRIGGERS_ENABLED" "$MANAGED_DEVICE_PRIVATE_KEY_BASE64" "$MANAGED_DEVICE_ACCOUNTS_BASE64" "$CODEX_PROXY_WRAPPER_PS1_BASE64" "$CODEX_SIGNED_PROXY_JS_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY" "$INSTALL_TIMEOUT_SECONDS" "$GUEST_HEALTH_WAIT_SECONDS" "$ALLOW_DISRUPTIVE_CUTOVER"
+' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$HOST_CHROME_EXTENSION_PATH" "$EXPECTED_CHROME_EXTENSION_VERSION" "$HOST_REPAIR_PACKAGE_PATH" "$GUEST_USER" "$GUEST_PASSWORD" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_WORKSPACE_IDS" "$MANAGED_EMAIL_TASK_TRIGGERS_ENABLED" "$MANAGED_DEVICE_PRIVATE_KEY_BASE64" "$MANAGED_DEVICE_ACCOUNTS_BASE64" "$CODEX_PROXY_WRAPPER_PS1_BASE64" "$CODEX_SIGNED_PROXY_JS_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY" "$FULL_APP_BUNDLE" "$FULL_APP_RECEIPT_SHA256" "$INSTALL_TIMEOUT_SECONDS" "$GUEST_HEALTH_WAIT_SECONDS" "$ALLOW_DISRUPTIVE_CUTOVER"
 
 echo "Resetting host staging paths on ${SSH_HOST}"
 if [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then
@@ -866,9 +905,13 @@ fi
 
 echo "Uploading managed Windows install helper to ${SSH_HOST}:${HOST_INSTALL_SCRIPT_PATH}"
 run_timed "upload-install-helper" run_scp "$REMOTE_INSTALL_SCRIPT" "${SSH_HOST}:${HOST_INSTALL_SCRIPT_SCP_PATH}"
+run_timed "upload-guest-probe" run_scp "$ROOT_DIR/scripts/deploy/probe-managed-windows-guest.ps1" "${SSH_HOST}:${HOST_INSTALL_SCRIPT_SCP_PATH/install-managed-windows-app.ps1/probe-managed-windows-guest.ps1}"
 run_timed "upload-deployment-cleanup" run_scp "$ROOT_DIR/scripts/deploy/remove-managed-windows-deployments.ps1" "${SSH_HOST}:${HOST_INSTALL_SCRIPT_SCP_PATH/install-managed-windows-app.ps1/remove-managed-windows-deployments.ps1}"
 echo "Uploading managed Windows host runner to ${SSH_HOST}:${HOST_RUNNER_SCRIPT_PATH}"
 run_timed "upload-host-runner" run_scp "$REMOTE_HOST_RUNNER_SCRIPT" "${SSH_HOST}:${HOST_RUNNER_SCRIPT_SCP_PATH}"
+for recovery_script in managed-vm-recovery.cjs install-managed-vm-recovery.cjs; do
+  run_timed "upload-vm-recovery" run_scp "$ROOT_DIR/scripts/deploy/$recovery_script" "${SSH_HOST}:${HOST_RUNNER_SCRIPT_SCP_PATH/run-managed-windows-install-host.ps1/$recovery_script}"
+done
 echo "Uploading managed Windows install config to ${SSH_HOST}:${HOST_CONFIG_PATH}"
 run_timed "upload-install-config" run_scp "$LOCAL_CONFIG_PATH" "${SSH_HOST}:${HOST_CONFIG_SCP_PATH}"
 

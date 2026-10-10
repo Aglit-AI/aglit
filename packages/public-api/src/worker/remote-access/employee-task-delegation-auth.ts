@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import {
   parseEmployeeTaskRequest,
   employeeTeamPublicKeys,
+  selectEmployeeTeamAssignments,
   employeeDelegationValidationMessage,
   parseEmployeeCapacityRequest,
   parseEmployeeTaskDiscoveryRequest,
@@ -118,9 +119,24 @@ export async function authenticateEmployeeRequest(
         { status: 400 }
       );
     }
-    const workspace = workspaces.workspaces.find(entry => entry.workspaceId === scope.workspaceId);
-    const assignments =
-      workspace && 'deviceAssignments' in workspace ? (workspace.deviceAssignments ?? []) : [];
+    // Project workspaces may repeat device assignments. Select the explicit
+    // employee team; the signature below must still authenticate its enrolled device.
+    const configuredTeams = workspaces.workspaces.filter(
+      entry =>
+        'employeeTeams' in entry &&
+        entry.employeeTeams?.some(
+          team =>
+            team.managerDeviceId === actualSourceDeviceId ||
+            team.icDeviceIds.includes(actualSourceDeviceId)
+        )
+    );
+    if (configuredTeams.length !== 1) return deny(403, 'Employee team assignment unavailable');
+    const workspace = configuredTeams[0];
+    const assignments = selectEmployeeTeamAssignments(
+      workspace && 'deviceAssignments' in workspace ? (workspace.deviceAssignments ?? []) : [],
+      workspace && 'employeeTeams' in workspace ? (workspace.employeeTeams ?? []) : [],
+      actualSourceDeviceId
+    );
     const trustedPublicKeys = employeeTeamPublicKeys(assignments);
     const signed = await verifyThirdPartyDeviceRequest({
       request,

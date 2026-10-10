@@ -141,6 +141,31 @@ const hasPreviewPayloadAsset = (previewPayload: Record<string, unknown> | null):
 const isClickToolIdentifier = (id: string): boolean =>
   id.includes('_click') || id.endsWith('click') || id.includes('pointer');
 
+const DISMISSED_APPROVALS_KEY = 'aglit:tool-approval-dismissals:v1';
+const dismissalKey = (sessionId: string, approvalId: string) =>
+  JSON.stringify([sessionId, approvalId]);
+const readDismissedApprovals = (): string[] => {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(DISMISSED_APPROVALS_KEY) ?? '[]');
+    return Array.isArray(value) ? value.filter(item => typeof item === 'string').slice(-100) : [];
+  } catch {
+    return [];
+  }
+};
+const rememberDismissal = (key: string, dismissed: boolean) => {
+  try {
+    const keys = readDismissedApprovals().filter(item => item !== key);
+    if (dismissed) keys.push(key);
+    sessionStorage.setItem(DISMISSED_APPROVALS_KEY, JSON.stringify(keys.slice(-100)));
+  } catch {
+    // Restricted storage still retains the mounted hook's dismissal state.
+  }
+};
+
+export const rememberApprovalDialogDismissals = (sessionId: string, approvalIds: string[]) => {
+  for (const id of approvalIds) rememberDismissal(dismissalKey(sessionId, id), true);
+};
+
 export function useToolApprovalUI({
   pendingToolApproval,
   approvingToolId,
@@ -177,10 +202,8 @@ export function useToolApprovalUI({
 
   useEffect(() => {
     if (!effectivePendingApprovalId) {
-      lastAutoOpenedApprovalIdRef.current = null;
-      if (dismissedApprovalId !== null) {
-        setDismissedApprovalId(null);
-      }
+      // Pending state can briefly disappear during a refresh. Preserve dismissal
+      // and auto-open history when the same request is replayed.
       if (showAvatarApprovalDialog) {
         setShowAvatarApprovalDialog(false);
       }
@@ -199,22 +222,43 @@ export function useToolApprovalUI({
     if (!approvalId) {
       return;
     }
+    // Reconnects can remount the dialog; dismissal is a tab-scoped UI preference,
+    // never an approval decision or a change to authoritative pending state.
+    if (
+      normalizedApprovalOwnerSessionId &&
+      readDismissedApprovals().includes(dismissalKey(normalizedApprovalOwnerSessionId, approvalId))
+    ) {
+      setDismissedApprovalId(approvalId);
+      return;
+    }
     if (lastAutoOpenedApprovalIdRef.current === approvalId) {
       return;
     }
     lastAutoOpenedApprovalIdRef.current = approvalId;
     setShowAvatarApprovalDialog(true);
-  }, [effectivePendingApproval]);
+  }, [effectivePendingApproval, normalizedApprovalOwnerSessionId]);
 
   const dismissApproval = useCallback(() => {
     if (effectivePendingApprovalId) {
       setDismissedApprovalId(effectivePendingApprovalId);
+      if (normalizedApprovalOwnerSessionId) {
+        rememberDismissal(
+          dismissalKey(normalizedApprovalOwnerSessionId, effectivePendingApprovalId),
+          true
+        );
+      }
     }
-  }, [effectivePendingApprovalId]);
+  }, [effectivePendingApprovalId, normalizedApprovalOwnerSessionId]);
 
   const clearDismissedApproval = useCallback(() => {
+    if (normalizedApprovalOwnerSessionId && effectivePendingApprovalId) {
+      rememberDismissal(
+        dismissalKey(normalizedApprovalOwnerSessionId, effectivePendingApprovalId),
+        false
+      );
+    }
     setDismissedApprovalId(null);
-  }, []);
+  }, [effectivePendingApprovalId, normalizedApprovalOwnerSessionId]);
 
   const clearStickyApproval = useCallback(() => {
     setShowAvatarApprovalDialog(false);
@@ -532,10 +576,7 @@ export function useToolApprovalUI({
         ? (pendingTool.arguments as Record<string, unknown>)
         : null;
     if (!pendingArguments) return null;
-    const toolId =
-      pendingTool?.presentation?.resolvedToolId ??
-      pendingTool?.name ??
-      'pending_tool';
+    const toolId = pendingTool?.presentation?.resolvedToolId ?? pendingTool?.name ?? 'pending_tool';
     const schema = typeof toolId === 'string' ? getToolSchema(toolId) : null;
     const schemaDisplayName =
       schema?.displayName && typeof schema.displayName === 'string'

@@ -505,19 +505,18 @@ const shouldUseBareDeviceLocalWorkspaceFetch = (): boolean => {
   return (
     isElectronDesktopContext() &&
     remoteScope.enabled &&
-    !remoteScope.workspaceId &&
     Boolean(remoteScope.deviceId)
   );
 };
 
 const shouldSkipAgentRefreshForRemoteWorkspaceBootstrap = (): boolean => {
   const remoteScope = useRemoteScopeStore.getState();
-  return remoteScope.enabled && Boolean(remoteScope.workspaceId);
+  return remoteScope.enabled && Boolean(remoteScope.deviceId);
 };
 
 const shouldUseBootstrapOnlyWorkspaceReferences = (): boolean => {
   const remoteScope = useRemoteScopeStore.getState();
-  return Boolean(remoteScope.enabled && remoteScope.workspaceId && remoteScope.activeContext);
+  return Boolean(remoteScope.enabled && remoteScope.deviceId && remoteScope.activeContext);
 };
 
 type ReferenceScopeFilterPayload = {
@@ -628,14 +627,12 @@ export function useWorkspace(options?: {
   const queryClient = useQueryClient();
   const remoteRuntime = getRemoteRuntime();
   const includeAllRemoteReferences = options?.includeAllRemoteReferences === true;
-  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const remoteCacheEpoch = useRemoteScopeStore(state => state.cacheEpoch);
   const remoteScopeContext = useRemoteScopeStore(state => state.activeContext);
-  const scopedWorkspaceId = includeAllRemoteReferences ? null : remoteScopeWorkspaceId;
   const routedWorkspaceId = includeAllRemoteReferences
     ? null
-    : options?.forcedReferenceId?.trim() || scopedWorkspaceId?.trim() || null;
+    : options?.forcedReferenceId?.trim() || null;
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
@@ -643,7 +640,7 @@ export function useWorkspace(options?: {
     if (!remoteScopeContext) {
       return null;
     }
-    const workspaceId = toTrimmedString(remoteScopeContext.workspaceId);
+    const workspaceId = toTrimmedString(activeAccess?.workspaceId);
     const slug =
       toTrimmedString(remoteScopeContext.slug) ||
       toTrimmedString(remoteScopeContext.displayName) ||
@@ -707,7 +704,6 @@ export function useWorkspace(options?: {
         remoteEnabled: remoteRuntime.enabled,
         authEpoch: remoteCacheEpoch,
         deviceId: remoteScopeDeviceId,
-        workspaceId: routedWorkspaceId,
         includeAllRemoteReferences,
         sourceMode,
       }),
@@ -1022,7 +1018,7 @@ export function useWorkspace(options?: {
   );
   const routedReferenceId =
     options?.forcedReferenceId?.trim() ||
-    (remoteRuntime.enabled ? scopedWorkspaceId?.trim() || null : null);
+    (remoteRuntime.enabled ? effectiveActiveAccess?.workspaceId?.trim() || null : null);
   const explicitlySelectedWorkspace = useMemo<AglitWorkspace | null>(() => {
     return workspaces.find(workspace => workspace.id === selectedWorkspaceId) || null;
   }, [selectedWorkspaceId, workspaces]);

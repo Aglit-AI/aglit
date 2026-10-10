@@ -1,6 +1,6 @@
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../api/runtime-api';
 
-type Scope = { deviceId: string; workspaceId: string };
+type Scope = { deviceId: string; workspaceId?: string };
 type Transport = {
   open(scope: Scope | undefined, signal: AbortSignal): Promise<Response>;
   decode(event: unknown, response: Response): Promise<unknown>;
@@ -41,7 +41,7 @@ const transport: Transport = {
   },
 };
 
-/** One authenticated stream per principal/device/workspace, shared by task and project queries.
+/** One authenticated stream per principal/device, shared by task and project queries.
  * Invalidation never contains task data; readers reconcile through authorized list requests.
  */
 export function createTaskChangesSubscriptions(io: Transport = transport) {
@@ -53,7 +53,7 @@ export function createTaskChangesSubscriptions(io: Transport = transport) {
   };
   const entries = new Map<string, Entry>();
   return function subscribe(identity: string, scope: Scope | undefined, listener: () => void) {
-    const key = JSON.stringify([identity, scope?.deviceId ?? null, scope?.workspaceId ?? null]);
+    const key = JSON.stringify([identity, scope?.deviceId ?? null]);
     let entry = entries.get(key);
     const start = !entry;
     if (!entry) {

@@ -5,6 +5,10 @@ $defs:
       action:
         type: string
         const: list
+        x_aglit_ai_action_presentation:
+          list:
+            actionLabel: List Apps
+            resolvedToolId: p1_desktop
     required:
       - action
     additionalProperties: false

@@ -1,0 +1,33 @@
+$defs:
+  P1EmployeeRestartVmInput:
+    type: object
+    additionalProperties: false
+    required: [action, employee_id]
+    properties:
+      action:
+        type: string
+        const: restart_vm
+        description: Queue a restart of an enrolled same-team employee VM. The physical host polls every minute; guest connectivity is not required. This interrupts active guest work.
+      employee_id:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: '^[A-Za-z0-9._:-]+$'
+      request_id:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: '^[A-Za-z0-9._:-]+$'
+        description: Stable idempotency identifier for retries of the same restart request.
+  P1EmployeeRestartVmOutput:
+    type: object
+    additionalProperties: false
+    required: [success, action, request_id, device_id, status, expires_at, poll_interval_seconds]
+    properties:
+      success: { type: boolean, const: true }
+      action: { type: string, const: restart_vm }
+      request_id: { type: string }
+      device_id: { type: string }
+      status: { type: string, enum: [queued, restart_started, failed, expired] }
+      expires_at: { type: string, format: date-time }
+      poll_interval_seconds: { type: integer, const: 60 }
