@@ -428,7 +428,8 @@ if ($health.ok) {
 } else { $readinessExit = 1 }
 
 Write-JsonResult @{
-  status = if ($health.ok -and $readinessExit -eq 0) { 'runtime-ready' } else { 'blocked' }
+  status = if ($health.ok -and $readinessExit -eq 0) { 'awaiting-console-acceptance' } else { 'blocked' }
+  runtimeStatus = if ($health.ok -and $readinessExit -eq 0) { 'runtime-ready' } else { 'blocked' }
   runtimeTarget = 'host'
   targetRoot = $targetRoot
   appExe = $appExe
@@ -436,6 +437,7 @@ Write-JsonResult @{
   healthReady = [bool]$health.ok
   health = $health
   readiness = $readiness
+  requiredConsoleChecks = if ($readiness) { $readiness.requiredConsoleChecks } else { @() }
   consoleAcceptance = 'not-verified'
   bootstrapComplete = $false
   readinessCommand = $verificationScript
