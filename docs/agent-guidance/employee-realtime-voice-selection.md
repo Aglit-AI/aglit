@@ -20,7 +20,9 @@ sequenceDiagram
 
 The offer's optional `voice` field is a supported cosmetic preference. Employee IDs, claimed gender, credentials, model overrides and instructions are rejected. The gateway retains OAuth credentials, its existing authentication/allowlist boundary, and instructions that delegate requests to the normal chat dispatcher. Speech remains limited to audited Speak actions, final replies and approval requests. Voice preference grants no access to any employee, chat or workspace.
 
-The browser adapter accepts already-authorized employee settings. Its calling lifecycle owner must pass the current configuration and preserve explicit overrides. Desktop provider switching and native/mobile configuration must be coordinated with that owner. This contract change alone does not remove the legacy Electron voice branch or Cartesia API synthesis, STT, warmup, replay and dictation execution paths; those remain separate unfinished consolidation work until their replacements are verified. Native crash and continuity acceptance remain prerequisites for mobile publication.
+The shared chat passes its already-authorized employee provider settings and TTS override to the realtime hook. Browser and Electron calls use the same adapter; the legacy Electron voice hook and server loop are disabled for this path. Selection is validated before acquiring microphone ownership. For native calls the WebView passes only the resolved cosmetic catalog voice; the native shell validates it again and includes it in the authenticated gateway offer. Native account, device/workspace credentials, chat access checks, durable dispatch and reply playback retain their existing ownership. The voice preference grants no scope access.
+
+Cartesia API synthesis, STT, warmup, replay and dictation execution paths remain separate unfinished consolidation work until their replacements are verified. Native crash and continuity acceptance remain prerequisites for mobile publication. Focused hook tests establish settings forwarding and lifecycle behavior; they do not establish audible gender capability.
 
 Focused checks:
 

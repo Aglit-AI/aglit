@@ -4,7 +4,7 @@ import { useVoiceSessionStore } from '../stores/voiceSessionStore';
 export type NativeRealtimeVoiceBridge = {
   start(
     ownerId: string,
-    scope: { agentId: string; sessionId: string; deviceId?: string | null }
+    scope: { agentId: string; sessionId: string; deviceId?: string | null; voice?: string }
   ): Promise<void>;
   stop(ownerId: string): void;
   preview?(ownerId: string, scope: { agentId: string; sessionId: string }, jpeg: string): void;
@@ -38,6 +38,7 @@ export class MobileNativeRealtimeVoice {
     agentId: string;
     sessionId: string;
     deviceId?: string | null;
+    voice?: string;
   }): Promise<void> {
     this.ownerId = crypto.randomUUID();
     this.sessionId = scope.sessionId;
