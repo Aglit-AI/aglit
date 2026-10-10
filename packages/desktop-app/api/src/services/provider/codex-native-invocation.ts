@@ -10,7 +10,10 @@ import type {
   NativeUserSubmissionBoundary,
 } from '../chat/pending-user-message-service';
 import type { CodexNativeGuard } from './codex-native-hooks';
-import { writeCodexPendingMcpCalls } from './codex-pending-mcp-guard';
+import {
+  beginCodexPendingMcpGeneration,
+  type CodexPendingMcpGeneration,
+} from './codex-pending-mcp-guard';
 import { codexNativeErrorSummary } from './codex-native-error-summary';
 import { nativeUserHistory, NativeUserHistory } from './codex-native-user-history';
 import { isNativeMailboxContinuation } from '../chat/native-mailbox-continuation';
@@ -63,6 +66,7 @@ export class CodexNativeConversation {
   private historyAbort = new AbortController();
   private retryNotificationCount = 0;
   private pendingMcpCalls = new Set<string>();
+  private pendingMcpGeneration: CodexPendingMcpGeneration | null = null;
   private completedTurns = new Set<string>();
   private completingTurn = false;
   private pendingTurnCompletion = false;
@@ -109,9 +113,7 @@ export class CodexNativeConversation {
 
   async start(): Promise<void> {
     try {
-      if (this.options.guard?.stopGuard) {
-        writeCodexPendingMcpCalls(this.options.guard.stopGuard.statePath, this.pendingMcpCalls);
-      }
+      this.persistPendingMcpCalls();
       await this.request('initialize', {
         clientInfo: { name: 'aglit_native_conversation', version: '1' },
         capabilities: { experimentalApi: true },
@@ -478,9 +480,7 @@ export class CodexNativeConversation {
         if (typeof params.item.id !== 'string')
           throw new Error('Native pending MCP call has no identity');
         this.pendingMcpCalls.add(params.item.id);
-        if (this.options.guard?.stopGuard) {
-          writeCodexPendingMcpCalls(this.options.guard.stopGuard.statePath, this.pendingMcpCalls);
-        }
+        this.persistPendingMcpCalls();
       } else if (message.method === 'item/completed') {
         const item = params.item;
         this.confirmUserItem(item);
@@ -497,9 +497,7 @@ export class CodexNativeConversation {
             });
         } else if (item?.type === 'mcpToolCall') {
           this.pendingMcpCalls.delete(item.id);
-          if (this.options.guard?.stopGuard) {
-            writeCodexPendingMcpCalls(this.options.guard.stopGuard.statePath, this.pendingMcpCalls);
-          }
+          if (this.pendingMcpGeneration) this.persistPendingMcpCalls();
           this.options.emit({
             type: 'item.completed',
             item: {
@@ -658,6 +656,29 @@ export class CodexNativeConversation {
     this.options.finish(true);
   }
 
+  private persistPendingMcpCalls(): void {
+    const statePath = this.options.guard?.stopGuard?.statePath;
+    if (!statePath) return;
+    this.pendingMcpGeneration ??= beginCodexPendingMcpGeneration(statePath);
+    this.pendingMcpGeneration.write(this.pendingMcpCalls);
+  }
+
+  /** Called only after the owning native child's close event, never on stop/kill intent. */
+  nativeProcessClosed(code: number | null, signal: NodeJS.Signals | null): void {
+    this.stop();
+    if (!this.pendingMcpGeneration) return;
+    const generationId = this.pendingMcpGeneration.id;
+    this.pendingMcpGeneration.retireAfterProcessExit();
+    this.options.emit({
+      type: 'native.pending_mcp_generation_retired',
+      generationId,
+      code,
+      signal,
+    });
+    this.pendingMcpGeneration = null;
+    this.pendingMcpCalls.clear();
+  }
+
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
@@ -800,6 +821,15 @@ export const spawnCodexNativeInvocation = (options: {
   });
   child.on('close', (code, signal) => {
     conversation.stop();
+    try {
+      conversation.nativeProcessClosed(code, signal);
+    } catch (error) {
+      // Keep unreadable/unretired state fail-closed; never suppress process cleanup.
+      emit({
+        type: 'native.pending_mcp_generation_retirement_failed',
+        error: { message: error instanceof Error ? error.message : String(error) },
+      });
+    }
     terminate();
     closed = { code: failed ? 1 : code, signal: failed ? null : signal };
     exits.emit('exit', closed.code, closed.signal);

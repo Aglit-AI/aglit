@@ -6165,6 +6165,25 @@ components:
           $ref: '#/components/schemas/ProgressMeasure'
         deployment:
           $ref: '#/components/schemas/ProgressMeasure'
+    TaskCompletionArtifact:
+      type: object
+      additionalProperties: false
+      required: [title, url, kind]
+      description: User-supplied result link; never completion evidence or manager acceptance. No automatic external fetch.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+        url:
+          type: string
+          format: uri
+          pattern: '^https://'
+          maxLength: 2048
+          description: Absolute HTTPS URL without embedded credentials.
+        kind:
+          type: string
+          enum: [link, image]
     Task:
       type: object
       additionalProperties: true
@@ -6226,6 +6245,12 @@ components:
         resolutionNote:
           type: string
           description: Human-readable explanation for the task resolution.
+        completionArtifacts:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/TaskCompletionArtifact'
+          description: Optional labeled results, retained on the canonical task independently of acceptance evidence.
         source:
           type: string
         isSystemTask:
@@ -6611,6 +6636,12 @@ components:
           type: string
           nullable: true
           description: Human-readable explanation for the task resolution.
+        completionArtifacts:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/TaskCompletionArtifact'
+          description: Replace optional labeled results; an empty array clears them. Does not establish acceptance.
         trigger:
           type: array
           items:

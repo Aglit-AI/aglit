@@ -62,6 +62,30 @@ Cloudflare analytics status `exceededMemory` distinguishes this failure from CPU
 or account quota exhaustion. Error rates for the whole API Worker are not model
 turn failure rates; correlate session logs and Cloudflare rays as well.
 
+## Correlating an interrupted response stream
+
+The standalone signer emits `signed_proxy_request_started` for each signed
+Responses attempt and one `signed_proxy_stream_ended` for the forwarded request.
+Join its `requestNonce` with the Worker's `signedRequestNonce` dispatch log, then
+use `dispatchId` to inspect the gateway. HTTP2 cache retries have distinct nonces
+under the same local `traceId`; the terminal event contains the final nonce.
+
+Diagnostics retain validated UUID session/turn identifiers when supplied, the
+validated Cloudflare ray, HTTP status, an encoding category, bounded content
+length, byte counts, elapsed time, and fixed error/outcome categories. They never
+retain bodies, credentials, arbitrary headers, URLs, or raw error messages.
+HTTP1 response byte counts describe bytes delivered by fetch after decoding;
+HTTP2 counts describe received stream bytes. `completed` means transport EOF,
+not proof of a successful model terminal event; inspect status and native sampling
+completion separately. Missing IDs remain null. Failures before request forwarding
+and missing historical metadata cannot be reconstructed by this instrumentation.
+
+Client closure, an upstream idle timeout, and an upstream stream exception are
+separate outcomes. A Cloudflare `clientDisconnected` aggregate alone does not
+identify the model request or prove which hop caused the native retry. Running
+signer adoption, Worker adoption, and a matched real incident remain required
+before claiming production correlation or sustained recovery.
+
 ## Proof that a device is on the proxy
 
 The local signer health endpoint reports its loaded `authMode`, `deviceId`, and

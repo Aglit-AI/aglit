@@ -37,6 +37,7 @@ export interface HostSessionResourceRegistry {
 /** Unmounted host backend composition. Missing adapters disable it before signing or launching. */
 export class HostControllerSessionBridge {
   private scope?: Readonly<HostControllerSessionScope>;
+  private ownerContext?: unknown;
   private registration?: { unregister(): Promise<void> };
   private targetId?: string;
   private timer?: NodeJS.Timeout;
@@ -52,6 +53,50 @@ export class HostControllerSessionBridge {
     private readonly registry?: HostSessionResourceRegistry,
     private readonly clock = Date.now
   ) {}
+  private validScope(raw: unknown): raw is HostControllerSessionScope {
+    const now = this.clock();
+    if (!matchesHostControllerSchema(hostControllerSchemas.HostControllerSessionScope, raw))
+      return false;
+    const scope = raw as HostControllerSessionScope;
+    return (
+      Number.isSafeInteger(now) &&
+      now > 0 &&
+      scope.issued_at <= now &&
+      scope.expires_at > now &&
+      scope.expires_at > scope.issued_at &&
+      scope.expires_at - scope.issued_at <= 300000
+    );
+  }
+  private async checkOwner(): Promise<void> {
+    if (this.disposed) throw new HostControllerError(503, 'host_session_bridge_disposed');
+    if (!this.scope) return;
+    try {
+      const live = await this.authorize!(this.ownerContext);
+      if (this.disposed) throw new HostControllerError(503, 'host_session_bridge_disposed');
+      if (
+        !this.validScope(this.scope) ||
+        !this.validScope(live) ||
+        sessionIdentity(live) !== sessionIdentity(this.scope)
+      )
+        throw new HostControllerError(403, 'host_session_owner_revoked');
+      this.scope = Object.freeze({
+        ...this.scope,
+        expires_at: Math.min(this.scope.expires_at, live.expires_at),
+      });
+      clearTimeout(this.timer);
+      this.timer = setTimeout(
+        () => {
+          void this.dispose().catch(() => undefined);
+        },
+        Math.max(0, this.scope.expires_at - this.clock())
+      );
+      this.timer.unref();
+    } catch (error) {
+      this.disposed = true;
+      await this.release();
+      throw error;
+    }
+  }
   execute(context: unknown, input: unknown): Promise<HostControllerResult> {
     const run = this.queue.then(async () => {
       if (this.disposed) throw new HostControllerError(503, 'host_session_bridge_disposed');
@@ -60,16 +105,17 @@ export class HostControllerSessionBridge {
       if (!matchesHostControllerSchema(hostControllerSchemas.HostControllerRequest, input))
         throw new HostControllerError(400, 'invalid_controller_input');
       const request = Object.freeze({ ...(input as HostControllerRequest) });
+      // The original owner's loss revokes the target. A foreign caller's failure must
+      // only deny that caller, otherwise guessed target/session IDs become a revoke API.
+      await this.checkOwner();
       let raw: HostControllerSessionScope | undefined;
       try {
         raw = await this.authorize(context);
       } catch (error) {
-        if (this.scope) {
-          this.disposed = true;
-          await this.release();
-        }
+        await this.checkOwner();
         throw error;
       }
+      await this.checkOwner();
       const now = this.clock();
       if (
         !matchesHostControllerSchema(hostControllerSchemas.HostControllerSessionScope, raw) ||
@@ -81,10 +127,6 @@ export class HostControllerSessionBridge {
         raw.expires_at <= raw.issued_at ||
         raw.expires_at - raw.issued_at > 300000
       ) {
-        if (this.scope) {
-          this.disposed = true;
-          await this.release();
-        }
         throw new HostControllerError(403, 'approved_live_host_session_required');
       }
       const scope = Object.freeze({ ...raw });
@@ -92,9 +134,17 @@ export class HostControllerSessionBridge {
         if (sessionIdentity(scope) !== sessionIdentity(this.scope) || now >= this.scope.expires_at)
           throw new HostControllerError(403, 'host_session_binding_mismatch');
       }
-      const bound = this.scope
+      let bound = this.scope
         ? { ...scope, expires_at: Math.min(scope.expires_at, this.scope.expires_at) }
         : scope;
+      // Pin the first principal before asynchronous native work; subsequent calls
+      // cannot replace it or extend the original lease.
+      if (!this.scope) {
+        this.scope = Object.freeze({ ...bound });
+        this.ownerContext = context;
+      }
+      await this.checkOwner();
+      bound = { ...bound, expires_at: Math.min(bound.expires_at, this.scope!.expires_at) };
       const header = this.issuer.signApprovedRequest(
         bound,
         request,
@@ -102,6 +152,7 @@ export class HostControllerSessionBridge {
         this.clock()
       );
       const result = await this.controller.execute(this.authority.authorize(header, request));
+      await this.checkOwner();
       // Reauthorization after native work prevents publishing/returning a revoked target.
       let refreshed: HostControllerSessionScope | undefined;
       try {
@@ -130,7 +181,7 @@ export class HostControllerSessionBridge {
       {
         this.scope = Object.freeze({
           ...scope,
-          expires_at: Math.min(bound.expires_at, refreshed.expires_at),
+          expires_at: Math.min(this.scope!.expires_at, bound.expires_at, refreshed.expires_at),
         });
         clearTimeout(this.timer);
         this.timer = setTimeout(
@@ -172,6 +223,7 @@ export class HostControllerSessionBridge {
           if (!registration || typeof registration.unregister !== 'function')
             throw new HostControllerError(503, 'canonical_host_registration_unavailable');
           this.registration = registration;
+          await this.checkOwner();
           const registeredScope = await this.authorize(context);
           const registeredAt = this.clock();
           if (
@@ -225,6 +277,7 @@ export class HostControllerSessionBridge {
     const registration = this.registration;
     this.registration = undefined;
     this.targetId = undefined;
+    this.ownerContext = undefined;
     try {
       await registration?.unregister();
     } finally {

@@ -53,11 +53,7 @@ async function responsePayload(response: Response, aesKey?: Uint8Array): Promise
   return body;
 }
 
-async function authenticate(
-  scope: Scope,
-  runtimeSessionId?: string,
-  timeoutMs = 30_000
-): Promise<Session> {
+async function authenticate(scope: Scope, runtimeSessionId?: string): Promise<Session> {
   const [encryption, signing] = await Promise.all([generateEncryptionKeyPair(), generateKeyPair()]);
   const clientInstanceId = crypto.randomUUID();
   const url = new URL(
@@ -68,7 +64,7 @@ async function authenticate(
   const response = await fetch(url, {
     method: 'POST',
     credentials: 'include',
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: AbortSignal.timeout(30_000),
     headers: {
       ...publicHeaders(),
       'Content-Type': 'application/json',
@@ -172,7 +168,10 @@ async function requestScopedRemote<T>(
       const cached =
         diskId && !authRecoveryAttempted ? await readScopedConnectionCache(diskId) : null;
       if (cached) return cached;
-      const session = await authenticate(scope, runtimeSessionId, options?.timeoutMs);
+      // The handshake is shared by all readers in this scope. Each reader waits
+      // within its own budget below; a short reader must not cancel the connection
+      // that another reader or foreground retry is still waiting for.
+      const session = await authenticate(scope, runtimeSessionId);
       if (diskId) void persistScopedConnectionCache(diskId, session);
       return session;
     })();

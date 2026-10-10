@@ -22,14 +22,15 @@ def run(argv, text=None, timeout=60):
     return result.stdout.strip()
 
 
-def bootstrap_operator_ssh(device, host, runtime_user):
+def bootstrap_operator_ssh(device, host, runtime_user, *, public_key=None):
     """Use existing host authority, verifying the guest before authorizing its private SSH hop."""
     if host.split('@')[-1] != (device.get('rolloutHostDns') or device.get('dns')):
         raise ValueError('Operator bootstrap host must match the registered device')
     vm = device.get('vmName')
     if not re.fullmatch(r'[A-Za-z0-9_.-]+', vm or ''):
         raise ValueError('Registered Tart VM is required')
-    public_key = (Path.home() / '.ssh/id_ed25519.pub').read_text().strip()
+    public_key = (public_key if public_key is not None else
+                  (Path.home() / '.ssh/id_ed25519.pub').read_text()).strip()
     if not re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/=]+(?: [^\r\n]+)?', public_key):
         raise ValueError('Existing operator Ed25519 public key is required')
     tart = run(BASE_SSH + [host, '''for executable in "$HOME/.local/bin/tart" /opt/homebrew/bin/tart /usr/local/bin/tart; do

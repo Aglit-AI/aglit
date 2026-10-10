@@ -23,10 +23,11 @@ export function runManagedDeviceGcloud(args) {
       throw new Error('Unsupported managed-device automation credential configuration.');
     }
     // Key material travels through a private pipe, never a command argument or environment value.
-    // Allow time to inspect and answer the exact native Keychain dialog. A 15-second
-    // timeout killed the reader before a scoped desktop unlock could finish.
+    // Allow five minutes to inspect and answer the exact native Keychain dialog.
+    // Under guest pressure, deferred desktop controls outlasted the two-minute
+    // reader and left an expired request while the operator was still unlocking it.
     const raw = execFileSync(process.execPath, [thisFile, 'read-keychain', config.serviceAccountEmail], {
-      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000,
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000,
     });
     const credential = JSON.parse(raw);
     if (credential.type !== 'service_account' || credential.client_email !== config.serviceAccountEmail) {

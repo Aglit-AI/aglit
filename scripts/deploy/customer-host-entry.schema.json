@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Customer host package entry attestation",
+  "description": "Build-time readiness contract; does not grant runtime authority or replace physical acceptance.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "sourceCommit",
+    "version",
+    "runtimeMode",
+    "managedIdentity",
+    "anywhereAccessDefault",
+    "guestActivationDefault",
+    "hostLeaseMounted",
+    "sessionRevocationMounted",
+    "protectedAccountsMounted"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-customer-host-entry"
+    },
+    "sourceCommit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "runtimeMode": {
+      "const": "production"
+    },
+    "managedIdentity": {
+      "const": false
+    },
+    "anywhereAccessDefault": {
+      "const": false
+    },
+    "guestActivationDefault": {
+      "const": false
+    },
+    "hostLeaseMounted": {
+      "const": true
+    },
+    "sessionRevocationMounted": {
+      "const": true
+    },
+    "protectedAccountsMounted": {
+      "const": true
+    }
+  }
+}

@@ -58,6 +58,7 @@
 import {
   privateAssetRequest,
   Chat,
+  type SessionConversation,
   RuntimeApiEndpoint,
   buildRuntimeApiPath,
   createRuntimeApiClient,
@@ -465,7 +466,7 @@ export interface InitSessionResponse {
 export interface GetChatResponse {
   success?: boolean;
   chat?: Chat;
-  conversation?: Chat;
+  conversation?: SessionConversation;
   messages?: any[];
   sessionId?: string;
   error?: string;
@@ -1179,7 +1180,11 @@ const parseResponsePayload = async (
   const rawText = await response.text();
   if (requireEncryptedResponse && response.ok) {
     let envelope: unknown;
-    try { envelope = JSON.parse(rawText); } catch { throw new Error('Unencrypted asset response refused'); }
+    try {
+      envelope = JSON.parse(rawText);
+    } catch {
+      throw new Error('Unencrypted asset response refused');
+    }
     if (!isEncryptedEnvelope(envelope)) throw new Error('Unencrypted asset response refused');
   }
   const trimmedText = rawText.trim();
@@ -1534,9 +1539,7 @@ interface RemoteSessionBindingContext {
 const getRemoteSessionBindingContext = (): RemoteSessionBindingContext | null => {
   const deviceId = getRemoteDeviceId();
   const clientInstanceId = getRemoteSessionClientId();
-  return deviceId && clientInstanceId
-    ? { deviceId, clientInstanceId }
-    : null;
+  return deviceId && clientInstanceId ? { deviceId, clientInstanceId } : null;
 };
 
 const hasCurrentRemoteSessionBinding = (): boolean => {
@@ -2016,11 +2019,7 @@ const makeRequest = async <T>(
   if (context === 'remote' && !isPublicAuthPath(path) && typeof window !== 'undefined') {
     const target = new URL(path, window.location.origin);
     const deviceId = target.searchParams.get('deviceId');
-    if (
-      deviceId &&
-      deviceId !== getRemoteDeviceId() &&
-      globalThis.crypto?.subtle
-    ) {
+    if (deviceId && deviceId !== getRemoteDeviceId() && globalThis.crypto?.subtle) {
       const { requestScopedRemoteJson } = await import('./scoped-remote-request');
       return requestScopedRemoteJson<T>({ deviceId }, path, method, body, {
         ...options,
@@ -2236,8 +2235,12 @@ const makeRequest = async <T>(
   }
 
   // Capture the desktop's direct URL from the proxy origin header (for WebSocket connections)
-  if (isRemoteSessionContext && response.ok && path.split('?')[0].endsWith('/assets/read') &&
-      response.headers.get('x-aglit-encrypted') !== '1') {
+  if (
+    isRemoteSessionContext &&
+    response.ok &&
+    path.split('?')[0].endsWith('/assets/read') &&
+    response.headers.get('x-aglit-encrypted') !== '1'
+  ) {
     throw new Error('Unencrypted asset response refused');
   }
   const proxiedOrigin = response.headers.get('x-aglit-proxied-origin');
@@ -2584,11 +2587,7 @@ const makeRawRequest = async (
     );
     const target = new URL(path, 'https://aglit.invalid');
     const deviceId = target.searchParams.get('deviceId');
-    if (
-      deviceId &&
-      deviceId !== getRemoteDeviceId() &&
-      globalThis.crypto?.subtle
-    ) {
+    if (deviceId && deviceId !== getRemoteDeviceId() && globalThis.crypto?.subtle) {
       const { requestScopedRemoteRaw } = await import('./scoped-remote-request');
       return requestScopedRemoteRaw({ deviceId }, path, { ...options, method, body });
     }
@@ -2750,7 +2749,10 @@ const makeRawRequest = async (
   });
 
   if (isRemoteSessionContext && response.ok && path.split('?')[0].endsWith('/assets/read')) {
-    const envelope = await response.clone().json().catch(() => null);
+    const envelope = await response
+      .clone()
+      .json()
+      .catch(() => null);
     if (response.headers.get('x-aglit-encrypted') !== '1' || !isEncryptedEnvelope(envelope)) {
       throw new Error('Unencrypted asset response refused');
     }
@@ -3278,8 +3280,13 @@ export class RuntimeAPI {
         const { requestScopedRemoteJson } = await import('./scoped-remote-request');
         // A route read is durable state. Do not wait for the selected page's mutable
         // native credential bootstrap or pin its handshake to a retained provider.
-        return requestScopedRemoteJson<GetChatResponse>({ deviceId }, scopedPath, 'GET', undefined,
-          { sessionId: targetSessionId, cache: 'no-store', timeoutMs: readPolicy.timeoutMs });
+        return requestScopedRemoteJson<GetChatResponse>(
+          { deviceId },
+          scopedPath,
+          'GET',
+          undefined,
+          { sessionId: targetSessionId, cache: 'no-store', timeoutMs: readPolicy.timeoutMs }
+        );
       }
       return request();
     }
@@ -3615,11 +3622,7 @@ export class RuntimeAPI {
       throw new Error('Agent ID is required');
     }
     if (this.isSharedRemoteContext() || isScopedRemoteAccessRoute) {
-      const state = await this.getLiveStreamState(
-        sessionId,
-        targetAgentId,
-        deviceId
-      );
+      const state = await this.getLiveStreamState(sessionId, targetAgentId, deviceId);
       return state ? { events: [], snapshots: state } : null;
     } else {
       // Desktop and agent-bound remote sessions: use full snapshots endpoint.
@@ -3668,9 +3671,7 @@ export class RuntimeAPI {
   /**
    * Check authentication status.
    */
-  async checkAuth(
-    _requestedSessionId?: string
-  ): Promise<AuthCheckResponse> {
+  async checkAuth(_requestedSessionId?: string): Promise<AuthCheckResponse> {
     const forceScopedRemoteAuth = typeof window !== 'undefined' && hasRemoteAccessContext();
     const effectiveContext: ChatContext = forceScopedRemoteAuth ? 'remote' : this.context;
     if (effectiveContext !== 'remote' && isElectronDesktopContext()) {
@@ -3791,7 +3792,7 @@ export class RuntimeAPI {
     return buildUrlForContext(this.context, path);
   }
 
-  getTaskChangesStreamUrl(scope?: { deviceId: string; }): string {
+  getTaskChangesStreamUrl(scope?: { deviceId: string }): string {
     let path = appendQueryParamIfMissing(
       this.getRoutePath(RuntimeApiEndpoint.ACTIVE_CHATS_STREAM),
       'tasksOnly',
@@ -4656,7 +4657,7 @@ export const runtimeAPI = {
     return getRuntimeAPI().getActiveSessionsStreamUrl(agentId ?? null);
   },
 
-  getTaskChangesStreamUrl(scope?: { deviceId: string; }): string {
+  getTaskChangesStreamUrl(scope?: { deviceId: string }): string {
     return getRuntimeAPI().getTaskChangesStreamUrl(scope);
   },
 
@@ -4727,12 +4728,7 @@ export const runtimeAPI = {
     options?: LiveStreamSnapshotQueryOptions,
     deviceId?: string | null
   ): Promise<{ events?: any[]; snapshots?: Record<string, any> } | null> {
-    return getRuntimeAPI().getLiveStreamSnapshots(
-      sessionId,
-      agentId,
-      options,
-      deviceId
-    );
+    return getRuntimeAPI().getLiveStreamSnapshots(sessionId, agentId, options, deviceId);
   },
 
   // Generic fetch method

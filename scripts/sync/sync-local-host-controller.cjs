@@ -40,14 +40,11 @@ const output =
     .map(([name, schema]) => 'export type ' + name + ' = ' + render(schema) + ';\n')
     .join('');
 async function syncControllerContract() {
-  const prettier = require('prettier');
-  const config = await prettier.resolveConfig(root);
-  const formatted = await prettier.format(output, { ...config, parser: 'typescript' });
   for (const relative of [
     'packages/desktop-app/api/src/standalone/local-host-controller-contract.ts',
     'packages/types/src/generated/local-host-controller.ts',
   ]) {
-    fs.writeFileSync(path.join(root, relative), formatted);
+    fs.writeFileSync(path.join(root, relative), output);
   }
   console.log('Generated isolated host controller contract.');
 }

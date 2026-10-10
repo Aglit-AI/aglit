@@ -55,13 +55,15 @@ export function useChatRouteTarget(
     let cancelled = false;
     // Also bound missing bootstrap context: it must not leave a bare loader forever.
     const deadline = setTimeout(() => {
-      cancelled = true;
-      setResult({ revision, available: false });
+      // The UI deadline is not an authorization expiry. A bounded protected read
+      // can still finish after slow credential repair; effect cleanup continues
+      // to discard results after navigation, auth loss, or a foreground retry.
+      if (generation.current.revision === revision) setResult({ revision, available: false });
     }, 20_000);
     if (!ready) return () => clearTimeout(deadline);
     void resolve()
       .then(target => {
-        if (cancelled) return;
+        if (cancelled || generation.current.revision !== revision) return;
         // An optimistic owner read may precede native credentials. Let bootstrap
         // revalidate it instead of briefly declaring a healthy cold chat unavailable.
         if (!target && awaitingAuthentication) return;
@@ -73,7 +75,7 @@ export function useChatRouteTarget(
         setResult({ revision, available: Boolean(target) });
       })
       .catch(() => {
-        if (!cancelled && !awaitingAuthentication) {
+        if (!cancelled && generation.current.revision === revision && !awaitingAuthentication) {
           clearTimeout(deadline);
           setResult({ revision, available: false });
         }

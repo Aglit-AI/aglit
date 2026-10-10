@@ -665,7 +665,7 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
       const updateScope = { ...updates } as Record<string, unknown>;
       delete updateScope.workspaceId;
       delete updateScope.defaultWorkspaceId;
-      const { nextRunAt, priority, resolution, resolutionNote, projectColor, ...toolUpdates } =
+      const { nextRunAt, priority, resolution, resolutionNote, projectColor, completionArtifacts, ...toolUpdates } =
         updateScope as UpdateTaskRequest;
       const result = await executeTool({
         toolName: 'p1_task',
@@ -673,6 +673,7 @@ export function useUpdateTask(scope?: TaskActionScope, ready = true) {
           action: 'update' as const,
           taskId,
           ...toolUpdates,
+          ...(completionArtifacts !== undefined ? { completion_artifacts: completionArtifacts } : {}),
           ...(projectColor !== undefined ? { project_color: projectColor } : {}),
           ...(priority !== undefined && priority !== null ? { priority } : {}),
           ...(resolution !== undefined && resolution !== null ? { resolution } : {}),
