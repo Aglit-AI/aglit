@@ -1,5 +1,24 @@
 # Employee realtime voice selection
 
+## Explicit employee preference
+
+The shared Home employee Intelligence settings contain a Voice panel. An editable employee can
+choose a named catalog voice, save, and reconnect Voice to apply it. The panel saves only the
+`realtimeVoice` override through the existing audited `p1_agent update` path and agent version
+history, preserving the other provider settings. Its local draft resets on employee change or
+dialog reopen. Closing without saving does not persist the draft.
+
+Configured default saves an empty override, restoring the existing selector's configured or
+legacy default without changing `voiceGender` or `ttsVoice`. Sol explicitly selects the neutral
+voice. Unsupported saved values remain visible as unavailable until the user chooses a supported
+option; they are never silently replaced. Unsupported values cannot be saved by the panel.
+
+Managed/source-owned employees retain the existing read-only policy in both UI and backend.
+This panel does not create team-level persistence or override source-managed preferences.
+Team-default preference editing, actual responsive product proof and authenticated audio/gender
+acceptance remain separate unfinished criteria. Named catalog options do not prove audible
+provider support or a gender assessment.
+
 Employee voice gender is canonical configuration (`ProviderModelSettings.voiceGender`), not a name heuristic. Workspace assistant defaults retain their declared gender explicitly. `realtimeVoice` is an explicit OAuth voice override. The shared selector preserves supported explicit preferences before gender defaults, migrates the two code-owned Cartesia presets, and uses the neutral default for missing configuration. Unsupported explicit preferences fail before microphone capture rather than being silently replaced.
 
 The installed Codex Desktop 26.930.31730 selection enum observed by Agle contains juniper, maple, spruce, ember, vale, breeze, arbor, sol and cove. The proposed defaults are juniper for feminine, cove for masculine and sol for unset configuration. Installed selection names are not audio acceptance: authenticated gateway creation, non-silent output, voice assessment and teardown must be verified before releasing these presets. The older direct OAuth prototype is not managed-proxy evidence.
