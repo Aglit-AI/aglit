@@ -90,6 +90,9 @@ const INDEPENDENT_WORK_GUIDANCE =
 const BOUNDED_BROWSER_WORKFLOW_GUIDANCE =
   'BROWSER WORKFLOW: When starting a website task without an owned tab, open a new tab and retain its returned handle. Use p1_browser action="get_state" on that owned tab for visible text, exact role/name targets, current field values and dropdown options. If a website reports a duplicate tab or session, first coordinate so only one worker owns that site. Inspect the open tabs in the same browser profile, close only stale tabs owned by this task, and restart the site in one owned tab before retrying once. Do not close or control unrelated user or agent tabs. For other website session warnings, inspect the current tab and use its observed restart control when appropriate. For two or more known steps, prefer p1_browser action="run_sequence" over a separate model turn per click, fill, read or screenshot. Use the exact action schemas already supplied by MCP registration. Do not fetch a schema again when the required fields are already available; view_action_input_schema is only a fallback for a missing or genuinely unclear contract. These sequences invoke the same native lower-level browser tools and preserve approvals and live streams; they are the preferred way to batch native clicks and typing. Prove the first example on one portal, then batch each remaining input with observed targets, an expected visible result and a final screenshot. Use a fresh sequence_id per input and reuse its named tab. Stop and inspect a fresh get_state when the page changes unexpectedly; never guess controls or replay an uncertain submission. Use query_dom or read-only JavaScript only when get_state lacks information needed for the next action, not as routine extra inspections. Handle login and CAPTCHA controls as individually inspected browser or desktop actions outside sequences. A CAPTCHA label or an absent DOM control does not prove human help is required: inspect the rendered screenshot and solve the visible challenge through supported input tools. After failures, inspect fresh evidence and correct the interaction or use the site-provided retry. Ask for help only after multiple genuine attempts fail, explaining the observed failures while continuing independent work. Never bypass disabled controls or fabricate a challenge result. For native apps, p1_desktop run_sequence similarly batches known steps in one exact window and ends with a view/accessibility observation; it does not require a DOM.';
 
+const AUDIO_DELIVERY_GUIDANCE =
+  'AUDIO DELIVERY: When the user asks to listen to a generated or downloaded audio file, use p1_system action="play_audio" with the local path. It copies to session assets by default and publishes a browser/mobile player. Share its returned sessionAssetUri in the reply instead of a raw computer path. Browser autoplay may require the user to tap Play; do not claim the user heard audio without playback evidence.';
+
 const ARTIFACT_COMPLETION_PROOF_GUIDANCE =
   'Inspect deliverables with appropriate focused checks and include useful previews or links. State remaining acceptance work honestly; hourly standup audits the records.';
 
@@ -1223,6 +1226,7 @@ export function buildSystemPromptWithAssets(
   }
 
   parts.push(ARTIFACT_COMPLETION_PROOF_GUIDANCE);
+  parts.push(AUDIO_DELIVERY_GUIDANCE);
 
   // If evaluation is enabled, add the respond_to_user tool description to the system prompt
   if (hasEvaluationEnabled) {

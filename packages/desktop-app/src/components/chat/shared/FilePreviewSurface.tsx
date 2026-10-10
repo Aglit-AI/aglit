@@ -29,7 +29,7 @@ export type FilePreviewKind =
   | 'unknown';
 
 export function inferPreviewKind(filePath?: string, mimeType?: string): FilePreviewKind {
-  const lowerPath = (filePath || '').toLowerCase();
+  const lowerPath = (filePath || '').split(/[?#]/, 1)[0].toLowerCase();
   const lowerMime = (mimeType || '').toLowerCase();
 
   if (
