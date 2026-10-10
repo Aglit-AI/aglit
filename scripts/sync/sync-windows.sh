@@ -280,6 +280,11 @@ with tempfile.TemporaryDirectory(prefix='aglit-frozen-windows-') as stage:
     manifest_hash=hashlib.sha256(manifest).hexdigest()
     with open(archive,'rb') as stream:
         archive_hash=hashlib.file_digest(stream,'sha256').hexdigest() if hasattr(hashlib,'file_digest') else hashlib.sha256(stream.read()).hexdigest()
+    def sftp_quote(path):
+        if any(ord(c)<32 or ord(c)==127 or c in '\\"*?[]' for c in path):
+            raise SystemExit('Unsafe SFTP batch path')
+        return '"'+path+'"'
+    local_archive=sftp_quote(archive)
     folder='aglit-frozen-'+commit[:12]+'-'+uuid.uuid4().hex[:12]
     # SFTP owns binary transport; PowerShell stdin is never used for archive bytes.
     def remote(script):
@@ -289,13 +294,11 @@ with tempfile.TemporaryDirectory(prefix='aglit-frozen-windows-') as stage:
     scope="$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $p=Join-Path $env:USERPROFILE 'Projects/"+folder+"'; $parent=Split-Path -Parent $p; if(-not(Test-Path -LiteralPath $parent -PathType Container)){throw 'Projects directory missing'}; $check=$parent; while($check){if((Get-Item -LiteralPath $check).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Export ancestor is a link'}; $next=Split-Path -Parent $check; if($next -eq $check){break}; $check=$next}; "
     destination=json.loads(remote(scope+"if(Test-Path -LiteralPath $p){throw 'Frozen destination already exists'}; ConvertTo-Json -Compress -InputObject $p"))
     destination=destination.replace('\\','/')
-    if not re.fullmatch(r'[A-Za-z]:/[^\x00-\x1f"\\*?\[\]<>|]+',destination) or not destination.endswith('/Projects/'+folder):
+    if not re.fullmatch(r'[A-Za-z]:/[^\x00-\x1f\x7f"\\*?\[\]<>|]+',destination) or not destination.endswith('/Projects/'+folder):
         raise SystemExit('Unexpected account-owned SFTP destination')
     # mkdir is exclusive and batch mode aborts on failure before put; never overlay a root.
-    if any(ord(c)<32 or c in '\\"*?[]' for c in archive):
-        raise SystemExit('Unsafe local SFTP archive path')
     sftp_path='/'+destination
-    batch='mkdir "'+sftp_path+'"\nput "'+archive+'" "'+sftp_path+'/.aglit-frozen-source.tar"\n'
+    batch='mkdir '+sftp_quote(sftp_path)+'\nput '+local_archive+' '+sftp_quote(sftp_path+'/.aglit-frozen-source.tar')+'\n'
     subprocess.run(['sftp','-b','-','-o','BatchMode=yes','-o','ConnectTimeout=10',
         '-o','ServerAliveInterval=15','-o','ServerAliveCountMax=3',user+'@'+host],
         input=batch.encode(),check=True,timeout=600)
