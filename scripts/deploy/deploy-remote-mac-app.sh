@@ -5242,56 +5242,18 @@ with urllib.request.urlopen(req, timeout=30) as response:
     supervisor_python(vm_name, [str(remote_port), generation_id], script, timeout=10)
 
 def restart_supervisor(vm_name, remote_port):
-    # A service-only adoption can reload the old canonical bundle and report success
-    # while keeping the old controller. Recreate the LaunchAgent from its selected
-    # immutable generation and verify that the listener has a new owner.
-    before = supervisor_status(vm_name, remote_port).get('supervisor') or {}
-    pins = before.get('sessionPins') or {}
+    # A loaded storage worker or Electron owner cannot be hot-adopted into a new
+    # bundle. Reload the launchd controller only when no session is pinned; the
+    # caller then verifies the same active generation and candidate fingerprint.
+    status = supervisor_status(vm_name, remote_port)
+    if not status or not status.get('supervisor'):
+        raise RuntimeError('managed controller status unavailable before restart')
+    pins = (status['supervisor'].get('sessionPins') or {})
     if pins:
         raise RuntimeError(
             f'managed controller update deferred: {len(pins)} pinned session(s) are active'
         )
-    before_pid = (before.get('process') or {}).get('pid')
-    script = r'''
-import os
-import subprocess
-import time
-
-label = 'ai.aglit.desktop.managed'
-domain = f'gui/{os.getuid()}'
-plist = os.path.expanduser(f'~/Library/LaunchAgents/{label}.plist')
-if not os.path.isfile(plist):
-    raise RuntimeError('managed LaunchAgent plist is missing')
-subprocess.run(['launchctl', 'bootout', f'{domain}/{label}'], check=False,
-               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
-last_error = ''
-for attempt in range(1):
-    result = subprocess.run(['sudo', '-n', 'launchctl', 'bootstrap', domain, plist],
-                            capture_output=True, text=True, timeout=20)
-    if result.returncode != 0:
-        result = subprocess.run(['launchctl', 'bootstrap', domain, plist],
-                                capture_output=True, text=True, timeout=20)
-    if result.returncode == 0:
-        break
-    last_error = (result.stderr or '').strip()
-    time.sleep(1)
-else:
-    raise RuntimeError(f'managed LaunchAgent bootstrap failed: {last_error}')
-print('managed controller LaunchAgent reloaded')
-'''.encode('utf-8')
-    supervisor_python(vm_name, [], script, timeout=90)
-    # Match the existing cold-controller handoff budget; retain the identity gates.
-    deadline = time.time() + 180
-    while time.time() < deadline:
-        try:
-            after = supervisor_status(vm_name, remote_port).get('supervisor') or {}
-            after_pid = (after.get('process') or {}).get('pid')
-            if after_pid and after_pid != before_pid:
-                return after
-        except Exception:
-            pass
-        time.sleep(2)
-    raise RuntimeError('managed controller did not acquire the stable listener after restart')
+    return reload_managed_supervisor_launch_agent(vm_name, remote_port)
 
 def prepare_guest_controller_app(vm_name, app_path):
     # The stable Electron owner must never execute from a disposable serving generation.
@@ -5508,8 +5470,98 @@ raise SystemExit(0)
     return json.loads(result.stdout.decode('utf-8'))
 
 def reload_managed_supervisor_launch_agent(vm_name, remote_port=49118):
-    # One verified launchd replacement path for ordinary and maintenance rollouts.
-    restart_supervisor(vm_name, remote_port)
+    before = (supervisor_status(vm_name, remote_port) or {}).get('supervisor') or {}
+    before_pid = (before.get('process') or {}).get('pid')
+    script = r'''
+import json
+import os
+import plistlib
+import subprocess
+import sys
+import time
+
+label = 'ai.aglit.desktop.managed'
+domain = f'gui/{os.getuid()}'
+plist = os.path.expanduser(f'~/Library/LaunchAgents/{label}.plist')
+if not os.path.isfile(plist):
+    raise RuntimeError('managed LaunchAgent plist is missing')
+with open(plist, 'rb') as handle:
+    payload = plistlib.load(handle)
+expected_program = (payload.get('ProgramArguments') or [''])[0]
+app_path = expected_program.split('/Contents/MacOS/', 1)[0]
+build_path = os.path.join(app_path, 'Contents', 'Resources', 'app.asar.unpacked',
+                          'dist-electron', 'desktop-app', 'build-info.json')
+with open(build_path, 'r', encoding='utf-8') as handle:
+    expected_fingerprint = json.load(handle).get('supervisorFingerprint')
+if not expected_program or not expected_fingerprint:
+    raise RuntimeError('managed LaunchAgent target has no supervisor identity')
+
+loaded_program = lambda: next(
+    (line.strip()[len('program = '):] for line in subprocess.run(
+        ['launchctl', 'print', f'{domain}/{label}'],
+        capture_output=True, text=True, timeout=15,
+    ).stdout.splitlines() if line.strip().startswith('program = ')),
+    None,
+)
+
+# The API may be unavailable during rollback. Capture the actual loaded owner
+# before any replacement rather than dereferencing an absent status response.
+loaded = subprocess.run(['launchctl', 'print', f'{domain}/{label}'],
+                        capture_output=True, text=True, timeout=15)
+loaded_pid = next((int(line.strip()[len('pid = '):]) for line in loaded.stdout.splitlines()
+                   if line.strip().startswith('pid = ')), None)
+api_before_pid = int(sys.argv[1]) or None
+if not loaded_pid:
+    raise RuntimeError('managed LaunchAgent has no verifiable loaded PID before replacement')
+if api_before_pid and loaded_pid != api_before_pid:
+    raise RuntimeError('managed API PID differs from the loaded LaunchAgent owner')
+
+subprocess.run(['launchctl', 'bootout', f'{domain}/{label}'], check=False,
+               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+for _ in range(10):
+    if loaded_program() is None:
+        break
+    time.sleep(1)
+if loaded_program() is not None:
+    raise RuntimeError('old managed controller remained loaded after bootout')
+
+last_error = ''
+for attempt in range(1):
+    # Bootstrap in the guest user's GUI domain. A root-first bootstrap can
+    # report success while the old per-user executable remains loaded.
+    result = subprocess.run(['launchctl', 'bootstrap', domain, plist],
+                            capture_output=True, text=True, timeout=20)
+    if result.returncode != 0:
+        result = subprocess.run(['sudo', '-n', 'launchctl', 'bootstrap', domain, plist],
+                                capture_output=True, text=True, timeout=20)
+    if result.returncode == 0:
+        break
+    last_error = (result.stderr or '').strip()
+    time.sleep(1)
+else:
+    raise RuntimeError(f'managed LaunchAgent bootstrap failed: {last_error}')
+if loaded_program() != expected_program:
+    raise RuntimeError('launchd loaded an executable different from the managed plist')
+print(json.dumps({'expectedFingerprint': expected_fingerprint, 'beforePid': loaded_pid}))
+'''.encode('utf-8')
+    result = supervisor_python(vm_name, [str(before_pid or 0)], script, timeout=90)
+    replacement = json.loads(result.stdout.decode('utf-8'))
+    expected_fingerprint = replacement['expectedFingerprint']
+    before_pid = replacement['beforePid']
+    # Match the existing cold-controller handoff budget; retain the identity gates.
+    deadline = time.time() + 180
+    while time.time() < deadline:
+        try:
+            after = supervisor_status(vm_name, remote_port).get('supervisor') or {}
+            process = after.get('process') or {}
+            after_pid = process.get('pid')
+            reported_fingerprint = (process.get('buildInfo') or {}).get('supervisorFingerprint')
+            if after_pid and after_pid != before_pid and reported_fingerprint == expected_fingerprint:
+                return after
+        except Exception:
+            pass
+        time.sleep(2)
+    raise RuntimeError('managed controller did not load the expected signed executable')
 
 def read_loaded_managed_supervisor_identity(vm_name):
     script = r'''
@@ -10506,13 +10558,14 @@ raise SystemExit(0)
     return json.loads(result.stdout.decode('utf-8'))
 
 def reload_managed_supervisor_launch_agent(vm_name, remote_port=49118):
-    before = supervisor_status(vm_name, remote_port).get('supervisor') or {}
+    before = (supervisor_status(vm_name, remote_port) or {}).get('supervisor') or {}
     before_pid = (before.get('process') or {}).get('pid')
     script = r'''
 import json
 import os
 import plistlib
 import subprocess
+import sys
 import time
 
 label = 'ai.aglit.desktop.managed'
@@ -10538,6 +10591,18 @@ loaded_program = lambda: next(
     ).stdout.splitlines() if line.strip().startswith('program = ')),
     None,
 )
+
+# The API may be unavailable during rollback. Capture the actual loaded owner
+# before any replacement rather than dereferencing an absent status response.
+loaded = subprocess.run(['launchctl', 'print', f'{domain}/{label}'],
+                        capture_output=True, text=True, timeout=15)
+loaded_pid = next((int(line.strip()[len('pid = '):]) for line in loaded.stdout.splitlines()
+                   if line.strip().startswith('pid = ')), None)
+api_before_pid = int(sys.argv[1]) or None
+if not loaded_pid:
+    raise RuntimeError('managed LaunchAgent has no verifiable loaded PID before replacement')
+if api_before_pid and loaded_pid != api_before_pid:
+    raise RuntimeError('managed API PID differs from the loaded LaunchAgent owner')
 
 subprocess.run(['launchctl', 'bootout', f'{domain}/{label}'], check=False,
                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
@@ -10565,10 +10630,12 @@ else:
     raise RuntimeError(f'managed LaunchAgent bootstrap failed: {last_error}')
 if loaded_program() != expected_program:
     raise RuntimeError('launchd loaded an executable different from the managed plist')
-print(json.dumps({'expectedFingerprint': expected_fingerprint}))
+print(json.dumps({'expectedFingerprint': expected_fingerprint, 'beforePid': loaded_pid}))
 '''.encode('utf-8')
-    result = supervisor_python(vm_name, [], script, timeout=90)
-    expected_fingerprint = json.loads(result.stdout.decode('utf-8'))['expectedFingerprint']
+    result = supervisor_python(vm_name, [str(before_pid or 0)], script, timeout=90)
+    replacement = json.loads(result.stdout.decode('utf-8'))
+    expected_fingerprint = replacement['expectedFingerprint']
+    before_pid = replacement['beforePid']
     # Match the existing cold-controller handoff budget; retain the identity gates.
     deadline = time.time() + 180
     while time.time() < deadline:
