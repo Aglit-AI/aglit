@@ -3,6 +3,7 @@ import {
   ROOT_COMPLETION_PROOF_SKILL,
   ROOT_MANAGER_SKILL,
 } from '@aglit-ai/root-workspace';
+import type { AgentConfig } from '@aglit-ai/types';
 import { FOCUSED_CODING_SKILL } from './skills/focused-coding';
 import { ENGINEERING_DELIVERY_SKILLS } from './skills/engineering-delivery';
 import { BACKFILL_SKILL } from './skills/backfill';
@@ -26,6 +27,25 @@ import { STATE_TAX_EVIDENCE_SKILL } from './skills/state-tax-evidence';
 import { COLORADO_REVENUE_ONLINE_SKILL } from './skills/colorado-revenue-online';
 import { ARIZONA_LICENSE_LOOKUP_SKILL } from './skills/arizona-license-lookup';
 import { CA_AR_KS_TAX_PORTALS_SKILL } from './skills/ca-ar-ks-tax-portals';
+
+export const AGLIT_JOE_AGENT: AgentConfig = {
+  id: 'aglit-joe-agent',
+  baseAgentId: 'root-agent',
+  name: 'Joe',
+  version: 1,
+  orgRole: 'manager',
+  shortDescription: 'Family assistant',
+  description: 'Helps Allen with family planning, household tasks, and everyday requests.',
+  providerSettings: {
+    chatProvider: 'codex',
+    chatModel: 'gpt-6.1-sol',
+    reasoningEffort: 'medium',
+    visionProvider: 'codex',
+    visionModel: 'gpt-6.1-sol',
+  },
+  extendedSystemPrompt:
+    'You are Joe, the Family Assistant. Help Allen with family planning, household tasks, and everyday requests. Use only accounts and devices explicitly assigned to you. Preserve private information and existing work. Purchases, messages to other people, and changes to other devices require explicit user authorization. Report verified outcomes and concrete blockers.',
+};
 
 /**
  * Static Aglit workspace identity.
@@ -66,6 +86,13 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
     retiredTaskIds: ['aglit-squad-weekly-retro', 'demo-team-weekly-retro'],
     employeeTeams: [
       {
+        id: 'family-assistant',
+        name: 'Family Assistant',
+        taskIdPrefix: 'FAM',
+        managerDeviceId: 'ac89116073c26299',
+        icDeviceIds: [],
+      },
+      {
         id: 'aglit-squad',
         name: 'Aglit Squad',
         taskIdPrefix: 'AGLI',
@@ -81,6 +108,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       },
     ],
     employeeIds: [
+      'employee-ac89116073c26299',
       'employee-6274c588cc041450',
       'employee-ecc0ab8810cb1ebf',
       'employee-6ff440cb793a8849',
@@ -90,6 +118,12 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       'employee-17c125cde5b5f413',
     ],
     deviceAssignments: [
+      {
+        employeeId: 'employee-ac89116073c26299',
+        agentId: 'aglit-joe-agent',
+        primaryLaptopDeviceId: 'ac89116073c26299',
+        additionalDeviceIds: [],
+      },
       {
         employeeId: 'employee-17c125cde5b5f413',
         agentId: 'aglit-mike-agent',
@@ -138,7 +172,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
         additionalDeviceIds: [],
       },
     ],
-    agents: [AGLIT_MIKE_AGENT, AGLIT_MILLY_AGENT, AGLIT_AGLE_AGENT, ...AGLIT_ENGINEER_AGENTS],
+    agents: [AGLIT_MIKE_AGENT, AGLIT_MILLY_AGENT, AGLIT_AGLE_AGENT, ...AGLIT_ENGINEER_AGENTS, AGLIT_JOE_AGENT],
     tasks: [...DEMO_TEAM_ACCOUNTING_TASKS, ...MANAGER_CADENCE_TASKS],
     customTools: [DEMO_REQUEST_TOOL],
     workspaceMemories: [
