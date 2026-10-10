@@ -4750,7 +4750,7 @@ def promotion_failure_classifier_source():
     gate = "unknown"
     for needles, label in (
         (("MCP verification failed", "Candidate MCP", "Candidate packaged SDK", "Cannot find module"), "mcp"),
-        (("desktop capture", "Desktop capture", "capture readiness", "capture became ready"), "capture"),
+        (("desktop capture", "Desktop capture", "capture readiness", "capture became ready", "no verified capture owner"), "capture"),
         (("extension", "browser bundle identity"), "extension"),
         (("routed verification", "candidate verification", "generation routing"), "routing"),
         (("invalid_generation_lifecycle_request", "generation_not_prepared", "generation_already_exists", "generation_promotion_in_progress", "stale_generation_promotion", "prepare_requires_active_generation"), "lifecycle"),
@@ -4761,13 +4761,14 @@ def promotion_failure_classifier_source():
             gate = label
             break
     phase = "unknown"
-    if "post-promotion" in detail:
+    if "post-promotion" in detail or body.get("error") == "generation_serving_unverified":
         phase = "post-promotion"
     elif "(candidate," in detail or "before promotion" in detail:
         phase = "candidate"
     code = status if type(status) is int and 100 <= status <= 599 else "unknown"
     reason = ""
     for needle, label in (
+        ("no verified capture owner", "publisher-not-ready"),
         ("content changed without a version bump", "extension-version-reused"),
         ("Managed unpacked source does not match", "extension-source-mismatch"),
         ("Live extension identity does not match", "extension-identity-mismatch"),
@@ -4793,6 +4794,7 @@ def promotion_failure_classifier_source():
         ("EACCES:", "filesystem-permission-denied"),
         ("EPERM:", "filesystem-permission-denied"),
         ("EEXIST:", "filesystem-path-exists"),
+        ("generation_serving_unverified", "serving-unverified"),
     ):
         if needle in detail:
             reason = f" reason={label}"
@@ -9838,7 +9840,7 @@ def promotion_failure_classifier_source():
     gate = "unknown"
     for needles, label in (
         (("MCP verification failed", "Candidate MCP", "Candidate packaged SDK", "Cannot find module"), "mcp"),
-        (("desktop capture", "Desktop capture", "capture readiness", "capture became ready"), "capture"),
+        (("desktop capture", "Desktop capture", "capture readiness", "capture became ready", "no verified capture owner"), "capture"),
         (("extension", "browser bundle identity"), "extension"),
         (("routed verification", "candidate verification", "generation routing"), "routing"),
         (("invalid_generation_lifecycle_request", "generation_not_prepared", "generation_already_exists", "generation_promotion_in_progress", "stale_generation_promotion", "prepare_requires_active_generation"), "lifecycle"),
@@ -9849,13 +9851,14 @@ def promotion_failure_classifier_source():
             gate = label
             break
     phase = "unknown"
-    if "post-promotion" in detail:
+    if "post-promotion" in detail or body.get("error") == "generation_serving_unverified":
         phase = "post-promotion"
     elif "(candidate," in detail or "before promotion" in detail:
         phase = "candidate"
     code = status if type(status) is int and 100 <= status <= 599 else "unknown"
     reason = ""
     for needle, label in (
+        ("no verified capture owner", "publisher-not-ready"),
         ("content changed without a version bump", "extension-version-reused"),
         ("Managed unpacked source does not match", "extension-source-mismatch"),
         ("Live extension identity does not match", "extension-identity-mismatch"),
@@ -9881,6 +9884,7 @@ def promotion_failure_classifier_source():
         ("EACCES:", "filesystem-permission-denied"),
         ("EPERM:", "filesystem-permission-denied"),
         ("EEXIST:", "filesystem-path-exists"),
+        ("generation_serving_unverified", "serving-unverified"),
     ):
         if needle in detail:
             reason = f" reason={label}"
