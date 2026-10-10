@@ -7,6 +7,7 @@ import {
   type AgentFact,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
   type Provider,
+  OPENAI_CODEX_REALTIME_VOICES,
   type TerminalProfile,
   type TerminalSecuritySettings,
 } from '@aglit-ai/types';
@@ -39,6 +40,7 @@ import { TeamAccessSettings } from '../settings/TeamAccessSettings';
 import { Dialog } from '../Dialog';
 import { AgentMemoryDialog } from '../chat/dialog/AgentMemoryDialog';
 import { ProviderModelSelector } from '../settings/ProviderModelSelector';
+import { buildEmployeeVoicePreference } from '../../utils/employeeVoicePreference';
 import {
   SettingsSectionShell,
   type SettingsSectionShellItem,
@@ -48,7 +50,7 @@ export type HomeAgentSettingsDialogKey = 'details' | 'security' | 'intelligence'
 
 type HomeAgentDetailsItemKey = 'name' | 'description' | 'instructions' | 'startDirectory';
 type HomeAgentSecurityItemKey = 'websites' | 'folders' | 'terminal' | 'apps' | 'people';
-type HomeAgentIntelligenceItemKey = 'models' | 'memories' | 'instructions' | 'risk';
+type HomeAgentIntelligenceItemKey = 'models' | 'voice' | 'memories' | 'instructions' | 'risk';
 
 interface HomeAgentSettingsDialogsProps {
   agent: Agent;
@@ -184,6 +186,12 @@ const securityItems: SettingsSectionShellItem[] = [
 ];
 
 const intelligenceItems: SettingsSectionShellItem[] = [
+  {
+    id: 'voice',
+    label: 'Voice',
+    description: 'Choose this employee’s spoken voice.',
+    Icon: MessageSquareText,
+  },
   {
     id: 'models',
     label: 'Models',
@@ -652,6 +660,24 @@ export function HomeAgentSettingsDialogs({
     agent.providerSettings?.chatProvider ?? null
   );
   const [agentModel, setAgentModel] = useState(agent.providerSettings?.chatModel ?? '');
+  const [agentVoice, setAgentVoice] = useState(agent.providerSettings?.realtimeVoice ?? '');
+
+  useEffect(() => {
+    setAgentVoice(agent.providerSettings?.realtimeVoice ?? '');
+  }, [agent.id, agent.providerSettings?.realtimeVoice, activeDialog]);
+
+  const handleSaveVoice = useCallback(async () => {
+    if (agentReadOnly || updateAgent.isPending) return;
+    try {
+      const providerSettings = buildEmployeeVoicePreference(agent.providerSettings, agentVoice);
+      await updateAgent.mutateAsync({ agentId: agent.id, updates: { providerSettings } });
+      toast.success('Employee voice updated. Reconnect Voice to use it.');
+    } catch (saveError) {
+      toast.error(
+        saveError instanceof Error ? saveError.message : 'Failed to update employee voice.'
+      );
+    }
+  }, [agent.id, agent.providerSettings, agentReadOnly, agentVoice, toast, updateAgent]);
 
   const [browserOrigins, setBrowserOrigins] = useState<string[]>([]);
   const [appIds, setAppIds] = useState<string[]>([]);
@@ -1502,7 +1528,17 @@ export function HomeAgentSettingsDialogs({
       : 'Memory is enabled for this agent.';
 
   const intelligenceFooter =
-    activeIntelligenceItem === 'models' ? (
+    activeIntelligenceItem === 'voice' ? (
+      <HomeDialogActions
+        onClose={onClose}
+        onSave={() => void handleSaveVoice()}
+        saveDisabled={
+          agentReadOnly ||
+          (agentVoice !== '' && !OPENAI_CODEX_REALTIME_VOICES.some(voice => voice === agentVoice))
+        }
+        saving={updateAgent.isPending}
+      />
+    ) : activeIntelligenceItem === 'models' ? (
       <HomeDialogActions
         onClose={onClose}
         onSave={() => void handleSaveModels()}
@@ -1531,7 +1567,43 @@ export function HomeAgentSettingsDialogs({
       />
     );
   const intelligenceContent =
-    activeIntelligenceItem === 'models' ? (
+    activeIntelligenceItem === 'voice' ? (
+      <div className="space-y-5">
+        <SectionIntro
+          title="Voice"
+          description="Choose the voice used for this employee’s spoken replies. Reconnect Voice after saving."
+        />
+        {agentReadOnly ? (
+          <ReadOnlyNotice message="This employee is managed and its voice can only be edited from its source." />
+        ) : null}
+        <label className="block space-y-1.5">
+          <span className="text-[12px] font-medium text-slate-300">Employee voice</span>
+          <select
+            aria-label="Employee voice"
+            value={agentVoice}
+            disabled={agentReadOnly || updateAgent.isPending}
+            onChange={event => setAgentVoice(event.target.value)}
+            className={inputClassName}
+          >
+            <option value="">Configured default</option>
+            {agentVoice !== '' && !OPENAI_CODEX_REALTIME_VOICES.some(voice => voice === agentVoice) ? (
+              <option value={agentVoice} disabled>
+                Unavailable saved voice
+              </option>
+            ) : null}
+            {OPENAI_CODEX_REALTIME_VOICES.map(voice => (
+              <option key={voice} value={voice}>
+                {voice.charAt(0).toUpperCase() + voice.slice(1)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="text-[12px] leading-5 text-slate-400">
+          Configured default keeps this employee’s existing voice preference. Choose Sol for the
+          neutral voice.
+        </p>
+      </div>
+    ) : activeIntelligenceItem === 'models' ? (
       <div className="space-y-5">
         <SectionIntro
           title="Models"
