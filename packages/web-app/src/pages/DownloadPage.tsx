@@ -54,7 +54,7 @@ export function DownloadPage() {
           return;
         }
         const manifestResponse = await request(
-          customerReleaseUrl(API_BASE_URL, "customer-installer.json"),
+          customerReleaseUrl(API_BASE_URL, "customer-installer.json", metadata.tagName),
         );
         if (
           manifestResponse.status === 401 ||
@@ -151,6 +151,7 @@ export function DownloadPage() {
                   href={customerReleaseUrl(
                     API_BASE_URL,
                     state.installer.fileName,
+                    "v" + state.installer.version,
                   )}
                   className="mt-5 inline-block rounded bg-black px-5 py-3 text-white"
                 >

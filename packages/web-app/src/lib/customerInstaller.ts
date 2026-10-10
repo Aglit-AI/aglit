@@ -79,7 +79,11 @@ export function readCustomerInstaller(
 export function customerReleaseUrl(
   apiBase: string,
   assetName?: string,
+  tagName?: string,
 ): string {
   const base = apiBase.replace(/\/+$/, "") + "/users/me/desktop/customer-releases/mac";
-  return assetName ? base + "/assets/" + encodeURIComponent(assetName) : base;
+  if (!assetName) return base;
+  if (!tagName || !/^v\d+\.\d+\.\d+$/.test(tagName))
+    throw new Error("A frozen customer release version is required");
+  return base + "/versions/" + encodeURIComponent(tagName) + "/assets/" + encodeURIComponent(assetName);
 }

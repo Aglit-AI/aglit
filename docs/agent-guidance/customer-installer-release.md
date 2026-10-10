@@ -49,7 +49,11 @@ Keep existing packaged security/native/OAuth smoke gates and source protections.
 After those gates and actual physical download/open/install acceptance, the sole
 publisher uploads the complete versioned artifact set to the separate private R2
 customer namespace `desktop/customer-releases/mac`. The feed owner supplies the
-reviewed version/manifest layout before upload. Promote its customer latest pointer
+reviewed feed commit before upload. The metadata response contains asset entries
+and a `tagName`; manifests are fetched as assets, not embedded in metadata.
+Asset routes are pinned to `/versions/<tagName>/assets/<assetName>`. R2 stores
+immutable bytes at `desktop/customer-releases/mac/versions/<tagName>/assets/`
+and a `latest.json` pointer in the customer prefix. Promote its customer latest pointer
 only after verifying the immutable artifact bytes and manifest.
 The customer-host bundle ID differs from the installed legacy desktop bundle.
 Do not promote its `latest-mac.yml` into the legacy desktop/fleet updater feed;
