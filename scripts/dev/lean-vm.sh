@@ -16,6 +16,7 @@ Usage: pnpm run dev:lean-vm -- [options]
 
 Keeps a macOS dev VM in the expected lean state: local dev Aglit plus Chrome,
 with packaged managed Aglit left running and stale simulator workers/log probes stopped.
+Orphaned iPhone syslog collectors owned by the current user are also stopped.
 
 Options:
   --monitor              Print one non-mutating resource report and exit.
@@ -277,6 +278,16 @@ stop_packaged_managed_app() {
 }
 
 stop_stale_probe_processes() {
+  local iphone_cleanup="${project_root}/scripts/dev/stop-orphaned-iphone-logs.js"
+  if [ -f "$iphone_cleanup" ] && command -v node >/dev/null 2>&1; then
+    log 'Stopping orphaned iPhone log collectors; active parented collectors are preserved'
+    if [ "$dry_run" -eq 1 ]; then
+      node "$iphone_cleanup" --dry-run || log 'iPhone log cleanup could not complete'
+    else
+      node "$iphone_cleanup" || log 'iPhone log cleanup could not complete'
+    fi
+  fi
+
   log 'Stopping stale simulator log streams'
   run_shell "pkill -f 'simctl spawn .* log stream' 2>/dev/null || true"
   run_shell "pkill -f 'log stream --style compact' 2>/dev/null || true"
