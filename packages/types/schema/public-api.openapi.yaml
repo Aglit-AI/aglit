@@ -217,6 +217,53 @@ paths:
         '401': { description: Registered device signature required }
         '403': { description: Human requests and non-team devices cannot check other senders }
         '503': { description: Consistent policy unavailable }
+  /api/companies/teams/{teamId}/voice-preference:
+    parameters:
+      - { name: teamId, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: team_realtime_voice_preference
+      summary: Read a team voice default or explicitly set it as an accepted team administrator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [action]
+                  properties:
+                    action: { type: string, enum: [read] }
+                - type: object
+                  additionalProperties: false
+                  required: [action, realtimeVoice]
+                  properties:
+                    action: { type: string, enum: [write] }
+                    realtimeVoice:
+                      type: string
+                      nullable: true
+                      enum: [juniper, maple, spruce, ember, vale, breeze, arbor, sol, cove, null]
+                      description: Explicit catalog voice; null clears the team default without changing employee configuration
+      responses:
+        '200':
+          description: Team preference; update attribution stays internal
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [realtimeVoice, canManage]
+                properties:
+                  realtimeVoice:
+                    type: string
+                    nullable: true
+                    enum: [juniper, maple, spruce, ember, vale, breeze, arbor, sol, cove, null]
+                  canManage: { type: boolean }
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Authentication required }
+        '403': { description: Accepted membership required for reads; accepted administrator required for writes }
+        '409': { description: Team policy uninitialized or stored preference unsupported }
+        '503': { description: Consistent team storage unavailable }
   /api/companies/teams/{teamId}/access:
     parameters:
       - { name: teamId, in: path, required: true, schema: { type: string } }

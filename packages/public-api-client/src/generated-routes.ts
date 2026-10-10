@@ -58,13 +58,27 @@ export interface GeneratedPublicApiRoutes {
   "teamId": string;
 } | {
   "teamId": string;
-} & {
+} & ({
   "action": "invite" | "approve_invite" | "reject_invite" | "add_pattern" | "revoke" | "remove_pattern" | "retry_invitation";
   "value": string;
   "reason"?: string;
   "requestId"?: string;
-};
+});
     output: components['schemas']['PublicApiTeamAccess'];
+  };
+  '/companies/teams/:teamId/voice-preference': {
+    input: {
+  "teamId": string;
+} & ({
+  "action": "read";
+} | {
+  "action": "write";
+  "realtimeVoice": "juniper" | "maple" | "spruce" | "ember" | "vale" | "breeze" | "arbor" | "sol" | "cove" | null;
+});
+    output: {
+  "realtimeVoice": "juniper" | "maple" | "spruce" | "ember" | "vale" | "breeze" | "arbor" | "sol" | "cove" | null;
+  "canManage": boolean;
+};
   };
   '/demo-requests': {
     input: components['schemas']['PublicApiDemoRequest'];
@@ -678,6 +692,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/companies/teams/:teamId/voice-preference': {
+    pathTemplate: '/companies/teams/:teamId/voice-preference',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["action","realtimeVoice"],
   },
   '/demo-requests': {
     pathTemplate: '/demo-requests',

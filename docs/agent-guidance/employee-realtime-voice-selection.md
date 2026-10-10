@@ -1,5 +1,54 @@
 # Employee realtime voice selection
 
+## Team persistence foundation
+
+The team Durable Object has a private `updateRealtimeVoicePreference` RPC with an internal
+read/write contract. It stores the explicit catalog voice (or null to clear it) transactionally
+under `realtime-voice-preference:v1`, separately from access and invitation policy. Reads reuse
+the existing tenant-scope and membership checks; writes require an accepted team administrator.
+The worker must supply its authenticated principal email, never an input actor or claimed role.
+Unknown inputs and unsupported voices are rejected before storage access. Repeated identical
+writes retain the original update attribution. Employee configuration and version history stay intact.
+
+The schema-generated public client exposes `POST /api/companies/teams/{teamId}/voice-preference`.
+Its strict request union accepts only `{ action: 'read' }` or
+`{ action: 'write', realtimeVoice: <catalog voice or null> }`. Consolidated authentication supplies
+the principal; accepted members can read and accepted administrators can write. Impersonating writes
+are denied. Unknown inputs and unsupported voices fail before namespace access. The response exposes
+only `realtimeVoice` and `canManage`, with private no-store caching, never update attribution.
+The existing public team access action allowlist does not expose the private RPC.
+
+Wrangler's `TEAM_ACCESS_STATE` binding names `TeamAccessState`. The configured worker entrypoint
+exports `TeamAccessDurableObject` under that name; the wrapper extends the built-in DurableObject
+and returns the typed success/error RPC envelope. The inner state method returns a plain preference.
+Direct fixtures must resolve the configured export and exercise the real wrapper, not substitute
+the internal state class as a namespace stub. The caller derives its RPC type from that wrapper.
+
+The shared Home team Access settings contain a Team voice panel, keyed by the authorized team ID.
+Accepted members see the preference read-only; administrators can explicitly save a named voice or
+choose No team override to persist null. Closing or switching teams discards unsaved drafts;
+aborted read/write responses do not update the unmounted control. Save errors preserve the draft.
+The UI uses the generated client and does not write employee settings or version history.
+
+Team preference forwarding remains unfinished, so this source setting does not yet change calls.
+Direct fixtures exercise the real HTTP handler, private
+RPC and state methods using in-memory storage and an authenticated-principal seam; they do not prove
+real consolidated authentication, live storage, 390px product rendering or gateway audio acceptance.
+The UI callback fixture uses injected client/state seams, not a rendered React product surface.
+
+```mermaid
+sequenceDiagram
+  participant Worker as Authenticated public worker
+  participant State as Team Durable Object
+  participant Storage as Tenant-scoped durable storage
+  Worker->>State: Internal read/write and authenticated principal
+  State->>State: Reject unknown inputs and unsupported voice
+  State->>Storage: Begin transaction, read access policy
+  State->>State: Check tenant and membership; writes require accepted admin
+  State->>Storage: Read preference or persist explicit voice/null
+  Storage-->>Worker: Committed preference
+```
+
 ## Explicit employee preference
 
 The shared Home employee Intelligence settings contain a Voice panel. An editable employee can
@@ -15,8 +64,8 @@ option; they are never silently replaced. Unsupported values cannot be saved by 
 
 Managed/source-owned employees retain the existing read-only policy in both UI and backend.
 This panel does not create team-level persistence or override source-managed preferences.
-Team-default preference editing, actual responsive product proof and authenticated audio/gender
-acceptance remain separate unfinished criteria. Named catalog options do not prove audible
+Team-default editing source is described above; preference forwarding, actual responsive product
+proof and authenticated audio/gender acceptance remain unfinished. Named catalog options do not prove audible
 provider support or a gender assessment.
 
 Employee voice gender is canonical configuration (`ProviderModelSettings.voiceGender`), not a name heuristic. Workspace assistant defaults retain their declared gender explicitly. `realtimeVoice` is an explicit OAuth voice override. The shared selector preserves supported explicit preferences before gender defaults, migrates the two code-owned Cartesia presets, and uses the neutral default for missing configuration. Unsupported explicit preferences fail before microphone capture rather than being silently replaced.

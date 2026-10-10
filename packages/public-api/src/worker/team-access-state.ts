@@ -1,11 +1,25 @@
 import type { DurableObjectNamespace, DurableObjectState } from '@cloudflare/workers-types';
 import type { TeamDefinition } from './team-access-catalog';
+import type { TeamAccessDurableObject } from './team-access-durable-object';
+import {
+  OPENAI_CODEX_REALTIME_VOICES,
+  type OpenAiCodexRealtimeVoice,
+} from '../../../types/src/realtime-voice-selection';
 import {
   isAllowedEmailForPatterns,
   normalizeRemoteAccessAllowedEmailPatterns,
 } from './remote-access/email-access-policy';
 
 export type TeamAccessEnv = { TEAM_ACCESS_STATE?: DurableObjectNamespace };
+/** Internal trusted-worker contract; not a public team access action. */
+export type TeamRealtimeVoicePreferenceOperation =
+  | { action: 'read'; email: string }
+  | { action: 'write'; email: string; realtimeVoice: OpenAiCodexRealtimeVoice | null };
+export type TeamRealtimeVoicePreference = {
+  realtimeVoice: OpenAiCodexRealtimeVoice | null;
+  updatedBy?: string;
+  updatedAt?: string;
+};
 export type InvitationConversationScope = {
   companyId: string;
   teamId: string;
@@ -529,6 +543,54 @@ export function applyInvitationConversationOperation(
 /** Private team binding. Only authenticated server principals and trusted catalog seeds cross this boundary. */
 export class TeamAccessState {
   constructor(private readonly ctx: DurableObjectState) {}
+  /** Membership comes from the policy; the caller supplies only its authenticated principal. */
+  async updateRealtimeVoicePreference(
+    team: TeamDefinition,
+    operation: TeamRealtimeVoicePreferenceOperation
+  ): Promise<TeamRealtimeVoicePreference> {
+    // Validate the internal RPC contract before touching storage. Public exposure requires
+    // its own authoritative OpenAPI contract and consolidated authentication first.
+    if (
+      !operation ||
+      typeof operation !== 'object' ||
+      Array.isArray(operation) ||
+      !['read', 'write'].includes(operation.action) ||
+      Object.keys(operation).some(key =>
+        !['action', 'email', ...(operation.action === 'write' ? ['realtimeVoice'] : [])].includes(key)
+      ) ||
+      typeof operation.email !== 'string' ||
+      !singleEmail(normalizedEmail(operation.email)) ||
+      (operation.action === 'write' &&
+        operation.realtimeVoice !== null &&
+        !OPENAI_CODEX_REALTIME_VOICES.some(voice => voice === operation.realtimeVoice))
+    ) throw new TeamPolicyError('Invalid or unknown voice preference inputs', 400);
+    return this.ctx.storage.transaction(async transaction => {
+      const policy = await transaction.get<TeamPolicy>('policy');
+      if (!policy) throw new TeamPolicyError('Team policy not initialized', 409);
+      // Reuses the existing scope check and explicit legacy membership exceptions.
+      applyTeamOperation(policy, team, { action: 'view', email: operation.email });
+      const email = normalizedEmail(operation.email);
+      if (operation.action === 'write' && !policy.members.some(member =>
+        member.email === email && member.status === 'accepted' && member.role === 'team_admin'
+      )) throw new TeamPolicyError('Accepted team administrator required');
+      const key = 'realtime-voice-preference:v1';
+      const existing = await transaction.get<TeamRealtimeVoicePreference>(key);
+      if (operation.action === 'read') {
+        if (existing && existing.realtimeVoice !== null &&
+          !OPENAI_CODEX_REALTIME_VOICES.some(voice => voice === existing.realtimeVoice))
+          throw new TeamPolicyError('Stored team voice preference is unsupported', 409);
+        return existing ?? { realtimeVoice: null };
+      }
+      if (existing?.realtimeVoice === operation.realtimeVoice) return existing;
+      const preference: TeamRealtimeVoicePreference = {
+        realtimeVoice: operation.realtimeVoice,
+        updatedBy: email,
+        updatedAt: new Date().toISOString(),
+      };
+      await transaction.put(key, preference);
+      return preference;
+    });
+  }
   /** State-only internal entry point; not exposed by fetch or the public worker actions. */
   async updateInvitationConversation(
     team: TeamDefinition,
@@ -634,4 +696,21 @@ export async function requestTeamPolicy<T = TeamPolicy>(
     throw new Error('Team access storage failed');
   }
   return data;
+}
+
+/** Private namespace RPC. Principal email must come from consolidated authentication. */
+export async function requestTeamRealtimeVoicePreference(
+  env: TeamAccessEnv,
+  team: TeamDefinition,
+  operation: TeamRealtimeVoicePreferenceOperation
+): Promise<TeamRealtimeVoicePreference> {
+  const namespace = env.TEAM_ACCESS_STATE;
+  if (!namespace) throw new Error('Consistent team access storage unavailable');
+  // The configured worker exports this RPC wrapper as TeamAccessState.
+  // The inner state method's plain preference is not the namespace RPC contract.
+  const stub = namespace.get(namespace.idFromName(`team-access:v1:${team.companyId}:${team.teamId}`)) as unknown as
+    Pick<TeamAccessDurableObject, 'updateRealtimeVoicePreference'>;
+  const result = await stub.updateRealtimeVoicePreference(team, operation);
+  if (!result.ok) throw new TeamPolicyError(result.message, result.status);
+  return result.preference;
 }
