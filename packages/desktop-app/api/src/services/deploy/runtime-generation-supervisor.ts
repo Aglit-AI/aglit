@@ -7486,7 +7486,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     await this.verifyCandidateGenerationRouting(generation.id, CANDIDATE_VERIFY_TIMEOUT_MS);
     await this.verifyDesktopCaptureReadyAfterPromotion(generation.id);
     const publisher = this.options.persistentPublisherLifecycle?.getStatus();
-    if (generation.desktopCaptureReady !== true || (publisher && (!publisher.alive || publisher.ready !== true))) {
+    // Windows just proved capture with a native display frame; its idle publisher
+    // need not have a live stream. macOS relies on the persistent capture publisher.
+    if (
+      generation.desktopCaptureReady !== true ||
+      (publisher && (!publisher.alive || (process.platform === 'darwin' && publisher.ready !== true)))
+    ) {
       throw new Error(`Generation ${generation.id} has no verified capture owner`);
     }
     await this.verifyActiveGenerationRouting(generation.id, ROUTED_VERIFY_TIMEOUT_MS);
