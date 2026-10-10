@@ -10855,6 +10855,8 @@ function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
       ? ['scripts/deploy/action-tools-artifact-cache.cjs'] : []),
     ...(spawnSync('git', ['cat-file', '-e', `${revision}:scripts/deploy/native-package-manager.cjs`], { cwd: repoRoot, stdio: 'ignore' }).status === 0
       ? ['scripts/deploy/native-package-manager.cjs'] : []),
+    ...(spawnSync('git', ['cat-file', '-e', `${revision}:scripts/deploy/managed-mac-component-fingerprint.py`], { cwd: repoRoot, stdio: 'ignore' }).status === 0
+      ? ['scripts/deploy/managed-mac-component-fingerprint.py'] : []),
     'scripts/deploy/managed-macos-deploy-retention.py',
     'scripts/deploy/managed-production-access.cjs',
     'scripts/deploy/cloudflare-deploy-auth.cjs',

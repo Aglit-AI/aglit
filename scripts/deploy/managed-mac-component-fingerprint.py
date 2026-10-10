@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import signal
 import sys
 
 
@@ -36,7 +37,7 @@ def fingerprint(root):
                 digest = hashlib.sha256()
                 with os.fdopen(os.open(entry, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as handle:
                     opened = os.fstat(handle.fileno())
-                    if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns) != (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns):
+                    if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns, opened.st_mode) != (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_mode):
                         raise ValueError('component file changed before reading')
                     for block in iter(lambda: handle.read(1024 * 1024), b''):
                         digest.update(block)
@@ -57,6 +58,11 @@ def fingerprint(root):
 
 
 if __name__ == '__main__':
+    def expired(_signal, _frame):
+        raise TimeoutError('component hash timed out')
+
+    signal.signal(signal.SIGALRM, expired)
+    signal.alarm(5)
     try:
         identity = fingerprint(sys.argv[1])
         if len(sys.argv) == 3:

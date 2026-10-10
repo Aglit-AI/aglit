@@ -1327,7 +1327,7 @@ else
       identity="$(python3 "$component_helper" "$source_runtime_root/$relative")" || return 0
       remote_check='for python in "$HOME/.local/bin/python3" /opt/homebrew/bin/python3 /usr/local/bin/python3; do if test -x "$python"; then exec "$python" - '
       remote_check+="$(shell_quote "$host_payload_app/Contents/Resources/app.asar.unpacked/$relative") $(shell_quote "$identity"); fi; done; exit 1"
-      if run_host_transfer_ssh "$TAILSCALE_HOST" "$remote_check" < "$component_helper" >/dev/null 2>&1; then
+      if HOST_TRANSFER_TIMEOUT_SECONDS=15 run_host_transfer_ssh "$TAILSCALE_HOST" "$remote_check" < "$component_helper" >/dev/null 2>&1; then
         echo "Reusing byte-verified host component: $relative"
         return 1
       fi
