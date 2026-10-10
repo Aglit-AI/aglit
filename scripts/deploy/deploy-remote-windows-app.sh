@@ -797,7 +797,7 @@ if [[ "$RUNTIME_TARGET" == "host" ]]; then
     fi
   fi
   log_timing "windows-host-runtime-deploy-total" "$DEPLOY_STARTED_AT"
-  echo "Managed Windows native runtime checks passed via ${SSH_HOST}. Authenticated Console team grouping and a real chat/tool still require acceptance before bootstrap is complete."
+  echo "Managed Windows services passed via ${SSH_HOST}; bootstrap remains INCOMPLETE (awaiting-console-acceptance). Verify assigned team/device, advancing live video, a harmless click with a visible result, typing in a disposable field, and video/input after reconnect in authenticated Console. Verify a real model response and read-only tool. Record current results in the canonical task; health or pointer movement alone is insufficient."
   exit 0
 fi
 

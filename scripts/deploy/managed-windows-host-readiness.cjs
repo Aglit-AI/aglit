@@ -7,6 +7,27 @@ const fingerprint = key => createHash('sha256').update(createPublicKey(key).expo
 const fail = (code, message) => { const error = new Error(message); error.code = code; throw error; };
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 const one = (values, label) => values.length === 1 ? values[0] : fail('invalid_roster', `Expected exactly one ${label}.`);
+function readinessReport(config, checks) {
+  const ready = checks.length > 0 && checks.every(x => x.status === 'passed');
+  return {
+    status: ready ? 'awaiting-console-acceptance' : 'blocked',
+    runtimeStatus: ready ? 'runtime-ready' : 'blocked',
+    bootstrapComplete: false,
+    deviceId: config.deviceId, team: config.teamName, checks,
+    consoleAcceptance: 'not-verified',
+    requiredConsoleChecks: [
+      'team-and-device-identity',
+      'advancing-live-video',
+      'remote-click-visible-result',
+      'remote-keyboard-visible-result',
+      'viewer-reconnect-video-and-input',
+      'model-response-and-read-only-tool',
+    ].map(name => ({ name, status: 'not-verified' })),
+    nextAction: ready
+      ? 'Bootstrap is incomplete. In the authenticated Console verify the assigned team/device, advancing live video, a harmless click with a visible result, typing in a disposable field, then reconnect and repeat video/input checks. Verify a real model response and read-only tool. Record current results in the canonical task; service health, pointer movement, or a DataChannel acknowledgement alone is insufficient.'
+      : 'Resolve the listed blockers and rerun this readiness command; local health alone is not completion.',
+  };
+}
 function configuration(registry, workspaces, deviceId, catalog) {
   const device = one(registry.filter(x => x.deviceId === deviceId), 'registered device');
   if (device.platform !== 'win' || device.runtimeTarget !== 'host' || device.rolloutEnabled !== true || device.remoteAccess?.enabled !== true)
@@ -177,11 +198,7 @@ async function runtime(resourcesRoot, config) {
         body.userScriptsConfigured !== true)
       fail('chrome_extension_not_ready', 'Install the prepared unpacked Aglit extension in the existing Chrome profile, enable Allow User Scripts, and verify the live bridge.');
   });
-  const ready = checks.every(x => x.status === 'passed');
-  return { status: ready ? 'runtime-ready' : 'blocked', deviceId: config.deviceId, team: config.teamName,
-    checks, consoleAcceptance: 'not-verified', nextAction: ready
-      ? 'Verify the team grouping and a real chat/tool in the authenticated Console before claiming bootstrap complete.'
-      : 'Resolve the listed blockers and rerun this readiness command; local health alone is not completion.' };
+  return readinessReport(config, checks);
 }
 async function main() {
   const [phase, first, second, third] = process.argv.slice(2);
@@ -204,4 +221,4 @@ async function main() {
   }
 }
 if (require.main === module) main().catch(error => { console.log(JSON.stringify({ status: 'blocked', code: error.code || 'validation_failed', message: error.message })); process.exitCode = 1; }).finally(() => { process.exit(process.exitCode || 0); });
-module.exports = { configuration, payload, configure, runtime };
+module.exports = { configuration, payload, configure, runtime, readinessReport };
