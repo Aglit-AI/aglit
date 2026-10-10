@@ -76,3 +76,11 @@ customer assets must keep every part under
 references fleet keys or another asset is rejected before part reads. Stage and
 validate first, then promote the customer pointer through the existing sole
 publisher. This API change alone does not publish an installer or prove installation.
+
+Customer web downloads pin manifest and installer reads to
+`customer-releases/{platform}/versions/{version}/assets/{assetName}` (version format
+`vMAJOR.MINOR.PATCH`). Store that immutable version under
+`desktop/customer-releases/{platform}/versions/{version}/assets/`; a missing version
+never falls back to the latest pointer. Metadata/latest updater routes remain the
+channel discovery surface, while pinned asset URLs prevent a later promotion
+from changing the manifest or installer selected by the customer.

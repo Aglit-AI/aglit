@@ -770,7 +770,7 @@ export const createDesktopReleaseWorker = (
     });
   });
 
-  app.get(`${releaseBase}/:platform/assets/:assetName`, requireDesktopReleaseAuth, async (c) => {
+  const handleAssetRequest = async (c: DesktopReleaseContext) => {
     const platform = toPlatform(c.req.param('platform'));
     const assetName = c.req.param('assetName');
     if (!platform || !assetName) {
@@ -783,7 +783,12 @@ export const createDesktopReleaseWorker = (
       );
     }
 
-    const prefix = getR2ReleasePrefix(releaseEnv(c.env), platform);
+    const version = customerChannel ? c.req.param('version') : undefined;
+    if (version !== undefined && !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(version)) {
+      return c.json({ error: 'Bad Request', message: 'Invalid customer release version' }, 400);
+    }
+    const rootPrefix = getR2ReleasePrefix(releaseEnv(c.env), platform);
+    const prefix = version ? buildR2Key(rootPrefix, 'versions', version) : rootPrefix;
     const sanitizedAssetName = sanitizeAssetName(assetName);
     if (!sanitizedAssetName) {
       return c.json(
@@ -837,7 +842,12 @@ export const createDesktopReleaseWorker = (
     }
 
     return createAssetProxyResponse(releaseEnv(c.env), asset);
-  });
+  };
+  app.get(`${releaseBase}/:platform/assets/:assetName`, requireDesktopReleaseAuth, handleAssetRequest);
+  if (customerChannel) {
+    app.get(`${releaseBase}/:platform/versions/:version/assets/:assetName`, requireDesktopReleaseAuth, handleAssetRequest);
+  }
+
 
   const handleManifestRequest = async (c: DesktopReleaseContext) => {
     const platform = toPlatform(c.req.param('platform'));

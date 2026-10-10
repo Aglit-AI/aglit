@@ -127,3 +127,19 @@ test('valid customer multipart bytes stream from their own asset directory', asy
   assert.equal(response.status, 200);
   assert.equal(await response.text(), 'abcd');
 });
+
+
+test('versioned customer assets stay frozen while latest assets change', async () => {
+  const f = fixture();
+  f.files.set('desktop/customer-releases/mac/assets/customer-installer.json', 'new-latest');
+  f.files.set('desktop/customer-releases/mac/versions/v1.2.3/assets/customer-installer.json', 'frozen');
+  assert.equal(await (await f.request('customer-releases/mac/versions/v1.2.3/assets/customer-installer.json')).text(), 'frozen');
+  assert.equal((await f.request('customer-releases/mac/versions/v1.2.4/assets/customer-installer.json')).status, 404);
+  assert.equal((await f.request('customer-releases/mac/versions/v1.2.3/assets/customer-installer.json', false)).status, 401);
+});
+
+test('invalid customer version is denied before artifact reads', async () => {
+  const f = fixture();
+  assert.equal((await f.request('customer-releases/mac/versions/latest/assets/customer-installer.json')).status, 400);
+  assert.deepEqual(f.reads, []);
+});

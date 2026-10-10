@@ -184,6 +184,14 @@ export interface GeneratedPublicApiRoutes {
 };
     output: unknown;
   };
+  '/users/me/desktop/customer-releases/:platform/versions/:version/assets/:assetName': {
+    input: {
+  "platform": "mac" | "win" | "linux";
+  "version": string;
+  "assetName": string;
+};
+    output: unknown;
+  };
   '/users/me/desktop/releases/:platform': {
     input: {
   "platform": "mac" | "win" | "linux";
@@ -804,6 +812,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["GET","HEAD"],
     target: 'api',
     responseKind: 'text',
+    requestBodyKeys: null,
+  },
+  '/users/me/desktop/customer-releases/:platform/versions/:version/assets/:assetName': {
+    pathTemplate: '/users/me/desktop/customer-releases/:platform/versions/:version/assets/:assetName',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'arrayBuffer',
     requestBodyKeys: null,
   },
   '/users/me/desktop/releases/:platform': {

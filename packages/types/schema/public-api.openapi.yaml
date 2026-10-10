@@ -1446,6 +1446,41 @@ paths:
               schema:
                 type: string
                 format: binary
+  /api/users/me/desktop/customer-releases/{platform}/versions/{version}/assets/{assetName}:
+    get:
+      operationId: get_api_users_me_desktop_customer_releases_platform_versions_version_assets_assetName
+      summary: GET /api/users/me/desktop/customer-releases/{platform}/versions/{version}/assets/{assetName}
+      description: Schema entry for GET
+        /api/users/me/desktop/customer-releases/{platform}/versions/{version}/assets/{assetName}.
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema:
+            type: string
+            enum:
+              - mac
+              - win
+              - linux
+        - name: version
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+        - name: assetName
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
   /api/users/me/desktop/customer-releases/{platform}/latest-mac.yml:
     get:
       operationId: get_api_users_me_desktop_customer_releases_platform_latest_mac_yml
