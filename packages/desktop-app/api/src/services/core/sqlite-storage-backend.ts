@@ -18,12 +18,26 @@ type StorageOperation =
   | 'email-routing'
   | 'task-discovery';
 
+type StorageFlight = {
+  dispatched: () => void;
+  finish: (status: 'ok' | 'error', result: unknown, pending: number) => void;
+};
+type BackendDiagnostics = {
+  begin: (operation: string, namespace: string, pending: number, payload: Record<string, unknown>) => StorageFlight | null;
+  projectEntries: <T>(namespace: string, rows: Array<[string, string]>, execute: () => T) => T;
+};
+
+// Same physical CJS module already packaged beside the storage worker.
+const createBackendDiagnostics = require('./sqlite-storage-diagnostics.cjs')
+  .createBackendDiagnostics as () => BackendDiagnostics;
+
 type PendingRequest = {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   operation: StorageOperation;
   namespace: string;
   startedAt: number;
+  flight: StorageFlight | null;
 };
 
 type WorkerResponse = {
@@ -147,6 +161,7 @@ const resolveStorageWorkerPath = (): string => {
 
 export class SqliteStorageBackend {
   private readonly worker: Worker;
+  private readonly diagnostics = createBackendDiagnostics();
   private readonly pending = new Map<number, PendingRequest>();
   // Share only unfinished reads, never completed values. Other runtimes can write the same WAL
   // database, so a time-based cache here would hide their updates (including access revocation).
@@ -247,7 +262,9 @@ export class SqliteStorageBackend {
 
   async entries<T>(namespace: string, prefix?: string): Promise<Array<[string, T]>> {
     const rows = (await this.request('entries', namespace, { prefix })) as Array<[string, string]>;
-    return rows.map(([key, value]) => [key, JSON.parse(value) as T]);
+    return this.diagnostics.projectEntries(namespace, rows, () =>
+      rows.map(([key, value]) => [key, JSON.parse(value) as T] as [string, T])
+    );
   }
 
   private readonly taskSnapshots = new WeakMap<object, string>();
@@ -329,12 +346,14 @@ export class SqliteStorageBackend {
             return;
           }
           const id = this.nextRequestId++;
+          const flight = this.diagnostics.begin(operation, namespace, this.pending.size + 1, payload);
           this.pending.set(id, {
             resolve,
             reject,
             operation,
             namespace,
             startedAt: performance.now(),
+            flight,
           });
           if (this.pending.size === 256) {
             console.warn('[SqliteStorageBackend] Worker backlog reached 256 requests');
@@ -347,8 +366,10 @@ export class SqliteStorageBackend {
               legacyPath: path.join(this.userDataRoot, `${namespace}.json`),
               ...payload,
             });
+            flight?.dispatched();
           } catch (error) {
             this.pending.delete(id);
+            flight?.finish('error', undefined, this.pending.size);
             reject(error);
           }
         })
@@ -388,6 +409,7 @@ export class SqliteStorageBackend {
         `[SqliteStorageBackend] Slow ${request.operation} for ${request.namespace || 'health'}: ${durationMs.toFixed(1)}ms (pending=${this.pending.size})`
       );
     }
+    request.flight?.finish(response.error ? 'error' : 'ok', response.result, this.pending.size);
     if (response.error) request.reject(new Error(response.error));
     else request.resolve(response.result);
   }
