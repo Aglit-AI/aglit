@@ -372,6 +372,39 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
+  '/me/desktop/customer-releases/:platform': {
+    input: {
+  "platform": "mac" | "win" | "linux";
+};
+    output: components['schemas']['PublicApiDesktopReleaseMetadataResponse'];
+  };
+  '/me/desktop/customer-releases/:platform/assets/:assetName': {
+    input: {
+  "platform": "mac" | "win" | "linux";
+  "assetName": string;
+};
+    output: unknown;
+  };
+  '/me/desktop/customer-releases/:platform/latest-mac.yml': {
+    input: {
+  "platform": "mac" | "win" | "linux";
+};
+    output: unknown;
+  };
+  '/me/desktop/customer-releases/:platform/latest.yml': {
+    input: {
+  "platform": "mac" | "win" | "linux";
+};
+    output: unknown;
+  };
+  '/me/desktop/customer-releases/:platform/versions/:version/assets/:assetName': {
+    input: {
+  "platform": "mac" | "win" | "linux";
+  "version": string;
+  "assetName": string;
+};
+    output: unknown;
+  };
   '/me/desktop/releases/:platform': {
     input: {
   "platform": "mac" | "win" | "linux";
@@ -1052,6 +1085,46 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["GET"],
     target: 'root',
     responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/me/desktop/customer-releases/:platform': {
+    pathTemplate: '/me/desktop/customer-releases/:platform',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/me/desktop/customer-releases/:platform/assets/:assetName': {
+    pathTemplate: '/me/desktop/customer-releases/:platform/assets/:assetName',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'arrayBuffer',
+    requestBodyKeys: null,
+  },
+  '/me/desktop/customer-releases/:platform/latest-mac.yml': {
+    pathTemplate: '/me/desktop/customer-releases/:platform/latest-mac.yml',
+    method: 'GET',
+    methods: ["GET","HEAD"],
+    target: 'root',
+    responseKind: 'text',
+    requestBodyKeys: null,
+  },
+  '/me/desktop/customer-releases/:platform/latest.yml': {
+    pathTemplate: '/me/desktop/customer-releases/:platform/latest.yml',
+    method: 'GET',
+    methods: ["GET","HEAD"],
+    target: 'root',
+    responseKind: 'text',
+    requestBodyKeys: null,
+  },
+  '/me/desktop/customer-releases/:platform/versions/:version/assets/:assetName': {
+    pathTemplate: '/me/desktop/customer-releases/:platform/versions/:version/assets/:assetName',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'arrayBuffer',
     requestBodyKeys: null,
   },
   '/me/desktop/releases/:platform': {
