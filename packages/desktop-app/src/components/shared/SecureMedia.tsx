@@ -2519,13 +2519,16 @@ export const SecureVideo = memo(function SecureVideo({
     return fallback ? <>{fallback}</> : null;
   }
 
+  // Native poster requests cannot carry the private asset's authenticated headers.
+  const nativePoster = poster && !urlNeedsSecureFetch(poster) ? poster : undefined;
+
   return (
     <video
       src={dataSrc}
       autoPlay={autoPlay || !loadEagerly}
       preload={preload}
       className={className}
-      poster={poster}
+      poster={nativePoster}
       {...props}
       onError={event => {
         onVideoError?.(event);
