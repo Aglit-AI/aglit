@@ -8,6 +8,8 @@ const procedures = [
   ['results_20261009', 'Real-chat proof results 2026-10-09', 'Six inspection trials, actual outcomes and remaining acceptance gaps.', 'proof-experiment-2026-10-09.md'],
   ['outcome_v3', 'Outcome-first proof v3 candidate', 'Compare evidence of the claimed outcome with files that merely describe it; not yet agent-trial validated.', 'proof-guidance-v3-outcome.md'],
   ['audit_20261009_evening', 'Recent saved-proof audit 2026-10-09 evening', 'Five inspected product proof cards, including a post-release receiving milestone, and concrete selection failures.', 'proof-audit-2026-10-09-evening.md'],
+  ['short_hints_v4', 'Short proof hints v4 candidates', 'Four preserved short hint versions for bounded real-task comparisons.', 'proof-hints-v4-short.md'],
+  ['rapidfire_20261009', 'Rapid-fire hint trial results', 'Six submitted real chats, five persisted outcomes, preview failures and unverified trials.', 'proof-experiment-2026-10-09-rapidfire.md'],
 ];
 // Native skill materialization writes actions/<index>.md. Keep the packaged
 // canonical Markdown readable both in the checkout and in that runtime layout.
