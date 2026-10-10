@@ -159,7 +159,10 @@ def inspect(repo, path, entry, *, allowed_roots, min_age_seconds, refs):
         if not merged_into:
             record["reason"] = "unmerged-commit"
             return record
-        if git(path, "status", "--porcelain=v1", "--untracked-files=all", timeout=5).stdout:
+        # Any untracked directory already blocks removal; enumerating every file
+        # beneath it adds IO without changing eligibility. Git still reports
+        # tracked/staged changes and untracked files at the checkout root.
+        if git(path, "status", "--porcelain=v1", "--untracked-files=normal", timeout=5).stdout:
             record["reason"] = "dirty-or-untracked"
             return record
         ignored = git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", timeout=5).stdout.split("\0")
