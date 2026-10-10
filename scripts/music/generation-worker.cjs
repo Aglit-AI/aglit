@@ -31,7 +31,7 @@ async function tool(args,sessionId){
 function summarize(clip){
   const out={id:clip.id,status:clip.status};
   for(const k of ['audio_url','video_url','image_url'])if(clip[k]){
-    const u=new URL(clip[k]);if(u.protocol!=='https:'||!(u.hostname==='suno.com'||u.hostname.endsWith('.suno.com')))throw Error('Unexpected Suno output origin');out[k]=u.href;
+    const u=new URL(clip[k]);if(u.protocol!=='https:'||!(['suno.com','suno.ai'].some(host=>u.hostname===host||u.hostname.endsWith('.'+host))))throw Error('Unexpected Suno output origin');out[k]=u.href;
   }
   if(clip.title)out.title=String(clip.title).slice(0,300);
   return out;
