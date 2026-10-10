@@ -280,23 +280,30 @@ with tempfile.TemporaryDirectory(prefix='aglit-frozen-windows-') as stage:
     manifest_hash=hashlib.sha256(manifest).hexdigest()
     with open(archive,'rb') as stream:
         archive_hash=hashlib.file_digest(stream,'sha256').hexdigest() if hasattr(hashlib,'file_digest') else hashlib.sha256(stream.read()).hexdigest()
+    def sftp_quote(path):
+        if any(ord(c)<32 or ord(c)==127 or c in '\\"*?[]' for c in path):
+            raise SystemExit('Unsafe SFTP batch path')
+        return '"'+path+'"'
+    local_archive=sftp_quote(archive)
     folder='aglit-frozen-'+commit[:12]+'-'+uuid.uuid4().hex[:12]
-    # Fixed generated destination beneath the authenticated account; no existing tree is replaced.
-    def remote(ps):
+    # SFTP owns binary transport; PowerShell stdin is never used for archive bytes.
+    def remote(script):
         command=['ssh','-o','BatchMode=yes','-o','ConnectTimeout=10',user+'@'+host,
-                 'powershell -NoProfile -NonInteractive -EncodedCommand '+base64.b64encode(ps.encode('utf-16le')).decode()]
-        subprocess.run(command,stdin=subprocess.DEVNULL,check=True,timeout=300)
-    root_ps="$p=Join-Path $env:USERPROFILE 'Projects/"+folder+"'; "
-    check_root="$ancestor=$p; while($ancestor){if((Get-Item -LiteralPath $ancestor).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Frozen destination ancestor is a link'}; $parent=Split-Path -Parent $ancestor; if($parent -eq $ancestor){break}; $ancestor=$parent}; "
-    remote("$ErrorActionPreference='Stop'; "+root_ps+"if(Test-Path -LiteralPath $p){throw 'Frozen destination already exists'}; New-Item -ItemType Directory -Path $p|Out-Null; "+check_root)
-    # Windows PowerShell's redirected console input can stall on binary archives.
-    # SFTP carries the bytes; the independent hash still gates extraction/build.
-    print(json.dumps({'stage':'uploading','windowsRoot':'%USERPROFILE%/Projects/'+folder,
-                      'archiveBytes':os.path.getsize(archive)}),flush=True)
-    subprocess.run(['scp','-o','BatchMode=yes','-o','ConnectTimeout=10',archive,
-                    user+'@'+host+':Projects/'+folder+'/.aglit-frozen-source.tar'],
-                   stdin=subprocess.DEVNULL,check=True,timeout=300)
-    remote("$ErrorActionPreference='Stop'; "+root_ps+check_root+"$a=Join-Path $p '.aglit-frozen-source.tar'; if((Get-Item -LiteralPath $a).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Frozen archive is a link'}; if((Get-FileHash -LiteralPath $a -Algorithm SHA256).Hash.ToLower() -ne '"+archive_hash+"'){throw 'Frozen archive hash mismatch'}; tar.exe -xf $a -C $p; if($LASTEXITCODE -ne 0){throw 'Frozen extraction failed'}; Write-Output $p")
+            'powershell -NoProfile -NonInteractive -EncodedCommand '+base64.b64encode(script.encode('utf-16le')).decode()]
+        return subprocess.check_output(command,stdin=subprocess.DEVNULL,timeout=120).decode().strip()
+    scope="$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $p=Join-Path $env:USERPROFILE 'Projects/"+folder+"'; $parent=Split-Path -Parent $p; if(-not(Test-Path -LiteralPath $parent -PathType Container)){throw 'Projects directory missing'}; $check=$parent; while($check){if((Get-Item -LiteralPath $check).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Export ancestor is a link'}; $next=Split-Path -Parent $check; if($next -eq $check){break}; $check=$next}; "
+    destination=json.loads(remote(scope+"if(Test-Path -LiteralPath $p){throw 'Frozen destination already exists'}; ConvertTo-Json -Compress -InputObject $p"))
+    destination=destination.replace('\\','/')
+    if not re.fullmatch(r'[A-Za-z]:/[^\x00-\x1f\x7f"\\*?\[\]<>|]+',destination) or not destination.endswith('/Projects/'+folder):
+        raise SystemExit('Unexpected account-owned SFTP destination')
+    # mkdir is exclusive and batch mode aborts on failure before put; never overlay a root.
+    sftp_path='/'+destination
+    batch='mkdir '+sftp_quote(sftp_path)+'\nput '+local_archive+' '+sftp_quote(sftp_path+'/.aglit-frozen-source.tar')+'\n'
+    subprocess.run(['sftp','-b','-','-o','BatchMode=yes','-o','ConnectTimeout=10',
+        '-o','ServerAliveInterval=15','-o','ServerAliveCountMax=3',user+'@'+host],
+        input=batch.encode(),check=True,timeout=600)
+    # Recheck account path/links, verify bytes, then extract only into the new owned root.
+    remote(scope+"if(-not(Test-Path -LiteralPath $p -PathType Container) -or ((Get-Item -LiteralPath $p).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Frozen destination changed'}; $a=Join-Path $p '.aglit-frozen-source.tar'; if(-not(Test-Path -LiteralPath $a -PathType Leaf) -or ((Get-Item -LiteralPath $a).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Frozen archive missing or linked'}; if((Get-FileHash -LiteralPath $a -Algorithm SHA256).Hash.ToLower() -ne '"+archive_hash+"'){throw 'Frozen archive hash mismatch'}; tar.exe -xf $a -C $p; if($LASTEXITCODE -ne 0){throw 'Frozen extraction failed'}")
     print(json.dumps({'sourceCommit':commit,'sourceTree':git('rev-parse',commit+'^{tree}').decode().strip(),
         'archiveSha256':archive_hash,'manifestSha256':manifest_hash,'files':len(inventory),
         'windowsRoot':'%USERPROFILE%/Projects/'+folder}))

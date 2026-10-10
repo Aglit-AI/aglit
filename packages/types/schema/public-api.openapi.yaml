@@ -45,6 +45,66 @@ x-aglit-public-api-client:
     - /api/users/auth/email/request-code
     - /api/users/auth/email/verify-code
 paths:
+  /api/users/me/music:
+    post:
+      operationId: music_action
+      summary: Submit and inspect owner-scoped music jobs
+      security:
+        - managedDeviceSignature: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MusicRequest'
+      responses:
+        '200':
+          description: Music operation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MusicResult'
+        '400':
+          description: Invalid or unknown input
+        '401':
+          description: Authentication required
+        '403':
+          description: Scope denied
+        '409':
+          description: Idempotency conflict, cancelled job or stale lease
+        '503':
+          description: Storage or compute unavailable
+  /api/users/me/music/worker:
+    post:
+      operationId: music_worker_action
+      summary: Private leased compute protocol; requires dedicated worker signature
+      security:
+        - managedDeviceSignature: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MusicWorkerRequest'
+      responses:
+        '200':
+          description: Music operation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MusicResult'
+        '400':
+          description: Invalid or unknown input
+        '401':
+          description: Authentication required
+        '403':
+          description: Scope denied
+        '409':
+          description: Idempotency conflict, cancelled job or stale lease
+        '503':
+          description: Storage or compute unavailable
   /api/device-recovery/restarts:
     post:
       operationId: request_employee_vm_restart
@@ -3092,6 +3152,9 @@ components:
         type: string
         minLength: 1
   schemas:
+    MusicRequest: {"oneOf":[{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"capabilities"}},"required":["action"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"import_audio"},"audio_base64":{"type":"string","minLength":1,"maxLength":41943040}},"required":["action","audio_base64"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"separate"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"transcribe_lyrics"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"replace_lyrics"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200},"original_text":{"type":"string","minLength":1,"maxLength":500},"replacement_text":{"type":"string","minLength":1,"maxLength":500},"start_seconds":{"type":"number","minimum":0,"maximum":300},"end_seconds":{"type":"number","exclusiveMinimum":0,"maximum":300},"seed":{"type":"integer","minimum":0,"maximum":2147483647}},"required":["action","asset_id","idempotency_key","original_text","replacement_text","start_seconds","end_seconds"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"get_job"},"job_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","job_id"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"cancel_job"},"job_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","job_id"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"get_asset"},"asset_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id"]}],"discriminator":{"propertyName":"action"}}
+    MusicResult: {"type":"object","description":"Job status, capability availability or scoped asset. Audio outputs are lossless WAV. Replacement results include the actual edit bounds and outside-region preservation error.","additionalProperties":true}
+    MusicWorkerRequest: {"oneOf":[{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"claim"}},"required":["action"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"heartbeat"},"job_id":{"type":"string","minLength":1,"maxLength":200},"lease_token":{"type":"string","minLength":1,"maxLength":200}},"required":["action","job_id","lease_token"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"complete"},"job_id":{"type":"string","minLength":1,"maxLength":200},"lease_token":{"type":"string","minLength":1,"maxLength":200},"result":{"type":"object","additionalProperties":true}},"required":["action","job_id","lease_token","result"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"fail"},"job_id":{"type":"string","minLength":1,"maxLength":200},"lease_token":{"type":"string","minLength":1,"maxLength":200},"error":{"type":"string","maxLength":2000}},"required":["action","job_id","lease_token","error"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"get_asset"},"job_id":{"type":"string","minLength":1,"maxLength":200},"lease_token":{"type":"string","minLength":1,"maxLength":200},"asset_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","job_id","lease_token","asset_id"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"put_asset"},"job_id":{"type":"string","minLength":1,"maxLength":200},"lease_token":{"type":"string","minLength":1,"maxLength":200},"audio_base64":{"type":"string","maxLength":41943040}},"required":["action","job_id","lease_token","audio_base64"]}],"discriminator":{"propertyName":"action"}}
     PublicApiVmRestart:
       type: object
       additionalProperties: false

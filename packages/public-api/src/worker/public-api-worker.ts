@@ -75,8 +75,9 @@ import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './remote-access/w
 import { canonicalizeRemoteAccessPath } from './remote-access/shell-path-rewrite';
 import { authenticateEmployeeRequest } from './remote-access/employee-task-delegation-auth';
 import { authenticateVmRestartRequest } from './vm-restart-auth';
+import { authenticateMusicRequest, createMusicWorker, type MusicEnv } from './music-worker';
 
-interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
+interface Env extends DatadogMetricsEnv, DatadogLogsEnv, MusicEnv {
   VM_RESTART_STATE?: DurableObjectNamespace;
   USER_OPENED_CHATS?: KVNamespace;
   USER_CHAT_STARS?: DurableObjectNamespace;
@@ -146,6 +147,7 @@ const desktopReleaseApp = createDesktopReleaseWorker(
   createAuthenticatedPublicApiWorkerDependencies()
 );
 const modelsApp = createModelsWorker(createAuthenticatedPublicApiWorkerDependencies());
+const musicApp = createMusicWorker();
 const openedChatApp = createOpenedChatWorker(requireAuth);
 const chatStarApp = createChatStarWorker({ requireAuth, authorizeScope: authorizeChatStarScope });
 const userManagementRootRoutes = userManagementApp.routes;
@@ -353,6 +355,9 @@ const authenticateManagedDeviceRealtimeRequest = async (
 const requireApiAuth = createDefaultDenyAuthMiddleware(
   PARENT_PUBLIC_API_ROUTES,
   async (c, next) => {
+    const music = await authenticateMusicRequest(c as Context);
+    if (music instanceof Response) return music;
+    if (music) { (c as Context).set('musicPrincipal', music); return next(); }
     const recovery = await authenticateVmRestartRequest(c.req.raw);
     if (recovery instanceof Response) return recovery;
     if (recovery) {
@@ -781,6 +786,9 @@ app.post('/api/device-recovery/result', c => c.json({ error: 'Device signature r
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
 app.post('/api/devices/heartbeat', handleDeviceHeartbeat);
 app.route('/api/subdomains', publicSubdomainManagementApp);
+// Music has already passed consolidated auth. Keep its dedicated worker
+// principal out of the human-only service catch-all middleware.
+app.route('/api/users', musicApp);
 app.route('/', userManagementApp);
 app.route('/', pushNotificationManagementApp);
 app.route('/', desktopReleaseApp);
@@ -809,6 +817,7 @@ validatePublicApiRouteSpecCoverage({
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[1],
       routes: [
         ...chatStarApp.routes,
+        ...musicApp.routes,
         ...openedChatApp.routes,
         ...userManagementApiRoutes,
         ...pushNotificationManagementApp.routes,
@@ -1261,3 +1270,5 @@ export class DevicePresenceDurableObject {
 export { RealtimeSessionState } from './realtime-session-state';
 
 export { UserNotificationEventState } from './notification-event-state';
+
+export { MusicJobState } from './music-job-state';
