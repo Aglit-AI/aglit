@@ -5280,7 +5280,8 @@ else:
 print('managed controller LaunchAgent reloaded')
 '''.encode('utf-8')
     supervisor_python(vm_name, [], script, timeout=90)
-    deadline = time.time() + 90
+    # Match the existing cold-controller handoff budget; retain the identity gates.
+    deadline = time.time() + 180
     while time.time() < deadline:
         try:
             after = supervisor_status(vm_name, remote_port).get('supervisor') or {}
@@ -5329,6 +5330,12 @@ payload['ProgramArguments'] = program_args
 payload['WorkingDirectory'] = os.path.expanduser('~')
 environment = dict(payload.get('EnvironmentVariables') or {})
 environment['AGLIT_PUBLIC_API_BASE_URL'] = 'https://console.aglit.ai'
+# Bootstrap precedes controller logging. Use one owned controller trace destination,
+# preserving an operator's explicit diagnostic destination across controller updates.
+environment.setdefault('AGLIT_BOOTSTRAP_LOG_PATH', os.path.join(
+    os.path.expanduser('~/Library/Logs/Aglit AI'),
+    'managed-controller-bootstrap.log',
+))
 environment['AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT'] = os.path.join(
     app_path, 'Contents', 'Resources', 'workspaces'
 )
@@ -10321,6 +10328,12 @@ payload['ProgramArguments'] = program_args
 payload['WorkingDirectory'] = os.path.expanduser('~')
 environment = dict(payload.get('EnvironmentVariables') or {})
 environment['AGLIT_PUBLIC_API_BASE_URL'] = 'https://console.aglit.ai'
+# Bootstrap precedes controller logging. Use one owned controller trace destination,
+# preserving an operator's explicit diagnostic destination across controller updates.
+environment.setdefault('AGLIT_BOOTSTRAP_LOG_PATH', os.path.join(
+    os.path.expanduser('~/Library/Logs/Aglit AI'),
+    'managed-controller-bootstrap.log',
+))
 environment['AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT'] = os.path.join(
     app_path, 'Contents', 'Resources', 'workspaces'
 )
@@ -10556,7 +10569,8 @@ print(json.dumps({'expectedFingerprint': expected_fingerprint}))
 '''.encode('utf-8')
     result = supervisor_python(vm_name, [], script, timeout=90)
     expected_fingerprint = json.loads(result.stdout.decode('utf-8'))['expectedFingerprint']
-    deadline = time.time() + 90
+    # Match the existing cold-controller handoff budget; retain the identity gates.
+    deadline = time.time() + 180
     while time.time() < deadline:
         try:
             after = supervisor_status(vm_name, remote_port).get('supervisor') or {}
