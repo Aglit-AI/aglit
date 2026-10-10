@@ -23,6 +23,7 @@ export function useRemoteAuthRecoveryAction(options: {
   hasOAuthCallbackFailed: boolean;
   openNormalSignIn: () => void;
   runAuthCheck: () => Promise<void>;
+  resetAuthFailure: () => void;
   setIsInitializing: (value: boolean) => void;
   setIsRemoteScopeSwitching: (value: boolean) => void;
 }): { onRetry: () => void; retryLabel: string } {
@@ -30,6 +31,7 @@ export function useRemoteAuthRecoveryAction(options: {
     hasOAuthCallbackFailed,
     openNormalSignIn,
     runAuthCheck,
+    resetAuthFailure,
     setIsInitializing,
     setIsRemoteScopeSwitching,
   } = options;
@@ -40,11 +42,13 @@ export function useRemoteAuthRecoveryAction(options: {
     }
     setIsInitializing(true);
     setIsRemoteScopeSwitching(false);
+    resetAuthFailure();
     void runAuthCheck();
   }, [
     hasOAuthCallbackFailed,
     openNormalSignIn,
     runAuthCheck,
+    resetAuthFailure,
     setIsInitializing,
     setIsRemoteScopeSwitching,
   ]);

@@ -12,6 +12,8 @@ On iOS and Android, the native shell owns an active call's microphone, durable t
 
 ## Validation
 
+Email sign-in replaces the public-session cookie restored by the mobile shell and notifies the native session owner before navigating to the authenticated app. Otherwise, an expired native snapshot can override the new sign-in cookie during remote bootstrap. Retry connection clears the cached missing-auth result and device-list cache before checking the server again; automatic bootstrap still avoids repeated requests with known missing authentication. A failed OAuth callback continues to require normal sign-in.
+
 Record the actual authenticated new-chat surface: Speak, a silent interval, Cancel, Speak again, a nonempty spoken utterance, the send transition, and audible assistant output. Verify that silence/cancel creates no chat and that the nonempty transcript creates one chat and one user turn. Repeat on the shared mobile surface where microphone permissions and lifecycle differ.
 
 For latency, correlate runtime timestamps and the recording for speech end, final transcript, durable submit, first model output, and first audible speech. Separate transcription, dispatch/model startup, and audio delivery; do not infer microphone or audible-output latency from text injection or mocked tests. Existing focused composer and voice service tests cover cancellation, duplicate finals, sessionless isolation, and prohibited dispatch, but do not replace live acceptance.

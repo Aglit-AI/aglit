@@ -138,20 +138,40 @@ export const clearPinnedRemoteDeviceId = (): void =>
 export const setRemoteUserEmail = (value: string): void =>
   writeStoredValue(REMOTE_USER_EMAIL_STORAGE_KEY, '__AGLIT_REMOTE_USER_EMAIL__', value, 'user email');
 
-export const setPublicChatAuthSessionId = (value: string): void =>
+export const setPublicChatAuthSessionId = (value: string): void => {
+  if (typeof window === 'undefined' || !value.trim()) {
+    return;
+  }
   writeStoredValue(
     PUBLIC_CHAT_AUTH_SESSION_STORAGE_KEY,
     '__AGLIT_PUBLIC_CHAT_AUTH_SESSION_ID__',
     value,
     'public chat session id'
   );
+  // Remote bootstrap prefers this cookie over aglit_session_id. Replace the
+  // native restore snapshot when a new login establishes a signed session.
+  const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+  document.cookie = `aglit_public_chat_session=${encodeURIComponent(value.trim())}; path=/; SameSite=Lax${secure}`;
+  try {
+    const bridge = (window as Window & {
+      ReactNativeWebView?: { postMessage?: (message: string) => void };
+    }).ReactNativeWebView;
+    bridge?.postMessage?.(JSON.stringify({ type: 'publicAuthSessionId', sessionId: value.trim() }));
+  } catch {
+    // Browser login remains usable if the native bridge is unavailable.
+  }
+};
 
-export const clearPublicChatAuthSessionId = (): void =>
+export const clearPublicChatAuthSessionId = (): void => {
   clearStoredValue(
     PUBLIC_CHAT_AUTH_SESSION_STORAGE_KEY,
     '__AGLIT_PUBLIC_CHAT_AUTH_SESSION_ID__',
     'public chat session id'
   );
+  if (typeof document !== 'undefined') {
+    document.cookie = 'aglit_public_chat_session=; path=/; Max-Age=0; SameSite=Lax';
+  }
+};
 
 export const setPublicChatSessionOwnerToken = (sessionId: string, token: string): void => {
   if (typeof window === 'undefined') {

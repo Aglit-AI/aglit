@@ -48,6 +48,7 @@ import { useStartupSplash } from '../hooks/useStartupSplash';
 import { useWebPushNotifications } from '../hooks/useWebPushNotifications';
 import { useTypedTranslation } from '../i18n';
 import { webPublicApiClient } from '../lib/publicApiClient';
+import { setPublicChatAuthSessionId } from '../utils/remoteSessionStorage';
 import { trackEvent } from '../utils/analytics';
 import {
   buildAuthenticatedAppRootPath,
@@ -2530,6 +2531,8 @@ function MarketingHomePage() {
           email: normalizedEmail,
           code: normalizedCode,
         });
+
+        setPublicChatAuthSessionId(data.sessionId);
 
         writeCurrentOriginSessionCookies({
           sessionId: data.sessionId,
