@@ -22,6 +22,8 @@ param(
   [string]$CodexSignedProxyJsBase64 = '',
   [string]$CodexSetupConfigPath = '',
   [switch]$UnpackedRuntimeOnly,
+  [switch]$FullAppBundle,
+  [string]$FullAppReceiptSha256 = '',
   [switch]$AllowDisruptiveCutover,
   [int]$LaunchWaitSeconds = 45,
   [ValidateRange(5, 900)]
@@ -29,6 +31,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($FullAppBundle -and ($UnpackedRuntimeOnly -or $FullAppReceiptSha256 -cnotmatch '^[a-f0-9]{64}$' -or $RepairPackageSource)) { throw 'FullAppBundle requires its exact receipt hash, no runtime-only mode and no repair payload.' }
 $script:ManagedInstallStartedAt = Get-Date
 
 if (
@@ -925,6 +928,8 @@ $guestInstallPayloadJson = [ordered]@{
   repairCopyMethod = $repairCopyMethod
   hostSourceIsDirectory = $hostSourceIsDirectory
   unpackedRuntimeOnly = [bool]$UnpackedRuntimeOnly
+  fullAppBundle = [bool]$FullAppBundle
+  fullAppReceiptSha256 = $FullAppReceiptSha256
   staleManagedArtifactPaths = $guestStaleManagedArtifactPaths
   allowDisruptiveCutover = [bool]$AllowDisruptiveCutover
   resultPath = $guestInstallResultTemp
@@ -972,6 +977,12 @@ try {
   }
   $hostSourceIsDirectory = [bool]$payload.hostSourceIsDirectory
   $unpackedRuntimeOnly = [bool]$payload.unpackedRuntimeOnly
+  if ($payload.PSObject.Properties['fullAppBundle'] -and $payload.fullAppBundle -isnot [bool]) {
+    throw 'fullAppBundle must be a boolean.'
+  }
+  $fullAppBundle = $payload.fullAppBundle -is [bool] -and $payload.fullAppBundle
+  $completeAppPayloadRoot = $null
+  $fullAppReceiptSha256 = [string]$payload.fullAppReceiptSha256
   $staleManagedArtifactPaths = @($payload.staleManagedArtifactPaths | ForEach-Object { [string]$_ })
   $allowDisruptiveCutover = [bool]$payload.allowDisruptiveCutover
   $managedDeviceId = [string]$payload.managedDeviceId
@@ -1619,6 +1630,9 @@ try {
   }
   $useGenerationPromotion = $supervisorStatus.success -eq $true -and
     $supervisorStatus.supervisor.capabilities.activeWorkCutoverContinuityVersion -ge 2
+  if ($fullAppBundle -and (-not $useGenerationPromotion -or $unpackedRuntimeOnly)) {
+    throw 'Full-app upgrade requires the managed generation supervisor and cannot use runtime-only mode.'
+  }
   if (-not $useGenerationPromotion -and -not $allowDisruptiveCutover) {
     throw 'Windows requires its one-time supervisor bootstrap with native archive staging before noninterrupting updates. Serving processes were preserved.'
   }
@@ -3225,6 +3239,69 @@ const path = require('path');
     }
   }
 
+  function Assert-ManagedCompleteWindowsAppPayload {
+    param([string]$Root, [string]$ExpectedReceiptSha256)
+    $receiptPath = Join-Path $Root 'managed-full-windows-app.json'
+    if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf) -or
+        (Get-Item -LiteralPath $receiptPath).Length -gt 16777216) { throw 'Complete Windows app receipt is missing or oversized.' }
+    if ($ExpectedReceiptSha256 -cnotmatch '^[a-f0-9]{64}$' -or
+        (Get-FileHash -LiteralPath $receiptPath -Algorithm SHA256).Hash -ine $ExpectedReceiptSha256) { throw 'Complete Windows app receipt does not match the requested artifact.' }
+    $receipt = Get-Content -LiteralPath $receiptPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($receipt.version -ne 1 -or $receipt.platform -cne 'win32' -or $receipt.arch -cne 'x64' -or
+        $receipt.executable -cne 'Aglit AI.exe' -or $receipt.gitCommit -cnotmatch '^[a-f0-9]{40}$' -or
+        $receipt.fingerprint -cnotmatch '^[a-f0-9]{64}$' -or [string]::IsNullOrWhiteSpace($receipt.buildId) -or
+        @($receipt.files).Count -eq 0 -or @($receipt.files).Count -gt 50000) { throw 'Invalid complete Windows app receipt.' }
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($file in $receipt.files) {
+      $relative = [string]$file.path
+      if ($relative -match '(^/|[\\:]|(^|/)\.{1,2}(/|$)|//)' -or [string]::IsNullOrWhiteSpace($relative) -or
+          $relative -eq 'managed-full-windows-app.json' -or -not $seen.Add($relative) -or
+          $file.sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+          -not ($file.size -is [int] -or $file.size -is [long]) -or $file.size -lt 0) {
+        throw 'Unsafe or duplicate complete Windows app file record.'
+      }
+    }
+    $queue = New-Object 'System.Collections.Generic.Queue[string]'
+    $queue.Enqueue($Root); $actualCount = 0; $entryCount = 0
+    while ($queue.Count) {
+      foreach ($item in @(Get-ChildItem -LiteralPath $queue.Dequeue() -Force -ErrorAction Stop)) {
+        $entryCount++
+        if ($entryCount -gt 100000 -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+          throw 'Complete Windows app contains links or exceeds the bounded inventory.'
+        }
+        if ($item.PSIsContainer) { $queue.Enqueue($item.FullName); continue }
+        if ($item.FullName -ieq $receiptPath) { continue }
+        $relative = $item.FullName.Substring($Root.TrimEnd('\','/').Length + 1).Replace('\','/')
+        if (-not $seen.Contains($relative)) { throw 'Complete Windows app contains an unrecorded file.' }
+        $actualCount++
+      }
+    }
+    if ($actualCount -ne $seen.Count) { throw 'Complete Windows app file inventory is incomplete.' }
+    foreach ($file in $receipt.files) {
+      $item = Get-Item -LiteralPath (Join-Path $Root $file.path) -ErrorAction Stop
+      if ($item.PSIsContainer -or $item.Length -ne $file.size -or
+          (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash -ine $file.sha256) {
+        throw 'Complete Windows app bytes do not match their receipt.'
+      }
+    }
+    foreach ($required in @('Aglit AI.exe','chrome_elf.dll','ffmpeg.dll','icudtl.dat','resources.pak',
+      'd3dcompiler_47.dll','libEGL.dll','libGLESv2.dll','v8_context_snapshot.bin',
+      'chrome_100_percent.pak','chrome_200_percent.pak','locales/en-US.pak',
+      'resources/app.asar','resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json',
+      'resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js',
+      'resources/app.asar.unpacked/dist-electron/runtime/node.exe')) {
+      if (-not $seen.Contains($required) -or (Get-Item -LiteralPath (Join-Path $Root $required)).Length -le 0) {
+        throw 'Complete Windows app is missing a required native/runtime file.'
+      }
+    }
+    $build = Get-Content -LiteralPath (Join-Path $Root 'resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json') -Raw | ConvertFrom-Json
+    if ($build.dirty -isnot [bool] -or $build.dirty -ne $false -or $build.gitCommit -cne $receipt.gitCommit -or
+        $build.buildId -cne $receipt.buildId -or $build.fingerprint -cne $receipt.fingerprint) {
+      throw 'Complete Windows app build identity does not match its receipt.'
+    }
+    return $receipt
+  }
+
   function Install-ManagedFullResourcesPayload {
     param(
       [string]$PayloadRoot
@@ -3389,7 +3466,7 @@ const path = require('path');
     }
     New-Item -ItemType Directory -Path $stagedResourcesDir -ErrorAction Stop | Out-Null
     $baselineResourcesDir = Join-Path $generationBaselineRoot 'resources'
-    if (Test-Path -LiteralPath $baselineResourcesDir) {
+    if (-not $fullAppBundle -and (Test-Path -LiteralPath $baselineResourcesDir)) {
       & robocopy.exe $baselineResourcesDir $stagedResourcesDir /E /XJ /MT:8 /R:2 /W:2 /NFL /NDL /NJH /NJS /NC /NS /XD 'resources.managed-failed' 'resources.managed-previous-*' | Out-Null
       if ($LASTEXITCODE -gt 7) {
         throw "Failed to stage existing Windows resources (robocopy $LASTEXITCODE); live installation unchanged. stage=$stagedResourcesDir"
@@ -3424,11 +3501,36 @@ const path = require('path');
 
   $earlyRepairArchivePresent = -not [string]::IsNullOrWhiteSpace($repairTempPath) -and (Test-Path -LiteralPath $repairTempPath -PathType Leaf)
   $guestStepStartedAt = Get-Date
-  Install-ManagedRootNodeModulesRepairPayload -RepairArchivePath $repairTempPath
+  if (-not $fullAppBundle) { Install-ManagedRootNodeModulesRepairPayload -RepairArchivePath $repairTempPath }
   Add-GuestTiming -Name 'apply-root-package-repair-before-delta-assert' -StartedAt $guestStepStartedAt -Details "present=$earlyRepairArchivePresent"
 
   $guestStepStartedAt = Get-Date
-  if ($hostSourceIsDirectory) {
+  if ($fullAppBundle) {
+    $completeAppPayloadRoot = "$tempPath.full-app"
+    if (Test-Path -LiteralPath $completeAppPayloadRoot) { throw 'Complete Windows app stage already exists.' }
+    # Validate archive paths before extracting; only our own bounded full bundle is accepted.
+    $members = @(& tar.exe -tf $tempPath)
+    if ($LASTEXITCODE -ne 0 -or $members.Count -gt 100000 -or $members.Count -eq 0) { throw 'Invalid complete Windows app archive.' }
+    foreach ($member in $members) {
+      if ($member -match '(^/|[\\:]|(^|/)\.\.(/|$))') { throw 'Unsafe complete Windows app archive path.' }
+    }
+    $details = @(& tar.exe -tvf $tempPath)
+    if ($LASTEXITCODE -ne 0 -or $details.Count -ne $members.Count) { throw 'Unable to verify complete Windows archive entry types.' }
+    foreach ($detail in $details) {
+      if ($detail -cnotmatch '^[-d]' -or $detail -match ' link to | -> ') { throw 'Complete Windows archive cannot contain links or special entries.' }
+    }
+    New-Item -ItemType Directory -Path $completeAppPayloadRoot -ErrorAction Stop | Out-Null
+    & tar.exe -xf $tempPath -C $completeAppPayloadRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Complete Windows app extraction failed; serving runtime preserved.' }
+    $completeReceipt = Assert-ManagedCompleteWindowsAppPayload -Root $completeAppPayloadRoot -ExpectedReceiptSha256 $fullAppReceiptSha256
+    # Full mode does not preserve or repair native modules from an older generation.
+    Remove-Item -LiteralPath $stagedResourcesDir -Recurse -Force -ErrorAction Stop
+    [IO.Directory]::Move((Join-Path $completeAppPayloadRoot 'resources'), $stagedResourcesDir)
+    $destPath = Join-Path $stagedResourcesDir 'app.asar'
+    $appRuntimeRoot = Join-Path $stagedResourcesDir 'app.asar.unpacked'
+    $destUnpackedDistElectron = Join-Path $appRuntimeRoot 'dist-electron'
+    Remove-Item -LiteralPath $tempPath -Force
+  } elseif ($hostSourceIsDirectory) {
     if ($unpackedRuntimeOnly) {
       $incomingRuntimeRoot = $null
       foreach ($candidate in @(
@@ -3607,11 +3709,11 @@ const path = require('path');
 
   $repairArchivePresent = -not [string]::IsNullOrWhiteSpace($repairTempPath) -and (Test-Path -LiteralPath $repairTempPath -PathType Leaf)
   $guestStepStartedAt = Get-Date
-  Install-ManagedRootNodeModulesRepairPayload -RepairArchivePath $repairTempPath
+  if (-not $fullAppBundle) { Install-ManagedRootNodeModulesRepairPayload -RepairArchivePath $repairTempPath }
   Add-GuestTiming -Name 'apply-root-package-repair' -StartedAt $guestStepStartedAt -Details "present=$repairArchivePresent"
 
   $guestStepStartedAt = Get-Date
-  $peerRuntimeRepairApplied = Repair-ManagedWindowsRuntimeBaselineFromPeerInstall
+  $peerRuntimeRepairApplied = if ($fullAppBundle) { $false } else { Repair-ManagedWindowsRuntimeBaselineFromPeerInstall }
   Add-GuestTiming -Name 'repair-runtime-packages-from-peer-install' -StartedAt $guestStepStartedAt -Details "applied=$peerRuntimeRepairApplied"
 
   $guestStepStartedAt = Get-Date
@@ -3652,10 +3754,27 @@ const path = require('path');
       # Legacy provider homes and Git metadata belong to the baseline/user-data root,
       # never to a disposable application generation.
       $excludedResources += @('.codex', '.codex-home', 'codex-home', 'codex-proxy-home', '.git') | ForEach-Object { Join-Path $generationBaselineRoot $_ }
-      & robocopy.exe $generationBaselineRoot $generationStage /E /XJ /MT:8 /R:2 /W:2 /NFL /NDL /NJH /NJS /NC /NS /XD $excludedResources /XF "$liveResourcesDir.managed-install.lock" | Out-Null
+      $outerBundleRoot = if ($fullAppBundle) { $completeAppPayloadRoot } else { $generationBaselineRoot }
+      & robocopy.exe $outerBundleRoot $generationStage /E /XJ /MT:8 /R:2 /W:2 /NFL /NDL /NJH /NJS /NC /NS /XD $excludedResources /XF "$liveResourcesDir.managed-install.lock" 'managed-full-windows-app.json' | Out-Null
       if ($LASTEXITCODE -gt 7) { throw "Failed to stage the Windows executable and DLLs (robocopy $LASTEXITCODE); serving runtime preserved." }
       [System.IO.Directory]::Move($stagedResourcesDir, (Join-Path $generationStage 'resources'))
-      $candidateExe = Join-Path $generationStage (Split-Path -Leaf $exePath)
+      if ($fullAppBundle) {
+        # Extraction can retain the provisioning account's ACLs. Grant only the
+        # interactive runtime user read/execute access to this private candidate.
+        & icacls.exe $generationStage /grant "${runtimeUserName}:(OI)(CI)(RX)" /T /C /Q | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to grant runtime access to the complete Windows candidate.' }
+        foreach ($file in $completeReceipt.files) {
+          if ($file.path.StartsWith('resources/', [StringComparison]::OrdinalIgnoreCase)) { continue }
+          $copied = Get-Item -LiteralPath (Join-Path $generationStage $file.path) -ErrorAction Stop
+          if ($copied.Length -ne $file.size -or
+              (Get-FileHash -LiteralPath $copied.FullName -Algorithm SHA256).Hash -ine $file.sha256) {
+            throw 'Staged Windows native shell does not match the incoming full bundle; serving runtime preserved.'
+          }
+        }
+        Remove-Item -LiteralPath $completeAppPayloadRoot -Recurse -Force -ErrorAction Stop
+        $completeAppPayloadRoot = $null
+      }
+      $candidateExe = Join-Path $generationStage $(if ($fullAppBundle) { $completeReceipt.executable } else { Split-Path -Leaf $exePath })
       $candidateBuildPath = Join-Path $generationStage 'resources\app.asar.unpacked\dist-electron\desktop-app\build-info.json'
       $candidateBuild = Get-Content -LiteralPath $candidateBuildPath -Raw | ConvertFrom-Json
       if ([string]$candidateBuild.supervisorFingerprint -cne [string]$supervisorStatus.supervisor.process.buildInfo.supervisorFingerprint) {

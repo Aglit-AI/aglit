@@ -11746,8 +11746,8 @@ async function main() {
           } else {
             log('Would build managed fast-path artifacts and prepare reusable managed payloads');
           }
-        } else if (rolloutHosts.every(host => host.platform === 'linux')) {
-          log('Would reuse the configured managed Linux AppImage');
+        } else if (!rolloutHosts.some(host => host.platform === 'mac')) {
+          log('Would verify configured complete native bundles for the requested platforms');
         } else {
           log('Would package or reuse the managed macOS app bundle (--mac --dir)');
         }
@@ -11786,13 +11786,14 @@ async function main() {
               skipChecks,
             });
       } else {
-        if (rolloutHosts.some(host => host.platform === 'win')) {
-          throw new Error(
-            'Full managed rollout fallback is not implemented for Windows hosts from this entrypoint. ' +
-              'Seed a Windows fast-path baseline and use delta-eligible changes, or deploy a full Windows bundle separately.'
-          );
-        }
-        if (rolloutHosts.every(host => host.platform === 'linux')) {
+        const windowsFullPayload = rolloutHosts.some(host => host.platform === 'win')
+          ? require('../../../scripts/deploy/managed-windows-full-bundle.cjs').prepareManagedWindowsFullBundle(
+              normalizeOptionalString(process.env.AGLIT_MANAGED_WINDOWS_FULL_APP_PATH) ||
+                path.join(getReleaseDir(), 'win-unpacked'),
+              normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION) || getCurrentCommitSha()
+            )
+          : null;
+        if (!rolloutHosts.some(host => host.platform === 'mac')) {
           payloadsByPlatform = {};
         } else {
           const reusedBundle =
@@ -11834,6 +11835,7 @@ async function main() {
             },
           };
         }
+        if (windowsFullPayload) payloadsByPlatform.win = windowsFullPayload;
       }
       payloadsByPlatform = addManagedLinuxPayloadIfNeeded({
         payloadsByPlatform,
