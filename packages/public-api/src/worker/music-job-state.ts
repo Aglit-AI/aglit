@@ -1,3 +1,4 @@
+import { MUSIC_FORMATS, validMusicAsset } from './music-asset';
 import type { DurableObjectState, R2Bucket } from '@cloudflare/workers-types';
 
 type Job = { job_id: string; status: string; request: Record<string, any>; created_at: string; result?: unknown; error?: string };
@@ -11,6 +12,7 @@ export class MusicJobState {
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, idem TEXT UNIQUE NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL, lease TEXT, lease_until INTEGER, data TEXT NOT NULL)`);
     ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS music_queue ON jobs(status,created)`);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS assets (id TEXT PRIMARY KEY, job TEXT, created INTEGER NOT NULL)`);
+    if (!ctx.storage.sql.exec('PRAGMA table_info(assets)').toArray().some(r=>r.name==='format')) ctx.storage.sql.exec("ALTER TABLE assets ADD COLUMN format TEXT NOT NULL DEFAULT 'wav'");
     ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS music_asset_age ON assets(created)`);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS nonces (id TEXT PRIMARY KEY, expires INTEGER NOT NULL)`);
   }
@@ -33,7 +35,7 @@ export class MusicJobState {
         sql.exec('UPDATE jobs SET status=?,data=? WHERE id=?', job.status, JSON.stringify(job), row.id);
       }
       if (v.action === 'claim' && worker) await this.ctx.storage.put('worker_last_seen',now);
-      if (v.action === 'capabilities') return Response.json({ worker_last_seen: await this.ctx.storage.get('worker_last_seen') ?? null,  actions: ['import_audio','separate','transcribe_lyrics','replace_lyrics','get_job','cancel_job','get_asset'], models: { separate: 'htdemucs', transcribe_lyrics: 'faster-whisper-small.en', replace_lyrics: 'AuK' }, max_edit_seconds: 12, score: { available: false, reason: 'Score transcription/rendering adapters are not installed.' }, generation: { available: false, existing_tool: 'custom_web_suno' } });
+      if (v.action === 'capabilities') return Response.json({worker_last_seen:await this.ctx.storage.get('worker_last_seen')??null, actions:['import_audio','import_score','separate','transcribe_lyrics','replace_lyrics','transcribe_notes','transcribe_score','render_score','generate_song','get_job','cancel_job','get_asset'],models:{separate:'htdemucs',transcribe_lyrics:'faster-whisper-small.en',replace_lyrics:'AuK',transcribe_notes:'Basic Pitch',transcribe_score:'Audiveris',render_score:'Verovio',generate_song:'YuE2'},max_edit_seconds:12,score:{available:true,requires_review:true},generation:{available:true,provider:'YuE2',cancellation:'Fences the lease and stops the owned GPU process at its next heartbeat.',requires_listening_review:true}});
       if (v.action === 'claim' && worker) {
         if (rows('SELECT id FROM jobs WHERE status=? LIMIT 1', 'running').length) return Response.json({ job: null });
         const row = rows('SELECT * FROM jobs WHERE status=? ORDER BY created LIMIT 1', 'queued')[0];
@@ -55,7 +57,7 @@ export class MusicJobState {
         const refs = v.result?.asset_ids;
         if (v.action === 'complete' && (!Array.isArray(refs) || refs.some((id: unknown) => typeof id !== 'string' || !rows('SELECT id FROM assets WHERE id=? AND job=?', id, v.job_id).length))) return bad('Invalid output assets', 400);
         job.status = v.action === 'complete' ? 'completed' : 'failed';
-        if (v.action === 'complete') job.result = v.result; else job.error = v.error;
+        if (job.status === 'completed') job.result = v.result; else job.error = v.error;
         sql.exec('UPDATE jobs SET status=?,data=? WHERE id=?', job.status, JSON.stringify(job), v.job_id);
         return Response.json(job);
       }
@@ -69,28 +71,28 @@ export class MusicJobState {
       if (v.action === 'get_asset') {
         if (!rows('SELECT id FROM assets WHERE id=?', v.asset_id).length) return bad('Asset not found', 404);
         if (worker && v.asset_id !== job?.request.asset_id) return bad('Asset outside leased input', 403);
+        const format=rows('SELECT format FROM assets WHERE id=?',v.asset_id)[0].format;
         const object = await this.env.AGLIT_ARTIFACTS?.get(`music/${this.ctx.id.toString()}/${v.asset_id}`);
         if (!object) return bad('Asset unavailable', 404);
         const bytes = new Uint8Array(await object.arrayBuffer());
         let binary = ''; for (let i=0;i<bytes.length;i+=8192) binary += String.fromCharCode(...bytes.subarray(i,i+8192));
-        return Response.json({ asset_id: v.asset_id, audio_base64: btoa(binary) });
+        return Response.json({asset_id:v.asset_id,format,...MUSIC_FORMATS[format],...(format==='wav'?{audio_base64:btoa(binary)}:{data_base64:btoa(binary)})});
       }
-      if (v.action === 'import_audio' || (v.action === 'put_asset' && worker)) {
+      if (v.action === 'import_audio' || v.action === 'import_score' || (v.action === 'put_asset' && worker)) {
         if (!this.env.AGLIT_ARTIFACTS) return bad('Asset storage unavailable', 503);
-        if (!/^[A-Za-z0-9+/]+={0,2}$/.test(v.audio_base64) || v.audio_base64.length % 4) return bad('Invalid base64', 400);
-        const binary = atob(v.audio_base64); const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
-        if (bytes.length > 30 * 1024 * 1024 || bytes.length < 44) return bad('Audio size invalid', 400);
-        if (String.fromCharCode(...bytes.subarray(0,4)) !== 'RIFF' || String.fromCharCode(...bytes.subarray(8,12)) !== 'WAVE') return bad('Import PCM/float WAV audio; convert compressed sources first.',400);
-        // Worker decoders validate duration and finite samples before model execution.
+        const encoded=v.audio_base64??v.data_base64; const format=v.format??'wav';
+        if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) || encoded.length % 4) return bad('Invalid base64', 400);
+        const binary = atob(encoded); const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
+        try {if (!validMusicAsset(bytes,format,worker)) return bad('Invalid asset format or size',400);} catch {return bad('Invalid asset encoding',400);}
         const id = crypto.randomUUID();
         await this.env.AGLIT_ARTIFACTS.put(`music/${this.ctx.id.toString()}/${id}`, bytes);
-        sql.exec('INSERT INTO assets VALUES (?,?,?)', id, worker ? v.job_id : null, now);
-        return Response.json({ asset_id: id });
+        sql.exec('INSERT INTO assets (id,job,created,format) VALUES (?,?,?,?)', id, worker ? v.job_id : null, now,format);
+        return Response.json({asset_id:id,format,...MUSIC_FORMATS[format]});
       }
-      if (['separate','transcribe_lyrics','replace_lyrics'].includes(v.action) && !worker) {
+      if (['separate','transcribe_lyrics','replace_lyrics','transcribe_notes','transcribe_score','render_score','generate_song'].includes(v.action) && !worker) {
         const prior = rows('SELECT data FROM jobs WHERE idem=?', v.idempotency_key)[0];
         if (prior) { const saved: Job = JSON.parse(prior.data); return canonical(saved.request) === canonical(v) ? Response.json(saved) : bad('Idempotency key already used for another request'); }
-        if (!rows('SELECT id FROM assets WHERE id=?', v.asset_id).length) return bad('Asset not found', 404);
+        if (v.action !== 'generate_song' && !rows('SELECT id FROM assets WHERE id=?', v.asset_id).length) return bad('Asset not found', 404);
         if (rows('SELECT COUNT(*) AS n FROM jobs WHERE status IN (?,?)', 'queued','running')[0].n >= 20) return bad('Queue limit reached', 429);
         const next: Job = { job_id: crypto.randomUUID(), status: 'queued', request: v, created_at: new Date(now).toISOString() };
         sql.exec('INSERT INTO jobs (id,idem,status,created,data) VALUES (?,?,?,?,?)', next.job_id,v.idempotency_key,next.status,now,JSON.stringify(next));

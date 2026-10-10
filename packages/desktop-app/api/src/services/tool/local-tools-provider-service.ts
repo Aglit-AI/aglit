@@ -3102,7 +3102,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           const MIN_CUSTOM_TOOL_TIMEOUT_MS = 60000; // 1 minute (align with TerminalService default)
           const isMeshyTool = execution.name === 'custom_web_meshy_ai';
           const isMediaWebGenTool =
-            execution.name === 'custom_web_suno' ||
             execution.name === 'custom_web_grok' ||
             execution.name === 'custom_web_chatgpt';
           // Some web-automation tools legitimately need longer (generation queues, large downloads).

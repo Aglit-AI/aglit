@@ -1087,12 +1087,12 @@ ${aglitModelProviderConfig}`;
       ).trim() || '49118';
     const isSupervisedGeneration = process.env.AGLIT_SUPERVISED_GENERATION === '1';
     const unsupervisedRuntimeBaseUrl = `http://127.0.0.1:${serverPort}`;
-    // An unsupervised source-dev API owns the provider process it launches. Do not let an
+    // An unsupervised API owns the provider process it launches, including a bundled Windows host. Do not let an
     // inherited packaged-supervisor default silently move that provider's MCP traffic to a
     // different runtime/userData tree. Supervised generations intentionally use the stable
     // controller because it owns promotion and draining.
     const localSdkHttpBaseUrl =
-      !isSupervisedGeneration && serverPort !== '49117'
+      !isSupervisedGeneration
         ? unsupervisedRuntimeBaseUrl
         : process.env.AGLIT_SDK_HTTP_BASE_URL?.trim() || `http://127.0.0.1:${stableSupervisorPort}`;
 

@@ -12,7 +12,7 @@ Validation:
 
 - Run `pnpm run check:action-tools` after generation to confirm action coverage against each `spec.openapi.json`.
 
-MCP compatibility for AI web tools (`custom_web_chatgpt`, `custom_web_gemini`, `custom_web_grok`, `custom_web_suno`):
+MCP compatibility for AI web tools (`custom_web_chatgpt`, `custom_web_gemini`, `custom_web_grok`):
 
 - Keep runtime schemas flat for MCP/tool-calling reliability.
 - Input schema must stay: `action`, `prompt`, `fileAssetPaths`, `tabId`.

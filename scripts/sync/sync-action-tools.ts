@@ -42,7 +42,6 @@ const MCP_FLAT_MINIMAL_TOOL_IDS = new Set([
   'custom_web_chatgpt',
   'custom_web_gemini',
   'custom_web_grok',
-  'custom_web_suno',
 ]);
 
 type ToolPackage = {

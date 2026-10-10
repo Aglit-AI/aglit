@@ -254569,118 +254569,6 @@ export interface RokuDevice {
   serial?: string;
 }
 
-export interface SunoToolInput {
-  /** Required API/proxy action to perform on Suno. All actions use the signed Aglit 3P API proxy; no browser automation is used. */
-  action:
-    | 'api_check_billing'
-    | 'api_list_songs'
-    | 'api_get_clip'
-    | 'api_proxy_request'
-    | 'api_generate_lyrics'
-    | 'api_upload_audio'
-    | 'api_generate_song'
-    | 'api_generate_from_audio'
-    | 'api_cover_song'
-    | 'api_extend_song';
-  /** Prompt text, lyrics fallback, or lyrics generation prompt depending on action. */
-  prompt?: string;
-  /** Lyrics for song generation or upload metadata. */
-  lyrics?: string;
-  /** Style or tags for the song. */
-  style?: string;
-  /** Style tags alias. */
-  tags?: string;
-  /** Negative style tags. */
-  negativeTags?: string;
-  /** Optional song title. */
-  title?: string;
-  /** Suno model identifier. Defaults to chirp-v4-5. */
-  model?: string;
-  /** Whether to generate an instrumental track. */
-  instrumental?: boolean;
-  /** Result limit for api_list_songs. */
-  limit?: number;
-  /** Alias for list result limit. */
-  maxResults?: number;
-  /** Whether to poll generated clip IDs after submission. */
-  waitForResult?: boolean;
-  /** Optional wait or poll budget in milliseconds. */
-  waitMs?: number;
-  /** Local audio file path to upload and use as an audio condition. */
-  audioPath?: string;
-  /** Alias for audioPath. */
-  audioFilePath?: string;
-  /** Alias for audioPath. */
-  audioInputPath?: string;
-  /** Alias for one or more local audio paths; the first path is used. */
-  audioPaths?: string[];
-  /** Alias for one or more local audio paths; the first path is used. */
-  audioFilePaths?: string[];
-  /** Alias for one or more local audio paths; the first path is used. */
-  audioInputPaths?: string[];
-  /** Generic local file path alias; the first path is used for audio upload. */
-  fileAssetPaths?: string[];
-  /** Existing Suno clip ID to use as the audio condition without uploading. */
-  audioClipId?: string;
-  /** Existing Suno clip ID to use for cover-style generation. */
-  coverClipId?: string;
-  /** Existing Suno clip ID to extend. */
-  continueClipId?: string;
-  /** How to use the uploaded/existing audio clip. Defaults to cover. */
-  audioCondition?: 'cover' | 'extend';
-  /** Optional start time for the audio condition. */
-  audioStartSeconds?: number;
-  /** Optional end time for cover-style audio condition. */
-  audioEndSeconds?: number;
-  /** Alias for audioStartSeconds. */
-  startSeconds?: number;
-  /** Alias for audioEndSeconds. */
-  endSeconds?: number;
-  /** Optional continue time for extend-style audio condition. */
-  continueAt?: number;
-  /** Suno upload_type. Defaults to file_upload. */
-  uploadType?: string;
-  /** Suno clip ID for api_get_clip. */
-  clipId?: string;
-  /** Alias for clipId. */
-  songId?: string;
-  /** Prompt for api_generate_lyrics. */
-  lyricsPrompt?: string;
-  /** Optional upload filename override. */
-  fileName?: string;
-  /** Optional upload MIME type override. */
-  mimeType?: string;
-  /** For api_upload_audio, initialize a Suno clip after upload. Defaults to true. */
-  initializeClip?: boolean;
-  /** For api_proxy_request, upstream method. Defaults to GET. */
-  method?: 'GET' | 'POST';
-  /** For api_proxy_request, allowed Suno upstream path starting with /api/. */
-  path?: string;
-  /** For api_proxy_request POST, JSON body. */
-  body?: Record<string, unknown>;
-  /** For api_proxy_request, query string parameters. */
-  query?: Record<string, unknown>;
-}
-
-export interface SunoToolOutput {
-  success?: boolean;
-  action?: string;
-  appId?: string;
-  source?: string;
-  response?: string;
-  attachments?: string[];
-  clipIds?: string[];
-  clipId?: string;
-  uploadId?: string;
-  audioClipId?: string;
-  audioUpload?: Record<string, unknown>;
-  songs?: Record<string, unknown>[];
-  summary?: Record<string, unknown>;
-  data?: Record<string, unknown>;
-  feed?: Record<string, unknown>;
-  error?: string;
-}
-
 export interface ThreadsToolInput {
   /** Action to perform on Threads. */
   action: 'check_login' | 'meta_login_assist' | 'list_posts' | 'create_post';
@@ -256019,10 +255907,6 @@ export type CustomWebSlackToolResponse = SlackToolOutput;
 export type CustomWebSmarttvCrunchyrollToolRequest = SmartTvCrunchyrollToolInput;
 
 export type CustomWebSmarttvCrunchyrollToolResponse = SmartTvCrunchyrollToolOutput;
-
-export type CustomWebSunoToolRequest = SunoToolInput;
-
-export type CustomWebSunoToolResponse = SunoToolOutput;
 
 export type CustomWebThreadsToolRequest = ThreadsToolInput;
 

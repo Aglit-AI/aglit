@@ -113,7 +113,7 @@ Keep the final response short and concrete with proof counts and publish follow-
   examplePhrases: [
     { phrase: 'Use 4 of my real photos and create 4 great backgrounds.' },
     { phrase: 'Turn one of today’s generated backgrounds into a short animated video.' },
-    { phrase: 'Generate 2 personalized Suno songs from my Spotify taste.' },
+    { phrase: 'Generate 2 personalized songs with YuE2 from my Spotify taste.' },
     { phrase: 'Create a fresh personalization pack: 4 images, 1 video, and 2 songs.' },
     { phrase: 'Use my recent photos and make a clean high-quality visual pack.' },
   ],

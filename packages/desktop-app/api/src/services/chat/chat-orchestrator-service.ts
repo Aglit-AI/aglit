@@ -6777,15 +6777,14 @@ export class ChatOrchestratorService {
     // Provider subprocesses and their MCP stdio bridges know exactly one localhost address.
     // Generation ports are private supervisor implementation details and must never be written
     // into provider config or inherited by a long-running native session.
-    // Packaged generations must always bind long-running providers to the stable supervisor.
-    // Supervised dev also uses its stable owner endpoint, never a candidate generation port.
-    // Unsupervised dev must not inherit the packaged supervisor's address.
+    // Supervised generations use their stable owner endpoint, never a candidate port.
+    // Unsupervised bundled Windows hosts and dev APIs own their local tool endpoint.
     const stableSupervisorPort =
       process.env.AGLIT_SUPERVISED_GENERATION === '1'
         ? process.env.AGLIT_RUNTIME_SUPERVISOR_PORT?.trim()
-        : PathManager.isDevMode()
-          ? process.env.SERVER_PORT?.trim() || '49217'
-          : process.env.AGLIT_RUNTIME_SUPERVISOR_PORT?.trim() || '49118';
+        : process.env.SERVER_PORT?.trim() ||
+          process.env.PORT?.trim() ||
+          (PathManager.isDevMode() ? '49217' : '49117');
     if (!stableSupervisorPort) {
       throw new Error('Supervised provider invocation requires its stable owner port');
     }
