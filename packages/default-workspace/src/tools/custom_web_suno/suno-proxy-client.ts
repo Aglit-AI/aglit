@@ -223,7 +223,11 @@ export const sunoProxyFetch = async (
     return await sunoProxyFetchOnce(method, upstreamPath, body, query);
   } catch (error) {
     if (!isRefreshableSunoAuthError(error)) throw error;
-    const refresh = await refreshSunoCloudflareAuth();
+    // The refresh adapter uses macOS Keychain; preserve the upstream error on other hosts.
+    if (process.platform !== 'darwin') throw error;
+    let refresh;
+    try { refresh = await refreshSunoCloudflareAuth(); }
+    catch { throw error; }
     // Cloudflare secrets are available to subsequent worker requests without a redeploy.
     const result = await sunoProxyFetchOnce(method, upstreamPath, body, query);
     if (result && typeof result === 'object') {

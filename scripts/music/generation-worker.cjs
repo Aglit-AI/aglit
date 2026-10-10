@@ -19,7 +19,7 @@ async function tool(args,sessionId){
   const envelope=await r.json();if(!r.ok||envelope.error||envelope.result?.isError)throw Error('Suno tool execution failed');
   const text=envelope.result?.content?.find(c=>c.type==='text')?.text||'';
   const output=JSON.parse(text.split('\n\n')[0]);
-  if(!output.success)throw Error('Suno tool returned failure');
+  if(!output.success)throw Error('Suno tool failed: '+String(output.error||'Unknown provider error').slice(0,1200));
   if(!output.outputFile)return output;
   const allowed=path.resolve(root,'agents',config.agent_id,'sessions',sessionId,'artifacts')+path.sep;
   const file=path.resolve(output.outputFile.absolutePath);
@@ -39,11 +39,14 @@ function summarize(clip){
 async function execute(claim){
   const scope={job_id:claim.job.job_id,lease_token:claim.lease_token};
   const session=crypto.randomUUID();let stopped=false;
+  const journal=path.join(path.dirname(process.argv[2]),'generation-'+claim.job.job_id+'.json');
+  const submission={job_id:claim.job.job_id,session_id:session};
+  fs.writeFileSync(journal,JSON.stringify(submission));
   const heartbeat=setInterval(()=>api({action:'renew_generation',...scope}).catch(()=>{stopped=true;}),5000);
   try{
     await api({action:'renew_generation',...scope});
     const submitted=await tool({action:'api_generate_song',prompt:claim.job.request.prompt},session);
-    const ids=submitted.clipIds;if(!Array.isArray(ids)||!ids.length||ids.length>4)throw Error('Suno returned no bounded clip IDs; inspect before resubmitting');
+    const ids=submitted.clipIds;submission.clip_ids=ids;fs.writeFileSync(journal,JSON.stringify(submission));if(!Array.isArray(ids)||!ids.length||ids.length>4)throw Error('Suno returned no bounded clip IDs; inspect before resubmitting');
     const deadline=Date.now()+8*60000;let clips=[];
     while(Date.now()<deadline){
       if(stopped)throw Error('Generation cancelled or lease unavailable; provider generation may continue');
