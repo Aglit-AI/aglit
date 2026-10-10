@@ -51,8 +51,8 @@ import { configureRemoteAccessServerTimeouts } from '../../utils/remote-access-s
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { publishLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
-import { hasValidLocalSdkHttpAuthorization } from '../sdk/local-sdk-authorization';
-import { parsePersistentPublisherOrchestrationRequest } from '../remote/persistent-publisher-orchestrator';
+import { hasValidLocalSdkHttpAuthorization, getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
+import { parsePersistentPublisherOrchestrationRequest, type PersistentPublisherOrchestrationRequest } from '../remote/persistent-publisher-orchestrator';
 import { getDesktopBuildInfo } from '../../build-info';
 import {
   DEFAULT_SUPERVISOR_MAX_CONNECTIONS,
@@ -218,6 +218,9 @@ export type SupervisorOptions = {
       viewerSessionId?: string;
       forceRestart?: boolean;
     }): Promise<void>;
+    getVerifiedSourceScope?(): PersistentPublisherOrchestrationRequest | null;
+    authorizeSourceScope?(request: PersistentPublisherOrchestrationRequest): Promise<void>;
+    restoreSourceScope?(request: PersistentPublisherOrchestrationRequest): Promise<void>;
     close(): Promise<void>;
     suspend?(): Promise<void>;
     resume?(): Promise<void>;
@@ -6217,7 +6220,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             }
           : {}),
       };
-      void this.options.persistentPublisherLifecycle.orchestrate(orchestration).catch(error => {
+      void this.options.persistentPublisherLifecycle.orchestrate(orchestration).then(async () => {
+        // Save only a genuinely authorized source that actually published. The worker-
+        // authenticated request/SDK boundary remains the grant; saved IDs are not one.
+        const scope = this.options.persistentPublisherLifecycle?.getVerifiedSourceScope?.();
+        if (scope) await this.storageManager.put('deploy', 'publisher-source-scope', { version: 1, scope });
+      }).catch(error => {
         console.warn('[DeploySupervisor] Persistent publisher orchestration failed:', error);
       });
       jsonResponse(res, 202, {
@@ -7470,6 +7478,42 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
   }
 
+  private async restoreAuthorizedPublisherSource(generation: RuntimeGeneration): Promise<void> {
+    const lifecycle = this.options.persistentPublisherLifecycle;
+    if (!lifecycle || lifecycle.getStatus()?.ready === true) return;
+    const stored = await this.storageManager.get<{ version?: number; scope?: unknown }>(
+      'deploy', 'publisher-source-scope'
+    );
+    const scope = stored?.version === 1 ? parsePersistentPublisherOrchestrationRequest(stored.scope) : null;
+    const managedDeviceId = (process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || process.env.AGLIT_MANAGED_DEVICE_ID || '').trim();
+    if (!scope || scope.deviceId !== managedDeviceId || !managedDeviceId ||
+        scope.viewerSessionId !== undefined || scope.forceRestart !== undefined ||
+        !lifecycle.authorizeSourceScope || !lifecycle.restoreSourceScope) {
+      throw new Error('publisher_scope_required');
+    }
+    // Resolve only this exact saved source in the active runtime. Session IDs do not
+    // grant access: the separate signed-device read below revalidates current authority.
+    const query = new URLSearchParams({ agentId: scope.agentId, includeMessages: 'false',
+      includeToolExecutions: 'false', includeFullToolData: 'false', messageLimit: '0', toolExecutionLimit: '0' });
+    const chat = await fetchJsonResult<{ success?: boolean; conversation?: { id?: string; agentId?: string } }>(
+      `http://127.0.0.1:${generation.mainPort}/chats/${encodeURIComponent(scope.sessionId)}?${query}`,
+      8000, getLocalSdkAuthorizationHeaders()
+    );
+    if (!chat.ok || chat.data?.success !== true || chat.data.conversation?.id !== scope.sessionId ||
+        chat.data.conversation.agentId !== scope.agentId || this.getActiveGeneration() !== generation) {
+      throw new Error('publisher_scope_required');
+    }
+    try {
+      await lifecycle.authorizeSourceScope(scope);
+    } catch {
+      throw new Error('publisher_scope_required');
+    }
+    if (this.getActiveGeneration() !== generation) throw new Error('publisher_scope_required');
+    await lifecycle.restoreSourceScope(scope);
+    // restoreSourceScope awaits actual scoped media readiness; completion still checks
+    // the live publisher and fresh routing/capture/build evidence below.
+  }
+
   private async completeDeploymentRequest(
     generation: RuntimeGeneration,
     completion: DeploymentCompletion
@@ -7488,6 +7532,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     assertActive();
     generation.deployServing = undefined;
     await this.verifyCandidateGenerationRouting(generation.id, CANDIDATE_VERIFY_TIMEOUT_MS);
+    if (process.platform === 'darwin') await this.restoreAuthorizedPublisherSource(generation);
     await this.verifyDesktopCaptureReadyAfterPromotion(generation.id);
     const publisher = this.options.persistentPublisherLifecycle?.getStatus();
     // Windows just proved capture with a native display frame; its idle publisher

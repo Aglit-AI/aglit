@@ -302,7 +302,9 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
     request: PersistentDesktopPublisherOrchestration,
     packet: Record<string, unknown>
   ): Promise<void>;
-}): PersistentDesktopPublisherLifecycle => {
+}): PersistentDesktopPublisherLifecycle & {
+  authorizeSourceScope(request: PersistentDesktopPublisherOrchestration): Promise<void>;
+} => {
   const processes = new Map<number, ElectronPublisherProcess>();
   const identity = readManagedDeviceIdentity(options.userDataPath, options.deviceId);
   const fallbackPublicApiBaseUrl = options.publicApiBaseUrl || 'https://console.aglit.ai';
@@ -424,5 +426,20 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
     );
     return process;
   });
-  return lifecycle;
+  // A persisted scope is routing context, never an authorization grant. Reuse the
+  // canonical signed-device read to revalidate current registration/key authority.
+  const authorizeSourceScope = async (request: PersistentDesktopPublisherOrchestration) => {
+    if (request.deviceId !== identity.deviceId) throw new Error('publisher_scope_required');
+    const scopePath = `/remote-access/api/employees/${encodeURIComponent(request.deviceId)}/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/realtime/agents/${encodeURIComponent(request.agentId)}/orchestration?streamId=${encodeURIComponent(request.streamId)}`;
+    const response = await signedManagedDeviceRequest({
+      baseUrl: await resolveSignedRequestBaseUrl(request.publicApiBaseUrl),
+      deviceId: identity.deviceId,
+      method: 'GET',
+      path: scopePath,
+      privateKey: identity.privateKey,
+    }) as { deviceId?: string; sessionId?: string; agentId?: string };
+    if (response.deviceId !== request.deviceId || response.sessionId !== request.sessionId ||
+        response.agentId !== request.agentId) throw new Error('publisher_scope_required');
+  };
+  return Object.assign(lifecycle, { authorizeSourceScope });
 };
