@@ -3450,10 +3450,16 @@ export class RuntimeGenerationSupervisor {
       'electron-profiles',
       safeGenerationLogName(id)
     );
+    const generationLogs = getGenerationLogPaths(id);
+    fs.mkdirSync(path.dirname(generationLogs.stdoutPath), { recursive: true });
     const child = spawn(launchCommand.command, launchCommand.args, {
       cwd: path.dirname(executablePath),
       env: {
         ...process.env,
+        // Bootstrap runs before main installs its logger. Keep its bounded require trace
+        // with this generation so pre-API failures are observable on macOS as well.
+        AGLIT_BOOTSTRAP_LOG_PATH:
+          process.env.AGLIT_BOOTSTRAP_LOG_PATH || `${generationLogs.stderrPath}.bootstrap.log`,
         ...(developmentEntryPath
           ? {
               NODE_ENV: 'development',
@@ -3538,8 +3544,6 @@ export class RuntimeGenerationSupervisor {
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    const generationLogs = getGenerationLogPaths(id);
-    fs.mkdirSync(path.dirname(generationLogs.stdoutPath), { recursive: true });
     const stdoutLog = fs.createWriteStream(generationLogs.stdoutPath, {
       flags: 'a',
     });
