@@ -190,6 +190,8 @@ export type {
   TaskRunResponse,
 } from './task-types';
 export { DEFAULT_WORKFLOW_CONTEXT_ENV } from './task-types';
+export { parseTaskCompletionArtifacts } from './task-completion-artifacts';
+export type { TaskCompletionArtifact } from './task-completion-artifacts';
 
 // Drive types
 export * from './drive-types';

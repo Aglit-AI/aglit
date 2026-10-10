@@ -1,7 +1,6 @@
 'use strict';
 
 const os = require('node:os');
-const si = require('systeminformation');
 
 function capacityFromIdlePercent(idlePercent, coreCount = os.cpus().length) {
   const idle = Math.max(0, Math.min(100, Number(idlePercent) || 0));
@@ -23,13 +22,15 @@ async function getCpuWorkCapacity() {
   if (override !== undefined && override !== '') {
     return capacityFromIdlePercent(override);
   }
+  let capacity;
   try {
-    const load = await si.currentLoad();
-    return capacityFromIdlePercent(load.currentLoadIdle, load.cpus?.length);
+    const load = await require('systeminformation').currentLoad();
+    capacity = capacityFromIdlePercent(load.currentLoadIdle, load.cpus?.length);
   } catch {
-    // A failed metric must not block finite work forever.
-    return capacityFromIdlePercent(0);
+    // A missing CPU metric limits concurrency to one; work remains serial.
+    capacity = capacityFromIdlePercent(0);
   }
+  return capacity;
 }
 
 module.exports = { capacityFromIdlePercent, getCpuWorkCapacity };

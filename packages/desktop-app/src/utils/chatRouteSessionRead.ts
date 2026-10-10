@@ -51,7 +51,7 @@ export async function readChatRouteSession(
     )
       cached = null;
     const includeHistory = Boolean(history && !cached);
-    const read = (agentId: string | null = scope.agentId) =>
+    const read = (agentId: string | null = scope.agentId, timeoutMs = 8_000) =>
       api.getChat(
         sessionId,
         agentId,
@@ -67,7 +67,7 @@ export async function readChatRouteSession(
             }
           : { includeMessages: false, includeToolExecutions: false },
         scope.deviceId,
-        { revalidateAuthorization: true, timeoutMs: 8_000 }
+        { revalidateAuthorization: true, timeoutMs }
       );
     let result;
     try {
@@ -90,7 +90,10 @@ export async function readChatRouteSession(
           failure.name !== 'TimeoutError'
         ) throw error;
         await new Promise(resolve => setTimeout(resolve, 250));
-        result = await read();
+        // A short read can expire while the independent shared handshake is still
+        // repairing credentials. Let this one retry wait within that budget and
+        // perform a fresh protected read; repeated failure remains terminal.
+        result = await read(scope.agentId, failure.name === 'TimeoutError' ? 30_000 : 8_000);
       }
     }
     if (result.success === false || !(result.chat || result.conversation)) {

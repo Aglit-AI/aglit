@@ -100,7 +100,6 @@ import {
 import {
   hasExplicitRemoteDeviceRoute,
   resolveRemoteDeviceSelectionAfterRefresh,
-  resolveRemoteEmployeeSelectionView,
 } from './remoteDeviceWorkspaceSelection';
 import { resolveRemoteEmployeeDocumentTitle } from './remoteEmployeeDocumentTitle';
 import {

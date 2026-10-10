@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { chatStarIdentity, useChatStars } from '../../../hooks/useChatStars';
 import { ChatStarButton } from './ChatStarButton';
@@ -18,25 +19,16 @@ export function ChatHeaderStar({
   sessionId?: string | null;
   defaultStarred?: boolean;
 }) {
-  const ref =
-    deviceId && agentId && sessionId
-      ? { deviceId, agentId, sessionId }
-      : null;
+  const ref = deviceId && agentId && sessionId ? { deviceId, agentId, sessionId } : null;
   const stars = useChatStars(Boolean(ref), NO_SUMMARIES, { deviceId }, false);
   const [sessionDefault, setSessionDefault] = useState<{ key: string; starred: boolean } | null>(
-    null,
+    null
   );
   const key = ref ? chatStarIdentity(ref) : '';
-  const choice = stars.choices.find((choice) => chatStarIdentity(choice) === key);
+  const choice = stars.choices.find(choice => chatStarIdentity(choice) === key);
   const hasChoice = Boolean(choice);
   useEffect(() => {
-    if (
-      !stars.ready ||
-      !deviceId ||
-      !sessionId ||
-      defaultStarred !== undefined ||
-      hasChoice
-    )
+    if (!stars.ready || !deviceId || !sessionId || defaultStarred !== undefined || hasChoice)
       return;
     let cancelled = false;
     void getRuntimeAPI()
@@ -44,10 +36,10 @@ export function ChatHeaderStar({
         sessionId,
         agentId,
         { includeMessages: false, includeToolExecutions: false },
-        deviceId,
+        deviceId
       )
-      .then((response) => {
-        const chat = response.conversation ?? response.chat;
+      .then(response => {
+        const chat = response.conversation;
         if (!cancelled && chat)
           setSessionDefault({ key, starred: chat.sessionContext?.defaultStarred === true });
       })
