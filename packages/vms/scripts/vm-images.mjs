@@ -89,6 +89,11 @@ Common options:
   --host-processor-reserve <logical-processors; default 2>
   --bootstrap
   --via-r2
+  --stream-export (Mac source-only archive; no full temporary export file)
+  --stream-import (Mac target-only restore; verify a private stopped import before promotion)
+  --follow-part-prefix <prefix> (stream import: receive an ongoing capture privately; wait for its complete manifest before promotion)
+  --resume-part-prefix <prefix> (stream export: compare every regenerated chunk before reuse)
+  --prepared-export-path <path> (stream export: retain one verified archive for stable retries)
 
 Bootstrap an existing Mac guest from repo root (no image restore):
   pnpm run bootstrap:managed-mac -- --host-id <host>
@@ -112,6 +117,10 @@ const selectImages = (manifest, args) => {
   const selectedDevice = normalizeString(args.device || args.id);
   const selectedDeviceId = normalizeString(args['device-id']);
   const images = manifest.images.filter(image => {
+    // Incident evidence is never part of a fleet baseline or platform restore.
+    if (image.archiveOnly === true && selectedDevice !== image.id) {
+      return false;
+    }
     if (selectedDevice && image.id !== selectedDevice && image.platform !== selectedDevice) {
       return false;
     }
@@ -316,7 +325,7 @@ const ensureManagedMacHostPython = target => {
   }
 };
 
-const runRemotePython = (target, source, { ensureHostPython = false } = {}) => {
+const runRemotePython = (target, source, { ensureHostPython = false, captureOutput = false } = {}) => {
   if (ensureHostPython) {
     ensureManagedMacHostPython(target);
   }
@@ -325,7 +334,7 @@ const runRemotePython = (target, source, { ensureHostPython = false } = {}) => {
     [target, 'env', 'PATH=$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH', 'python3', '-'],
     {
       input: source,
-      stdio: ['pipe', 'inherit', 'inherit'],
+      stdio: ['pipe', captureOutput ? 'pipe' : 'inherit', 'inherit'],
       encoding: 'utf8',
     }
   );
@@ -335,6 +344,7 @@ const runRemotePython = (target, source, { ensureHostPython = false } = {}) => {
   if ((result.status ?? 1) !== 0) {
     throw new Error(`remote python failed on ${target} with exit status ${result.status}`);
   }
+  return result.stdout;
 };
 
 const runRemoteRuby = (target, source) => {
@@ -504,6 +514,19 @@ const chunkPartPrefix = image => `${image.objectKey}.parts`;
 
 const remoteUploadMacImageChunks = (manifest, image, args = {}) => {
   const target = sshTarget(image);
+  if (args['stream-export'] === '1') {
+    if (args['source-only'] !== '1' && args['upload-only'] !== '1') {
+      throw new Error('--stream-export requires --source-only or --upload-only; target restore is a separate operation');
+    }
+    const config = { accountId: manifest.accountId, bucket: manifest.bucket,
+      token: resolveCloudflareToken(), objectKey: image.objectKey,
+      vmName: image.vmName, sourceHost: image.host,
+      resumePartPrefix: args['resume-part-prefix'] || undefined,
+      preparedExportPath: args['prepared-export-path'] || undefined };
+    const source = fs.readFileSync(path.join(__dirname, 'mac-stream-export.py'), 'utf8');
+    runRemotePython(target, source + '\nmain(json.loads(' + JSON.stringify(JSON.stringify(config)) + '))\n');
+    return;
+  }
   const config = {
     accountId: normalizeString(manifest.accountId),
     bucket: normalizeString(manifest.bucket),
@@ -1209,6 +1232,28 @@ const remoteDownloadAndRestoreMacImageChunks = (manifest, image, args) => {
     replace,
     vmName: image.vmName,
   };
+  if (args['stream-import'] === '1') {
+    config.objectKey = image.objectKey;
+    config.sourceHost = image.host;
+    if (args['follow-part-prefix']) {
+      config.followPartPrefix = args['follow-part-prefix'];
+      const snapshotScript = `
+import hashlib,json,os,pathlib,shutil,subprocess
+vm=json.loads(${JSON.stringify(JSON.stringify(image.vmName))})
+tart=shutil.which('tart') or str(pathlib.Path.home()/'.local/bin/tart')
+info=json.loads(subprocess.check_output([tart,'get',vm,'--format','json'],timeout=20))
+if info.get('Running') or info.get('State')!='stopped':raise RuntimeError('Live capture source must remain stopped')
+root=pathlib.Path(os.environ.get('TART_HOME',str(pathlib.Path.home()/'.tart')))
+digest=hashlib.sha256((root/'vms'/vm/'config.json').read_bytes()).hexdigest()
+print(json.dumps(dict(sourceConfigSha256=digest,sourceDiskBytes=int(info['Disk'])*1000**3,sourceSpecs={k:info[k] for k in ('CPU','Memory','Disk')})))
+`;
+      config.sourceSnapshot = JSON.parse(runRemotePython(sshTarget(image), snapshotScript, { captureOutput: true }));
+    }
+    const source = fs.readFileSync(path.join(__dirname, 'mac-stream-import.py'), 'utf8');
+    console.log(`Streaming verified ${image.id} capture into private Tart storage on ${target}:${restorePath}`);
+    runRemotePython(target, source + '\nmain(json.loads(' + JSON.stringify(JSON.stringify(config)) + '))\n');
+    return;
+  }
   console.log(`Downloading ${image.id} chunks from R2 and restoring on ${target}:${restorePath}`);
   runRemoteRuby(
     target,
@@ -1506,6 +1551,20 @@ const defaultWindowsRestorePath = image =>
 const restoreMacImage = (manifest, image, args) => {
   if (!normalizeString(image.vmName)) {
     throw new Error(`Mac image ${image.id} is missing vmName`);
+  }
+  if (args['stream-import'] === '1' &&
+      (args['via-r2'] !== '1' || args['target-only'] !== '1' ||
+       args['source-only'] === '1' || args['upload-only'] === '1' || args['stream-export'] === '1')) {
+    throw new Error('--stream-import requires --via-r2 and --target-only; source capture is a separate operation');
+  }
+  if (args['follow-part-prefix']) {
+    if (args['stream-import'] !== '1' || args.bootstrap === '1') {
+      throw new Error('--follow-part-prefix requires --stream-import without --bootstrap; live candidates must remain stopped');
+    }
+    const escapedKey = image.objectKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (!new RegExp(`^${escapedKey}\\.parts/[0-9a-f-]{36}$`).test(args['follow-part-prefix'])) {
+      throw new Error('--follow-part-prefix must belong to the selected image capture namespace');
+    }
   }
   if (args['via-r2'] === '1') {
     if (!isMacTartExport(image)) {
