@@ -8,6 +8,7 @@ param(
   [switch]$UnpackedRuntimeOnly,
   [switch]$FullAppBundle,
   [string]$FullAppReceiptSha256 = '',
+  [switch]$DeferLaunch,
   [int]$HealthWaitSeconds = 90
 )
 
@@ -331,6 +332,17 @@ $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
 $settingsSet = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName 'Aglit AI Prod Startup' -Action $action -Trigger $trigger -Principal $principal -Settings $settingsSet -Force | Out-Null
+
+if ($DeferLaunch) {
+  Write-JsonResult @{
+    status = 'staged'
+    runtimeTarget = 'host'
+    targetRoot = $targetRoot
+    appExe = $appExe
+    managedDeviceId = $ManagedDeviceId
+  }
+  return
+}
 
 Start-ScheduledTask -TaskName 'Aglit AI Prod Startup'
 $health = Wait-Health -TimeoutSeconds $HealthWaitSeconds
