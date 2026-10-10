@@ -1059,7 +1059,7 @@ export class TaskTool extends BaseTool {
                   focus: args.focus === true,
                   author,
                 });
-              return this.createSuccessResult(
+              const result = this.createSuccessResult(
                 {
                   success: true,
                   action: 'continue',
@@ -1067,6 +1067,7 @@ export class TaskTool extends BaseTool {
                   candidates: [],
                   selectedTaskId: task.id,
                   selectedChatSessionId: fallbackSessionId,
+                  execution: { agentId: delegation.agentId },
                   followUpQueued: Boolean(continued),
                   task: await this.taskService.getTaskForExecution(task.id),
                   ...(continued ? { runId: continued.runId } : {}),
@@ -1075,6 +1076,7 @@ export class TaskTool extends BaseTool {
                   ? `${author.displayName} updated task: ${userSummary}`
                   : 'The existing employee task session could not be continued.'
               );
+              return this.withMessagePresentation(result, rawContinue, context, author);
             }
             // The control request's audit session is never the employee task run.
             args.session_id = fallbackSessionId;
@@ -2312,7 +2314,8 @@ export class TaskTool extends BaseTool {
   private async withMessagePresentation(
     result: CallToolResult,
     args: Record<string, unknown>,
-    context?: ToolExecutionContext
+    context?: ToolExecutionContext,
+    coordinationAuthor?: unknown
   ): Promise<CallToolResult> {
     const outcome = result._meta?.result as Record<string, unknown> | undefined;
     if (
@@ -2339,7 +2342,7 @@ export class TaskTool extends BaseTool {
         skipProviderHydration: true,
       });
       const presentation = buildTaskMessagePresentation(
-        sender ? { kind: 'agent', id: sender.id, displayName: sender.name } : undefined,
+        coordinationAuthor ?? (sender ? { kind: 'agent', id: sender.id, displayName: sender.name } : undefined),
         destination,
         args.user_summary ?? args.message ?? args.objective,
         recipient?.name

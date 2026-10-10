@@ -3,21 +3,23 @@ import type {
   MessageOrigin,
   SessionMessage,
   ToolResultMeta,
-} from '@aglit-ai/types';
+} from "@aglit-ai/types";
 
 const record = (value: unknown): Record<string, unknown> =>
-  value && typeof value === 'object' && !Array.isArray(value)
+  value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
 const text = (value: unknown, limit = 8000): string | undefined =>
-  typeof value === 'string' && value.trim() ? value.trim().slice(0, limit) : undefined;
+  typeof value === "string" && value.trim()
+    ? value.trim().slice(0, limit)
+    : undefined;
 
 /** Call only after delivery acceptance, with resolved sender and exact destination scope. */
 export function buildTaskMessagePresentation(
   author: unknown,
   destination: MessageOrigin | undefined,
   message: unknown,
-  recipientName: unknown
+  recipientName: unknown,
 ): Record<string, unknown> {
   const sender = record(author);
   const origin = record(sender.origin);
@@ -25,25 +27,26 @@ export function buildTaskMessagePresentation(
   const recipient = text(recipientName, 300);
   const body = text(message);
   if (
-    sender.kind !== 'agent' ||
+    sender.kind !== "agent" ||
     !sender.id ||
-    sender.role === 'operator' ||
+    sender.role === "operator" ||
     !senderName ||
     !recipient ||
     !body ||
     !destination ||
-    (sender.id === destination.agentId && origin.sessionId === destination.sessionId)
+    (sender.id === destination.agentId &&
+      origin.sessionId === destination.sessionId)
   )
     return {};
   const ticketId = text(destination.ticketId, 300);
   return {
     taskMessage: {
       senderName,
-      destinationLabel: `${recipient}${ticketId ? ` (${ticketId})` : ''}`,
+      destinationLabel: `${recipient}${ticketId ? ` (${ticketId})` : ""}`,
       message: body,
-    } satisfies NonNullable<ToolResultMeta['taskMessage']>,
+    } satisfies NonNullable<ToolResultMeta["taskMessage"]>,
     navigation: {
-      kind: 'chat',
+      kind: "chat",
       path: `/employees/${encodeURIComponent(destination.deviceId)}/chats/${encodeURIComponent(destination.sessionId)}`,
       sessionId: destination.sessionId,
       agentId: destination.agentId,
@@ -56,26 +59,34 @@ export function buildTaskMessagePresentation(
 export function projectTaskMessageTimelineEntry(
   entry: ConversationLogEntry,
   sessionId: string,
-  agentId: string
+  agentId: string,
 ): SessionMessage | undefined {
-  if (entry.role !== 'tool' || entry.metadata?.isExecuting === true) return undefined;
+  if (
+    entry.role !== "tool" ||
+    entry.is_error === true ||
+    entry.metadata?.isExecuting === true
+  )
+    return undefined;
   const presentation = projectTaskMessagePresentation(entry.metadata);
   const receipt = record(presentation.taskMessage);
-  if (!receipt.message || typeof entry.tool_use_id !== 'string') return undefined;
+  if (!receipt.message || typeof entry.tool_use_id !== "string")
+    return undefined;
   return {
     id: `${sessionId}:${agentId}:task-message:${entry.tool_use_id}`,
     sessionId,
-    role: 'system',
+    role: "system",
     content: `${receipt.senderName} says to ${receipt.destinationLabel}: ${receipt.message}`,
     timestamp: new Date(entry.timestamp),
     toolUseId: entry.tool_use_id,
-    messageType: 'message',
-    metadata: { source: 'task_message', ...presentation },
+    messageType: "message",
+    metadata: { source: "task_message", ...presentation },
   };
 }
 
 /** Keep receipts in lightweight live/history projections without nested delivery payloads. */
-export function projectTaskMessagePresentation(meta: unknown): Record<string, unknown> {
+export function projectTaskMessagePresentation(
+  meta: unknown,
+): Record<string, unknown> {
   const source = record(meta);
   const receipt = record(source.taskMessage);
   const senderName = text(receipt.senderName, 300);
@@ -83,12 +94,14 @@ export function projectTaskMessagePresentation(meta: unknown): Record<string, un
   const message = text(receipt.message);
   if (!senderName || !destinationLabel || !message) return {};
   const nav = record(source.navigation);
-  const fields = ['path', 'sessionId', 'agentId', 'deviceId'] as const;
-  const navigation = Object.fromEntries(fields.map(key => [key, text(nav[key], 1000)]));
+  const fields = ["path", "sessionId", "agentId", "deviceId"] as const;
+  const navigation = Object.fromEntries(
+    fields.map((key) => [key, text(nav[key], 1000)]),
+  );
   const workspaceId = text(nav.workspaceId, 1000);
   const validNavigation =
-    nav.kind === 'chat' &&
-    fields.every(key => navigation[key]) &&
+    nav.kind === "chat" &&
+    fields.every((key) => navigation[key]) &&
     ((workspaceId &&
       navigation.path ===
         `/devices/${encodeURIComponent(navigation.deviceId!)}/workspaces/${encodeURIComponent(workspaceId)}/chats/${encodeURIComponent(navigation.sessionId!)}`) ||
@@ -99,7 +112,7 @@ export function projectTaskMessagePresentation(meta: unknown): Record<string, un
     ...(validNavigation
       ? {
           navigation: {
-            kind: 'chat',
+            kind: "chat",
             ...navigation,
             ...(workspaceId ? { workspaceId } : {}),
           },
