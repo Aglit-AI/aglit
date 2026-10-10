@@ -4,6 +4,7 @@
     "AGENTS.md",
     "agents/README.md",
     ".gitignore",
+    ".watchmanconfig",
     "package.json",
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
