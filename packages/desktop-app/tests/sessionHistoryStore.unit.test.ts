@@ -8,7 +8,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 const requestRuntimeApiMock = jest.fn<(...args: any[]) => Promise<any>>();
 let mockedAccountDevices: any[] = [];
 let mockedAccountAuthenticated = false;
-jest.mock('../config/api-auth-storage', () => ({ getRemoteUserEmail: () => null }));
+jest.mock('../src/config/api-auth-storage', () => ({ getRemoteUserEmail: () => null }));
 jest.mock('@aglit-ai/public-api-client', () => ({
   createPublicApiClient: () => ({
     invoke: async () => ({ success: true, devices: mockedAccountDevices }),
@@ -18,7 +18,7 @@ jest.mock('@aglit-ai/types', () => ({
   ...jest.requireActual<any>('@aglit-ai/types'),
   requestRuntimeApi: (...args: any[]) => requestRuntimeApiMock(...args),
 }));
-jest.mock('./remoteBootstrapStore', () => ({
+jest.mock('../src/stores/remoteBootstrapStore', () => ({
   useRemoteBootstrapStore: {
     getState: () => ({
       remoteAuthenticated: mockedAccountAuthenticated,
@@ -30,7 +30,7 @@ jest.mock('./remoteBootstrapStore', () => ({
 }));
 
 const reconcileHistorySummariesMock = jest.fn();
-jest.mock('./sessionStreamingStore', () => ({
+jest.mock('../src/stores/sessionStreamingStore', () => ({
   useSessionStreamingStore: {
     getState: () => ({
       reconcileHistorySummaries: reconcileHistorySummariesMock,
@@ -46,35 +46,35 @@ let mockedResolvedAgentId: string | null = 'agent-1';
 let mockedRemoteAccessAuthReady = true;
 let mockedRemoteScopeAuthReady = false;
 
-jest.mock('../api/runtime-api', () => ({
+jest.mock('../src/api/runtime-api', () => ({
   getRuntimeAPI: () => ({
     fetchJson: fetchJsonMock,
     getChat: jest.fn(),
   }),
 }));
 
-jest.mock('../config/api', () => ({
+jest.mock('../src/config/api', () => ({
   getRemoteDeviceId: () => mockedDeviceId,
   getRemotePublicApiAuthHeaders: () => ({}),
   isRemoteAccessAuthReady: () => mockedRemoteAccessAuthReady,
   setPublicChatSessionOwnerToken: jest.fn(),
 }));
 
-jest.mock('../config/remote-runtime', () => ({
+jest.mock('../src/config/remote-runtime', () => ({
   getRemoteRuntime: () => ({ enabled: true }),
 }));
 
-jest.mock('../utils/remoteScopedNavigation', () => ({
+jest.mock('../src/utils/remoteScopedNavigation', () => ({
   getRemoteScopedReferenceIdFromUrl: () => mockedWorkspaceId,
 }));
 
-jest.mock('./providerSettingsStore', () => ({
+jest.mock('../src/stores/providerSettingsStore', () => ({
   useProviderSettingsStore: {
     getState: () => ({ showHiddenChats: false }),
   },
 }));
 
-jest.mock('./remoteScopeStore', () => ({
+jest.mock('../src/stores/remoteScopeStore', () => ({
   useRemoteScopeStore: {
     getState: () => ({
       enabled: true,
@@ -131,7 +131,7 @@ describe('sessionHistoryStore remote recents', () => {
 
   it('reconciles fresh history when no Recent Chats dialog is mounted', async () => {
     fetchJsonMock.mockResolvedValue(makeChatResponse('fresh-chat'));
-    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    const { useSessionHistoryStore } = await import('../src/stores/sessionHistoryStore');
     await useSessionHistoryStore.getState().loadRecentConversations(10);
     expect(reconcileHistorySummariesMock).toHaveBeenCalledTimes(1);
     expect(reconcileHistorySummariesMock.mock.calls[0][0]).toEqual(
@@ -155,7 +155,7 @@ describe('sessionHistoryStore remote recents', () => {
         options.query.deviceId === 'mike' ? '2026-09-11T02:00:00Z' : '2026-09-11T01:00:00Z';
       return { ok: true, json: async () => response };
     });
-    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    const { useSessionHistoryStore } = await import('../src/stores/sessionHistoryStore');
     await useSessionHistoryStore.getState().loadRecentConversations(10);
     expect(requestRuntimeApiMock).toHaveBeenCalledTimes(3);
     expect(fetchJsonMock).not.toHaveBeenCalled();
@@ -187,7 +187,7 @@ describe('sessionHistoryStore remote recents', () => {
         response.summaries[0].title = offline ? 'Updated healthy chat' : device;
         return { ok: true, json: async () => response };
       });
-      const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+      const { useSessionHistoryStore } = await import('../src/stores/sessionHistoryStore');
       const load = () =>
         useSessionHistoryStore
           .getState()
@@ -237,7 +237,7 @@ describe('sessionHistoryStore remote recents', () => {
               }),
             }
       );
-      const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+      const { useSessionHistoryStore } = await import('../src/stores/sessionHistoryStore');
       const load = () =>
         useSessionHistoryStore
           .getState()
@@ -273,7 +273,7 @@ describe('sessionHistoryStore remote recents', () => {
             defaultSummaries: makeChatResponse('mike-default').summaries,
           }),
         });
-        const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+        const { useSessionHistoryStore } = await import('../src/stores/sessionHistoryStore');
         await useSessionHistoryStore.getState().loadRecentConversations(10);
         jest.advanceTimersByTime(1000);
         if (outcome === 'removed') mockedAccountDevices = [];
