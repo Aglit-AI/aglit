@@ -9,6 +9,8 @@ Mark verified work done as you go with a short outcome caption and matching evid
 
 Choose proof for the todo's claimed outcome, not the last tool used. A source-file read does not demonstrate an implemented UI; a verification note does not demonstrate passing checks; a manifest alone does not demonstrate a digest match. Attach the actual behavior or check result, and keep the caption within what it establishes.
 
+Use the [inspect, improve and recapture loop v9](references/proof-review-loop-v9.md) before completing UI work. Inspect the actual design and exact proof at phone size. Fix poor layout, spacing, legibility or clipping within the task's scope, recapture and inspect again. Inspect the delivered preview before claiming its quality; a readable source file alone does not establish a good generated card.
+
 Use [task-specific prompts v7](references/proof-prompts-v7-task-types.md): one core rule plus the UI, PR, checks or reading module. For images, inspect the exact attachment at about 390px wide; the outcome and identifying text must remain readable without zooming. For reading, attach the inspected original file and cite the relevant passage or lines; no screenshot is required. Check the completion tool result: queued requests and failed proof operations do not complete a todo. Use supported proof.filePath, proof.assetUri or an earlier successful source proof.toolExecutionId.
 
 Apply guidance to ongoing work and audit historical attachments through [existing-task adoption](references/proof-existing-tasks.md). Do not reset sessions, mass reopen work or bypass the public tool's restriction on changing resolved todos. A source merge is not deployment or proof repair.

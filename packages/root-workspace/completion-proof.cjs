@@ -15,6 +15,8 @@ const procedures = [
   ['task_prompts_v7', 'Task-specific proof prompts v7', 'Core plus UI, PR, checks or reading guidance; preserves v6 regressions.', 'proof-prompts-v7-task-types.md'],
   ['existing_tasks', 'Improve proof in existing tasks', 'Reach ongoing todos and review historical attachments without resetting work.', 'proof-existing-tasks.md'],
   ['task_results_20261010', 'Real task-type proof results', 'Inspected PR, check and reading iterations with explicit acceptance limits.', 'proof-experiment-2026-10-10-task-types.md'],
+  ['actionable_followup_v8', 'Actionable todo follow-up v8', 'Advance executable original work; preserve blocked acceptance and verify persisted completion.', 'proof-follow-up-v8.md'],
+  ['design_review_v9', 'Inspect, improve and recapture v9', 'Review actual UI design and exact phone proof, then fix and inspect again before completion.', 'proof-review-loop-v9.md'],
 ];
 // Native skill materialization writes actions/<index>.md. Keep the packaged
 // canonical Markdown readable both in the checkout and in that runtime layout.
