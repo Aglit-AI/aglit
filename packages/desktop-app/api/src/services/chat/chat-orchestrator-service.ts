@@ -163,7 +163,7 @@ import {
   type SessionTimelineLogEntry,
 } from './session-timeline-log';
 import { SessionTodoService } from './session-todo-service';
-import { canQueuePendingTodoFollowUp, queuePendingTodoFollowUp } from './pending-todo-follow-up';
+import { canQueuePendingTodoFollowUp, queuePendingTodoFollowUp, readPendingTodoFollowUpState } from './pending-todo-follow-up';
 import { ProviderDispatchResourceGuard } from './provider-dispatch-resource-guard';
 type AutomaticProviderOwnership = {
   sessionIds?: readonly string[];
@@ -1793,6 +1793,31 @@ export interface ProviderSessionReleaseResult {
   remainingPids: number[];
   errors: string[];
 }
+
+/** Leave the native owner intact until its reply result and successful turn are recorded. */
+export const deferNativePendingTodoReply = async (
+  sessionId: string,
+  agentId: string
+): Promise<boolean> => {
+  const { PausedToolService } = await import('../agent/paused-tool-service');
+  // Read current ownership and holds after the asynchronous dependency load.
+  const entry = Array.from(activeProviderInvocations.values()).find(value =>
+    value.agentId === agentId && value.sessionId === sessionId && value.status === 'active');
+  if (!entry || entry.prewarm || entry.pausedByUser || entry.awaitingUserMessage ||
+    entry.hasPendingApproval || !entry.sessionPath ||
+    wasSessionUserCancelled(sessionId) || wasSessionClarificationRequested(sessionId) ||
+    isSessionPersistentlyTerminal(sessionId, entry.agentId, entry.sessionPath) ||
+    isSessionProviderExplicitlyReleased(sessionId)) return false;
+  const mailbox = container.resolve(PendingUserMessageService);
+  if (!mailbox.usesNativeUserInput(sessionId)) return false;
+  const config = readSessionConfig(entry.sessionPath);
+  if (config?.pausedByUser === true) return false;
+  if (container.resolve(PausedToolService).listPendingApprovalSessionIds().includes(sessionId))
+    return false;
+  // The completion hook rechecks durable run ownership and stop/input state after this
+  // tool finishes. This read only retains the owner; it never queues or steers a turn.
+  return readPendingTodoFollowUpState(entry.sessionPath) !== null;
+};
 
 export const releaseProviderInvocationsForSession = async (
   sessionId: string,

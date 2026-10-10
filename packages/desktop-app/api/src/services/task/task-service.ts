@@ -15,6 +15,7 @@ import {
   TaskStatus,
   UpdateTaskRequest,
   FirstPartyToolId,
+  parseTaskCompletionArtifacts,
 } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
@@ -196,6 +197,7 @@ type ManagedTaskRuntimeState = {
   complexity?: Task['complexity'];
   resolution?: Task['resolution'];
   resolutionNote?: string;
+  completionArtifacts?: Task['completionArtifacts'];
   attentionReason?: Task['attentionReason'];
   waitingReason?: Task['waitingReason'];
   waitingResourceKey?: Task['waitingResourceKey'];
@@ -2249,6 +2251,7 @@ export class TaskService {
         : {}),
       ...(runtime.resolution !== undefined ? { resolution: runtime.resolution } : {}),
       ...(runtime.resolutionNote !== undefined ? { resolutionNote: runtime.resolutionNote } : {}),
+      ...(runtime.completionArtifacts !== undefined ? { completionArtifacts: runtime.completionArtifacts } : {}),
       ...(runtime.status !== undefined && runtime.status !== 'completed'
         ? { resolution: undefined, resolutionNote: undefined } : {}),
       ...(runtime.waitingReason !== undefined ? { waitingReason: runtime.waitingReason } : {}),
@@ -4326,6 +4329,8 @@ export class TaskService {
     if (Object.prototype.hasOwnProperty.call(updates, 'delegatedExecution')) {
       throw new Error('Delegated execution ownership is read-only');
     }
+    const completionArtifacts = updates.completionArtifacts === undefined
+      ? undefined : parseTaskCompletionArtifacts(updates.completionArtifacts);
     if (updates.attentionReason !== undefined && updates.attentionReason !== null &&
         (typeof updates.attentionReason !== 'string' || !updates.attentionReason.trim() ||
          updates.attentionReason.length > 2000)) {
@@ -4351,6 +4356,7 @@ export class TaskService {
           key !== 'complexity' &&
           key !== 'resolution' &&
           key !== 'resolutionNote' &&
+          key !== 'completionArtifacts' &&
           key !== 'attentionReason' &&
           key !== 'waitingReason' &&
           key !== 'waitingResourceKey' &&
@@ -4397,6 +4403,7 @@ export class TaskService {
       ) as TaskStatus;
       const nextRuntime: ManagedTaskRuntimeState = {
         ...runtime,
+        ...(completionArtifacts !== undefined ? { completionArtifacts } : {}),
         status: nextStatus,
         ...(nextStatus === 'completed'
           ? { attentionReason: null }
@@ -4597,6 +4604,7 @@ export class TaskService {
       complexity: taskComplexity(updates.complexity ?? existing.complexity),
       resolution,
       resolutionNote,
+      ...(completionArtifacts !== undefined ? { completionArtifacts } : {}),
       trigger: normalizeTaskTriggers(updates.trigger ?? existing.trigger),
       sequence: updates.sequence
         ? withDefaultTaskExecutionMetadata(updates.sequence)

@@ -1,4 +1,9 @@
 import type { SessionConversation } from '@aglit-ai/types';
+import {
+  readMobileHistoryDiskCache,
+  writeMobileHistoryDiskCache,
+  deleteMobileHistoryDiskCache,
+} from './mobileHistoryDiskCache';
 
 const DATABASE = 'aglit-recent-chat-snapshots-v1';
 const MAX_ENTRIES = 16;
@@ -93,8 +98,11 @@ export async function readRecentChatSnapshot(
   identity: SnapshotIdentity
 ): Promise<SessionConversation | null> {
   try {
-    const db = await openDatabase();
     const id = identityKey(identity);
+    const disk = await readMobileHistoryDiskCache(identity.account, id);
+    const restoredDisk = disk ? restoreSnapshot(disk, identity) : null;
+    if (restoredDisk) return restoredDisk;
+    const db = await openDatabase();
     const read = db.transaction('snapshots', 'readonly');
     const record = await requestResult<EncryptedSnapshot | undefined>(
       read.objectStore('snapshots').get(id)
@@ -115,7 +123,15 @@ export async function readRecentChatSnapshot(
       key,
       record.ciphertext
     );
-    const conversation = JSON.parse(new TextDecoder().decode(bytes)) as SessionConversation;
+    return restoreSnapshot(JSON.parse(new TextDecoder().decode(bytes)), identity);
+  } catch {
+    return null;
+  }
+}
+
+function restoreSnapshot(value: unknown, identity: SnapshotIdentity): SessionConversation | null {
+  try {
+    const conversation = value as SessionConversation;
     if (
       conversation.id !== identity.sessionId ||
       conversation.agentId !== identity.agentId ||
@@ -197,11 +213,16 @@ export function persistRecentChatSnapshots(
       if (writtenConversations.get(conversation) !== account) unique.set(id, conversation);
     }
     if (!unique.size) return;
+    const projected = [...unique].slice(-MAX_ENTRIES).map(([id, conversation]) => ({
+      id,
+      bytes: new TextEncoder().encode(JSON.stringify(projectSnapshot(conversation))),
+    }));
+    // Mirroring is best effort and independent of IndexedDB/key cloning availability.
+    await writeMobileHistoryDiskCache(account, projected);
     const db = await openDatabase();
     const key = await accountKey(db, account);
     const records: EncryptedSnapshot[] = [];
-    for (const [id, conversation] of [...unique].slice(-MAX_ENTRIES)) {
-      const bytes = new TextEncoder().encode(JSON.stringify(projectSnapshot(conversation)));
+    for (const { id, bytes } of projected) {
       if (bytes.byteLength > MAX_BYTES) continue;
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const ciphertext = await crypto.subtle.encrypt(
@@ -243,6 +264,7 @@ export function persistRecentChatSnapshots(
 
 export function deleteRecentChatSnapshot(identity: SnapshotIdentity): Promise<void> {
   const operation = writeQueue.then(async () => {
+    deleteMobileHistoryDiskCache(identity.account, identityKey(identity));
     const db = await openDatabase();
     const transaction = db.transaction('snapshots', 'readwrite');
     const done = transactionDone(transaction);

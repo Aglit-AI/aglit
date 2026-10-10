@@ -66,15 +66,34 @@ export class LocalHostShellTargetReceiver {
     authorize: () => Promise<void>
   ): Promise<RuntimeApi.LocalHostShellTargetResult> {
     const run = this.queue.then(async () => {
+      request = parseLocalHostTargetRequest(request);
       if (!owner) throw new LocalHostTargetError(401, 'live_local_owner_required');
       if (this.disposed) throw new LocalHostTargetError(503, 'target_receiver_disposed');
-      await authorize();
       if (this.target && this.target.owner !== owner)
         throw new LocalHostTargetError(403, 'target_owner_mismatch');
+      const checkAuthorization = async () => {
+        try {
+          await authorize();
+          if (this.disposed) throw new LocalHostTargetError(503, 'target_receiver_disposed');
+        } catch (error) {
+          // Revoke only this owner's target. Detach before cleanup so a failing
+          // native dispose cannot make an expired capability usable again.
+          const revoked = this.target?.owner === owner ? this.target : undefined;
+          if (revoked) this.target = undefined;
+          try {
+            await revoked?.native.dispose();
+          } catch {
+            // Preserve the authorization denial; the opaque target is revoked.
+          }
+          throw error;
+        }
+      };
+      await checkAuthorization();
       if (request.action === 'open') {
         if (!this.target) {
           const native = await this.createTarget();
           this.target = { id: randomUUID(), owner, native };
+          await checkAuthorization();
         }
       } else if (!this.target || this.target.id !== request.target_id) {
         throw new LocalHostTargetError(404, 'target_unavailable');
@@ -91,10 +110,13 @@ export class LocalHostShellTargetReceiver {
         result.input_dispatched = true;
       }
       if (request.action === 'close') {
-        await target.native.dispose();
         this.target = undefined;
+        await target.native.dispose();
         result.state = 'closed';
       }
+      // Never return pixels or a successful dispatch after owner revocation
+      // during an asynchronous native operation.
+      await checkAuthorization();
       return result;
     });
     this.queue = run.catch(() => undefined);

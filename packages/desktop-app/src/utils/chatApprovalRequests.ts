@@ -121,8 +121,9 @@ export async function approveAllPendingToolsRequest(
   const { agentId, sessionId, reason, skipTouchId } = options;
 
   if (isRemoteApprovalContext()) {
-    await runtimeAPI.approveAllPendingTools(sessionId, { agentId, reason, skipTouchId });
-    return { success: true };
+    return executeIdempotentRemoteApproval(() =>
+      runtimeAPI.approveAllPendingTools(sessionId, { agentId, reason, skipTouchId })
+    );
   }
 
   return executeTool({

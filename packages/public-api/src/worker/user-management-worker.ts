@@ -5,6 +5,7 @@
  * Built with Hono for optimal Cloudflare Workers performance.
  */
 
+import { acceptedTeamNotificationRecipient } from './team-notification-recipient-policy';
 import { buildFcmData } from './fcm-notification-data';
 import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
@@ -7254,7 +7255,8 @@ function normalizeNotificationRecipientEmails(
 async function resolveAuthorizedNotificationRecipients(
   env: Env,
   authenticatedUser: AuthenticatedContextUser,
-  recipientEmails?: readonly string[] | null
+  recipientEmails?: readonly string[] | null,
+  source?: { deviceId: string; agentId?: string }
 ): Promise<Array<{ userId: string; email: string }>> {
   const authenticatedUserId =
     typeof authenticatedUser.id === 'string' ? authenticatedUser.id.trim() : '';
@@ -7265,6 +7267,20 @@ async function resolveAuthorizedNotificationRecipients(
   }
 
   const requestedRecipientEmails = normalizeNotificationRecipientEmails(recipientEmails);
+  if (source) {
+    const recipients: Array<{ userId: string; email: string }> = [];
+    const emails = requestedRecipientEmails.length
+      ? requestedRecipientEmails
+      : [authenticatedUserEmail];
+    for (const email of emails) {
+      if (!email || !(await acceptedTeamNotificationRecipient(env, source, email))) continue;
+      const userId = email === authenticatedUserEmail
+        ? authenticatedUserId
+        : (await env.EMAIL_TO_USER_ID.get(email))?.trim();
+      if (userId) recipients.push({ userId, email });
+    }
+    return recipients;
+  }
   if (requestedRecipientEmails.length === 0) {
     return authenticatedUserEmail
       ? [{ userId: authenticatedUserId, email: authenticatedUserEmail }]
@@ -7326,11 +7342,12 @@ export function createPushNotificationManagementWorkerDependencies(): PushNotifi
     generateDeviceId,
     getExistingCreatedAt: (c, userId, deviceId) =>
       getExistingCreatedAt(c as WorkerContext, userId, deviceId),
-    resolveAuthorizedNotificationRecipients: (env, authenticatedUser, recipientEmails) =>
+    resolveAuthorizedNotificationRecipients: (env, authenticatedUser, recipientEmails, source) =>
       resolveAuthorizedNotificationRecipients(
         env as Env,
         authenticatedUser as AuthenticatedContextUser,
-        recipientEmails
+        recipientEmails,
+        source
       ),
     resolveFcmServiceAccount: env => resolveFcmServiceAccount(env as Env),
     resolveWebPushPublicKey: env => resolveWebPushPublicKey(env as Env),

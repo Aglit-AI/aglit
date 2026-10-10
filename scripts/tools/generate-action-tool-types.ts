@@ -10,7 +10,6 @@
 const fs = require('node:fs');
 const { booleanSchemaType } = require('../sync/boolean-schema-type');
 const path = require('node:path');
-const prettier = require('prettier');
 
 const monorepoRoot = path.resolve(__dirname, '..', '..');
 const packagesRoot = path.join(monorepoRoot, 'packages');
@@ -211,9 +210,7 @@ const run = async () => {
   const output = `${blocks.join('\n\n')}\n`;
 
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-  const formatOptions = await prettier.resolveConfig(outputPath);
-  const formatted = await prettier.format(output, { ...formatOptions, parser: 'typescript' });
-  fs.writeFileSync(outputPath, formatted, 'utf-8');
+  fs.writeFileSync(outputPath, output, 'utf-8');
   console.log(`Generated action tool types at ${outputPath}`);
 };
 

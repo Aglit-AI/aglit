@@ -1,7 +1,10 @@
 import type { getRuntimeAPI } from '../api/runtime-api';
 import type { ChatRouteScope } from './chatRouteTarget';
 import type { SessionConversation } from '@aglit-ai/types';
-import { INITIAL_LATEST_TOOL_EXECUTION_LIMIT } from '../constants/sessionHistoryPagination';
+import {
+  INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
+  INITIAL_SESSION_HISTORY_PAGE_SIZE,
+} from '../constants/sessionHistoryPagination';
 import { deleteRecentChatSnapshot, readRecentChatSnapshot } from './recentChatSnapshotCache';
 
 export type AuthorizedChatHistorySnapshot = {
@@ -48,33 +51,50 @@ export async function readChatRouteSession(
     )
       cached = null;
     const includeHistory = Boolean(history && !cached);
-    const read = () =>
+    const read = (agentId: string | null = scope.agentId, timeoutMs = 8_000) =>
       api.getChat(
         sessionId,
-        null,
+        agentId,
         includeHistory
           ? {
               includeMessages: true,
               includeToolExecutions: true,
               includeFullToolData: false,
-              messageLimit: 40,
+              messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
               messageOffset: 0,
               toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
               toolExecutionOffset: 0,
             }
           : { includeMessages: false, includeToolExecutions: false },
         scope.deviceId,
-        { revalidateAuthorization: true }
+        { revalidateAuthorization: true, timeoutMs }
       );
     let result;
     try {
       result = await read();
     } catch (error) {
-      // A transient device/proxy failure must not strand navigation. Retry one fresh
-      // authorized read; permission denials and missing conversations stay terminal.
-      if (![500, 502, 503, 504].includes((error as { status?: number }).status ?? 0)) throw error;
-      await new Promise(resolve => setTimeout(resolve, 250));
-      result = await read();
+      // Start with the known owner so migrated copies cannot make the first read
+      // ambiguous. A stale owner hint may still use canonical discovery after 404;
+      // permission denials never fall through to another lookup.
+      if (
+        scope.agentId &&
+        (error as { status?: number }).status === 404
+      ) {
+        result = await read(null);
+      } else {
+        // A transient device/proxy failure must not strand navigation. Retry one fresh
+        // authorized read; permission denials and missing conversations stay terminal.
+        const failure = error as { status?: number; name?: string };
+        if (
+          ![500, 502, 503, 504].includes(failure.status ?? 0) &&
+          failure.name !== 'TimeoutError'
+        ) throw error;
+        await new Promise(resolve => setTimeout(resolve, 250));
+        // A short read can expire while the independent shared handshake is still
+        // repairing credentials. Let this one retry wait within that budget and
+        // perform a fresh protected read; repeated failure remains terminal.
+        result = await read(scope.agentId, failure.name === 'TimeoutError' ? 30_000 : 8_000);
+      }
     }
     if (result.success === false || !(result.chat || result.conversation)) {
       throw new Error('Chat unavailable');

@@ -72,6 +72,7 @@ export type TeamOperation = {
   action:
     | 'view'
     | 'authorize'
+    | 'authorize_notification'
     | 'mine'
     | 'accept'
     | 'invite'
@@ -155,6 +156,10 @@ export function applyTeamOperation(
       ? { conversation: readyConversation(member, team) }
       : {}),
   });
+  if (op.action === 'authorize_notification') {
+    return { authorized: Boolean(op.deviceId && team.deviceIds.includes(op.deviceId) && accepted),
+      ...(accepted && member?.acceptedAt ? { acceptedAt: member.acceptedAt } : {}) };
+  }
   if (op.action === 'authorize') {
     if (!op.deviceId || !team.deviceIds.includes(op.deviceId)) return { authorized: false };
     // Explicit pending/revoked records override every legacy wildcard. No static fallback after initialization.

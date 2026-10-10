@@ -1,5 +1,23 @@
-import { useCallback, useEffect, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
 import { requestMobileRemoteSessionMaterial } from '../utils/mobileEmbed';
+import { readDocumentVisibility, subscribeToDocumentVisibility } from './useDocumentVisibility';
+
+/** A suspended initial bootstrap has no mounted chat to reconnect it. */
+export function useRemoteBootstrapResumeRecovery(recoverable: boolean, recover: () => void): void {
+  const visible = useRef(readDocumentVisibility());
+  const inputs = useRef({ recoverable, recover });
+  inputs.current = { recoverable, recover };
+  useEffect(
+    () =>
+      subscribeToDocumentVisibility(() => {
+        const nextVisible = readDocumentVisibility();
+        const resumed = nextVisible && !visible.current;
+        visible.current = nextVisible;
+        if (resumed && inputs.current.recoverable) inputs.current.recover();
+      }),
+    []
+  );
+}
 
 export function useRemoteAuthRecoveryAction(options: {
   hasOAuthCallbackFailed: boolean;

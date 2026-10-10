@@ -35,6 +35,9 @@ const TermsOfServicePage = lazy(() =>
   import('./pages/TermsOfServicePage').then(module => ({ default: module.TermsOfServicePage }))
 );
 const SubscriptionCancelledPage = lazy(() => import('./pages/SubscriptionCancelledPage'));
+const DownloadPage = lazy(() =>
+  import('./pages/DownloadPage').then(module => ({ default: module.DownloadPage }))
+);
 const SubscriptionSuccessPage = lazy(() => import('./pages/SubscriptionSuccessPage'));
 
 const HOME_DESCRIPTION =
@@ -70,7 +73,7 @@ const HOME_STRUCTURED_DATA = {
       operatingSystem: 'macOS, Windows, Linux',
       description: HOME_DESCRIPTION,
       url: 'https://aglit.ai/',
-      downloadUrl: 'https://aglit.ai/',
+      downloadUrl: 'https://aglit.ai/download',
       publisher: {
         '@type': 'Organization',
         name: 'Aglit AI Inc.',
@@ -251,6 +254,18 @@ function SeoListener() {
         robots={APP_NOINDEX_ROBOTS}
         ogImage={HOME_OG_IMAGE}
         ogImageAlt={t('webApp.seo.app.ogImageAlt')}
+      />
+    );
+  }
+
+  if (path === '/download') {
+    return (
+      <LocalizedSeoHead
+        title="Download Aglit"
+        description="Download the Aglit customer app for your Mac."
+        canonicalUrl="https://aglit.ai/download/"
+        robots={INDEX_ROBOTS}
+        ogImage={HOME_OG_IMAGE}
       />
     );
   }
@@ -474,6 +489,7 @@ function App() {
           <Routes>
             {/* Landing page routes (aglit.ai) */}
             <Route path="/" element={<HomePage />} />
+            <Route path="/download" element={<DownloadPage />} />
             <Route path="/security" element={<HomePage />} />
             <Route path="/blog" element={<BlogIndexPage />} />
             <Route path="/blog/topic/:topicSlug" element={<BlogTopicPage />} />

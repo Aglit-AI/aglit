@@ -380,9 +380,10 @@ class TaskCancelledError extends Error {
 }
 
 class InvalidTaskDefinitionError extends Error {
-  constructor(taskId: string, taskName?: string) {
+  constructor(taskId: string, taskName?: string, reason?: string) {
     super(
-      `Task "${taskName || taskId}" has no executable tool sequence. Repair the task definition before running it.`
+      reason ??
+        `Task "${taskName || taskId}" has no executable tool sequence. Repair the task definition before running it.`
     );
     this.name = 'InvalidTaskDefinitionError';
   }
@@ -6312,7 +6313,11 @@ export class TaskSchedulerService {
         persistedTask.workspaceId !== owner.workspaceId ||
         configuredAgentId !== owner.agentId
       ) {
-        throw new Error('Maintenance task does not belong to the enrolled device owner');
+        throw new InvalidTaskDefinitionError(
+          task.id,
+          task.name,
+          'Maintenance task does not belong to the enrolled device owner'
+        );
       }
     }
     const persistentChat = persistentReport || persistentMaintenance;

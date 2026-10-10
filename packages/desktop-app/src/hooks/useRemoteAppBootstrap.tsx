@@ -66,6 +66,7 @@ import {
   detectMobileEmbed,
   hasMobileBridgeReady,
   hasMobileRemoteAuthMaterial,
+  requestMobileRemoteSessionMaterial,
 } from '../utils/mobileEmbed';
 import { logoutRemoteAuthSession } from '../utils/remoteAuthSession';
 import {
@@ -99,12 +100,12 @@ import {
 import {
   hasExplicitRemoteDeviceRoute,
   resolveRemoteDeviceSelectionAfterRefresh,
-  resolveRemoteEmployeeSelectionView,
 } from './remoteDeviceWorkspaceSelection';
 import { resolveRemoteEmployeeDocumentTitle } from './remoteEmployeeDocumentTitle';
 import {
   useRemoteAuthBootstrapEffect,
   useRemoteAuthRecoveryAction,
+  useRemoteBootstrapResumeRecovery,
 } from './useRemoteAuthBootstrapEffect';
 
 const clearStaleRemoteWorkspaceSessionState = (
@@ -1397,7 +1398,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     hasConcreteChatIdentity
   );
   const explicitWorkspaceAssistantAgentId = normalizeExplicitRemoteAgentId(
-    remoteResolvedContext?.resolvedAgentId
+    remoteResolvedContext?.deviceId === effectiveRouteDeviceId
+      ? remoteResolvedContext.resolvedAgentId
+      : null
   );
 
   useEffect(() => {
@@ -1439,8 +1442,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   ]);
 
   const resolvedSessionInitAgentId =
-    firstMeaningfulLabel(explicitRouteAgentId, explicitWorkspaceAssistantAgentId) ||
-    (workspaceReferenceId ? null : ROOT_AGENT_ID);
+    firstMeaningfulLabel(
+      explicitRouteAgentId,
+      hasConcreteChatIdentity ? routeSessionInitAgentId : null,
+      explicitWorkspaceAssistantAgentId
+    ) || (hasConcreteChatIdentity || workspaceReferenceId ? null : ROOT_AGENT_ID);
   const deviceId = effectiveRouteDeviceId;
   const initialView = (routeFromLocation?.matched ? routeFromLocation.page : routeView) as View;
   const localVanityRemoteWorkspaceHost = useMemo(() => isLocalVanityRemoteWorkspaceHost(), []);
@@ -2041,6 +2047,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       const lastAuthenticatedScope = lastAuthenticatedScopeRef.current;
       if (lastAuthenticatedScope?.deviceId === effectiveDeviceId) {
         setIsInitializing(false);
+        setIsRemoteScopeSwitching(false);
         setError(null);
         setTransientBootstrapError(null);
         setShowLoginDialog(false);
@@ -2699,7 +2706,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setShowTwoFactorPage(false);
       setError('Unable to validate remote access. Please sign in again.');
     } finally {
-      if (authCheckInFlightScopeRef.current === authScopeKey) {
+      if (
+        authCheckId === latestAuthCheckIdRef.current &&
+        authCheckInFlightScopeRef.current === authScopeKey
+      ) {
         authCheckInFlightScopeRef.current = null;
       }
       if (isCurrentAuthCheck()) {
@@ -2823,6 +2833,27 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     workspaceReferenceId,
     runAuthCheckRef,
   });
+
+  useRemoteBootstrapResumeRecovery(
+    isMobileEmbed &&
+      !isOAuthCallbackPending &&
+      !hasOAuthCallbackFailed &&
+      !showLoginDialog &&
+      !showTwoFactorPage &&
+      (!isAuthenticated || !remoteRuntimeAuthReady || isRemoteScopeSwitching),
+    () => {
+      // Supersede the suspended read without allowing its late result/finally
+      // to commit state or clear the new attempt's in-flight ownership.
+      latestAuthCheckIdRef.current += 1;
+      authCheckInFlightScopeRef.current = null;
+      if (!mobileBridgeReady) return;
+      if (!mobileAuthBootstrapReady) {
+        void requestMobileRemoteSessionMaterial(getCurrentRouteDeviceId()).catch(() => {});
+        return;
+      }
+      void runAuthCheckRef.current();
+    }
+  );
 
   useEffect(() => {
     if (!isDocumentVisible) {

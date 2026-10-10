@@ -1242,9 +1242,21 @@ export function createSessionAssetsRouter(
         (typeof req.params.agentId === 'string' && req.params.agentId.trim()) ||
         (typeof req.query.agentId === 'string' && req.query.agentId.trim()) ||
         null;
-      const pointerSessionPath = sessionId
-        ? resolveSessionPath(deps.storageManager, { sessionId })
-        : null;
+      let pointerSessionPath: string | null = null;
+      if (sessionId) {
+        try {
+          pointerSessionPath = resolveSessionPath(deps.storageManager, { sessionId });
+        } catch (error) {
+          // A migrated session can retain two owned copies. The verified asset scope
+          // identifies which copy to read; unrelated lookup failures remain terminal.
+          if (!explicitAgentId ||
+              !(error instanceof Error) ||
+              error.message !== 'Ambiguous session ownership; specify agentId') throw error;
+          pointerSessionPath = resolveSessionPath(deps.storageManager, {
+            sessionId, agentId: explicitAgentId,
+          });
+        }
+      }
       const agentId =
         (pointerSessionPath ? readSessionAgentIdFromPath(pointerSessionPath) : null) ||
         explicitAgentId ||

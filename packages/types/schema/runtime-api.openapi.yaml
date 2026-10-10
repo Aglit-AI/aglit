@@ -85,7 +85,8 @@ components:
       type: apiKey
       in: header
       name: x-aglit-sdk-authorization
-      description: Private localhost SDK credential. Routing identifiers and loopback headers do not grant
+      description:
+        Private localhost SDK credential. Routing identifiers and loopback headers do not grant
         access.
 
   schemas:
@@ -99,9 +100,19 @@ components:
         deviceId: { type: string, minLength: 1 }
         workspaceId: { type: string, minLength: 1 }
         taskId: { type: string }
-        ticketId: { type: string, description: Canonical public task ticket; never inferred from an internal ID. }
+        ticketId:
+          {
+            type: string,
+            description: Canonical public task ticket; never inferred from an internal ID.,
+          }
         taskName: { type: string }
-        chatPath: { type: string, minLength: 1, pattern: '^/(?!/)', description: Backend-authorized in-product path to the original chat. }
+        chatPath:
+          {
+            type: string,
+            minLength: 1,
+            pattern: '^/(?!/)',
+            description: Backend-authorized in-product path to the original chat.,
+          }
 
     ApprovalOversightApproval:
       allOf:
@@ -112,10 +123,22 @@ components:
             kind: { type: string, const: approval }
             id: { type: string, minLength: 1, description: Exact original pending execution. }
             toolName: { type: string }
-            reason: { type: string, description: Backend-sanitized original tool reason; excludes raw arguments. }
+            reason:
+              {
+                type: string,
+                description: Backend-sanitized original tool reason; excludes raw arguments.,
+              }
             requestedAt: { type: string, format: date-time }
-            canApprove: { type: boolean, description: Eligibility for the authenticated actor; every decision still rechecks native authorization and holds. }
-            canBatchApprove: { type: boolean, description: Backend eligibility for current-page batching; high-risk and unknown requests require an individual native decision. }
+            canApprove:
+              {
+                type: boolean,
+                description: Eligibility for the authenticated actor; every decision still rechecks native authorization and holds.,
+              }
+            canBatchApprove:
+              {
+                type: boolean,
+                description: Backend eligibility for current-page batching; high-risk and unknown requests require an individual native decision.,
+              }
             denialReason: { type: string }
 
     ApprovalOversightClarification:
@@ -126,7 +149,12 @@ components:
           properties:
             kind: { type: string, const: clarification }
             id: { type: string, minLength: 1 }
-            question: { type: string, description: Original unanswered question, without summarizing or answering it. }
+            question:
+              {
+                type: string,
+                description: Original unanswered question,
+                without summarizing or answering it.,
+              }
             requestedAt: { type: string, format: date-time }
 
     ApprovalOversightItem:
@@ -142,7 +170,11 @@ components:
         status:
           type: string
           enum: [approved, rejected, already_resolved, denied, failed]
-        message: { type: string, description: Sanitized per-request outcome; success is never inferred from transport completion. }
+        message:
+          {
+            type: string,
+            description: Sanitized per-request outcome; success is never inferred from transport completion.,
+          }
 
     LocalHostShellTargetRequest:
       oneOf:
@@ -216,58 +248,99 @@ components:
             - /setup/local-employee
         image_base64:
           type: string
-          description: PNG capture from the exact owned hidden native window; never a desktop or fixture
+          description:
+            PNG capture from the exact owned hidden native window; never a desktop or fixture
             capture.
         input_dispatched:
           type: boolean
           enum:
             - true
-          description: Exact target pointer events were dispatched; visible outcome requires a subsequent
+          description:
+            Exact target pointer events were dispatched; visible outcome requires a subsequent
             inspected capture.
 
+    CustomerHostSessionRequest:
+      description: Closed customer native session ingress. IDs select canonical records; they grant no authority.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action, agent_id, session_id]
+          properties:
+            action: { type: string, enum: [approve] }
+            agent_id: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+            session_id: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        - type: object
+          additionalProperties: false
+          required: [action, lease_id, request]
+          properties:
+            action: { type: string, enum: [execute] }
+            lease_id: { type: string, format: uuid }
+            request: { $ref: '#/components/schemas/LocalHostShellTargetRequest' }
+    CustomerHostSessionLease:
+      type: object
+      additionalProperties: false
+      required: [lease_id, expires_at, agent_id, scope]
+      properties:
+        lease_id: { type: string, format: uuid }
+        expires_at: { type: integer }
+        agent_id: { type: string }
+        scope:
+          type: object
+          additionalProperties: false
+          required: [host_binding, task_id, session_id, owner_id, owner_email, approved_build_sha256, approved_config_sha256, issued_at, expires_at]
+          properties:
+            host_binding: { type: string }
+            task_id: { type: string }
+            session_id: { type: string }
+            owner_id: { type: string }
+            owner_email: { type: string, format: email }
+            approved_build_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+            approved_config_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+            issued_at: { type: integer }
+            expires_at: { type: integer }
     LocalHostShellMetadata:
       type: object
       additionalProperties: false
-      required: [ surface, host, owner, capabilities ]
+      required: [surface, host, owner, capabilities]
       properties:
-        surface: { type: string, enum: [ isolated-local-host ] }
+        surface: { type: string, enum: [isolated-local-host] }
         host:
           type: object
           additionalProperties: false
-          required: [ platform, hardwareModel, hardwareDisplayName, provenance ]
+          required: [platform, hardwareModel, hardwareDisplayName, provenance]
           properties:
-            platform: { type: string, enum: [ darwin, win32 ] }
+            platform: { type: string, enum: [darwin, win32] }
             hardwareModel: { type: string, minLength: 1 }
             hardwareDisplayName: { type: string, minLength: 1 }
-            provenance: { type: string, enum: [ native-physical-host ] }
+            provenance: { type: string, enum: [native-physical-host] }
         owner:
           type: object
           additionalProperties: false
-          required: [ id, email ]
+          required: [id, email]
           properties:
             id: { type: string, minLength: 1 }
             email: { type: string, format: email }
         capabilities:
           type: object
           additionalProperties: false
-          required: [ configuration, onDevice, guestActivation, inference, publishing ]
+          required: [configuration, onDevice, guestActivation, inference, publishing]
           properties:
-            configuration: { type: boolean, enum: [ false ] }
-            onDevice: { type: boolean, enum: [ false ] }
-            guestActivation: { type: boolean, enum: [ false ] }
-            inference: { type: boolean, enum: [ false ] }
-            publishing: { type: boolean, enum: [ false ] }
+            configuration: { type: boolean, enum: [false] }
+            onDevice: { type: boolean, enum: [false] }
+            guestActivation: { type: boolean, enum: [false] }
+            inference: { type: boolean, enum: [false] }
+            publishing: { type: boolean, enum: [false] }
     LocalModelAccountReference:
       type: object
       additionalProperties: false
-      required: [ id, provider, models ]
+      required: [id, provider, models]
       properties:
         id:
           type: string
           format: uuid
         provider:
           type: string
-          enum: [ codex, grok ]
+          enum: [codex, grok]
         models:
           type: array
           items:
@@ -275,7 +348,7 @@ components:
     LocalModelAccountList:
       type: object
       additionalProperties: false
-      required: [ accounts ]
+      required: [accounts]
       properties:
         accounts:
           type: array
@@ -284,20 +357,21 @@ components:
     LocalModelAccountEnrollment:
       type: object
       additionalProperties: false
-      required: [ provider, loginSessionId ]
+      required: [provider, loginSessionId]
       properties:
         provider:
           type: string
-          enum: [ codex, grok ]
+          enum: [codex, grok]
         loginSessionId:
           type: string
           format: uuid
-          description: One-time local provider login result bound to this OAuth owner and provider; not an
+          description:
+            One-time local provider login result bound to this OAuth owner and provider; not an
             authorization grant.
     ChatViewedUpdateState:
       type: object
       additionalProperties: false
-      required: [ participantKey, latestRevision, viewed, closed, canClose ]
+      required: [participantKey, latestRevision, viewed, closed, canClose]
       properties:
         participantKey:
           type: string
@@ -315,22 +389,22 @@ components:
     LinkedTaskRunContinuitySnapshot:
       type: object
       additionalProperties: false
-      required: [ taskId, taskStatus, runId, runStatus, chatSessionId ]
+      required: [taskId, taskStatus, runId, runStatus, chatSessionId]
       properties:
         taskId: { type: string }
         taskStatus: { type: string }
-        runId: { type: [ string, 'null' ] }
+        runId: { type: [string, 'null'] }
         runStatus: { type: string }
-        chatSessionId: { type: [ string, 'null' ] }
+        chatSessionId: { type: [string, 'null'] }
 
     ProviderTaskLinkage:
       type: object
       additionalProperties: false
-      required: [ agentId, sessionId, status ]
+      required: [agentId, sessionId, status]
       properties:
-        agentId: { type: [ string, 'null' ] }
-        sessionId: { type: [ string, 'null' ] }
-        status: { type: string, enum: [ linked, unlinked, unknown ] }
+        agentId: { type: [string, 'null'] }
+        sessionId: { type: [string, 'null'] }
+        status: { type: string, enum: [linked, unlinked, unknown] }
         reason:
           type: string
           enum:
@@ -339,7 +413,7 @@ components:
               session_config_unavailable,
               task_missing,
               task_run_missing,
-              task_lookup_unavailable
+              task_lookup_unavailable,
             ]
         taskRun:
           $ref: '#/components/schemas/LinkedTaskRunContinuitySnapshot'
@@ -359,7 +433,7 @@ components:
           filePath,
           byteCount,
           sha256,
-          source
+          source,
         ]
       properties:
         success:
@@ -389,7 +463,7 @@ components:
         source:
           type: object
           additionalProperties: false
-          required: [ deviceId, agentId, sessionId, employeeTaskId ]
+          required: [deviceId, agentId, sessionId, employeeTaskId]
           properties:
             deviceId:
               type: string
@@ -420,17 +494,18 @@ components:
           agentId,
           originSessionId,
           employeeTaskId,
-          requestId
+          requestId,
         ]
       properties:
         requestedByEmail:
           type: string
           format: email
-          description: Original requester inherited from the authenticated manager session, never from
+          description:
+            Original requester inherited from the authenticated manager session, never from
             model-supplied arguments. Notification audience only; grants no access.
         version:
           type: integer
-          enum: [ 1 ]
+          enum: [1]
         managerEmployeeId:
           $ref: '#/components/schemas/EmployeeDelegationId'
         employeeId:
@@ -453,7 +528,8 @@ components:
           minimum: 1
         projectParentTaskId:
           $ref: '#/components/schemas/EmployeeDelegationId'
-          description: Signed manager assertion for a locally verified project in this workspace; mutable per
+          description:
+            Signed manager assertion for a locally verified project in this workspace; mutable per
             request and never part of task ownership.
         senderOrigin:
           $ref: '#/components/schemas/MessageOrigin'
@@ -482,7 +558,7 @@ components:
           description: Exact canonical ticket or task UUID, or title search. Descriptions are not searched.
         status:
           type: string
-          enum: [ draft, active, paused, completed ]
+          enum: [draft, active, paused, completed]
         project_id:
           type: string
           maxLength: 256
@@ -496,23 +572,16 @@ components:
           type: string
           maxLength: 2048
           description: Opaque cursor bound to current authenticated owner, workspace and filters.
-      description: Bounded persisted task discovery. Authorization precedes filtering and pagination; no
+      description:
+        Bounded persisted task discovery. Authorization precedes filtering and pagination; no
         catalogue hydration or mutation.
     EmployeeCapacityScope:
       type: object
       additionalProperties: false
       required:
-        [
-          version,
-          managerEmployeeId,
-          employeeId,
-          sourceDeviceId,
-          targetDeviceId,
-          agentId,
-          requestId
-        ]
+        [version, managerEmployeeId, employeeId, sourceDeviceId, targetDeviceId, agentId, requestId]
       properties:
-        version: { type: integer, enum: [ 1 ] }
+        version: { type: integer, enum: [1] }
         managerEmployeeId:
           $ref: '#/components/schemas/EmployeeDelegationId'
         employeeId:
@@ -525,51 +594,55 @@ components:
           $ref: '#/components/schemas/EmployeeDelegationId'
         requestId:
           $ref: '#/components/schemas/EmployeeDelegationId'
-      description: Read-only direct-report capacity scope. Device signatures, owner keys and code-owned
+      description:
+        Read-only direct-report capacity scope. Device signatures, owner keys and code-owned
         workspace assignment authorize access; identifiers alone never do.
     EmployeeTaskDiscoveryRequest:
       type: object
       additionalProperties: false
-      required: [ method, delegation, query ]
+      required: [method, delegation, query]
       properties:
-        method: { type: string, enum: [ employee/tasks ] }
+        method: { type: string, enum: [employee/tasks] }
         delegation:
           $ref: '#/components/schemas/EmployeeCapacityScope'
         query:
           $ref: '#/components/schemas/EmployeeTaskDiscoveryQuery'
-      description: Signed roster-authorized read without an outbound delegation receipt; never authorizes
+      description:
+        Signed roster-authorized read without an outbound delegation receipt; never authorizes
         task mutations or provider creation.
     EmployeeCapacityRequest:
       type: object
       additionalProperties: false
-      required: [ method, delegation ]
+      required: [method, delegation]
       properties:
-        method: { type: string, enum: [ employee/capacity ] }
+        method: { type: string, enum: [employee/capacity] }
         delegation:
           $ref: '#/components/schemas/EmployeeCapacityScope'
-      description: Bounded read-only snapshot, with no remote tool, task mutation, provider, or session
+      description:
+        Bounded read-only snapshot, with no remote tool, task mutation, provider, or session
         creation.
     EmployeeTaskRequest:
       type: object
       additionalProperties: false
-      required: [ method, params, delegation ]
+      required: [method, params, delegation]
       properties:
         method:
           type: string
-          enum: [ tools/call ]
+          enum: [tools/call]
         params:
           type: object
           additionalProperties: false
-          required: [ name, arguments ]
+          required: [name, arguments]
           properties:
             name:
               type: string
-              enum: [ p1_task ]
+              enum: [p1_task]
             arguments:
               type: object
               properties: {}
               additionalProperties: true
-              description: Only canonical create, run, get, get_run, list_runs, update, resume, pause_until, and
+              description:
+                Only canonical create, run, get, get_run, list_runs, update, resume, pause_until, and
                 continue inputs are accepted; target validates the generated p1_task schema before
                 side effects.
         delegation:
@@ -589,10 +662,10 @@ components:
           employeeTaskId,
           employeeRunId,
           employeeSessionId,
-          requestId
+          requestId,
         ]
       properties:
-        version: { type: integer, enum: [ 1 ] }
+        version: { type: integer, enum: [1] }
         managerEmployeeId: { $ref: '#/components/schemas/EmployeeDelegationId' }
         employeeId: { $ref: '#/components/schemas/EmployeeDelegationId' }
         sourceDeviceId: { $ref: '#/components/schemas/EmployeeDelegationId' }
@@ -606,9 +679,9 @@ components:
     EmployeeTaskContinuationRequest:
       type: object
       additionalProperties: false
-      required: [ method, continuation ]
+      required: [method, continuation]
       properties:
-        method: { type: string, enum: [ employee/continuation ] }
+        method: { type: string, enum: [employee/continuation] }
         continuation: { $ref: '#/components/schemas/EmployeeTaskContinuationScope' }
     EmployeeFileTransferManifest:
       type: object
@@ -623,24 +696,25 @@ components:
           targetSessionId,
           assetPath,
           byteCount,
-          sha256
+          sha256,
         ]
       properties:
         version:
           type: integer
-          enum: [ 1 ]
+          enum: [1]
         delegation:
           $ref: '#/components/schemas/EmployeeTaskDelegation'
         direction:
           type: string
-          enum: [ to_employee, to_manager ]
+          enum: [to_employee, to_manager]
         sourceSessionId:
           $ref: '#/components/schemas/EmployeeDelegationId'
         sourceRunId:
           $ref: '#/components/schemas/EmployeeDelegationId'
         sourceAssetPath:
           type: string
-          description: Optional safe path relative to the source session assets; original source provenance is
+          description:
+            Optional safe path relative to the source session assets; original source provenance is
             retained alongside the received copy.
         targetAgentId:
           $ref: '#/components/schemas/EmployeeDelegationId'
@@ -669,7 +743,7 @@ components:
     RegisteredDeviceDescriptor:
       type: object
       additionalProperties: false
-      required: [ deviceId, displayName, kind, capabilities ]
+      required: [deviceId, displayName, kind, capabilities]
       description: Public device metadata. Transport addresses and credentials remain private to the
         owning runtime.
       properties:
@@ -681,19 +755,30 @@ components:
           minLength: 1
         kind:
           type: string
-          enum: [ laptop, phone, tablet, printer, peripheral ]
+          enum: [laptop, phone, tablet, printer, peripheral]
         platform:
           type: string
-          enum: [ mac, win, linux, ios, android, other ]
+          enum: [mac, win, linux, ios, android, other]
         capabilities:
           type: array
           uniqueItems: true
           items:
             type: string
-            enum: [ screen_view, pointer_input, text_input, hardware_buttons, terminal, files, print, scan ]
+            enum:
+              [
+                screen_view,
+                pointer_input,
+                text_input,
+                hardware_buttons,
+                terminal,
+                files,
+                print,
+                scan,
+              ]
         capabilityLabels:
           type: array
-          description: Backend-owned human-readable names of supported capabilities, in capabilities order.
+          description:
+            Backend-owned human-readable names of supported capabilities, in capabilities order.
             Informational metadata; execution still requires capability and assignment
             authorization.
           items:
@@ -704,19 +789,21 @@ components:
           description: Backend-provided device icon asset.
         availability:
           type: string
-          enum: [ online, offline, unknown ]
+          enum: [online, offline, unknown]
 
     ChatDesktopParticipant:
       type: object
       additionalProperties: false
-      required: [ agentId, deviceId, sessionId, displayName, desktopLabel, thumbnailUri ]
-      description: A participant derived from the authenticated chat and its persisted delegated runs.
+      required: [agentId, deviceId, sessionId, displayName, desktopLabel, thumbnailUri]
+      description:
+        A participant derived from the authenticated chat and its persisted delegated runs.
         Each media request independently authorizes the explicit target scope. Cached thumbnails do
         not start capture or grant device access.
       properties:
         isActive:
           type: boolean
-          description: Whether the authenticated participant's persisted delegated run is executing. Combine
+          description:
+            Whether the authenticated participant's persisted delegated run is executing. Combine
             with the manager session's activity in shared chat headers.
         agentId: { type: string, minLength: 1 }
         deviceId: { type: string, minLength: 1 }
@@ -726,25 +813,27 @@ components:
         thumbnailUri: { type: string, minLength: 1 }
         platform:
           type: string
-          enum: [ mac, win, linux, ios, android, other ]
+          enum: [mac, win, linux, ios, android, other]
         icon: { type: string }
 
     EmployeeDeviceAssignment:
       type: object
       additionalProperties: false
-      required: [ employeeId, agentId, primaryLaptopDeviceId, additionalDeviceIds ]
+      required: [employeeId, agentId, primaryLaptopDeviceId, additionalDeviceIds]
       description: Workspace-owned employee assignment. Every employee requires a registered primary
         laptop; optional devices are referenced by their stable registration IDs.
       properties:
         employeeId:
           type: string
           minLength: 1
-          description: Stable workspace employee identity, independent of its current laptop or reusable agent
+          description:
+            Stable workspace employee identity, independent of its current laptop or reusable agent
             profile.
         managerEmployeeId:
           type: string
           minLength: 1
-          description: Code-owned direct manager in the same workspace. Grants only relationship-scoped task
+          description:
+            Code-owned direct manager in the same workspace. Grants only relationship-scoped task
             delegation and artifact exchange after authentication; never general device access.
         agentId:
           type: string
@@ -755,7 +844,8 @@ components:
         primaryLaptopPublicKey:
           type: string
           minLength: 1
-          description: Trusted RSA SPKI PEM public key enrolled by the workspace owner for this laptop.
+          description:
+            Trusted RSA SPKI PEM public key enrolled by the workspace owner for this laptop.
             Installed workspace metadata stores the team key roster on each device; request-supplied
             keys never grant access. Missing or removed keys deny employee authentication.
         additionalDeviceIds:
@@ -780,11 +870,11 @@ components:
     NotificationActionRequest:
       type: object
       additionalProperties: false
-      required: [ action, idempotencyKey ]
+      required: [action, idempotencyKey]
       properties:
         action:
           type: string
-          enum: [ reply, approve, reject, add_todo, reopen_todo, send_clarification ]
+          enum: [reply, approve, reject, add_todo, reopen_todo, send_clarification]
         idempotencyKey:
           type: string
           format: uuid
@@ -805,7 +895,7 @@ components:
           description: Required when action is reopen_todo.
     NotificationActionResponse:
       type: object
-      required: [ success, result, idempotent ]
+      required: [success, result, idempotent]
       properties:
         success:
           type: boolean
@@ -818,7 +908,8 @@ components:
     RemoteDesktopWebRtcInputPayload:
       type: object
       additionalProperties: true
-      description: Raw remote desktop input event payload forwarded to the active WebRTC host. Key events
+      description:
+        Raw remote desktop input event payload forwarded to the active WebRTC host. Key events
         may include repeat (1-32) to batch identical ordered presses such as Backspace.
       properties:
         repeat:
@@ -840,7 +931,7 @@ components:
           type: string
         code:
           type: string
-      required: [ error ]
+      required: [error]
 
     # -------------------------------------------------------------------------
     # Session Types
@@ -868,7 +959,7 @@ components:
         focus:
           type: boolean
           description: If true, open/focus the created session in the desktop app via deep link
-      required: [ agentId ]
+      required: [agentId]
 
     InitSessionResponse:
       type: object
@@ -887,7 +978,7 @@ components:
           type: string
         error:
           type: string
-      required: [ success, sessionId ]
+      required: [success, sessionId]
 
     Chat:
       type: object
@@ -908,8 +999,8 @@ components:
           type: integer
         status:
           type: string
-          enum: [ active, stopped, completed, error ]
-      required: [ sessionId, agentId ]
+          enum: [active, stopped, completed, error]
+      required: [sessionId, agentId]
 
     Message:
       type: object
@@ -918,7 +1009,7 @@ components:
           type: string
         role:
           type: string
-          enum: [ user, assistant, system, tool ]
+          enum: [user, assistant, system, tool]
         content:
           type: string
         timestamp:
@@ -937,17 +1028,18 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ToolCall'
-      required: [ id, role, content ]
+      required: [id, role, content]
 
     MessageAuthor:
       type: object
       additionalProperties: false
-      description: Backend speaker presentation, independent of provider input role. Never an access or
+      description:
+        Backend speaker presentation, independent of provider input role. Never an access or
         routing credential.
       properties:
         kind:
           type: string
-          enum: [ agent ]
+          enum: [agent]
         id:
           type: string
         displayName:
@@ -957,16 +1049,17 @@ components:
           description: Optional presentation role, such as reviewer.
         origin:
           $ref: '#/components/schemas/MessageOrigin'
-      required: [ kind, id, displayName ]
+      required: [kind, id, displayName]
 
     MessageOrigin:
       type: object
       additionalProperties: false
-      description: Authenticated sending conversation. Presentation and navigation context only; opening
+      description:
+        Authenticated sending conversation. Presentation and navigation context only; opening
         it still requires authorization.
-      required: [ kind, title, agentId, sessionId, deviceId ]
+      required: [kind, title, agentId, sessionId, deviceId]
       properties:
-        kind: { type: string, enum: [ task, chat, project ] }
+        kind: { type: string, enum: [task, chat, project] }
         title: { type: string, minLength: 1, maxLength: 300 }
         agentId: { $ref: '#/components/schemas/EmployeeDelegationId' }
         sessionId: { $ref: '#/components/schemas/EmployeeDelegationId' }
@@ -987,12 +1080,26 @@ components:
           type: object
         status:
           type: string
-          enum: [ pending, running, completed, error ]
-      required: [ id, name ]
+          enum: [pending, running, completed, error]
+      required: [id, name]
 
     GetChatResponse:
       type: object
       properties:
+        success:
+          type: boolean
+        conversation:
+          type: object
+          description: Authenticated session conversation returned by the chat history reader.
+          additionalProperties: true
+          properties:
+            sessionContext:
+              type: object
+              additionalProperties: true
+              properties:
+                defaultStarred:
+                  type: boolean
+                  description: Canonical stand-up designation. Explicit user star choices, including false, take precedence.
         chat:
           $ref: '#/components/schemas/Chat'
         messages:
@@ -1001,7 +1108,7 @@ components:
             $ref: '#/components/schemas/Message'
         sessionId:
           $ref: '#/components/schemas/SessionId'
-      required: [ sessionId ]
+      required: [success, conversation]
 
     # -------------------------------------------------------------------------
     # Agent Types
@@ -1029,12 +1136,12 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AgentScenario'
-      required: [ id, name ]
+      required: [id, name]
 
     AgentScenario:
       type: object
       description: Scripted demo scenario that executes tools via the published SDK.
-      required: [ id, name ]
+      required: [id, name]
       properties:
         id:
           type: string
@@ -1047,7 +1154,8 @@ components:
           description: Backing custom tool ID to execute first when this scenario is launched.
         createChatMessage:
           type: string
-          description: Optional user chat message sent only after toolId execution completes (typically used
+          description:
+            Optional user chat message sent only after toolId execution completes (typically used
             to ask the model to summarize/continue using tool-generated context).
         variables:
           type: object
@@ -1096,7 +1204,7 @@ components:
               type: integer
         error:
           type: string
-      required: [ success, sessionId, agentId, phrases ]
+      required: [success, sessionId, agentId, phrases]
 
     RailFeedTaskItem:
       type: object
@@ -1111,7 +1219,7 @@ components:
           type: string
         isPersonalized:
           type: boolean
-      required: [ id, title ]
+      required: [id, title]
 
     RailFeedResponse:
       type: object
@@ -1128,7 +1236,7 @@ components:
             $ref: '#/components/schemas/RailFeedTaskItem'
         error:
           type: string
-      required: [ success, scopeId, taskItems ]
+      required: [success, scopeId, taskItems]
 
     AgentModeUpdateRequest:
       type: object
@@ -1137,7 +1245,7 @@ components:
           $ref: '#/components/schemas/AgentId'
         autoApproveTools:
           type: boolean
-      required: [ agentId, autoApproveTools ]
+      required: [agentId, autoApproveTools]
 
     AgentModeUpdateResponse:
       type: object
@@ -1146,7 +1254,7 @@ components:
           type: boolean
         error:
           type: string
-      required: [ success ]
+      required: [success]
 
     EmergencyKillSwitchRequest:
       type: object
@@ -1169,7 +1277,7 @@ components:
         timestamp:
           type: string
           format: date-time
-      required: [ success ]
+      required: [success]
 
     # -------------------------------------------------------------------------
     # Streaming Types
@@ -1199,10 +1307,11 @@ components:
           $ref: '#/components/schemas/SessionId'
         data:
           type: object
-          description: Event payload. For task_chat_ready, TaskChatReadyData emitted after launch. For
+          description:
+            Event payload. For task_chat_ready, TaskChatReadyData emitted after launch. For
             chat_attention, ChatAttentionData from the canonical backend notification publisher,
             delivered only within the consolidated middleware's authorized session-event scope.
-      required: [ type, sessionId ]
+      required: [type, sessionId]
 
     ChatAttentionData:
       type: object
@@ -1225,7 +1334,7 @@ components:
           sessionId,
           deviceId,
           title,
-          body
+          body,
         ]
       properties:
         eventId:
@@ -1241,11 +1350,11 @@ components:
               task_updated,
               session_completed,
               task_clarification_required,
-              tool_approval_required
+              tool_approval_required,
             ]
         attentionKind:
           type: string
-          enum: [ speak, reply, clarification, approval, open_window ]
+          enum: [speak, reply, clarification, approval, open_window]
         agentId:
           type: string
         sessionId:
@@ -1275,7 +1384,8 @@ components:
 
     TaskChatReadyData:
       type: object
-      description: Backend-owned in-product task chat attention, persisted in the durable task event log
+      description:
+        Backend-owned in-product task chat attention, persisted in the durable task event log
         before delivery over the authenticated session stream independently of OS focus and push
         permission. Live delivery and reconnect replay require the device/workspace scope authorized
         by consolidated remote middleware. Active-stream reconnects replay the original event for
@@ -1299,7 +1409,7 @@ components:
         createdAt:
           type: string
           format: date-time
-      required: [ agentId, sessionId, taskId, taskRunId, taskName, deviceId, createdAt ]
+      required: [agentId, sessionId, taskId, taskRunId, taskName, deviceId, createdAt]
 
     RemoteCameraRequestEvent:
       type: object
@@ -1324,9 +1434,9 @@ components:
           description: Display label for the camera stream
         facingMode:
           type: string
-          enum: [ user, environment ]
+          enum: [user, environment]
           description: Preferred camera (user=front, environment=back)
-      required: [ streamId ]
+      required: [streamId]
 
     LiveStreamEvent:
       type: object
@@ -1335,7 +1445,7 @@ components:
           type: string
         type:
           type: string
-          enum: [ browser, terminal, desktop, annotation ]
+          enum: [browser, terminal, desktop, annotation]
         frame:
           type: object
           description: Visual, terminal, or file frame data
@@ -1347,13 +1457,49 @@ components:
 # =============================================================================
 
 paths:
+  /local-host-session:
+    post:
+      operationId: controlCustomerHostSession
+      tags: [Auth]
+      summary: Approve or control an authenticated customer native setup session
+      description:
+        Mounted only in the packaged unmanaged physical Mac customer entry. Requires private
+        local SDK and persisted owner OAuth, loopback ingress and an active canonical session
+        requested by that owner. Approval requires a native individual confirmation of the
+        installed build and fixed setup capability scope. Five-minute nonrenewing leases are
+        revoked on terminal state, account loss and shutdown. No VM, inference or publishing
+        authority is granted. Missing native callbacks fail closed.
+      security:
+        - localSdk: []
+          oauth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerHostSessionRequest' }
+      responses:
+        '200':
+          description: Explicit native approval lease or owned target result
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/CustomerHostSessionLease' }
+                  - { $ref: '#/components/schemas/LocalHostShellTargetResult' }
+        '400': { description: Unknown or invalid input }
+        '401': { description: Missing live persisted OAuth owner or SDK authority }
+        '403': { description: Denied confirmation, owner mismatch or terminal session }
+        '404': { description: Expired lease or unknown target }
+        '409': { description: Another confirmation is pending }
+        '503': { description: Native customer binding unavailable }
   /local-host-shell/target:
     post:
       operationId: controlLocalHostShellTarget
       tags:
         - Auth
       summary: Bind or inspect the isolated physical-host setup window without focus
-      description: Isolated host receiver only. Requires loopback, private SDK authorization and the live
+      description:
+        Isolated host receiver only. Requires loopback, private SDK authorization and the live
         isolated OAuth owner before parsing or target effects. Targets are opaque and owner-bound;
         no process, command, environment, URL, profile or hardware input is accepted. No managed
         runtime, guest, inference or publishing startup. Physical-host transport installation and
@@ -1366,31 +1512,32 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/LocalHostShellTargetRequest"
+              $ref: '#/components/schemas/LocalHostShellTargetRequest'
       responses:
-        "200":
+        '200':
           description: Exact owned background target or capture
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/LocalHostShellTargetResult"
-        "400":
+                $ref: '#/components/schemas/LocalHostShellTargetResult'
+        '400':
           description: Unknown or invalid input
-        "401":
+        '401':
           description: Missing SDK authorization or live OAuth owner
-        "403":
+        '403':
           description: Nonlocal caller or foreign owner
-        "404":
+        '404':
           description: Unknown or disposed target
-        "503":
+        '503':
           description: Native target binding unavailable
 
   /oauth/google/callback:
     get:
       operationId: completeIsolatedLocalHostGoogleLogin
-      tags: [ Auth ]
+      tags: [Auth]
       summary: Complete fresh sign-in to a temporary isolated host shell
-      description: Only the isolated non-production bootstrap mounts this metadata-free public callback.
+      description:
+        Only the isolated non-production bootstrap mounts this metadata-free public callback.
         Requires an unexpired cryptographic single-use state held by that fresh process. Exchanges
         the code through the configured Aglit public API and persists only to the private temporary
         profile. Never mounted by this change in the managed runtime.
@@ -1400,13 +1547,13 @@ paths:
             name: code,
             in: query,
             required: true,
-            schema: { type: string, minLength: 1, maxLength: 4096 }
+            schema: { type: string, minLength: 1, maxLength: 4096 },
           }
         - {
             name: state,
             in: query,
             required: true,
-            schema: { type: string, minLength: 43, maxLength: 43 }
+            schema: { type: string, minLength: 43, maxLength: 43 },
           }
         - { name: scope, in: query, schema: { type: string, maxLength: 4096 } }
         - { name: authuser, in: query, schema: { type: string, maxLength: 32 } }
@@ -1419,9 +1566,10 @@ paths:
   /local-host-shell/metadata:
     get:
       operationId: getLocalHostShellMetadata
-      tags: [ Auth ]
+      tags: [Auth]
       summary: Read native hardware and authenticated owner for an isolated local host shell
-      description: Mounted only by the read-only isolated host shell, never the managed or remote runtime.
+      description:
+        Mounted only by the read-only isolated host shell, never the managed or remote runtime.
         Requires loopback, private local SDK authorization and a live matching OAuth owner. No
         query, body, caller hardware or owner input is accepted. All activation capabilities remain
         false.
@@ -1442,9 +1590,10 @@ paths:
   /local-model-accounts:
     get:
       operationId: listLocalModelAccounts
-      tags: [ Local Model Accounts ]
+      tags: [Local Model Accounts]
       summary: List protected local account references for the active OAuth owner
-      description: Local-host-only route. Requires both local SDK authorization and an active matching
+      description:
+        Local-host-only route. Requires both local SDK authorization and an active matching
         OAuth user session. Not mounted on remote access.
       security:
         - localSdk: []
@@ -1462,9 +1611,10 @@ paths:
           description: Protected account storage unavailable
     post:
       operationId: enrollLocalModelAccount
-      tags: [ Local Model Accounts ]
+      tags: [Local Model Accounts]
       summary: Consume a protected local provider login for the active OAuth owner
-      description: Local-host-only route. Requires both local SDK authorization and an active matching
+      description:
+        Local-host-only route. Requires both local SDK authorization and an active matching
         OAuth user session. Owner ID comes only from that session. The login result must be
         single-use and owner/provider bound. No owner ID or provider secret is accepted from the
         caller. Not mounted on remote access.
@@ -1498,7 +1648,7 @@ paths:
       summary: Read participant viewed state without acknowledging updates
       description: Consolidated middleware authorizes the exact session and derives the participant.
         Identifiers never establish access.
-      tags: [ Session ]
+      tags: [Session]
       security:
         - oauth: []
           twoFactor: []
@@ -1523,10 +1673,11 @@ paths:
     post:
       operationId: updateChatViewedUpdate
       summary: Explicitly view or close the current meaningful update
-      description: Only direct participant interaction may acknowledge. Prefetch, hydration, background
+      description:
+        Only direct participant interaction may acknowledge. Prefetch, hydration, background
         delivery and route mounting must use GET. Pressing close acknowledges the supplied update
         revision and closes the card in one interaction, preserving all chat and task history.
-      tags: [ Session ]
+      tags: [Session]
       security:
         - oauth: []
           twoFactor: []
@@ -1542,13 +1693,14 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [ action, revision, expectedParticipantKey ]
+              required: [action, revision, expectedParticipantKey]
               properties:
-                action: { type: string, enum: [ view, close ] }
+                action: { type: string, enum: [view, close] }
                 revision: { type: string }
                 expectedParticipantKey:
                   type: string
-                  description: Concurrency precondition from GET; must match the authenticated participant and never
+                  description:
+                    Concurrency precondition from GET; must match the authenticated participant and never
                     selects an identity.
       responses:
         '200':
@@ -1568,7 +1720,7 @@ paths:
     get:
       operationId: getRuntimeDrainStatus
       summary: Inspect authenticated active-work continuity before a managed runtime cutover
-      tags: [ Session ]
+      tags: [Session]
       security:
         - localSdk: []
       responses:
@@ -1590,11 +1742,11 @@ paths:
                     activeTaskRuns,
                     providerTaskLinkages,
                     unknownProviderLinkages,
-                    timestamp
+                    timestamp,
                   ]
                 properties:
                   success: { type: boolean, const: true }
-                  generationId: { type: [ string, 'null' ] }
+                  generationId: { type: [string, 'null'] }
                   activeProviderInvocations: { type: integer, minimum: 0 }
                   activeProviderSessionIds:
                     type: array
@@ -1620,7 +1772,7 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [ error ]
+                required: [error]
                 properties:
                   error: { type: string, const: local_sdk_unauthorized }
         '503':
@@ -1630,7 +1782,7 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [ success, error ]
+                required: [success, error]
                 properties:
                   success: { type: boolean, const: false }
                   error: { type: string, const: runtime_drain_status_unavailable }
@@ -1643,7 +1795,7 @@ paths:
         Authenticated worker-identity PUT after the Public API has verified the Cloudflare Realtime
         track. The deviceId in the body must match this process identity when a managed device id is
         configured.
-      tags: [ Session ]
+      tags: [Session]
       requestBody:
         required: true
         content:
@@ -1651,14 +1803,14 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [ deviceId, streamId, realtimeSessionId, videoTrackName, leaseExpiresAt ]
+              required: [deviceId, streamId, realtimeSessionId, videoTrackName, leaseExpiresAt]
               properties:
                 deviceId: { type: string, minLength: 1 }
                 streamId: { type: string, minLength: 1 }
                 realtimeSessionId: { type: string, minLength: 1 }
                 videoTrackName: { type: string, minLength: 1 }
                 leaseExpiresAt: { type: string, format: date-time }
-                inputChannelMode: { type: string, enum: [ per-viewer ] }
+                inputChannelMode: { type: string, enum: [per-viewer] }
                 cursorDataChannelName: { type: string }
       responses:
         '200':
@@ -1668,7 +1820,7 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [ success ]
+                required: [success]
                 properties:
                   success: { type: boolean, const: true }
         '403':
@@ -1681,7 +1833,7 @@ paths:
         Path/query device identifiers are ignored for selection. Accept: text/event-stream
         subscribes to an initial snapshot and committed lease changes; authorization is identical to
         JSON discovery and idle connections expire after 30 seconds.
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: streamId
           in: query
@@ -1697,28 +1849,29 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [ publishers ]
+                required: [publishers]
                 properties:
                   publishers:
                     type: array
                     items:
                       type: object
                       additionalProperties: false
-                      required: [ deviceId, streamId, realtimeSessionId, videoTrackName, leaseExpiresAt ]
+                      required:
+                        [deviceId, streamId, realtimeSessionId, videoTrackName, leaseExpiresAt]
                       properties:
                         deviceId: { type: string, minLength: 1 }
                         streamId: { type: string, minLength: 1 }
                         realtimeSessionId: { type: string, minLength: 1 }
                         videoTrackName: { type: string, minLength: 1 }
                         leaseExpiresAt: { type: string, format: date-time }
-                        inputChannelMode: { type: string, enum: [ per-viewer ] }
+                        inputChannelMode: { type: string, enum: [per-viewer] }
                         cursorDataChannelName: { type: string }
 
   /system/remote-desktop/realtime/publisher/orchestrate:
     post:
       operationId: orchestratePersistentRemoteDesktopPublisher
       summary: Forward an authorized remote desktop scope to the persistent publisher supervisor
-      tags: [ Session ]
+      tags: [Session]
       requestBody:
         required: true
         content:
@@ -1726,13 +1879,13 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [ agentId, deviceId, sessionId, streamId, streamType ]
+              required: [agentId, deviceId, sessionId, streamId, streamType]
               properties:
                 agentId: { type: string }
                 deviceId: { type: string }
                 sessionId: { type: string }
                 streamId: { type: string }
-                streamType: { type: string, enum: [ desktop, app, browser ] }
+                streamType: { type: string, enum: [desktop, app, browser] }
                 displayId: { type: integer, nullable: true }
                 appId: { type: string }
                 appName: { type: string }
@@ -1815,7 +1968,7 @@ paths:
     post:
       operationId: initSession
       summary: Initialize a new chat session
-      tags: [ Session ]
+      tags: [Session]
       requestBody:
         required: true
         content:
@@ -1840,7 +1993,7 @@ paths:
     post:
       operationId: getProactiveExamplePhrases
       summary: Generate proactive example phrases for a hidden or pre-session context
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: agentId
           in: query
@@ -1877,7 +2030,7 @@ paths:
     get:
       operationId: getWorkspaceRailFeed
       summary: Load workspace-filtered task rail items
-      tags: [ Workspace ]
+      tags: [Workspace]
       x-remote-access: true
       parameters:
         - name: workspaceId
@@ -1903,7 +2056,7 @@ paths:
     get:
       operationId: getChat
       summary: Get chat history and details
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -1980,7 +2133,7 @@ paths:
     post:
       operationId: getSessionProactiveExamplePhrases
       summary: Generate proactive example phrases for an existing session
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -2017,7 +2170,7 @@ paths:
     post:
       operationId: stopChat
       summary: Stop a running chat session
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -2030,12 +2183,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [ source ]
+              required: [source]
               additionalProperties: false
               properties:
                 source:
                   type: string
-                  enum: [ stop_button, voice_stop ]
+                  enum: [stop_button, voice_stop]
       responses:
         '200':
           description: Session stopped
@@ -2051,7 +2204,7 @@ paths:
     patch:
       operationId: updateAgentMode
       summary: Update agent mode settings for a session
-      tags: [ Session ]
+      tags: [Session]
       x-remote-access: true
       parameters:
         - name: sessionId
@@ -2083,7 +2236,7 @@ paths:
     post:
       operationId: updateVoiceMode
       summary: Update voice mode for a session
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -2100,7 +2253,7 @@ paths:
                   $ref: '#/components/schemas/AgentId'
                 voiceMode:
                   type: boolean
-              required: [ voiceMode ]
+              required: [voiceMode]
       responses:
         '200':
           description: Voice mode updated
@@ -2116,7 +2269,7 @@ paths:
     get:
       operationId: getPendingMessage
       summary: Get pending user message for a session
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -2140,7 +2293,7 @@ paths:
     post:
       operationId: queuePendingMessage
       summary: Queue a pending user message for a session
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -2155,7 +2308,7 @@ paths:
               properties:
                 message:
                   type: string
-              required: [ message ]
+              required: [message]
       responses:
         '200':
           description: Pending message queued
@@ -2175,7 +2328,7 @@ paths:
     post:
       operationId: sendAvatarMimicData
       summary: Send avatar mimic tracking frame
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -2194,7 +2347,7 @@ paths:
                   type: string
                 frame:
                   type: object
-              required: [ streamId, frame ]
+              required: [streamId, frame]
       responses:
         '200':
           description: Frame received
@@ -2210,7 +2363,7 @@ paths:
     post:
       operationId: startAvatarMimicRecord
       summary: Start avatar mimic recording
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -2254,7 +2407,7 @@ paths:
     post:
       operationId: stopAvatarMimicRecord
       summary: Stop avatar mimic recording
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -2269,7 +2422,7 @@ paths:
               properties:
                 recordingId:
                   type: string
-              required: [ recordingId ]
+              required: [recordingId]
       responses:
         '200':
           description: Recording stopped
@@ -2287,7 +2440,7 @@ paths:
     post:
       operationId: cancelAvatarMimicRecord
       summary: Cancel avatar mimic recording
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -2302,7 +2455,7 @@ paths:
               properties:
                 recordingId:
                   type: string
-              required: [ recordingId ]
+              required: [recordingId]
       responses:
         '200':
           description: Recording cancelled
@@ -2326,7 +2479,7 @@ paths:
       description: |
         Server-Sent Events stream for real-time session updates.
         Events include messages, tool executions, live streams, and status changes.
-      tags: [ Streaming ]
+      tags: [Streaming]
       parameters:
         - name: sessionId
           in: path
@@ -2352,7 +2505,7 @@ paths:
     get:
       operationId: getAgentChatConfig
       summary: Get agent chat configuration
-      tags: [ Agents ]
+      tags: [Agents]
       parameters:
         - name: agentId
           in: path
@@ -2378,7 +2531,7 @@ paths:
     post:
       operationId: executeAgentTool
       summary: Execute an agent tool
-      tags: [ Agents ]
+      tags: [Agents]
       parameters:
         - name: agentId
           in: path
@@ -2408,7 +2561,7 @@ paths:
     get:
       operationId: checkAuth
       summary: Check authentication status
-      tags: [ Auth ]
+      tags: [Auth]
       parameters:
         - name: deviceId
           in: query
@@ -2442,7 +2595,7 @@ paths:
     post:
       operationId: authenticate
       summary: Authenticate with 2FA code or API key
-      tags: [ Auth ]
+      tags: [Auth]
       parameters:
         - name: deviceId
           in: query
@@ -2470,7 +2623,7 @@ paths:
                   description: Base64-encoded public key for request signing
                 signingKeyAlgorithm:
                   type: string
-                  enum: [ Ed25519, RSA-SHA256 ]
+                  enum: [Ed25519, RSA-SHA256]
                   description: Signing key algorithm for request signing
                 encryptionPublicKey:
                   type: string
@@ -2517,7 +2670,7 @@ paths:
       description: |
         Called by the remote client after receiving a remote_camera_request event
         and successfully obtaining camera permission from the user.
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -2548,7 +2701,7 @@ paths:
                 height:
                   type: integer
                   description: Actual capture height
-              required: [ streamId ]
+              required: [streamId]
       responses:
         '200':
           description: Remote camera started
@@ -2575,7 +2728,7 @@ paths:
       description: |
         Called periodically by the remote client to upload captured camera frames.
         Frames are validated for image content type and size limits.
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -2605,7 +2758,7 @@ paths:
                 height:
                   type: integer
                   description: Frame height in pixels
-              required: [ streamId, frame ]
+              required: [streamId, frame]
           application/json:
             schema:
               type: object
@@ -2625,7 +2778,7 @@ paths:
                 height:
                   type: integer
                   description: Frame height in pixels
-              required: [ streamId, frame ]
+              required: [streamId, frame]
       responses:
         '200':
           description: Frame uploaded
@@ -2658,7 +2811,7 @@ paths:
       description: |
         Called by the remote client when stopping camera capture,
         either due to user action or camera disconnection.
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -2682,9 +2835,9 @@ paths:
                   description: Stream ID to stop
                 reason:
                   type: string
-                  enum: [ user_stopped, permission_denied, device_disconnected, error ]
+                  enum: [user_stopped, permission_denied, device_disconnected, error]
                   description: Reason for stopping
-              required: [ streamId ]
+              required: [streamId]
       responses:
         '200':
           description: Remote camera stopped
@@ -2700,10 +2853,11 @@ paths:
     get:
       operationId: listEmployeeStreamDevices
       summary: List assigned devices and desktop participants in this chat
-      description: Requires consolidated authenticated employee device access. Internal assignment scope
+      description:
+        Requires consolidated authenticated employee device access. Internal assignment scope
         is derived from the registered device; private transport and credential fields are never
         returned.
-      tags: [ Session ]
+      tags: [Session]
       x-remote-access: true
       security:
         - oauth: []
@@ -2728,7 +2882,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [ assignment, devices ]
+                required: [assignment, devices]
                 properties:
                   assignment:
                     $ref: '#/components/schemas/EmployeeDeviceAssignment'
@@ -2738,7 +2892,8 @@ paths:
                       $ref: '#/components/schemas/RegisteredDeviceDescriptor'
                   participants:
                     type: array
-                    description: Manager first, followed by the most recently delegated employee with a persisted run in
+                    description:
+                      Manager first, followed by the most recently delegated employee with a persisted run in
                       this exact chat. Historical employees remain in chat history rather than the
                       current desktop selector. Does not grant access to the target devices.
                     items:
@@ -2758,7 +2913,7 @@ paths:
       summary: Start desktop live stream
       description: |
         Start an interactive desktop display stream for the session.
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -2783,7 +2938,7 @@ paths:
                   type: integer
                 streamTransport:
                   type: string
-                  enum: [ webrtc, frames, frame ]
+                  enum: [webrtc, frames, frame]
                 reason:
                   type: string
       responses:
@@ -2811,7 +2966,7 @@ paths:
                         type: number
                       height:
                         type: number
-                    required: [ width, height ]
+                    required: [width, height]
                   streamTransport:
                     type: string
                   error:
@@ -2824,7 +2979,7 @@ paths:
       description: |
         Stop a running desktop display stream when the client intentionally
         switches to a more specific app/window stream.
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -2852,7 +3007,7 @@ paths:
                 agentId:
                   type: string
                   description: Agent that owns the stream
-              required: [ streamId ]
+              required: [streamId]
       responses:
         '200':
           description: Desktop live stream stopped
@@ -2871,7 +3026,7 @@ paths:
     get:
       operationId: getRemoteDesktopWebRtcHostStatus
       summary: Get remote desktop WebRTC host status and active sessions
-      tags: [ Session ]
+      tags: [Session]
       responses:
         '200':
           description: WebRTC host status
@@ -2884,7 +3039,7 @@ paths:
     get:
       operationId: listAllRemoteDesktopWebRtcSessions
       summary: List all pending remote desktop WebRTC signaling sessions
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: since
           in: query
@@ -2903,7 +3058,7 @@ paths:
     post:
       operationId: connectRemoteDesktopWebRtcHost
       summary: Connect to a remote desktop WebRTC host (initiates capture for the given stream for viewer)
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: deviceId
           in: query
@@ -2933,7 +3088,7 @@ paths:
                   type: string
                 streamType:
                   type: string
-                  enum: [ desktop, app, browser ]
+                  enum: [desktop, app, browser]
                 appId:
                   type: string
                 appName:
@@ -2966,7 +3121,7 @@ paths:
       summary: Create a remote desktop WebRTC signaling session
       description: Registered device targets require deviceId, code-owned assignment, and screen
         capability validated within the server-resolved team scope by consolidated authorization.
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -2984,7 +3139,7 @@ paths:
                   type: string
                 streamType:
                   type: string
-                  enum: [ desktop, app, browser ]
+                  enum: [desktop, app, browser]
                 appId:
                   type: string
                 appName:
@@ -3011,7 +3166,7 @@ paths:
                   description: Required primary laptop scope when registeredDeviceId is supplied.
                 agentId:
                   $ref: '#/components/schemas/AgentId'
-              required: [ streamId, agentId ]
+              required: [streamId, agentId]
       responses:
         '200':
           description: WebRTC signaling session created
@@ -3022,7 +3177,7 @@ paths:
     get:
       operationId: listRemoteDesktopWebRtcSessions
       summary: List remote desktop WebRTC signaling sessions
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -3057,7 +3212,7 @@ paths:
         H.264 key access unit including SPS/PPS; kind 3 contains a delta access unit;
         kind 4 is an empty end marker; kind 5 is a UTF-8 error. Configuration precedes a
         keyframe at startup and after geometry or codec changes.
-      tags: [ Session ]
+      tags: [Session]
       x-remote-access: true
       parameters:
         - name: sessionId
@@ -3099,10 +3254,11 @@ paths:
     get:
       operationId: getRegisteredDeviceWebRtcFrame
       summary: Capture the exact registered screen bound to a WebRTC session
-      description: Consolidated authorization validates workspace, employee assignment, primary laptop,
+      description:
+        Consolidated authorization validates workspace, employee assignment, primary laptop,
         and registered target before native capture. Private native identifiers and transport
         addresses are never returned.
-      tags: [ Session ]
+      tags: [Session]
       x-remote-access: true
       parameters:
         - name: sessionId
@@ -3133,7 +3289,7 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [ registeredDeviceId, pngBase64 ]
+                required: [registeredDeviceId, pngBase64]
                 properties:
                   registeredDeviceId:
                     type: string
@@ -3153,7 +3309,7 @@ paths:
     post:
       operationId: submitRemoteDesktopWebRtcInput
       summary: Submit remote desktop WebRTC input events
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -3178,7 +3334,7 @@ paths:
     get:
       operationId: getRemoteDesktopWebRtcClipboard
       summary: Read the remote desktop text clipboard
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -3204,14 +3360,14 @@ paths:
                     type: string
                   mimeType:
                     type: string
-                    enum: [ text/plain ]
-                required: [ success, text, mimeType ]
+                    enum: [text/plain]
+                required: [success, text, mimeType]
 
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/offer:
     post:
       operationId: setRemoteDesktopWebRtcOffer
       summary: Submit WebRTC offer SDP
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -3236,8 +3392,8 @@ paths:
                   type: string
                 from:
                   type: string
-                  enum: [ viewer, host ]
-              required: [ agentId, sdp ]
+                  enum: [viewer, host]
+              required: [agentId, sdp]
       responses:
         '200':
           description: Offer accepted
@@ -3250,7 +3406,7 @@ paths:
     post:
       operationId: setRemoteDesktopWebRtcAnswer
       summary: Submit WebRTC answer SDP
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -3275,8 +3431,8 @@ paths:
                   type: string
                 from:
                   type: string
-                  enum: [ viewer, host ]
-              required: [ agentId, sdp ]
+                  enum: [viewer, host]
+              required: [agentId, sdp]
       responses:
         '200':
           description: Answer accepted
@@ -3289,7 +3445,7 @@ paths:
     post:
       operationId: addRemoteDesktopWebRtcIceCandidate
       summary: Submit WebRTC ICE candidate
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -3315,8 +3471,8 @@ paths:
                   $ref: '#/components/schemas/RemoteDesktopWebRtcIceCandidate'
                 from:
                   type: string
-                  enum: [ viewer, host ]
-              required: [ agentId, candidate ]
+                  enum: [viewer, host]
+              required: [agentId, candidate]
       responses:
         '200':
           description: ICE candidate accepted
@@ -3329,7 +3485,7 @@ paths:
     get:
       operationId: getRemoteDesktopWebRtcEvents
       summary: Poll WebRTC signaling events
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -3359,7 +3515,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [ viewer, host ]
+            enum: [viewer, host]
         - name: agentId
           in: query
           required: true
@@ -3377,7 +3533,7 @@ paths:
     get:
       operationId: getRemoteDesktopWebRtcSession
       summary: Get a remote desktop WebRTC signaling session
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -3407,7 +3563,7 @@ paths:
       description: Authenticated scoped deletion is idempotent. An absent signaling session succeeds
         because it cannot retain an input lease. An existing session belonging to another chat or
         agent is rejected.
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: sessionId
           in: path
@@ -3532,7 +3688,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [ cached, live ]
+            enum: [cached, live]
             default: live
           description: Applies only to the device latest-frame asset; cached never initiates capture.
         - name: devicePreviewVersion
@@ -3564,7 +3720,7 @@ paths:
         match before atomic no-overwrite publication. This grants no asset read access.
       security:
         - requestSigning: []
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: agentId
           in: path
@@ -3586,7 +3742,8 @@ paths:
           required: true
           schema:
             type: string
-          description: Base64url canonical JSON EmployeeFileTransferManifest, authenticated by asset-v1
+          description:
+            Base64url canonical JSON EmployeeFileTransferManifest, authenticated by asset-v1
             signature. Never contains file bytes.
       requestBody:
         required: true
@@ -3618,13 +3775,13 @@ paths:
       x-remote-access: true
       operationId: getSessionAsset
       summary: Get a session asset (screenshot, trace, etc.)
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: captureMode
           in: query
           schema:
             type: string
-            enum: [ cached, live ]
+            enum: [cached, live]
             default: live
           description: For the device latest-frame asset, cached reads persisted bytes without native capture.
         - name: agentId
@@ -3653,7 +3810,7 @@ paths:
     post:
       operationId: sendTerminalInputPublic
       summary: Send input to a terminal session
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: windowId
           in: path
@@ -3673,7 +3830,7 @@ paths:
                   type: boolean
                 sessionId:
                   type: string
-              required: [ input ]
+              required: [input]
       responses:
         '200':
           description: Terminal input accepted
@@ -3686,7 +3843,7 @@ paths:
     post:
       operationId: resizeTerminalSessionPublic
       summary: Resize a terminal session
-      tags: [ Session ]
+      tags: [Session]
       parameters:
         - name: windowId
           in: path
@@ -3704,7 +3861,7 @@ paths:
                   type: integer
                 rows:
                   type: integer
-              required: [ cols, rows ]
+              required: [cols, rows]
       responses:
         '200':
           description: Terminal resized
@@ -3723,7 +3880,7 @@ paths:
       description: |
         Start a new voice session for real-time voice conversation.
         Client sends audio chunks, server handles VAD, STT, LLM, and TTS.
-      tags: [ Voice ]
+      tags: [Voice]
       requestBody:
         content:
           application/json:
@@ -3759,7 +3916,7 @@ paths:
                     description: Unique ID for this voice session
                   sampleRate:
                     type: integer
-                required: [ success, voiceSessionId ]
+                required: [success, voiceSessionId]
 
   /voice/{voiceSessionId}/audio:
     post:
@@ -3768,7 +3925,7 @@ paths:
       description: |
         Send audio data captured from client microphone.
         Server runs VAD (Silero) to detect speech and STT to transcribe.
-      tags: [ Voice ]
+      tags: [Voice]
       parameters:
         - name: voiceSessionId
           in: path
@@ -3792,7 +3949,7 @@ paths:
                   type: boolean
                   default: false
                   description: If true, signals end of speech segment
-              required: [ audio ]
+              required: [audio]
       responses:
         '200':
           description: Audio received and processed
@@ -3825,7 +3982,7 @@ paths:
         - tts_audio_chunk: Base64 audio chunk for playback
         - tts_complete: TTS finished
         - error: Processing error
-      tags: [ Voice, Streaming ]
+      tags: [Voice, Streaming]
       parameters:
         - name: voiceSessionId
           in: path
@@ -3844,7 +4001,7 @@ paths:
     post:
       operationId: stopVoiceSession
       summary: Stop voice conversation session
-      tags: [ Voice ]
+      tags: [Voice]
       parameters:
         - name: voiceSessionId
           in: path
@@ -3866,7 +4023,7 @@ paths:
     post:
       operationId: executeNotificationAction
       summary: Execute a scoped notification action without opening the app
-      tags: [ Messaging ]
+      tags: [Messaging]
       x-remote-access: true
       security:
         - notificationActionBearer: []
@@ -3898,7 +4055,7 @@ paths:
     post:
       operationId: triggerEmergencyKillSwitch
       summary: Trigger the local emergency kill switch
-      tags: [ System ]
+      tags: [System]
       x-remote-access: true
       requestBody:
         required: false

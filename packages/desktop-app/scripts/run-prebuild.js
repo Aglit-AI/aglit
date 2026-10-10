@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 const { spawnSync } = require('child_process');
+const os = require('os');
 
 function log(msg) {
   console.log(`[prebuild] ${msg}`);
@@ -56,8 +57,8 @@ function runWithRetries(cmd, options = {}) {
 
 const nodeEnv = process.env.NODE_ENV || '';
 const serialOverride = process.env.AGLIT_SERIAL_PREBUILD;
-const serialByDefaultInProd = nodeEnv === 'production' && serialOverride !== '0';
-const serial = serialOverride === '1' || serialByDefaultInProd;
+const serialByDefault = nodeEnv === 'production' || os.totalmem() <= 16 * 1024 ** 3;
+const serial = serialOverride === '1' || (serialOverride !== '0' && serialByDefault);
 const buildHomeAssistantHelper = process.env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD === '1';
 
 log(
@@ -68,14 +69,16 @@ log(
 
 // Keep early steps identical across modes; these are cheap and help ensure consistent outputs.
 run('pnpm run clean:dist');
-run("node -e \"require('fs').rmSync('node_modules/.cache',{recursive:true,force:true})\"");
+if (process.env.AGLIT_CLEAN_BUILD_CACHE === '1') {
+  run("node -e \"require('fs').rmSync('node_modules/.cache',{recursive:true,force:true})\"");
+}
 run('node scripts/ensure-sharp-deps.js');
 run('pnpm run install:electron');
 
 if (serial) {
   // Serial mode avoids random SIGKILL (137) failures on 16GB machines under memory pressure.
   runWithRetries('pnpm run build:deps', {
-    retries: 2,
+    retries: 0,
     baseDelayMs: 15000,
     retryable: isRetryablePrebuildFailure,
   });
@@ -92,7 +95,6 @@ if (serial) {
   run('pnpm run build:sdk-xpc-client');
   run('pnpm run build:sdk-xpc-broker');
   run('pnpm run patch:gradient-string');
-  run('pnpm run build:api');
   run('pnpm run sync:interfaces');
 } else {
   runWithRetries(
@@ -108,12 +110,12 @@ if (serial) {
       '"pnpm run build:sdk-xpc-broker" ' +
       '"pnpm run patch:gradient-string"',
     {
-      retries: 1,
+      retries: 0,
       baseDelayMs: 15000,
       retryable: isRetryablePrebuildFailure,
     }
   );
-  run('concurrently -g "pnpm run build:api" "pnpm run sync:interfaces"');
+  run('pnpm run sync:interfaces');
 }
 
 run('pnpm run smart-rebuild');

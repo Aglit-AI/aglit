@@ -22,12 +22,15 @@ param(
   [int]$InstallTimeoutSeconds = 0,
   [int]$GuestHealthWaitSeconds = 0,
   [switch]$UnpackedRuntimeOnly,
+  [switch]$FullAppBundle,
+  [string]$FullAppReceiptSha256 = '',
   [switch]$AllowDisruptiveCutover
 )
 
 $ErrorActionPreference = 'Stop'
 
 $useUnpackedRuntimeOnly = [bool]$UnpackedRuntimeOnly
+$useFullAppBundle = [bool]$FullAppBundle
 $useDisruptiveCutover = [bool]$AllowDisruptiveCutover
 if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
   $config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
@@ -53,7 +56,17 @@ if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
   $InstallTimeoutSeconds = [int]$config.installTimeoutSeconds
   $GuestHealthWaitSeconds = [int]$config.guestHealthWaitSeconds
   $useUnpackedRuntimeOnly = [bool]$config.unpackedRuntimeOnly
+  if ($config.PSObject.Properties['fullAppBundle'] -and $config.fullAppBundle -isnot [bool]) {
+    throw 'fullAppBundle must be a boolean.'
+  }
+  $useFullAppBundle = $config.fullAppBundle -is [bool] -and $config.fullAppBundle
+  $FullAppReceiptSha256 = [string]$config.fullAppReceiptSha256
   $useDisruptiveCutover = [bool]$config.allowDisruptiveCutover
+}
+
+if ($useFullAppBundle -and ($useUnpackedRuntimeOnly -or $RepairPackageSource -or
+    $FullAppReceiptSha256 -cnotmatch '^[a-f0-9]{64}$')) {
+  throw 'FullAppBundle requires its exact receipt hash, no runtime-only mode and no repair payload.'
 }
 
 $requiredValues = @{
@@ -281,6 +294,7 @@ if (
     $argList += @('-CodexSignedProxyJsBase64', $CodexSignedProxyJsBase64)
   }
 }
+if ($useFullAppBundle) { $argList += @('-FullAppBundle','-FullAppReceiptSha256',$FullAppReceiptSha256) }
 if ($useDisruptiveCutover) { $argList += '-AllowDisruptiveCutover' }
 if ($useUnpackedRuntimeOnly) {
   $argList += '-UnpackedRuntimeOnly'

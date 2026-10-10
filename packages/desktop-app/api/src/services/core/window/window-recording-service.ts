@@ -344,6 +344,31 @@ export class WindowRecordingService {
   }
 
   async verifyScreenCaptureHelperReady(timeoutMs = 30000): Promise<void> {
+    if (process.platform === 'win32') {
+      this.assertScreenRecordingPermission('display readiness probe');
+      // Run in the serving interactive runtime. Windows has no ScreenCaptureKit helper;
+      // a successful no-op here is not capture proof. The existing native fallback has
+      // its own bounded child watchdog and removes its temporary frame in finally.
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        const buffer = await Promise.race([
+          this.captureDisplayScreenshotViaWindowsFallbackToBuffer(
+            this.getPrimaryDisplayIndex(), 'png', 100, 320, 200
+          ),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Windows display readiness probe timed out')), Math.max(1, timeoutMs));
+            timer.unref?.();
+          }),
+        ]);
+        if (!Buffer.isBuffer(buffer) || buffer.length <= 8 ||
+            !buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+          throw new Error('Windows display readiness probe returned no PNG frame');
+        }
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      return;
+    }
     if (process.platform !== 'darwin') {
       return;
     }

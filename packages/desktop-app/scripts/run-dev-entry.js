@@ -7,6 +7,7 @@ const { spawnSync } = require('child_process');
 const projectRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(projectRoot, '..', '..');
 const forceBootstrap = String(process.env.AGLIT_DEV_BOOTSTRAP || '0') === '1';
+const electronExplicitlyDisabled = process.env.AGLIT_DEV_WITH_ELECTRON === '0';
 
 const command = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 
@@ -52,10 +53,12 @@ const hasElectronInstall = electronInstallMarkerCandidates.some(candidate =>
   fs.existsSync(candidate)
 );
 
-if (forceBootstrap || !hasElectronInstall) {
+if (forceBootstrap || (!electronExplicitlyDisabled && !hasElectronInstall)) {
   console.log('[dev] Running native/electron bootstrap before desktop dev startup.');
   run(['run', 'rebuild']);
   run(['run', 'install:electron']);
+} else if (electronExplicitlyDisabled) {
+  console.log('[dev] Electron explicitly disabled; skipping native/electron bootstrap.');
 } else {
   console.log(
     '[dev] Reusing existing native/electron artifacts. Set AGLIT_DEV_BOOTSTRAP=1 to force rebuild/install.'

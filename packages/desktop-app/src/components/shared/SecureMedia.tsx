@@ -45,6 +45,7 @@ import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 import { extractSessionIdFromSessionAssetPath } from '../../utils/sessionAssetPath';
 import { isDeviceLatestFrameRequest } from './deviceLatestFrame';
 import { shouldRetrySecureMediaStatus } from './secureMediaRetryPolicy';
+import { fetchDeviceScopedMedia } from './secureMediaTransport';
 import {
   appendSessionAssetDeviceScope,
   scopeSessionAssetCacheKey,
@@ -855,12 +856,10 @@ const fetchRemoteMediaResponse = async (
 ): Promise<Response> => {
   const runtimePath = getRuntimeMediaRequestPath(targetUrl);
   if (runtimePath) {
-    const target = new URL(targetUrl, window.location.origin);
-    const deviceId = target.searchParams.get('deviceId');
-    if (deviceId && deviceId !== useRemoteScopeStore.getState().deviceId) {
-      const { requestScopedRemoteRaw } = await import('../../api/scoped-remote-request');
-      return requestScopedRemoteRaw({ deviceId }, runtimePath, { headers, signal });
-    }
+    const scopedResponse = await fetchDeviceScopedMedia(
+      runtimePath, useRemoteScopeStore.getState().deviceId, headers, signal
+    );
+    if (scopedResponse) return scopedResponse;
     return runtimeAPI.fetchRaw('GET', runtimePath, undefined, {
       signal,
       headers: getRuntimeMediaRequestHeaders(headers, targetUrl),
