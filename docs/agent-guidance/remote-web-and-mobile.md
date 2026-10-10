@@ -8,6 +8,10 @@ the selected employee is the chat owner. The URL's device takes precedence over
 retained page context. Saved owners are hints; only a fresh authorized conversation
 read supplies the owner committed with the resolved device and session.
 
+If discovery returns a different owner from the cached conversation, refetch the
+actual owner's history with a fresh protected read before delivering the snapshot.
+Never combine the old owner's cached messages or tools with the newly resolved owner.
+
 Task identifiers still resolve through the authorized task binding and a protected
 read of the bound existing conversation. Permission denials remain terminal;
 opening a link never creates or launches a chat. Account and navigation changes
