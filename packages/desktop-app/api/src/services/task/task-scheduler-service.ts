@@ -37,6 +37,7 @@ import {
   reserveAutomaticProviderStart,
   resumePausedSession,
   setSessionAutoApproveTools,
+  wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
 import {
   coldStopResidentProviderProcessesForSession,
@@ -4079,12 +4080,76 @@ export class TaskSchedulerService {
     };
   }
 
+  /** Deliver only to a positively bound live owner; never reopen a paused lease. */
+  private async canQueuePausedTaskContinuation(
+    task: Task,
+    run: DurableTaskRun,
+    agentId: string,
+    sessionId: string
+  ): Promise<boolean> {
+    const eligible = (currentTask: Task, currentRun: DurableTaskRun) =>
+      currentTask.id === task.id && currentTask.status === 'active' &&
+      getConfiguredTaskAgentId(currentTask) === agentId &&
+      !currentTask.waitingReason && !currentTask.waitingCondition && !currentTask.waitingResourceKey &&
+      currentRun.id === run.id && currentRun.taskId === task.id &&
+      currentRun.sessionId === sessionId && currentRun.state === 'paused' &&
+      currentRun.waitReason === null && currentRun.waitCondition === null;
+    if (!eligible(task, run)) return false;
+    const sessionPath = path.join(PathManager.getUserDataPath(), 'agents', agentId, 'sessions', sessionId);
+    const activeOwner = () => {
+      const owners = getResidentProviderInvocations().filter(owner => owner.sessionId === sessionId);
+      if (owners.length !== 1) return null;
+      const owner = owners[0];
+      return owner.taskId === task.id && owner.sessionPath === sessionPath &&
+        owner.status === 'active' && owner.pausedByUser === false &&
+        owner.finalized === false && owner.hasPendingApproval === false &&
+        owner.prewarm !== true && owner.hiddenUntilUserMessage !== true &&
+        owner.awaitingUserMessage !== true ? owner : null;
+    };
+    const owner = activeOwner();
+    if (!owner || wasSessionUserCancelled(sessionId) ||
+        isSessionProviderExplicitlyReleased(sessionId) ||
+        isSessionPersistentlyTerminal(sessionId, agentId)) return false;
+    const readBoundConfig = async () => {
+      const config = JSON.parse(await fs.promises.readFile(path.join(sessionPath, 'session-config.json'), 'utf8'));
+      return config.agentId === agentId && config.taskId === task.id && config.taskRunId === run.id &&
+        config.terminalReason == null && config.pausedAction == null &&
+        (config.pendingApprovals == null ||
+          (Array.isArray(config.pendingApprovals) && config.pendingApprovals.length === 0));
+    };
+    try {
+      if (!(await readBoundConfig())) return false;
+      // This probe must not retire records while deciding whether delivery is allowed.
+      const persistedOwner = JSON.parse(await fs.promises.readFile(
+        this.getPersistedProviderInvocationPath(sessionId), 'utf8'
+      ));
+      if (persistedOwner.pid !== owner.pid || persistedOwner.taskId !== task.id ||
+          persistedOwner.sessionId !== sessionId || persistedOwner.status !== 'active' ||
+          persistedOwner.hasPendingApproval !== false ||
+          !Number.isSafeInteger(persistedOwner.ownerProcessPid) || persistedOwner.ownerProcessPid <= 0 ||
+          !(await this.isManagedProviderProcessAlive(owner.pid)) ||
+          !(await this.isNonZombieProcessAlive(persistedOwner.ownerProcessPid))) return false;
+      const [currentTask, currentRun] = await Promise.all([
+        this.taskService.getTask(task.id), this.durableRuntime.get(run.id),
+      ]);
+      if (!(await readBoundConfig())) return false;
+      const currentOwner = activeOwner();
+      return Boolean(currentTask && currentRun && eligible(currentTask, currentRun) &&
+        currentOwner?.pid === owner.pid && !wasSessionUserCancelled(sessionId) &&
+        !isSessionProviderExplicitlyReleased(sessionId) &&
+        !isSessionPersistentlyTerminal(sessionId, agentId));
+    } catch {
+      // Missing/malformed identity or unavailable authority cannot authorize delivery.
+      return false;
+    }
+  }
+
   /**
    * Continue the exact durable task run and chat session selected by the user.
    *
    * A continuation is another turn in an existing run, not a new manual execution. Creating a
    * new run here loses the original durable identity and can also launch a fresh provider thread.
-   * Reopen the selected row first, then route the follow-up through the existing chat session.
+   * Deliver to a verified live owner, or reopen the selected row before routing the follow-up.
    */
   public async continueTaskRun(
     task: Task,
@@ -4208,6 +4273,7 @@ export class TaskSchedulerService {
 
     let activeRun: DurableTaskRun | null = run;
     let providerAlive = false;
+    let livePausedDelivery = false;
     if (run.state === 'waiting') {
       // The continuation owns this exact queued row below.
     } else if (run.state === 'starting' || run.state === 'running') {
@@ -4249,6 +4315,12 @@ export class TaskSchedulerService {
           });
         }
       }
+    } else if (run.state === 'paused' &&
+      await this.canQueuePausedTaskContinuation(task, run, agentId, sessionId)) {
+      // A reply can pause the durable row while its healthy provider continues a turn.
+      // Message delivery does not reopen that row or acquire another provider lease.
+      providerAlive = true;
+      livePausedDelivery = true;
     } else {
       activeRun = await this.resumeTaskRun(task, run.id, {
         deferTick: true,
@@ -4290,7 +4362,7 @@ export class TaskSchedulerService {
         }
       }
     }
-    if (!activeRun || (!queuedForCapacity && !activeRun.ownerId)) return null;
+    if (!activeRun || (!livePausedDelivery && !queuedForCapacity && !activeRun.ownerId)) return null;
 
     const continuationId = randomUUID();
     let result: Awaited<ReturnType<ToolsProviderService['executeTool']>>;
@@ -4303,7 +4375,7 @@ export class TaskSchedulerService {
           session_id: sessionId,
           message: input.message,
           // Persist the follow-up even when saturated, without claiming or launching a provider.
-          resume_inactive_session: !queuedForCapacity,
+          resume_inactive_session: !queuedForCapacity && !livePausedDelivery,
           focus: input.focus === true,
         },
         withTaskContinuationAuthor(
@@ -4314,7 +4386,7 @@ export class TaskSchedulerService {
             metadata: {
               taskId: task.id,
               taskRunId: activeRun.id,
-              ...(queuedForCapacity ? {} : { taskRunOwnerId: activeRun.ownerId }),
+              ...(queuedForCapacity || livePausedDelivery ? {} : { taskRunOwnerId: activeRun.ownerId }),
               explicitTaskContinuation: true,
               ...(input.userMetadata ?? {}),
             },
@@ -4324,23 +4396,25 @@ export class TaskSchedulerService {
       );
     } catch (error) {
       continuationReservation?.release();
-      this.requestBackfillTick();
+      if (!livePausedDelivery) this.requestBackfillTick();
       throw error;
     }
     if (result.isError) {
       continuationReservation?.release();
-      void this.tick();
+      if (!livePausedDelivery) void this.tick();
       throw new Error(`Task ${task.id} continuation chat dispatch failed.`);
     }
 
-    await this.emitTaskChatReady(
-      task,
-      { runId: activeRun.id, sessionId, logs: [] },
-      agentId,
-      sessionId,
-      continuationId
-    );
-    void this.tick();
+    if (!livePausedDelivery) {
+      await this.emitTaskChatReady(
+        task,
+        { runId: activeRun.id, sessionId, logs: [] },
+        agentId,
+        sessionId,
+        continuationId
+      );
+      void this.tick();
+    }
     appendTaskSchedulerDebugLog(
       queuedForCapacity ? 'task.continuation.queued' : 'task.continuation.dispatched',
       {
