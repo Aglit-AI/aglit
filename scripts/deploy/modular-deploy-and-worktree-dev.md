@@ -349,6 +349,45 @@ transport timeout. Evidence:
 Fresh signed/native builds and actual device capture and deployment measurements
 remain outstanding; focused adapter execution is not a deploy-time benchmark.
 
+## Complete Windows native upgrade fallback
+
+The full managed entrypoint now accepts a complete native `win-unpacked` artifact
+through `AGLIT_MANAGED_WINDOWS_FULL_APP_PATH` (default: the release directory's
+`win-unpacked`). It requires a clean build of the exact requested commit, x64 PE
+application/Node executables and required shell/runtime files. Compiled-file
+hashes and the recomputed build fingerprint must agree with `build-info.json`.
+A bounded streaming
+inventory hashes the complete artifact and rejects links, Windows path collisions,
+private environment/provider-home paths and unsafe names. Missing native artifacts
+fail explicitly; the deployer does not build Windows releases on a Mac or sync
+source to company hosts.
+
+The transport adds an explicit `--full-app-bundle` mode and carries the receipt
+SHA-256 separately through the host runner and guest payload. The guest checks
+archive paths/types before extraction, verifies the exact receipt and every file,
+and stages incoming resources without cloning or repairing them from the old
+generation. The new executable/DLLs also come from the incoming bundle; copied
+outer bytes are verified before promotion. Read/execute ACLs apply only to the
+private candidate. Existing controller, interactive-session, native-helper,
+serving-identity and ownership gates still apply. Full mode rejects runtime-only
+and repair-payload combinations and requires an existing generation supervisor;
+it is an upgrade path, not an unguarded bootstrap or maintenance bypass.
+
+Focused checks exercised the actual full-payload entrypoint for Windows-only,
+Windows/Linux and Windows/Mac selections and the actual Bash config builder.
+Native Windows PowerShell parsed the complete installer/runner, rejected tampered,
+missing, extra, wrong-receipt and traversal fixtures, preserved the mode/hash
+arguments and executed the actual extraction/native-shell staging blocks. A
+distinct old executable and old-only DLL were not reused. The checks used
+disposable fixtures, ran no native app executable and removed owned remote files
+and directories. The existing 21 serving-adapter scenarios still passed. Evidence:
+`/private/tmp/aglit-full-windows-native-validation-20261009.json` and
+`/private/tmp/aglit-full-windows-fixture-20261009.json`.
+
+No real complete Windows release artifact was available for activation. Cold
+upgrade/product QA, actual bundle size, runtime capture and per-device timing
+remain unverified; fixture staging does not establish a successful fleet rollout.
+
 ## Next measurements and implementation
 
 - Mac phase events identify payload creation, baseline/preflight, guest staging,
