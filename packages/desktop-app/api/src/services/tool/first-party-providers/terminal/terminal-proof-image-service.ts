@@ -11,8 +11,8 @@ import {
   writeTerminalProofQualityMetadata,
 } from '../../terminal-proof-quality';
 const TERMINAL_PREVIEW_MAX_LINE_LENGTH = 110;
-const NON_IMAGE_PREVIEW_MAX_LINES = 10;
-const NON_IMAGE_PREVIEW_MAX_LINE_LENGTH = 160;
+const NON_IMAGE_PREVIEW_MAX_LINES = 40;
+const NON_IMAGE_PREVIEW_MAX_CHARACTERS = 2000;
 const NON_IMAGE_TEXT_PREVIEW_MAX_BYTES = 256 * 1024;
 const ANSI_ESCAPE_SEQUENCE_REGEX = /\u001B\[[0-?]*[ -/]*[@-~]/g;
 const ANSI_SINGLE_CHAR_ESCAPE_REGEX = /\u001B[@-_]/g;
@@ -102,10 +102,7 @@ const sanitizeTerminalLine = (value: string): string =>
 
 // Preserve source indentation and Unicode; the shared component wraps text for its surface.
 const normalizeNonImagePreviewLine = (value: string): string => {
-  const sanitized = sanitizeTerminalLine(value).trimEnd();
-  return sanitized.length > NON_IMAGE_PREVIEW_MAX_LINE_LENGTH
-    ? sanitized.slice(0, NON_IMAGE_PREVIEW_MAX_LINE_LENGTH) + '…'
-    : sanitized;
+  return sanitizeTerminalLine(value).trimEnd();
 };
 
 const resolveSessionAssetPathToLocalPath = (
@@ -206,7 +203,26 @@ export const getNonImagePreviewLines = async (localPath: string): Promise<string
     if (lines.length === 0) {
       return [];
     }
-    return lines.slice(0, NON_IMAGE_PREVIEW_MAX_LINES);
+    const preview: string[] = [];
+    let characters = 0;
+    let omitted = false;
+    for (const line of lines) {
+      const remaining = NON_IMAGE_PREVIEW_MAX_CHARACTERS - characters;
+      if (preview.length >= NON_IMAGE_PREVIEW_MAX_LINES || remaining <= 0) {
+        omitted = true;
+        break;
+      }
+      preview.push(line.slice(0, remaining));
+      characters += line.length + 1;
+      if (line.length > remaining) {
+        omitted = true;
+        break;
+      }
+    }
+    if (omitted) {
+      preview.push('[Preview excerpt — some content omitted. Open the original file for full text.]');
+    }
+    return preview;
   } catch {
     return [];
   }
