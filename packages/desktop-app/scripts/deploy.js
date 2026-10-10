@@ -10242,12 +10242,13 @@ Version Types:
 		                  - Upload runtime/model assets only (skip app packaging + notarization + git)
 		  --sign          - With --build-only, force codesign + notarization (slower)
 		  --no-sign       - Skip codesign + notarization (fast local build)
-		  --force-unlock  - Remove stale deploy lock before starting
+		  --force-unlock  - Deprecated/ignored; verified dead owners are reclaimed, live/unknown owners preserved
 		  --skip-checks   - Skip pre-build type/lint checks
 		  --security-scan - Scan existing local release artifacts for leaked credentials (no build/publish)
 		  --no-bump       - Keep current package.json version (no version bump commit)
 		  --no-pull       - Skip syncing with origin before deploying
 		  --skip-startup-cleanup - Skip early deploy-source cleanup and worktree inventory
+		  AGLIT_DEPLOY_LOCK_WAIT_MS - Lock wait in milliseconds, integer 0..7200000 (default 7200000; 0 fails if occupied)
 		  --required      - Mark this release as a required update (blocks app until installed)
 		  --managed-rollout
 		                  - Fast mac-only managed rollout. Legacy GitHub release flow is skipped.
