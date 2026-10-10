@@ -3,6 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { isIP } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -162,6 +163,7 @@ export const restorePrivateKeyFromGuest = ({
   deviceId,
   host,
   guest,
+  vmName,
   expectedPublicKey = '',
   expectedPublicKeyFingerprint = '',
   identityRoot = resolveIdentityRoot(),
@@ -172,32 +174,63 @@ export const restorePrivateKeyFromGuest = ({
       `Registered identity is required before restoring device "${deviceId}" from a guest.`
     );
   }
-  if (!/^[a-zA-Z0-9_.:@-]+$/.test(host) || !/^[a-zA-Z0-9_.:-]+$/.test(guest)) {
+  if (!/^[a-zA-Z0-9_.:@-]+$/.test(host) ||
+      (vmName !== undefined
+        ? typeof vmName !== 'string' || !vmName.trim() || vmName.length > 255 || /[\x00-\x1f\x7f]/.test(vmName)
+        : !/^[a-zA-Z0-9_.:-]+$/.test(guest))) {
     throw new Error(`Invalid managed SSH target for device "${deviceId}".`);
   }
   const quote = value => `'${String(value).replaceAll("'", "'\\''")}'`;
+  const jumpHost = process.env.AGLIT_MANAGED_SSH_JUMP_HOST?.trim();
+  if (vmName !== undefined) {
+    // Registry DNS names identify the physical host. Resolve this exact VM on
+    // that host, using the same Tart IP protocol as the managed deploy helper.
+    let address;
+    try {
+      const result = runner('ssh', [
+        ...(jumpHost ? ['-J', jumpHost] : []),
+        '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', host,
+        `PATH="$HOME/.local/bin:$PATH" tart ip ${quote(vmName)}`,
+      ], {
+        encoding: 'utf8', timeout: 25_000, maxBuffer: 4096,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      if (result.status === 0) address = result.stdout?.trim();
+    } catch {
+      // Transport errors may contain remote output; expose only a fixed error.
+    }
+    if (!address || !isIP(address)) {
+      throw new Error(`Existing guest address is unavailable for device "${deviceId}".`);
+    }
+    guest = address;
+  }
   const keyPath = '/Users/admin/Library/Application Support/Aglit AI/app-rsa-key.pem';
   const guestCommand = `cat ${quote(keyPath)}`;
-  const hostCommand = `ssh -T -o BatchMode=yes -o ConnectTimeout=10 admin@${guest} ${quote(guestCommand)}`;
-  const jumpHost = process.env.AGLIT_MANAGED_SSH_JUMP_HOST?.trim();
-  const result = runner(
-    'ssh',
-    [
-      ...(jumpHost ? ['-J', jumpHost] : []),
-      '-o',
-      'BatchMode=yes',
-      '-o',
-      'ConnectTimeout=15',
-      host,
-      hostCommand,
-    ],
-    {
-      encoding: 'utf8',
-      timeout: 25_000,
-      maxBuffer: 64 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }
-  );
+  const endpoint = isIP(guest) === 6 ? `[${guest}]` : guest;
+  const hostCommand = `ssh -T -o BatchMode=yes -o ConnectTimeout=10 admin@${endpoint} ${quote(guestCommand)}`;
+  let result;
+  try {
+    result = runner(
+      'ssh',
+      [
+        ...(jumpHost ? ['-J', jumpHost] : []),
+        '-o',
+        'BatchMode=yes',
+        '-o',
+        'ConnectTimeout=15',
+        host,
+        hostCommand,
+      ],
+      {
+        encoding: 'utf8',
+        timeout: 25_000,
+        maxBuffer: 64 * 1024,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    );
+  } catch {
+    throw new Error(`Existing guest identity is unavailable for device "${deviceId}".`);
+  }
   if (result.status !== 0 || !result.stdout?.includes('PRIVATE KEY')) {
     throw new Error(`Existing guest identity is unavailable for device "${deviceId}".`);
   }
