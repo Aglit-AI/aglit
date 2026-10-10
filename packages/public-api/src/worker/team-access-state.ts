@@ -1,5 +1,6 @@
 import type { DurableObjectNamespace, DurableObjectState } from '@cloudflare/workers-types';
 import type { TeamDefinition } from './team-access-catalog';
+import type { TeamAccessDurableObject } from './team-access-durable-object';
 import {
   OPENAI_CODEX_REALTIME_VOICES,
   type OpenAiCodexRealtimeVoice,
@@ -705,15 +706,10 @@ export async function requestTeamRealtimeVoicePreference(
 ): Promise<TeamRealtimeVoicePreference> {
   const namespace = env.TEAM_ACCESS_STATE;
   if (!namespace) throw new Error('Consistent team access storage unavailable');
-  const stub = namespace.get(namespace.idFromName(`team-access:v1:${team.companyId}:${team.teamId}`)) as unknown as {
-    updateRealtimeVoicePreference: (
-      team: TeamDefinition,
-      operation: TeamRealtimeVoicePreferenceOperation
-    ) => Promise<
-      | { ok: true; preference: TeamRealtimeVoicePreference }
-      | { ok: false; status: 400 | 403 | 409; message: string }
-    >;
-  };
+  // The configured worker exports this RPC wrapper as TeamAccessState.
+  // The inner state method's plain preference is not the namespace RPC contract.
+  const stub = namespace.get(namespace.idFromName(`team-access:v1:${team.companyId}:${team.teamId}`)) as unknown as
+    Pick<TeamAccessDurableObject, 'updateRealtimeVoicePreference'>;
   const result = await stub.updateRealtimeVoicePreference(team, operation);
   if (!result.ok) throw new TeamPolicyError(result.message, result.status);
   return result.preference;

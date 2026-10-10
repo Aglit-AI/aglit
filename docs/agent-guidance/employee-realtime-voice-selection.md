@@ -18,6 +18,12 @@ are denied. Unknown inputs and unsupported voices fail before namespace access. 
 only `realtimeVoice` and `canManage`, with private no-store caching, never update attribution.
 The existing public team access action allowlist does not expose the private RPC.
 
+Wrangler's `TEAM_ACCESS_STATE` binding names `TeamAccessState`. The configured worker entrypoint
+exports `TeamAccessDurableObject` under that name; the wrapper extends the built-in DurableObject
+and returns the typed success/error RPC envelope. The inner state method returns a plain preference.
+Direct fixtures must resolve the configured export and exercise the real wrapper, not substitute
+the internal state class as a namespace stub. The caller derives its RPC type from that wrapper.
+
 The shared Home team Access settings contain a Team voice panel, keyed by the authorized team ID.
 Accepted members see the preference read-only; administrators can explicitly save a named voice or
 choose No team override to persist null. Closing or switching teams discards unsaved drafts;
