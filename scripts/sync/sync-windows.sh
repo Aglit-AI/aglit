@@ -224,12 +224,13 @@ def git(*args):
 commit = git('rev-parse','--verify','--end-of-options',revision+'^{commit}').decode().strip()
 if len(commit) != 40 or any(c not in '0123456789abcdef' for c in commit):
     raise SystemExit('Exact committed source required')
-# Keep runtime/configuration, generated output and proof media outside source exports.
+# Keep runtime/configuration, build output and proof media outside source exports.
+# Committed generated contracts/defaults are source inputs; untracked output is never listed.
 def excluded(name):
     parts = pathlib.PurePosixPath(name).parts
     blocked = {'.git','.agents','.codex','node_modules','.pnpm-store','.build','dist','dist-electron',
                'dist-dev','dist-test','out','coverage','test-artifacts','test-results','playwright-report',
-               '.wrangler','__pycache__','.cache','generated','screenshots','proof-media'}
+               '.wrangler','__pycache__','.cache','screenshots','proof-media'}
     return (any(p in blocked for p in parts) or any(p.startswith('.env') for p in parts) or
         name.startswith(('scripts/vm/','docs/remote-access/','packages/desktop-app/python-standalone',
                          'packages/desktop-app/resources/python-standalone')) or
@@ -253,6 +254,13 @@ for row in git('ls-tree','-rz','--full-tree',commit).split(b'\0'):
 if not entries or len(entries) > 30000: raise SystemExit('Frozen source inventory exceeds bounds')
 if len({name.lower() for name in entries}) != len(entries): raise SystemExit('Windows path collision')
 entry_names = set(entries)
+required_defaults = {
+    'packages/types/src/defaults/generated/agents.generated.json',
+    'packages/types/src/defaults/generated/browser-profiles.generated.json',
+    'packages/types/src/defaults/generated/container-profiles.generated.json',
+}
+if not required_defaults.issubset(entry_names):
+    raise SystemExit('Frozen source is missing committed default-profile build inputs')
 with tempfile.TemporaryDirectory(prefix='aglit-frozen-windows-') as stage:
     archive = os.path.join(stage,'source.tar'); inventory = []; total = 0
     with tarfile.open(archive,'w') as output:
