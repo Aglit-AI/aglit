@@ -181,7 +181,8 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ArgumentList $WaitSe
     throw "No managed Windows startup launcher found under $startupDir"
   }
   $taskTrigger = New-ScheduledTaskTrigger -AtLogOn -User $interactiveUserId
-  $taskPrincipal = New-ScheduledTaskPrincipal -UserId $interactiveUserId -LogonType Interactive -RunLevel Highest
+  # Preserve the normal interactive token required by Windows Graphics Capture.
+  $taskPrincipal = New-ScheduledTaskPrincipal -UserId $interactiveUserId -LogonType Interactive -RunLevel Limited
   $taskSettings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries `
@@ -196,6 +197,10 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ArgumentList $WaitSe
     -Principal $taskPrincipal `
     -Settings $taskSettings `
     -Force | Out-Null
+  $desktopPrincipal = (Get-ScheduledTask -TaskName $scheduledTaskName -ErrorAction Stop).Principal
+  if ([string]$desktopPrincipal.RunLevel -ne 'Limited' -or [string]$desktopPrincipal.LogonType -ne 'Interactive') {
+    throw 'Desktop startup must use a Limited interactive user token; elevation can deny Windows Graphics Capture.'
+  }
   Start-ScheduledTask -TaskName $scheduledTaskName
 
   Start-Sleep -Seconds $WaitSeconds
