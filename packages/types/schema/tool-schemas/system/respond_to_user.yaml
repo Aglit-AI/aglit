@@ -12,7 +12,10 @@ $defs:
         description: >-
           Deliver the final user-visible reply and end this turn. This must be the last
           action. Do not call any other tool, wait, or say anything after it. The next
-          user message starts a new turn.
+          user message starts a new turn. Before calling this action, explicitly mark
+          verified finished todos done with p1_todo action="mark_done" and matching
+          inspected proof. Keep blocked or unverified work open; reporting it here
+          does not complete those todos.
       finalMessage:
         type: string
         description: Final message that is displayed to the user. Make sure the users request is fully addressed here and include all details the user requested.
