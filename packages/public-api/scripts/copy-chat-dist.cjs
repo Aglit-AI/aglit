@@ -450,6 +450,7 @@ if (shouldBuildDesktopBundle) {
 }
 
 const reuseExistingChatDist =
+  !shouldBuildDesktopBundle &&
   !process.env.AGLIT_REMOTE_ACCESS_SOURCE_DIST_DIR?.trim() &&
   Boolean(getPublicDistIndex()) && (shouldSkipBuild || publicBundleIsFresh);
 
