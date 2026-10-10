@@ -789,31 +789,6 @@ const normalizeSnapshotForRequest = (
   };
 };
 
-const candidateAgentsForSession = (
-  requestedAgentId: string,
-  sessionId: string,
-  storageManager: FileStorageManager
-): string[] => {
-  const normalizedRequestedAgentId = requestedAgentId.trim();
-  const candidates: string[] = [normalizedRequestedAgentId];
-  try {
-    const sessionPath = resolveSessionPath(storageManager, { sessionId });
-    if (!fs.existsSync(sessionPath)) {
-      return candidates;
-    }
-    const configuredAgentId = readSessionAgentIdFromPath(sessionPath);
-    if (configuredAgentId && configuredAgentId !== normalizedRequestedAgentId) {
-      candidates.push(configuredAgentId);
-    }
-  } catch (error) {
-    console.warn(
-      `⚠️ [SessionAssetsRouter] Failed to discover agent candidates for ${sessionId}:`,
-      error
-    );
-  }
-  return candidates;
-};
-
 const snapshotMergeKey = (snapshot: LiveStreamSnapshot, fallbackStreamId: string): string => {
   if (typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0) {
     return `stream:${snapshot.streamId.trim()}`;
@@ -838,7 +813,7 @@ const hasUsableVisualFrame = (snapshot: LiveStreamSnapshot): boolean => {
 const framePathExistsForSession = async (
   framePath: string,
   sessionId: string,
-  storageManager: FileStorageManager
+  sessionPath: string
 ): Promise<boolean> => {
   if (!framePath.trim()) {
     return false;
@@ -874,7 +849,6 @@ const framePathExistsForSession = async (
           return segment;
         }
       });
-    const sessionPath = resolveSessionPath(storageManager, { sessionId });
     const assetPath = path.join(sessionPath, ...decodedSegments);
     return fs.promises.access(assetPath).then(
       () => true,
@@ -888,7 +862,7 @@ const framePathExistsForSession = async (
 const filterExistingSnapshotFrames = async (
   snapshot: LiveStreamSnapshot,
   sessionId: string,
-  storageManager: FileStorageManager
+  sessionPath: string
 ): Promise<LiveStreamSnapshot | null> => {
   const frames = Array.isArray(snapshot.frames) ? snapshot.frames : [];
   const existingFrames: unknown[] = [];
@@ -903,7 +877,7 @@ const filterExistingSnapshotFrames = async (
     }
     const record = frame as Record<string, unknown>;
     const framePath = typeof record.path === 'string' ? record.path : '';
-    if (await framePathExistsForSession(framePath, sessionId, storageManager)) {
+    if (await framePathExistsForSession(framePath, sessionId, sessionPath)) {
       existingFrames.push(frame);
     }
   }
@@ -940,12 +914,9 @@ const readTailUtf8 = async (filePath: string, maxBytes: number): Promise<string>
 
 const readLiveStreamEventSnapshots = async (
   sessionId: string,
-  storageManager: FileStorageManager
+  sessionPath: string
 ): Promise<LiveStreamSnapshot[]> => {
-  const eventsPath = path.join(
-    resolveSessionPath(storageManager, { sessionId }),
-    ...LIVE_STREAM_EVENTS_SEGMENTS
-  );
+  const eventsPath = path.join(sessionPath, ...LIVE_STREAM_EVENTS_SEGMENTS);
 
   try {
     const raw = await readTailUtf8(eventsPath, LIVE_STREAM_EVENT_FALLBACK_MAX_BYTES);
@@ -963,7 +934,7 @@ const readLiveStreamEventSnapshots = async (
         if (!parsed || typeof parsed !== 'object' || !hasUsableVisualFrame(parsed)) {
           continue;
         }
-        const filtered = await filterExistingSnapshotFrames(parsed, sessionId, storageManager);
+        const filtered = await filterExistingSnapshotFrames(parsed, sessionId, sessionPath);
         if (filtered) {
           snapshots.push(filtered);
         }
@@ -985,10 +956,9 @@ const readLiveStreamEventSnapshots = async (
 const loadMergedLiveStreamState = async (
   requestedAgentId: string,
   sessionId: string,
-  storageManager: FileStorageManager,
+  sessionPath: string,
   liveStreamStateService?: StreamStateRepository
 ): Promise<Record<string, LiveStreamSnapshot> | null> => {
-  const candidates = candidateAgentsForSession(requestedAgentId, sessionId, storageManager);
   const merged = new Map<string, LiveStreamSnapshot>();
   let foundAny = false;
 
@@ -1004,11 +974,11 @@ const loadMergedLiveStreamState = async (
   };
 
   if (liveStreamStateService) {
-    for (const agentId of candidates) {
-      const snapshots = await liveStreamStateService.loadStateWithFramesAsync(agentId, sessionId);
-      if (!snapshots || typeof snapshots !== 'object' || Object.keys(snapshots).length === 0) {
-        continue;
-      }
+    const snapshots = await liveStreamStateService.loadStateWithFramesAsync(
+      requestedAgentId,
+      sessionId
+    );
+    if (snapshots && typeof snapshots === 'object' && Object.keys(snapshots).length > 0) {
       foundAny = true;
       for (const [streamId, snapshotValue] of Object.entries(snapshots)) {
         if (!snapshotValue || typeof snapshotValue !== 'object') {
@@ -1019,11 +989,7 @@ const loadMergedLiveStreamState = async (
     }
   }
 
-  const statePath = path.join(
-    resolveSessionPath(storageManager, { sessionId }),
-    'live-streams',
-    'state.json'
-  );
+  const statePath = path.join(sessionPath, 'live-streams', 'state.json');
   {
     try {
       const raw = await fs.promises.readFile(statePath, 'utf8');
@@ -1047,7 +1013,7 @@ const loadMergedLiveStreamState = async (
     }
   }
 
-  const eventSnapshots = await readLiveStreamEventSnapshots(sessionId, storageManager);
+  const eventSnapshots = await readLiveStreamEventSnapshots(sessionId, sessionPath);
   if (eventSnapshots.length > 0) {
     foundAny = true;
     eventSnapshots.forEach((snapshot, index) => {
@@ -1060,13 +1026,12 @@ const loadMergedLiveStreamState = async (
     return null;
   }
 
-  const resolvedSessionPath = resolveSessionPath(storageManager, { sessionId });
   const normalized = Array.from(merged.entries()).flatMap(([mergeKey, snapshot]) => {
     const normalizedSnapshot = normalizeSnapshotForRequest(
       snapshot,
       requestedAgentId,
       sessionId,
-      resolvedSessionPath
+      sessionPath
     );
     if (!normalizedSnapshot) {
       return [];
@@ -1093,14 +1058,14 @@ export function createSessionAssetsRouter(
     string,
     Promise<Record<string, LiveStreamSnapshot> | null>
   >();
-  const loadSharedLiveStreamState = (agentId: string, sessionId: string) => {
+  const loadSharedLiveStreamState = (agentId: string, sessionId: string, sessionPath: string) => {
     const key = `${agentId}\u0000${sessionId}`;
     const pending = pendingLiveStreamStates.get(key);
     if (pending) return pending;
     const read = loadMergedLiveStreamState(
       agentId,
       sessionId,
-      deps.storageManager,
+      sessionPath,
       deps.liveStreamStateService
     ).finally(() => pendingLiveStreamStates.delete(key));
     pendingLiveStreamStates.set(key, read);
@@ -1244,18 +1209,12 @@ export function createSessionAssetsRouter(
         null;
       let pointerSessionPath: string | null = null;
       if (sessionId) {
-        try {
-          pointerSessionPath = resolveSessionPath(deps.storageManager, { sessionId });
-        } catch (error) {
-          // A migrated session can retain two owned copies. The verified asset scope
-          // identifies which copy to read; unrelated lookup failures remain terminal.
-          if (!explicitAgentId ||
-              !(error instanceof Error) ||
-              error.message !== 'Ambiguous session ownership; specify agentId') throw error;
-          pointerSessionPath = resolveSessionPath(deps.storageManager, {
-            sessionId, agentId: explicitAgentId,
-          });
-        }
+        // The authorized asset scope selects one owned copy, even after migrations.
+        // Unscoped references still require unambiguous canonical ownership.
+        pointerSessionPath = resolveSessionPath(deps.storageManager, {
+          sessionId,
+          ...(explicitAgentId ? { agentId: explicitAgentId } : {}),
+        });
       }
       const agentId =
         (pointerSessionPath ? readSessionAgentIdFromPath(pointerSessionPath) : null) ||
@@ -1283,7 +1242,7 @@ export function createSessionAssetsRouter(
         JSON.stringify({ relativeSegments }, null, 2)
       );
 
-      if (!sessionId || relativeSegments.length === 0) {
+      if (!sessionId || !pointerSessionPath || relativeSegments.length === 0) {
         return res.status(400).json({ error: 'Invalid session asset path' });
       }
 
@@ -1339,7 +1298,7 @@ export function createSessionAssetsRouter(
         const mergedState =
           cachedState && cachedState.expiresAt > now
             ? cachedState.value
-            : await loadSharedLiveStreamState(agentId, sessionId);
+            : await loadSharedLiveStreamState(agentId, sessionId, pointerSessionPath);
         if (!cachedState || cachedState.expiresAt <= now) {
           liveStreamStateResponseCache.set(cacheKey, {
             expiresAt: Date.now() + liveStreamStateResponseCacheTtlMs,
