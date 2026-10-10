@@ -34,7 +34,7 @@ function run(): void {
     );
   }
   const employees = resources.agents.filter(
-    candidate => !['aglit-mike-agent', 'aglit-milly-agent'].includes(candidate.id)
+    candidate => candidate.orgRole !== 'manager'
   );
   for (const name of ['Agle', 'Brian', 'Eglit', 'Iris', 'Miki']) {
     assert.ok(
@@ -77,7 +77,7 @@ function run(): void {
     );
   }
   assert.ok(!assignments.some(entry => entry.agentId === 'aglit-lucas-agent'));
-  assert.equal(resources.employeeTeams?.length, 2);
+  assert.equal(resources.employeeTeams?.length, 3);
   assert.equal(
     resources.employeeTeams?.find(team => team.id === 'demo-team')?.name,
     'Support & Demo Squad'

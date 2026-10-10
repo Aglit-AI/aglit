@@ -1,0 +1,181 @@
+#!/usr/bin/env node
+// Deployment artifacts and public roster metadata only; never carries user credentials.
+const fs = require('node:fs');
+const path = require('node:path');
+const { createPublicKey, createHash } = require('node:crypto');
+const fingerprint = key => createHash('sha256').update(createPublicKey(key).export({ type: 'spki', format: 'der' })).digest('hex');
+const fail = (code, message) => { const error = new Error(message); error.code = code; throw error; };
+const read = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+const one = (values, label) => values.length === 1 ? values[0] : fail('invalid_roster', `Expected exactly one ${label}.`);
+function configuration(registry, workspaces, deviceId) {
+  const device = one(registry.filter(x => x.deviceId === deviceId), 'registered device');
+  if (device.platform !== 'win' || device.runtimeTarget !== 'host' || device.rolloutEnabled !== true || device.remoteAccess?.enabled !== true)
+    fail('invalid_target', 'Expected an enabled native Windows managed runtime.');
+  const reference = one(device.workspaces ?? [], 'registered workspace');
+  const workspace = one(workspaces.workspaces.filter(x => x.workspaceId === reference.workspaceId), 'generated workspace');
+  const team = one((workspace.employeeTeams ?? []).filter(x => [x.managerDeviceId, ...x.icDeviceIds].includes(deviceId)), 'team membership');
+  const ids = [team.managerDeviceId, ...team.icDeviceIds];
+  if (new Set(ids).size !== ids.length) fail('invalid_roster', 'Duplicate team member.');
+  const members = ids.map(id => {
+    const entry = one((workspace.deviceAssignments ?? []).filter(x => x.primaryLaptopDeviceId === id), 'signed employee assignment');
+    const registered = one(registry.filter(x => x.deviceId === id), 'member device');
+    if (fingerprint(entry.primaryLaptopPublicKey) !== fingerprint(registered.deviceIdentity.publicKey))
+      fail('invalid_roster', 'Workspace employee key does not match the reviewed device registry.');
+    one((workspace.employeeTeams ?? []).filter(x => [x.managerDeviceId, ...x.icDeviceIds].includes(id)), 'member team');
+    return { deviceId: id, employeeId: entry.employeeId, agentId: entry.agentId, publicKeyFingerprint: fingerprint(entry.primaryLaptopPublicKey) };
+  });
+  const self = members.find(x => x.deviceId === deviceId);
+  if (self.agentId !== reference.primaryAssistantAgentId) fail('invalid_roster', 'Registered assistant does not match the team assignment.');
+  if (!Array.isArray(reference.remoteAccessAllowedEmailPatterns) || !reference.remoteAccessAllowedEmailPatterns.length ||
+      reference.remoteAccessAllowedEmailPatterns.some(pattern => !(device.remoteAccessAllowedEmailPatterns ?? []).includes(pattern)))
+    fail('invalid_access_policy', 'Workspace requires an explicit access allowlist within the registered device policy.');
+  return { deviceId, deviceName: device.deviceName, workspaceId: workspace.workspaceId, slug: reference.slug,
+    agentId: self.agentId, teamId: team.id, teamName: team.name, taskIdPrefix: team.taskIdPrefix,
+    allowedEmails: reference.remoteAccessAllowedEmailPatterns, members };
+}
+function payload(resourcesRoot, config) {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(config.slug)) fail('invalid_configuration', 'Invalid workspace slug.');
+  const root = path.join(resourcesRoot, 'workspaces', config.slug);
+  const metadataPath = path.join(root, 'metadata.json');
+  const agentsPath = path.join(root, 'agents', 'user-agents.json');
+  const metadata = read(metadataPath), agents = read(agentsPath);
+  if (metadata.workspaceId !== config.workspaceId) fail('workspace_mismatch', 'Payload workspace identity differs from the registered workspace.');
+  const team = one((metadata.employeeTeams ?? []).filter(x => x.id === config.teamId), 'payload team');
+  if (team.name !== config.teamName || JSON.stringify([team.managerDeviceId, ...team.icDeviceIds]) !== JSON.stringify(config.members.map(x => x.deviceId)))
+    fail('team_mismatch', 'Payload team differs from the reviewed team roster; rebuild the workspace artifacts.');
+  const assignments = config.members.map(member => {
+    const assignment = one((metadata.deviceAssignments ?? []).filter(x => x.employeeId === member.employeeId && x.agentId === member.agentId && x.primaryLaptopDeviceId === member.deviceId), 'payload employee assignment');
+    if (fingerprint(assignment.primaryLaptopPublicKey) !== member.publicKeyFingerprint)
+      fail('identity_mismatch', 'Payload employee signing key does not match the registered identity.');
+    if (!(metadata.employeeIds ?? []).includes(member.employeeId)) fail('invalid_roster', 'Payload employee is missing from its roster.');
+    one(agents.filter(x => x.id === member.agentId), 'payload assistant');
+    return assignment;
+  });
+  return { metadataPath, agentsPath, metadata, agents, team, assignments };
+}
+function installedIdentity(config, required) {
+  const self = one(config.members.filter(x => x.deviceId === config.deviceId), 'self assignment');
+  const keyPath = path.join(process.env.APPDATA, 'Aglit AI', 'app-rsa-key.pem');
+  if (!required && !fs.existsSync(keyPath)) return;
+  if (fingerprint(fs.readFileSync(keyPath)) !== self.publicKeyFingerprint)
+    fail('identity_mismatch', 'Installed signing key differs from the reviewed device identity; preserve the existing identity and investigate.');
+}
+function configure(resourcesRoot, config) {
+  const p = payload(resourcesRoot, config);
+  // The loader restores this canonical bundled location on every refresh. An imported
+  // pointer elsewhere cannot permanently override its default assistant/team.
+  const metadata = { ...p.metadata, primaryAssistantAgentId: config.agentId, primaryAssistantName: config.deviceName,
+    teamId: config.teamId, teamName: config.teamName, taskIdPrefix: config.taskIdPrefix,
+    remoteAccessAllowedEmailPatterns: config.allowedEmails, employeeTeams: [p.team],
+    employeeIds: p.assignments.map(x => x.employeeId), deviceAssignments: p.assignments };
+  const backups = path.join(resourcesRoot, 'workspaces', '.bootstrap-backups', `${Date.now()}-${process.pid}`);
+  fs.mkdirSync(backups, { recursive: true });
+  for (const [file, value] of [[p.metadataPath, metadata], [p.agentsPath, p.agents.filter(x => config.members.some(m => m.agentId === x.id))]]) {
+    fs.copyFileSync(file, path.join(backups, path.basename(file)));
+    const temporary = `${file}.bootstrap-${process.pid}`;
+    fs.writeFileSync(temporary, JSON.stringify(value, null, 2)); fs.renameSync(temporary, file);
+  }
+  payload(resourcesRoot, config);
+}
+async function nativeComponents(resourcesRoot) {
+  const unpacked = path.join(resourcesRoot, 'app.asar.unpacked');
+  try {
+    const Sqlite = require(path.join(unpacked, 'node_modules', 'better-sqlite3'));
+    const db = new Sqlite(':memory:');
+    try { if (db.prepare('SELECT 1 AS ready').get().ready !== 1) throw new Error('SQLite result mismatch'); }
+    finally { db.close(); }
+    const pty = require(path.join(unpacked, 'node_modules', 'node-pty'));
+    await new Promise((resolve, reject) => {
+      const child = pty.spawn('cmd.exe', ['/d', '/c', 'echo AGLIT_BOOTSTRAP_PTY_READY'], { cols: 80, rows: 24, env: process.env });
+      let output = '';
+      const timer = setTimeout(() => { child.kill(); reject(new Error('ConPTY timed out')); }, 10000);
+      child.onData(data => { output = (output + data).slice(-512); });
+      child.onExit(event => { clearTimeout(timer); event.exitCode === 0 && output.includes('AGLIT_BOOTSTRAP_PTY_READY') ? resolve() : reject(new Error('ConPTY failed')); });
+    });
+  } catch {
+    fail('native_components_not_ready', 'Bundled Node must load SQLite and run ConPTY. Check the complete app payload and Microsoft-signed VC++ x64 runtime before installing or launching.');
+  }
+}
+async function runtime(resourcesRoot, config) {
+  const checks = [];
+  async function check(name, fn) {
+    try { await fn(); checks.push({ name, status: 'passed' }); }
+    catch (error) { checks.push({ name, status: 'blocked', code: error.code || 'not_ready', message: error.message }); }
+  }
+  async function request(url, options = {}) {
+    const response = await fetch(url, { ...options, signal: AbortSignal.timeout(10000) });
+    let body = null; try { body = await response.json(); } catch {}
+    return { response, body };
+  }
+  await check('native-components', () => nativeComponents(resourcesRoot));
+  await check('device-signing-key', async () => installedIdentity(config, true));
+  await check('workspace-team', async () => {
+    const p = payload(resourcesRoot, config);
+    if (p.metadata.teamId !== config.teamId || p.metadata.teamName !== config.teamName || p.metadata.primaryAssistantAgentId !== config.agentId)
+      fail('workspace_not_configured', 'Canonical bundled workspace has not adopted the assigned team/assistant.');
+    const sdk = require(path.join(resourcesRoot, 'app.asar.unpacked', 'node_modules', '@aglit-ai', 'sdk'));
+    const result = await sdk.callLocalSdkIpc({ method: 'GET', path: '/workspaces?includeInternal=true' }, { timeoutMs: 10000 });
+    const reference = one((result.references ?? []).filter(x => x.id === config.workspaceId), 'installed workspace reference');
+    if (reference.teamId !== config.teamId || reference.teamName !== config.teamName ||
+        reference.primaryAssistantAgentId !== config.agentId || reference.primaryAssistantName !== config.deviceName)
+      fail('workspace_not_adopted', 'Running app has not adopted the registered team and assistant.');
+  });
+  await check('local-runtime', async () => {
+    const { response, body } = await request('http://127.0.0.1:49118/remote-access/api/health');
+    if (!response.ok || body?.status !== 'ok' || body.runtime?.deviceId !== config.deviceId || body.runtime?.managedDevice !== true)
+      fail('runtime_identity_mismatch', 'Remote API is unhealthy or belongs to another device.');
+  });
+  await check('authenticated-gateway', async () => {
+    const health = await request('http://127.0.0.1:49281/health');
+    if (!health.response.ok || health.body?.authMode !== 'managed-device' || health.body.deviceId !== config.deviceId)
+      fail('signer_not_ready', 'Start the existing runtime-user managed signer task; preserve its device identity.');
+    // Use Node fetch: Windows Invoke-WebRequest adds Expect: 100-continue, which
+    // can fail at the local proxy before a real authenticated gateway request.
+    const { response, body } = await request('http://127.0.0.1:49281/backend-api/codex/preflight', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    if (response.status !== 204 || response.headers.get('x-aglit-model-gateway-preflight') !== 'ready') {
+      const unknown = response.status === 401 && JSON.stringify(body).includes('unknown_device');
+      fail(unknown ? 'gateway_registration_not_published' : 'gateway_not_ready', unknown
+        ? 'Production gateway does not recognize this device. Publish the reviewed registry through the authorized release workflow, then rerun readiness; do not replace keys or retry indefinitely.'
+        : `Authenticated gateway preflight failed (HTTP ${response.status}); inspect the existing signer/gateway before continuing.`);
+    }
+  });
+  await check('public-tunnel', async () => {
+    const { response, body } = await request(`https://${config.deviceId}-api.aglit.ai/remote-access/api/health`);
+    const actual = body?.upstreamHealth ?? body;
+    if (!response.ok || actual?.status !== 'ok' || actual.runtime?.deviceId !== config.deviceId)
+      fail('public_tunnel_not_ready', `Public alias did not verify the expected device (HTTP ${response.status}). Check tunnel-token authentication and the existing connector logs.`);
+  });
+  await check('chrome-extension', async () => {
+    const { response, body } = await request('http://127.0.0.1:49117/system/chrome-extension-status');
+    if (!response.ok || body?.connected !== true || body.status !== 'connected' ||
+        body.nativeHostManifestExists !== true || body.extensionVersion !== body.bundleVersion ||
+        body.userScriptsConfigured !== true)
+      fail('chrome_extension_not_ready', 'Install the prepared unpacked Aglit extension in the existing Chrome profile, enable Allow User Scripts, and verify the live bridge.');
+  });
+  const ready = checks.every(x => x.status === 'passed');
+  return { status: ready ? 'runtime-ready' : 'blocked', deviceId: config.deviceId, team: config.teamName,
+    checks, consoleAcceptance: 'not-verified', nextAction: ready
+      ? 'Verify the team grouping and a real chat/tool in the authenticated Console before claiming bootstrap complete.'
+      : 'Resolve the listed blockers and rerun this readiness command; local health alone is not completion.' };
+}
+async function main() {
+  const [phase, first, second, third] = process.argv.slice(2);
+  if (process.argv.length !== (phase === 'configuration' ? 6 : 5)) fail('invalid_arguments', 'Unexpected or missing readiness arguments.');
+  if (phase === 'configuration') {
+    const config = configuration(read(first), read(second), third);
+    process.stdout.write(Buffer.from(JSON.stringify(config)).toString('base64')); return;
+  }
+  if (!['payload', 'configure', 'runtime'].includes(phase)) fail('invalid_phase', 'Expected configuration, payload, configure, or runtime.');
+  const config = JSON.parse(Buffer.from(second, 'base64').toString());
+  if (!/^[a-f0-9]{16}$/.test(config.deviceId) || !Array.isArray(config.members) || !config.members.length)
+    fail('invalid_configuration', 'Missing reviewed device/team configuration.');
+  if (phase === 'runtime') {
+    const report = await runtime(first, config); console.log(JSON.stringify(report)); process.exitCode = report.status === 'blocked' ? 1 : 0;
+  } else {
+    if (phase === 'configure') configure(first, config); else payload(first, config);
+    if (phase === 'payload') { installedIdentity(config, false); await nativeComponents(first); }
+    console.log(JSON.stringify({ status: phase === 'configure' ? 'workspace-configured' : 'payload-verified', deviceId: config.deviceId, team: config.teamName }));
+  }
+}
+if (require.main === module) main().catch(error => { console.log(JSON.stringify({ status: 'blocked', code: error.code || 'validation_failed', message: error.message })); process.exitCode = 1; }).finally(() => { process.exit(process.exitCode || 0); });
+module.exports = { configuration, payload, configure, runtime };

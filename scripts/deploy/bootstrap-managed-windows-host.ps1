@@ -90,7 +90,7 @@ if (-not [string]::IsNullOrWhiteSpace($WifiProfileName)) {
   }
 }
 [ordered]@{
-  status = 'ok'
+  status = 'host-prepared'
   runtimeTarget = 'host'
   host = $env:COMPUTERNAME
   managedDeviceId = $ManagedDeviceId
@@ -98,4 +98,6 @@ if (-not [string]::IsNullOrWhiteSpace($WifiProfileName)) {
   identityPath = $keyPath
   restartNeeded = $restartNeeded
   appInstallRequired = $true
+  bootstrapComplete = $false
+  nextAction = 'Install the complete managed Windows app, then pass authenticated gateway, public tunnel, canonical team/workspace, and Chrome extension readiness. Host preparation alone does not make the computer available in Console.'
 } | ConvertTo-Json -Compress
