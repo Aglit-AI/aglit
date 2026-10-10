@@ -2038,6 +2038,9 @@ export class TaskTool extends BaseTool {
     const { action: _, ...cleanUpdates } = updates;
 
     const updateRequest: UpdateTaskRequest = {};
+    if (cleanUpdates.completion_artifacts !== undefined) {
+      updateRequest.completionArtifacts = cleanUpdates.completion_artifacts;
+    }
     let accessibleProjectParent: Task | null = null;
     if (cleanUpdates.complexity !== undefined) updateRequest.complexity = cleanUpdates.complexity;
     if (cleanUpdates.name !== undefined) updateRequest.name = String(cleanUpdates.name);
