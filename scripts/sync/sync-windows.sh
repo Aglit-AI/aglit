@@ -282,10 +282,21 @@ with tempfile.TemporaryDirectory(prefix='aglit-frozen-windows-') as stage:
         archive_hash=hashlib.file_digest(stream,'sha256').hexdigest() if hasattr(hashlib,'file_digest') else hashlib.sha256(stream.read()).hexdigest()
     folder='aglit-frozen-'+commit[:12]+'-'+uuid.uuid4().hex[:12]
     # Fixed generated destination beneath the authenticated account; no existing tree is replaced.
-    ps="$ErrorActionPreference='Stop'; $p=Join-Path $env:USERPROFILE 'Projects/"+folder+"'; if(Test-Path -LiteralPath $p){throw 'Frozen destination already exists'}; New-Item -ItemType Directory -Path $p|Out-Null; $a=Join-Path $p '.aglit-frozen-source.tar'; $f=[IO.File]::Open($a,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None); try{[Console]::OpenStandardInput().CopyTo($f)}finally{$f.Dispose()}; if((Get-FileHash -LiteralPath $a -Algorithm SHA256).Hash.ToLower() -ne '"+archive_hash+"'){throw 'Frozen archive hash mismatch'}; tar.exe -xf $a -C $p; if($LASTEXITCODE -ne 0){throw 'Frozen extraction failed'}; Write-Output $p"
-    command=['ssh','-o','BatchMode=yes','-o','ConnectTimeout=10',user+'@'+host,
-             'powershell -NoProfile -NonInteractive -EncodedCommand '+base64.b64encode(ps.encode('utf-16le')).decode()]
-    with open(archive,'rb') as stream: subprocess.run(command,stdin=stream,check=True)
+    def remote(ps):
+        command=['ssh','-o','BatchMode=yes','-o','ConnectTimeout=10',user+'@'+host,
+                 'powershell -NoProfile -NonInteractive -EncodedCommand '+base64.b64encode(ps.encode('utf-16le')).decode()]
+        subprocess.run(command,stdin=subprocess.DEVNULL,check=True,timeout=300)
+    root_ps="$p=Join-Path $env:USERPROFILE 'Projects/"+folder+"'; "
+    check_root="$ancestor=$p; while($ancestor){if((Get-Item -LiteralPath $ancestor).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Frozen destination ancestor is a link'}; $parent=Split-Path -Parent $ancestor; if($parent -eq $ancestor){break}; $ancestor=$parent}; "
+    remote("$ErrorActionPreference='Stop'; "+root_ps+"if(Test-Path -LiteralPath $p){throw 'Frozen destination already exists'}; New-Item -ItemType Directory -Path $p|Out-Null; "+check_root)
+    # Windows PowerShell's redirected console input can stall on binary archives.
+    # SFTP carries the bytes; the independent hash still gates extraction/build.
+    print(json.dumps({'stage':'uploading','windowsRoot':'%USERPROFILE%/Projects/'+folder,
+                      'archiveBytes':os.path.getsize(archive)}),flush=True)
+    subprocess.run(['scp','-o','BatchMode=yes','-o','ConnectTimeout=10',archive,
+                    user+'@'+host+':Projects/'+folder+'/.aglit-frozen-source.tar'],
+                   stdin=subprocess.DEVNULL,check=True,timeout=300)
+    remote("$ErrorActionPreference='Stop'; "+root_ps+check_root+"$a=Join-Path $p '.aglit-frozen-source.tar'; if((Get-Item -LiteralPath $a).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Frozen archive is a link'}; if((Get-FileHash -LiteralPath $a -Algorithm SHA256).Hash.ToLower() -ne '"+archive_hash+"'){throw 'Frozen archive hash mismatch'}; tar.exe -xf $a -C $p; if($LASTEXITCODE -ne 0){throw 'Frozen extraction failed'}; Write-Output $p")
     print(json.dumps({'sourceCommit':commit,'sourceTree':git('rev-parse',commit+'^{tree}').decode().strip(),
         'archiveSha256':archive_hash,'manifestSha256':manifest_hash,'files':len(inventory),
         'windowsRoot':'%USERPROFILE%/Projects/'+folder}))
