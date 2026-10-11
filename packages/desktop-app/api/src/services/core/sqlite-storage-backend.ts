@@ -429,7 +429,7 @@ export class SqliteStorageBackend {
     ]).then(async () => {
       // The remote-auth row is a bulk snapshot (tens of MB on managed devices),
       // despite using get. It must not block tiny admission/settings lookups.
-      const bulkSnapshot = namespace === 'security/remoteAccess';
+      const bulkSnapshot = namespace === 'security/remote-access';
       const pointRead = !bulkSnapshot &&
         (operation === 'get' || operation === 'get-readonly' || operation === 'health');
       const target = useReader ? await this.getReadWorker(pointRead ? 'point' : 'bulk') : this.worker;
