@@ -11272,6 +11272,23 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     // root, while source files and workspace package contents remain in that new root. Re-running
     // pnpm against that clone made pnpm 11 fetch incompatible optional binaries for every OS/CPU,
     // briefly consumed several GiB of RAM, and could exhaust disk during an otherwise small deploy.
+    // A same-lockfile cache may have been installed with an older, narrower filter.
+    // The default exporters and demo specialization need their own workspace links;
+    // a root node_modules tree alone does not prove that this build closure is installed.
+    if (reusedDependencyTree) {
+      const defaultExporterPackages = ['aglit-workspace', 'enterprise-workspace', 'demo-workspace'];
+      reusedDependencyTree = defaultExporterPackages.every(packageDirectory => {
+        const packageRoot = path.join(sourceRoot, 'packages', packageDirectory);
+        const definition = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+        return Object.entries(definition.dependencies || {}).every(([name, version]) =>
+          !String(version).startsWith('workspace:') ||
+          fs.existsSync(path.join(packageRoot, 'node_modules', name)));
+      });
+      if (!reusedDependencyTree) {
+        log('Repairing incomplete cached workspace dependency links before the committed-source build.');
+      }
+    }
+
     // A genuinely cold lockfile still performs one normal frozen, platform-fenced install.
     const installPlatformArgs = ['--os', process.platform, '--cpu', process.arch];
     if (reusedDependencyTree) {
