@@ -19,7 +19,7 @@ internal static class Program
     {
         Console.InputEncoding = Encoding.UTF8;
         Console.OutputEncoding = Encoding.UTF8;
-        WriteJson(new HelperResponse { Type = "ready" });
+        WriteJson(new HelperResponse { Type = "ready", CoordinateSystem = "physical" });
 
         while (true)
         {
@@ -223,6 +223,7 @@ internal sealed class HelperModifiers
 internal sealed class HelperResponse
 {
     public string Type { get; set; } = "ack";
+    public string? CoordinateSystem { get; set; }
     public string? RequestId { get; set; }
     public int? X { get; set; }
     public int? Y { get; set; }
@@ -255,9 +256,10 @@ internal static class Native
 
     public static void Move(int x, int y)
     {
-        if (!SetCursorPos(x, y))
+        // Capture/input packets use physical pixels, including on scaled displays.
+        if (!SetPhysicalCursorPos(x, y))
         {
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "SetCursorPos failed");
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "SetPhysicalCursorPos failed");
         }
     }
 
@@ -373,9 +375,9 @@ internal static class Native
 
     public static (int X, int Y, string CursorShape) GetCursorSnapshot()
     {
-        if (!GetCursorPos(out var point))
+        if (!GetPhysicalCursorPos(out var point))
         {
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "GetCursorPos failed");
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "GetPhysicalCursorPos failed");
         }
         return (point.X, point.Y, "default");
     }
@@ -481,10 +483,10 @@ internal static class Native
     }
 
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetCursorPos(int X, int Y);
+    private static extern bool SetPhysicalCursorPos(int X, int Y);
 
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool GetCursorPos(out POINT lpPoint);
+    private static extern bool GetPhysicalCursorPos(out POINT lpPoint);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
