@@ -102,6 +102,7 @@ import {
   formatTaskConversationTitle,
   isGenericConversationTitle,
 } from '../utils/conversationDisplayTitle';
+import { openWindowedChat } from '../components/employeeChatLinkNavigation';
 import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
 import {
@@ -2899,7 +2900,7 @@ export const TasksPage = React.memo(function TasksPage() {
       // Opening an existing task must not start a run.
       if (typeof window !== 'undefined') {
         const nextTitle = resolveMiniChatTitle(summary.title, summary.sessionContext, { taskId });
-        openMiniChat({
+        openWindowedChat({
           sessionId,
           agentId: resolvedAgentId,
           title: nextTitle.title,
@@ -2922,7 +2923,6 @@ export const TasksPage = React.memo(function TasksPage() {
       employeeDirectory.employees,
       employeeDirectory.ready,
       employeeDirectory.owner,
-      openMiniChat,
       teamConfigurationId,
       sessionSummaryByTaskId,
       setCurrentView,
