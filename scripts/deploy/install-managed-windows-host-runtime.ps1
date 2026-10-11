@@ -40,10 +40,14 @@ function Copy-DirectoryContents {
     if ($_.PSIsContainer) {
       $childDestination = Join-Path $Destination $_.Name
       New-Item -ItemType Directory -Path $childDestination -Force | Out-Null
-      & robocopy $_.FullName $childDestination /E /XJ /NFL /NDL /NJH /NJS /NP | Out-Null
-      if ($LASTEXITCODE -gt 7) {
-        throw "robocopy failed copying $($_.FullName) to $childDestination with exit code $LASTEXITCODE"
+      $copyLog = Join-Path $env:TEMP ('aglit-host-copy-' + [guid]::NewGuid().ToString('N') + '.log')
+      & robocopy $_.FullName $childDestination /E /XJ /R:2 /W:1 /NFL /NDL /NJH /NJS /NP "/LOG:$copyLog" | Out-Null
+      $copyExit = $LASTEXITCODE
+      if ($copyExit -lt 0 -or $copyExit -gt 7) {
+        $copyDetail = (Get-Content -LiteralPath $copyLog -Tail 12 -ErrorAction SilentlyContinue) -join "`n"
+        throw "robocopy failed copying $($_.FullName) to $childDestination with exit code $copyExit. Copy log: $copyLog`n$copyDetail"
       }
+      Remove-Item -LiteralPath $copyLog -Force -ErrorAction SilentlyContinue
     } else {
       Copy-Item -LiteralPath $_.FullName -Destination $Destination -Force
     }
