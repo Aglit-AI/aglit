@@ -98,7 +98,6 @@ import {
   type RemoteCameraRequest,
 } from '../RemoteCameraCapture';
 import { TaskAdmissionBanner } from '../TaskAdmissionBanner';
-import { TaskTriggerSettingsCard } from '../TaskTriggerSettingsCard';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { PersistentLiveStreamSurface } from '../live-stream/PersistentLiveStreamSurface';
@@ -7049,16 +7048,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         onExamplePhraseSelect={isMiniChatDialog ? handleExamplePhraseClick : undefined}
         showExampleChipsInEmptyState={false}
         compactSizing={useUniversalWindowedSizing}
-        taskTriggerBanner={
-          linkedTaskId && sessionIdForStreams ? (
-            <TaskTriggerSettingsCard
-              taskId={linkedTaskId}
-              sessionId={sessionIdForStreams}
-              agentId={agentId}
-              deviceId={effectiveRemoteDeviceId}
-            />
-          ) : null
-        }
         hasOlderHistory={hasOlderHistory}
         loadingOlderHistory={loadingOlderHistory}
         onLoadOlderHistory={loadOlderHistory}
