@@ -202,7 +202,17 @@ async function runtime(resourcesRoot, config) {
       fail('runtime_identity_mismatch', 'Remote API is unhealthy or belongs to another device.');
     if (body.server === 'deploy-supervisor') {
       const sdk = require(path.join(resourcesRoot, 'app.asar.unpacked', 'node_modules', '@aglit-ai', 'sdk'));
-      const status = await sdk.callLocalSdkIpc({ method: 'GET', path: '/__aglit/deploy/status' }, { timeoutMs: 10000 });
+      // Control routes belong to the supervisor's HTTP listener, not the API's
+      // IPC dispatch table. Pin its published localhost endpoint and token.
+      const ipc = read(sdk.resolveLocalSdkConfigPath());
+      const base = new URL(ipc.httpBaseUrl);
+      if (base.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname) ||
+          base.username || base.password || base.search || base.hash || base.pathname !== '/' ||
+          typeof ipc.token !== 'string' || !ipc.token)
+        fail('runtime_identity_mismatch', 'Authenticated local supervisor endpoint is unavailable.');
+      const control = await request(new URL('/__aglit/deploy/status', base).href, { headers: { 'x-aglit-sdk-authorization': ipc.token } });
+      if (!control.response.ok) fail('runtime_identity_mismatch', 'Supervisor status authentication failed.');
+      const status = control.body;
       const supervisor = status.supervisor ?? status;
       const id = supervisor.activeGenerationId;
       const active = supervisor.generations?.[id];
