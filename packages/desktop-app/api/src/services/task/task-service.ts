@@ -3013,6 +3013,37 @@ export class TaskService {
     await Promise.all(runKeys.map(key => this.storageManager.delete(runsDb, key)));
   }
 
+  /** Read-only board metadata. Maintenance/execution continue to own full definition migration. */
+  async listTaskBoardCandidates(): Promise<Task[]> {
+    const local = (await this.storageManager.readTaskBoard<Task>()).filter(task => !isTaskExpired(task));
+    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
+    const runtimes = await this.getManagedTaskRuntimeStates();
+    const managed = snapshot.tasks.map(entry => normalizeTask(
+      this.applyManagedTaskRuntimeState(entry.task, runtimes.get(entry.task.id) ?? null)
+    ));
+    const retained = this.filterLegacyImportedTaskCopies(this.filterDuplicateSystemTasks(local.map(normalizeTask)), managed);
+    const byId = new Map(retained.map(task => [task.id, task]));
+    for (const task of managed) byId.set(task.id, task);
+    return this.dedupeImportedTasks([...byId.values()]);
+  }
+
+  /** Hydrate at most one authorized page; never read run history or write during a board read. */
+  async hydrateTaskBoardPage(page: Task[]): Promise<Task[]> {
+    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
+    const managedIds = new Set(snapshot.tasks.map(entry => entry.task.id));
+    const local = await this.storageManager.readTaskBoard<Task>(page.filter(task => !managedIds.has(task.id)).map(task => task.id));
+    const byId = new Map(local.map(task => [task.id, task]));
+    return page.flatMap(candidate => {
+      if (managedIds.has(candidate.id)) return [candidate];
+      const stored = byId.get(candidate.id);
+      if (!stored || isTaskExpired(stored)) return [];
+      const admission = migrateAndValidatePersistedTaskDefinition(stored);
+      return [normalizeTask(admission.accepted ? admission.task : {
+        ...stored, status: 'paused', nextRunAt: null, taskDefinitionRejection: admission.rejection,
+      } as Task)];
+    });
+  }
+
   async listTasks(options?: ListTasksOptions): Promise<Task[]> {
     const tasks = await this.listTasksWithRunState(options);
     // Lease/pause evidence is ephemeral. Refresh even when definition/run summaries are cached.

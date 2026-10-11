@@ -18,6 +18,7 @@ module.exports = function createTaskListIndex(database) {
     CREATE INDEX task_list_actionable_updated ON task_list_index(snapshot, priority, updated DESC, id DESC);
   `);
   const snapshots = new Map();
+  const catalogueDescription = database.prepare('SELECT description FROM task_board_catalogue_v1 WHERE key = ?');
   const insert = database.prepare('INSERT INTO task_list_index VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const remove = database.prepare('DELETE FROM task_list_index WHERE snapshot = ?');
   const timestamp = value => {
@@ -45,7 +46,7 @@ module.exports = function createTaskListIndex(database) {
                 ? 2
                 : 3,
           task.status || '',
-          `${task.id}\n${task.ticketId || ''}\n${task.name || ''}\n${task.description || ''}`.toLowerCase()
+          `${task.id}\n${task.ticketId || ''}\n${task.name || ''}\n${task.description ?? catalogueDescription.get('task:' + task.id)?.description ?? ''}`.toLowerCase()
         );
       }
       database.exec('RELEASE task_list_snapshot');
@@ -174,4 +175,70 @@ module.exports = function createTaskListIndex(database) {
         : {}),
     };
   };
+};
+
+
+// Durable, small catalogue for authorization, ancestry and duplicate resolution. Full workflow
+// definitions stay in storage_entries and are read only for the selected output page.
+module.exports.installCatalogue = function installCatalogue(database) {
+  const fields = ['id', 'name', 'ticketId', 'previousTicketIds', 'status', 'kind',
+    'parentTaskId', 'createdAt', 'updatedAt', 'lastRunAt', 'cycleStartDate', 'workedCycleStartDates',
+    'attentionReason', 'managedSource', 'importSource', 'isSystemTask', 'systemTaskKey',
+    'chatSessionId', 'chatTarget', 'icon', 'projectColor', 'categories', 'source'];
+  const projection = ref => `json_patch('{}', json_object(${fields.map(field =>
+    field === 'isSystemTask'
+      ? `'${field}', json(CASE json_type(${ref}.value, '$.${field}') WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE 'null' END)`
+      : `'${field}', json_extract(${ref}.value, '$.${field}')`).join(',')},
+    'sequence', json_object('tool', json_object('config', json_object('metadata', json_object(
+      'taskLifecycle', json_extract(${ref}.value, '$.sequence.tool.config.metadata.taskLifecycle')))))))`;
+  const valid = ref => `${ref}.namespace='tasks' AND ${ref}.key LIKE 'task:%'
+    AND ${ref}.deleted=0 AND json_valid(${ref}.value)
+    AND json_extract(${ref}.value, '$.id')=substr(${ref}.key,6)`;
+  database.exec('SAVEPOINT task_board_catalogue_install_v1');
+  try {
+    const installed = database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_board_catalogue_v1'").get();
+    database.exec(`CREATE TABLE IF NOT EXISTS task_board_catalogue_v1 (
+      key TEXT PRIMARY KEY, value TEXT NOT NULL, description TEXT NOT NULL
+    );
+    CREATE TRIGGER IF NOT EXISTS task_board_catalogue_insert_v1 AFTER INSERT ON storage_entries
+      WHEN NEW.namespace='tasks' AND NEW.key LIKE 'task:%'
+    BEGIN
+      DELETE FROM task_board_catalogue_v1 WHERE key=NEW.key;
+      INSERT INTO task_board_catalogue_v1 SELECT NEW.key, ${projection('NEW')}, COALESCE(json_extract(NEW.value, '$.description'), '') WHERE ${valid('NEW')};
+    END;
+    CREATE TRIGGER IF NOT EXISTS task_board_catalogue_update_v1 AFTER UPDATE ON storage_entries
+      WHEN (OLD.namespace='tasks' OR NEW.namespace='tasks')
+        AND (OLD.value IS NOT NEW.value OR OLD.deleted IS NOT NEW.deleted
+          OR OLD.key IS NOT NEW.key OR OLD.namespace IS NOT NEW.namespace)
+    BEGIN
+      DELETE FROM task_board_catalogue_v1 WHERE key=OLD.key AND OLD.namespace='tasks';
+      INSERT OR REPLACE INTO task_board_catalogue_v1 SELECT NEW.key, ${projection('NEW')}, COALESCE(json_extract(NEW.value, '$.description'), '') WHERE ${valid('NEW')};
+    END;
+    CREATE TRIGGER IF NOT EXISTS task_board_catalogue_delete_v1 AFTER DELETE ON storage_entries
+      WHEN OLD.namespace='tasks'
+    BEGIN DELETE FROM task_board_catalogue_v1 WHERE key=OLD.key; END;`);
+    if (!installed) database.exec(`INSERT INTO task_board_catalogue_v1
+      SELECT entry.key, ${projection('entry')}, COALESCE(json_extract(entry.value, '$.description'), '') FROM storage_entries entry WHERE ${valid('entry')}`);
+    database.exec('RELEASE task_board_catalogue_install_v1');
+  } catch (error) {
+    database.exec('ROLLBACK TO task_board_catalogue_install_v1');
+    database.exec('RELEASE task_board_catalogue_install_v1');
+    throw error;
+  }
+};
+
+module.exports.queryCatalogue = function queryCatalogue(database, message) {
+  if (message.namespace !== 'tasks') throw new Error('Invalid task board namespace');
+  if (message.action === 'catalogue') {
+    if (Object.keys(message).some(key => !['id','operation','namespace','legacyPath','action'].includes(key)))
+      throw new Error('Invalid task catalogue inputs');
+    return database.prepare('SELECT value FROM task_board_catalogue_v1 ORDER BY key').all().map(row => row.value);
+  }
+  if (message.action !== 'hydrate' || !Array.isArray(message.taskIds) || message.taskIds.length > 100 ||
+      message.taskIds.some(id => typeof id !== 'string' || !id || id.length > 1024) ||
+      Object.keys(message).some(key => !['id','operation','namespace','legacyPath','action','taskIds'].includes(key)))
+    throw new Error('Invalid task board page inputs');
+  return database.prepare(`SELECT entry.value FROM json_each(?) wanted JOIN storage_entries entry
+    ON entry.namespace='tasks' AND entry.key='task:'||wanted.value AND entry.deleted=0`)
+    .all(JSON.stringify(message.taskIds)).map(row => row.value);
 };

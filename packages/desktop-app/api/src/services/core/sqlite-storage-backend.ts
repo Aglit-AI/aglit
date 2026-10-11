@@ -15,6 +15,7 @@ type StorageOperation =
   | 'watch'
   | 'task-runtime'
   | 'task-list'
+  | 'task-board'
   | 'email-routing'
   | 'task-discovery'
   | 'task-capacity'
@@ -347,6 +348,13 @@ export class SqliteStorageBackend {
     return (await this.request('task-discovery', 'tasks', query)) as TaskDiscoveryPage;
   }
 
+  async readTaskBoard<T>(taskIds?: string[]): Promise<T[]> {
+    const rows = await this.request('task-board', 'tasks', {
+      action: taskIds ? 'hydrate' : 'catalogue', ...(taskIds ? { taskIds } : {}),
+    }) as string[];
+    return rows.map(row => JSON.parse(row) as T);
+  }
+
   async queryTaskCapacity(query: TaskCapacityQuery): Promise<TaskCapacityPage> {
     return (await this.request('task-capacity', 'tasks', query)) as TaskCapacityPage;
   }
@@ -400,7 +408,7 @@ export class SqliteStorageBackend {
     }
     const isRead = operation === 'get' || operation === 'list' || operation === 'entries';
     const useReader = ['get', 'list', 'entries', 'health', 'task-list', 'task-discovery',
-      'task-capacity', 'get-readonly', 'entries-readonly'].includes(operation);
+      'task-capacity', 'task-board', 'get-readonly', 'entries-readonly'].includes(operation);
     const storageWrite = operation === 'put' || operation === 'delete' ||
       (operation === 'task-runtime' && payload.action === 'task.advance-next-run');
     const writeNamespace = operation === 'task-runtime' && storageWrite

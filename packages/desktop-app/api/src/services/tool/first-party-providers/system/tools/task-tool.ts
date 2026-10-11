@@ -2956,13 +2956,7 @@ export class TaskTool extends BaseTool {
     // session timeline: large task stores can otherwise exceed the remote generation proxy
     // deadline and render the board empty. Only the authorized output page reads scalar run
     // identities and execution evidence below; detail/run requests hydrate full evidence on demand.
-    const tasks = await this.taskService.listTasks({
-      ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
-      ...(defaultWorkspaceId && !strictWorkspaceScope ? { defaultWorkspaceId } : {}),
-      includeLatestRuns: false,
-      includeFastRunState: false,
-      includeSessionMetadata: false,
-    });
+    const tasks = await this.taskService.listTaskBoardCandidates();
     // Reuse the authorized snapshot across pages; each filter/range is evaluated
     // against its SQL index rather than re-filtering and sorting the full catalogue.
     let scopedSnapshots = this.taskListSnapshots.get(tasks);
@@ -3040,7 +3034,7 @@ export class TaskTool extends BaseTool {
       });
 
     const enriched = await this.taskService.attachCanonicalProgress(
-      await this.taskService.projectTaskPageExecution(page.map(projectResolver.project))
+      await this.taskService.projectTaskPageExecution((await this.taskService.hydrateTaskBoardPage(page)).map(projectResolver.project))
     );
 
     return this.createSuccessResult(
