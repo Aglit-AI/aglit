@@ -39,6 +39,18 @@ flowchart LR
     Auth --> Handler[Scoped tool operation]
 ```
 
+## Task ticket namespace
+
+Task tickets use the runtime's configured team prefix for ordinary manager and
+employee work as well as delegated and bundled tasks. An agent-name prefix is a
+fallback for new work when the team namespace cannot be resolved; it must not
+be selected merely because a task was created locally. Namespace lookup uses
+local code-owned team configuration and adds no manager-health dependency to
+task creation. Existing tickets keep their identity while configuration is
+unavailable. When configuration returns, fallback and legacy agent-local labels
+adopt the team prefix, preserve the number when free, and retain prior labels as
+aliases; an occupied team ticket number requires a fresh allocation.
+
 ## Task chat allocation
 
 Creating a task allocates its `chatSessionId` immediately and writes the owning
