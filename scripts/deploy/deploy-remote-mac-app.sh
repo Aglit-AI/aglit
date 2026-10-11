@@ -3691,7 +3691,7 @@ fi
     )
 
 def verify_staged_app_bundle(vm_name, stage_app):
-    tart_shell(
+    result = tart_shell(
         vm_name,
         f'''
 set -e
@@ -3724,7 +3724,16 @@ test -x "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/
 ''',
         # Deep signature verification reads the full bundle, not just metadata.
         timeout=GUEST_SIGN_TIMEOUT_SECONDS if not sign_staged_app else 30,
+        check=False,
     )
+    if result.returncode:
+        # This fixed verification command receives no credentials or record values.
+        # Preserve its bounded native/signature error instead of losing it in the
+        # outer transport exception sanitizer.
+        for output in (result.stdout, result.stderr):
+            if output:
+                print('Staged bundle verification: ' + output.decode('utf-8', 'replace')[-4096:], flush=True)
+        raise RuntimeError('Staged bundle verification failed')
 
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
     # Deploy-time cleanup is intentionally limited to transient staging and backup paths.
@@ -8836,7 +8845,7 @@ fi
     )
 
 def verify_staged_app_bundle(vm_name, stage_app):
-    tart_shell(
+    result = tart_shell(
         vm_name,
         f'''
 set -e
@@ -8867,7 +8876,16 @@ test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit
 ''',
         # Deep signature verification reads the full bundle, not just metadata.
         timeout=GUEST_SIGN_TIMEOUT_SECONDS if not sign_staged_app else 30,
+        check=False,
     )
+    if result.returncode:
+        # This fixed verification command receives no credentials or record values.
+        # Preserve its bounded native/signature error instead of losing it in the
+        # outer transport exception sanitizer.
+        for output in (result.stdout, result.stderr):
+            if output:
+                print('Staged bundle verification: ' + output.decode('utf-8', 'replace')[-4096:], flush=True)
+        raise RuntimeError('Staged bundle verification failed')
 
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
     # Deploy-time cleanup is intentionally limited to transient staging and backup paths.
