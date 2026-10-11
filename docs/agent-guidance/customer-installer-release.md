@@ -262,3 +262,31 @@ native app copy passed strict deep signature verification, final helper provenan
 checks, and an unchanged second invocation. Source `88ff456535dc5cf5261f6ab24fb4842bb9cddf11`
 contains the complete correction. Repackaging/notarization and Miki acceptance
 remain required; device admission was not bypassed.
+
+The owner manually restarted Joe and SSH returned on the same
+`DESKTOP-GEMPDGO` / `MacBookPro16,1`. `HypervisorPresent` is now true;
+`vmms`, `sshd` and `Tailscale` are running with automatic startup. Windows
+recorded Kernel-Power 41 and EventLog 6008 around this restart; these records
+do not establish why the earlier remote connection failed.
+
+Created `Joe-Windows-VM` on this original physical host, under
+`C:\Users\aglit\Projects\aglit-win\joe-vm-20261011`, with a new dynamic
+160 GiB disk, 4 vCPUs, 8–12 GiB memory, generation 2, Secure Boot and TPM.
+It remains stopped and has no installed OS yet. The host's original
+installation, profiles and registry runtime target remain preserved.
+Microsoft's official Windows 11 Enterprise evaluation ISO is downloading
+for initial VM validation; its published EN-US SHA-256 is
+`BC3F24086EBADC94489066B5AD78089E2CF5C3491E90E790BB81A2B199C10E38`.
+This evaluation media is not evidence of permanent Windows licensing.
+
+`provision-new-windows-vm-os.ps1` refuses populated or attached disks,
+unexpected host/VM/disk targeting, occupied temporary drive letters and
+unverified media. It applies only to the selected new virtual disk and
+sets up a guest-local account; it neither changes registry identity nor
+starts the VM. Native PowerShell parsing passed on Joe; execution and
+first-boot validation are still required. Remove the guest's cached
+answer file after account setup, before runtime adoption.
+
+Apple notarization accepted the corrected source `88ff4565` app. DMG/ZIP
+packaging and Miki acceptance are still pending. The Mac shared-release
+consumer also now verifies final capture-helper hashes before transport.
