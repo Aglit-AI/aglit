@@ -24,7 +24,7 @@ export type ApprovalSession = { id: string; held: boolean };
 export type ApprovalDependencies = {
   authorize: (taskId: string) => Promise<ApprovalScope>;
   sessions: (scope: ApprovalScope, sessionId?: string) => Promise<ApprovalSession[]>;
-  pending: (sessionId: string) => Promise<PendingApprovalEntry[]>;
+  pending: (sessionId: string, scope: ApprovalScope) => Promise<PendingApprovalEntry[]>;
   approve: (
     entry: PendingApprovalEntry,
     actor: ApprovalDecisionActor,
@@ -99,7 +99,7 @@ export async function executeTaskApprovalAction(
   };
   const approvals: { entry: PendingApprovalEntry; session: ApprovalSession }[] = [];
   for (const session of sessions) {
-    for (const entry of await deps.pending(session.id)) {
+    for (const entry of await deps.pending(session.id, scope)) {
       if (
         entry.status === 'pending' &&
         entry.pausedType !== 'manual' &&
