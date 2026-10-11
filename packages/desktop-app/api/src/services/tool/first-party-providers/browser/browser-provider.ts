@@ -31,7 +31,7 @@ import { shapeBrowserReadResponse } from './browser-read-response-shaper';
 import { shapeBrowserActionResponse } from './browser-response-shaper';
 import { resolveBrowserStateElement } from './browser-state-store';
 import { BrowserGetStateTool } from './tools/get-state';
-import { runBrowserSequence } from './browser-sequence';
+import { createBrowserSequenceInvoker, runBrowserSequence } from './browser-sequence';
 import { getBrowserPerformance, measureBrowserCall } from './browser-performance';
 
 @singleton()
@@ -930,10 +930,10 @@ export class BrowserProvider {
         return await runBrowserSequence(
           JSON.stringify([context.agentId, context.sessionId]),
           args,
-          step => {
-            if (context.abortSignal?.aborted) throw new Error('Browser sequence cancelled');
-            return this.callTool(toolName, step, { ...context });
-          }
+          createBrowserSequenceInvoker(
+            step => this.callTool(toolName, step, { ...context }),
+            context.abortSignal
+          )
         );
       }
       // Extract execution options from args

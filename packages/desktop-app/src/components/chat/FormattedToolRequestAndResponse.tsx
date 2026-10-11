@@ -985,7 +985,7 @@ function FormattedToolRequestAndResponseComponent({
       : toolId
   ) as TypedToolId;
   const standardVisualAction = argsRecord.action;
-  if (isStandardVisualAction(typedToolId, standardVisualAction)) {
+  if (isStandardVisualAction(typedToolId, standardVisualAction, previewMeta)) {
     const standardFrameSrc =
       previewFrame && typeof previewFrame.path === 'string'
         ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)

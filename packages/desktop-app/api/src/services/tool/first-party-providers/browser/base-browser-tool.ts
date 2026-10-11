@@ -1594,6 +1594,9 @@ export abstract class BaseBrowserTool extends BaseTool {
         return annotatedResult;
       }
 
+      if (context?.id) {
+        (annotatedResult._meta as Record<string, unknown>).executionId = context.id;
+      }
       const streamControllerService = container.resolve(LiveStreamControllerService);
       await streamControllerService.annotateStreamAction({
         agentId,
