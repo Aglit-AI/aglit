@@ -34,6 +34,10 @@ type BackendDiagnostics = {
 const createBackendDiagnostics = require('./sqlite-storage-diagnostics.cjs')
   .createBackendDiagnostics as (options: { logDirectory: () => string }) => BackendDiagnostics;
 
+const classifyStorageRequest = require('./sqlite-storage-request-scope.cjs') as (message: {
+  operation: StorageOperation; namespace: string; action?: unknown; payload?: unknown;
+}) => { read: boolean; scope: string };
+
 type PendingRequest = {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
@@ -169,7 +173,8 @@ export class SqliteStorageBackend {
   private reader: Worker | null = null;
   private readerReady: Promise<void> | null = null;
   private readerReadyReject: ((error: Error) => void) | null = null;
-  private readonly namespaceWrites = new Map<string, Promise<void>>();
+  private readonly scopeRequests = new Map<string, Promise<void>>();
+  private mutations: Promise<void> = Promise.resolve();
   private readonly diagnostics = createBackendDiagnostics({
     logDirectory: () => PathManager.getHelperLogDirectory(),
   });
@@ -372,7 +377,7 @@ export class SqliteStorageBackend {
     this.reads.clear();
     this.changeListeners.clear();
     this.changeWatches.clear();
-    this.namespaceWrites.clear();
+    this.scopeRequests.clear();
     this.worker.removeAllListeners();
     this.reader?.removeAllListeners();
     await Promise.all([this.worker.terminate(), this.reader?.terminate()]);
@@ -393,7 +398,8 @@ export class SqliteStorageBackend {
     const writeNamespace = operation === 'task-runtime' && storageWrite
       ? String((payload.payload as Record<string, unknown> | undefined)?.namespace || '')
       : namespace;
-    const precedingWrites = operation === 'health' ? undefined : this.namespaceWrites.get(namespace);
+    const { read, scope } = classifyStorageRequest({ operation, namespace, ...payload });
+    const precedingRequest = this.scopeRequests.get(scope);
     const readKey = JSON.stringify([operation, payload.key, payload.prefix]);
     let namespaceReads = this.reads.get(namespace);
     if (isRead) {
@@ -404,11 +410,15 @@ export class SqliteStorageBackend {
         this.reads.set(namespace, namespaceReads);
       }
     } else if (storageWrite) {
-      // Reads after a queued write must not join earlier reads. The namespace write
-      // barrier below waits for that write before taking a new committed WAL snapshot.
+      // Reads after a queued write must not join earlier reads. The namespace
+      // barrier also keeps a later write behind an earlier reader's WAL snapshot.
       this.reads.delete(writeNamespace);
     }
-    const result = Promise.all([this.ready, useReader ? precedingWrites : undefined]).then(async () => {
+    const result = Promise.all([
+      this.ready,
+      precedingRequest,
+      read ? undefined : this.mutations,
+    ]).then(async () => {
       const target = useReader ? await this.getReadWorker() : this.worker;
       if (this.closed || this.failure) throw this.failure ?? new Error('SQLite storage backend is closed');
       return new Promise((resolve, reject) => {
@@ -445,13 +455,12 @@ export class SqliteStorageBackend {
           }
         });
     });
-    if (storageWrite) {
-      const tail = result.then(() => undefined, () => undefined);
-      this.namespaceWrites.set(writeNamespace, tail);
-      void tail.then(() => {
-        if (this.namespaceWrites.get(writeNamespace) === tail) this.namespaceWrites.delete(writeNamespace);
-      });
-    }
+    const tail = result.then(() => undefined, () => undefined);
+    if (!read) this.mutations = tail;
+    this.scopeRequests.set(scope, tail);
+    void tail.then(() => {
+      if (this.scopeRequests.get(scope) === tail) this.scopeRequests.delete(scope);
+    });
     if (!isRead) return result;
     const group = namespaceReads!;
     const shared = result.finally(() => {
