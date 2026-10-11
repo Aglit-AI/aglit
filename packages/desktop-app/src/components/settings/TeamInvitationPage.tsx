@@ -50,8 +50,13 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
     setError(null);
     try {
       setInvitation(await client.invoke('/companies/teams/:teamId/accept', { teamId }));
-    } catch {
-      setError('Unable to accept your invitation. Please try accepting again.');
+    } catch (failure) {
+      if (failure instanceof PublicApiClientError && failure.status === 401) {
+        setInvitation(null);
+        setLogin(true);
+      } else {
+        setError('Unable to accept your invitation. Please try accepting again.');
+      }
     } finally {
       setBusy(false);
     }

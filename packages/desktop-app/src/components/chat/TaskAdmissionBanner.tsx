@@ -5,6 +5,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, Clock3, Loader2, Play, X } from 'lucide-react';
 
 import { executeTool } from '../../hooks/useToolsAPI';
+import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
+import { useLiveTaskChanges } from '../../hooks/internal/useLiveTaskChanges';
+import { getActiveTaskTriggers } from '../tasks/taskTriggerActivity';
 import { UserActionChatDialogCard } from './UserActionChatDialogCard';
 import {
   resolveTaskAdmissionBannerState,
@@ -40,9 +43,13 @@ const record = (value: unknown): Record<string, any> =>
 const taskAdmissionKey = (
   taskId: string,
   deviceId?: string | null,
-  sessionId?: string | null
+  sessionId?: string | null,
+  identityKey?: string,
+  agentId?: string
 ) => [
   'task-admission',
+  identityKey,
+  agentId,
   deviceId || 'local',
   taskId,
   sessionId || 'no-session',
@@ -59,12 +66,22 @@ export function TaskAdmissionBanner({
 }: Props) {
   const [reviewOpen, setReviewOpen] = useState(false);
   const queryClient = useQueryClient();
+  const identity = useTaskQueryIdentity();
+  const queryKey = taskId
+    ? taskAdmissionKey(taskId, deviceId, sessionId, identity.key, agentId)
+    : ['task-admission', 'disabled'];
+  useLiveTaskChanges(
+    Boolean(taskId) && identity.ready,
+    identity.key,
+    [{ deviceId: deviceId || '', queryKey }],
+    queryClient
+  );
   const query = useQuery({
-    queryKey: taskId
-      ? taskAdmissionKey(taskId, deviceId, sessionId)
-      : ['task-admission', 'disabled'],
-    enabled: Boolean(taskId),
-    refetchInterval: 5_000,
+    queryKey,
+    enabled: Boolean(taskId) && identity.ready,
+    staleTime: 15_000,
+    retry: 1,
+    refetchInterval: false,
     queryFn: async () => {
       if (!taskId) return null;
       const scope = {
@@ -96,6 +113,9 @@ export function TaskAdmissionBanner({
           x_aglit_ai_risk_score: 10,
         }),
       ]);
+      for (const result of [taskResult, runsResult, capacityResult]) {
+        if (!result.success) throw new Error(result.error || 'Unable to read task admission');
+      }
       const task = record(record(taskResult.data).task);
       const runs = Array.isArray(record(runsResult.data).runs)
         ? (record(runsResult.data).runs as Array<Record<string, any>>)
@@ -116,6 +136,7 @@ export function TaskAdmissionBanner({
           x_aglit_ai_tool_reason: 'UI: Read queued task admission state',
           x_aglit_ai_risk_score: 10,
         });
+        if (!detail.success) throw new Error(detail.error || 'Unable to read task run');
         durableState = record(record(detail.data).durable_state);
         activity = record(record(detail.data).activity);
       }
@@ -203,7 +224,7 @@ export function TaskAdmissionBanner({
     },
     onSuccess: () =>
       queryClient.invalidateQueries({
-        queryKey: taskAdmissionKey(taskId!, deviceId, sessionId),
+        queryKey: taskAdmissionKey(taskId!, deviceId, sessionId, identity.key, agentId),
       }),
   });
 
@@ -232,7 +253,7 @@ export function TaskAdmissionBanner({
     onSuccess: async () => {
       setReviewOpen(false);
       await queryClient.invalidateQueries({
-        queryKey: taskAdmissionKey(taskId!, deviceId, sessionId),
+        queryKey: taskAdmissionKey(taskId!, deviceId, sessionId, identity.key, agentId),
       });
     },
   });
@@ -261,7 +282,18 @@ export function TaskAdmissionBanner({
     pauseReason: paused ? waitReason : null,
     pausedBy: paused ? pausedBy : null,
   });
-  if (!bannerState.visible || query.isLoading) return null;
+  // ChatDialog already renders the trigger card for this same task. Keep admission
+  // failures/queue state, but present a scheduled run only once with its controls.
+  const hasScheduledTriggerCard = getActiveTaskTriggers(
+    Array.isArray(task.trigger) ? task.trigger : [],
+    taskStatus,
+    typeof task.nextRunAt === 'string' ? task.nextRunAt : null
+  ).some(trigger => trigger.type === 'time');
+  if (
+    !bannerState.visible ||
+    query.isLoading ||
+    (bannerState.kind === 'scheduled' && hasScheduledTriggerCard)
+  ) return null;
   const canPrioritize =
     queued &&
     task.priority !== 'p0' &&
