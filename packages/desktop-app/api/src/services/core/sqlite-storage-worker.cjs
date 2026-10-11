@@ -72,6 +72,10 @@ function createStorageRequestQueue(
   const scopes = new Map();
   let mutations = Promise.resolve();
   const retry = async message => {
+    // Resolved queue dependencies otherwise drain synchronous SQLite work as one
+    // microtask chain. Yield so parentPort can deliver newly arriving reads even
+    // when a large mutation backlog is already queued.
+    await new Promise(resolve => setImmediate(resolve));
     const deadline = performance.now() + retryWindowMs;
     let attempts = 0;
     for (;;) {

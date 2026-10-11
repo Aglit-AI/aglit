@@ -66,6 +66,34 @@ async function bounded(promise, ms = 1000) {
   }
 }
 
+test('a queued mutation burst yields to newly arriving unrelated settings reads', async () => {
+  const createQueue = require('./sqlite-storage-worker.cjs');
+  let writesFinished = 0;
+  const enqueue = createQueue(message => {
+    if (message.operation === 'put') {
+      // Model synchronous SQLite work without relying on host disk speed.
+      const until = performance.now() + 2;
+      while (performance.now() < until) {}
+      writesFinished += 1;
+    }
+    return writesFinished;
+  });
+  const writes = Array.from({ length: 200 }, () =>
+    enqueue({ operation: 'put', namespace: 'deploy' })
+  );
+  const settingsRead = new Promise((resolve, reject) => {
+    // A newly delivered worker message arrives on the next event-loop turn.
+    setImmediate(() => {
+      enqueue({ operation: 'get', namespace: 'system-settings' }).then(resolve, reject);
+    });
+  });
+  const completedBeforeSettings = await settingsRead;
+  await Promise.all(writes);
+  assert.ok(completedBeforeSettings < 10,
+    'The worker drained a mutation burst before receiving a settings read');
+  assert.equal(writesFinished, 200);
+});
+
 test('task board pages and temporary snapshots remain available during an unrelated locked write', async () => {
   const store = await setup();
   let writer;
