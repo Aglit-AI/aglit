@@ -2980,10 +2980,36 @@ export class RuntimeGenerationSupervisor {
 
   private async loadState(): Promise<void> {
     try {
-      const stored = await this.storageManager.get<Partial<SupervisorState>>(
-        'deploy',
-        'runtime-generations'
-      );
+      let stored: Partial<SupervisorState> | null = null;
+      try {
+        stored = await this.storageManager.get<Partial<SupervisorState>>(
+          'deploy',
+          'runtime-generations'
+        );
+      } catch (error) {
+        console.warn('[DeploySupervisor] Unified state read failed; checking durable fallback:', error);
+      }
+      // A successful fallback write can be newer than the last SQL commit. Ignoring it
+      // on restart loses promotions/pins precisely when shared storage is contended.
+      let fallback: Partial<SupervisorState> | null = null;
+      try {
+        if (fs.existsSync(this.statePath) && fs.statSync(this.statePath).size > 0) {
+          const candidate: unknown = JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
+          if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+            fallback = candidate as Partial<SupervisorState>;
+          }
+        }
+      } catch (error) {
+        console.warn('[DeploySupervisor] Could not read durable fallback state:', error);
+      }
+      const revision = (value: Partial<SupervisorState> | null): number =>
+        typeof value?.revision === 'number' && Number.isSafeInteger(value.revision) && value.revision >= 0
+          ? value.revision
+          : 0;
+      if (stored && fallback && revision(fallback) > revision(stored)) {
+        // Reuse the existing fallback normalization/migration path below.
+        stored = null;
+      }
       if (stored) {
         this.state = {
           activeGenerationId:
@@ -3036,9 +3062,8 @@ export class RuntimeGenerationSupervisor {
         }
         return;
       }
-      const parsed = JSON.parse(
-        fs.readFileSync(this.statePath, 'utf8')
-      ) as Partial<SupervisorState>;
+      if (!fallback) return;
+      const parsed = fallback;
       this.state = {
         activeGenerationId:
           typeof parsed.activeGenerationId === 'string' ? parsed.activeGenerationId : null,
