@@ -3289,7 +3289,8 @@ const path = require('path');
       'chrome_100_percent.pak','chrome_200_percent.pak','locales/en-US.pak',
       'resources/app.asar','resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json',
       'resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js',
-      'resources/app.asar.unpacked/dist-electron/runtime/node.exe')) {
+      'resources/app.asar.unpacked/dist-electron/runtime/node.exe',
+    'resources/app.asar.unpacked/dist-electron/desktop-app/native/WindowsInputHelper.exe')) {
       if (-not $seen.Contains($required) -or (Get-Item -LiteralPath (Join-Path $Root $required)).Length -le 0) {
         throw 'Complete Windows app is missing a required native/runtime file.'
       }

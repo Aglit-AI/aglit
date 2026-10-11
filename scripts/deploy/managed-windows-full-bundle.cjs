@@ -13,6 +13,7 @@ const requiredFiles = [
   'resources/app.asar', buildPath,
   'resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js',
   'resources/app.asar.unpacked/dist-electron/runtime/node.exe',
+  'resources/app.asar.unpacked/dist-electron/desktop-app/native/WindowsInputHelper.exe',
 ];
 
 function hashFile(filename) {
@@ -108,10 +109,11 @@ function prepareManagedWindowsFullBundle(root, expectedCommit) {
     files: build.files.map(file => [file.path, file.sha256, file.bytes]),
     uiBuild: build.uiBuild,
   })).digest('hex');
-  if (!compiledPaths.has('electron/main.js') || fingerprint !== build.fingerprint ||
+  if (!compiledPaths.has('electron/main.js') || !compiledPaths.has('native/WindowsInputHelper.exe') || fingerprint !== build.fingerprint ||
       build.buildId !== fingerprint.slice(0, 12)) {
     throw new Error('Full Windows artifact build fingerprint is inconsistent');
   }
+  assertX64Pe(path.join(root, 'resources/app.asar.unpacked/dist-electron/desktop-app/native/WindowsInputHelper.exe'));
   assertX64Pe(path.join(root, 'Aglit AI.exe'));
   assertX64Pe(path.join(root, 'resources/app.asar.unpacked/dist-electron/runtime/node.exe'));
   const receipt = {
