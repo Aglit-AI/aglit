@@ -86,7 +86,12 @@ try {
 "@
   [xml]$answer | Out-Null
   New-Item -ItemType Directory -Path 'W:\Windows\Panther' -Force | Out-Null
-  $answer | Set-Content -LiteralPath 'W:\Windows\Panther\unattend.xml' -Encoding UTF8
+  $answerPath = 'W:\Windows\Panther\unattend.xml'
+  New-Item -ItemType File -Path $answerPath | Out-Null
+  $answerAcl = New-Object Security.AccessControl.FileSecurity
+  $answerAcl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)')
+  Set-Acl -LiteralPath $answerPath -AclObject $answerAcl
+  $answer | Set-Content -LiteralPath $answerPath -Encoding UTF8
   $answer = $null; $password = $null
   & 'W:\Windows\System32\bcdboot.exe' 'W:\Windows' /s S: /f UEFI
   if ($LASTEXITCODE -ne 0) { throw 'Guest-only UEFI boot configuration failed' }
