@@ -319,9 +319,12 @@ verification, but generation `deploy-20261011-161422-tahoe-base` failed the
 ten-minute startup gate and was terminated. The active healthy generation stayed
 `deploy-20261011-160030-tahoe-base`, serving source `dabc68a5`; its working Console
 stream is not evidence of shared-installer acceptance. Candidate startup errors
-identified a missing `sqlite-storage-request-scope.cjs`. The source exists, but
-both intermediate and packaged API output lacked that explicit CommonJS filename.
-Commit `3784c2acc` preserves the resource after SWC compilation. Native syntax
+identified a missing `sqlite-storage-request-scope.cjs`. The source exists; the
+standalone worker requires the sibling resource on the real filesystem. The
+packaging unpack list omitted it. An initial output-location check inspected
+`api/services` rather than the actual `api/src/services` layout; it did not
+establish a compiler omission. The fix preserves the exact resource beside the
+compiled worker and explicitly unpacks it. Native syntax
 validation passed; fresh Mac and Windows builds and device acceptance are required.
 Do not install the earlier Windows package merely because native admission passed.
 

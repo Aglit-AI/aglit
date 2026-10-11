@@ -209,6 +209,7 @@ if (process.platform === 'win32' && !config.asarUnpack.includes('dist-electron/d
 // Electron main and candidate-generation MCP verification resolve the same packaged artifact.
 const sqliteStorageWorkerPatterns = [
   'dist-electron/desktop-app/api/src/services/core/sqlite-storage-worker.cjs',
+  'dist-electron/desktop-app/api/src/services/core/sqlite-storage-request-scope.cjs',
   'dist-electron/desktop-app/api/src/services/core/sqlite-task-list-index.cjs',
   'dist-electron/desktop-app/api/src/services/core/sqlite-task-discovery-index.cjs',
   'dist-electron/desktop-app/api/src/services/core/sqlite-storage-revisions.cjs',

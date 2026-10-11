@@ -255,6 +255,19 @@ module.exports = async function afterPack(context) {
     context.electronPlatformName === 'darwin'
       ? path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
       : null;
+  const resourcesPath = macAppPath
+    ? path.join(macAppPath, 'Contents', 'Resources')
+    : path.join(context.appOutDir, 'resources');
+  const sqliteScopeRelativePath = path.join(
+    'dist-electron', 'desktop-app', 'api', 'src', 'services', 'core',
+    'sqlite-storage-request-scope.cjs'
+  );
+  const sqliteScopePaths = ['app.asar.unpacked', 'app'].map(layout =>
+    path.join(resourcesPath, layout, sqliteScopeRelativePath)
+  );
+  if (!sqliteScopePaths.some(file => fs.existsSync(file) && fs.statSync(file).isFile())) {
+    throw new Error('Packaged SQLite worker request scope is missing from the real filesystem');
+  }
   if (macAppPath) {
     ensurePackagedMcpRuntime(macAppPath);
     // electron-builder may rebuild node-pty after prepare:runtime patched the source package.
