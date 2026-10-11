@@ -46,6 +46,7 @@ import {
 } from './codex-native-search';
 import { mirrorProviderNativeSearch } from './provider-native-search-mirror';
 import { mirrorProviderReadTool } from './provider-read-tool-mirror';
+import { getCodexNativeControlService, nativeControlContext } from './codex-native-control-mirror';
 import {
   recordDelegatedRepairProviderEvent,
   recordDelegatedRepairQuotaFailure,
@@ -1457,6 +1458,12 @@ ${aglitModelProviderConfig}`;
   handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
     return this.getRuntime(context).handleProcessExit();
   }
+
+  async flushPostToolResults(context: AdapterInvocationContext): Promise<void> {
+    if (context.runtimeState.codexNativeControlObserved === true) {
+      await getCodexNativeControlService().flush(nativeControlContext(context));
+    }
+  }
 }
 
 class CodexInvocationRuntime {
@@ -1968,6 +1975,24 @@ class CodexInvocationRuntime {
         (typeof item.type === 'string' ? item.type : undefined) ??
         '';
       const normalizedItemType = rawItemType.toLowerCase();
+      if (normalizedItemType === 'mcp_tool_call') {
+        try {
+          const nativeKind = item.result?._meta?.['codex/toolSurface']?.kind;
+          if (nativeKind === 'browserUse' || nativeKind === 'computerUse') {
+            const handled = getCodexNativeControlService().enqueue(
+              { ...nativeControlContext(this.context), invocationId: this.messageIdentityScope },
+              item as Record<string, unknown>
+            );
+            if (handled) {
+              this.context.runtimeState.codexNativeControlObserved = true;
+              return { handled: true };
+            }
+          }
+        } catch (error) {
+          console.warn('[CodexAdapter] Native evidence hook failed:',
+            error instanceof Error ? error.message : 'Unknown evidence hook failure');
+        }
+      }
       if (
         normalizedItemType === 'mcp_tool_call' &&
         item.server === `aglit-${this.context.agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}` &&

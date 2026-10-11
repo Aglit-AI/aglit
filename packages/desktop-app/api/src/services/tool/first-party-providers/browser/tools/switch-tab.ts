@@ -8,6 +8,9 @@ import {
   getBrowserBundleId,
   type SupportedBrowserType,
 } from '../../../../core/browser/desktop-automation-browser-provider';
+import { getCodexNativeControlService, nativeControlContext } from '../../../../provider/adapters/codex-native-control-mirror';
+import { PathManager } from '../../../../../utils/path-manager';
+import * as path from 'path';
 
 const resolveWebsitePresentation = (urlValue: string): { website: string } | null => {
   try {
@@ -66,6 +69,31 @@ export class SwitchTabTool extends BaseBrowserTool {
     if (args.tabId !== undefined && tabId === undefined) {
       throw new Error('tabId must be a number');
     }
+  }
+
+  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+    this.validateArgs(args);
+    const tabId = this.getTabId(args);
+    // The authenticated tool context owns the native tab. Caller IDs cannot create ownership.
+    if (tabId !== undefined && context?.agentId && context.sessionId) {
+      const nativeContext = nativeControlContext({
+        agentId: context.agentId, sessionId: context.sessionId,
+        sessionPath: path.join(PathManager.getUserDataPath(), 'agents', context.agentId,
+          'sessions', context.sessionId),
+      });
+      try {
+        const focused = await getCodexNativeControlService().focusOwnedTab(nativeContext, String(tabId));
+        if (focused) return {
+          content: [{ type: 'text', text: 'Focused the requested native browser tab.' }],
+          isError: false, structuredContent: focused,
+          _meta: { ...focused, action: 'switch_tab', displayName: 'Browser',
+            actionLabel: 'Focus browser tab', evidenceMode: 'native-result-snapshot' },
+        };
+      } catch (error) {
+        return { content: [{ type: 'text', text: error instanceof Error ? error.message : 'Native tab focus failed.' }], isError: true };
+      }
+    }
+    return super.execute(args, context);
   }
 
   protected async executeWithBrowser(

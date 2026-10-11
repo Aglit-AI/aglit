@@ -6996,6 +6996,35 @@ export class AgentManagementService {
     }
   }
 
+  /** Internal provider result observer: records what already executed, never executes a tool. */
+  async recordProviderNativeToolResult(params: {
+    agentId: string;
+    sessionId: string;
+    sessionPath: string;
+    executionId: string;
+    toolName: string;
+    arguments: Record<string, unknown>;
+    result: CallToolResult;
+    metadata: Record<string, unknown>;
+  }): Promise<void> {
+    const executionId = `codex-native-${crypto.createHash('sha256')
+      .update(`${params.sessionId}:${params.executionId}`).digest('hex')}`;
+    await this.logToolExecution(params.agentId, params.toolName, params.arguments,
+      params.result, params.sessionPath, {
+        toolExecutionId: executionId,
+        displayName: String(params.metadata.displayName),
+        metadata: params.metadata,
+        throwOnError: true,
+      });
+    emitEventToSession(params.sessionId, {
+      type: 'tool_complete', provider: 'codex', data: {
+        id: executionId, toolName: params.toolName,
+        arguments: params.arguments, result: params.result,
+        timestamp: new Date().toISOString(), metadata: params.metadata,
+      },
+    });
+  }
+
   async recordRemoteMcpToolExecution(params: {
     agentId: string;
     sessionId: string;
@@ -9525,6 +9554,7 @@ export class AgentManagementService {
       message?: string;
       displayName?: string;
       metadata?: Record<string, unknown>;
+      throwOnError?: boolean;
     }
   ): Promise<void> {
     try {
@@ -9832,6 +9862,7 @@ export class AgentManagementService {
     } catch (error) {
       // Don't throw - logging failures shouldn't break tool execution
       console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
+      if (options?.throwOnError) throw error;
     }
   }
 

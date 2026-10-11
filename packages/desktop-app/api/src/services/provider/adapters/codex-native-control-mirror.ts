@@ -1,0 +1,68 @@
+import { container } from 'tsyringe';
+import * as path from 'path';
+import { getDefaultAppName, type CallToolResult } from '@aglit-ai/types';
+import { PathManager } from '../../../utils/path-manager';
+import { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
+import { ChromeExtensionService } from '../../core/browser/chrome-extension-service';
+import { CodexNativeControlService } from '../codex-native-control-service';
+import type { AdapterInvocationContext } from './base-adapter';
+
+let service: CodexNativeControlService | undefined;
+const taskLabels = new Map<string, Promise<string | undefined>>();
+
+async function resolveTaskLabel(agentId: string, sessionId: string): Promise<string | undefined> {
+  const key = `${agentId}/${sessionId}`;
+  if (!taskLabels.has(key)) {
+    if (taskLabels.size >= 128) taskLabels.delete(taskLabels.keys().next().value!);
+    taskLabels.set(key, (async () => {
+      const { TaskService } = await import('../../task/task-service');
+      const task = await container.resolve(TaskService).resolveTaskBySessionId(sessionId);
+      if (!task) return undefined;
+      // Ticket metadata comes from the persisted task catalogue, never the native result.
+      const ticket = (task as unknown as Record<string, unknown>).ticketId;
+      return typeof ticket === 'string' && ticket.trim() ? `${ticket.trim()} · ${task.name}`.slice(0, 80) : undefined;
+    })().catch(() => undefined));
+  }
+  return taskLabels.get(key)!;
+}
+
+/** Kept separate from the adapter so execution never enters p1_browser's capture/recovery loop. */
+export function getCodexNativeControlService(): CodexNativeControlService {
+  service ??= new CodexNativeControlService({
+    async publish(context, snapshot) {
+      const controller = container.resolve(LiveStreamControllerService);
+      if (snapshot.appName === snapshot.appId) snapshot.appName = getDefaultAppName(snapshot.appId);
+      const taskLabel = await resolveTaskLabel(context.agentId, context.sessionId);
+      if (taskLabel) snapshot.displayName = taskLabel;
+      // Persist before broadcasting so history/thumbnails already resolve the original asset.
+      await controller.persistStreamSnapshot({ ...context, streamId: snapshot.streamId,
+        streamType: snapshot.type === 'browser' ? 'browser' : 'app', snapshot });
+      await controller.publishEvent(context.agentId, context.sessionId, snapshot,
+        { forceFrameBroadcast: true });
+    },
+    async record(context, projection) {
+      // Resolve lazily to avoid a provider/agent service import cycle at startup.
+      const { AgentManagementService } = await import('../../agent/agent-management-service');
+      await container.resolve(AgentManagementService).recordProviderNativeToolResult({
+        ...context, ...projection, result: projection.result as unknown as CallToolResult,
+      });
+    },
+    async focusChromeTab(tabId) {
+      const extension = container.resolve(ChromeExtensionService);
+      return extension.focusExistingTab(tabId);
+    },
+    onError(error) { console.warn('[CodexNativeControl] Evidence projection failed:',
+      error instanceof Error ? error.message : 'Unknown projection failure'); },
+  });
+  return service;
+}
+
+export function nativeControlContext(context: Pick<AdapterInvocationContext,
+  'agentId' | 'sessionId' | 'sessionPath'>) {
+  const expected = path.join(PathManager.getUserDataPath(), 'agents', context.agentId, 'sessions', context.sessionId);
+  // Do not accept a model-authored or alternate session path for proof writes.
+  if (path.resolve(context.sessionPath) !== path.resolve(expected)) {
+    throw new Error('Native evidence requires the canonical invocation session path.');
+  }
+  return { agentId: context.agentId, sessionId: context.sessionId, sessionPath: context.sessionPath };
+}

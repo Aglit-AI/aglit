@@ -7312,7 +7312,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               });
 
               // Handle process completion
-              invocationHandle.onExit((code: number | null, signal: NodeJS.Signals | null) => {
+              invocationHandle.onExit(async (code: number | null, signal: NodeJS.Signals | null) => {
                 if (attemptHandled) {
                   return;
                 }
@@ -7333,6 +7333,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   const processResult = adapter.handleProcessExit?.(adapterContext);
                   assistantResponse = processResult?.assistantResponse;
                   providerEventPayload = providerEventPayload ?? processResult?.providerEvent;
+                  if (adapter.flushPostToolResults) {
+                    await adapter.flushPostToolResults(adapterContext);
+                  }
                 } catch (adapterError) {
                   console.warn(
                     'âš ï¸ [ProviderInvocationRouter] Adapter failed during process exit handling:',
