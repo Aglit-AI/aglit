@@ -45,6 +45,9 @@ import {
 import { buildWebSessionSyncFormSource } from './auth/webSessionSyncSource';
 import { MobileAuthenticatedWebViewPage } from './components/pages/MobileAuthenticatedWebViewPage';
 import { MobileLoginPage } from './components/pages/MobileLoginPage';
+import { MobileTeamInvitationPage } from './components/pages/MobileTeamInvitationPage';
+import { usePendingTeamInvitation } from './hooks/usePendingTeamInvitation';
+import type { PublicApiSchema } from '@aglit-ai/types';
 import {
   ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY,
   ACTIVE_REMOTE_DEVICE_STORAGE_KEY,
@@ -425,6 +428,8 @@ function AppContent(): React.JSX.Element {
 
   const [accessTokenVersion, setAccessTokenVersion] = useState(0);
   const [hasSession, setHasSession] = useState(false);
+  const pendingInvitation = usePendingTeamInvitation();
+  const openInvitationConversationRef = useRef<((target: ScopedMobileChatTarget) => Promise<void>) | null>(null);
   const [isPublicLoginRequired, setIsPublicLoginRequired] = useState(false);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
   const [initialLinkHydrationReady, setInitialLinkHydrationReady] = useState(false);
@@ -514,6 +519,7 @@ function AppContent(): React.JSX.Element {
   }, [hasSession]);
 
   useEffect(() => {
+    if (!pendingInvitation.ready) return;
     let cancelled = false;
     const openScopedChatTarget = async (target: ScopedMobileChatTarget) => {
       const remoteSession = remoteSessionByDeviceRef.current[target.deviceId];
@@ -531,7 +537,7 @@ function AppContent(): React.JSX.Element {
         lastAppliedScopedChatRouteRef.current === routeKey &&
         (!hasSession || !remoteAuthBootstrapReady || hasCompleteRemoteSessionMaterial)
       ) {
-        return;
+        return true;
       }
       lastAppliedScopedChatRouteRef.current = routeKey;
       activeRemoteDeviceIdRef.current = target.deviceId;
@@ -591,11 +597,17 @@ function AppContent(): React.JSX.Element {
         });
         if (!repaired) {
           lastAppliedScopedChatRouteRef.current = null;
+          return false;
         }
       }
       console.log('[DeepLink] Selected scoped mobile chat route', target);
+      return true;
     };
 
+    const openInvitationConversation = async (target: ScopedMobileChatTarget) => {
+      if (!(await openScopedChatTarget(target))) throw new Error('Reconnect before opening the team');
+    };
+    openInvitationConversationRef.current = openInvitationConversation;
     const openScopedChatUrl = async (url: string | null | undefined): Promise<boolean> => {
       const target = typeof url === 'string' ? parseScopedMobileChatUrl(url) : null;
       if (!target) {
@@ -612,6 +624,10 @@ function AppContent(): React.JSX.Element {
     void Linking.getInitialURL()
       .then(async initialUrl => {
         if (cancelled || initialScopedLaunchHydratedRef.current) return;
+        if (pendingInvitation.teamId) {
+          initialScopedLaunchHydratedRef.current = true;
+          return;
+        }
         const canRestore = hasSession && remoteAuthBootstrapReady;
         const target = await resolveMobileLaunchTarget({
           initialUrl,
@@ -632,9 +648,13 @@ function AppContent(): React.JSX.Element {
 
     return () => {
       cancelled = true;
+      if (openInvitationConversationRef.current === openInvitationConversation)
+        openInvitationConversationRef.current = null;
       subscription.remove();
     };
   }, [
+    pendingInvitation.ready,
+    pendingInvitation.teamId,
     deriveAESKey,
     derivedAesKeyRef,
     encryptionKeysRef,
@@ -665,6 +685,10 @@ function AppContent(): React.JSX.Element {
       sessionId: publicSessionIdRef.current,
     });
   }, []);
+
+  const invitationClient = useMemo(() => createMobilePublicApiClient(API_BASE_URL, {
+    resolveHeaders: buildAuthHeaders,
+  }), [buildAuthHeaders]);
 
   const transferPublicAuthSession = useCallback(async (authSessionId: string): Promise<boolean> => {
     const normalizedAuthSessionId = authSessionId.trim();
@@ -2316,7 +2340,22 @@ function AppContent(): React.JSX.Element {
     })();
   }, [buildAuthHeaders, clearAuthState]);
 
-  if (!remoteAuthBootstrapReady) {
+  const continueFromInvitation = async (invitation: PublicApiSchema.components['schemas']['PublicApiTeamInvitation']) => {
+    if (invitation.conversation) {
+      const open = openInvitationConversationRef.current;
+      if (!open) throw new Error('Invitation navigation is not ready');
+      await open({
+        title: 'Chat', surface: 'chat', mode: 'chat',
+        deviceId: invitation.conversation.deviceId,
+        agentId: invitation.conversation.agentId,
+        sessionId: invitation.conversation.sessionId,
+      });
+    }
+    await loadRemoteDevices();
+    pendingInvitation.clear();
+  };
+
+  if (!remoteAuthBootstrapReady || !pendingInvitation.ready) {
     return (
       <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
         <StatusBar style="dark" backgroundColor="#f3f4f7" />
@@ -2350,6 +2389,12 @@ function AppContent(): React.JSX.Element {
         </LinearGradient>
       </View>
     );
+  }
+
+  if (pendingInvitation.teamId) {
+    return <MobileTeamInvitationPage key={pendingInvitation.teamId} teamId={pendingInvitation.teamId}
+      email={userEmail} client={invitationClient} onSignIn={handleReturnToSignIn}
+      onContinue={continueFromInvitation} />;
   }
 
   return (
