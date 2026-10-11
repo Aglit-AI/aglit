@@ -8532,6 +8532,7 @@ export class TaskSchedulerService {
       id: workflowContext.runId,
       taskId: task.id,
       status: 'running',
+      chatSessionId: workflowContext.sessionId,
       startedAt: startedAt.toISOString(),
       actionSnapshot,
     } as TaskRunDetail;
