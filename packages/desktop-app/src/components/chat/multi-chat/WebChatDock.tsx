@@ -360,7 +360,7 @@ const MiniChat = memo(function MiniChat({
           chat.deviceId,
           // Bound both authentication and history reads so an unavailable device
           // cannot occupy a shared hydration slot indefinitely.
-          { revalidateAuthorization: true, timeoutMs: 15_000 }
+          { timeoutMs: 15_000 }
         )
       )
       .then(result => {
