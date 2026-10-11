@@ -159,7 +159,13 @@ const toTargetArgs = (target: Target): Record<string, unknown> => ({
 });
 
 const parsePayload = (value: any): any => {
-  const raw = value?.returnValue ?? value?.structuredResponse?.result ?? value?.result ?? value;
+  let raw = value?.returnValue ?? value?.structuredResponse?.result ?? value?.result ?? value;
+  // Canonical browser execution includes stdout/result inside its result envelope.
+  for (let depth = 0; depth < 4 && raw && typeof raw === 'object'; depth += 1) {
+    if (!('stdout' in raw || 'stderr' in raw || 'target' in raw)) break;
+    if (raw.result === undefined) break;
+    raw = raw.result;
+  }
   if (typeof raw === 'string') {
     const trimmed = raw.trim();
     if (
@@ -247,7 +253,7 @@ export const browserCall = async (
     timeoutMs,
   });
   const result = runtime.unwrapToolResult(response) || {};
-  if ((response as any)?.isError === true || result.success === false) {
+  if ((response as any)?.isError === true || result.isError === true || result.success === false) {
     throw new Error(result.error || `Browser ${action} failed.`);
   }
   return result;
