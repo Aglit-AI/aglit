@@ -1,5 +1,66 @@
 # Codex native control result bridge
 
+## Separate registry tools (October 11 local development)
+
+`p1_codex_browser` uses `CodexBrowserService` and the preinstalled Codex browser
+extension. `p1_codex_computer` uses `CodexComputerService` for native app control.
+Both expose `execute`, `start_stream`, `stop_stream`, and `close`. Browser and app
+JavaScript states live in separate session-scoped app-server runtimes. No model
+turn runs in either service, and no account credentials or global config are copied.
+Only preinstalled plugin assets are linked into the isolated native homes.
+
+The generated YAML schemas reject unknown inputs before execution. The existing
+registry authenticates, approves, and audits calls. The provider re-reads the
+authoritative agent tool permissions and profile restrictions before native calls
+and every background capture. Native JavaScript requires an unrestricted terminal
+profile too. Browser-only runtimes deny app access. Native access/input elicitation
+is accepted only for the active native thread and registry operation, with known
+connector/action metadata. Unknown requests and native filesystem/network grants
+remain denied. IDs and task labels do not grant permission.
+
+Original native images enter the existing proof asset, snapshot, event, thumbnail,
+and session-resource paths; registry receipts replace duplicate native audit entries.
+`start_stream` takes a bound tab/app variable and a duration of at most 120 seconds.
+It captures original images on a non-overlapping 500 ms cadence and ends automatically;
+stop and close cancel captures. This is continuous screenshot delivery, not WebRTC
+video encoding. It does not require an OS capture-window mapping. Idle native
+runtimes close after two minutes; explicit close is preferred.
+
+Root-agent guidance prefers these tools and instructs task ticket/title labels through
+the native `sessionName`/`nameSession` APIs. Task-isolated video is not a requirement
+for this migration, per the user. Input and lifecycle stay with native Codex APIs.
+
+The original Agle guest's isolated local registry passed browser/Finder discovery,
+original captures, Finder Escape input plus fresh AX state, browser-only app denial,
+unknown-field rejection, stream expiry, and explicit close. Eight-second native runs
+persisted browser and app frames; the authenticated stream API returned 27 events
+and ended snapshots. Native content images matched saved proof bytes exactly.
+Warm browser proof was 180 ms end to end, with 89 ms native capture and 4 ms
+projection; Finder proof was 1093 ms end to end, with 424 ms native capture. These
+are device samples, not a representative benchmark. A same-target legacy comparison
+could not run because `p1_desktop` was absent from the isolated API registry.
+
+Later lifecycle/duplicate-URL checks found two blockers. MCP-only threads have no
+resumable rollout. A host-generated stable native scope preserves ownership identity,
+but rebinding previous tabs after app-server restart returns `Debugger unattached`.
+Screenshot-only results also omit native tab IDs; multiple owned tabs with the same
+URL correctly fail evidence binding and continuous capture rather than guessing.
+The installed plugin's documented `Stop` hook now succeeds on explicit close
+(82 ms in one sample), but does not repair debugger reattachment. Exact owned
+fixtures 694861302–304 could not be closed through native ownership recovery;
+694861305 closed normally. No legacy ownership checks were bypassed.
+The final Finder continuous-frame first capture took 890 ms end to end, with
+502 ms native capture and 6 ms projection. The isolated local resource links also
+reported a device ID different from the managed registry ID; canonical remote
+resource routing requires validation before rollout.
+
+The installed native macOS API rejected `getApp({windowId:11837})`, requiring an
+app name/path/bundle ID. The wrapper preserves supported native APIs rather than
+inventing an alternative target. Frontend web/mobile playback, WebRTC/input routing,
+other platforms and all existing custom-tool callers remain unverified. Browser
+duplicate-URL evidence and restart recovery remain blocked. These local
+checks do not authorize production rollout or removal of the old providers.
+
 Codex native browser/CUA operations previously completed without publishing their original
 images into Aglit's proof and stream pipeline. Recapturing them through `p1_browser` adds
 another execution and capture/recovery cycle and can bind a frame to a different tab.
@@ -169,9 +230,9 @@ every required row below passes on Agle through the actual application.
 | --- | --- | --- |
 | Browser navigation, click, proof | Native guest runs passed | Integrated adapter, audit and viewer run |
 | Task group labels | Native naming API passed | Persisted task ID/title applied by real chats |
-| Concurrent browser video | Separate proofs passed; tabs share an OS window | Each viewer follows its owned tab while another chat acts |
+| Concurrent browser video | Separate proofs passed; tabs share an OS window | Task isolation explicitly waived by the user |
 | CUA video | Signed helper captured changing owned Finder window | Integrated WebRTC video, input and cancellation |
-| CUA multiple windows | Ambiguous app binding safely rejected | Supported exact-window binding with correct viewer target |
+| CUA multiple windows | Installed macOS native API rejects window-ID app selection | Preserve supported Codex targeting; document native-version limits |
 | Proof, thumbnails and focus | Replay, scoped assets and exact-tab focus passed | Web/mobile rendering, closure and restart recovery |
 | Upload/download, history, logs, scripts and recording | Existing browser contract audited; native equivalence unverified | Supported replacements and actual caller checks |
 | Menus, bounds, displays, cursor and recording | Existing desktop contract audited; native equivalence unverified | Supported replacements and actual caller checks |

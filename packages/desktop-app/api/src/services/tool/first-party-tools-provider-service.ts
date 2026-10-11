@@ -109,6 +109,11 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     loader: ProviderLoader;
   }> = [
     {
+      key: 'codex-computer',
+      matchPaths: ['codex-computer'],
+      loader: async () => require('./first-party-providers/codex-computer/codex-computer-provider').CodexComputerProvider,
+    },
+    {
       key: 'browser',
       matchPaths: ['browser'],
       loader: async () =>

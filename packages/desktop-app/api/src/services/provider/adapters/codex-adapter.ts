@@ -930,6 +930,9 @@ ${
   computerUseEnabled
     ? `[plugins."computer-use@openai-bundled"]
 enabled = true
+
+[plugins."unified-computer-use@openai-bundled"]
+enabled = true
 `
     : ''
 }
@@ -1242,6 +1245,24 @@ ${aglitModelProviderConfig}`;
         const seedFiles = ['models_cache.json', 'version.json'];
         const seedDirectories = ['skills', 'vendor_imports'];
         const codexComputerUseEnabled = context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1';
+        // Plugin assets are independent of provider accounts. Managed home discovery
+        // intentionally excludes the user's account; provision an explicit asset source
+        // rather than importing authentication/configuration from that home.
+        const nativePluginSource = process.env.AGLIT_CODEX_NATIVE_PLUGIN_SOURCE?.trim();
+        if (nativePluginSource && !path.isAbsolute(nativePluginSource)) {
+          throw new Error('AGLIT_CODEX_NATIVE_PLUGIN_SOURCE requires an absolute asset directory.');
+        }
+        const nativePluginSources = nativePluginSource
+          ? [nativePluginSource, ...seedSourceDirs]
+          : seedSourceDirs;
+        if (codexComputerUseEnabled && !nativePluginSources.some(source => {
+          try {
+            return fs.statSync(path.join(source, '.tmp', 'bundled-marketplaces',
+              'openai-bundled')).isDirectory();
+          } catch { return false; }
+        })) {
+          throw new Error('Native Codex control requires provisioned bundled plugin assets.');
+        }
         // Session authentication belongs exclusively to the Aglit model proxy.
         for (const authPath of [
           path.join(sessionCodexDir, 'auth.json'),
@@ -1297,18 +1318,23 @@ ${aglitModelProviderConfig}`;
         }
         linkRelativeDirectoryFromSources(
           path.join('.tmp', 'plugins'),
-          codexComputerUseEnabled ? seedSourceDirs : [],
+          codexComputerUseEnabled ? nativePluginSources : [],
           sessionCodexDir
         );
         if (codexComputerUseEnabled) {
           linkRelativeDirectoryFromSources(
             path.join('.tmp', 'bundled-marketplaces', 'openai-bundled'),
-            seedSourceDirs,
+            nativePluginSources,
             sessionCodexDir
           );
           linkRelativeDirectoryFromSources(
             path.join('plugins', 'cache', 'openai-bundled', 'computer-use'),
-            seedSourceDirs,
+            nativePluginSources,
+            sessionCodexDir
+          );
+          linkRelativeDirectoryFromSources(
+            path.join('plugins', 'cache', 'openai-bundled', 'unified-computer-use'),
+            nativePluginSources,
             sessionCodexDir
           );
         }
@@ -1366,6 +1392,7 @@ ${aglitModelProviderConfig}`;
           `⚠️ [CodexAdapter] Failed to prepare session-scoped Codex HOME at ${sessionHome}:`,
           error
         );
+        if (context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1') throw error;
       }
     }
   }

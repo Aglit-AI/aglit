@@ -6594,8 +6594,12 @@ export class ChatOrchestratorService {
     const codexComputerUseEnabled =
       provider === 'codex' &&
       process.env.AGLIT_ENABLE_CODEX_CUA !== '0' &&
+      !['p1_codex_browser', 'p1_codex_computer'].some(toolId =>
+        this.hasToolAccess(effectiveAgentConfig, toolId, request.disableTools === true)) &&
       autoApproveToolsEnabled &&
       this.hasUnrestrictedNativeControlAccess(effectiveAgentConfig, request.disableTools === true);
+    // Registry-native tools own approvals and evidence when available. Keep the
+    // direct plugin path only for existing agents that do not have the wrappers.
     // Preparation and execution must agree: native plugins are materialized before config
     // generation. Native control cannot enforce Aglit's per-action approval/restriction policy.
     baseEnv.AGLIT_CODEX_COMPUTER_USE_ENABLED = codexComputerUseEnabled ? '1' : '0';

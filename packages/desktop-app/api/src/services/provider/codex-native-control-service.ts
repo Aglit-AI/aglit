@@ -14,6 +14,8 @@ export interface NativeControlContext {
   sessionPath: string;
   /** Provider turn identity: Codex CLI item IDs are reused across invocations. */
   invocationId?: string;
+  /** Registry-owned continuous native frames do not require an OS capture window. */
+  nativeFrameStream?: boolean;
 }
 export interface NativeControlProjection {
   executionId: string;
@@ -67,7 +69,7 @@ export class CodexNativeControlService {
 
   enqueue(context: NativeControlContext, item: NativeRecord): boolean {
     if (item.type !== 'mcp_tool_call' || item.server !== 'cua_repl' || item.tool !== 'js' ||
-        item.status !== 'completed') return false;
+        (item.status !== 'completed' && item.status !== 'failed')) return false;
     const result = nativeRecord(item.result);
     const kind = nativeRecord(nativeRecord(result._meta)['codex/toolSurface']).kind;
     if (kind !== 'browserUse' && kind !== 'computerUse') return false;
@@ -88,7 +90,7 @@ export class CodexNativeControlService {
     if (state.completed.size > 2048) state.completed.delete(state.completed.values().next().value!);
     const capturedAt = Date.now();
     const invocationContext = { ...context };
-    state.queue = state.queue.then(() => this.project(invocationContext, state, item, capturedAt))
+    state.queue = state.queue.then(async () => { await this.project(invocationContext, state, item, capturedAt); })
       .catch(error => this.ports.onError(error)).finally(() => { state.pending--; });
     return true;
   }
@@ -101,6 +103,20 @@ export class CodexNativeControlService {
     if (!state.pending && ![...state.targets.values()].some(target => target.tabId)) {
       this.sessions.delete(`${context.agentId}/${context.sessionId}`);
     }
+  }
+
+  /** Registry executions already have an audit receipt; reuse projection without a second one. */
+  async projectRegistryResult(context: NativeControlContext, item: NativeRecord): Promise<NativeRecord> {
+    const state = this.state(context);
+    await state.queue;
+    const projection = await this.project(context, state, item, Date.now(), false);
+    return projection?.metadata ?? {};
+  }
+
+  async endRegistryStream(context: NativeControlContext, streamId: string): Promise<void> {
+    const state = this.state(context);
+    const target = [...state.targets.values()].find(target => target.streamId === streamId);
+    if (target) await this.ports.publish(context, this.snapshot(context, target, Date.now(), undefined, true));
   }
 
   /** Aglit's existing authenticated browser tool calls this only for an exact observed tab. */
@@ -164,14 +180,14 @@ export class CodexNativeControlService {
       type: target.streamType, tabId: target.tabId, tabName: target.tabId ? target.windowName : undefined,
       url: target.url, tabUrl: target.url, timestamp, updatedAt: timestamp,
       // Snapshot-only apps must not launch a viewer that guesses another app window.
-      status: ended || (target.streamType === 'app' && !/^[1-9]\d*$/.test(target.windowId))
+      status: ended || (!context.nativeFrameStream && target.streamType === 'app' && !/^[1-9]\d*$/.test(target.windowId))
         ? 'ended' : 'running',
       ...(proof ? { frames: [{ type: 'visual', path: proof, timestamp }] } : {}),
     };
   }
 
   private async project(context: NativeControlContext, state: SessionState,
-    item: NativeRecord, timestamp: number): Promise<void> {
+    item: NativeRecord, timestamp: number, record = true): Promise<NativeControlProjection | undefined> {
     const started = performance.now();
     const result = nativeRecord(item.result); const meta = nativeRecord(result._meta);
     const observation = this.browser.observe(result, [...state.targets.values()]) ?? this.cua.observe(result);
@@ -179,12 +195,12 @@ export class CodexNativeControlService {
     const executionId = `${context.invocationId}:${String(item.id)}`;
     const owner = `${context.agentId}/${context.sessionId}`;
     const diagnostics = observation.diagnostic ? [observation.diagnostic] : [];
-    const isError = Boolean(item.error || result.isError);
+    const isError = item.status === 'failed' || Boolean(item.error || result.isError);
     let proof: string | undefined;
     const accepted = new Set<string>();
     if (!isError) {
       for (const target of observation.targets) {
-        if (!target.tabId && this.ports.resolveAppCaptureWindow) {
+        if (!context.nativeFrameStream && !target.tabId && this.ports.resolveAppCaptureWindow) {
           try {
             const binding = await this.ports.resolveAppCaptureWindow(target.appId);
             if (binding && /^[1-9]\d*$/.test(binding.windowId) &&
@@ -239,12 +255,14 @@ export class CodexNativeControlService {
       tabId: target?.tabId, url: target?.url, imageAssetUri: proof, screenshotPath: proof,
       nativeDurationMs: meta['codex/nodeReplExecutionDurationMs'],
       projectionDurationMs: Math.round(performance.now() - started),
-      evidenceMode: 'native-result-snapshot', focusSupported: target?.canFocus ?? false,
+      evidenceMode: context.nativeFrameStream ? 'native-continuous-frames' : 'native-result-snapshot',
+      focusSupported: target?.canFocus ?? false,
+      continuousNativeFramesSupported: Boolean(target),
       continuousVideoSupported: Boolean(target && !target.tabId && /^[1-9]\d*$/.test(target.windowId)),
       ...(diagnostics.length ? { evidenceDiagnostics: diagnostics } : {}),
     };
     // Do not persist base64 images, native documentation, or executable JS in the preview.
-    await this.ports.record(context, {
+    const projection: NativeControlProjection = {
       executionId, toolName: browser ? 'codex_native_browser' : 'codex_native_cua',
       arguments: { title, native_server: item.server, native_tool: item.tool,
         native_item_id: item.id,
@@ -256,6 +274,8 @@ export class CodexNativeControlService {
           imageAssetUri: proof, evidenceMode: metadata.evidenceMode,
           ...(diagnostics.length ? { evidenceDiagnostics: diagnostics } : {}) },
       },
-    });
+    };
+    if (record) await this.ports.record(context, projection);
+    return projection;
   }
 }
