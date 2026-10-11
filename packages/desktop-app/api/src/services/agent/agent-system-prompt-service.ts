@@ -93,6 +93,9 @@ const BOUNDED_BROWSER_WORKFLOW_GUIDANCE =
 const AUDIO_DELIVERY_GUIDANCE =
   'AUDIO DELIVERY: Immediately after generating or editing requested music, and when the user asks to listen to an audio file, use p1_system action="play_audio" with the local path. It copies to session assets by default and publishes a browser/mobile player. Share its returned sessionAssetUri in the reply instead of a raw computer path. Browser autoplay may require the user to tap Play; do not claim the user heard audio without playback evidence.';
 
+const NATIVE_CONTROL_WORKFLOW_GUIDANCE =
+  'NATIVE CONTROL: When Codex native browser/CUA tools are available, prefer them for direct browser and app interaction. Keep API-backed custom tools for their documented workflows. Use the current task\'s canonical public ticketId and title as the native browser session name ("<ticketId> · <task title>") by explicitly calling the documented browser.nameSession API before opening or claiming tabs; pass the same sessionName when using createBrowserTab. For an unticketed chat, use its current chat title; never invent a task ID. Retain exact owned tab handles across calls and never adopt another task\'s tabs or windows. Capture original native screenshots for proof; Aglit mirrors them into the existing evidence pipeline. A screenshot does not establish continuous video. Multiple tabs sharing one Chrome window cannot have isolated video through window capture; do not focus or move another task\'s tabs to create video. Native app selectors may span multiple windows; require an exact capture binding before claiming app video or remote input.';
+
 const ARTIFACT_COMPLETION_PROOF_GUIDANCE =
   'Inspect deliverables with appropriate focused checks and include useful previews or links. State remaining acceptance work honestly; hourly standup audits the records.';
 
@@ -1145,6 +1148,7 @@ export function buildSystemPromptWithAssets(
   parts.push(BACKGROUND_UI_SAFETY_GUIDANCE);
   if (Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_browser')) {
     parts.push(BOUNDED_BROWSER_WORKFLOW_GUIDANCE);
+    parts.push(NATIVE_CONTROL_WORKFLOW_GUIDANCE);
   }
   parts.push(appToolDiscoveryGuidance);
   parts.push(customToolRoutingGuidance);

@@ -2,8 +2,21 @@ import {
   nativeRecord, nativeString, type NativeRecord, type CodexNativeObservation,
 } from '../browser/codex-browser-extension-service';
 
-/** CUA currently supplies an app selector, not a native OS window ID.
- * Publish an app snapshot; never route window clicks with a made-up window ID. */
+export function resolveUniqueNativeAppWindow(appId: string, windows: Array<{
+  id: number; appId: string; title: string; ownerName: string;
+  bounds: { width: number; height: number };
+}>): { windowId: string; windowName: string } | null {
+  const matching = windows.filter(window => window.appId === appId &&
+    Number.isSafeInteger(window.id) && window.id > 0 &&
+    window.bounds.width > 0 && window.bounds.height > 0);
+  const distinct = new Map(matching.map(window => [window.id, window]));
+  if (distinct.size !== 1) return null;
+  const window = [...distinct.values()][0];
+  return { windowId: String(window.id), windowName: window.title || window.ownerName };
+}
+
+/** CUA supplies an app selector, not a native OS window ID. The runtime can bind
+ * a uniquely enumerated app window; ambiguous apps remain snapshots only. */
 export class CodexCuaService {
   observe(result: NativeRecord): CodexNativeObservation | null {
     const surface = nativeRecord(nativeRecord(result._meta)['codex/toolSurface']);

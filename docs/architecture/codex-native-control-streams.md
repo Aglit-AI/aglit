@@ -52,11 +52,14 @@ sequenceDiagram
 - PNG/JPEG proof is limited to 10 MiB and validated before persistence. A bounded serialized
   queue prevents frame reordering and image-heavy backlog growth. Closed/app-only invocations
   release their in-memory evidence state after draining.
-- Native CUA currently reports app selectors without numeric OS window IDs. Those results
-  publish **app snapshots**, not window-control bindings. Existing WebRTC app input rejects
-  their nonnumeric window IDs; no frontmost-window fallback is introduced.
+- Native CUA reports app selectors without numeric OS window IDs. The runtime enumerates
+  that exact app and binds capture only when there is one verified numeric window with
+  positive bounds. Multiple windows remain **app snapshots** marked ended, so they cannot
+  trigger a viewer that guesses an unrelated window. No frontmost-window fallback is used.
 - Stream display names may use tickets resolved from the persisted task/session binding.
-  This does not rewrite native Chrome tab-group names or treat task IDs as authorization.
+  Canonical agent guidance also instructs native browser sessions to call the documented
+  `browser.nameSession("<ticketId> · <task title>")` API. Unticketed chats use the chat title.
+  Labels do not grant ownership or authorization and are not rewritten by the adapter.
 
 ## Focus and evidence
 
@@ -67,8 +70,11 @@ disabled. Failure returns an error; it does not substitute another tab. Legacy t
 the existing path. No additional MCP tool or HTTP route is exposed.
 
 Original screenshots supply proof and thumbnail updates between native actions. The bridge
-does **not** start continuous video capture, create a WebRTC publisher, or recapture a frame
-when a native result contains no image. Native documentation/base64/executable JS are excluded
+does **not** start a separate continuous video publisher or recapture a frame when a native
+result contains no image. A uniquely bound CUA app window can use the existing Aglit viewer's
+capture/WebRTC lifecycle. Browser tab IDs are not OS window IDs; native browser tabs need
+tab-specific capture or separate owned windows before concurrent video can be isolated.
+Native documentation/base64/executable JS are excluded
 from the compact audit preview; the native item ID and code digest retain correlation with the
 provider log. Native approvals remain separate from evidence observation.
 
@@ -117,6 +123,38 @@ Verify web/mobile thumbnails and focus with concurrent chats, duplicate URLs, ta
 native permission errors. Native operations must retain the required approval and session
 ownership boundaries before the feature can become the default.
 
-Continuous video, numeric CUA window bindings, durable native focus bindings across application
-restarts, non-Chrome focus, and task-ticket Chrome group labels remain separate work. The
-source change has not been deployed, merged, or enabled for production/canary traffic.
+Integrated viewer delivery, multi-window CUA binding, isolated browser-tab video, durable
+native focus bindings across restarts and non-Chrome focus remain unfinished. The source
+change has not been deployed, merged, or enabled for production/canary traffic.
+
+## Continuous capture and concurrency experiment
+
+A second bounded experiment ran on the same registered Agle guest. Two simultaneous native
+Codex invocations created separate Chrome tabs (`694861291`, `694861290`), observed their
+own pages and captured proof. Native clicking changed only page A. The two tabs shared Chrome
+window `694861189`; ScreenCaptureKit's corresponding OS window was `15065`. A window stream
+follows the active tab and cannot isolate these two concurrent browser sessions.
+
+The existing signed ScreenCaptureKit helper reused a keep-alive stream and delivered 30
+changing browser-window frames. Initial capture took 1,729 ms; subsequent frame requests
+averaged 89.7 ms. This sampled capture at approximately five frames per second, not a 30 fps
+viewer benchmark. Native CUA created an owned Finder window (`15196`, `NativeVideo706`) and
+changed it to list view. Capture delivered 30 frames, including 11 distinct images as disposable
+directory content changed; initial capture took 1,229 ms and warm requests averaged 73.0 ms.
+Both captured surfaces were visually inspected. Owned helper processes exited cleanly.
+
+The actual native `browser.nameSession` call produced `tabGroup: "PR-706 Native label check"`
+in Chrome's native tab inventory. This verifies the naming mechanism with an experiment label,
+not adoption of canonical task labels by a deployed runtime. The label-check tab was closed.
+
+Replay of both real concurrent native logs through the updated core service produced five
+scoped proof frames, with no binding diagnostics. Cross-session focus was denied. This replay
+also exposed sanitized `toolSurface` URLs that omit paths/ports; binding now prefers the full
+native `browser_use.url`. Enumeration of the original sole Finder window resolved a numeric
+binding; adding the newly owned Finder window correctly rejected the ambiguous app selector.
+
+End-to-end Aglit WebRTC validation was blocked: authenticated SDK requests returned HTTP 503
+(`No healthy runtime generation is available`). Supervisor status reported no active generation,
+remote health unavailable on its recovery candidate, and a publisher not ready. No unrelated
+runtime, employee session or host was stopped or replaced. Continuous capture does not prove
+offer/answer, ICE connection, advancing viewer video, remote input or mobile rendering.

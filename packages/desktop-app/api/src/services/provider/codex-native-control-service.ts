@@ -26,6 +26,8 @@ export interface NativeControlPorts {
   publish(context: NativeControlContext, snapshot: LiveStream): Promise<void>;
   record(context: NativeControlContext, projection: NativeControlProjection): Promise<void>;
   focusChromeTab(tabId: number): Promise<{ success: boolean; error?: string }>;
+  /** Resolve only a unique OS window for the native app selector; never choose frontmost. */
+  resolveAppCaptureWindow?(appId: string): Promise<{ windowId: string; windowName: string } | null>;
   onError(error: unknown): void;
 }
 type SessionState = {
@@ -161,7 +163,9 @@ export class CodexNativeControlService {
       windowId: target.windowId, windowName: target.windowName,
       type: target.streamType, tabId: target.tabId, tabName: target.tabId ? target.windowName : undefined,
       url: target.url, tabUrl: target.url, timestamp, updatedAt: timestamp,
-      status: ended ? 'ended' : 'running',
+      // Snapshot-only apps must not launch a viewer that guesses another app window.
+      status: ended || (target.streamType === 'app' && !/^[1-9]\d*$/.test(target.windowId))
+        ? 'ended' : 'running',
       ...(proof ? { frames: [{ type: 'visual', path: proof, timestamp }] } : {}),
     };
   }
@@ -180,6 +184,20 @@ export class CodexNativeControlService {
     const accepted = new Set<string>();
     if (!isError) {
       for (const target of observation.targets) {
+        if (!target.tabId && this.ports.resolveAppCaptureWindow) {
+          try {
+            const binding = await this.ports.resolveAppCaptureWindow(target.appId);
+            if (binding && /^[1-9]\d*$/.test(binding.windowId) &&
+                Number.isSafeInteger(Number(binding.windowId))) {
+              target.windowId = binding.windowId;
+              target.windowName = binding.windowName;
+            } else {
+              diagnostics.push('Native app has no unique OS window; continuous video is unavailable.');
+            }
+          } catch {
+            diagnostics.push('Native app window lookup failed; continuous video is unavailable.');
+          }
+        }
         const priorOwner = this.owners.get(target.key);
         // App selectors can be shared across chats; browser tabs cannot.
         if (target.tabId && priorOwner && priorOwner !== owner) {
@@ -222,6 +240,7 @@ export class CodexNativeControlService {
       nativeDurationMs: meta['codex/nodeReplExecutionDurationMs'],
       projectionDurationMs: Math.round(performance.now() - started),
       evidenceMode: 'native-result-snapshot', focusSupported: target?.canFocus ?? false,
+      continuousVideoSupported: Boolean(target && !target.tabId && /^[1-9]\d*$/.test(target.windowId)),
       ...(diagnostics.length ? { evidenceDiagnostics: diagnostics } : {}),
     };
     // Do not persist base64 images, native documentation, or executable JS in the preview.

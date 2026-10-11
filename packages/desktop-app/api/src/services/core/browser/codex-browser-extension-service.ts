@@ -70,7 +70,9 @@ export class CodexBrowserExtensionService {
     }
     const screenshot = nativeRecord(surface.screenshot);
     const explicitId = nativeTabId(screenshot.tabId);
-    const pageUrl = nativeString(screenshot.pageUrl) ?? nativeString(nativeRecord(meta.browser_use).url);
+    // Native toolSurface URLs can be sanitized to an origin (even dropping a local
+    // port). browser_use.url retains the observed full URL and must win for binding.
+    const pageUrl = nativeString(nativeRecord(meta.browser_use).url) ?? nativeString(screenshot.pageUrl);
     let frameTarget = explicitId ? targets.find(t => t.tabId === explicitId) : undefined;
     if (!frameTarget && explicitId) {
       frameTarget = known.find(t => t.key === `${scope}:${explicitId}`);

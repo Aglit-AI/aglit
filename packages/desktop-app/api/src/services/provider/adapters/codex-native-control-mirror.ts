@@ -4,6 +4,7 @@ import { getDefaultAppName, type CallToolResult } from '@aglit-ai/types';
 import { PathManager } from '../../../utils/path-manager';
 import { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
 import { ChromeExtensionService } from '../../core/browser/chrome-extension-service';
+import { resolveUniqueNativeAppWindow } from '../../core/desktop/codex-cua-service';
 import { CodexNativeControlService } from '../codex-native-control-service';
 import type { AdapterInvocationContext } from './base-adapter';
 
@@ -50,6 +51,14 @@ export function getCodexNativeControlService(): CodexNativeControlService {
     async focusChromeTab(tabId) {
       const extension = container.resolve(ChromeExtensionService);
       return extension.focusExistingTab(tabId);
+    },
+    async resolveAppCaptureWindow(appId) {
+      const { DesktopService } = await import('../../core/desktop-automation-service');
+      const desktop = container.resolve(DesktopService);
+      const windows = await desktop.getWindows(appId);
+      // CUA provides an app selector, not a selected-window handle. Multiple windows
+      // require a future explicit native binding, even if one happens to be frontmost.
+      return resolveUniqueNativeAppWindow(appId, windows);
     },
     onError(error) { console.warn('[CodexNativeControl] Evidence projection failed:',
       error instanceof Error ? error.message : 'Unknown projection failure'); },
