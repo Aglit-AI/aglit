@@ -263,9 +263,17 @@ export class LocalMacGuestController {
     }
     const generation = ++this.generation;
     this.cancellation = new AbortController();
-    this.pending = this.startAuthorized(options, generation);
+    this.pending = this.startWithCleanup(options, generation);
     try {
       return await this.pending;
+    } finally {
+      this.pending = null;
+    }
+  }
+
+  private async startWithCleanup(options: LocalMacGuestOptions, generation: number) {
+    try {
+      return await this.startAuthorized(options, generation);
     } catch (error) {
       let cleanupError: unknown;
       try { await this.cleanup(); } catch (error) { cleanupError = error; }
@@ -282,8 +290,6 @@ export class LocalMacGuestController {
         error: cleanupError ? 'Guest cleanup failed; native service cleanup is required' : error instanceof Error ? error.message : String(error),
       });
       throw error;
-    } finally {
-      this.pending = null;
     }
   }
 

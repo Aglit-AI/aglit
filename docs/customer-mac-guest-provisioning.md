@@ -16,4 +16,9 @@ The controller checks authority before boot, throughout vmnet/health waits, arou
 
 Production integration remains unfinished: main.ts still constructs the controller without this authority, so activation stays disabled. The native composition owner must mount canonical enrollment/activation/artifact resolution and per-grant close, coordinated with protected owner/account custody from AGLI-2565. Fresh IPSW discovery, durable restore provenance recording, OS setup and SSH enrollment are not supplied by these primitives. Physical customer install/start/stop/reconnect, revocation, OS permission and remote-off proof remain required. The sole publisher retains package/release ownership; this work builds/publishes no installer and changes no TCC policy or fleet supervisor.
 
+Customer activation expiry aborts pending installation without requiring another
+request. Stop awaits the full startup operation, including failed-start cleanup,
+before reporting completion. Native cleanup and physical installation acceptance
+remain required; these lifecycle guards do not supply native enrollment.
+
 The mounted customer setup lease now derives its physical-host binding from the native `IOPlatformUUID` and private profile path, after checking the native physical Mac model. Hashing only the model and profile path could collide on another Mac of the same model. The UUID is read by a fixed bounded native command and returned only as a domain-separated SHA-256 binding; it is not exposed in setup metadata or logs. Missing, malformed, nil or ambiguous native identifiers fail closed. This machine binding is reusable by native enrollment but does not itself establish guest restore provenance or activation.
