@@ -283,7 +283,9 @@ function Assert-ManagedCompleteWindowsAppPayload {
   if ($receipt.PSObject.Properties['sharedInstallerSha256']) {
     if ($receipt.sharedInstallerSha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid shared installer provenance.' }
     $signature = Get-AuthenticodeSignature -LiteralPath ([IO.Path]::Combine($Root, 'Aglit AI.exe'))
-    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN=Aglit AI(?:,|$)') {
+    if ($receipt.PSObject.Properties['allowUnsignedWindows'] -and $receipt.allowUnsignedWindows -isnot [bool]) { throw 'Invalid Windows signing policy.' }
+    $unsignedAllowed = $receipt.PSObject.Properties['allowUnsignedWindows'] -and $receipt.allowUnsignedWindows -eq $true -and $signature.Status -eq 'NotSigned'
+    if (-not $unsignedAllowed -and ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN=Aglit AI(?:,|$)')) {
       throw 'Shared Windows installer app must have a valid Aglit AI Authenticode signature.'
     }
   }

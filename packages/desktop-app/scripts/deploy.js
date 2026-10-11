@@ -10303,6 +10303,8 @@ Version Types:
 		  --managed-release-sha256 <sha256> --managed-release-source <commit>
 		                  - Required reviewed hash/source; requires --os mac|win and explicit --managed-device targets
 		                  - With --build-only: validate locally without changing any device
+		  --managed-release-allow-unsigned-windows
+		                  - Explicitly retain unsigned Windows releases; invalid signatures still fail
 		  --allow-active-work-promotion
 		                  - Managed macOS maintenance only: explicitly interrupt active/stale runtime work during promotion
 		  --allow-disruptive-linux-cutover
@@ -11423,7 +11425,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
 
 async function deploySharedInstallerArchive(args) {
   const valueFlags = new Set(['--managed-release-archive', '--managed-release-sha256', '--managed-release-source', '--managed-device', '--os']);
-  const switches = new Set(['--managed-rollout', '--dry-run', '--build-only', '--local-only', '--no-pull']);
+  const switches = new Set(['--managed-rollout', '--dry-run', '--build-only', '--local-only', '--no-pull', '--managed-release-allow-unsigned-windows']);
   const values = new Map();
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index];
@@ -11445,6 +11447,7 @@ async function deploySharedInstallerArchive(args) {
     sha256: values.get('--managed-release-sha256')?.[0],
     source: values.get('--managed-release-source')?.[0],
     platform: values.get('--os')?.[0],
+    allowUnsignedWindows: args.includes('--managed-release-allow-unsigned-windows'),
   };
   const { validateSharedReleaseOptions, prepareSharedReleasePayload } = require('../../../scripts/deploy/shared-release-payload.cjs');
   validateSharedReleaseOptions(options);

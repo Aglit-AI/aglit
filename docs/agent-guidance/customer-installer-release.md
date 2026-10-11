@@ -165,6 +165,15 @@ device identities, workspace configuration and active-work guards remain owned b
 the deployment lifecycle. This entry does not build, re-sign, bump versions,
 publish a release, deploy the Public API or sync fleet registry/allowlist records.
 
+When the release owner explicitly keeps the existing unsigned Windows distribution
+policy, add `--managed-release-allow-unsigned-windows` to the Windows invocation.
+This Windows-only switch is recorded in the hash-pinned receipt and admits only
+`NotSigned`; an invalid, untrusted or damaged signature is still rejected. It does
+not install a trust certificate or change Windows security settings. Archive hash,
+clean source, full byte inventory, native components and device readiness remain
+required. Personal and managed users receive the same unsigned installer/app bytes;
+public Windows publisher trust remains unavailable until signing is configured.
+
 This is the artifact-consumption migration, not completed fresh-install acceptance.
 Legacy managed build/delta entrypoints still exist until the shared installer is
 proven on Joe and Miki. The Windows customer setup/VM journey and public customer

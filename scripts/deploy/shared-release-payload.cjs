@@ -30,7 +30,9 @@ function hashFile(filename) {
 
 function validateSharedReleaseOptions(options) {
   if (!options || typeof options !== 'object' || Array.isArray(options) ||
-      Object.keys(options).some(key => !['archive', 'sha256', 'source', 'platform'].includes(key)) ||
+      Object.keys(options).some(key => !['archive', 'sha256', 'source', 'platform', 'allowUnsignedWindows'].includes(key)) ||
+      (options.allowUnsignedWindows !== undefined && typeof options.allowUnsignedWindows !== 'boolean') ||
+      (options.allowUnsignedWindows && options.platform !== 'win') ||
       typeof options.archive !== 'string' || !path.isAbsolute(options.archive) ||
       !options.archive.toLowerCase().endsWith('.zip') ||
       typeof options.sha256 !== 'string' || typeof options.source !== 'string' ||
@@ -72,11 +74,11 @@ function prepareSharedReleasePayload(options) {
     }
     if (options.platform === 'win') {
       const payload = require('./managed-windows-full-bundle.cjs').prepareManagedWindowsFullBundle(extracted, options.source,
-        { sharedInstallerSha256: options.sha256 });
+        { sharedInstallerSha256: options.sha256, allowUnsignedWindows: options.allowUnsignedWindows === true });
       if (process.platform === 'win32') {
         command('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-          '$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_RELEASE_EXECUTABLE; if($s.Status -ne "Valid" -or $s.SignerCertificate.Subject -notmatch "(?:^|,\\s*)CN=Aglit AI(?:,|$)"){throw "Shared Windows app signature invalid"}'],
-        { env: { ...process.env, AGLIT_RELEASE_EXECUTABLE: path.join(extracted, 'Aglit AI.exe') } });
+          '$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_RELEASE_EXECUTABLE; $unsigned=$env:AGLIT_RELEASE_ALLOW_UNSIGNED -eq "1" -and $s.Status -eq "NotSigned"; if(-not $unsigned -and ($s.Status -ne "Valid" -or $s.SignerCertificate.Subject -notmatch "(?:^|,\\s*)CN=Aglit AI(?:,|$)")){throw "Shared Windows app signature invalid"}'],
+        { env: { ...process.env, AGLIT_RELEASE_EXECUTABLE: path.join(extracted, 'Aglit AI.exe'), AGLIT_RELEASE_ALLOW_UNSIGNED: options.allowUnsignedWindows === true ? '1' : '0' } });
       }
       return { payload, dispose };
     }

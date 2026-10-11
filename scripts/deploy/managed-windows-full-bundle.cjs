@@ -75,7 +75,9 @@ function inventory(root) {
 }
 
 function prepareManagedWindowsFullBundle(root, expectedCommit, options = {}) {
-  if (Object.keys(options).some(key => key !== 'sharedInstallerSha256') ||
+  if (Object.keys(options).some(key => !['sharedInstallerSha256', 'allowUnsignedWindows'].includes(key)) ||
+      (options.allowUnsignedWindows !== undefined && typeof options.allowUnsignedWindows !== 'boolean') ||
+      (options.allowUnsignedWindows && !options.sharedInstallerSha256) ||
       (options.sharedInstallerSha256 !== undefined && !/^[a-f0-9]{64}$/.test(options.sharedInstallerSha256))) {
     throw new Error('Invalid shared installer provenance');
   }
@@ -127,6 +129,7 @@ function prepareManagedWindowsFullBundle(root, expectedCommit, options = {}) {
   // The exact receipt hash transports this requirement to the native installer.
   // It cannot be removed without failing the pre-existing receipt hash gate.
   if (options.sharedInstallerSha256) receipt.sharedInstallerSha256 = options.sharedInstallerSha256;
+  if (options.allowUnsignedWindows === true) receipt.allowUnsignedWindows = true;
   const target = path.join(root, receiptName), temporary = `${target}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(temporary, `${JSON.stringify(receipt)}\n`, { flag: 'wx' });
