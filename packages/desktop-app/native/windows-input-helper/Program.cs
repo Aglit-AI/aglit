@@ -19,7 +19,7 @@ internal static class Program
     {
         Console.InputEncoding = Encoding.UTF8;
         Console.OutputEncoding = Encoding.UTF8;
-        WriteJson(new HelperResponse { Type = "ready" });
+        WriteJson(new HelperResponse { Type = "ready", CoordinateSystem = "physical" });
 
         while (true)
         {
@@ -223,6 +223,7 @@ internal sealed class HelperModifiers
 internal sealed class HelperResponse
 {
     public string Type { get; set; } = "ack";
+    public string? CoordinateSystem { get; set; }
     public string? RequestId { get; set; }
     public int? X { get; set; }
     public int? Y { get; set; }

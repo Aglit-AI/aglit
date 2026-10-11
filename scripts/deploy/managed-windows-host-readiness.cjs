@@ -2,6 +2,7 @@
 // Deployment artifacts and public roster metadata only; never carries user credentials.
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { createPublicKey, createHash } = require('node:crypto');
 const fingerprint = key => createHash('sha256').update(createPublicKey(key).export({ type: 'spki', format: 'der' })).digest('hex');
 const fail = (code, message) => { const error = new Error(message); error.code = code; throw error; };
@@ -18,7 +19,7 @@ function readinessReport(config, checks) {
     requiredConsoleChecks: [
       'team-and-device-identity',
       'advancing-live-video',
-      'remote-click-visible-result',
+      'remote-click-visible-result-at-native-display-scaling',
       'remote-keyboard-visible-result',
       'viewer-reconnect-video-and-input',
       'model-response-and-read-only-tool',
@@ -126,6 +127,16 @@ async function nativeComponents(resourcesRoot, baselineRoot) {
       ? path.join(baselineRoot, 'app.asar.unpacked', 'node_modules', name) : incoming;
   };
   try {
+    const relativeHelper = path.join('app.asar.unpacked', 'dist-electron', 'desktop-app', 'native', 'WindowsInputHelper.exe');
+    const incomingHelper = path.join(resourcesRoot, relativeHelper);
+    const helper = !fs.existsSync(incomingHelper) && baselineRoot
+      ? path.join(baselineRoot, relativeHelper) : incomingHelper;
+    // Empty stdin checks the executable's contract without moving the pointer,
+    // injecting input, or depending on an interactive desktop during staging.
+    const probe = spawnSync(helper, [], { input: '', encoding: 'utf8', timeout: 10000, maxBuffer: 4096, windowsHide: true });
+    const ready = (probe.stdout || '').split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+    if (probe.error || probe.status !== 0 || ready.length !== 1 || ready[0].type !== 'ready' || ready[0].coordinateSystem !== 'physical')
+      throw new Error('Windows input helper must advertise physical-pixel coordinates. Rebuild the native helper; legacy DPI-virtualized input is not bootstrap-ready.');
     const Sqlite = require(nativePackage('better-sqlite3'));
     const db = new Sqlite(':memory:');
     try { if (db.prepare('SELECT 1 AS ready').get().ready !== 1) throw new Error('SQLite result mismatch'); }
@@ -139,7 +150,7 @@ async function nativeComponents(resourcesRoot, baselineRoot) {
       child.onExit(event => { clearTimeout(timer); event.exitCode === 0 && output.includes('AGLIT_BOOTSTRAP_PTY_READY') ? resolve() : reject(new Error('ConPTY failed')); });
     });
   } catch (error) {
-    fail('native_components_not_ready', `Bundled Node must load SQLite and run ConPTY. Check the payload/native baseline and Microsoft-signed VC++ x64 runtime: ${String(error?.message || error).slice(0, 800)}`);
+    fail('native_components_not_ready', `Bundled runtime must pass the physical-coordinate input helper, SQLite, and ConPTY probes. Check the payload/native baseline and Microsoft-signed VC++ x64 runtime: ${String(error?.message || error).slice(0, 800)}`);
   }
 }
 async function runtime(resourcesRoot, config) {
