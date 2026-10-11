@@ -427,7 +427,11 @@ export class SqliteStorageBackend {
       precedingRequest,
       read ? undefined : this.mutations,
     ]).then(async () => {
-      const pointRead = operation === 'get' || operation === 'get-readonly' || operation === 'health';
+      // The remote-auth row is a bulk snapshot (tens of MB on managed devices),
+      // despite using get. It must not block tiny admission/settings lookups.
+      const bulkSnapshot = namespace === 'security/remoteAccess';
+      const pointRead = !bulkSnapshot &&
+        (operation === 'get' || operation === 'get-readonly' || operation === 'health');
       const target = useReader ? await this.getReadWorker(pointRead ? 'point' : 'bulk') : this.worker;
       if (this.closed || this.failure) throw this.failure ?? new Error('SQLite storage backend is closed');
       return new Promise((resolve, reject) => {

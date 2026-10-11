@@ -15,3 +15,9 @@ connection, separate from bulk list/discovery/capacity queries. This prevents a
 catalogue read from blocking request-admission settings. Namespace ordering and
 the single durable writer remain shared across both lanes; later reads still
 wait for preceding writes in their scope. Both read workers terminate on close.
+
+The `security/remoteAccess` snapshot remains on the bulk reader even for `get`: it
+can be tens of megabytes and must not occupy the point/settings lane. Bootstrap
+auth uses the normal bounded proxy budget because credential rotation awaits
+durability. Resolve its assigned agent from authoritative device metadata; a
+short latency timeout must not substitute the root persona.
