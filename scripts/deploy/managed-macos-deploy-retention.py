@@ -1031,7 +1031,20 @@ def main():
         scheduled_collection(root, collect)
         return
     with (root / ".generation-retention.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX if args.record_routed_app else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.prepare_controller_app:
+            # A scheduled collector may already own this lock when promotion finishes.
+            # Do not report a failed release immediately after activating a healthy runtime.
+            deadline = time.monotonic() + 300
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("Controller preparation waited 300 seconds for retention cleanup")
+                    time.sleep(0.25)
+        else:
+            fcntl.flock(lock, fcntl.LOCK_EX if args.record_routed_app else fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.record_routed_app:
             print(json.dumps({'restartAppPath': record_routed_current(
                 root, args.slug, args.record_routed_app, args.expected_active_id,
