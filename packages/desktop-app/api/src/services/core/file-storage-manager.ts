@@ -79,8 +79,6 @@ async function renameWithRetry(
 export class FileStorageManager implements StorageInterface {
   private static readonly sqliteBackends = new Map<string, SqliteStorageBackend>();
   private static readonly sqliteBackendOwners = new Map<string, number>();
-  private static readonly taskRuntimeBackends = new Map<string, SqliteStorageBackend>();
-  private static readonly taskRuntimeBackendOwners = new Map<string, number>();
   private userDataRoot: string;
   private isElectronContext: boolean;
   private isDevelopment: boolean;
@@ -90,8 +88,6 @@ export class FileStorageManager implements StorageInterface {
   private sqliteBackend: SqliteStorageBackend | null = null;
   private capacityReadView: FileStorageManager | null = null;
   private ownsSqliteBackend = false;
-  private taskRuntimeBackend: SqliteStorageBackend | null = null;
-  private ownsTaskRuntimeBackend = false;
   private readonly sqliteNamespaces: ReadonlySet<string>;
   private readonly recentValues = new Map<string, RecentValueEntry>();
   private recentValueBytes = 0;
@@ -697,9 +693,9 @@ export class FileStorageManager implements StorageInterface {
 
   /** Run an atomic durable-task transaction in the shared SQLite worker. */
   async taskRuntime<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
-    // Claims, leases, heartbeats, and notification idempotency must remain responsive even while
-    // the general storage worker is processing a large namespace read or legacy import.
-    return this.getTaskRuntimeBackend().taskRuntime<T>(action, payload);
+    // Runtime leases and canonical records share one database and therefore one writer queue.
+    // A second worker competes for the same WAL writer lock and can starve lease renewals.
+    return this.getSqliteBackend().taskRuntime<T>(action, payload);
   }
 
   /**
@@ -756,26 +752,6 @@ export class FileStorageManager implements StorageInterface {
     return created;
   }
 
-  private getTaskRuntimeBackend(): SqliteStorageBackend {
-    if (this.taskRuntimeBackend) return this.taskRuntimeBackend;
-    const existing = FileStorageManager.taskRuntimeBackends.get(this.userDataRoot);
-    if (existing) {
-      this.taskRuntimeBackend = existing;
-      this.ownsTaskRuntimeBackend = true;
-      FileStorageManager.taskRuntimeBackendOwners.set(
-        this.userDataRoot,
-        (FileStorageManager.taskRuntimeBackendOwners.get(this.userDataRoot) ?? 0) + 1
-      );
-      return existing;
-    }
-    const created = new SqliteStorageBackend(this.userDataRoot);
-    FileStorageManager.taskRuntimeBackends.set(this.userDataRoot, created);
-    FileStorageManager.taskRuntimeBackendOwners.set(this.userDataRoot, 1);
-    this.taskRuntimeBackend = created;
-    this.ownsTaskRuntimeBackend = true;
-    return created;
-  }
-
   /** Release the shared SQLite worker owned by this manager when its final owner exits. */
   async dispose(): Promise<void> {
     const backend = this.sqliteBackend;
@@ -794,25 +770,6 @@ export class FileStorageManager implements StorageInterface {
           FileStorageManager.sqliteBackends.delete(this.userDataRoot);
         }
         await backend.close();
-      }
-    }
-
-    const taskBackend = this.taskRuntimeBackend;
-    if (taskBackend && this.ownsTaskRuntimeBackend) {
-      this.taskRuntimeBackend = null;
-      this.ownsTaskRuntimeBackend = false;
-      const remaining = Math.max(
-        0,
-        (FileStorageManager.taskRuntimeBackendOwners.get(this.userDataRoot) ?? 1) - 1
-      );
-      if (remaining > 0) {
-        FileStorageManager.taskRuntimeBackendOwners.set(this.userDataRoot, remaining);
-      } else {
-        FileStorageManager.taskRuntimeBackendOwners.delete(this.userDataRoot);
-        if (FileStorageManager.taskRuntimeBackends.get(this.userDataRoot) === taskBackend) {
-          FileStorageManager.taskRuntimeBackends.delete(this.userDataRoot);
-        }
-        await taskBackend.close();
       }
     }
   }
