@@ -6130,6 +6130,7 @@ async function prepareManagedMacFastPayload({
     );
     const sqliteRuntimeFiles = [
       'sqlite-storage-worker.cjs',
+      'sqlite-storage-request-scope.cjs',
       'sqlite-task-list-index.cjs',
       'sqlite-task-discovery-index.cjs',
       'sqlite-storage-revisions.cjs',

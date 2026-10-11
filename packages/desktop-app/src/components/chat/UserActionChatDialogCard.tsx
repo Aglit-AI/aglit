@@ -24,15 +24,15 @@ export function UserActionChatDialogCard({
       aria-live="polite"
       aria-atomic="true"
       data-testid={testId}
-      className="chat-message-agent-bubble chat-message-font flex min-h-[72px] w-full max-w-[720px] items-center gap-3 rounded-3xl border px-4 py-3 !border-black !bg-black !text-white"
+      className="chat-message-agent-bubble chat-message-font flex min-h-12 w-full max-w-[720px] items-center gap-2 rounded-xl border px-3 py-1.5 !border-black !bg-black !text-white"
     >
       <div className="min-w-0 flex-1 break-words">
-        <p className="text-sm font-semibold text-white">{title}</p>
-        {description ? <p className="mt-0.5 text-xs text-neutral-300">{description}</p> : null}
+        <p className="text-[11px] leading-4 font-semibold text-white">{title}</p>
+        {description ? <p className="mt-0.5 text-[10px] leading-[14px] text-neutral-300">{description}</p> : null}
       </div>
       <button
         type="button"
-        className="chat-dialog-action-theme ml-auto min-h-8 shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold !border-white !bg-white !text-black hover:!bg-neutral-200"
+        className="chat-dialog-action-theme ml-auto min-h-8 shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold !border-white !bg-white !text-black hover:!bg-neutral-200"
         data-testid={reviewTestId}
         onClick={onReview}
       >
