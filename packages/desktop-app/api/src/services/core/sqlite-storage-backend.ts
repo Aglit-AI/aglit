@@ -392,7 +392,8 @@ export class SqliteStorageBackend {
       return Promise.reject(new Error('SQLite storage backend is closed'));
     }
     const isRead = operation === 'get' || operation === 'list' || operation === 'entries';
-    const useReader = ['get', 'list', 'entries', 'health', 'task-list', 'task-discovery'].includes(operation);
+    const useReader = ['get', 'list', 'entries', 'health', 'task-list', 'task-discovery',
+      'task-capacity', 'get-readonly', 'entries-readonly'].includes(operation);
     const storageWrite = operation === 'put' || operation === 'delete' ||
       (operation === 'task-runtime' && payload.action === 'task.advance-next-run');
     const writeNamespace = operation === 'task-runtime' && storageWrite
