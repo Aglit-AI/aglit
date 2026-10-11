@@ -155,7 +155,7 @@ export function useRestoredDockChatState(
                       chat.agentId,
                       { includeMessages: false, includeToolExecutions: false },
                       chat.deviceId,
-                      { revalidateAuthorization: true }
+                      { revalidateAuthorization: true, timeoutMs: 15_000 }
                     )
             );
             if (cancelled || accountRef.current !== accountScopeKey) return;

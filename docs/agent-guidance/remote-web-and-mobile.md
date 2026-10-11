@@ -172,6 +172,11 @@ scope. Unknown-account v3 transcripts are rehydrated from the authenticated owne
 adopted into a new account. A matching session ID never authorizes retargeting an older descriptor
 or cache entry. Authorized-scope filtering and authenticated owner validation remain required.
 
+Saved-window authorization and dock history hydration each use a fifteen-second scoped
+read budget, including authentication. A stalled device must release its shared queue slot
+so another device's windows can load. Timeouts preserve saved descriptors, deny unverified
+history, and use the existing hydration retry/error controls.
+
 ## Recent-chat request controls
 
 In remote recent chats, the yellow warning control beside Filters opens the shared pending-requests dialog, with Clarifications first and Tool approvals second. Request inventory uses the authorized original-chat API and remains independent of recent-chat filters. Keep nested dialogs above their parent menu through the shared overlay layer context. Filters remain an anchored popover on mobile and render above the island controls; track anchor and panel resizing as well as viewport movement.

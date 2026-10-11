@@ -357,7 +357,10 @@ const MiniChat = memo(function MiniChat({
             toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
             toolExecutionOffset: 0,
           },
-          chat.deviceId
+          chat.deviceId,
+          // Bound both authentication and history reads so an unavailable device
+          // cannot occupy a shared hydration slot indefinitely.
+          { revalidateAuthorization: true, timeoutMs: 15_000 }
         )
       )
       .then(result => {
