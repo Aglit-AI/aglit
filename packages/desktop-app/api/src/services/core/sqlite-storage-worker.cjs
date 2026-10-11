@@ -90,7 +90,11 @@ function createStorageRequestQueue(
 
   return message => {
     const read =
-      ['get', 'list', 'entries', 'health', 'task-discovery', 'task-capacity', 'get-readonly', 'entries-readonly'].includes(message.operation) ||
+      // task-list only reads/rebuilds this connection's TEMP snapshot index. It
+      // never mutates the shared database, so a locked durable writer must not
+      // block board pages or a cold snapshot. Its own scope still orders pages
+      // behind earlier snapshot replacements.
+      ['get', 'list', 'entries', 'health', 'task-list', 'task-discovery', 'task-capacity', 'get-readonly', 'entries-readonly'].includes(message.operation) ||
       // These actions only read durable runtime tables. Keep them behind earlier
       // runtime requests, but not an unrelated namespace's blocked writer. Do not
       // include projection reads of storage_entries: those have different scopes.
@@ -560,25 +564,27 @@ const acquireRuntimeLease = runTransaction((resourceKey, ownerId, runId, now, ex
   return { resourceKey, ownerId, runId: runId || null, expiresAt };
 });
 
-const claimRuntimeRun = runTransaction((ownerId, now, expiresAt) => {
-  const row = database
-    .prepare(
-      `
-      SELECT * FROM task_runtime_runs
-      WHERE state = 'waiting' AND available_at <= ?
-        AND (
-          resource_key IS NULL OR NOT EXISTS (
-            SELECT 1 FROM task_runtime_leases lease
-            WHERE lease.resource_key = task_runtime_runs.resource_key
-              AND lease.expires_at > ?
-          )
-        )
-      ORDER BY priority ASC, available_at ASC, enqueued_at ASC, rowid ASC
-      LIMIT 1
-    `
+// Idle scheduler ticks must not acquire the shared WAL writer lock. Probe outside a
+// transaction, then repeat the selection inside BEGIN IMMEDIATE before claiming:
+// another generation can claim or lease the candidate between those two reads.
+const selectClaimableRun = database.prepare(`
+  SELECT id FROM task_runtime_runs
+  WHERE state = 'waiting' AND available_at <= ?
+    AND (
+      resource_key IS NULL OR NOT EXISTS (
+        SELECT 1 FROM task_runtime_leases lease
+        WHERE lease.resource_key = task_runtime_runs.resource_key
+          AND lease.expires_at > ?
+      )
     )
-    .get(now, now);
-  if (!row) return null;
+  ORDER BY priority ASC, available_at ASC, enqueued_at ASC, rowid ASC
+  LIMIT 1
+`);
+
+const claimRuntimeRun = runTransaction((ownerId, now, expiresAt) => {
+  const candidate = selectClaimableRun.get(now, now);
+  if (!candidate) return null;
+  const row = database.prepare('SELECT * FROM task_runtime_runs WHERE id = ?').get(candidate.id);
   if (row.resource_key) {
     database
       .prepare(
@@ -791,6 +797,7 @@ function executeTaskRuntime(action, payload) {
     })();
   }
   if (action === 'run.claim') {
+    if (!selectClaimableRun.get(now, now)) return null;
     return claimRuntimeRun(String(payload.ownerId), now, Number(payload.expiresAt));
   }
   if (action === 'run.claim-id') {
@@ -1252,6 +1259,14 @@ function executeTaskRuntime(action, payload) {
     return Number(result.changes) > 0;
   }
   if (action === 'run.recover-expired') {
+    // UPDATE still takes a writer lock when it matches zero rows. Skip the idle
+    // sweep using a WAL read; keep the predicate on UPDATE for cross-runtime races.
+    const expired = database.prepare(`
+      SELECT 1 FROM task_runtime_runs
+      WHERE state IN ('starting', 'running')
+        AND lease_expires_at IS NOT NULL AND lease_expires_at <= ? LIMIT 1
+    `).get(now);
+    if (!expired) return 0;
     const result = database
       .prepare(
         `
