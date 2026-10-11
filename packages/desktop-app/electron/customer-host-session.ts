@@ -10,7 +10,7 @@ import {
   type CustomerHostPrincipal,
 } from '../api/src/services/user/customer-host-session-service';
 import { readCustomerHostOwner } from '../api/src/services/user/customer-host-owner';
-import { readNativePhysicalHost } from '../api/src/services/user/local-host-hardware';
+import { readNativePhysicalHost, readNativePhysicalHostBinding } from '../api/src/services/user/local-host-hardware';
 import { LocalHostTargetError } from '../api/src/standalone/local-host-shell-target';
 import { createLocalHostWindowControl } from '../api/src/standalone/local-host-shell-window-control';
 import {
@@ -92,6 +92,7 @@ export function mountCustomerHostSession(deps: {
     .digest('hex');
   let archive: { signature: string; hash: Promise<string> } | undefined;
   let physicalHost: ReturnType<typeof readNativePhysicalHost> | undefined;
+  let physicalBinding: ReturnType<typeof readNativePhysicalHostBinding> | undefined;
   const readHost = () => (physicalHost ??= readNativePhysicalHost());
   const windows = new Map<
     number,
@@ -138,7 +139,7 @@ export function mountCustomerHostSession(deps: {
   const service = new CustomerHostSessionService({
     binding: async () => {
       assertCustomerRuntime();
-      const host = await readHost();
+      await readHost();
       const archivePath = path.join(process.resourcesPath, 'app.asar');
       const stat = await nativeFs.promises.stat(archivePath);
       const signature = [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
@@ -162,11 +163,7 @@ export function mountCustomerHostSession(deps: {
       if ([after.dev, after.ino, after.size, after.mtimeMs, after.ctimeMs].join(':') !== signature)
         throw new LocalHostTargetError(403, 'installed_archive_changed_restart_required');
       return {
-        hostBinding:
-          'customer-mac:' +
-          createHash('sha256')
-            .update(app.getPath('userData') + ':' + host.hardwareModel)
-            .digest('hex'),
+        hostBinding: await (physicalBinding ??= readNativePhysicalHostBinding(app.getPath('userData'))),
         buildSha256,
         configSha256,
       };
