@@ -80,6 +80,6 @@ paths:
         '401':
           description: Runtime-local SDK credential missing or invalid.
         '409':
-          description: Promotion conflict or requested serving/cleanup gate unverified; inspect authenticated exact generation state.
+          description: Promotion conflict, runtime_generation_capacity while two runtime processes remain live, or requested serving/cleanup gate unverified; inspect authenticated exact generation state and let existing work drain before retrying.
         '500':
           description: Promotion failed; inspect preserved active generation.
