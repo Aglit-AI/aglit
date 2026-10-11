@@ -93,6 +93,16 @@ function prepareSharedReleasePayload(options) {
     if (build.gitCommit !== options.source || build.dirty !== false || !/^[a-f0-9]{64}$/.test(build.fingerprint || '')) {
       throw new Error('Shared Mac app must be a clean build of the reviewed source commit');
     }
+    const nativeRoot = path.join(app, 'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app');
+    for (const relativePath of ['bin/screen-capture-helper', 'bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper']) {
+      const entries = Array.isArray(build.files) ? build.files.filter(file => file.path === relativePath) : [];
+      const filename = path.join(nativeRoot, relativePath);
+      const stat = fs.lstatSync(filename);
+      if (entries.length !== 1 || !stat.isFile() || stat.isSymbolicLink() ||
+          entries[0].bytes !== stat.size || entries[0].sha256 !== hashFile(filename)) {
+        throw new Error(`Shared Mac native provenance mismatch: ${relativePath}`);
+      }
+    }
     return { payload: { sourceApp: app, mode: 'full', extraArgs: ['--no-sign'] }, dispose };
   } catch (error) { dispose(); throw error; }
 }
