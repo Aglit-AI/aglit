@@ -41,11 +41,30 @@ function Copy-DirectoryContents {
       $childDestination = Join-Path $Destination $_.Name
       New-Item -ItemType Directory -Path $childDestination -Force | Out-Null
       $copyLog = Join-Path $env:TEMP ('aglit-host-copy-' + [guid]::NewGuid().ToString('N') + '.log')
-      & robocopy $_.FullName $childDestination /E /XJ /R:2 /W:1 /NFL /NDL /NJH /NJS /NP "/LOG:$copyLog" | Out-Null
+      $copyArgs = @($_.FullName, $childDestination, '/E', '/XJ', '/R:2', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', "/LOG:$copyLog")
+      $matchingNodeHash = $null
+      if ($_.Name -ceq 'resources') {
+        # The managed signer can hold this executable open. Preserve it only
+        # when its bytes already match the verified full native payload.
+        $relativeNode = 'app.asar.unpacked\dist-electron\runtime\node.exe'
+        $sourceNode = Join-Path $_.FullName $relativeNode
+        $targetNode = Join-Path $childDestination $relativeNode
+        if ((Test-Path -LiteralPath $sourceNode -PathType Leaf) -and (Test-Path -LiteralPath $targetNode -PathType Leaf)) {
+          $sourceNodeHash = (Get-FileHash -LiteralPath $sourceNode -Algorithm SHA256).Hash
+          if ($sourceNodeHash -ceq (Get-FileHash -LiteralPath $targetNode -Algorithm SHA256).Hash) {
+            $matchingNodeHash = $sourceNodeHash
+            $copyArgs += @('/XF', $sourceNode)
+          }
+        }
+      }
+      & robocopy @copyArgs | Out-Null
       $copyExit = $LASTEXITCODE
       if ($copyExit -lt 0 -or $copyExit -gt 7) {
         $copyDetail = (Get-Content -LiteralPath $copyLog -Tail 12 -ErrorAction SilentlyContinue) -join "`n"
         throw "robocopy failed copying $($_.FullName) to $childDestination with exit code $copyExit. Copy log: $copyLog`n$copyDetail"
+      }
+      if ($matchingNodeHash -and (Get-FileHash -LiteralPath $targetNode -Algorithm SHA256).Hash -cne $matchingNodeHash) {
+        throw 'Preserved native Node bytes changed during installation.'
       }
       Remove-Item -LiteralPath $copyLog -Force -ErrorAction SilentlyContinue
     } else {
