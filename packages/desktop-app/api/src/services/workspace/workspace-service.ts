@@ -2298,9 +2298,11 @@ export async function listPackageReferences(
     mergedById.set(bundled.id, bundled);
   }
 
-  return Array.from(mergedById.values()).sort(
-    (a, b) => parseReferenceRecency(b) - parseReferenceRecency(a)
-  );
+  // Stored imports must obey the same managed assignment as bundled packages.
+  // Otherwise every agent/task read can hydrate unrelated historical workspaces.
+  return Array.from(mergedById.values())
+    .filter(isReferenceAllowedByManagedWorkspaceScope)
+    .sort((a, b) => parseReferenceRecency(b) - parseReferenceRecency(a));
 }
 
 /**

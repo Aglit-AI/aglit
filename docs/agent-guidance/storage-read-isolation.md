@@ -37,3 +37,9 @@ await the final result when resolved tool metadata declares the action read-only
 They cannot resolve a deferred receipt through the session-file wait contract.
 Use a 25-second execution ceiling, retaining any shorter configured timeout;
 authorization, input validation, and approval checks still precede execution.
+
+Apply the configured managed-workspace scope after merging bundled and stored
+references. Stored imports cannot widen that scope; otherwise agent/chat and
+task reads hydrate every historical local package despite a single assigned
+workspace. Unmanaged runtimes and managed runtimes without an explicit scope
+retain their existing reference selection behavior.
