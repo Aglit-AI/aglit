@@ -170,9 +170,13 @@ const resolveStorageWorkerPath = (): string => {
 
 export class SqliteStorageBackend {
   private readonly worker: Worker;
-  private reader: Worker | null = null;
-  private readerReady: Promise<void> | null = null;
-  private readerReadyReject: ((error: Error) => void) | null = null;
+  // Keep tiny indexed lookups available while the bulk reader hydrates catalogues.
+  // Both lanes are read-only; all durable mutations still use the single writer.
+  private readonly readers = new Map<'point' | 'bulk', {
+    worker: Worker;
+    ready: Promise<void>;
+    reject: (error: Error) => void;
+  }>();
   private readonly scopeRequests = new Map<string, Promise<void>>();
   private mutations: Promise<void> = Promise.resolve();
   private readonly diagnostics = createBackendDiagnostics({
@@ -255,39 +259,40 @@ export class SqliteStorageBackend {
     });
   }
 
-  private async getReadWorker(): Promise<Worker> {
+  private async getReadWorker(lane: 'point' | 'bulk'): Promise<Worker> {
     if (this.closed || this.failure) throw this.failure ?? new Error('SQLite storage backend is closed');
-    if (!this.readerReady) {
-      this.readerReady = new Promise<void>((resolve, reject) => {
-        this.readerReadyReject = reject;
-        const betterSqlitePath = resolveBetterSqlitePath();
-        const reader = new Worker(resolveStorageWorkerPath(), {
-          workerData: {
-            databasePath: this.databasePath,
-            betterSqlitePath,
-            betterSqliteNativePath: resolveBetterSqliteNativePath(betterSqlitePath),
-            readOnly: true,
-          },
-        });
-        this.reader = reader;
-        reader.unref();
+    let state = this.readers.get(lane);
+    if (!state) {
+      const betterSqlitePath = resolveBetterSqlitePath();
+      const reader = new Worker(resolveStorageWorkerPath(), {
+        workerData: {
+          databasePath: this.databasePath,
+          betterSqlitePath,
+          betterSqliteNativePath: resolveBetterSqliteNativePath(betterSqlitePath),
+          readOnly: true,
+        },
+      });
+      let rejectReady!: (error: Error) => void;
+      const ready = new Promise<void>((resolve, reject) => {
+        rejectReady = reject;
         reader.on('message', (response: WorkerResponse) => {
-          if (response.ready) { this.readerReadyReject = null; resolve(); }
+          if (response.ready) resolve();
           else this.handleResponse(response);
         });
-        reader.on('error', error => { reject(error); this.fail(error); });
-        reader.on('exit', code => {
-          if (!this.closed) {
-            const error = new Error(`SQLite read worker exited with code ${code}`);
-            reject(error);
-            this.fail(error);
-          }
-        });
+      });
+      // Worker failure may precede the caller awaiting startup.
+      void ready.catch(() => undefined);
+      state = { worker: reader, ready, reject: rejectReady };
+      this.readers.set(lane, state);
+      reader.unref();
+      reader.on('error', error => this.fail(error));
+      reader.on('exit', code => {
+        if (!this.closed) this.fail(new Error(`SQLite ${lane} read worker exited with code ${code}`));
       });
     }
-    await this.readerReady;
+    await state.ready;
     if (this.closed || this.failure) throw this.failure ?? new Error('SQLite storage backend is closed');
-    return this.reader!;
+    return state.worker;
   }
 
   async get<T>(namespace: string, key: string): Promise<T | null> {
@@ -371,7 +376,7 @@ export class SqliteStorageBackend {
     const error = new Error('SQLite storage backend is closed');
     this.failure = error;
     this.readyReject(error);
-    this.readerReadyReject?.(error);
+    for (const reader of this.readers.values()) reader.reject(error);
     for (const request of this.pending.values()) request.reject(error);
     this.pending.clear();
     this.reads.clear();
@@ -379,8 +384,10 @@ export class SqliteStorageBackend {
     this.changeWatches.clear();
     this.scopeRequests.clear();
     this.worker.removeAllListeners();
-    this.reader?.removeAllListeners();
-    await Promise.all([this.worker.terminate(), this.reader?.terminate()]);
+    const readers = [...this.readers.values()];
+    this.readers.clear();
+    for (const reader of readers) reader.worker.removeAllListeners();
+    await Promise.all([this.worker.terminate(), ...readers.map(reader => reader.worker.terminate())]);
   }
 
   private request(
@@ -420,7 +427,8 @@ export class SqliteStorageBackend {
       precedingRequest,
       read ? undefined : this.mutations,
     ]).then(async () => {
-      const target = useReader ? await this.getReadWorker() : this.worker;
+      const pointRead = operation === 'get' || operation === 'get-readonly' || operation === 'health';
+      const target = useReader ? await this.getReadWorker(pointRead ? 'point' : 'bulk') : this.worker;
       if (this.closed || this.failure) throw this.failure ?? new Error('SQLite storage backend is closed');
       return new Promise((resolve, reject) => {
           if (this.failure) {
@@ -514,7 +522,7 @@ export class SqliteStorageBackend {
     if (this.failure) return;
     this.failure = error;
     this.readyReject(error);
-    this.readerReadyReject?.(error);
+    for (const reader of this.readers.values()) reader.reject(error);
     for (const request of this.pending.values()) request.reject(error);
     this.pending.clear();
     this.reads.clear();

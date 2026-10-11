@@ -9,3 +9,9 @@ Validated authentication no longer awaits persistence of IP, user-agent and last
 Validation: CJS and TypeScript syntax checks; read-only worker queried the affected live settings record in 169 ms including startup, with no record contents exposed. Release acceptance requires agent and task-board reads, authenticated routing, a completed chat reply, and a stable serving generation.
 
 Capacity reads use the same read-only worker, including their existing restricted workspace/OAuth selectors. The shared capacity reader preserves exact/alias/runtime snapshot transactions and input validation; only the mutation worker installs its existing indexes. Live read-only verification returned 39 workspace references in 93 ms and one task capacity selector in 341 ms.
+
+Point lookups (`get`, `get-readonly`, and health) use a second bounded read-only
+connection, separate from bulk list/discovery/capacity queries. This prevents a
+catalogue read from blocking request-admission settings. Namespace ordering and
+the single durable writer remain shared across both lanes; later reads still
+wait for preceding writes in their scope. Both read workers terminate on close.
