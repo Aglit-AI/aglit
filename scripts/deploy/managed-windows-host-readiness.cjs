@@ -161,8 +161,19 @@ async function nativeComponents(resourcesRoot, baselineRoot) {
     fail('native_components_not_ready', `Bundled runtime must pass the physical-coordinate input helper, SQLite, and ConPTY probes. Check the payload/native baseline and Microsoft-signed VC++ x64 runtime: ${String(error?.message || error).slice(0, 800)}`);
   }
 }
+function healthySupervisorOrigin(body, generationId, deviceId) {
+  const health = body?.generationHealth;
+  let alias;
+  try { alias = new URL(body?.cloudflareTunnel?.publicAliasUrl); } catch { return false; }
+  return body?.server === 'deploy-supervisor' && body.status === 'ok' && body.runtimeReady === true &&
+    body.activeGenerationId === generationId && health?.ok === true && health.mainOk === true && health.remoteOk === true &&
+    health.mainGenerationId === generationId && health.remoteGenerationId === generationId &&
+    alias.protocol === 'https:' && !alias.username && !alias.password && !alias.port &&
+    alias.hostname === `${deviceId}-api.aglit.ai` && alias.pathname === '/remote-access/api/health';
+}
 async function runtime(resourcesRoot, config) {
   const checks = [];
+  let verifiedGenerationId = null;
   async function check(name, fn) {
     try { await fn(); checks.push({ name, status: 'passed' }); }
     catch (error) { checks.push({ name, status: 'blocked', code: error.code || 'not_ready', message: error.message }); }
@@ -187,8 +198,24 @@ async function runtime(resourcesRoot, config) {
   });
   await check('local-runtime', async () => {
     const { response, body } = await request('http://127.0.0.1:49118/remote-access/api/health');
-    if (!response.ok || body?.status !== 'ok' || body.runtime?.deviceId !== config.deviceId || body.runtime?.managedDevice !== true)
+    if (!response.ok || body?.status !== 'ok')
       fail('runtime_identity_mismatch', 'Remote API is unhealthy or belongs to another device.');
+    if (body.server === 'deploy-supervisor') {
+      const sdk = require(path.join(resourcesRoot, 'app.asar.unpacked', 'node_modules', '@aglit-ai', 'sdk'));
+      const status = await sdk.callLocalSdkIpc({ method: 'GET', path: '/__aglit/deploy/status' }, { timeoutMs: 10000 });
+      const supervisor = status.supervisor ?? status;
+      const id = supervisor.activeGenerationId;
+      const active = supervisor.generations?.[id];
+      if (!id || active?.status !== 'ready' || !Number.isInteger(active.remotePort) || active.remotePort < 1 || active.remotePort > 65535 ||
+          !healthySupervisorOrigin(body, id, config.deviceId))
+        fail('runtime_identity_mismatch', 'Stable controller does not match its authenticated active generation.');
+      const direct = await request(`http://127.0.0.1:${active.remotePort}/remote-access/api/health`);
+      if (!direct.response.ok || direct.body?.status !== 'ok' || direct.body.runtime?.deviceId !== config.deviceId || direct.body.runtime?.managedDevice !== true)
+        fail('runtime_identity_mismatch', 'Authenticated active generation does not serve the registered device.');
+      verifiedGenerationId = id;
+    } else if (body.runtime?.deviceId !== config.deviceId || body.runtime?.managedDevice !== true) {
+      fail('runtime_identity_mismatch', 'Remote API belongs to another device.');
+    }
   });
   await check('authenticated-gateway', async () => {
     const health = await request('http://127.0.0.1:49281/health');
@@ -207,7 +234,8 @@ async function runtime(resourcesRoot, config) {
   await check('public-tunnel', async () => {
     const { response, body } = await request(`https://${config.deviceId}-api.aglit.ai/remote-access/api/health`);
     const actual = body?.upstreamHealth ?? body;
-    if (!response.ok || actual?.status !== 'ok' || actual.runtime?.deviceId !== config.deviceId)
+    const controllerMatches = verifiedGenerationId && healthySupervisorOrigin(actual, verifiedGenerationId, config.deviceId);
+    if (!response.ok || actual?.status !== 'ok' || (!controllerMatches && actual.runtime?.deviceId !== config.deviceId))
       fail('public_tunnel_not_ready', `Public alias did not verify the expected device (HTTP ${response.status}). Check tunnel-token authentication and the existing connector logs.`);
   });
   await check('chrome-extension', async () => {
