@@ -27,7 +27,7 @@ export function buildTeamWelcomeEmail(
       ? 'https://console.aglit.app/'
       : 'https://console.aglit.ai/';
   const acceptUrl = new URL(
-    '/?team_invite=' + encodeURIComponent(team.teamId),
+    '/invitations/' + encodeURIComponent(team.teamId),
     appOrigin
   ).toString();
   const html = renderAglitTaskEmail(markdown, {

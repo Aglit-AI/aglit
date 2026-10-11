@@ -1,3 +1,4 @@
+import { parseTeamInvitationUrl } from '@aglit-ai/types';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -297,7 +298,7 @@ export default function App(props: AppProps = {}) {
   ) {
     return <HostedLoginHandoff />;
   }
-  const inviteTeamId = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('team_invite') : null;
+  const inviteTeamId = typeof window !== 'undefined' ? parseTeamInvitationUrl(window.location.href) : null;
   if (isHostedBrowser && inviteTeamId && /^[a-z0-9-]{1,80}$/.test(inviteTeamId)) return <TeamInvitationPage teamId={inviteTeamId} />;
   if (props.remoteScoped || isRemoteScopedRouteLocation() || isHostedBrowser) {
     return <RemoteScopedApp />;

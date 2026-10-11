@@ -1,0 +1,64 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { app, safeStorage } from 'electron';
+import { PROVIDER_MODELS } from '@aglit-ai/types';
+import { LocalAccountVault } from '../../model-proxy-service/src/local-account-vault';
+import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
+import { createLocalModelAccountsRouter, LocalProviderLoginOwnershipError, publicLocalModelAccountReference } from '../api/src/routers/local-model-accounts-router';
+import { LocalAccountKeyStore } from './local-account-key-store';
+import { LocalProviderLoginCustody } from './local-provider-login-custody';
+
+/** Customer main-process composition. HTTP callers never receive keys or login completion. */
+export function mountCustomerLocalAccounts(storageManager: FileStorageManager, assertRuntime: () => void) {
+  let vault: LocalAccountVault | undefined;
+  let logins: LocalProviderLoginCustody | undefined;
+  let key: Buffer | undefined;
+  let closed = false;
+  const ensure = () => {
+    assertRuntime();
+    if (closed || !app.isReady()) throw new Error('Protected customer accounts unavailable');
+    if (vault && logins) return { vault, logins };
+    const root = path.join(app.getPath('userData'), 'protected-local-accounts');
+    const keyStore = new LocalAccountKeyStore(root, safeStorage);
+    let fresh = false;
+    try {
+      // Creating this exact directory is the first-run creation decision. An existing
+      // directory must already have its original key; never regenerate a lost key.
+      try { fs.mkdirSync(root, { mode: 0o700 }); fresh = true; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+      key = fresh ? keyStore.create() : keyStore.load();
+      const nextVault = new LocalAccountVault(path.join(root, 'accounts'), key, {
+        codex: PROVIDER_MODELS.codex.map(model => model.id),
+        grok: PROVIDER_MODELS.grok.map(model => model.id),
+      });
+      const nextLogins = new LocalProviderLoginCustody(keyStore, LocalProviderLoginOwnershipError);
+      vault = nextVault;
+      logins = nextLogins;
+      return { vault, logins };
+    } catch {
+      key?.fill(0);
+      key = undefined;
+      throw new Error('Protected customer accounts unavailable');
+    }
+  };
+  const router = createLocalModelAccountsRouter({
+    storageManager,
+    vault: {
+      list: ownerId => ensure().vault.list(ownerId),
+      enroll: (ownerId, provider, credential) => ensure().vault.enroll(ownerId, provider, credential),
+    },
+    logins: { consume: (ownerId, provider, loginSessionId) => ensure().logins.consume(ownerId, provider, loginSessionId) },
+  });
+  return {
+    router,
+    list: (ownerId: string) => ensure().vault.list(ownerId).map(publicLocalModelAccountReference),
+    dispose: () => {
+      closed = true;
+      logins?.dispose();
+      key?.fill(0);
+      key = undefined;
+      vault = undefined;
+      logins = undefined;
+    },
+  };
+}

@@ -904,7 +904,7 @@ ${mcpServers}`.trimStart();
     }
 
     const destAuth = path.join(sessionHome, 'auth.json');
-    const hostGrokHome = path.join(os.homedir(), '.grok');
+    const hostGrokHome = PathManager.getProviderHomes().grok.configDir;
     const appGrokHome = PathManager.getGrokHomeDir();
     const seedSources = [sessionHome, appGrokHome, hostGrokHome];
     const grokProxy = resolveGrokAglitProxyConfig(context?.env);

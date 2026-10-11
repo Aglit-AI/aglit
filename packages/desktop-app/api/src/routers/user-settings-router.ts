@@ -18,10 +18,12 @@ import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { oauthAuth, AuthenticatedRequest } from '../middleware/oauth-auth-middleware';
 import { standardRateLimit } from '../middleware/rate-limit-middleware';
 import { SystemSettingsService } from '../services/system-settings-service';
+import { customerHostPrincipal } from '../services/user/customer-host-owner';
+import { LocalHostTargetError } from '../standalone/local-host-shell-target';
+import type { LocalModelAccountReference } from './local-model-accounts-router';
 import {
   LocalGuestSetupError,
   readLocalGuestSetup,
-  requireLocalGuestPrincipal,
   saveLocalGuestSetup,
 } from '../services/user/local-guest-setup-service';
 
@@ -31,6 +33,7 @@ import {
 export interface UserSettingsRouterDependencies {
   userService: UserInformationService;
   storageManager: FileStorageManager;
+  localAccounts?: (ownerId: string) => readonly LocalModelAccountReference[];
 }
 
 /**
@@ -73,12 +76,14 @@ export function createUserSettingsRouter(
     authMiddleware,
     async (req: AuthenticatedRequest, res: Response) => {
       try {
-        const principal = requireLocalGuestPrincipal(req.userId, req.userEmail);
+        const principal = await customerHostPrincipal(storageManager, req);
         return res.json({
           success: true,
-          setup: await readLocalGuestSetup(storageManager, principal.userId),
+          setup: await readLocalGuestSetup(storageManager, principal.ownerId),
         });
       } catch (error) {
+        if (error instanceof LocalHostTargetError)
+          return res.status(error.status).json({ error: error.message });
         if (error instanceof LocalGuestSetupError)
           return res.status(error.status).json({ error: error.message });
         return res.status(500).json({ error: 'Could not read local guest setup' });
@@ -92,15 +97,25 @@ export function createUserSettingsRouter(
     authMiddleware,
     async (req: AuthenticatedRequest, res: Response) => {
       try {
-        const principal = requireLocalGuestPrincipal(req.userId, req.userEmail);
+        const principal = await customerHostPrincipal(storageManager, req);
         const setup = await saveLocalGuestSetup(
           storageManager,
-          principal.userId,
-          principal.userEmail,
-          req.body
+          principal.ownerId,
+          principal.ownerEmail,
+          req.body,
+          deps.localAccounts ? {
+            accounts: deps.localAccounts,
+            assertOwner: async () => {
+              const current = await customerHostPrincipal(storageManager, req);
+              if (current.oauthSessionId !== principal.oauthSessionId || current.ownerId !== principal.ownerId)
+                throw new LocalGuestSetupError('Customer login changed', 401);
+            },
+          } : undefined
         );
         return res.json({ success: true, setup });
       } catch (error) {
+        if (error instanceof LocalHostTargetError)
+          return res.status(error.status).json({ error: error.message });
         if (error instanceof LocalGuestSetupError)
           return res.status(error.status).json({ error: error.message });
         return res.status(500).json({ error: 'Could not save local guest setup' });

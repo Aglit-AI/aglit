@@ -16,6 +16,9 @@ export const mapUnmanagedDraftToLocalGuestInput = (
   options: { vmId?: string } = {}
 ): LocalGuestSetupInput => {
   const executionTarget = draft.executionTarget;
+  if (draft.provider !== 'codex' && draft.provider !== 'grok') {
+    throw new Error('Unsupported local provider');
+  }
   if (executionTarget === 'host' && options.vmId) {
     throw new Error('On-device setup cannot select a VM');
   }
@@ -26,6 +29,7 @@ export const mapUnmanagedDraftToLocalGuestInput = (
     ownerEmail: draft.ownerEmail,
     invitedEmails: draft.invitedEmails,
     provider: draft.provider,
+    providerAccountIds: [...draft.providerAccountIds],
     model: draft.model,
     systemPrompt: draft.systemPrompt,
     requestedSharedFolders: draft.sharedFolders,

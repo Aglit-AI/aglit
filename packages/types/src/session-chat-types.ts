@@ -185,6 +185,8 @@ type AttachmentIdentity = Partial<
  * Backend should populate this shape; UI should render from this shape directly.
  */
 export interface ToolPresentation {
+  /** Backend-selected visual body; diagnostics remain in the audited tool result. */
+  previewKind?: 'live_stream';
   /** Canonical tool identifier (for example: p1_browser, custom_web_google) */
   resolvedToolId: string;
   /** Human-friendly display label for the tool (for example: Google, Photos) */

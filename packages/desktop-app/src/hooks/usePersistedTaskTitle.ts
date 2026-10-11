@@ -1,4 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useLiveTaskChanges } from './internal/useLiveTaskChanges';
+import { useTaskQueryIdentity } from './useTaskQueryIdentity';
 
 import {
   isMissingTaskPresentation,
@@ -29,18 +31,23 @@ const usePersistedTaskPresentationQuery = ({
   });
   const normalizedAgentId = agentId?.trim() || '';
   const normalizedDeviceId = deviceId?.trim() || '';
+  const identity = useTaskQueryIdentity();
+  const queryClient = useQueryClient();
+  const queryKey = [
+    'tasks', 'display-title', lookupId, normalizedDeviceId, normalizedAgentId, identity.key,
+  ];
+  useLiveTaskChanges(
+    Boolean(lookupId) && identity.ready,
+    identity.key,
+    [{ deviceId: normalizedDeviceId, queryKey }],
+    queryClient
+  );
 
   return useQuery({
-    queryKey: [
-      'tasks',
-      'display-title',
-      lookupId,
-      normalizedDeviceId,
-      normalizedAgentId,
-    ],
-    enabled: Boolean(lookupId),
+    queryKey,
+    enabled: Boolean(lookupId) && identity.ready,
     staleTime: 30_000,
-    refetchInterval: 30_000,
+    refetchInterval: false,
     refetchIntervalInBackground: false,
     retry: 1,
     queryFn: async (): Promise<PersistedTaskPresentationMetadata> => {

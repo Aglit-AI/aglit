@@ -85,7 +85,9 @@ export function UnmanagedEmployeeSetup({
     );
     const offeredModels = new Set(option.models ?? []);
     return PROVIDER_MODELS[option.value]
-      .filter(model => registeredModels.has(model.id) && offeredModels.has(model.id))
+      .filter(model => registeredModels.has(model.id) && offeredModels.has(model.id) &&
+        selectedAccounts.filter(account => account.provider === option.value)
+          .every(account => account.models.includes(model.id)))
       .map(model => ({ provider: option.value, model: model.id, label: option.label }));
   });
   const defaultModel =
