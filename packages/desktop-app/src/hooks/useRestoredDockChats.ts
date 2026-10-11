@@ -31,6 +31,7 @@ export function useRestoredDockChatState(
   const [deviceQueues] = useState(() => new Map<string, IdentityBoundedQueue>());
   const deviceRequests = useRef(new Map<string, Promise<void>>());
   const generation = useRef(0);
+  const restorationInFlight = useRef(false);
   const checked = useRef({ account: accountScopeKey, epoch: 0, keys: new Set<string>() });
   const accountRef = useRef(accountScopeKey);
   const chatsRef = useRef(chats);
@@ -47,6 +48,9 @@ export function useRestoredDockChatState(
     const refresh = () => {
       // Focus is not a principal change. Keep already verified surfaces mounted while the
       // server rechecks them; a rejected read removes that identity as soon as it answers.
+      // Let the current batch finish: repeatedly changing foreground must not abort and
+      // restart otherwise healthy employee reads before they can authorize their chats.
+      if (restorationInFlight.current) return;
       setRefreshEpoch(epoch => epoch + 1);
     };
     const resetCredentials = (event: Event) => {
@@ -66,7 +70,8 @@ export function useRestoredDockChatState(
       verifiedRef.current = empty;
       setVerified(empty);
       setRestoredAccount(null);
-      refresh();
+      // Principal changes must interrupt the old batch even when focus refreshes coalesce.
+      setRefreshEpoch(epoch => epoch + 1);
     };
     const onVisible = () => {
       if (document.visibilityState === 'visible') refresh();
@@ -96,6 +101,7 @@ export function useRestoredDockChatState(
     let cancelled = false;
     const controller = new AbortController();
     const requestGeneration = ++generation.current;
+    restorationInFlight.current = true;
     const current = verifiedRef.current;
     const identities = new Set(chatsRef.current.map(miniChatIdentityKey));
     const keys = new Set(
@@ -212,9 +218,12 @@ export function useRestoredDockChatState(
         publish();
         setRestoredAccount(accountScopeKey);
       }
-    })();
+    })().finally(() => {
+      if (generation.current === requestGeneration) restorationInFlight.current = false;
+    });
     return () => {
       cancelled = true;
+      if (generation.current === requestGeneration) restorationInFlight.current = false;
       controller.abort();
     };
   }, [accountScopeKey, identityKey, scopeKey, refreshEpoch, deviceQueues, layoutRestoring]);
