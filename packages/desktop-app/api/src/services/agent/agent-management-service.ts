@@ -5832,7 +5832,20 @@ export class AgentManagementService {
       }
 
       // Non-streaming execution using typed method with agent-configured timeout
-      const toolTimeoutMs = this.resolveToolTimeoutMillis(agentConfig, toolName, args);
+      // Board UI reads have no persisted execution for wait/view_tool_result to resolve.
+      // Return their final value within a bounded request instead of a pending receipt.
+      // Read-only status comes from the resolved tool metadata, never caller claims.
+      const awaitUiReadResult =
+        userInitiated &&
+        _meta.source === 'user' &&
+        !persistToolExecutionRequested &&
+        (toolName === 'p1_employee' || toolName === 'p1_task') &&
+        operation === 'list' &&
+        this.resolveAutoExecuteSetting(tool?.isReadOnly, operation) === true;
+      const configuredToolTimeoutMs = this.resolveToolTimeoutMillis(agentConfig, toolName, args);
+      const toolTimeoutMs = awaitUiReadResult
+        ? Math.min(configuredToolTimeoutMs ?? 25_000, 25_000)
+        : configuredToolTimeoutMs;
       const toolTimeoutSeconds =
         toolTimeoutMs === null ? null : Math.max(1, Math.round(toolTimeoutMs / 1000));
       const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
@@ -6509,10 +6522,12 @@ export class AgentManagementService {
         this.unregisterActiveToolExecution(requestSessionId, toolExecutionId);
       });
 
-      const responseSoftTimeoutMs = this.resolveToolResponseSoftTimeoutMillis(toolName, args, {
-        userInitiated,
-        source: typeof _meta?.source === 'string' ? _meta.source : null,
-      });
+      const responseSoftTimeoutMs = awaitUiReadResult
+        ? null
+        : this.resolveToolResponseSoftTimeoutMillis(toolName, args, {
+            userInitiated,
+            source: typeof _meta?.source === 'string' ? _meta.source : null,
+          });
       let responseSoftTimeoutHandle: NodeJS.Timeout | null = null;
       let deferredRecoveryHandle: NodeJS.Timeout | null = null;
       let deferredRecoverySeconds: number | null = null;

@@ -31,3 +31,9 @@ small writes for 30 seconds, retaining failed/newer writes for retry. Credential
 revocation, challenge, key and expiry changes still await the canonical snapshot.
 Older generations retain compatibility with that snapshot; metadata may lag on
 old code until it is upgraded. No auth record migration or pruning is performed.
+
+Nonpersistent, user-initiated board list reads (`p1_employee` and `p1_task`)
+await the final result when resolved tool metadata declares the action read-only.
+They cannot resolve a deferred receipt through the session-file wait contract.
+Use a 25-second execution ceiling, retaining any shorter configured timeout;
+authorization, input validation, and approval checks still precede execution.
