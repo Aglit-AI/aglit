@@ -240,3 +240,10 @@ declaration files made the owned build checkout unclean. Those task-generated fi
 were preserved under its ignored release directory; the retry entered the standard
 guest-only rollout and resumable full-bundle transfer. Promotion and product
 acceptance remain pending.
+
+After Joe's hypervisor reboot request, its original tailnet endpoint remained
+offline and SSH timed out. The existing Google Remote Desktop account listed no
+Joe entry; its canonical Aglit viewer could not connect to an interactive desktop.
+The boot screen is therefore unobserved. Do not claim a VM was created, change
+registry targeting, substitute another host, or infer a boot failure from offline
+network state alone. Recovery on the same physical device is the immediate gate.
