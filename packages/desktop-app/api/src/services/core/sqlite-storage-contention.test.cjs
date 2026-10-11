@@ -7,9 +7,9 @@ const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 const { DatabaseSync } = require('node:sqlite');
 
-async function setup() {
+async function setup(sharedDatabasePath) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-storage-contention-'));
-  const databasePath = path.join(root, 'storage.sqlite');
+  const databasePath = sharedDatabasePath || path.join(root, 'storage.sqlite');
   const worker = new Worker(path.join(__dirname, 'sqlite-storage-worker.cjs'), {
     workerData: { databasePath },
   });
@@ -65,6 +65,41 @@ async function bounded(promise, ms = 1000) {
     clearTimeout(timer);
   }
 }
+
+test('task board pages and temporary snapshots remain available during an unrelated locked write', async () => {
+  const store = await setup();
+  let writer;
+  let locked = false;
+  try {
+    const tasks = [
+      { id: 'board-task', name: 'Visible task', status: 'active', createdAt: '2026-10-10T00:00:00Z' },
+    ];
+    const page = extra => store.request('task-list', '', { snapshot: 'board', query: { limit: 1 }, ...extra });
+    await page({ tasks });
+    await store.put('deploy', 'revision', 0);
+    writer = new DatabaseSync(store.databasePath);
+    writer.exec('BEGIN IMMEDIATE');
+    locked = true;
+    let writeFinished = false;
+    const write = store.put('deploy', 'revision', 1).then(() => { writeFinished = true; });
+    const cached = await bounded(page());
+    assert.equal(cached.page[0].id, 'board-task');
+    const missing = await bounded(page({ snapshot: 'new-board' }));
+    assert.equal(missing.missingSnapshot, true);
+    const fresh = await bounded(page({ snapshot: 'new-board', tasks }));
+    assert.equal(fresh.page[0].name, 'Visible task');
+    assert.equal(fresh.total, 1);
+    assert.equal(writeFinished, false);
+    writer.exec('COMMIT');
+    locked = false;
+    await write;
+    assert.equal(JSON.parse(await store.get('deploy', 'revision')), 1);
+  } finally {
+    if (locked) writer.exec('ROLLBACK');
+    writer?.close();
+    await store.close();
+  }
+});
 
 test('durable task reads bypass unrelated locked writes but observe earlier task mutations', async () => {
   const store = await setup();
@@ -220,5 +255,81 @@ test('a permanent lock fails within the recovery budget and releases queued same
     if (locked) writer.exec('ROLLBACK');
     writer?.close();
     await store.close();
+  }
+});
+
+
+test('idle claim and recovery polls complete while another generation holds the writer lock', async () => {
+  const store = await setup();
+  let writer;
+  try {
+    await store.request('health');
+    for (const [id, availableAt, resourceKey] of [
+      ['future', 300, null], ['leased', 100, 'occupied-device'],
+    ]) {
+      await store.request('task-runtime', '', {
+        action: 'run.enqueue', payload: {
+          id, taskId: id, triggerKind: 'manual', triggerKey: 'manual:' + id,
+          priority: 1, now: 100, availableAt, resourceKey,
+        },
+      });
+    }
+    await store.request('task-runtime', '', {
+      action: 'lease.acquire', payload: {
+        resourceKey: 'occupied-device', ownerId: 'busy-owner', now: 100, expiresAt: 200,
+      },
+    });
+    writer = new DatabaseSync(store.databasePath);
+    writer.exec('BEGIN IMMEDIATE');
+    const claim = store.request('task-runtime', '', {
+      action: 'run.claim', payload: { ownerId: 'idle-owner', now: 100, expiresAt: 200 },
+    });
+    const recovery = store.request('task-runtime', '', {
+      action: 'run.recover-expired', payload: { now: 100 },
+    });
+    assert.deepEqual(await bounded(Promise.all([claim, recovery])), [null, 0]);
+  } finally {
+    writer?.exec('ROLLBACK');
+    writer?.close();
+    await store.close();
+  }
+});
+
+test('overlapping generations still claim a waiting run exactly once after writer contention', async () => {
+  const first = await setup();
+  const second = await setup(first.databasePath);
+  let writer;
+  try {
+    await first.request('task-runtime', '', {
+      action: 'run.enqueue', payload: {
+        id: 'contended-run', taskId: 'contended-task', triggerKind: 'manual',
+        triggerKey: 'manual:contended', priority: 1, now: 100,
+      },
+    });
+    writer = new DatabaseSync(first.databasePath);
+    writer.exec('BEGIN IMMEDIATE');
+    const claims = [first, second].map((store, index) => store.request('task-runtime', '', {
+      action: 'run.claim', payload: { ownerId: 'owner-' + index, now: 100, expiresAt: 200 },
+    }));
+    await bounded(first.request('health'));
+    writer.exec('COMMIT');
+    const rows = await Promise.all(claims);
+    assert.equal(rows.filter(Boolean).length, 1);
+    assert.equal(rows.find(Boolean).id, 'contended-run');
+    assert.equal(rows.find(Boolean).state, 'starting');
+    assert.equal(rows.find(Boolean).attempt, 1);
+    writer.exec('BEGIN IMMEDIATE');
+    assert.equal(await bounded(first.request('task-runtime', '', {
+      action: 'run.recover-expired', payload: { now: 150 },
+    })), 0);
+    writer.exec('COMMIT');
+    assert.equal(await first.request('task-runtime', '', {
+      action: 'run.recover-expired', payload: { now: 201 },
+    }), 1);
+  } finally {
+    if (writer?.isTransaction) writer.exec('ROLLBACK');
+    writer?.close();
+    await second.close();
+    await first.close();
   }
 });
