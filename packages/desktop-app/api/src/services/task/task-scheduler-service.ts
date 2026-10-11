@@ -5809,62 +5809,70 @@ export class TaskSchedulerService {
     );
     for (const run of pausedRuns) {
       if (!(await this.canContinueAutomaticScheduling())) return;
-      // Pausing is durable before native shutdown. Do not satisfy its wait while
-      // the old provider is still recording its final tool response or exiting.
-      if (run.sessionId && residentSessions.has(run.sessionId)) continue;
-      const condition = run.waitCondition!;
-      const type = condition.type;
-      let satisfied = false;
-      if (type === 'resource_available') {
-        const resourceKey =
-          typeof condition.resource_key === 'string' ? condition.resource_key : run.resourceKey;
-        satisfied = Boolean(
-          resourceKey &&
-          resourceKey === run.resourceKey &&
-          (await this.durableRuntime.isLeaseAvailable(resourceKey))
-        );
-      } else if (type === 'task_completed' && typeof condition.task_id === 'string') {
-        const prerequisite = await this.taskService.getTask(condition.task_id);
-        satisfied = prerequisite?.status === 'completed';
-      } else if (
-        type === 'action_completed' &&
-        typeof condition.task_id === 'string' &&
-        typeof condition.action_id === 'string'
-      ) {
-        const prerequisiteRuns = await this.taskService.listTaskRuns(condition.task_id);
-        const matchingRun = prerequisiteRuns.find(
-          candidate => !condition.run_id || candidate.id === condition.run_id
-        );
-        const workflowContext = (
-          matchingRun?.actionSnapshot as
-            | { workflowContext?: { nodes?: Record<string, { status?: string }> } }
-            | undefined
-        )?.workflowContext;
-        satisfied = workflowContext?.nodes?.[condition.action_id]?.status === 'succeeded';
-      }
-      if (!satisfied) continue;
-      const task = await this.taskService.getTask(run.taskId);
-      if (!task || !(await this.resumeTaskRun(task, run.id, { deferTick: true }))) continue;
-      await this.durableRuntime.appendEvent({
-        runId: run.id,
-        type: 'run.resumed',
-        idempotencyKey: `${run.id}:resumed:${run.updatedAt}`,
-        payload: { condition },
-      });
-      if (task) {
-        void this.runTaskNow(task.id, {
-          triggerSource: 'manual',
-          runtime: {
-            runId: run.id,
-            ...(run.sessionId ? { sessionId: run.sessionId } : {}),
-          },
-        }).catch(error => {
-          appendTaskSchedulerDebugLog('run.resume.launch_failed', {
-            taskId: task.id,
-            runId: run.id,
-            sessionId: run.sessionId,
-            error: error instanceof Error ? error.message : String(error),
+      try {
+        // Pausing is durable before native shutdown. Do not satisfy its wait while
+        // the old provider is still recording its final tool response or exiting.
+        if (run.sessionId && residentSessions.has(run.sessionId)) continue;
+        const condition = run.waitCondition!;
+        const type = condition.type;
+        let satisfied = false;
+        if (type === 'resource_available') {
+          const resourceKey =
+            typeof condition.resource_key === 'string' ? condition.resource_key : run.resourceKey;
+          satisfied = Boolean(
+            resourceKey &&
+            resourceKey === run.resourceKey &&
+            (await this.durableRuntime.isLeaseAvailable(resourceKey))
+          );
+        } else if (type === 'task_completed' && typeof condition.task_id === 'string') {
+          const prerequisite = await this.taskService.getTaskForLifecycle(condition.task_id);
+          satisfied = prerequisite?.status === 'completed';
+        } else if (
+          type === 'action_completed' &&
+          typeof condition.task_id === 'string' &&
+          typeof condition.action_id === 'string'
+        ) {
+          const prerequisiteRuns = await this.taskService.listTaskRuns(condition.task_id);
+          const matchingRun = prerequisiteRuns.find(
+            candidate => !condition.run_id || candidate.id === condition.run_id
+          );
+          const workflowContext = (
+            matchingRun?.actionSnapshot as
+              | { workflowContext?: { nodes?: Record<string, { status?: string }> } }
+              | undefined
+          )?.workflowContext;
+          satisfied = workflowContext?.nodes?.[condition.action_id]?.status === 'succeeded';
+        }
+        if (!satisfied) continue;
+        const task = await this.taskService.getTaskForExecution(run.taskId);
+        if (!task || !(await this.resumeTaskRun(task, run.id, { deferTick: true }))) continue;
+        await this.durableRuntime.appendEvent({
+          runId: run.id,
+          type: 'run.resumed',
+          idempotencyKey: `${run.id}:resumed:${run.updatedAt}`,
+          payload: { condition },
+        });
+        if (task) {
+          void this.runTaskNow(task.id, {
+            triggerSource: 'manual',
+            runtime: {
+              runId: run.id,
+              ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+            },
+          }).catch(error => {
+            appendTaskSchedulerDebugLog('run.resume.launch_failed', {
+              taskId: task.id,
+              runId: run.id,
+              sessionId: run.sessionId,
+              error: error instanceof Error ? error.message : String(error),
+            });
           });
+        }
+      } catch (error) {
+        appendTaskSchedulerDebugLog('run.wait_condition_failed', {
+          taskId: run.taskId,
+          runId: run.id,
+          error: error instanceof Error ? error.message : String(error),
         });
       }
     }
