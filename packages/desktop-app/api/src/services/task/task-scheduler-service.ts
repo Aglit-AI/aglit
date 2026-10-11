@@ -4180,7 +4180,7 @@ export class TaskSchedulerService {
           !(await this.isManagedProviderProcessAlive(owner.pid)) ||
           !(await this.isNonZombieProcessAlive(persistedOwner.ownerProcessPid))) return false;
       const [currentTask, currentRun] = await Promise.all([
-        this.taskService.getTask(task.id), this.durableRuntime.get(run.id),
+        this.taskService.getTaskForLifecycle(task.id), this.durableRuntime.get(run.id),
       ]);
       if (!(await readBoundConfig())) return false;
       const currentOwner = activeOwner();
@@ -6131,7 +6131,17 @@ export class TaskSchedulerService {
       // task terminal while this scheduler pass is still waiting on other candidates. Re-read the
       // canonical task at the launch boundary so a stale P0 snapshot cannot start a second run
       // immediately after the durable single-flight owner is released.
-      const launchTask = await this.taskService.getTask(task.id);
+      let launchTask: Task | null;
+      try {
+        launchTask = await this.taskService.getTaskForExecution(task.id);
+      } catch (error) {
+        dueCandidates[dueCandidates.length - 1].reason = 'task_lookup_failed';
+        appendTaskSchedulerDebugLog('task.launch.lookup_failed', {
+          taskId: task.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        continue;
+      }
       if (!launchTask || isTaskTerminalForAutomaticScheduling(launchTask)) {
         dueCandidates[dueCandidates.length - 1].reason = 'terminal_status_refresh';
         if (launchTask?.nextRunAt) {
@@ -6698,7 +6708,7 @@ export class TaskSchedulerService {
         } else if (triggerSource === 'time' && durableRun.state === 'succeeded') {
           // The completed row has already consumed this recurring occurrence. Advance the
           // still-overdue canonical cursor without replaying it or overwriting a new hold/schedule.
-          const currentTask = await this.taskService.getTask(task.id);
+          const currentTask = await this.taskService.getTaskForLifecycle(task.id);
           const timeTrigger = currentTask && getTimeTrigger(currentTask.trigger);
           const now = new Date();
           if (
@@ -7782,7 +7792,7 @@ export class TaskSchedulerService {
   ): Promise<boolean> {
     if (!run.sessionId) return false;
 
-    const taskProjection = await this.taskService.getTask(run.taskId).catch(() => null);
+    const taskProjection = await this.taskService.getTaskForLifecycle(run.taskId).catch(() => null);
     const task =
       taskProjection?.reportHandoffPolicy === 'hourly_persistent_chat'
         ? await this.taskService.getTaskForExecution(run.taskId).catch(() => null)
