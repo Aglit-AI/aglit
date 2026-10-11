@@ -52,7 +52,7 @@ function createCadenceTask(manager: ManagerCadence): AglitTaskTemplate {
     task: {
       name: 'Team Standup',
       icon: 'meeting',
-      description: `${manager.managerName} verifies and completes finished tasks, assigns the next useful work, and reports concise bullets in the same chat every 30 minutes.`,
+      description: `${manager.managerName} verifies and completes finished tasks, assigns the next useful work, and reports progress and any required requester actions with direct resource links in the same chat every 30 minutes.`,
       status: 'active',
       reportHandoffPolicy: 'hourly_persistent_chat',
       categories: [],
