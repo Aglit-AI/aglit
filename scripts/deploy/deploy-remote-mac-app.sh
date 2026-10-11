@@ -4498,6 +4498,11 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
     assert_no_aglit_tcc_policy_rows(vm_name)
     cleanup_unmanaged_aglit_stable_port(vm_name, app_path, remote_port)
     if supervisor_available(vm_name, remote_port, wait_seconds=8):
+        current = (supervisor_status(vm_name, remote_port) or {}).get('supervisor')
+        if (current and not current.get('activeGenerationId')
+                and not delta_unpacked_runtime_only and not delta_js_only and not sign_staged_app):
+            print(f'managed controller has no serving generation on {vm_name}; staging signed full-bundle recovery')
+            return False
         repair_guest_managed_launch_agent_plist_if_needed(
             vm_name,
             app_path,
@@ -5842,9 +5847,48 @@ def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
         f'for {device_id}: {last_error}'
     )
 
+def assert_guest_cold_recovery_idle(vm_name, remote_port):
+    status = (supervisor_status(vm_name, remote_port) or {}).get('supervisor')
+    if not status or status.get('activeGenerationId') or status.get('sessionPins'):
+        raise RuntimeError('Cold recovery requires authenticated idle controller status; runtime preserved')
+    pids = [generation.get('pid') for generation in (status.get('generations') or {}).values()
+            if isinstance(generation.get('pid'), int) and generation['pid'] > 0]
+    script = r'''
+import json, os, pathlib, sys
+
+def alive(pid):
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+if any(alive(pid) for pid in json.loads(sys.argv[1])):
+    raise RuntimeError('A generation is still live; defer cold recovery')
+registry = pathlib.Path.home() / 'Library/Application Support/Aglit AI/runtime/active-provider-invocations'
+if registry.exists():
+    records = []
+    for record in registry.glob('*.json'):
+        records.append(record)
+        if len(records) > 512:
+            raise RuntimeError('Provider ownership exceeds the bounded idle check')
+    for record in records:
+        payload = json.loads(record.read_text())
+        if alive(payload.get('pid')):
+            raise RuntimeError('A provider is still live; defer cold recovery')
+print('cold recovery idle check passed')
+'''
+    tart_python(vm_name, [json.dumps(pids)], script.encode('utf-8'), timeout=20)
+
+
 def recover_unhealthy_supervisor_with_staged_app(vm_name, stage_app, target_app, backup_app, remote_port):
-    # The candidate is already signed, prewarmed, and staged atomically. Recovery
-    # must not depend on transient runtime activity or controller bookkeeping.
+    assert_guest_cold_recovery_idle(vm_name, remote_port)
+    # The candidate is signed and prewarmed; cold replacement requires no live
+    # generation, pinned session, or registered provider before the atomic swap.
     install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app)
     set_managed_supervisor_app_path(vm_name, target_app)
     reload_managed_supervisor_launch_agent(vm_name)
@@ -7176,6 +7220,7 @@ done''',
                         vm_name, stage_app, target_app, backup_app, supervisor_port
                     )
                     supervised_canonical_replaced = True
+                    missing_active_recovery_base = True
                     ensure_guest_managed_permissions(vm_name, supervisor_port)
 
                 if not supervisor_available(vm_name, supervisor_port):
@@ -9593,6 +9638,11 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
     assert_no_aglit_tcc_policy_rows(vm_name)
     cleanup_unmanaged_aglit_stable_port(vm_name, app_path, remote_port)
     if supervisor_available(vm_name, remote_port, wait_seconds=8):
+        current = (supervisor_status(vm_name, remote_port) or {}).get('supervisor')
+        if (current and not current.get('activeGenerationId')
+                and not delta_unpacked_runtime_only and not delta_js_only and not sign_staged_app):
+            print(f'managed controller has no serving generation on {vm_name}; staging signed full-bundle recovery')
+            return False
         repair_guest_managed_launch_agent_plist_if_needed(
             vm_name,
             app_path,
@@ -10936,9 +10986,48 @@ def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
         f'for {device_id}: {last_error}'
     )
 
+def assert_guest_cold_recovery_idle(vm_name, remote_port):
+    status = (supervisor_status(vm_name, remote_port) or {}).get('supervisor')
+    if not status or status.get('activeGenerationId') or status.get('sessionPins'):
+        raise RuntimeError('Cold recovery requires authenticated idle controller status; runtime preserved')
+    pids = [generation.get('pid') for generation in (status.get('generations') or {}).values()
+            if isinstance(generation.get('pid'), int) and generation['pid'] > 0]
+    script = r'''
+import json, os, pathlib, sys
+
+def alive(pid):
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+if any(alive(pid) for pid in json.loads(sys.argv[1])):
+    raise RuntimeError('A generation is still live; defer cold recovery')
+registry = pathlib.Path.home() / 'Library/Application Support/Aglit AI/runtime/active-provider-invocations'
+if registry.exists():
+    records = []
+    for record in registry.glob('*.json'):
+        records.append(record)
+        if len(records) > 512:
+            raise RuntimeError('Provider ownership exceeds the bounded idle check')
+    for record in records:
+        payload = json.loads(record.read_text())
+        if alive(payload.get('pid')):
+            raise RuntimeError('A provider is still live; defer cold recovery')
+print('cold recovery idle check passed')
+'''
+    tart_python(vm_name, [json.dumps(pids)], script.encode('utf-8'), timeout=20)
+
+
 def recover_unhealthy_supervisor_with_staged_app(vm_name, stage_app, target_app, backup_app, remote_port):
-    # The candidate is already signed, prewarmed, and staged atomically. Recovery
-    # must not depend on transient runtime activity or controller bookkeeping.
+    assert_guest_cold_recovery_idle(vm_name, remote_port)
+    # The candidate is signed and prewarmed; cold replacement requires no live
+    # generation, pinned session, or registered provider before the atomic swap.
     install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app)
     set_managed_supervisor_app_path(vm_name, target_app)
     reload_managed_supervisor_launch_agent(vm_name)
@@ -12256,6 +12345,7 @@ done''',
                         vm_name, stage_app, target_app, backup_app, supervisor_port
                     )
                     supervised_canonical_replaced = True
+                    missing_active_recovery_base = True
                     ensure_guest_managed_permissions(vm_name, supervisor_port)
 
                 if not supervisor_available(vm_name, supervisor_port):
