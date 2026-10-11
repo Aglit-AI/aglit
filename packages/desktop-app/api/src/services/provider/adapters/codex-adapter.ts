@@ -934,11 +934,9 @@ enabled = true
     : ''
 }
 `;
-    // Aglit sessions use first-party p1_* tools. Loading Codex's bundled plugin
-    // marketplace when native Computer Use is disabled expands ~78 MB into every
-    // session and performs thousands of file operations during startup for no
-    // user-visible capability. Keep the plugin subsystem off by default and only
-    // configure the marketplace for the explicit native Computer Use escape hatch.
+    // Eligible Codex sessions use native control with original-result proof publishing.
+    // Restricted or approval-gated sessions retain p1_* control and do not materialize
+    // the bundled marketplace. Eligibility is resolved by the trusted orchestrator.
     const computerUsePluginConfig = computerUseEnabled ? bundledPluginConfig : '';
     const mcpArgs = [
       `"${escapedCommandPath}"`,
@@ -1211,7 +1209,7 @@ ${aglitModelProviderConfig}`;
     const preparationMarker = path.join(
       _sessionPath,
       '.codex-home',
-      `.aglit-prepared-${process.pid}`
+      `.aglit-prepared-${process.pid}-${context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1' ? 'native-control' : 'p1-control'}`
     );
     if (fs.existsSync(preparationMarker)) {
       await refreshCodexAgentSkills(

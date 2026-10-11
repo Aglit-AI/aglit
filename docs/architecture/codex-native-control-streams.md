@@ -4,7 +4,7 @@ Codex native browser/CUA operations previously completed without publishing thei
 images into Aglit's proof and stream pipeline. Recapturing them through `p1_browser` adds
 another execution and capture/recovery cycle and can bind a frame to a different tab.
 
-This opt-in prototype consumes completed native `cua_repl.js` results in the Codex adapter.
+This migration consumes completed native `cua_repl.js` results in the Codex adapter.
 `CodexBrowserExtensionService` interprets browser metadata; `CodexCuaService` interprets
 app selectors. `CodexNativeControlService` serializes evidence processing by authenticated
 agent/session and publishes through the existing live-stream controller and tool audit logger.
@@ -30,8 +30,16 @@ sequenceDiagram
 
 ## Scope and identity
 
-- The existing `AGLIT_CODEX_COMPUTER_USE_ENABLED=1` feature remains opt-in; this change does
-  not enable plugins, approve native operations, or change the default execution backend.
+- Native browser/CUA is enabled by default for Codex invocations with auto-approval and
+  unrestricted access to both `p1_browser` and `p1_desktop`. Explicit
+  `AGLIT_ENABLE_CODEX_CUA=0` disables it. Missing tools, disabled tools, restricted tool
+  contexts and per-action approval sessions retain the existing backend. Native permission
+  grants remain necessary; enabling the plugin does not grant OS/browser permissions.
+- The trusted orchestrator passes the same eligibility flag to preparation, generated
+  config and execution. Preparation markers distinguish native and legacy modes so an
+  existing session can materialize native assets when its configuration changes.
+- Existing first-party tools remain available for integrations and recovery. Native
+  control is not advertised as an equivalent replacement for restricted tool execution.
 - Accept only completed `cua_repl.js` events with a supported native `codex/toolSurface`.
   Do not extract routing IDs from executable JS, titles, or accessibility trees.
 - A provider turn identity namespaces native item IDs, which Codex reuses across invocations.
