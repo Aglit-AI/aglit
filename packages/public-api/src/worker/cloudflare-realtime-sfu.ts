@@ -33,6 +33,15 @@ const getEmptyScopeLists = (env: CloudflareRealtimeEnv): Map<string, number> => 
   }
   return cache;
 };
+const sourceScans = new WeakMap<object, Map<string, Promise<CloudflareRealtimeSessionRecord[]>>>();
+const getSourceScans = (env: CloudflareRealtimeEnv) => {
+  let scans = sourceScans.get(env.USER_SESSIONS);
+  if (!scans) {
+    scans = new Map();
+    sourceScans.set(env.USER_SESSIONS, scans);
+  }
+  return scans;
+};
 
 type RealtimeReadCache = {
   match(request: Request): Promise<Response | undefined>;
@@ -646,12 +655,33 @@ export const listCloudflareRealtimeSessionsForScope = async (
   return records;
 };
 
-export const listCloudflareRealtimeSessionsForSourceScope = async (
+export const listCloudflareRealtimeSessionsForSourceScope = (
   env: CloudflareRealtimeEnv,
   scope: CloudflareRealtimeSourceScope
 ): Promise<CloudflareRealtimeSessionRecord[]> => {
+  const activeKey = buildCloudflareRealtimeSourceActiveKey(scope);
+  const scans = getSourceScans(env);
+  const existingScan = scans.get(activeKey);
+  if (existingScan) return existingScan;
+  // Share concurrent reads, never a settled result. Each later lookup checks current presence.
+  const scan = readRealtimeSourceScope(env, scope).finally(() => {
+    if (scans.get(activeKey) === scan) scans.delete(activeKey);
+  });
+  if (scans.size < EMPTY_SCOPE_LIST_MAX_ENTRIES) scans.set(activeKey, scan);
+  return scan;
+};
+
+const readRealtimeSourceScope = async (
+  env: CloudflareRealtimeEnv,
+  scope: CloudflareRealtimeSourceScope
+): Promise<CloudflareRealtimeSessionRecord[]> => {
+  const activeKey = buildCloudflareRealtimeSourceActiveKey(scope);
+  const emptyLists = getEmptyScopeLists(env);
+  // Always check current publisher presence, including during a negative-cache window.
+  // Only the expensive legacy migration scan is cached; this never grants access.
   const activeRecord = await loadCloudflareRealtimeSourceActiveSession(env, scope);
   if (activeRecord) {
+    emptyLists.delete(activeKey);
     logRealtimeKvMetric({
       caller: 'realtime-source-query',
       flow: 'publisher',
@@ -661,6 +691,27 @@ export const listCloudflareRealtimeSessionsForSourceScope = async (
     });
     return [activeRecord];
   }
+  const emptyAt = emptyLists.get(activeKey);
+  if (emptyAt !== undefined && Date.now() - emptyAt < EMPTY_SCOPE_LIST_TTL_MS) {
+    logRealtimeKvMetric({ caller: 'realtime-source-query-empty-cache', flow: 'publisher',
+      keyPrefix: REALTIME_SOURCE_ACTIVE_KEY_PREFIX, reads: 1, lists: 0, cache: 'hit' });
+    return [];
+  }
+  emptyLists.delete(activeKey);
+  const records = await scanLegacyRealtimeSourceScope(env, scope);
+  if (records.length === 0) {
+    emptyLists.set(activeKey, Date.now());
+    while (emptyLists.size > EMPTY_SCOPE_LIST_MAX_ENTRIES) {
+      emptyLists.delete(emptyLists.keys().next().value!);
+    }
+  }
+  return records;
+};
+
+const scanLegacyRealtimeSourceScope = async (
+  env: CloudflareRealtimeEnv,
+  scope: CloudflareRealtimeSourceScope
+): Promise<CloudflareRealtimeSessionRecord[]> => {
   const prefix = buildCloudflareRealtimeSourceScopePrefix(scope);
   const records: CloudflareRealtimeSessionRecord[] = [];
   let cursor: string | undefined;
