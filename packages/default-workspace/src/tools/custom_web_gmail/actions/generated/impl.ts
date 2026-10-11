@@ -36,6 +36,7 @@ import {
   runSimpleNavigation,
   toNonEmptyString,
   typeIntoSelectors,
+  typeText,
 } from './runtime';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
@@ -546,21 +547,7 @@ const setComposeBodyHtml = async (
       .replace(/<br\s*\/?>/gi, '\n')
       .replace(/<[^>]+>/g, '');
   try {
-    await browserCall(
-      runtime,
-      'type_text',
-      {
-        ...(target.appId ? { appId: target.appId } : {}),
-        ...(target.tabId !== undefined ? { tabId: target.tabId } : {}),
-        selector,
-        visibleOnly: true,
-        clear: true,
-        text: textToType,
-        submit: false,
-      },
-      `${reasonPrefix}: type body`,
-      15_000
-    );
+    await typeText(runtime, target, textToType, `${reasonPrefix}: type body`, false, true);
     return {
       applied: true,
       selector,
