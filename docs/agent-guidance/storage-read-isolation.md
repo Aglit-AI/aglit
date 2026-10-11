@@ -43,3 +43,8 @@ references. Stored imports cannot widen that scope; otherwise agent/chat and
 task reads hydrate every historical local package despite a single assigned
 workspace. Unmanaged runtimes and managed runtimes without an explicit scope
 retain their existing reference selection behavior.
+
+The bounded `run.get-latest-summaries` task-page query is a read in the shared
+request classifier. It reads scalar run fields without changing persistent state,
+so unrelated storage mutations must not delay it or wait behind it. Earlier
+task-runtime operations remain ordering barriers for this query.
