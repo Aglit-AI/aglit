@@ -290,3 +290,26 @@ answer file after account setup, before runtime adoption.
 Apple notarization accepted the corrected source `88ff4565` app. DMG/ZIP
 packaging and Miki acceptance are still pending. The Mac shared-release
 consumer also now verifies final capture-helper hashes before transport.
+
+Final corrected Mac packages for source `88ff456535dc5cf5261f6ab24fb4842bb9cddf11`
+completed signature/Gatekeeper/staple checks and app/DMG notarization:
+ZIP SHA-256 `3dc665a62cc4ff5907743702fcded0da6b569625961c34f6f8da475c2f177e08`;
+DMG SHA-256 `50470903e70b07547e94a3375a6752898250b3dec09874f6abbc6aa8ec5630be`.
+The updated native ZIP consumer passed and Miki's retry entered the assigned
+`tahoe-base` guest rollout. Device promotion and product acceptance remain open.
+
+The original Windows ZIP failed native admission because its metadata had
+`dirty: true`. The packaging launcher generated build-info before constructing
+the reviewed-source environment; untracked generated Python resources caused
+that dirty flag. Only the two known packaging-removed man-page links were
+restored in the owned build checkout, tracked source cleanliness was rechecked,
+and build-info was regenerated with the reviewed source before packaging.
+The replacement Windows packages remain source
+`ac8e157341e1a9a8b83b978dae3d737b316132ce`, build ID `349ff8eefcca`:
+ZIP SHA-256 `187960dcb3de5edb05fdc94d02c52622b72ba4844b71206d7c25ee7d07f2149d`;
+NSIS SHA-256 `04a51b0ad341f71df486e9f6ee150a96dd1b547f10db80839752f89b624a0d3c`.
+The exact replacement ZIP passed native full inventory, compiled manifest,
+source/fingerprint, PE and explicitly allowed NotSigned admission on
+`allens-windows`. Joe installation and visible acceptance remain required.
+The heavy-work wrapper splits inline `node -e` source on Windows: use an
+owned standalone operational file for this bounded admission command.
