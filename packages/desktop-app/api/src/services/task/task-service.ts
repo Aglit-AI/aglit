@@ -25,7 +25,7 @@ import { ensureCanonicalStandupChat, stableStandupTitle } from '../chat/canonica
 import { getAgentSessionPath, resolveSessionPath } from '../chat/session-path-resolver';
 import {
   ensureSessionTimeline,
-  readRecentSessionTimelineEntries,
+  readRecentSessionTimelineEntriesAsync,
 } from '../chat/session-timeline-log';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
 import { adoptEmployeeTaskSessionTicket } from '../devices/employee-task-session-ticket';
@@ -530,10 +530,12 @@ const getTaskAwareLatestRun = (task: Task, run: TaskRunDetail): TaskRunDetail =>
   };
 };
 
-const readTodoSummaryForSessionPath = (sessionPath: string): Record<string, unknown> | null => {
+const readTodoSummaryForSessionPath = async (
+  sessionPath: string
+): Promise<Record<string, unknown> | null> => {
   const todoPath = path.join(sessionPath, 'todo-list.json');
   try {
-    const raw = fs.readFileSync(todoPath, 'utf8');
+    const raw = await fs.promises.readFile(todoPath, 'utf8');
     const parsed = JSON.parse(raw) as
       | { items?: TodoFileItem[]; todos?: TodoFileItem[] }
       | TodoFileItem[];
@@ -1846,17 +1848,17 @@ export class TaskService {
     }
   }
 
-  private readChatSessionPreviewForTask(task: Task): {
+  private async readChatSessionPreviewForTask(task: Task): Promise<{
     firstUserMessage?: string;
     latestMessage?: string;
-  } {
+  }> {
     const sessionId = getTaskChatSessionId(task);
     if (!sessionId) {
       return {};
     }
     try {
       const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
-      const entries = readRecentSessionTimelineEntries(sessionPath, {
+      const entries = await readRecentSessionTimelineEntriesAsync(sessionPath, {
         limit: 80,
         newestFirst: false,
         predicate: entry => {
@@ -1949,7 +1951,7 @@ export class TaskService {
       !currentDescription || currentDescription.toLowerCase() === 'chat session task';
     const timelinePreview =
       isGenericChatTaskName || isGenericChatTaskDescription
-        ? this.readChatSessionPreviewForTask(task)
+        ? await this.readChatSessionPreviewForTask(task)
         : {};
     const inferredTitle = this.buildChatTaskTitleFromMessage(timelinePreview.firstUserMessage);
     const nextName =
@@ -2327,12 +2329,12 @@ export class TaskService {
   }
   private async attachLatestRun(task: Task, includeExecution = true): Promise<Task> {
     if (!this.shouldAttachLatestRun(task)) {
-      return this.attachDelegatedRepairMonitor(this.attachSessionTodoSummary(task));
+      return this.attachDelegatedRepairMonitor(await this.attachSessionTodoSummary(task));
     }
     const runs = await this.listTaskRunsForCanonicalTaskId(task.id).catch(() => []);
     const latestRun = runs[0];
     if (!latestRun) {
-      return this.attachDelegatedRepairMonitor(this.attachSessionTodoSummary(task));
+      return this.attachDelegatedRepairMonitor(await this.attachSessionTodoSummary(task));
     }
     // Task run records are the durable source of truth. Do not infer a new
     // running state by synchronously reopening the associated chat timeline:
@@ -2343,7 +2345,7 @@ export class TaskService {
     const latestRunSessionId = getLatestRunSessionId(effectiveLatestRun);
     const latestRunFinalResponse = didTaskRunReceiveFinalResponse(effectiveLatestRun);
     const latestRunText = getTaskRunResultText(effectiveLatestRun);
-    const attached = this.attachSessionTodoSummary(
+    const attached = await this.attachSessionTodoSummary(
       {
         ...task,
         latestRun: effectiveLatestRun,
@@ -2381,7 +2383,7 @@ export class TaskService {
     const runs = await this.listTaskRunsForCanonicalTaskId(task.id).catch(() => []);
     const latestRun = runs[0];
     if (!latestRun) {
-      return this.attachDelegatedRepairMonitor(this.attachSessionTodoSummary(task));
+      return this.attachDelegatedRepairMonitor(await this.attachSessionTodoSummary(task));
     }
     // Keep the fast list path independent of chat timeline hydration. Todo progress is a small,
     // task-visible session projection and must be refreshed while the durable run is active;
@@ -2414,7 +2416,7 @@ export class TaskService {
         : {}),
     } as Task;
     const hydrated = this.attachDelegatedRepairMonitor(
-      this.attachSessionTodoSummary(attached, getTaskRunAgentId(effectiveLatestRun))
+      await this.attachSessionTodoSummary(attached, getTaskRunAgentId(effectiveLatestRun))
     );
     return includeExecution ? (await this.attachExecutionStates([hydrated]))[0] : hydrated;
   }
@@ -2504,7 +2506,7 @@ export class TaskService {
     return results;
   }
 
-  private attachSessionTodoSummary(task: Task, runAgentId?: string): Task {
+  private async attachSessionTodoSummary(task: Task, runAgentId?: string): Promise<Task> {
     const taskRecord = task as Record<string, unknown>;
     const sessionId =
       toTrimmedString(taskRecord.latestRunChatSessionId) ?? getTaskChatSessionId(task);
@@ -2515,7 +2517,7 @@ export class TaskService {
       sessionId,
       agentId: runAgentId ?? getTaskDefinitionAgentId(task),
     });
-    const todoSummary = readTodoSummaryForSessionPath(sessionPath);
+    const todoSummary = await readTodoSummaryForSessionPath(sessionPath);
     if (!todoSummary) {
       return task;
     }
@@ -2523,6 +2525,15 @@ export class TaskService {
       ...task,
       todoSummary,
     } as Task;
+  }
+
+  private async attachSessionTodoSummaries(tasks: Task[]): Promise<Task[]> {
+    // Keep disk reads serial on the lightweight list path, while yielding the main event loop.
+    const results: Task[] = [];
+    for (const task of tasks) {
+      results.push(this.attachDelegatedRepairMonitor(await this.attachSessionTodoSummary(task)));
+    }
+    return results;
   }
 
   private omitAmbiguousSharedSessionTodoSummaries(tasks: Task[]): Task[] {
@@ -3250,9 +3261,7 @@ export class TaskService {
         ? await this.attachFastRunStates(deduped)
         : options?.includeSessionMetadata === false
           ? deduped
-          : deduped.map(task =>
-              this.attachDelegatedRepairMonitor(this.attachSessionTodoSummary(task))
-            );
+          : await this.attachSessionTodoSummaries(deduped);
     const enrichedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const completedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     appendTaskServiceDebugLog('list_tasks.phase.end', {
