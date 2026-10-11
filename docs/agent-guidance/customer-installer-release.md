@@ -207,3 +207,36 @@ Windows transport regenerates the pinned receipt before upload. Its shared archi
 hash, explicit unsigned policy and artifact source must therefore be passed through
 that regeneration, rather than inferred from the tooling checkout or discarded.
 The artifact consumer now carries those explicit arguments to the native verifier.
+
+Native packaging completed for source `ac8e157341e1a9a8b83b978dae3d737b316132ce`.
+The Mac app and DMG passed Apple notarization; the package helper completed its
+signature, Gatekeeper and staple checks. Mac shared ZIP SHA-256 is
+`2369926f04c8460f21c5cd60150fb18227d36f821158d2fb83ad651c51603101`;
+DMG SHA-256 is `f9a60674fecef4898d7576cfd35dfd47406d39d751100383c16d780a936f4706`.
+The unsigned Windows ZIP downloaded successfully and its local SHA-256 matches
+`e81f0d6ac23e364f41ce9a45e8799e2e21c6e6c38478f4ec4994a90f1df043b8`.
+These are packaging results, not device acceptance or public publication.
+
+The release owner subsequently narrowed installation scope to VMs only, deferring
+direct physical-host installation. Miki remains on its existing `tahoe-base` VM
+on its assigned physical host. Joe's current registry target is `host`; do not
+install there under the VM-only scope or invent a replacement VM identity.
+Joe validation is deferred pending identification of an existing authorized VM.
+
+The owner then explicitly authorized creating Joe's VM on its original physical
+MacBook Pro and continuing development. Windows 11 Pro has hardware virtualization
+and SLAT, with about 221 GiB free. The Hyper-V feature enum `2` means `Enabled`,
+not disabled; its named state was checked before mutation. The hypervisor was not
+running. `hypervisorlaunchtype Auto` was set on the existing Windows boot entry.
+SSH and Tailscale were running with automatic startup; C: was fully decrypted.
+After checking the supervisor's session-pin object was empty, a normal reboot was
+requested to activate the hypervisor. No partition or VM identity was replaced.
+PowerShell `@($sessionPins).Count` incorrectly counts an empty object as one: use
+its property count when interpreting this supervisor map.
+
+The shared Mac ZIP passed the committed native artifact consumer's full validation.
+Miki's first install attempt stopped before touching the device because 18 generated
+declaration files made the owned build checkout unclean. Those task-generated files
+were preserved under its ignored release directory; the retry entered the standard
+guest-only rollout and resumable full-bundle transfer. Promotion and product
+acceptance remain pending.
