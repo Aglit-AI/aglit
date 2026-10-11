@@ -11328,7 +11328,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
           ],
           {
             cwd: sourceRoot,
-            env: deployCommandEnv(process.env),
+            env: { ...deployCommandEnv(process.env), CI: 'true' },
             stdio: 'inherit',
           }
         );
