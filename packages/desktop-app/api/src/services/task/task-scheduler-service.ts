@@ -6170,8 +6170,10 @@ export class TaskSchedulerService {
         console.error(`❌ [TaskScheduler] Failed to start scheduled task ${task.id}:`, error);
         continue;
       }
-      if (execution.waitingForResource) {
-        dueCandidates[dueCandidates.length - 1].reason = 'waiting_for_resource';
+      if (execution.waitingForResource || execution.reusedRunState) {
+        dueCandidates[dueCandidates.length - 1].reason = execution.reusedRunState
+          ? `durable_${execution.reusedRunState}`
+          : 'waiting_for_resource';
         admission.reservation.release();
         this.decrementActiveRun(task.id);
         scheduledStartsReservedThisTick = Math.max(0, scheduledStartsReservedThisTick - 1);
@@ -6347,6 +6349,7 @@ export class TaskSchedulerService {
     agentId?: string;
     completion: Promise<void>;
     waitingForResource?: string;
+    reusedRunState?: DurableTaskRun['state'];
   }> {
     if (task.delegatedExecution?.role === 'manager') {
       throw new Error(`Manager tracking task ${task.id} cannot execute locally`);
@@ -6667,6 +6670,7 @@ export class TaskSchedulerService {
           sessionId: durableRun.sessionId ?? taskSessionId,
           ...(configuredAgentId ? { agentId: configuredAgentId } : {}),
           completion: Promise.resolve(),
+          reusedRunState: durableRun.state,
         };
       }
       // A prior generation may have durably enqueued the trigger before it acquired a provider
@@ -6918,6 +6922,10 @@ export class TaskSchedulerService {
     const deadline = Date.now() + DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS;
     while (Date.now() < deadline) {
       if (await this.hasActiveProviderForTask(task)) return;
+      // History may still say running after a durable pause. The durable owner is
+      // authoritative; a stopped run cannot attach a provider to this reservation.
+      const durableRun = await this.durableRuntime.get(runId);
+      if (durableRun && !['waiting', 'starting', 'running'].includes(durableRun.state)) return;
       const run = await this.taskService.getTaskRun(task.id, runId).catch(() => null);
       if (run && run.status !== 'running') return;
       await new Promise(resolve => setTimeout(resolve, 1_000));
