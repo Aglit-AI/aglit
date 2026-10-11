@@ -3710,14 +3710,15 @@ fi
 test -x "$runtime_root/dist-electron/desktop-app/bin/screen-capture-helper"
 test -x "$runtime_root/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
 test -f "$runtime_root/dist-electron/desktop-app/electron/codex-native-preflight.js"
+# Authenticate the complete copied candidate before its first native execution.
+if [ {q('1' if sign_staged_app else '0')} != "1" ]; then
+  codesign --verify --deep --strict "$stage_app"
+fi
 ELECTRON_RUN_AS_NODE=1 "$stage_app/Contents/MacOS/Aglit AI" \
   "$runtime_root/dist-electron/desktop-app/electron/codex-native-preflight.js" "$stage_app"
 test -e "$stage_app/Contents/Frameworks/Electron Framework.framework/Electron Framework"
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper.app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
-if [ {q('1' if sign_staged_app else '0')} != "1" ]; then
-  codesign --verify --deep --strict "$stage_app"
-fi
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
 ''',
@@ -4822,6 +4823,7 @@ def sanitized_deploy_failure(exc):
         ('Candidate packaged SDK could not load', 'candidate packaged SDK could not load'),
         ('Packaged Codex native launch failed', 'candidate native Codex launch failed'),
         ('ETIMEDOUT', 'native subprocess timed out'),
+        ('Killed: 9', 'candidate native process killed by OS'),
         ('Library not loaded:', 'candidate native library unavailable'),
         ('Permission denied', 'transport authentication denied'),
         ('Connection refused', 'transport connection refused'),
@@ -8853,14 +8855,15 @@ fi
 test -x "$runtime_root/dist-electron/desktop-app/bin/screen-capture-helper"
 test -x "$runtime_root/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
 test -f "$runtime_root/dist-electron/desktop-app/electron/codex-native-preflight.js"
+# Authenticate the complete copied candidate before its first native execution.
+if [ {q('1' if sign_staged_app else '0')} != "1" ]; then
+  codesign --verify --deep --strict "$stage_app"
+fi
 ELECTRON_RUN_AS_NODE=1 "$stage_app/Contents/MacOS/Aglit AI" \
   "$runtime_root/dist-electron/desktop-app/electron/codex-native-preflight.js" "$stage_app"
 test -e "$stage_app/Contents/Frameworks/Electron Framework.framework/Electron Framework"
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper.app"
 test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
-if [ {q('1' if sign_staged_app else '0')} != "1" ]; then
-  codesign --verify --deep --strict "$stage_app"
-fi
 ''',
         # Deep signature verification reads the full bundle, not just metadata.
         timeout=GUEST_SIGN_TIMEOUT_SECONDS if not sign_staged_app else 30,
@@ -9965,6 +9968,7 @@ def sanitized_deploy_failure(exc):
         ('Candidate packaged SDK could not load', 'candidate packaged SDK could not load'),
         ('Packaged Codex native launch failed', 'candidate native Codex launch failed'),
         ('ETIMEDOUT', 'native subprocess timed out'),
+        ('Killed: 9', 'candidate native process killed by OS'),
         ('Library not loaded:', 'candidate native library unavailable'),
         ('Permission denied', 'transport authentication denied'),
         ('Connection refused', 'transport connection refused'),
