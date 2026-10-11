@@ -6,6 +6,11 @@ import stat
 import sys
 import zipfile
 
+PRIVATE_STATE_NAMES = {
+    ".git", ".codex", ".ssh", "codex-home", "codex-proxy-home",
+    "app-rsa-key.pem", "auth.json", "sdk-ipc.json", "credentials.json",
+}
+
 
 def inspect(filename, platform):
     if platform not in ("mac", "win"):
@@ -34,9 +39,20 @@ def inspect(filename, platform):
                 raise ValueError("Unsafe Windows release ZIP filename")
             if platform == "mac" and parts[0] not in ("Aglit AI.app", "__MACOSX"):
                 raise ValueError("Mac ZIP must contain only the shared Aglit AI app")
-            if any(part.lower() in (".git", ".codex", "codex-home", "codex-proxy-home")
+            if any(part.lower() in PRIVATE_STATE_NAMES
                    or part.lower() == ".env" or part.lower().startswith(".env.") for part in parts):
                 raise ValueError("Private state in shared release ZIP")
+            lowered = parts[-1].lower()
+            if not entry.is_dir() and lowered in ("cookies", "login data"):
+                raise ValueError("Browser credential state in shared release ZIP")
+            if lowered.endswith((".pfx", ".p12", ".keychain", ".keychain-db")):
+                raise ValueError("Credential store in shared release ZIP")
+            if lowered.endswith((".pem", ".key")) and not entry.is_dir():
+                if entry.file_size > 1024 * 1024:
+                    raise ValueError("Unbounded key material in shared release ZIP")
+                key_bytes = archive.read(entry)
+                if re.search(rb"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----", key_bytes):
+                    raise ValueError("Private key material in shared release ZIP")
             total += entry.file_size
             if total > 20 * 1024 ** 3 or entry.file_size > 4 * 1024 ** 3:
                 raise ValueError("Release ZIP expanded size limit exceeded")
