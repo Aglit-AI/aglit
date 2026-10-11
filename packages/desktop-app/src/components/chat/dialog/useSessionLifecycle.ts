@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
 import { normalizeProviderInput } from '@aglit-ai/types';
@@ -181,6 +181,10 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
     windowed,
   } = params as any;
   const primedRuntimeHistorySessionsRef = useRef<Set<string>>(new Set());
+  const pendingTerminalHydrationsRef = useRef<Set<string>>(new Set());
+  useEffect(() => () => {
+    pendingTerminalHydrationsRef.current.clear();
+  }, [agentId, deviceId]);
   const currentSessionRef = useRef<SessionConversation | null>(currentSession);
   currentSessionRef.current = currentSession;
 
@@ -554,7 +558,10 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
   );
 
   const hydrateSession = useCallback(
-    async (targetSessionId: string, { force }: { force?: boolean } = {}) => {
+    async (
+      targetSessionId: string,
+      { force, terminal }: { force?: boolean; terminal?: boolean } = {}
+    ) => {
       if (!targetSessionId) {
         return;
       }
@@ -578,6 +585,13 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       if (!targetAgentId) {
         return;
       }
+      const terminalHydrationKey = JSON.stringify([deviceId ?? null, targetAgentId, targetSessionId]);
+      if (terminal && hydrationInflightRef.current[targetSessionId]) {
+        // A terminal event invalidates the snapshot already being read. Retain one
+        // trailing read rather than dropping the persisted answer with that event.
+        pendingTerminalHydrationsRef.current.add(terminalHydrationKey);
+        return;
+      }
 
       const matchingInitialSession =
         initialSession?.id === targetSessionId &&
@@ -585,7 +599,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         matchesSessionConversationScope(initialSession, deviceId, agentId)
           ? initialSession
           : null;
-      if (matchingInitialSession && !hydratedSessionsRef.current.has(targetSessionId)) {
+      if (!terminal && matchingInitialSession && !hydratedSessionsRef.current.has(targetSessionId)) {
         // RemoteChatPage already owns the concrete route preload. Adopt that bounded message
         // window synchronously instead of fetching the same offset again when ChatDialog mounts.
         hydratedSessionsRef.current.add(targetSessionId);
@@ -627,7 +641,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         return;
       }
       if (
-        force &&
+        force && !terminal &&
         lastCompletedAt > 0 &&
         Date.now() - lastCompletedAt < SESSION_HYDRATION_FORCE_COOLDOWN_MS
       ) {
@@ -815,10 +829,14 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         hydrationInflightRef.current[targetSessionId] = false;
         const anyHydrating = Object.values(hydrationInflightRef.current).some(Boolean);
         setHydratingSession(anyHydrating);
+        if (pendingTerminalHydrationsRef.current.delete(terminalHydrationKey)) {
+          void hydrateSession(targetSessionId, { force: true, terminal: true });
+        }
       }
     },
     [
       agentId,
+      deviceId,
       currentSession?.agentId,
       deriveHistoryPaginationState,
       hydrateRecentToolWindow,

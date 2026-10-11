@@ -166,6 +166,14 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
           }
         }
         setLoading(false);
+        // Native finalization can precede message_added delivery. Reconcile the
+        // canonical row rather than leaving a filler or inventing a second ID.
+        if (hasFinalMessage && !currentSession?.messages?.some((message: SessionMessage) =>
+          message.role === 'assistant' && typeof message.content === 'string' &&
+          message.content.trim() === finalMessage.trim()
+        )) {
+          void hydrateSession(trackedSessionId, { force: true, terminal: true });
+        }
         return true;
       }
 
@@ -373,7 +381,7 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
         streamingOutputRef.current = '';
         syntheticFillerTextRef.current = null;
 
-        void hydrateSession(trackedSessionId, { force: true }).then(() => {
+        void hydrateSession(trackedSessionId, { force: true, terminal: true }).then(() => {
           const envelopeAgentId =
             typeof (event as any)?.agentId === 'string' && (event as any).agentId.trim().length > 0
               ? (event as any).agentId.trim()
