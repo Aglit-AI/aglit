@@ -158,3 +158,33 @@ End-to-end Aglit WebRTC validation was blocked: authenticated SDK requests retur
 remote health unavailable on its recovery candidate, and a publisher not ready. No unrelated
 runtime, employee session or host was stopped or replaced. Continuous capture does not prove
 offer/answer, ICE connection, advancing viewer video, remote input or mobile rendering.
+
+## Legacy removal decision
+
+Legacy removal is blocked. Native execution experiments and source replay are not integrated
+application acceptance. Keep the existing browser/desktop providers and their callers until
+every required row below passes on Agle through the actual application.
+
+| Boundary | Current evidence | Required before removal |
+| --- | --- | --- |
+| Browser navigation, click, proof | Native guest runs passed | Integrated adapter, audit and viewer run |
+| Task group labels | Native naming API passed | Persisted task ID/title applied by real chats |
+| Concurrent browser video | Separate proofs passed; tabs share an OS window | Each viewer follows its owned tab while another chat acts |
+| CUA video | Signed helper captured changing owned Finder window | Integrated WebRTC video, input and cancellation |
+| CUA multiple windows | Ambiguous app binding safely rejected | Supported exact-window binding with correct viewer target |
+| Proof, thumbnails and focus | Replay, scoped assets and exact-tab focus passed | Web/mobile rendering, closure and restart recovery |
+| Upload/download, history, logs, scripts and recording | Existing browser contract audited; native equivalence unverified | Supported replacements and actual caller checks |
+| Menus, bounds, displays, cursor and recording | Existing desktop contract audited; native equivalence unverified | Supported replacements and actual caller checks |
+| Custom Docs/Sheets and remote input | Still depend on legacy providers | Migrate callers while preserving their API and proof contracts |
+| Approval and restricted sessions | Native eligibility excludes these sessions | Equivalent authorization before native side effects |
+| Other providers/platforms | Native Codex runtime only | Retain compatible execution or explicitly narrow supported product scope |
+
+Guest diagnosis on October 11 found that the supervisor controller bundle
+`controllers/7ded869ef8fb22e5d8d9d7fef21488138e14907bef18f23850d373cbf9103423`
+contains the storage worker but lacks its required `sqlite-storage-request-scope.cjs`
+sibling. The `deploy-20261011-131929-dev-base` application bundle contains that sibling.
+Controller logs report the missing-module error on runtime-generation storage writes.
+Remote health withholds readiness while candidate storage discovery is pending or failed.
+This identifies a concrete recovery issue; it does not prove that repairing the controller
+will resolve every readiness or viewer failure. Do not patch signed bundles, bypass readiness,
+or discard retained employee work to obtain a passing migration result.
