@@ -165,6 +165,10 @@ that identity. Session-only actions may resolve a unique saved chat; collisions 
 explicit descriptor and must never select the first owner. Switching teams on one device retains
 the authenticated outgoing chat just as switching devices does.
 
+Explicit task/chat opens commit the dock's horizontal reveal position before
+acknowledging the request. Hydration and saved-layout updates must not leave the
+requested open window off-screen while a smooth reveal is still pending.
+
 Dock descriptors remain persisted per account. Transcript checkpoints use account-scoped v4
 session storage and exact owner metadata; account changes cancel pending checkpoints and clear
 in-memory transcripts. Legacy dock descriptors keep their recorded identity, including unknown

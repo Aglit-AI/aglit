@@ -821,8 +821,11 @@ export function WebChatDock({
           : card.left < viewport.left
             ? card.left - viewport.left
             : 0;
-      if (delta)
-        scrollContainer.scrollTo({ left: scrollContainer.scrollLeft + delta, behavior: 'smooth' });
+      // Commit the requested position before consuming the reveal. A smooth scroll
+      // can still be in flight when hydration or restored layout changes the row,
+      // leaving an opened chat off-screen after its one-shot request is cleared.
+      if (delta) scrollContainer.scrollLeft += delta;
+      persistDockScrollLeft(scrollContainer.scrollLeft, accountScopeKey);
       acknowledgeChatReveal(chatRevealRequest);
       return;
     }
