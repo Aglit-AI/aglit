@@ -73,15 +73,52 @@ function Resolve-PayloadRoot {
 }
 
 function Stop-AglitRuntime {
-  Get-CimInstance Win32_Process |
-    Where-Object {
-      $_.Name -ieq 'Aglit AI.exe' -or
-      ($_.CommandLine -like '*Aglit AI Prod*') -or
-      ($_.CommandLine -like '*app.asar.unpacked*cloudflared*')
-    } |
-    ForEach-Object {
-      try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
+  param([string]$TargetRoot, [string]$UserDataRoot)
+  $processes = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+  $targetPrefix = [IO.Path]::GetFullPath($TargetRoot).TrimEnd('\') + '\'
+  $owned = @($processes | Where-Object {
+    $_.ExecutablePath -and $_.ExecutablePath.StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase)
+  })
+  $ownedIds = @{}
+  foreach ($process in $owned) { $ownedIds[[string]$process.ProcessId] = $true }
+  for ($depth = 0; $depth -lt 32; $depth++) {
+    $before = $ownedIds.Count
+    foreach ($process in $processes) {
+      if ($ownedIds.ContainsKey([string]$process.ParentProcessId)) { $ownedIds[[string]$process.ProcessId] = $true }
     }
+    if ($ownedIds.Count -eq $before) { break }
+    if ($depth -eq 31) { throw 'Provider process ancestry exceeds the idle check; runtime preserved.' }
+  }
+  $liveIds = @{}
+  foreach ($process in $processes) { $liveIds[[string]$process.ProcessId] = $true }
+  # A cold host replacement cannot preserve provider pipes. Keep live turns and
+  # approval waits intact rather than replacing the files underneath their owner.
+  $registry = Join-Path $UserDataRoot 'runtime\active-provider-invocations'
+  if (Test-Path -LiteralPath $registry) {
+    $records = @(Get-ChildItem -LiteralPath $registry -Filter '*.json' -File -ErrorAction Stop | Select-Object -First 513)
+    if ($records.Count -gt 512) { throw 'Provider ownership exceeds the bounded idle check; runtime preserved.' }
+    foreach ($file in $records) {
+      $record = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+      if ($record.pid -and $liveIds.ContainsKey([string]$record.pid)) {
+        throw 'A managed provider is still live; defer the cold host upgrade until it drains.'
+      }
+    }
+  }
+  if (@($processes | Where-Object {
+    $ownedIds.ContainsKey([string]$_.ProcessId) -and
+    ($_.Name -match '^(codex|codex-code-mode-host|claude|gemini|opencode)(\.exe)?$' -or
+      ($_.Name -ieq 'node.exe' -and $_.CommandLine -match '(gemini-cli|claude-code|opencode)'))
+  }).Count -gt 0) {
+    throw 'An installed provider is still live; runtime preserved.'
+  }
+  foreach ($process in $owned) {
+    if ($process.Name -ieq 'Aglit AI.exe' -or $process.Name -ieq 'cloudflared.exe') {
+      $current = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $process.ProcessId) -ErrorAction Stop
+      if ($current -and $current.ExecutablePath -ieq $process.ExecutablePath -and $current.CreationDate -eq $process.CreationDate) {
+        Stop-Process -Id $process.ProcessId -Force -ErrorAction Stop
+      }
+    }
+  }
 }
 
 function Wait-Health {
@@ -258,7 +295,7 @@ if (-not $FullAppBundle -and (Test-Path -LiteralPath $appExe)) { $payloadValidat
 & $validationNode @payloadValidationArgs
 if ($LASTEXITCODE -ne 0) { throw 'Workspace/team payload validation failed; existing runtime preserved.' }
 
-Stop-AglitRuntime
+Stop-AglitRuntime -TargetRoot $targetRoot -UserDataRoot $userDataRoot
 New-Item -ItemType Directory -Path $targetRoot, $resourcesRoot, $userDataRoot, $startupDir -Force | Out-Null
 
 if ($FullAppBundle) {
@@ -388,7 +425,7 @@ foreach (`$name in @('AGLIT_CODEX_SIGNED_PROXY_BIN', 'AGLIT_REAL_CODEX', 'AGLIT_
 `$env:AGLIT_MANAGED_DEVICE_ID = '$($ManagedDeviceId.Replace("'", "''"))'
 `$env:AGLIT_REMOTE_ACCESS_DEVICE_NAME = '$($ManagedDeviceName.Replace("'", "''"))'
 `$env:AGLIT_MANAGED_WORKSPACE_IDS = '$($ManagedWorkspaceIds.Replace("'", "''"))'
-Start-Process -FilePath '$($appExe.Replace("'", "''"))' -WindowStyle Hidden
+Start-Process -FilePath '$($appExe.Replace("'", "''"))' -ArgumentList '--aglit-runtime-supervisor' -WindowStyle Hidden
 "@
 $startupPowerShell | Set-Content -LiteralPath $startupScriptPath -Encoding UTF8
 
