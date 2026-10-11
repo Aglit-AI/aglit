@@ -161,7 +161,7 @@ export async function listEmployeeTasks(
   if (!self) throw new Error('Employee signing source is not assigned to this session');
   const scopeFor = (employee: typeof self) => ({
     version: 1 as const,
-    managerEmployeeId: self.managerEmployeeId ?? self.employeeId,
+    managerEmployeeId: self.employeeId,
     employeeId: employee.employeeId,
     sourceDeviceId,
     targetDeviceId: employee.primaryLaptopDeviceId,

@@ -114,7 +114,7 @@ export async function readEmployeeCapacity(
   };
 }
 
-/** Explicit manager admission read; never invoked by ordinary UI roster polling. */
+/** Explicit teammate admission read; never invoked by ordinary UI roster polling. */
 export async function fetchEmployeeCapacity(
   workspaceId: string,
   managerAgentId: string,
@@ -134,23 +134,20 @@ export async function fetchEmployeeCapacity(
     const managers = assignments.filter(
       entry => entry.agentId === managerAgentId && entry.primaryLaptopDeviceId === sourceDeviceId
     );
-    if (managers.length !== 1) throw new Error('Manager assignment unavailable');
+    if (managers.length !== 1) throw new Error('Sending teammate assignment unavailable');
     const caller = managers[0];
-    const reports = assignments.filter(
-      entry => entry.employeeId === employeeId && entry.managerEmployeeId === caller.employeeId
-    );
     const peers = assignments.filter(
       entry => entry.employeeId === employeeId && entry.employeeId !== caller.employeeId
     );
-    const employee = reports.length === 1 ? reports[0] : peers.length === 1 ? peers[0] : null;
+    const employee = peers.length === 1 ? peers[0] : null;
     if (!employee || employee.primaryLaptopDeviceId === sourceDeviceId)
-      throw new Error('Direct report assignment unavailable');
+      throw new Error('Teammate assignment unavailable');
     const identity = readManagedDeviceIdentity(storage.userDataPath, sourceDeviceId);
     const body: EmployeeCapacityRequest = {
       method: 'employee/capacity',
       delegation: {
         version: 1,
-        managerEmployeeId: caller.managerEmployeeId ?? caller.employeeId,
+        managerEmployeeId: caller.employeeId,
         employeeId,
         sourceDeviceId,
         targetDeviceId: employee.primaryLaptopDeviceId,

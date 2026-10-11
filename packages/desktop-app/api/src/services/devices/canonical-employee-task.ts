@@ -327,10 +327,10 @@ export async function migrateCanonicalManagerTaskReceipts(
   const { readEmployeeTaskReference, saveEmployeeTaskReference } =
     await import('./employee-task-dispatch');
   const deviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspaceId);
+  const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspaceId, deviceId);
   for (const manager of assignments.filter(entry => entry.primaryLaptopDeviceId === deviceId)) {
-    const reports = assignments.filter(entry => entry.managerEmployeeId === manager.employeeId);
-    if (!reports.length) continue;
+    const peers = assignments.filter(entry => entry.employeeId !== manager.employeeId);
+    if (!peers.length) continue;
     const directory = path.join(
       storage.userDataPath,
       'employee-task-delegation',
@@ -355,7 +355,7 @@ export async function migrateCanonicalManagerTaskReceipts(
         if (
           scope.managerEmployeeId !== manager.employeeId ||
           scope.sourceDeviceId !== deviceId ||
-          !reports.some(
+          !peers.some(
             employee =>
               employee.employeeId === scope.employeeId &&
               employee.agentId === scope.agentId &&
