@@ -62,7 +62,6 @@ import {
 const isGenericAgentName = (value: string): boolean =>
   value.toLowerCase() === 'agent' || value.toLowerCase() === 'assistant';
 
-const MAX_UNVIRTUALIZED_CHATS = 20;
 const DOCK_SCROLL_LEFT_STORAGE_KEY_PREFIX = 'aglit:web-chat-dock-scroll-left:v2:';
 
 const readPersistedDockScrollLeft = (accountScopeKey: string | null): number | null => {
@@ -91,8 +90,8 @@ const persistDockScrollLeft = (scrollLeft: number, accountScopeKey: string | nul
   }
 };
 
-const RUNTIME_OVERSCAN_PX = 1200;
-const HYDRATION_OVERSCAN_PX = 1600;
+const RUNTIME_OVERSCAN_PX = 360;
+const HYDRATION_OVERSCAN_PX = 720;
 
 export const isMissingMiniChatConversationError = (error: unknown): boolean => {
   const status =
@@ -263,7 +262,7 @@ const MiniChat = memo(function MiniChat({
       },
       {
         root: viewportRootRef.current,
-        // Mount several cards ahead so fast horizontal scrolling does not expose an empty shell.
+        // Prepare one neighboring card without mounting the rest of the saved dock.
         rootMargin: `0px ${RUNTIME_OVERSCAN_PX}px`,
         threshold: 0,
       }
@@ -721,7 +720,9 @@ export function WebChatDock({
   const previousMinimizedRef = useRef(
     new Map(layoutChats.map(chat => [miniChatIdentityKey(chat), chat.minimized === true]))
   );
-  const virtualizeRuntime = layoutChats.length > MAX_UNVIRTUALIZED_CHATS;
+  // Even a small dock can hold expensive transcripts and remote subscriptions. Keep
+  // offscreen cards lightweight; MiniChat still preserves active runs and approvals.
+  const virtualizeRuntime = true;
 
   useEffect(() => {
     if (typeof window === 'undefined') {
