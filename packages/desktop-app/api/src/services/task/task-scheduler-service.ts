@@ -1711,6 +1711,7 @@ export class TaskSchedulerService {
   private durableRecoveryPriorityBarrier: DurableTaskPriority | null = null;
   private dependencyBlockedDurableRunIds = new Set<string>();
   private includeFailedDurableRecoveryCandidates = true;
+  private readonly reconciledFailedDurableRunIds = new Set<string>();
   private inactiveGenerationLogAt = 0;
   private lastVerifiedActiveGeneration: ActiveRuntimeGenerationIdentity | null = null;
   private liveTaskProcessSessionIds = new Set<string>();
@@ -3274,6 +3275,7 @@ export class TaskSchedulerService {
           });
         }
       } finally {
+        if (run.state === 'failed') this.reconciledFailedDurableRunIds.add(run.id);
         const durationMs = Date.now() - runStartedAt;
         if (logRunTiming || durationMs >= 100) {
           appendTaskSchedulerDebugLog('durable_runtime.maintenance_run_finished', {
@@ -3285,7 +3287,6 @@ export class TaskSchedulerService {
         }
       }
     }
-    this.includeFailedDurableRecoveryCandidates = false;
     // Refresh the cheap SQLite projection after claims/cancellations. Scheduled work consults the
     // priority barrier below so a newly due task cannot take the slot that an older durable run is
     // waiting to recover into. Without this fence, detached maintenance and normal scheduling race:
@@ -3303,10 +3304,29 @@ export class TaskSchedulerService {
     options: { includeFailed?: boolean } = {}
   ): Promise<DurableTaskRun[]> {
     const candidates = await this.durableRuntime.listRecoveryCandidates(500, options);
+    if (
+      options.includeFailed &&
+      !candidates.some(
+        run => run.state === 'failed' && !this.reconciledFailedDurableRunIds.has(run.id)
+      )
+    ) {
+      this.includeFailedDurableRecoveryCandidates = false;
+    }
     const runs: DurableTaskRun[] = [];
+    let inspectedFailedRun = false;
     for (const run of candidates) {
+      // Historical reconciliation may read a large session. Inspect at most one
+      // failure per pass, before any expensive task/session projection reads, so
+      // work resumed during this pass can enter the next live recovery snapshot.
+      if (run.state === 'failed') {
+        if (inspectedFailedRun || this.reconciledFailedDurableRunIds.has(run.id)) continue;
+        inspectedFailedRun = true;
+      }
       const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
-      if (task?.delegatedExecution?.role === 'manager') continue;
+      if (task?.delegatedExecution?.role === 'manager') {
+        if (run.state === 'failed') this.reconciledFailedDurableRunIds.add(run.id);
+        continue;
+      }
       runs.push(run);
     }
     return runs;
