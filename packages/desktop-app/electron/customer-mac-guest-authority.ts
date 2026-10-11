@@ -67,9 +67,12 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
     let installation: Promise<void> | undefined;
     const installationAbort = new AbortController();
     let unsubscribe = () => {};
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
     const revoke = () => {
       if (revoked) return;
       revoked = true;
+      if (expiryTimer) clearTimeout(expiryTimer);
+      expiryTimer = undefined;
       installationAbort.abort();
       for (const listener of listeners) {
         try { listener(); } catch { /* every subscriber must receive cancellation */ }
@@ -100,6 +103,14 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
       unsubscribe();
       throw error;
     }
+    // Expiry must interrupt pending installation even when no further API call occurs.
+    const armExpiry = () => {
+      const now = this.clock();
+      if (!Number.isSafeInteger(now) || now >= enrollment.expiresAt) { revoke(); return; }
+      expiryTimer = setTimeout(armExpiry, Math.min(enrollment.expiresAt - now, 2_147_483_647));
+      expiryTimer.unref();
+    };
+    armExpiry();
     return {
       options: enrollment.options,
       assertLive,

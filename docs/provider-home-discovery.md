@@ -45,7 +45,9 @@ Claude, Gemini and Grok getters import only their fixed account file
 (`.credentials.json`, `oauth_creds.json`, `auth.json`) when the app has no account.
 Source files must be regular, belong to the current OS user where available,
 contain a nonempty JSON object, remain unchanged during the read, and be at most
-1 MiB. A private staging file plus a no-replace hard link publishes a complete
+1 MiB. The destination must be a private directory owned by the current OS user
+where available; symlinked custody directories and ancestors are rejected before
+writing. A private staging file plus a no-replace hard link publishes a complete
 copy. Existing app accounts, including concurrent login, always win. Missing,
 invalid, unreadable, or unsupported imports leave normal login available. No
 settings, histories, SDK files or provider credentials are copied to a VM.

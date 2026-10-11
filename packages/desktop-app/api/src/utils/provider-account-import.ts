@@ -9,6 +9,21 @@ const accountFile: Partial<Record<DiscoveredProvider, string>> = {
   grok: 'auth.json',
 };
 
+/** Reject linked custody directories, including linked ancestors, before any write. */
+function privateCustodyDirectory(destination: string): boolean {
+  const absolute = path.resolve(destination);
+  let current = absolute;
+  while (true) {
+    const stat = fs.lstatSync(current);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+    if (current === absolute && ((stat.mode & 0o077) !== 0 ||
+        (typeof process.getuid === 'function' && stat.uid !== process.getuid()))) return false;
+    const parent = path.dirname(current);
+    if (parent === current) return true;
+    current = parent;
+  }
+}
+
 /** Seed only a selected provider's fixed account file into private app custody.
  * Never copy histories, settings, SDK files, or Codex auth (its proxy guard is separate).
  * Existing app accounts win; source files are never modified.
@@ -21,6 +36,7 @@ export function importProviderAccount(provider: DiscoveredProvider, source: Prov
   let staged: string | undefined;
   const target = path.join(destination, filename);
   try {
+    if (!privateCustodyDirectory(destination)) return false;
     try {
       fs.lstatSync(target);
       return false;
