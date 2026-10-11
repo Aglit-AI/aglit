@@ -198,3 +198,12 @@ failed. Adding `Resources/Info.plist` to a temporary copy before Developer ID si
 made both strict native signature checks pass. The afterPack hook now adds that
 missing metadata before electron-builder signs the full app. Full notarization,
 installer creation and device acceptance still must pass before merging.
+
+Both native production builds subsequently passed at reviewed source
+`ac8e157341e1a9a8b83b978dae3d737b316132ce`, including the merged controller closure
+and remote connection fixes. Mac signing required preparing the existing keychain
+inside the build lease; preparing it before a long queue was insufficient.
+Windows transport regenerates the pinned receipt before upload. Its shared archive
+hash, explicit unsigned policy and artifact source must therefore be passed through
+that regeneration, rather than inferred from the tooling checkout or discarded.
+The artifact consumer now carries those explicit arguments to the native verifier.

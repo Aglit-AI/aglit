@@ -135,12 +135,28 @@ function prepareManagedWindowsFullBundle(root, expectedCommit, options = {}) {
     fs.writeFileSync(temporary, `${JSON.stringify(receipt)}\n`, { flag: 'wx' });
     fs.renameSync(temporary, target);
   } finally { fs.rmSync(temporary, { force: true }); }
-  return { sourceApp: root, mode: 'full', patchMode: 'full-app-bundle', extraArgs: ['--full-app-bundle'] };
+  const extraArgs = ['--full-app-bundle'];
+  if (options.sharedInstallerSha256) {
+    extraArgs.push('--shared-installer-sha256', options.sharedInstallerSha256,
+      '--full-app-source-commit', expectedCommit);
+  }
+  if (options.allowUnsignedWindows === true) extraArgs.push('--allow-unsigned-windows');
+  return { sourceApp: root, mode: 'full', patchMode: 'full-app-bundle', extraArgs };
 }
 
 module.exports = { prepareManagedWindowsFullBundle, requiredFiles, receiptName };
 
 if (require.main === module) {
-  const [root, commit] = process.argv.slice(2);
-  prepareManagedWindowsFullBundle(root, commit);
+  const [root, commit, ...args] = process.argv.slice(2);
+  const options = {};
+  for (let index = 0; index < args.length; index += 1) {
+    const flag = args[index];
+    if (flag === '--shared-installer-sha256' && options.sharedInstallerSha256 === undefined) {
+      options.sharedInstallerSha256 = args[++index];
+      if (!/^[a-f0-9]{64}$/.test(options.sharedInstallerSha256 || '')) throw new Error('Invalid shared installer SHA-256');
+    } else if (flag === '--allow-unsigned-windows' && options.allowUnsignedWindows === undefined) {
+      options.allowUnsignedWindows = true;
+    } else throw new Error(`Unknown or duplicate full-bundle option: ${flag}`);
+  }
+  prepareManagedWindowsFullBundle(root, commit, options);
 }
