@@ -375,6 +375,38 @@ def dismiss_stale_permission_dialogs(ignore_pids=None, settle_seconds=2.0, term_
     }
 
 
+def resolve_managed_capture_prompts():
+    """Resolve only Aglit's explicit screen/audio consent windows, never kill UNC."""
+    script = r'''tell application "System Events"
+    if not (exists process "UserNotificationCenter") then return "0"
+    tell process "UserNotificationCenter"
+        set resolvedCount to 0
+        repeat 32 times
+            set matchedWindow to missing value
+            repeat with dialogWindow in (get windows)
+                set dialogText to (value of every static text of dialogWindow) as text
+                if dialogText contains "“Aglit AI” is requesting to bypass the system private window picker and directly access your screen and audio." then
+                    set matchedWindow to dialogWindow
+                    exit repeat
+                end if
+            end repeat
+            if matchedWindow is missing value then return resolvedCount as text
+            if not (exists button "Allow" of matchedWindow) then error "Matching Aglit consent has no Allow button"
+            click button "Allow" of matchedWindow
+            set resolvedCount to resolvedCount + 1
+            delay 0.3
+        end repeat
+        error "Aglit capture consent did not settle after bounded cleanup"
+        return resolvedCount as text
+    end tell
+end tell'''
+    result = subprocess.run(["/usr/bin/osascript", "-e", script],
+                            capture_output=True, text=True, timeout=20)
+    if result.returncode:
+        raise RuntimeError("managed capture consent resolution failed: " + result.stderr.strip())
+    return {"allowedCaptureDialogs": int(result.stdout.strip())}
+
+
 def verify_permissions(tcc_db, grants):
     connection = sqlite3.connect(str(tcc_db), timeout=10)
     try:
@@ -416,7 +448,11 @@ def main():
     parser.add_argument("--grant-system-services", action="store_true",
                         help="For managed Tart guests with passwordless sudo, grant capture and input to the system TCC database.")
     parser.add_argument("--verify-only", action="store_true", help="Read-only deployment signing continuity check; never changes privacy grants or processes.")
+    parser.add_argument("--resolve-capture-prompts-only", action="store_true",
+                        help="Verify existing capture grants and resolve only Aglit screen/audio consent; no grant changes or runtime restart.")
     args = parser.parse_args()
+    if args.verify_only and args.resolve_capture_prompts_only:
+        parser.error("verification and consent resolution modes are mutually exclusive")
 
     app_path = Path(args.app)
     signing_app_path = Path(args.signing_app) if args.signing_app else app_path
@@ -452,7 +488,6 @@ def main():
         RENDERER_HELPER_BUNDLE_ID,
         team_id,
     )
-    repaired_supervisor_identity = repair_supervisor_launch_identity(launch_agent_plist, app_path)
 
     requirements_by_client = {
         APP_BUNDLE_ID: app_csreq,
@@ -462,6 +497,12 @@ def main():
     grants = build_grants(requirements_by_client)
     capture_grants = [grant for grant in grants if grant[0] in CAPTURE_SERVICES]
 
+    if args.resolve_capture_prompts_only:
+        verify_permissions(tcc_db, capture_grants)
+        print(json.dumps({"success": True, "mode": "resolve-capture-prompts-only",
+                          **resolve_managed_capture_prompts()}))
+        return
+    repaired_supervisor_identity = repair_supervisor_launch_identity(launch_agent_plist, app_path)
     permission_dialog_baseline = permission_dialog_pids(os.getuid())
     if args.grant_system_services:
         user_changed = grant_permissions(tcc_db, capture_grants)
@@ -484,10 +525,12 @@ def main():
         if reloaded_user_tccd
         else {"dismissed": False, "terminatedPids": [], "forceKilledPids": []}
     )
+    capture_prompt_cleanup = resolve_managed_capture_prompts()
     print(
         json.dumps(
             {
                 "success": True,
+                "capturePromptCleanup": capture_prompt_cleanup,
                 "app": str(app_path),
                 "signingApp": str(signing_app_path),
                 "teamId": team_id,
