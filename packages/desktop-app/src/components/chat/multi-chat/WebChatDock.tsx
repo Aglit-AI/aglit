@@ -368,12 +368,14 @@ const MiniChat = memo(function MiniChat({
           { deviceId: chat.deviceId, agentId: chat.agentId },
           {
             account: useWebChatDockStore.getState().accountScopeKey,
+            retryTransient: false,
             cachedConversation: useSessionConversationStore.getState()
               .getConversation(chat.sessionId, chat),
             onAuthorized: snapshot => { delivered.value = snapshot; },
           }
         );
-        if (!readable || !delivered.value) throw new Error('Chat unavailable');
+        if (!readable) throw Object.assign(new Error('Chat unavailable'), { status: 404 });
+        if (!delivered.value) throw new Error('Chat history was not returned');
         return {
           success: true,
           chat: undefined,
