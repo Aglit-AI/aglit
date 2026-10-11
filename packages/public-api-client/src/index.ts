@@ -914,9 +914,11 @@ export const createPublicApiClient = (config: PublicApiClientConfig) => {
           match => match[1]
         )
       );
-      jsonBody = Object.fromEntries(
-        Object.entries(input as Record<string, unknown>).filter(([key]) => !pathKeys.has(key))
+      const bodyEntries = Object.entries(input as Record<string, unknown>).filter(
+        ([key]) => !pathKeys.has(key)
       );
+      // Path-only POSTs (including invitation acceptance) must remain bodyless.
+      if (bodyEntries.length > 0) jsonBody = Object.fromEntries(bodyEntries);
     }
     if (typeof jsonBody !== 'undefined') {
       body = JSON.stringify(jsonBody);

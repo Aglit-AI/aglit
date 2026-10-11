@@ -50,8 +50,8 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
     setError(null);
     try {
       setInvitation(await client.invoke('/companies/teams/:teamId/accept', { teamId }));
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Unable to accept invitation');
+    } catch {
+      setError('Unable to accept your invitation. Please try accepting again.');
     } finally {
       setBusy(false);
     }
@@ -111,11 +111,6 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
             <p role="alert" className="mt-4 text-sm text-red-700">
               {error}
             </p>
-          )}
-          {error && (
-            <button type="button" className="mt-4 underline" onClick={() => void load()}>
-              Retry
-            </button>
           )}
         </section>
       )}
