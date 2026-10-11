@@ -74,7 +74,11 @@ function inventory(root) {
   return files;
 }
 
-function prepareManagedWindowsFullBundle(root, expectedCommit) {
+function prepareManagedWindowsFullBundle(root, expectedCommit, options = {}) {
+  if (Object.keys(options).some(key => key !== 'sharedInstallerSha256') ||
+      (options.sharedInstallerSha256 !== undefined && !/^[a-f0-9]{64}$/.test(options.sharedInstallerSha256))) {
+    throw new Error('Invalid shared installer provenance');
+  }
   if (!root || !fs.existsSync(root)) {
     throw new Error('Full Windows upgrade requires a native bundle built on a trusted allens-* Windows host. Set AGLIT_MANAGED_WINDOWS_FULL_APP_PATH to its complete win-unpacked directory.');
   }
@@ -120,6 +124,9 @@ function prepareManagedWindowsFullBundle(root, expectedCommit) {
     version: 1, platform: 'win32', arch: 'x64', executable: 'Aglit AI.exe',
     gitCommit: build.gitCommit, fingerprint: build.fingerprint, buildId: build.buildId, files,
   };
+  // The exact receipt hash transports this requirement to the native installer.
+  // It cannot be removed without failing the pre-existing receipt hash gate.
+  if (options.sharedInstallerSha256) receipt.sharedInstallerSha256 = options.sharedInstallerSha256;
   const target = path.join(root, receiptName), temporary = `${target}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(temporary, `${JSON.stringify(receipt)}\n`, { flag: 'wx' });

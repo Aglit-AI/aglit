@@ -1,0 +1,98 @@
+'use strict';
+
+// Consume the standard downloadable/updater ZIP. Never rebuild, patch or re-sign it.
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+
+function command(program, args, options = {}) {
+  const result = spawnSync(program, args, {
+    encoding: 'utf8', timeout: 120000, maxBuffer: 1024 * 1024, ...options,
+  });
+  if (result.error || result.status !== 0) {
+    throw new Error(`${program} failed: ${result.error?.message || result.stderr || 'nonzero exit'}`);
+  }
+  return result.stdout.trim();
+}
+
+function hashFile(filename) {
+  const hash = crypto.createHash('sha256');
+  const fd = fs.openSync(filename, 'r');
+  const buffer = Buffer.alloc(128 * 1024);
+  try {
+    let count;
+    while ((count = fs.readSync(fd, buffer, 0, buffer.length, null))) hash.update(buffer.subarray(0, count));
+  } finally { fs.closeSync(fd); }
+  return hash.digest('hex');
+}
+
+function validateSharedReleaseOptions(options) {
+  if (!options || typeof options !== 'object' || Array.isArray(options) ||
+      Object.keys(options).some(key => !['archive', 'sha256', 'source', 'platform'].includes(key)) ||
+      typeof options.archive !== 'string' || !path.isAbsolute(options.archive) ||
+      !options.archive.toLowerCase().endsWith('.zip') ||
+      typeof options.sha256 !== 'string' || typeof options.source !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(options.sha256 || '') ||
+      !/^[a-f0-9]{40}$/.test(options.source || '') || !['mac', 'win'].includes(options.platform)) {
+    throw new Error('Shared release requires an absolute ZIP path, reviewed SHA-256, source commit and mac/win platform');
+  }
+}
+
+function prepareSharedReleasePayload(options) {
+  validateSharedReleaseOptions(options);
+  const stat = fs.lstatSync(options.archive);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 1 || stat.size > 8 * 1024 ** 3) {
+    throw new Error('Shared release ZIP must be a bounded regular file');
+  }
+  if (options.platform === 'mac' && (process.platform !== 'darwin' || process.arch !== 'arm64')) {
+    throw new Error('Mac shared release validation requires a native Apple silicon builder');
+  }
+  // Windows ZIP bytes can be transported from macOS; the existing Windows full-bundle
+  // verifier checks its native PE files and compiled manifest before any host is touched.
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-shared-release-'));
+  const dispose = () => fs.rmSync(temporary, { recursive: true, force: true });
+  try {
+    const archive = path.join(temporary, 'release.zip');
+    fs.copyFileSync(options.archive, archive, fs.constants.COPYFILE_EXCL);
+    if (hashFile(archive) !== options.sha256) throw new Error('Shared release ZIP SHA-256 mismatch');
+    command(process.env.AGLIT_RELEASE_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
+      [path.join(__dirname, 'inspect-shared-release-zip.py'), archive, options.platform]);
+    const extracted = path.join(temporary, 'app');
+    fs.mkdirSync(extracted);
+    if (process.platform === 'darwin') {
+      command('/usr/bin/ditto', ['-x', '-k', archive, extracted], { timeout: 600000 });
+    } else if (process.platform === 'win32') {
+      command('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        '$ErrorActionPreference="Stop"; Expand-Archive -LiteralPath $env:AGLIT_RELEASE_ARCHIVE -DestinationPath $env:AGLIT_RELEASE_DESTINATION'],
+      { timeout: 600000, env: { ...process.env, AGLIT_RELEASE_ARCHIVE: archive, AGLIT_RELEASE_DESTINATION: extracted } });
+    } else {
+      throw new Error('Shared release extraction requires macOS or Windows');
+    }
+    if (options.platform === 'win') {
+      const payload = require('./managed-windows-full-bundle.cjs').prepareManagedWindowsFullBundle(extracted, options.source,
+        { sharedInstallerSha256: options.sha256 });
+      if (process.platform === 'win32') {
+        command('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+          '$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_RELEASE_EXECUTABLE; if($s.Status -ne "Valid" -or $s.SignerCertificate.Subject -notmatch "(?:^|,\\s*)CN=Aglit AI(?:,|$)"){throw "Shared Windows app signature invalid"}'],
+        { env: { ...process.env, AGLIT_RELEASE_EXECUTABLE: path.join(extracted, 'Aglit AI.exe') } });
+      }
+      return { payload, dispose };
+    }
+    const app = path.join(extracted, 'Aglit AI.app');
+    command('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
+    command('/usr/sbin/spctl', ['--assess', '--type', 'execute', app]);
+    const plist = path.join(app, 'Contents', 'Info.plist');
+    if (command('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', plist]) !== 'ai.aglit.desktop') {
+      throw new Error('Shared Mac app identity mismatch');
+    }
+    const build = JSON.parse(fs.readFileSync(path.join(app, 'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json'), 'utf8'));
+    if (build.gitCommit !== options.source || build.dirty !== false || !/^[a-f0-9]{64}$/.test(build.fingerprint || '')) {
+      throw new Error('Shared Mac app must be a clean build of the reviewed source commit');
+    }
+    return { payload: { sourceApp: app, mode: 'full', extraArgs: ['--no-sign'] }, dispose };
+  } catch (error) { dispose(); throw error; }
+}
+
+module.exports = { prepareSharedReleasePayload, validateSharedReleaseOptions };

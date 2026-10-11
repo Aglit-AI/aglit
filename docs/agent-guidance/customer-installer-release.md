@@ -120,3 +120,47 @@ disk-image open/install and fresh owner startup. A source preview, signed bundle
 published artifact, reachable download and installed product are separate gates.
 Windows and Intel Mac remain unavailable until their own artifacts and physical
 acceptance exist.
+
+## Shared release consumption by managed devices
+
+Managed devices must ultimately consume the same installed app bytes as personal
+downloads. The historical production builder already emits Mac DMG/ZIP and Windows
+NSIS/ZIP artifacts (see `packages/desktop-app/scripts/deploy.js` at `8daf2d724`).
+The ZIP is the standard release/updater payload; it is not a managed-only rebuild.
+
+The artifact-only managed entry consumes that ZIP with an explicitly reviewed hash
+and source revision. It rejects mixed platforms, implicit fleet targets, rebuild
+flags and other legacy deploy options before contacting a device:
+
+```sh
+cd packages/desktop-app
+node scripts/deploy.js --managed-rollout \
+  --managed-device <assigned-device-id> --os mac \
+  --managed-release-archive /absolute/path/to/released-app.zip \
+  --managed-release-sha256 <reviewed-64-character-sha256> \
+  --managed-release-source <reviewed-40-character-source-commit> \
+  --build-only
+```
+
+`--build-only` validates the artifact locally without installation or app launch;
+`--dry-run` describes the exact targets without extracting or validating bytes.
+Removing `--build-only` performs the explicitly authorized device rollout. Use a
+separate invocation with `--os win` and the Windows release ZIP for Joe. Never
+change the physical host assignment to validate an installer.
+
+Flow: reviewed ZIP/hash/source → task-owned private extraction → packaged source
+and signature gates → existing assigned-device transport → existing promotion and
+readiness checks → exact task-owned extraction cleanup. Mac checks the shared app
+ID, signature and Gatekeeper acceptance and passes `--no-sign` to preserve its seal.
+Windows checks the full native/compiled byte inventory and carries the reviewed
+archive hash in the pinned receipt; native host/guest verification requires a valid
+Aglit AI Authenticode signature before replacing the live app. Existing profiles,
+device identities, workspace configuration and active-work guards remain owned by
+the deployment lifecycle. This entry does not build, re-sign, bump versions,
+publish a release, deploy the Public API or sync fleet registry/allowlist records.
+
+This is the artifact-consumption migration, not completed fresh-install acceptance.
+Legacy managed build/delta entrypoints still exist until the shared installer is
+proven on Joe and Miki. The Windows customer setup/VM journey and public customer
+download remain separate unfinished gates; a legacy standard ZIP does not make
+those features available.
