@@ -21,3 +21,13 @@ can be tens of megabytes and must not occupy the point/settings lane. Bootstrap
 auth uses the normal bounded proxy budget because credential rotation awaits
 durability. Resolve its assigned agent from authoritative device metadata; a
 short latency timeout must not substitute the root persona.
+
+Routine session activity is stored as version-1 rows in
+`security/remote-session-activity`, keyed by session ID. Each row contains only
+last-access time, IP and user-agent metadata. Startup overlays newer activity
+onto existing canonical sessions; activity cannot create a session, rotate a
+credential, change status, or extend expiry. Validated requests coalesce these
+small writes for 30 seconds, retaining failed/newer writes for retry. Credential,
+revocation, challenge, key and expiry changes still await the canonical snapshot.
+Older generations retain compatibility with that snapshot; metadata may lag on
+old code until it is upgraded. No auth record migration or pruning is performed.
