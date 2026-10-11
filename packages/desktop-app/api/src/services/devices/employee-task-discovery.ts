@@ -375,9 +375,12 @@ export async function listEmployeeTasks(
           read_task: true,
         },
         next_follow_up: {
-          tool: 'p1_task',
+          tool: owner.primaryLaptopDeviceId === sourceDeviceId ? 'p1_task' : 'p1_employee',
           arguments: {
             action: 'continue',
+            ...(owner.primaryLaptopDeviceId === sourceDeviceId
+              ? {}
+              : { employee_id: owner.employeeId }),
             task_id: task.task_id,
             ...(task.chat_session_id ? { session_id: task.chat_session_id } : {}),
             ...(task.run_id ? { run_id: task.run_id } : {}),
@@ -386,9 +389,11 @@ export async function listEmployeeTasks(
           required_input: ['objective'],
           device_id: owner.primaryLaptopDeviceId,
           agent_id: owner.agentId,
-          availability: 'owning_authenticated_runtime_only',
+          availability: owner.primaryLaptopDeviceId === sourceDeviceId
+            ? 'owning_authenticated_runtime_only'
+            : 'signed_employee_continuation',
           advisory:
-            'Use the owning employee runtime with these exact identifiers. Discovery grants no manager mutation authority.',
+            'Read the original task and latest run before continuing with these exact identifiers. Preserve user holds; the authenticated continuation control rechecks authorization and admission.',
         },
       });
     }
