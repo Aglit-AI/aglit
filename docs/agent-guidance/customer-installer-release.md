@@ -62,6 +62,12 @@ node scripts/deploy/package-customer-mac.cjs \
 ```
 
 Use the actual reviewed app version and source, not these example values.
+When the configured signer already uses `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`
+and `APPLE_TEAM_ID` in its environment, use `--notary-environment` instead of
+`--notary-profile`. The two modes are mutually exclusive. This reuses the existing
+Apple credentials in memory; it creates no keychain profile and copies no secrets
+into the release checkout or artifacts. Never put credential values in CLI options
+or recorded evidence.
 The packaging command automatically takes the existing shared heavy-build lease
 with a bounded one-minute admission wait. It verifies app signature, hardened
 runtime, Gatekeeper and stapled notarization; stages a private copy; signs and
