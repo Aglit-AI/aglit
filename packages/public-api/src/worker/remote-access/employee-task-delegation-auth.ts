@@ -7,13 +7,9 @@ import {
   employeeDelegationValidationMessage,
   parseEmployeeCapacityRequest,
   parseEmployeeTaskDiscoveryRequest,
-  isEmployeeTaskDiscoveryAuthorized,
   parseEmployeeTaskContinuationRequest,
   decodeEmployeeFileTransferManifestHeader,
-  isEmployeeTaskDelegationAuthorized,
-  isEmployeePeerCoordinationAuthorized,
   resolveEmployeeDelegationAssignments,
-  resolveEmployeePeerAssignments,
   type EmployeeTaskDelegation,
   type EmployeeCapacityScope,
   type EmployeeTaskContinuationScope,
@@ -55,7 +51,6 @@ export async function authenticateEmployeeRequest(
     let capacity = false;
     let discovery = false;
     let continuation = false;
-    let taskAction: string | undefined;
     let actualSourceDeviceId: string, targetDeviceId: string, targetAgentId: string;
     let direction: 'to_employee' | 'to_manager' = 'to_employee';
     let parsingJson = false;
@@ -102,7 +97,6 @@ export async function authenticateEmployeeRequest(
           scope = parsed.delegation;
           direction = 'to_employee';
           targetAgentId = scope.agentId;
-          taskAction = String(parsed.params.arguments.action ?? '');
         }
       }
       actualSourceDeviceId =
@@ -152,26 +146,11 @@ export async function authenticateEmployeeRequest(
     if (!trustedPublicKeys.has(targetDeviceId))
       return deny(403, 'Employee destination key is not enrolled');
     const relationship = resolveEmployeeDelegationAssignments(scope, assignments);
-    const peer = continuation ? null : resolveEmployeePeerAssignments(scope, assignments);
-    const managerAuthorized =
-      Boolean(relationship) &&
-      isEmployeeTaskDelegationAuthorized(scope, assignments, undefined) &&
-      targetAgentId ===
-        (direction === 'to_manager'
-          ? relationship!.manager.agentId
-          : relationship!.employee.agentId);
-    const peerAction = file ? 'get' : capacity ? 'capacity' : taskAction;
-    const peerAuthorized =
-      !managerAuthorized &&
-      direction === 'to_employee' &&
-      Boolean(peer) &&
-      isEmployeePeerCoordinationAuthorized(scope, assignments, undefined, peerAction) &&
-      targetAgentId === peer!.recipient.agentId;
-    const discoveryAuthorized =
-      discovery && isEmployeeTaskDiscoveryAuthorized(scope, assignments, undefined);
-    if (discovery ? !discoveryAuthorized : !managerAuthorized && !peerAuthorized) {
-      return deny(403, 'Manager employee relationship denied');
-    }
+    // Signature + current team registry is the authority. A destination ID is
+    // routing context, verified against that same registry, never a separate grant.
+    if (!relationship || targetAgentId !== (direction === 'to_manager'
+      ? relationship.manager.agentId : relationship.employee.agentId))
+      return deny(403, 'Employee destination assignment mismatch');
     if (!env.AGLIT_ARTIFACTS) return deny(503, 'Employee replay protection unavailable');
     const nonceKey = createHash('sha256')
       .update(JSON.stringify([signed.deviceId, request.headers.get('x-aglit-request-nonce')]))
