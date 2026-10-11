@@ -15,6 +15,7 @@ export const createToolPresentation = (params: {
   actionLabel?: unknown;
   appIcon?: unknown;
   appId?: unknown;
+  previewKind?: unknown;
 }): ToolPresentation => {
   const resolvedToolId =
     normalizeOptionalString(params.resolvedToolId) ??
@@ -24,6 +25,7 @@ export const createToolPresentation = (params: {
   return {
     resolvedToolId,
     displayName,
+    ...(params.previewKind === 'live_stream' ? { previewKind: params.previewKind } : {}),
     actionLabel: normalizeOptionalString(params.actionLabel),
     appIcon: normalizeOptionalString(params.appIcon),
     appId: normalizeOptionalString(params.appId),
@@ -42,5 +44,6 @@ export const mergeToolPresentation = (
     actionLabel: updates.actionLabel ?? base.actionLabel,
     appIcon: updates.appIcon ?? base.appIcon,
     appId: updates.appId ?? base.appId,
+    previewKind: updates.previewKind ?? base.previewKind,
   });
 };

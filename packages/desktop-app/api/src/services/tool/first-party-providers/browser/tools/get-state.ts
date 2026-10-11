@@ -10,6 +10,7 @@ const MAX_ELEMENTS = 80;
 const PAGE_STATE_SCRIPT = `(() => {
   const clean = value => String(value || '').replace(/\\s+/g, ' ').trim().slice(0, 180);
   const visible = element => {
+    if (element.closest('[aria-hidden="true"], [inert]') || element.matches('input[type="hidden"]')) return false;
     const style = getComputedStyle(element);
     const rect = element.getBoundingClientRect();
     return style.display !== 'none' && style.visibility !== 'hidden' &&
@@ -55,21 +56,23 @@ const PAGE_STATE_SCRIPT = `(() => {
       element.getAttribute('alt') || element.getAttribute('title') ||
       element.getAttribute('placeholder') || element.textContent || element.id);
   };
-  const candidates = document.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [role="link"], [role="textbox"], [role="checkbox"], [role="radio"], [role="combobox"], [contenteditable="true"]');
+  const dialogs = Array.from(document.querySelectorAll('dialog[open], [role="dialog"][aria-modal="true"]')).filter(visible);
+  const root = dialogs[dialogs.length - 1] || document;
+  const candidates = root.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [role="link"], [role="textbox"], [role="checkbox"], [role="radio"], [role="combobox"], [contenteditable="true"]');
   const all = Array.from(candidates).filter(visible);
   const elements = all.slice(0, ${MAX_ELEMENTS}).map(element => ({
     role: role(element), name: name(element), selector: selector(element),
-    ...(element.disabled ? { disabled: true } : {}),
+    ...(element.matches(':disabled') || element.getAttribute('aria-disabled') === 'true' ? { disabled: true } : {}),
     ...(element.type === 'password' ? { sensitive: true } : {}),
     ...(element.tagName === 'SELECT' ? { options: Array.from(element.options).slice(0, 60).map(o => ({value:o.value, label:clean(o.textContent)})) } : {}),
     ...(element.tagName === 'SELECT' ? { value: clean(element.value) } : {}),
     ...(element.tagName === 'INPUT' && !['password', 'hidden'].includes((element.type || '').toLowerCase())
       ? { value: clean(element.value) } : {}),
   }));
-  const headings = Array.from(document.querySelectorAll('h1,h2,h3,[role="heading"]'))
+  const headings = Array.from(root.querySelectorAll('h1,h2,h3,[role="heading"]'))
     .filter(visible).slice(0, 20).map(element => clean(element.textContent)).filter(Boolean);
   return { url: location.href, title: document.title, headings, elements,
-    visibleText: String(document.body?.innerText || '').slice(0, 6000),
+    visibleText: String((root === document ? document.body : root)?.innerText || '').slice(0, 6000),
     totalElements: all.length, truncated: all.length > elements.length };
 })()`;
 
@@ -111,7 +114,12 @@ export class BrowserGetStateTool extends BaseBrowserTool {
     if (!sessionId) {
       return {
         result: {
-          content: [{ type: 'text', text: 'Browser state failed: sessionId is required.' }],
+          content: [
+            {
+              type: 'text',
+              text: 'Browser state failed: sessionId is required.',
+            },
+          ],
           isError: true,
           _meta: { action: 'get_state', agentId, windowId },
         },
@@ -138,7 +146,10 @@ export class BrowserGetStateTool extends BaseBrowserTool {
       return {
         result: {
           content: [
-            { type: 'text', text: 'Browser state failed: no active tab. Open or list tabs first.' },
+            {
+              type: 'text',
+              text: 'Browser state failed: no active tab. Open or list tabs first.',
+            },
           ],
           isError: true,
           _meta: { action: 'get_state', agentId, windowId: resolvedWindowId },
@@ -165,7 +176,12 @@ export class BrowserGetStateTool extends BaseBrowserTool {
             },
           ],
           isError: true,
-          _meta: { action: 'get_state', agentId, windowId: resolvedWindowId, tabId: resolvedTabId },
+          _meta: {
+            action: 'get_state',
+            agentId,
+            windowId: resolvedWindowId,
+            tabId: resolvedTabId,
+          },
         },
         sessionId,
         skipAutomaticCapture: true,
@@ -212,6 +228,10 @@ export class BrowserGetStateTool extends BaseBrowserTool {
         browserState: state,
       },
     };
-    return { result, sessionId, skipAutomaticCapture: args.captureFrame !== true };
+    return {
+      result,
+      sessionId,
+      skipAutomaticCapture: args.captureFrame !== true,
+    };
   }
 }

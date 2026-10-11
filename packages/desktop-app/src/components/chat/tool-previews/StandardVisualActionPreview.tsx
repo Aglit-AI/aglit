@@ -1,6 +1,6 @@
 import { type ReactNode, memo } from 'react';
 
-import type { LiveStream, VisualFrame } from '@aglit-ai/types';
+import { getToolActionInputSchema, type LiveStream, type VisualFrame } from '@aglit-ai/types';
 import { Camera, MousePointer, Move, Scroll, Type } from 'lucide-react';
 
 import { type ClickOverlay, ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
@@ -33,12 +33,33 @@ const VISUAL_ACTIONS: Record<string, Record<string, VisualActionDefinition>> = {
   },
 };
 
-export const isStandardVisualAction = (toolId: string, action: unknown): action is string => {
-  if (typeof action !== 'string' || !action) {
-    return false;
+const resolveVisualAction = (
+  toolId: string,
+  action: unknown,
+  presentation?: Record<string, unknown>
+): VisualActionDefinition | undefined => {
+  if (typeof action !== 'string' || !action) return undefined;
+  // The generated backend schema also supplies the body before a response exists.
+  // This generic contract lets any tool select a live preview without UI tool-id branches.
+  const schema = getToolActionInputSchema(toolId, action) as Record<string, any> | undefined;
+  const actionPresentation = schema?.properties?.action?.x_aglit_ai_action_presentation?.[action];
+  if (
+    presentation?.previewKind === 'live_stream' ||
+    actionPresentation?.previewKind === 'live_stream'
+  ) {
+    return {
+      kind: 'frame',
+      fallbackTitle: actionPresentation?.displayName ?? 'Tool activity',
+    };
   }
-  return Boolean(VISUAL_ACTIONS[toolId]?.[action]);
+  return VISUAL_ACTIONS[toolId]?.[action];
 };
+
+export const isStandardVisualAction = (
+  toolId: string,
+  action: unknown,
+  presentation?: Record<string, unknown>
+): action is string => Boolean(resolveVisualAction(toolId, action, presentation));
 
 const toNumber = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
@@ -151,7 +172,7 @@ export const StandardVisualActionPreview = memo(function StandardVisualActionPre
   resolveStreamById,
   resolveAssetUrl,
 }: StandardVisualActionPreviewProps) {
-  const definition = VISUAL_ACTIONS[toolId]?.[action];
+  const definition = resolveVisualAction(toolId, action, presentation);
   if (!definition) {
     return null;
   }
