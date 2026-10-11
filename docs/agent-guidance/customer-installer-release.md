@@ -247,3 +247,18 @@ Joe entry; its canonical Aglit viewer could not connect to an interactive deskto
 The boot screen is therefore unobserved. Do not claim a VM was created, change
 registry targeting, substitute another host, or infer a boot failure from offline
 network state alone. Recovery on the same physical device is the immediate gate.
+
+Miki's full-bundle transfer and staged signature verification completed, but
+promotion rejected `native_artifact_provenance_invalid` before activating the
+candidate. Both required capture-helper hashes in the signed ac8e1573 release
+manifest differ from their final bytes: electron-builder signs them after
+build-info generation. The prior active generation remained selected; its
+publisher was not ready at the follow-up read, so current video health is not
+claimed. The ac8e1573 Mac artifact is not accepted for deployment.
+
+The standard afterSign hook now records both final native hashes and re-seals only
+the outer app before notarization, preserving nested signatures. An isolated
+native app copy passed strict deep signature verification, final helper provenance
+checks, and an unchanged second invocation. Source `88ff456535dc5cf5261f6ab24fb4842bb9cddf11`
+contains the complete correction. Repackaging/notarization and Miki acceptance
+remain required; device admission was not bypassed.
