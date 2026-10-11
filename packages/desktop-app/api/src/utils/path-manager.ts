@@ -4,6 +4,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { execPath } from 'process';
 import { assertIsolatedDevUserDataPath } from '../../../shared/user-data-isolation';
+import { discoverProviderHomes, type DiscoveredProvider } from './provider-home-discovery';
+import { importProviderAccount } from './provider-account-import';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -111,6 +113,24 @@ type ProviderCliConfig = {
 };
 
 export class PathManager {
+  /** Provider sources are resolved in physical-user context, before session HOME overrides. */
+  static getProviderHomes() {
+    const enabled = (value: string | undefined) => value === '1' || value === 'true';
+    const managed = ['AGLIT_MANAGED_DEVICE', 'AGLIT_MANAGED_RUNTIME', 'AGLIT_LOCAL_GUEST']
+      .some(key => enabled(process.env[key])) ||
+      Boolean(process.env.AGLIT_MANAGED_DEVICE_ID?.trim() || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim());
+    return discoverProviderHomes({
+      userHome: os.homedir(), appRuntimeRoot: this.getUserDataPath(),
+      platform: process.platform, env: process.env, managed,
+      isDirectory: candidate => {
+        try { return fs.statSync(candidate).isDirectory(); } catch { return false; }
+      },
+    });
+  }
+
+  private static importExistingProviderAccount(provider: DiscoveredProvider, destination: string): void {
+    importProviderAccount(provider, this.getProviderHomes()[provider], destination);
+  }
   private static legacyVenvPathLogged = false;
   private static allowLegacyVenvs(): boolean {
     const flag = process.env.AGLIT_ALLOW_LEGACY_VENVS;
@@ -293,6 +313,7 @@ export class PathManager {
     } catch (error) {
       console.warn(`⚠️ [PathManager] Failed to ensure Gemini config dir ${configDir}:`, error);
     }
+    this.importExistingProviderAccount('gemini', configDir);
     return configDir;
   }
 
@@ -309,6 +330,7 @@ export class PathManager {
     } catch (error) {
       console.warn(`⚠️ [PathManager] Failed to ensure Claude config dir ${configDir}:`, error);
     }
+    this.importExistingProviderAccount('claude', configDir);
     return configDir;
   }
 
@@ -399,6 +421,7 @@ export class PathManager {
     } catch (error) {
       console.warn(`⚠️ [PathManager] Failed to ensure Grok home dir ${homeDir}:`, error);
     }
+    this.importExistingProviderAccount('grok', homeDir);
     return homeDir;
   }
 
