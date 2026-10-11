@@ -327,6 +327,16 @@ export class FileStorageManager implements StorageInterface {
 
   // Index the reconciled snapshot, including code-owned tasks, without changing the
   // canonical file-compatible storage contract. SQL work stays off the API thread.
+  async readTaskBoard<T>(taskIds?: string[]): Promise<T[]> {
+    if (taskIds && taskIds.length > 100) throw new Error('Task board pages are limited to 100 tasks');
+    if (this.usesSqlite('tasks')) return this.getSqliteBackend().readTaskBoard<T>(taskIds);
+    if (taskIds) {
+      const rows = await Promise.all(taskIds.map(id => this.get<T>('tasks', `task:${id}`)));
+      return rows.flatMap(row => row === null ? [] : [row]) as T[];
+    }
+    return (await this.entries<T>('tasks', 'task:')).map(([, task]) => task);
+  }
+
   async queryTaskList<T>(tasks: T[], query: TaskListQuery): Promise<TaskListPage<T>> {
     return this.getSqliteBackend().queryTaskList(tasks, query);
   }
