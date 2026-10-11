@@ -175,7 +175,9 @@ or cache entry. Authorized-scope filtering and authenticated owner validation re
 Saved-window authorization and dock history hydration each use a fifteen-second scoped
 read budget, including authentication. A stalled device must release its shared queue slot
 so another device's windows can load. Timeouts preserve saved descriptors, deny unverified
-history, and use the existing hydration retry/error controls.
+history, and use the existing hydration retry/error controls. Ordinary dock hydration keeps
+the existing authorized transport; a deadline alone must not force a separate authentication
+handshake for every chat. A bounded read cannot join an unbounded in-flight read.
 
 ## Recent-chat request controls
 

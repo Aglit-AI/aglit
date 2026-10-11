@@ -3265,14 +3265,38 @@ export class RuntimeAPI {
       });
     }
 
-    const request = () =>
-      makeRequest<GetChatResponse>(this.context, 'GET', scopedPath, undefined, {
+    const request = () => {
+      const signal = readPolicy?.timeoutMs ? AbortSignal.timeout(readPolicy.timeoutMs) : undefined;
+      const pending = makeRequest<GetChatResponse>(this.context, 'GET', scopedPath, undefined, {
         sessionId: targetSessionId,
         // A route refresh must rehydrate from the persisted runtime timeline. Browser HTTP
         // caches can otherwise replay a successful but old transcript long after new messages
         // were committed, which makes the chat appear to jump back in time after refresh.
         cache: 'no-store',
+        signal,
       });
+      if (!signal) return pending;
+      // Authentication repair may be shared with another reader and must keep
+      // running, but this history read still has to release its queue slot.
+      return new Promise<GetChatResponse>((resolve, reject) => {
+        const cleanup = () => signal.removeEventListener('abort', onAbort);
+        const onAbort = () => {
+          cleanup();
+          reject(signal.reason ?? new DOMException('Request timed out', 'TimeoutError'));
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        void pending.then(
+          value => {
+            cleanup();
+            resolve(value);
+          },
+          error => {
+            cleanup();
+            reject(error);
+          }
+        );
+      });
+    };
     // Permission checks must neither join an older in-flight read nor replay its
     // short-lived result, even when credentials rotate without changing account.
     if (readPolicy?.revalidateAuthorization) {
@@ -3290,7 +3314,11 @@ export class RuntimeAPI {
       }
       return request();
     }
-    return coalesceChatRead(`${this.context}:${scopedPath}`, request);
+    // A bounded reader cannot join an older request with an unlimited lifetime.
+    return coalesceChatRead(
+      `${this.context}:${scopedPath}:${readPolicy?.timeoutMs ?? 'default'}`,
+      request
+    );
   }
 
   /**
