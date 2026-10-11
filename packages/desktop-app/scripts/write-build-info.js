@@ -38,6 +38,7 @@ const publisherRuntimeFiles = [
 const trackedRuntimeRoots = ['api', 'electron', 'standalone'];
 
 const trackedNativeArtifactFiles = [
+  path.join('native', 'WindowsInputHelper.exe'),
   path.join('bin', 'screen-capture-helper'),
   path.join('bin', 'screen-capture-helper.app', 'Contents', 'MacOS', 'screen-capture-helper'),
 ];

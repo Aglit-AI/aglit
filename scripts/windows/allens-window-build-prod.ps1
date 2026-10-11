@@ -200,6 +200,8 @@ Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run build:ap
 Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run build:electron')
 Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run build:ui')
 Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run prepare:runtime')
+# Fresh exports have no native input helper; build it before stamping/packaging.
+Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run build:windows-input-helper -- --required')
 
 Set-Location $desktopAppRoot
 # build:api writes an intermediate identity. Stamp only after Electron, UI and
