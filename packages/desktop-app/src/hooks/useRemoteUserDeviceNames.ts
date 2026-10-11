@@ -4,13 +4,6 @@ import type { PublicApiDeviceListResponse } from '@aglit-ai/public-api-client';
 
 import { getPublicRemoteDeviceId } from '@/config/api';
 
-type PublicApiClientLike = {
-  invoke: (
-    path: '/users/me/devices',
-    input: Record<string, never>
-  ) => Promise<Record<string, unknown> | PublicApiDeviceListResponse | null>;
-};
-
 const readTrimmedString = (value: unknown): string | null => {
   if (typeof value !== 'string') {
     return null;
@@ -56,55 +49,52 @@ const areDeviceNameMapsEqual = (
 };
 
 export function useRemoteUserDeviceNames({
-  client,
+  loadDevices,
   enabled = true,
 }: {
-  client: PublicApiClientLike;
+  loadDevices: () => Promise<PublicApiDeviceListResponse | null>;
   enabled?: boolean;
 }): {
   remoteUserDeviceNameById: Record<string, string>;
-  refreshRemoteUserDeviceNames: () => Promise<void>;
+  refreshRemoteUserDeviceNames: (response?: PublicApiDeviceListResponse | null) => Promise<void>;
 } {
   const [remoteUserDeviceNameById, setRemoteUserDeviceNameById] = useState<Record<string, string>>(
     {}
   );
 
-  const refreshRemoteUserDeviceNames = useCallback(async () => {
-    try {
-      const response = (await client.invoke(
-        '/users/me/devices',
-        {}
-      )) as PublicApiDeviceListResponse | null;
-      if (!response || response.success !== true) {
-        console.info(
-          '[useRemoteUserDeviceNames] Skipping device-name map update: invalid response.',
-          {
-            hasResponse: Boolean(response),
-            success: response && typeof response === 'object' ? response.success : undefined,
-          }
-        );
-        return;
-      }
+  const refreshRemoteUserDeviceNames = useCallback(
+    async (snapshot?: PublicApiDeviceListResponse | null) => {
+      try {
+        // Names are a projection of the authorized roster, not another list request.
+        const response = snapshot === undefined ? await loadDevices() : snapshot;
+        if (!response || response.success !== true) {
+          console.info(
+            '[useRemoteUserDeviceNames] Skipping device-name map update: invalid response.',
+            {
+              hasResponse: Boolean(response),
+              success: response && typeof response === 'object' ? response.success : undefined,
+            }
+          );
+          return;
+        }
 
-      const nextMap = mapUserDeviceNamesById(response);
-      console.info('[useRemoteUserDeviceNames] Loaded user devices.', {
-        totalDevices: response.totalDevices,
-        mappedDeviceIds: Object.keys(nextMap),
-        mappedNames: nextMap,
-      });
-      if (Object.keys(nextMap).length === 0) {
-        return;
+        const nextMap = mapUserDeviceNamesById(response);
+        console.info('[useRemoteUserDeviceNames] Loaded user devices.', {
+          totalDevices: response.totalDevices,
+          mappedDeviceIds: Object.keys(nextMap),
+          mappedNames: nextMap,
+        });
+        setRemoteUserDeviceNameById(prev => (areDeviceNameMapsEqual(prev, nextMap) ? prev : nextMap));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error ?? '');
+        if (message.toLowerCase().includes('missing authentication')) {
+          return;
+        }
+        console.warn('[useRemoteUserDeviceNames] Failed to load user devices', error);
       }
-
-      setRemoteUserDeviceNameById(prev => (areDeviceNameMapsEqual(prev, nextMap) ? prev : nextMap));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error ?? '');
-      if (message.toLowerCase().includes('missing authentication')) {
-        return;
-      }
-      console.warn('[useRemoteUserDeviceNames] Failed to load user devices', error);
-    }
-  }, [client]);
+    },
+    [loadDevices]
+  );
 
   useEffect(() => {
     if (!enabled) {

@@ -273,10 +273,6 @@ const persistPinnedRemoteDeviceId = (deviceId: string | null | undefined): void 
   }
 };
 
-const isWorkspaceBootstrapFallbackPayload = (
-  payload: RemoteSurfaceAuthPayload | null | undefined
-): boolean => payload?.fallback === 'workspace_bootstrap';
-
 const hasManagedWorkspaceOptions = (device: RemoteHeaderDeviceOption | null | undefined): boolean =>
   Array.isArray(device?.managedWorkspaces) &&
   device.managedWorkspaces.some(
@@ -1554,8 +1550,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   );
   const remoteApiBasePath = getRemoteRuntime().apiBasePath || REMOTE_API_PREFIX;
   const canExposeRemoteRuntimeScope = isAuthenticated;
+  const loadDeviceNamesRoster = useCallback(
+    () => loadRemoteUserDeviceList(publicApiClient, { deviceId }),
+    [publicApiClient, deviceId]
+  );
   const { remoteUserDeviceNameById, refreshRemoteUserDeviceNames } = useRemoteUserDeviceNames({
-    client: publicApiClient,
+    loadDevices: loadDeviceNamesRoster,
     enabled: isDocumentVisible && canExposeRemoteRuntimeScope && authenticatedAccountUsesUserOauth,
   });
   const [remoteHeaderSelectedDeviceId, setRemoteHeaderSelectedDeviceId] = useState<string | null>(
@@ -1849,7 +1849,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             devices: userDevices,
           })
         );
-        await refreshRemoteUserDeviceNames().catch(() => undefined);
+        await refreshRemoteUserDeviceNames(devicesResponse).catch(() => undefined);
         return userDevices;
       } catch (error) {
         console.warn('[RemoteSurface] Failed to refresh devices for selector fallback:', error);
@@ -2321,48 +2321,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         const payloadSessionToken = readTrimmedString(payload?.sessionToken);
         const payloadSessionId =
           readTrimmedString(payload?.remoteSessionId) ?? readTrimmedString(payload?.sessionId);
-        const isWorkspaceBootstrapFallback = isWorkspaceBootstrapFallbackPayload(payload);
-        if (isWorkspaceBootstrapFallback && (!payloadSessionId || !payloadSessionToken)) {
-          const fetchedUserEmail = await fetchRemoteAuthenticatedAccountEmail().catch(() => null);
-          const accountState = buildRemoteAuthenticatedAccountState({
-            authenticatedEmail: payload?.authenticatedEmail,
-            fetchedUserEmail,
-          });
-          if (fetchedUserEmail) {
-            await userDevicesRequest.then(devicesResponse => {
-              if (!devicesResponse) {
-                return;
-              }
-              const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
-              if (userDevices.length === 0) {
-                return;
-              }
-              setRemoteHeaderDevices(userDevices);
-              const authenticatedDeviceId = payloadDeviceId || effectiveDeviceId || null;
-              const selectedUserDevice = authenticatedDeviceId
-                ? userDevices.find(device => device.deviceId === authenticatedDeviceId)
-                : null;
-              setRemoteHeaderSelectedDeviceId(current => {
-                const currentDeviceId = readTrimmedString(current);
-                if (
-                  currentDeviceId &&
-                  userDevices.some(device => device.deviceId === currentDeviceId)
-                ) {
-                  return currentDeviceId;
-                }
-                return selectedUserDevice?.deviceId ?? payloadDeviceId ?? userDevices[0]!.deviceId;
-              });
-            });
-            await refreshRemoteUserDeviceNames();
-          }
-          setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);
-          setAuthenticatedAccountLabel(accountState.label);
-          setAuthenticatedAccountSecondaryLabel(accountState.secondaryLabel);
-          // A scoped fallback proves the user may enter the workspace, but it is
-          // not authentication state or a usable runtime session by itself.
-          // Continue into the single fresh key/session binding below and commit
-          // isAuthenticated + remoteRuntimeAuthReady together only after it succeeds.
-        }
+        // Identity labels and roster enrichment are refreshed below, after the
+        // scoped key/session binding succeeds. They must not hold authentication
+        // (and the first desktop frame) behind extra public API round trips.
         let bootstrap: PublicApiSecurityBootstrapResult | null = null;
         if (
           !payloadSessionId ||
@@ -2563,7 +2524,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
               }
             }
             if (accountState.email) {
-              await refreshRemoteUserDeviceNames();
+              await refreshRemoteUserDeviceNames(devicesResponse);
             }
             console.info('[RemoteSurface] hydration metadata refresh complete', {
               elapsedMs: getElapsedMs(metadataStartedAt),
@@ -3202,7 +3163,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       if (options?.refreshNames === false) {
         return;
       }
-      await refreshRemoteUserDeviceNames().catch(() => undefined);
+      await refreshRemoteUserDeviceNames(devicesResponse).catch(() => undefined);
     };
 
     try {
