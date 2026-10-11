@@ -7,3 +7,5 @@ FileStorageManager retains one reference-counted backend and one mutation worker
 Validated authentication no longer awaits persistence of IP, user-agent and last-access activity. Those metadata updates coalesce for 30 seconds. Credential changes, revocations, challenges and expiry changes retain their synchronous durable-write requirements. Failed metadata saves remain dirty and retry in the background.
 
 Validation: CJS and TypeScript syntax checks; read-only worker queried the affected live settings record in 169 ms including startup, with no record contents exposed. Release acceptance requires agent and task-board reads, authenticated routing, a completed chat reply, and a stable serving generation.
+
+Capacity reads use the same read-only worker, including their existing restricted workspace/OAuth selectors. The shared capacity reader preserves exact/alias/runtime snapshot transactions and input validation; only the mutation worker installs its existing indexes. Live read-only verification returned 39 workspace references in 93 ms and one task capacity selector in 341 ms.
