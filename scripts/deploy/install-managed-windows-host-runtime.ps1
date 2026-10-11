@@ -449,7 +449,14 @@ foreach (`$name in @('AGLIT_CODEX_SIGNED_PROXY_BIN', 'AGLIT_REAL_CODEX', 'AGLIT_
 `$env:AGLIT_MANAGED_DEVICE_ID = '$($ManagedDeviceId.Replace("'", "''"))'
 `$env:AGLIT_REMOTE_ACCESS_DEVICE_NAME = '$($ManagedDeviceName.Replace("'", "''"))'
 `$env:AGLIT_MANAGED_WORKSPACE_IDS = '$($ManagedWorkspaceIds.Replace("'", "''"))'
-Start-Process -FilePath '$($appExe.Replace("'", "''"))' -ArgumentList '--aglit-runtime-supervisor' -WindowStyle Hidden
+`$startupLogRoot = '$($verificationRoot.Replace("'", "''"))'
+# The small supervisor does not initialize main.js's rotating logger. Preserve
+# startup errors that would otherwise disappear with the scheduled task's console.
+Get-ChildItem -LiteralPath `$startupLogRoot -Filter 'startup-*.stderr.log' -File |
+  Sort-Object LastWriteTimeUtc -Descending | Select-Object -Skip 4 |
+  ForEach-Object { try { Remove-Item -LiteralPath `$_.FullName -ErrorAction Stop } catch {} }
+`$startupErrorLog = Join-Path `$startupLogRoot ('startup-' + [guid]::NewGuid().ToString('N') + '.stderr.log')
+Start-Process -FilePath '$($appExe.Replace("'", "''"))' -ArgumentList '--aglit-runtime-supervisor' -WindowStyle Hidden -RedirectStandardError `$startupErrorLog
 "@
 $startupPowerShell | Set-Content -LiteralPath $startupScriptPath -Encoding UTF8
 

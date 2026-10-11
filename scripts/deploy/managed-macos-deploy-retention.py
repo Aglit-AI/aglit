@@ -320,6 +320,16 @@ def recover_stale_markers(root, slug, app_path, status, expected_id, *,
         if marker.exists():
             previous = Path(marker.read_text().strip())
             if previous.exists():
+                # Older controller adoption wrote its independent signed bundle
+                # into rollback. The ordinary writer only accepts generations or
+                # verified recovery snapshots. Preserve that controller and make
+                # a signed recovery snapshot before repairing a retired current.
+                if (marker == markers[1] and previous.name == 'Aglit AI.app'
+                        and previous.parent.parent == root / 'controllers'
+                        and re.fullmatch(r'[a-f0-9]{64}', previous.parent.name)
+                        and previous.resolve() == previous):
+                    verify(previous)
+                    stale.append(marker)
                 continue
             previous_id = immutable_generation_id(root, previous)
             if not previous_id:
