@@ -233,6 +233,10 @@ async function build() {
     fs.mkdirSync(path.dirname(sqliteStorageWorkerOut), { recursive: true });
     fs.copyFileSync(sqliteStorageWorkerEntry, sqliteStorageWorkerOut);
     fs.copyFileSync(
+      path.join(path.dirname(sqliteStorageWorkerEntry), 'sqlite-storage-request-scope.cjs'),
+      path.join(path.dirname(sqliteStorageWorkerOut), 'sqlite-storage-request-scope.cjs')
+    );
+    fs.copyFileSync(
       path.join(path.dirname(sqliteStorageWorkerEntry), 'sqlite-storage-revisions.cjs'),
       path.join(path.dirname(sqliteStorageWorkerOut), 'sqlite-storage-revisions.cjs')
     );
