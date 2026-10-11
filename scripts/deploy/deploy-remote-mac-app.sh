@@ -7113,6 +7113,17 @@ mkdir -p {q(stage_dir)}
                             candidate_base_path = base_active.get('appPath')
                             candidate_base_label = base_active_id
                             if not candidate_base_path and not base_active_id:
+                                retained = base_supervisor.get('lastPromotedGeneration') or {}
+                                retained_path = retained.get('appPath')
+                                immutable_root = os.path.join(deploy_root, 'generations') + os.sep
+                                if (isinstance(retained_path, str)
+                                        and retained_path.startswith(immutable_root)
+                                        and os.path.normpath(retained_path) == retained_path
+                                        and os.path.basename(retained_path) == 'Aglit AI.app'):
+                                    candidate_base_path = retained_path
+                                    candidate_base_label = retained.get('id') or 'last promoted immutable app'
+                                    missing_active_recovery_base = True
+                            if not candidate_base_path and not base_active_id:
                                 supervisor_process = base_supervisor.get('process') or {}
                                 supervisor_app_path = supervisor_process.get('appPath')
                                 if (
@@ -7252,7 +7263,14 @@ done''',
                 # generation-preserving restart contract to activate the new controller bytes.
                 active_before_handoff = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('activeGenerationId')
                 if not active_before_handoff and not missing_active_recovery_base:
-                    raise RuntimeError('managed supervisor has no active generation before promotion')
+                    if delta_unpacked_runtime_only and not sign_staged_app:
+                        # The isolated signed candidate already passed verification. Recovery
+                        # may clear active while it stages; the supervisor's promotion API
+                        # supports first-active recovery and retains every readiness gate.
+                        missing_active_recovery_base = True
+                        print('active generation became unavailable during staging; requesting guarded first-active promotion')
+                    else:
+                        raise RuntimeError('managed supervisor has no active generation before promotion')
                 if not active_before_handoff:
                     print('promoting the staged recovery candidate as the first active generation')
                 candidate_app_path = target_app if supervised_canonical_replaced else stage_app
@@ -12254,6 +12272,17 @@ mkdir -p {q(stage_dir)}
                             candidate_base_path = base_active.get('appPath')
                             candidate_base_label = base_active_id
                             if not candidate_base_path and not base_active_id:
+                                retained = base_supervisor.get('lastPromotedGeneration') or {}
+                                retained_path = retained.get('appPath')
+                                immutable_root = os.path.join(deploy_root, 'generations') + os.sep
+                                if (isinstance(retained_path, str)
+                                        and retained_path.startswith(immutable_root)
+                                        and os.path.normpath(retained_path) == retained_path
+                                        and os.path.basename(retained_path) == 'Aglit AI.app'):
+                                    candidate_base_path = retained_path
+                                    candidate_base_label = retained.get('id') or 'last promoted immutable app'
+                                    missing_active_recovery_base = True
+                            if not candidate_base_path and not base_active_id:
                                 supervisor_process = base_supervisor.get('process') or {}
                                 supervisor_app_path = supervisor_process.get('appPath')
                                 if (
@@ -12391,7 +12420,14 @@ done''',
                 # generation-preserving restart contract to activate the new controller bytes.
                 active_before_handoff = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('activeGenerationId')
                 if not active_before_handoff and not missing_active_recovery_base:
-                    raise RuntimeError('managed supervisor has no active generation before promotion')
+                    if delta_unpacked_runtime_only and not sign_staged_app:
+                        # The isolated signed candidate already passed verification. Recovery
+                        # may clear active while it stages; the supervisor's promotion API
+                        # supports first-active recovery and retains every readiness gate.
+                        missing_active_recovery_base = True
+                        print('active generation became unavailable during staging; requesting guarded first-active promotion')
+                    else:
+                        raise RuntimeError('managed supervisor has no active generation before promotion')
                 if not active_before_handoff:
                     print('promoting the staged recovery candidate as the first active generation')
                 candidate_app_path = target_app if supervised_canonical_replaced else stage_app
