@@ -29,6 +29,16 @@ export interface CustomerGuestArtifact {
   sha256: string;
 }
 
+/** Fixed SSH policy, shared by controller and native activation validation. */
+export function customerGuestSshOptions(options: Readonly<LocalMacGuestOptions>): string[] {
+  return [
+    '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=yes',
+    '-o', `UserKnownHostsFile=${options.sshKnownHostsFile}`,
+    '-o', `IdentityFile=${options.sshIdentityFile}`, '-o', 'IdentitiesOnly=yes',
+    '-o', `HostKeyAlias=aglit-guest-${options.vmId}`,
+  ];
+}
+
 const name = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 export const shellQuote = (value: string): string => "'" + value.replace(/'/g, "'\\''") + "'";
 

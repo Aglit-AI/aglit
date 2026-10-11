@@ -20,6 +20,12 @@ or physical owner authentication and installation acceptance.
 
 ## Package without publishing
 
+The root command `pnpm package:desktop:customer -- <packaging options>` runs the
+guarded customer packager below. `pnpm deploy:desktop:customer -- <publisher options>`
+runs the separate customer publisher and still requires `--publish customer-r2`.
+These commands retain the existing build lease, artifact checks and customer feed
+boundary. Neither invokes the managed-device deployment command.
+
 Build the complete production app first, including generated contracts and native
 runtime resources. The customer builder extends the normal configuration and keeps
 its before-pack, after-pack, signing and notarization hooks. It requires a reviewed

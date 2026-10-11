@@ -6,6 +6,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import type { CustomerGuestActivation, CustomerGuestAuthority } from './customer-mac-guest-provisioning';
+import { customerGuestSshOptions } from './customer-mac-guest-provisioning';
 
 export type LocalMacGuestStatus = {
   mode: 'local' | 'remote';
@@ -206,10 +207,18 @@ export class LocalMacGuestController {
       'Local guest activation is unavailable until preboot provisioning, live publisher attestation, and host enrollment are verified'
     );
     const activation = await this.authority.resolve(Object.freeze({ ...options }));
-    if (generation !== this.generation) throw new Error('Customer guest activation revoked');
-    const enrolled = validateLocalMacGuestOptions(activation.options);
-    if (Object.keys(options).some(key => options[key as keyof LocalMacGuestOptions] !== enrolled[key as keyof LocalMacGuestOptions]))
-      throw new Error('Guest settings do not match authenticated enrollment');
+    let enrolled: LocalMacGuestOptions;
+    try {
+      if (generation !== this.generation) throw new Error('Customer guest activation revoked');
+      enrolled = validateLocalMacGuestOptions(activation.options);
+      if (Object.keys(options).some(key => options[key as keyof LocalMacGuestOptions] !== enrolled[key as keyof LocalMacGuestOptions]))
+        throw new Error('Guest settings do not match authenticated enrollment');
+    } catch (error) {
+      // Resolve may finish after Stop, or return unusable enrollment. The controller
+      // has not adopted this capability yet, so its ordinary stop path cannot close it.
+      await activation.close();
+      throw error;
+    }
     this.activation = activation;
     const unsubscribe = activation.onRevoked(() => {
       if (generation === this.generation) this.revoke();
@@ -320,22 +329,7 @@ export class LocalMacGuestController {
     if (!net.isIP(guestIp) || !(guestIp.startsWith('192.168.') || guestIp.startsWith('10.'))) {
       throw new Error('Tart guest did not obtain a private vmnet address');
     }
-    const sshOptions = [
-      '-o',
-      'BatchMode=yes',
-      '-o',
-      'ConnectTimeout=8',
-      '-o',
-      'StrictHostKeyChecking=yes',
-      '-o',
-      `UserKnownHostsFile=${options.sshKnownHostsFile}`,
-      '-o',
-      `IdentityFile=${options.sshIdentityFile}`,
-      '-o',
-      'IdentitiesOnly=yes',
-      '-o',
-      `HostKeyAlias=aglit-guest-${options.vmId}`,
-    ];
+    const sshOptions = customerGuestSshOptions(options);
     const identityCheck = spawnSync(
       'ssh',
       [...sshOptions, `${options.sshUser}@${guestIp}`,
