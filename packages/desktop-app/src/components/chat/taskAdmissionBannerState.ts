@@ -5,6 +5,13 @@ export type TaskAdmissionBannerState = {
   kind?: 'not-started' | 'queued' | 'paused' | 'retrying' | 'continuing' | 'scheduled' | 'failed';
 };
 
+/** Display an absolute run time in the viewer's locale and timezone. */
+export const formatNextRunLocalTime = (nextRunAt: string): string =>
+  new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(nextRunAt));
+
 const TERMINAL_TASK_STATUSES = new Set([
   'completed',
   'complete',
@@ -57,7 +64,6 @@ export const resolveTaskAdmissionBannerState = ({
   admissionState,
   latestRunStatus,
   nextRunAt,
-  scheduleTimezone,
   hasRun,
   taskStatus,
   taskPaused,
@@ -160,23 +166,11 @@ export const resolveTaskAdmissionBannerState = ({
   if (paused || normalizedStatus === 'paused') return { visible: false, title: '' };
   if (!queued) {
     if (normalizedTaskStatus === 'active' && nextRunAt && Number.isFinite(Date.parse(nextRunAt))) {
-      let formattedStart: string;
-      let displayTimezone = scheduleTimezone?.trim() || 'UTC';
-      try {
-        formattedStart = new Intl.DateTimeFormat('en-US', {
-          dateStyle: 'medium',
-          timeStyle: 'short',
-          timeZone: displayTimezone,
-        }).format(new Date(nextRunAt));
-      } catch {
-        formattedStart = new Date(nextRunAt).toISOString();
-        displayTimezone = '';
-      }
+      const formattedStart = formatNextRunLocalTime(nextRunAt);
       return {
         visible: true,
         title: 'Scheduled task',
-        description:
-          'Next run: ' + formattedStart + (displayTimezone ? ' ' + displayTimezone : '') + '.',
+        description: 'Next run: ' + formattedStart + '.',
         kind: 'scheduled',
       };
     }

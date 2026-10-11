@@ -8,6 +8,7 @@ import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
 import { useLiveTaskChanges } from '../../hooks/internal/useLiveTaskChanges';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { getActiveTaskTriggers } from '../tasks/taskTriggerActivity';
+import { formatNextRunLocalTime } from './taskAdmissionBannerState';
 
 type Props = {
   taskId: string;
@@ -168,8 +169,14 @@ export function TaskTriggerSettingsView({
   const activeTriggers = getActiveTaskTriggers(task.triggers, task.status, task.nextRunAt);
   if (disabled || activeTriggers.length === 0) return null;
 
+  const nextRun =
+    task.nextRunAt && Number.isFinite(Date.parse(task.nextRunAt))
+      ? formatNextRunLocalTime(task.nextRunAt)
+      : null;
   const summary =
-    activeTriggers.length === 1
+    activeTriggers.some(trigger => trigger.type === 'time')
+      ? nextRun ? `Next run: ${nextRun}` : 'Waiting for next run'
+      : activeTriggers.length === 1
       ? describeTaskTrigger(activeTriggers[0])
       : `${activeTriggers.length} active triggers`;
 
@@ -253,7 +260,7 @@ export function TaskTriggerSettingsView({
                 </ul>
                 {activeTriggers.some(trigger => trigger.type === 'time') ? (
                   <div className="mt-4 border-t border-neutral-200 pt-3 text-xs">
-                    <span className="font-semibold">Next run:</span> {task.nextRunAt}
+                    <span className="font-semibold">Next run:</span> {nextRun ?? 'Not scheduled'}
                   </div>
                 ) : null}
                 <div className="mt-4 border-t border-neutral-200 pt-3">
