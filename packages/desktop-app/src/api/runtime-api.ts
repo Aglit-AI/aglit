@@ -3265,8 +3265,11 @@ export class RuntimeAPI {
       });
     }
 
+    // Bound the entire read, including shared authentication repair. Otherwise
+    // one stalled read retains its coalescing entry and every later opener joins it.
+    const timeoutMs = readPolicy?.timeoutMs ?? 30_000;
     const request = () => {
-      const signal = readPolicy?.timeoutMs ? AbortSignal.timeout(readPolicy.timeoutMs) : undefined;
+      const signal = AbortSignal.timeout(timeoutMs);
       const pending = makeRequest<GetChatResponse>(this.context, 'GET', scopedPath, undefined, {
         sessionId: targetSessionId,
         // A route refresh must rehydrate from the persisted runtime timeline. Browser HTTP
@@ -3309,14 +3312,14 @@ export class RuntimeAPI {
           scopedPath,
           'GET',
           undefined,
-          { sessionId: targetSessionId, cache: 'no-store', timeoutMs: readPolicy.timeoutMs }
+          { sessionId: targetSessionId, cache: 'no-store', timeoutMs }
         );
       }
       return request();
     }
     // A bounded reader cannot join an older request with an unlimited lifetime.
     return coalesceChatRead(
-      `${this.context}:${scopedPath}:${readPolicy?.timeoutMs ?? 'default'}`,
+      `${this.context}:${scopedPath}:${timeoutMs}`,
       request
     );
   }

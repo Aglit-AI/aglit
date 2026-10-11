@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock, X } from 'lucide-react';
 
 import { useTaskQueryIdentity } from '../../hooks/useTaskQueryIdentity';
+import { useLiveTaskChanges } from '../../hooks/internal/useLiveTaskChanges';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { getActiveTaskTriggers } from '../tasks/taskTriggerActivity';
 
@@ -63,16 +64,22 @@ export function TaskTriggerSettingsCard({
   deviceId,
 }: Props) {
   const identity = useTaskQueryIdentity();
+  const queryClient = useQueryClient();
+  const queryKey = [
+    'chat-task-triggers', identity.key, deviceId || 'local-device', agentId, sessionId, taskId,
+  ];
+  useLiveTaskChanges(
+    Boolean(taskId) && identity.ready,
+    identity.key,
+    [{ deviceId: deviceId || '', queryKey }],
+    queryClient
+  );
   const query = useQuery({
-    queryKey: [
-      'chat-task-triggers',
-      identity.key,
-      deviceId || 'local-device',
-      agentId,
-      sessionId,
-      taskId,
-    ],
+    queryKey,
     enabled: Boolean(taskId) && identity.ready,
+    staleTime: 15_000,
+    retry: 1,
+    refetchInterval: false,
     queryFn: async () => {
       const result = await executeTool({
         toolName: 'p1_task',
@@ -166,6 +173,21 @@ export function TaskTriggerSettingsView({
       ? describeTaskTrigger(activeTriggers[0])
       : `${activeTriggers.length} active triggers`;
 
+  const scheduledTrigger = activeTriggers.find(trigger => trigger.type === 'time');
+  let nextRunSummary: string | null = null;
+  if (scheduledTrigger && task.nextRunAt) {
+    const timezone = scheduledTrigger.timezone?.trim() || 'UTC';
+    try {
+      nextRunSummary = `${new Intl.DateTimeFormat('en-US', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+        timeZone: timezone,
+      }).format(new Date(task.nextRunAt))} ${timezone}`;
+    } catch {
+      nextRunSummary = new Date(task.nextRunAt).toISOString();
+    }
+  }
+
   return (
     <>
       <button
@@ -178,6 +200,11 @@ export function TaskTriggerSettingsView({
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold text-white">Scheduled task</span>
           <span className="mt-1 block break-words text-xs text-neutral-300">{summary}</span>
+          {nextRunSummary ? (
+            <span className="mt-1 block break-words text-xs text-neutral-300">
+              Next run: {nextRunSummary}
+            </span>
+          ) : null}
         </span>
         <span className="chat-dialog-action-theme shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold !border-white !bg-white !text-black">
           Review
