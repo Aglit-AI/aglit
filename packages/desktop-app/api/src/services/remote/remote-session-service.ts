@@ -76,6 +76,15 @@ type StoredChallenge = RemoteTwoFactorChallenge & {
   code: string | null;
 };
 
+// Activity never grants or extends access. Credentials and expiry remain in PersistedState.
+interface PersistedSessionActivity {
+  version: 1;
+  lastAccessedAt: string;
+  ipAddress: string | null;
+  userAgent: string | null;
+  userAgentSummary: string | null;
+}
+
 interface PersistedState {
   version: number;
   sessions: Record<string, StoredSession>;
@@ -87,6 +96,7 @@ interface PersistedState {
 const STATE_VERSION = 1;
 const STORAGE_DB = 'security/remoteAccess';
 const STORAGE_KEY = 'twoFactorState';
+const ACTIVITY_STORAGE_DB = 'security/remote-session-activity';
 const SESSION_LIFETIME_MS = 100 * 365.25 * 24 * 60 * 60 * 1000; // 100 years
 const SESSION_ACTIVITY_PERSIST_INTERVAL_MS = 15 * 1000; // 15 seconds
 // Silent browser auth repair rotates the session token. Keep a small overlap so requests and
@@ -197,6 +207,8 @@ export class RemoteSessionService {
   private initialized = false;
   private initializationPromise: Promise<void> | null = null;
   private readonly stateWriter = new DirtyStateWriter(() => this.writeStateSnapshot());
+  private activityPersistRunning = false;
+  private readonly pendingActivity = new Map<string, PersistedSessionActivity>();
   private activityPersistTimer: ReturnType<typeof setTimeout> | null = null;
   private summaryListeners = new Set<(summary: RemoteSessionSummary) => void>();
 
@@ -696,13 +708,13 @@ export class RemoteSessionService {
     matched.expiresAt = matched.expiresAt ?? this.calculateSessionExpiry();
 
     if (this.shouldPersistSessionActivity(previousActivity, matched, nowMs)) {
-      this.markDirty();
-      // Expiry changes remain durable before accepting authentication. Activity
-      // metadata is coalesced and never blocks a successfully validated request.
+      // Only security changes dirty the credential snapshot. Routine activity
+      // writes one small session row instead of rewriting every stored credential.
       if (previousActivity.expiresAt !== matched.expiresAt) {
+        this.markDirty();
         await this.persistState();
         this.emitSummaryUpdate();
-      } else this.scheduleActivityPersistence();
+      } else this.scheduleActivityPersistence(matched);
     }
 
     return { session: this.toClientSession(matched) };
@@ -786,13 +798,13 @@ export class RemoteSessionService {
     matched.expiresAt = matched.expiresAt ?? this.calculateSessionExpiry();
 
     if (this.shouldPersistSessionActivity(previousActivity, matched, nowMs)) {
-      this.markDirty();
-      // Expiry changes remain durable before accepting authentication. Activity
-      // metadata is coalesced and never blocks a successfully validated request.
+      // Only security changes dirty the credential snapshot. Routine activity
+      // writes one small session row instead of rewriting every stored credential.
       if (previousActivity.expiresAt !== matched.expiresAt) {
+        this.markDirty();
         await this.persistState();
         this.emitSummaryUpdate();
-      } else this.scheduleActivityPersistence();
+      } else this.scheduleActivityPersistence(matched);
     }
 
     return { session: this.toClientSession(matched) };
@@ -874,13 +886,13 @@ export class RemoteSessionService {
     matched.expiresAt = matched.expiresAt ?? this.calculateSessionExpiry();
 
     if (this.shouldPersistSessionActivity(previousActivity, matched, nowMs)) {
-      this.markDirty();
-      // Expiry changes remain durable before accepting authentication. Activity
-      // metadata is coalesced and never blocks a successfully validated request.
+      // Only security changes dirty the credential snapshot. Routine activity
+      // writes one small session row instead of rewriting every stored credential.
       if (previousActivity.expiresAt !== matched.expiresAt) {
+        this.markDirty();
         await this.persistState();
         this.emitSummaryUpdate();
-      } else this.scheduleActivityPersistence();
+      } else this.scheduleActivityPersistence(matched);
     }
 
     return { session: this.toClientSession(matched) };
@@ -1055,13 +1067,11 @@ export class RemoteSessionService {
       matchedSession.expiresAt = matchedSession.expiresAt ?? this.calculateSessionExpiry();
 
       if (this.shouldPersistSessionActivity(previousActivity, matchedSession, nowMs)) {
-        this.markDirty();
-        // Expiry changes remain durable before accepting authentication. Activity
-        // metadata is coalesced and never blocks a successfully validated request.
         if (previousActivity.expiresAt !== matchedSession.expiresAt) {
+          this.markDirty();
           await this.persistState();
           this.emitSummaryUpdate();
-        } else this.scheduleActivityPersistence();
+        } else this.scheduleActivityPersistence(matchedSession);
       }
 
       return { session: this.toClientSession(matchedSession) };
@@ -1964,6 +1974,27 @@ export class RemoteSessionService {
       this.sessions.set(session.sessionId, session);
     }
 
+    // Startup-only metadata hydration. The credential snapshot remains the sole
+    // authority: activity rows can update existing sessions, never create sessions.
+    const activityRows = await this.storageManager.entries<PersistedSessionActivity>(
+      ACTIVITY_STORAGE_DB
+    );
+    for (const [sessionId, activity] of activityRows) {
+      const session = this.sessions.get(sessionId);
+      if (
+          !session || activity?.version !== 1 ||
+          typeof activity.lastAccessedAt !== 'string' ||
+          (activity.ipAddress !== null && typeof activity.ipAddress !== 'string') ||
+          (activity.userAgent !== null && typeof activity.userAgent !== 'string') ||
+          !Number.isFinite(Date.parse(activity.lastAccessedAt)) ||
+          Date.parse(activity.lastAccessedAt) <= Date.parse(session.lastAccessedAt ?? '')
+      ) continue;
+      session.lastAccessedAt = activity.lastAccessedAt;
+      this.applyIpMetadata(session, activity.ipAddress);
+      session.userAgent = this.sanitizeUserAgent(activity.userAgent) ?? null;
+      session.userAgentSummary = this.inferUserAgentSummary(session.userAgent) ?? null;
+    }
+
     // Load material without eagerly deriving keys for every historical device.
     // getEncryptionContext derives and caches the requesting device's key on demand,
     // after validating the session. This also avoids deriving each key twice
@@ -2221,16 +2252,39 @@ export class RemoteSessionService {
     return new Date(Date.now() + SESSION_LIFETIME_MS).toISOString();
   }
 
-  private scheduleActivityPersistence(): void {
-    if (this.activityPersistTimer) return;
+  private scheduleActivityPersistence(session?: StoredSession): void {
+    if (session?.lastAccessedAt) {
+      this.pendingActivity.set(session.sessionId, {
+        version: 1,
+        lastAccessedAt: session.lastAccessedAt,
+        ipAddress: session.ipAddress ?? null,
+        userAgent: session.userAgent ?? null,
+        userAgentSummary: session.userAgentSummary ?? null,
+      });
+    }
+    if (this.activityPersistTimer || this.activityPersistRunning || this.pendingActivity.size === 0) {
+      return;
+    }
     this.activityPersistTimer = setTimeout(() => {
       this.activityPersistTimer = null;
-      void this.persistState().then(() => this.emitSummaryUpdate()).catch(() => {
+      this.activityPersistRunning = true;
+      void this.persistActivity().catch(() => {
         console.warn('[RemoteSessionService] Activity persistence failed; retrying in background');
+      }).finally(() => {
+        this.activityPersistRunning = false;
         this.scheduleActivityPersistence();
       });
     }, 30_000);
     this.activityPersistTimer.unref?.();
+  }
+
+  private async persistActivity(): Promise<void> {
+    // Serial small writes, retaining newer activity and failed writes for retry.
+    for (const [sessionId, activity] of [...this.pendingActivity]) {
+      await this.storageManager.put(ACTIVITY_STORAGE_DB, sessionId, activity);
+      if (this.pendingActivity.get(sessionId) === activity) this.pendingActivity.delete(sessionId);
+    }
+    this.emitSummaryUpdate();
   }
 
   private async persistState(): Promise<void> {
