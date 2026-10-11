@@ -8348,17 +8348,28 @@ async function initializeServices() {
         platform: process.platform,
         resourcesPath: process.resourcesPath,
       }) ? await import('./customer-host-session') : undefined;
-      const customerHostSession = customerHostModule?.isCustomerHostRuntime()
+      const customerRuntime = customerHostModule?.isCustomerHostRuntime();
+      const customerAccounts = customerRuntime && customerHostModule
+        ? (await import('./customer-local-accounts')).mountCustomerLocalAccounts(storageManager, () => {
+            if (!customerHostModule.isCustomerHostRuntime()) throw new Error('Packaged customer owner runtime required');
+          })
+        : undefined;
+      const customerHostSession = customerRuntime && customerHostModule
         ? customerHostModule.mountCustomerHostSession({
             storage: storageManager,
             chats: sessionService,
             tasks: container.resolve(TaskService),
             origin: `http://localhost:${parseInt(process.env.SERVER_PORT || '49117', 10)}`,
+            accounts: ownerId => {
+              if (!customerAccounts) throw new Error('Protected customer accounts unavailable');
+              return customerAccounts.list(ownerId);
+            },
           })
         : undefined;
       if (customerHostSession) {
         container.registerInstance('CustomerHostSessionService', customerHostSession.service);
       }
+      if (customerAccounts) app.once('before-quit', customerAccounts.dispose);
 
       // Create public API router
       console.log('🔧 Creating public API router...');
@@ -8886,6 +8897,9 @@ async function initializeServices() {
       validateAndMountRouter('/agents', agentRouter, 'Agents');
       validateAndMountRouter('/api/agents', agentRouter, 'Agents (API compatibility)');
       validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
+      if (customerAccounts) {
+        validateAndMountRouter('/local-model-accounts', customerAccounts.router, 'Protected Local Model Accounts');
+      }
       if (customerHostSession) {
         validateAndMountRouter('/', customerHostSession.router, 'Customer Host Session');
       }

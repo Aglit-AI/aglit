@@ -1,4 +1,5 @@
-import { RuntimeApi, RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
+import { RuntimeApi, RuntimeApiEndpoint, RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types';
+import { rawApiCall } from '../../api/desktop-api';
 
 export type LocalModelAccountMetadata =
   | { status: 'available'; accounts: RuntimeApi.LocalModelAccountReference[] }
@@ -45,15 +46,10 @@ export async function readLocalModelAccountMetadata(
   }
 
   try {
-    const response = await requestRuntimeApi({
-      baseUrl: url.origin,
-      context: 'base',
-      endpoint: RuntimeApiEndpoint.LIST_LOCAL_MODEL_ACCOUNTS,
-      params: {},
+    const payload: unknown = await rawApiCall({
+      method: 'GET',
+      path: RUNTIME_API_ROUTE_DEFS[RuntimeApiEndpoint.LIST_LOCAL_MODEL_ACCOUNTS].openApiPath,
     });
-    if (!response.ok) return unavailable;
-
-    const payload: unknown = await response.json();
     if (
       !isRecord(payload) ||
       Object.keys(payload).length !== 1 ||

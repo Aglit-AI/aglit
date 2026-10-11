@@ -19,6 +19,7 @@ import {
 } from '../api/src/services/chat/session-lifecycle-state-service';
 import { wasSessionUserCancelled } from '../api/src/services/chat/chat-orchestrator-service';
 import { createCustomerHostSessionRouter } from '../api/src/routers/customer-host-session-router';
+import type { LocalModelAccountReference } from '../api/src/routers/local-model-accounts-router';
 import {
   CUSTOMER_HOST_PROFILE_NAME,
   assertFreshCustomerProfileEnvironment,
@@ -63,6 +64,7 @@ export function mountCustomerHostSession(deps: {
   chats: ChatHistoryService;
   tasks: TaskService;
   origin: string;
+  accounts?: (ownerId: string) => LocalModelAccountReference[];
 }) {
   assertCustomerRuntime();
   const originUrl = new URL(deps.origin);
@@ -100,6 +102,7 @@ export function mountCustomerHostSession(deps: {
   >();
   const metadataRoute =
     RUNTIME_API_ROUTE_DEFS[RuntimeApiEndpoint.GET_LOCAL_HOST_SHELL_METADATA].openApiPath;
+  const accountsRoute = RUNTIME_API_ROUTE_DEFS[RuntimeApiEndpoint.LIST_LOCAL_MODEL_ACCOUNTS].openApiPath;
   ipcMain.handle('customer-local-host-api', async (event, request: unknown) => {
     const owned = windows.get(event.sender.id);
     if (
@@ -116,11 +119,16 @@ export function mountCustomerHostSession(deps: {
     if (
       Object.keys(fields).sort().join(',') !== 'method,path' ||
       fields.method !== 'GET' ||
-      ![metadataRoute, '/oauth/user'].includes(fields.path as string)
+      ![metadataRoute, '/oauth/user', ...(deps.accounts ? [accountsRoute] : [])].includes(fields.path as string)
     )
       throw new Error('Read-only customer setup request required');
     await owned.authorize();
     const owner = await readCustomerHostOwner(deps.storage, owned.principal);
+    if (fields.path === accountsRoute && deps.accounts) {
+      const accounts = deps.accounts(owner.user.id);
+      await owned.authorize();
+      return { accounts };
+    }
     const metadata: RuntimeApi.LocalHostShellMetadata = {
       surface: 'isolated-local-host',
       host: await readHost(),
