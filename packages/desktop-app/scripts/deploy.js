@@ -2771,7 +2771,8 @@ function shouldRunManagedDesktopTarget(target, changedFiles) {
 }
 
 function shouldIncludeManagedRendererDelta(changedFiles) {
-  return shouldRunManagedDesktopTarget('build-ui', changedFiles);
+  return process.env.AGLIT_MANAGED_FAST_INCLUDE_UI === '1' ||
+    shouldRunManagedDesktopTarget('build-ui', changedFiles);
 }
 
 function getGitDiffFiles(baseRef, headRef = 'HEAD', { repoRoot = REPO_ROOT } = {}) {
@@ -4866,8 +4867,9 @@ function buildManagedFastPathArtifacts({
   const includeManagedRendererDelta =
     useUnpackedRuntimeOnly && shouldIncludeManagedRendererDelta(targetChangedFiles);
   const skipManagedUiBuild =
-    (useUnpackedRuntimeOnly && preserveInstalledUi && !includeManagedRendererDelta) ||
-    process.env.AGLIT_MANAGED_FAST_SKIP_UI_BUILD === '1';
+    !includeManagedRendererDelta &&
+    ((useUnpackedRuntimeOnly && preserveInstalledUi) ||
+      process.env.AGLIT_MANAGED_FAST_SKIP_UI_BUILD === '1');
   if (skipManagedUiBuild) {
     const existingUiIndex = path.join(DESKTOP_APP_DIR, 'dist', 'index.html');
     if (!fs.existsSync(existingUiIndex) && !useUnpackedRuntimeOnly) {
@@ -4880,7 +4882,7 @@ function buildManagedFastPathArtifacts({
         ? 'Skipping build-ui for API/runtime-only managed delta; the guest preserves its active UI.'
         : 'Skipping build-ui for managed fast path by explicit API-only deploy override.'
     );
-  } else if (shouldRunManagedDesktopTarget('build-ui', targetChangedFiles)) {
+  } else if (includeManagedRendererDelta || shouldRunManagedDesktopTarget('build-ui', targetChangedFiles)) {
     run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
     cleanedDist = true;
     // build:ui synchronizes the canonical workspace defaults before Vite starts.
@@ -7765,6 +7767,13 @@ async function prepareManagedFastPayloads({
   preferUnpackedRuntimeOnly = false,
   skipChecks = false,
 } = {}) {
+  // A deployer seal covers the whole bundle. Guest generations may carry an
+  // unpacked renderer absent from the reusable native baseline, so API-only
+  // omission cannot preserve an arbitrary guest UI under that new seal.
+  if (preferUnpackedRuntimeOnly && hosts.some(host => host.platform === 'mac')) {
+    process.env.AGLIT_MANAGED_FAST_INCLUDE_UI = '1';
+    log('Including the renderer in the sealed macOS runtime closure.');
+  }
   const releaseDir = getReleaseDir();
   const env = {
     ...process.env,
