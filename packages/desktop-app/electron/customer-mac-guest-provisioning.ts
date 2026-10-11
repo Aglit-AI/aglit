@@ -6,6 +6,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import type { LocalMacGuestOptions } from './local-mac-guest';
+import type { CustomerGuestRestoreJournal } from './customer-guest-restore-journal';
 
 /** Resolved by authenticated native custody, never from renderer settings or setup leases. */
 export interface CustomerGuestActivation {
@@ -99,17 +100,28 @@ export async function restoreCustomerMacGuest(
   vmId: string,
   appleIpsw: CustomerGuestArtifact,
   assertLive: () => Promise<void>,
-  signal: AbortSignal
-): Promise<void> {
+  signal: AbortSignal,
+  journal: CustomerGuestRestoreJournal
+): Promise<{ restoreId: string }> {
   if (!name.test(vmId)) throw new Error('Invalid customer VM name');
   await assertLive();
-  const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'aglit-customer-restore-'));
+  const receipt = await journal.begin(vmId, appleIpsw.sha256);
+  let directory: string | undefined;
   try {
+    directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'aglit-customer-restore-'));
     const ipsw = await stageCustomerGuestArtifact(appleIpsw, directory, 'restore.ipsw');
     // Tart create refuses an existing VM. Never delete, overwrite or borrow a fleet VM.
     await runCustomerGuestCommand('tart', ['create', vmId, '--from-ipsw', ipsw], assertLive, signal, 1800000);
+    await journal.finish(receipt, 'created');
+    return { restoreId: receipt.restoreId };
+  } catch (error) {
+    try { await journal.finish(receipt, 'interrupted'); }
+    catch (journalError) {
+      throw new AggregateError([error, journalError], 'Customer restore interrupted; durable receipt needs reconciliation');
+    }
+    throw error;
   } finally {
-    await fs.promises.rm(directory, { recursive: true, force: true });
+    if (directory) await fs.promises.rm(directory, { recursive: true, force: true });
   }
 }
 

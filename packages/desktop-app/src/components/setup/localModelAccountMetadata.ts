@@ -1,7 +1,8 @@
-import { RuntimeApi, RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
+import { RuntimeApi, RuntimeApiEndpoint, RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types';
+import { rawApiCall } from '../../api/desktop-api';
 
 export type LocalModelAccountMetadata =
-  | { status: 'available'; accounts: RuntimeApi.LocalModelAccountReference[] }
+  | { status: 'available'; owner: { id: string; email: string }; accounts: RuntimeApi.LocalModelAccountReference[] }
   | { status: 'unavailable'; accounts: [] };
 
 const unavailable: LocalModelAccountMetadata = { status: 'unavailable', accounts: [] };
@@ -14,17 +15,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isAccount(value: unknown): value is RuntimeApi.LocalModelAccountReference {
   return (
     isRecord(value) &&
-    Object.keys(value).length === 3 &&
+    Object.keys(value).length === 4 &&
     typeof value.id === 'string' &&
     uuidPattern.test(value.id) &&
     (value.provider === 'codex' || value.provider === 'grok') &&
+    typeof value.label === 'string' && value.label.trim().length > 0 && value.label.length <= 100 &&
     Array.isArray(value.models) &&
     value.models.every(model => typeof model === 'string' && model.length > 0)
   );
 }
 
 export async function readLocalModelAccountMetadata(
-  baseUrl: string
+  baseUrl: string,
+  expectedOwnerEmail: string
 ): Promise<LocalModelAccountMetadata> {
   let url: URL;
   try {
@@ -45,25 +48,24 @@ export async function readLocalModelAccountMetadata(
   }
 
   try {
-    const response = await requestRuntimeApi({
-      baseUrl: url.origin,
-      context: 'base',
-      endpoint: RuntimeApiEndpoint.LIST_LOCAL_MODEL_ACCOUNTS,
-      params: {},
+    const payload: unknown = await rawApiCall({
+      method: 'GET',
+      path: RUNTIME_API_ROUTE_DEFS[RuntimeApiEndpoint.LIST_LOCAL_MODEL_ACCOUNTS].openApiPath,
     });
-    if (!response.ok) return unavailable;
-
-    const payload: unknown = await response.json();
     if (
       !isRecord(payload) ||
-      Object.keys(payload).length !== 1 ||
+      Object.keys(payload).sort().join(',') !== 'accounts,owner' ||
+      !isRecord(payload.owner) || Object.keys(payload.owner).sort().join(',') !== 'email,id' ||
+      typeof payload.owner.id !== 'string' || !payload.owner.id.trim() ||
+      typeof payload.owner.email !== 'string' || !expectedOwnerEmail?.trim() ||
+      payload.owner.email.toLowerCase() !== expectedOwnerEmail.toLowerCase() ||
       !Array.isArray(payload.accounts) ||
       !payload.accounts.every(isAccount) ||
       new Set(payload.accounts.map(account => account.id)).size !== payload.accounts.length
     ) {
       return unavailable;
     }
-    return { status: 'available', accounts: payload.accounts };
+    return { status: 'available', owner: { id: payload.owner.id, email: payload.owner.email }, accounts: payload.accounts };
   } catch {
     return unavailable;
   }

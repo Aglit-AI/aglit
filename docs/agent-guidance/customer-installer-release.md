@@ -10,7 +10,7 @@ Authentication failures offer the existing sign-in flow with a return to downloa
 ## Production app handoff
 
 Host composition must provide a production, signed and notarized Apple silicon
-`.app` with bundle ID `ai.aglit.customer-host`. Its version must match the release.
+`.app` with the shared bundle ID `ai.aglit.desktop`. Its version must match the release.
 The signed bundle must contain `Contents/Resources/customer-host-entry.json`,
 validated by `scripts/deploy/customer-host-entry.schema.json`. This build-time
 attestation records frozen source, default-off guest/Anywhere Access, no managed
@@ -100,8 +100,14 @@ This is a consequential publication command, not a readiness check. A partial up
 fails closed; inspect its original receipt instead of blindly retrying or overwriting
 the immutable version. Local source fixtures validate storage behavior only and do
 not prove a signed or published installer.
-The customer-host bundle ID differs from the installed legacy desktop bundle.
-Do not promote its `latest-mac.yml` into the legacy desktop/fleet updater feed;
+The customer package retains the standard app identity and full runtime. Its signed
+entry marker selects a fresh private customer profile when no managed/guest runtime
+configuration is present; existing managed and local-guest launch configuration
+selects their respective profiles. The marker grants no owner or activation authority.
+The old dedicated customer bundle remains recognized for isolated-profile compatibility.
+Distribution through the managed rollout must still consume the same reviewed bytes
+and prove configured behavior; changing the bundle identity alone does not establish
+that fleet acceptance. Do not promote `latest-mac.yml` into the legacy desktop/fleet updater feed;
 never write under the legacy `desktop/releases/mac` prefix. The customer feed has
 no GitHub or legacy fallback. A separate GitHub destination requires its own
 verified authorization and configured credentials. The current legacy feed serves
