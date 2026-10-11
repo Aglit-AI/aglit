@@ -76,6 +76,9 @@ if (
 }
 
 const base = require("./electron-builder.config.cjs");
+if (base.appId !== "ai.aglit.desktop" || base.productName !== "Aglit AI") {
+  throw new Error("Customer packaging must retain the shared application identity");
+}
 if (
   !base.beforePack ||
   !base.afterPack ||
@@ -95,8 +98,9 @@ if (
 }
 module.exports = {
   ...base,
-  appId: "ai.aglit.customer-host",
-  productName: "Aglit Customer",
+  // One application identity and runtime for personal and managed installations.
+  // The signed entry enables a fresh personal profile; managed launcher configuration
+  // selects its existing profile without granting identity from the bundle itself.
   forceCodeSigning: true,
   asar: true,
   directories: { ...base.directories, output },
