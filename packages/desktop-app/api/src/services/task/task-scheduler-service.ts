@@ -3645,23 +3645,31 @@ export class TaskSchedulerService {
       });
   }
 
+  private async canContinueAutomaticScheduling(): Promise<boolean> {
+    if (this.disposed) return false;
+    const currentGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim();
+    if (!currentGenerationId) return true;
+    const activeGeneration = await this.resolveActiveRuntimeGenerationIdentity();
+    return (
+      activeGeneration?.generationId === currentGenerationId &&
+      (activeGeneration.pid === null || activeGeneration.pid === process.pid)
+    );
+  }
+
   private async runTickIfIdleAfterLeaseCheck(
     source: 'Initial' | 'Scheduled' | 'Backfill'
   ): Promise<void> {
     if (this.tickInFlight) {
       const elapsedMs =
         this.tickInFlightStartedAt > 0 ? Date.now() - this.tickInFlightStartedAt : 0;
-      if (elapsedMs < DEFAULT_TASK_TICK_STALE_TIMEOUT_MS) {
-        appendTaskSchedulerDebugLog('tick.skip.in_flight', { source, elapsedMs });
-        return;
-      }
-      appendTaskSchedulerDebugLog('tick.stale_cleared', {
+      // A timeout cannot cancel the existing promise. Keep its ownership until finally
+      // settles it; clearing the flag admits overlapping scans and provider launches.
+      appendTaskSchedulerDebugLog('tick.skip.in_flight', {
         source,
         elapsedMs,
-        staleTimeoutMs: DEFAULT_TASK_TICK_STALE_TIMEOUT_MS,
+        stale: elapsedMs >= DEFAULT_TASK_TICK_STALE_TIMEOUT_MS,
       });
-      this.tickInFlight = null;
-      this.tickInFlightStartedAt = 0;
+      return;
     }
     if (!(await this.tryOwnSchedulerLease(source))) {
       return;
@@ -5567,6 +5575,7 @@ export class TaskSchedulerService {
     );
 
     for (const task of eligibleTasks) {
+      if (!(await this.canContinueAutomaticScheduling())) return;
       const processedMessageIds = await this.taskService.getProcessedEmailMessageIds(task.id);
       const seenThisTick = new Set<string>();
 
@@ -5799,6 +5808,7 @@ export class TaskSchedulerService {
       getResidentProviderInvocations().map(invocation => invocation.sessionId)
     );
     for (const run of pausedRuns) {
+      if (!(await this.canContinueAutomaticScheduling())) return;
       // Pausing is durable before native shutdown. Do not satisfy its wait while
       // the old provider is still recording its final tool response or exiting.
       if (run.sessionId && residentSessions.has(run.sessionId)) continue;
@@ -5861,6 +5871,7 @@ export class TaskSchedulerService {
   }
 
   private async tick(): Promise<void> {
+    if (!(await this.canContinueAutomaticScheduling())) return;
     await this.resumeSatisfiedWaits();
     if (this.disposed) {
       appendTaskSchedulerDebugLog('tick.disposed');
@@ -5900,6 +5911,7 @@ export class TaskSchedulerService {
       }
     }
 
+    if (!(await this.canContinueAutomaticScheduling())) return;
     this.runEmailTriggersIfIdle(tasks);
 
     const now = new Date();
@@ -5922,6 +5934,7 @@ export class TaskSchedulerService {
     const activeScheduledRunsAtTickStart = await this.getActiveRunCount();
 
     for (const task of this.sortTasksForScheduling(tasks, now)) {
+      if (!(await this.canContinueAutomaticScheduling())) return;
       if (task.delegatedExecution?.role === 'manager') continue;
       if (isTaskTerminalForAutomaticScheduling(task)) {
         if (task.nextRunAt) {
