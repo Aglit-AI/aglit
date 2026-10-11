@@ -2154,7 +2154,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
               }
               setRetryNonce(current => current + 1);
             },
-            1000 * (previousFetchFailures + 1)
+            [2000, 10_000][previousFetchFailures]
           );
           return;
         }
