@@ -19,6 +19,7 @@ import {
 } from './scoped-remote-connection-cache';
 
 import { remoteRequestPriority, scheduleRemoteAssetRead } from './remote-request-scheduling';
+import { withRemoteReadBackoff } from './remote-read-backoff';
 
 type Scope = { deviceId: string };
 type Session = ScopedConnection;
@@ -333,12 +334,21 @@ export const requestScopedRemoteJson = <T>(
   options?: ScopedRequestOptions
 ): Promise<T> => {
   ({ method, path, body } = privateAssetRequest(method, path, body));
-  const signal = options?.signal ??
-    (options?.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined);
+  const finiteRead = (!options?.rawResponse && (method === 'GET' || method === 'HEAD')) ||
+    path.split('?')[0].endsWith('/assets/read');
+  const timeoutMs = options?.timeoutMs ?? (finiteRead ? 12_000 : undefined);
+  const timeout = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
+  const signal = options?.signal && timeout
+    ? AbortSignal.any([options.signal, timeout])
+    : options?.signal ?? timeout;
+  const deviceKey = JSON.stringify([getRemoteUserEmail(), scope.deviceId]);
+  const readKey = JSON.stringify([deviceKey, options?.sessionId ?? null]);
+  const operation = () => requestScopedRemote<T>(scope, path, method, body, { ...options, signal });
   return waitForSession(scheduleRemoteAssetRead(
     path,
-    () => requestScopedRemote<T>(scope, path, method, body, { ...options, signal }),
-    signal
+    () => finiteRead ? withRemoteReadBackoff(readKey, operation) : operation(),
+    signal,
+    deviceKey
   ), signal);
 };
 

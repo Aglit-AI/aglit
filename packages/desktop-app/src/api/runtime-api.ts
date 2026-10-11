@@ -3212,7 +3212,7 @@ export class RuntimeAPI {
     agentId?: string | null,
     options?: GetChatOptions,
     deviceId?: string | null,
-    readPolicy?: { revalidateAuthorization?: boolean; timeoutMs?: number }
+    readPolicy?: { revalidateAuthorization?: boolean; timeoutMs?: number; signal?: AbortSignal }
   ): Promise<GetChatResponse> {
     const targetSessionId = sessionId ?? this.sessionId;
     if (!targetSessionId) {
@@ -3272,7 +3272,9 @@ export class RuntimeAPI {
     // one stalled read retains its coalescing entry and every later opener joins it.
     const timeoutMs = readPolicy?.timeoutMs ?? 30_000;
     const request = () => {
-      const signal = AbortSignal.timeout(timeoutMs);
+      const timeout = AbortSignal.timeout(timeoutMs);
+      const signal = readPolicy?.signal ? AbortSignal.any([readPolicy.signal, timeout]) : timeout;
+      throwIfRequestAborted(signal);
       const pending = makeRequest<GetChatResponse>(this.context, 'GET', scopedPath, undefined, {
         sessionId: targetSessionId,
         // A route refresh must rehydrate from the persisted runtime timeline. Browser HTTP
@@ -3315,7 +3317,7 @@ export class RuntimeAPI {
           scopedPath,
           'GET',
           undefined,
-          { sessionId: targetSessionId, cache: 'no-store', timeoutMs }
+          { sessionId: targetSessionId, cache: 'no-store', timeoutMs, signal: readPolicy.signal }
         );
       }
       return request();
