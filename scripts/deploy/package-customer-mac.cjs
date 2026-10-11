@@ -113,7 +113,7 @@ async function packageCustomerMac(options) {
     "Print :CFBundleShortVersionString",
     plist,
   ]);
-  if (bundleId !== "ai.aglit.customer-host" || version !== entry.version)
+  if (bundleId !== "ai.aglit.desktop" || version !== entry.version)
     throw new Error("Customer bundle identity/version required");
   command("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
   // codesign emits display metadata on stderr; inspect it separately without exposing keys.
