@@ -4,7 +4,7 @@ import { app, safeStorage } from 'electron';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
 import { LocalAccountVault } from '../../model-proxy-service/src/local-account-vault';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
-import { createLocalModelAccountsRouter, LocalProviderLoginOwnershipError } from '../api/src/routers/local-model-accounts-router';
+import { createLocalModelAccountsRouter, LocalProviderLoginOwnershipError, publicLocalModelAccountReference } from '../api/src/routers/local-model-accounts-router';
 import { LocalAccountKeyStore } from './local-account-key-store';
 import { LocalProviderLoginCustody } from './local-provider-login-custody';
 
@@ -51,7 +51,7 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
   });
   return {
     router,
-    list: (ownerId: string) => ensure().vault.list(ownerId),
+    list: (ownerId: string) => ensure().vault.list(ownerId).map(publicLocalModelAccountReference),
     dispose: () => {
       closed = true;
       logins?.dispose();

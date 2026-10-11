@@ -333,7 +333,7 @@ components:
     LocalModelAccountReference:
       type: object
       additionalProperties: false
-      required: [id, provider, models]
+      required: [id, provider, models, label]
       properties:
         id:
           type: string
@@ -345,11 +345,22 @@ components:
           type: array
           items:
             type: string
+        label:
+          type: string
+          minLength: 1
+          maxLength: 100
     LocalModelAccountList:
       type: object
       additionalProperties: false
-      required: [accounts]
+      required: [owner, accounts]
       properties:
+        owner:
+          type: object
+          additionalProperties: false
+          required: [id, email]
+          properties:
+            id: { type: string, minLength: 1 }
+            email: { type: string, format: email }
         accounts:
           type: array
           items:

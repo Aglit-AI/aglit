@@ -8332,14 +8332,6 @@ async function initializeServices() {
       });
       console.log('✅ Subscription router created');
 
-      // Create user settings router
-      console.log('🔧 Creating user settings router...');
-      const userSettingsRouter = createUserSettingsRouter({
-        userService: userInformationService,
-        storageManager: storageManager,
-      });
-      console.log('✅ User settings router created');
-
       // Same installed profile, real native callbacks. Managed/guest/dev entries
       // do not mount customer host approval ingress or initialize its resources.
       // Load native-only dependencies after confirming a packaged Electron entry.
@@ -8370,6 +8362,15 @@ async function initializeServices() {
         container.registerInstance('CustomerHostSessionService', customerHostSession.service);
       }
       if (customerAccounts) app.once('before-quit', customerAccounts.dispose);
+
+      // Create user settings router
+      console.log('🔧 Creating user settings router...');
+      const userSettingsRouter = createUserSettingsRouter({
+        userService: userInformationService,
+        storageManager: storageManager,
+        localAccounts: customerAccounts ? ownerId => customerAccounts.list(ownerId) : undefined,
+      });
+      console.log('✅ User settings router created');
 
       // Create public API router
       console.log('🔧 Creating public API router...');

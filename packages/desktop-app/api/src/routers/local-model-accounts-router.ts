@@ -3,6 +3,8 @@ import { oauthAuth, type AuthenticatedRequest } from '../middleware/oauth-auth-m
 import { requireLocalSdkHttpAuthorization } from '../middleware/local-sdk-http-authorization';
 import { standardRateLimit } from '../middleware/rate-limit-middleware';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
+import { customerHostPrincipal } from '../services/user/customer-host-owner';
+import { LocalHostTargetError } from '../standalone/local-host-shell-target';
 
 export type LocalModelProvider = 'codex' | 'grok';
 
@@ -11,6 +13,7 @@ export interface LocalModelAccountReference {
   provider: LocalModelProvider;
   models: string[];
 }
+export type LocalModelAccountView = LocalModelAccountReference & { label: string };
 
 export interface ProtectedLocalAccountVault {
   list(ownerId: string): LocalModelAccountReference[];
@@ -31,13 +34,7 @@ export interface LocalModelAccountsRouterDependencies {
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const authenticatedOwner = (request: AuthenticatedRequest): string | null => {
-  const session = request.userSession;
-  const ownerId = session?.user.id;
-  return session?.session.isActive && ownerId && ownerId === request.userId ? ownerId : null;
-};
-
-const publicReference = (account: LocalModelAccountReference): LocalModelAccountReference => {
+export const publicLocalModelAccountReference = (account: LocalModelAccountReference): LocalModelAccountView => {
   if (
     !account || !uuidPattern.test(account.id) ||
     (account.provider !== 'codex' && account.provider !== 'grok') ||
@@ -46,7 +43,8 @@ const publicReference = (account: LocalModelAccountReference): LocalModelAccount
   ) {
     throw new Error('Invalid protected account reference');
   }
-  return { id: account.id, provider: account.provider, models: [...account.models] };
+  return { id: account.id, provider: account.provider, models: [...account.models],
+    label: account.provider === 'codex' ? 'Codex account' : 'Grok account' };
 };
 
 export function createLocalModelAccountsRouter({
@@ -64,19 +62,27 @@ export function createLocalModelAccountsRouter({
   });
   router.use(standardRateLimit, requireLocalSdkHttpAuthorization, oauthAuth(storageManager, false));
 
-  router.get('/', (request: AuthenticatedRequest, response: Response) => {
-    const ownerId = authenticatedOwner(request);
-    if (!ownerId) return response.status(401).json({ error: 'Unauthorized' });
+  router.get('/', async (request: AuthenticatedRequest, response: Response) => {
     try {
-      return response.json({ accounts: vault.list(ownerId).map(publicReference) });
-    } catch {
+      const owner = await customerHostPrincipal(storageManager, request);
+      return response.json({ owner: { id: owner.ownerId, email: owner.ownerEmail },
+        accounts: vault.list(owner.ownerId).map(publicLocalModelAccountReference) });
+    } catch (error) {
+      if (error instanceof LocalHostTargetError)
+        return response.status(error.status).json({ error: error.message });
       return response.status(503).json({ error: 'Protected account storage unavailable' });
     }
   });
 
   router.post('/', async (request: AuthenticatedRequest, response: Response) => {
-    const ownerId = authenticatedOwner(request);
-    if (!ownerId) return response.status(401).json({ error: 'Unauthorized' });
+    let owner: Awaited<ReturnType<typeof customerHostPrincipal>>;
+    try { owner = await customerHostPrincipal(storageManager, request); }
+    catch (error) {
+      if (error instanceof LocalHostTargetError)
+        return response.status(error.status).json({ error: error.message });
+      return response.status(503).json({ error: 'Protected account storage unavailable' });
+    }
+    const ownerId = owner.ownerId;
     const body: unknown = request.body;
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return response.status(400).json({ error: 'Invalid enrollment' });
@@ -101,9 +107,14 @@ export function createLocalModelAccountsRouter({
       if (!Buffer.isBuffer(credential) || credential.length === 0) {
         return response.status(503).json({ error: 'Provider login unavailable' });
       }
+      const current = await customerHostPrincipal(storageManager, request);
+      if (current.oauthSessionId !== owner.oauthSessionId || current.ownerId !== ownerId)
+        throw new LocalProviderLoginOwnershipError();
       const account = vault.enroll(ownerId, fields.provider, credential);
-      return response.json(publicReference(account));
+      return response.json(publicLocalModelAccountReference(account));
     } catch (error) {
+      if (error instanceof LocalHostTargetError)
+        return response.status(error.status).json({ error: error.message });
       if (error instanceof LocalProviderLoginOwnershipError) {
         return response.status(403).json({ error: 'Provider login unavailable' });
       }

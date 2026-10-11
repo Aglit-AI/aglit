@@ -19,7 +19,7 @@ import {
 } from '../api/src/services/chat/session-lifecycle-state-service';
 import { wasSessionUserCancelled } from '../api/src/services/chat/chat-orchestrator-service';
 import { createCustomerHostSessionRouter } from '../api/src/routers/customer-host-session-router';
-import type { LocalModelAccountReference } from '../api/src/routers/local-model-accounts-router';
+import type { LocalModelAccountView } from '../api/src/routers/local-model-accounts-router';
 import {
   CUSTOMER_HOST_PROFILE_NAME,
   assertFreshCustomerProfileEnvironment,
@@ -64,7 +64,7 @@ export function mountCustomerHostSession(deps: {
   chats: ChatHistoryService;
   tasks: TaskService;
   origin: string;
-  accounts?: (ownerId: string) => LocalModelAccountReference[];
+  accounts?: (ownerId: string) => LocalModelAccountView[];
 }) {
   assertCustomerRuntime();
   const originUrl = new URL(deps.origin);
@@ -127,7 +127,7 @@ export function mountCustomerHostSession(deps: {
     if (fields.path === accountsRoute && deps.accounts) {
       const accounts = deps.accounts(owner.user.id);
       await owned.authorize();
-      return { accounts };
+      return { owner: { id: owner.user.id, email: owner.user.email.toLowerCase() }, accounts };
     }
     const metadata: RuntimeApi.LocalHostShellMetadata = {
       surface: 'isolated-local-host',
