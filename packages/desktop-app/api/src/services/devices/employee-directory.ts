@@ -65,13 +65,12 @@ export async function listManagedEmployees(
     return { success: true, action: 'list', self: null, employees: [], teammates: [] };
   const self = resolveEmployeeActor(assignments, context.agentId, sourceDeviceId);
   if (!self) throw new Error('The current agent is not assigned to this employee laptop');
-  const reports = assignments.filter(entry => entry.managerEmployeeId === self.employeeId);
   const teammates = assignments.filter(
-    entry => entry.employeeId !== self.employeeId && entry.managerEmployeeId !== self.employeeId
+    entry => entry.employeeId !== self.employeeId
   );
   const directoryAssignments = selectEmployeeDirectoryAssignments(
     assignments,
-    [self, ...reports, ...teammates].map(entry => entry.employeeId)
+    [self, ...teammates].map(entry => entry.employeeId)
   );
   const describe = async (employee: typeof self) => {
     const profile = await getManagedWorkspaceAgent(
@@ -91,7 +90,6 @@ export async function listManagedEmployees(
         agentId: employee.agentId,
         primaryLaptopDeviceId: employee.primaryLaptopDeviceId,
       }).devices,
-      ...(employee.managerEmployeeId ? { manager_employee_id: employee.managerEmployeeId } : {}),
     };
   };
   const references: EmployeeTaskReference[] = [];
@@ -117,7 +115,7 @@ export async function listManagedEmployees(
         reference.delegation.sourceDeviceId !== sourceDeviceId
       )
         continue;
-      const assigned = reports.find(
+      const assigned = teammates.find(
         report =>
           report.employeeId === reference.delegation.employeeId &&
           report.agentId === reference.delegation.agentId &&
@@ -136,7 +134,7 @@ export async function listManagedEmployees(
   // One bounded fan-out, never a recurring UI poll or a provider launch.
   const capacities = includeCapacity
     ? await Promise.all(
-        reports.map(report =>
+        teammates.map(report =>
           fetchEmployeeCapacity(
             workspace.workspaceId!,
             self.agentId,
@@ -147,22 +145,9 @@ export async function listManagedEmployees(
         )
       )
     : [];
-  const teammateCapacities = includeCapacity
-    ? await Promise.all(
-        teammates.map(teammate =>
-          fetchEmployeeCapacity(
-            workspace.workspaceId!,
-            self.agentId,
-            sourceDeviceId,
-            teammate.employeeId,
-            context
-          )
-        )
-      )
-    : [];
-  const employees = [];
-  for (const [index, report] of reports.entries()) {
-    employees.push({
+  const teammateEntries = [];
+  for (const [index, report] of teammates.entries()) {
+    teammateEntries.push({
       ...(await describe(report)),
       ...(includeCapacity
         ? { capacity: capacities[index] }
@@ -194,20 +179,11 @@ export async function listManagedEmployees(
           }),
     });
   }
-  const teammateEntries = [];
-  for (const [index, teammate] of teammates.entries()) {
-    teammateEntries.push({
-      ...(await describe(teammate)),
-      ...(includeCapacity ? { capacity: teammateCapacities[index] } : {}),
-    });
-  }
-  const manager = assignments.find(entry => entry.employeeId === self.managerEmployeeId);
   return {
     success: true,
     action: 'list',
     self: await describe(self),
-    ...(manager ? { manager: await describe(manager) } : {}),
-    employees,
+    employees: [],
     teammates: teammateEntries,
   };
 }

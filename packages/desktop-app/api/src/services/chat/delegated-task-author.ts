@@ -34,7 +34,11 @@ export async function getEmployeeCoordinationAuthor(
   storage: FileStorageManager
 ): Promise<TaskContinuationAuthor> {
   const { getManagedWorkspaceDeviceAssignments } = await import('../workspace/workspace-service');
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, await requireConfiguredTeamId(storage));
+  const assignments = await getManagedWorkspaceDeviceAssignments(
+    storage,
+    await requireConfiguredTeamId(storage),
+    scope.sourceDeviceId
+  );
   const author = assignments.find(entry => entry.primaryLaptopDeviceId === scope.sourceDeviceId);
   const employee = assignments.find(entry => entry.employeeId === scope.employeeId);
   if (
@@ -49,7 +53,7 @@ export async function getEmployeeCoordinationAuthor(
     scope,
     storage,
     author,
-    employee.managerEmployeeId === author.employeeId ? 'manager' : 'teammate'
+    'teammate'
   );
 }
 
@@ -59,22 +63,22 @@ async function resolveEmployeeCoordinationAuthor(
 ): Promise<{ author: TaskContinuationAuthor; managerAgentId: string }> {
   const { getManagedWorkspaceDeviceAssignments } =
     await import('../workspace/workspace-service');
-  const assignments = await getManagedWorkspaceDeviceAssignments(storage, await requireConfiguredTeamId(storage));
+  const assignments = await getManagedWorkspaceDeviceAssignments(
+    storage,
+    await requireConfiguredTeamId(storage),
+    scope.sourceDeviceId
+  );
   const manager = assignments.find(entry => entry.employeeId === scope.managerEmployeeId);
-  const source = assignments.find(entry => entry.primaryLaptopDeviceId === scope.sourceDeviceId);
-  const author =
-    source &&
-    manager &&
-    (source.employeeId === manager.employeeId || source.managerEmployeeId === manager.employeeId)
-      ? source
-      : undefined;
+  // The signed task boundary admits teammates, including employees who do not
+  // report to the sender. Resolve that same enrolled source at execution time;
+  // reporting lines never grant team task access.
+  const author = assignments.find(entry => entry.primaryLaptopDeviceId === scope.sourceDeviceId);
   const employee = assignments.find(entry => entry.employeeId === scope.employeeId);
   if (
     !manager ||
     !author ||
     author.employeeId === employee?.employeeId ||
     !employee ||
-    employee.managerEmployeeId !== manager.employeeId ||
     employee.agentId !== scope.agentId ||
     employee.primaryLaptopDeviceId !== scope.targetDeviceId
   ) {
@@ -86,7 +90,7 @@ async function resolveEmployeeCoordinationAuthor(
       scope,
       storage,
       author,
-      author.employeeId === manager.employeeId ? 'manager' : 'teammate'
+      'teammate'
     ),
   };
 }

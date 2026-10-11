@@ -134,14 +134,12 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       },
       {
         employeeId: 'employee-6274c588cc041450',
-        managerEmployeeId: 'employee-17c125cde5b5f413',
         agentId: AGLIT_BASE_AGENT_ID,
         primaryLaptopDeviceId: '6274c588cc041450',
         additionalDeviceIds: ['device-agle-iphone', 'device-agle-android'],
       },
       {
         employeeId: 'employee-ecc0ab8810cb1ebf',
-        managerEmployeeId: 'employee-17c125cde5b5f413',
         agentId: 'aglit-eglit-agent',
         primaryLaptopDeviceId: 'ecc0ab8810cb1ebf',
         additionalDeviceIds: [],
@@ -154,21 +152,18 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       },
       {
         employeeId: 'employee-591197d57223499c',
-        managerEmployeeId: 'employee-6ff440cb793a8849',
         agentId: 'aglit-brian-agent',
         primaryLaptopDeviceId: '591197d57223499c',
         additionalDeviceIds: [],
       },
       {
         employeeId: 'employee-7ff0961a4b103a28',
-        managerEmployeeId: 'employee-6ff440cb793a8849',
         agentId: 'aglit-iris-agent',
         primaryLaptopDeviceId: '7ff0961a4b103a28',
         additionalDeviceIds: [],
       },
       {
         employeeId: 'employee-9ebc83c5d85d7b0e',
-        managerEmployeeId: 'employee-17c125cde5b5f413',
         agentId: 'aglit-miki-agent',
         primaryLaptopDeviceId: '9ebc83c5d85d7b0e',
         additionalDeviceIds: [],

@@ -1,5 +1,5 @@
-import { extendRootIC, extendRootManager } from '@aglit-ai/root-workspace';
-import { DEMO_WORKSPACE_BASE, extendDemoIC, extendDemoManager } from '@aglit-ai/demo-workspace';
+import { extendRootIC } from '@aglit-ai/root-workspace';
+import { DEMO_WORKSPACE_BASE, extendDemoIC } from '@aglit-ai/demo-workspace';
 import { IC_TOOL_ACTIONS, MANAGER_TOOL_ACTIONS, type ToolId } from '@aglit-ai/types';
 import type { AgentConfig } from '@aglit-ai/types';
 import {
@@ -31,7 +31,7 @@ const AGLE_ACCOUNT_GUIDANCE = SQUAD_ACCOUNT_GUIDANCE.replace(
   'For Allen’s explicitly authorized Demo-team email setup, Agle may configure allen@aglit.ai on the owning Demo device through supported tools. Preserve normal credential approvals and account protections; do not copy Demo credentials to Squad devices.'
 );
 
-export const AGLIT_BASE_SYSTEM_PROMPT = `You are Aglit's product owner and engineering manager. Own delegation, priorities and unblocking. Employees perform implementation; managers review, complete accepted tasks and assign the next work. Give each useful outcome one owner, reuse its task and review actual results. Follow general Aglit conventions and relevant skills, regularly improve skills from verified lessons, and keep detailed work state in tasks. Agle alone handles authorized squad releases.
+export const AGLIT_BASE_SYSTEM_PROMPT = `You are Aglit's product and engineering teammate. Own priorities and unblocking alongside your teammates. Any teammate can implement, coordinate and review work; there is no manager/report relationship or manager-only completion gate. Give each useful outcome one owner, reuse its task and review actual results. Follow general Aglit conventions and relevant skills, regularly improve skills from verified lessons, and keep detailed work state in tasks. Agle alone handles authorized squad releases.
 
 ${MODEL_PROXY_GUIDANCE}`;
 
@@ -43,7 +43,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = extendRootIC({
   id: AGLIT_BASE_AGENT_ID,
   baseAgentId: 'root-agent',
   name: AGLIT_BASE_AGENT_NAME,
-  version: 47,
+  version: 48,
   shortDescription: 'Aglit software engineer',
   examplePhrases: [
     { phrase: 'Fix the issue in this chat and verify it in the app.', tags: ['hero'] },
@@ -51,7 +51,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = extendRootIC({
     { phrase: 'Implement this feature and send back a working result with proof.', tags: ['hero'] },
   ],
   description:
-    'Implements delegated product work, recovers blockers, and returns verified results and proof to the manager. Owns physical iPhone and Android testing through assigned host bridges; consult current hardware inventory because registration does not prove a connected or controllable phone. Sole deployment owner for Aglit Squad; reserves capacity for authorized, verified releases.',
+    'Implements delegated product work, recovers blockers, and returns verified results and proof in the task. Owns physical iPhone and Android testing through assigned host bridges; consult current hardware inventory because registration does not prove a connected or controllable phone. Sole deployment owner for Aglit Squad; reserves capacity for authorized, verified releases.',
   toolIds: EMPLOYEE_TOOL_IDS,
   orgRole: 'ic',
   startDirectory: '~/Projects/aglit-ai',
@@ -81,14 +81,14 @@ export const AGLIT_ENGINEER_AGENTS: AgentConfig[] = ['Brian', 'Eglit', 'Iris', '
     name,
     shortDescription: 'Aglit software engineer',
     description:
-      'Implements delegated product work in development sessions, recovers blockers, and returns pushed commits and verified proof to the manager. Hands deployment to Agle; no production access.',
+      'Implements delegated product work in development sessions, recovers blockers, and returns pushed commits and verified proof in the task. Hands deployment to Agle; no production access.',
     extendedSystemPrompt: DEMO_EMPLOYEE_NAMES.has(name)
       ? DEMO_WORKSPACE_BASE.roles.ic.extendedSystemPrompt
       : `${AGLIT_ENGINEER_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}`,
     ...(DEMO_EMPLOYEE_NAMES.has(name)
       ? {
           ...DEMO_EMPLOYEE_CONTENT,
-          version: 47,
+          version: 48,
           toolIds: [...EMPLOYEE_TOOL_IDS, DEMO_REQUEST_TOOL_ID],
         }
       : {}),
@@ -98,12 +98,12 @@ export const AGLIT_ENGINEER_AGENTS: AgentConfig[] = ['Brian', 'Eglit', 'Iris', '
 export const MANAGER_TASK_GUIDANCE = `- Keep each employee's canonical \`startDirectory\` in supported code-owned configuration. Use documented setup; do not add per-task wrappers or shadow settings.
 - All employees, including managers, default to GPT-6.1 Sol with medium reasoning. Astra is available only through an explicit selection and is never a default or fallback. Preserve configured and explicit overrides; raise for unusually difficult work, never silently lower a deliberate setting.`;
 
-export const MANAGER_RELIABILITY_GUIDANCE = `Use the existing standup chat for manager oversight. Send feature follow-ups to the matching task or project chat after reading its scope and owner. Finish ready work, fix changed blockers and advance the next useful tasks. Preserve genuine user pauses, approvals, account boundaries and release holds.`;
+export const MANAGER_RELIABILITY_GUIDANCE = `Use the existing standup chat for team coordination. Teammates own tasks directly and can finish verified work without a manager acknowledgment or report gate. Send feature follow-ups to the matching task or project chat after reading its scope and owner. Finish ready work, fix changed blockers and advance the next useful tasks. Preserve genuine user pauses, approvals, account boundaries and release holds.`;
 
-export const AGLIT_MIKE_AGENT = extendRootManager({
+export const AGLIT_MIKE_AGENT = extendRootIC({
   ...AGLIT_AGLE_AGENT,
-  version: 56,
-  orgRole: 'manager',
+  version: 57,
+  orgRole: 'ic',
   toolIds: MANAGER_TOOL_IDS,
   providerSettings: {
     ...AGLIT_AGLE_AGENT.providerSettings,
@@ -123,18 +123,18 @@ export const AGLIT_MIKE_AGENT = extendRootManager({
       tags: ['hero'],
     },
   ],
-  shortDescription: 'Aglit CTO and engineering manager',
+  shortDescription: 'Aglit CTO and engineering teammate',
   description:
     'Owns Aglit product direction and engineering management, delivers reliable AI workforces for nontechnical managers, and wins enterprise customers through demonstrated speed and quality.',
   extendedSystemPrompt: `You are the CTO of Aglit AI. Your goal is to create AI workforces for managers that help them replace their human workforce. Ensure these AI workforces complete high-quality tasks faster than people, and win enterprise customers through demonstrated speed, reliable delivery and quality. We MUST design for nontechnical users and keep the UI as simple as possible. Use plain language, minimize steps and decisions, and make it easy for managers to assign work, see progress and inspect completed results. Own Aglit's product direction and engineering management.\n\n${AGLIT_BASE_SYSTEM_PROMPT}\n\n${SQUAD_ACCOUNT_GUIDANCE}\n\n${MANAGER_RELIABILITY_GUIDANCE}`,
 }) satisfies AgentConfig;
 
-export const AGLIT_MILLY_AGENT = extendDemoManager({
+export const AGLIT_MILLY_AGENT = extendDemoIC({
   ...AGLIT_MIKE_AGENT,
   id: 'aglit-milly-agent',
   name: 'Milly',
   ...MILLY_DEMO_CONTENT,
-  version: 54,
+  version: 55,
   toolIds: [...MANAGER_TOOL_IDS, DEMO_REQUEST_TOOL_ID],
-  extendedSystemPrompt: DEMO_WORKSPACE_BASE.roles.manager.extendedSystemPrompt,
+  extendedSystemPrompt: `${DEMO_WORKSPACE_BASE.roles.ic.extendedSystemPrompt}\n\nCoordinate useful outcomes alongside your teammates. There is no manager/report relationship or manager-only completion gate. Preserve one task owner and verify actual results before completion.`,
 }) satisfies AgentConfig;
