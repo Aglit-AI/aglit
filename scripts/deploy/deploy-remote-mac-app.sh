@@ -3714,7 +3714,10 @@ test -f "$runtime_root/dist-electron/desktop-app/electron/codex-native-preflight
 if [ {q('1' if sign_staged_app else '0')} != "1" ]; then
   codesign --verify --deep --strict "$stage_app"
 fi
-ELECTRON_RUN_AS_NODE=1 "$stage_app/Contents/MacOS/Aglit AI" \
+# This is a bounded verification process, not an untracked managed app root.
+# Name argv[0] explicitly so older live controllers cannot reap it before handoff.
+ELECTRON_RUN_AS_NODE=1 /bin/bash -c 'exec -a aglit-codex-native-preflight "$@"' -- \
+  "$stage_app/Contents/MacOS/Aglit AI" \
   "$runtime_root/dist-electron/desktop-app/electron/codex-native-preflight.js" "$stage_app"
 test -e "$stage_app/Contents/Frameworks/Electron Framework.framework/Electron Framework"
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper.app"
@@ -8886,7 +8889,10 @@ test -f "$runtime_root/dist-electron/desktop-app/electron/codex-native-preflight
 if [ {q('1' if sign_staged_app else '0')} != "1" ]; then
   codesign --verify --deep --strict "$stage_app"
 fi
-ELECTRON_RUN_AS_NODE=1 "$stage_app/Contents/MacOS/Aglit AI" \
+# This is a bounded verification process, not an untracked managed app root.
+# Name argv[0] explicitly so older live controllers cannot reap it before handoff.
+ELECTRON_RUN_AS_NODE=1 /bin/bash -c 'exec -a aglit-codex-native-preflight "$@"' -- \
+  "$stage_app/Contents/MacOS/Aglit AI" \
   "$runtime_root/dist-electron/desktop-app/electron/codex-native-preflight.js" "$stage_app"
 test -e "$stage_app/Contents/Frameworks/Electron Framework.framework/Electron Framework"
 test -d "$stage_app/Contents/Frameworks/Aglit AI Helper.app"
