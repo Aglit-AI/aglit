@@ -34,6 +34,39 @@ const endTimer = label => {
   log(`✅ END ${label} (${duration})`);
 };
 
+// Copilot ships this framework as a bare Mach-O file. Without bundle metadata,
+// codesign signs the directory but notarization rejects the contained binary.
+// Supply the missing framework metadata before electron-builder signs the app.
+const normalizeCopilotMediaRemoteFramework = appPath => {
+  for (const arch of ['arm64', 'x64']) {
+    const framework = path.join(
+      appPath,
+      `Contents/Resources/app.asar.unpacked/node_modules/@github/copilot-darwin-${arch}`,
+      `prebuilds/darwin-${arch}/mediaremote-adapter/MediaRemoteAdapter.framework`
+    );
+    if (!fs.existsSync(framework)) continue;
+    const info = path.join(framework, 'Resources', 'Info.plist');
+    if (fs.existsSync(info)) continue;
+    const entries = fs.readdirSync(framework);
+    if (entries.length !== 1 || entries[0] !== 'MediaRemoteAdapter' ||
+        !fs.lstatSync(path.join(framework, 'MediaRemoteAdapter')).isFile()) {
+      throw new Error(`Unexpected Copilot framework layout: ${framework}`);
+    }
+    fs.mkdirSync(path.dirname(info));
+    fs.writeFileSync(info, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>MediaRemoteAdapter</string>
+<key>CFBundleIdentifier</key><string>ai.aglit.vendor.MediaRemoteAdapter</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleExecutable</key><string>MediaRemoteAdapter</string>
+<key>CFBundlePackageType</key><string>FMWK</string>
+</dict></plist>
+`);
+    log(`✅ Added missing Copilot framework metadata (${arch})`);
+  }
+};
+
 /**
  * ShipIt applies quarantine/xattr changes during macOS update install.
  * If bundled files are read-only (mode 0444), ShipIt can fail with EPERM and abort update.
@@ -325,6 +358,7 @@ module.exports = async function afterPack(context) {
         `${context.packager.appInfo.productFilename}.app`
       );
       mirrorSharpLibvipsIntoFrameworks(appPath);
+      normalizeCopilotMediaRemoteFramework(appPath);
       normalizeMacUpdaterWritablePermissions(appPath);
       endTimer('normalize updater file permissions');
     }

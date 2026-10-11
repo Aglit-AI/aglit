@@ -179,3 +179,22 @@ Legacy managed build/delta entrypoints still exist until the shared installer is
 proven on Joe and Miki. The Windows customer setup/VM journey and public customer
 download remain separate unfinished gates; a legacy standard ZIP does not make
 those features available.
+
+## October 11 native packaging findings
+
+The trusted Windows builder is `allens-windows.tailnet.ts.net`, logging in as
+`shiki` with the existing SSH key. Native production compilation succeeded at
+`f08584ae81ec5820dde1620233cb1670691b6c71` (5.0.83); NSIS/ZIP packaging follows.
+No Windows publisher certificate or configured signing provider was found. The
+release owner declined a paid signing service and retained unsigned distribution.
+Do not generate or install a self-signed trust certificate as a substitute.
+
+The existing Apple Developer ID identity remains usable on the authorized signing
+VM. Apple rejected notarization job `1efe9d4f-3447-4862-8104-4cf572202083` because
+Copilot's `MediaRemoteAdapter.framework/MediaRemoteAdapter` had an invalid
+signature. The vendor dependency ships only a binary, with no framework metadata;
+after packaging, framework verification passed but contained-binary verification
+failed. Adding `Resources/Info.plist` to a temporary copy before Developer ID signing
+made both strict native signature checks pass. The afterPack hook now adds that
+missing metadata before electron-builder signs the full app. Full notarization,
+installer creation and device acceptance still must pass before merging.
