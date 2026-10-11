@@ -52,10 +52,26 @@ Operation budgets per logical call:
 | publisher mutation | 0 | 2 | 0 |
 | indexed publisher lookup | 1 | 0 | 0 |
 | legacy publisher fallback | 1 + members | 0 | pages |
+| repeated empty publisher lookup within 5 seconds | 1 | 0 | 0 |
 | exact-scope orchestration query | at most 1/member/POP/s | 0 | pages |
 | source-track validation | at most 1/session/POP/s | 0 | 0 |
 
 This reduces mutation writes by 67% for viewers and 50% for publishers. Indexed publisher reads replace an unbounded list-plus-N-read lookup with one bounded read after the new publisher record exists.
+
+### Publisher outage discovery
+
+Concurrent source lookups for the same device/stream and concrete KV binding share an in-flight
+lookup, including its active-index read. Settled results are not retained. Every later lookup
+reads the active publisher index before consulting the five-second empty legacy-scan cache, so a
+newly published live session is immediately discoverable. Failed scans are never negative-cached.
+Both retained empty scopes and in-flight scopes are bounded at 512. The fallback still checks
+device/stream membership and publisher leases; this discovery cache grants no authorization.
+
+Caller `realtime-source-query-empty-cache` records the remaining active-index read when a legacy
+scan is suppressed. This reduces KV reads/lists and work inside each invocation. It does not
+reduce the number of incoming Worker requests; bill attribution still requires current Worker
+and namespace analytics. Local SQLite contention can separately amplify retries at the client
+or proxy and must not be reported as a measured Cloudflare billing cause without that evidence.
 
 ### Realtime read-cache contract
 

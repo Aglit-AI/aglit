@@ -41,6 +41,7 @@ const SESSION_COMPLETION_NOTIFICATION_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
 const NOTIFICATION_RECIPIENT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
 const NOTIFICATION_AUDIT_LOG_MAX_BYTES = 1024 * 1024;
 const NOTIFICATION_AUDIT_TEXT_MAX_LENGTH = 500;
+const NOTIFICATION_RELAY_TIMEOUT_MS = 15_000;
 const NOTIFICATION_PRESENTATION_TEXT_MAX_LENGTH = 768;
 
 // Native providers limit the entire encrypted envelope to 4KB. Commands belong
@@ -1474,6 +1475,9 @@ export class PushNotificationService {
         );
       }
       const pushRelayClient = createDesktopPublicApiClient(pushSendBaseUrl);
+      // Todo completion awaits delivery. Bound discovery and sending together so
+      // an unavailable relay cannot hold an already persisted completion open.
+      const relaySignal = AbortSignal.timeout(NOTIFICATION_RELAY_TIMEOUT_MS);
       const devicesUrl = new URL(pushRelayClient.resolveUrl('/users/me/push/devices', {}));
       for (const recipientEmail of recipientEmails) {
         devicesUrl.searchParams.append('recipientEmail', recipientEmail);
@@ -1495,6 +1499,7 @@ export class PushNotificationService {
       if (sensitivePayload) {
         const devicesResponse = await fetch(devicesUrl.toString(), {
           method: 'GET',
+          signal: relaySignal,
           headers: this.createRelayAuthHeaders(devicesUrl.toString(), 'GET', '', accessToken),
         });
 
@@ -1692,6 +1697,7 @@ export class PushNotificationService {
       });
       const response = await fetch(sendUrl, {
         method: 'POST',
+        signal: relaySignal,
         headers: {
           'Content-Type': 'application/json',
           ...this.createRelayAuthHeaders(sendUrl, 'POST', sendBody, accessToken),

@@ -309,11 +309,9 @@ const MCP_CANARY_VERIFY_TIMEOUT_MS =
     ? configuredMcpCanaryVerifyTimeoutMs
     : 120_000;
 const DESKTOP_CAPTURE_READY_VERIFY_TIMEOUT_MS = 60_000;
-// Keep the immediately retired generation alive long enough to recover from failures that only
-// surface after the candidate has passed promotion health checks (for example, a late Electron
-// exit or a tool/runtime handoff failure). Fifteen seconds was shorter than the audited failure
-// journey itself and could leave the supervisor with no live fallback.
-const GENERATION_SWAP_GRACE_MS = 60_000;
+// Start retirement promptly after verified promotion. Provider, peer, pin and in-flight
+// request checks still retain an old owner until its work drains; grace alone is not ownership.
+const GENERATION_SWAP_GRACE_MS = 5_000;
 // A generation whose drain endpoint has disappeared cannot be retained forever: doing so leaves
 // a complete Electron/runtime tree resident after every rollout. Preserve uncertainty long enough
 // for transient startup and tunnel pressure to clear, then fall back to process ownership. Live
@@ -2200,11 +2198,11 @@ export class RuntimeGenerationSupervisor {
     if (
       !streams?.size || this.isClosing || this.promotionInFlightGenerationId ||
       this.state.generations[generation.id] !== generation || generation.status !== 'draining' ||
-      this.state.activeGenerationId === generation.id || this.getActiveGeneration()?.lastHealth?.ok !== true ||
-      this.getGenerationConnections().get(generation.id) !== streams.size
+      this.state.activeGenerationId === generation.id || this.getActiveGeneration()?.lastHealth?.ok !== true
     ) return;
-    // Called only after the reaper's provider, peer, pin and grace gates. Other connections must
-    // finish naturally; only confirmed GET list SSE responses can reconnect to the promoted owner.
+    // Called only after the reaper's provider, peer, pin and grace gates. Close confirmed
+    // reconnectable GET list streams even while another request drains; other connections
+    // retain their ownership and must finish naturally before runtime retirement.
     for (const close of [...streams]) close();
   }
   private readonly latestQueuedVolatileInputs = new Map<
@@ -3382,6 +3380,12 @@ export class RuntimeGenerationSupervisor {
     });
   }
 
+  private liveRuntimeGenerationCount(): number {
+    return Object.values(this.state.generations).filter(generation =>
+      generation.pid ? isPidAlive(generation.pid) : generation.status === 'starting'
+    ).length;
+  }
+
   private async spawnGeneration(options: {
     id?: string;
     appPath: string;
@@ -3389,6 +3393,15 @@ export class RuntimeGenerationSupervisor {
     mainPort?: number;
     remotePort?: number;
   }): Promise<RuntimeGeneration> {
+    // A retained provider/connection is a reason to defer the next rollout, never to
+    // accumulate another runtime. Recheck after ordinary draining and do not yield
+    // again between this admission check and recording the spawned child.
+    if (this.liveRuntimeGenerationCount() >= 2) await this.reapDrainedGenerations();
+    if (this.liveRuntimeGenerationCount() >= 2) {
+      throw Object.assign(new Error('Two runtime generations remain live; wait for draining work'), {
+        code: 'runtime_generation_capacity',
+      });
+    }
     const requestedPorts =
       options.mainPort && options.remotePort
         ? { mainPort: options.mainPort, remotePort: options.remotePort }
@@ -6116,6 +6129,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         supervisor: {
           ...clonePublicState(this.state),
           capabilities: {
+            twoRuntimeGenerationLimitVersion: 1,
             preservesUnpromotedCandidates: true,
             protectsInFlightPromotionFromReaping: true,
             durablePromotionState: true,
@@ -6596,9 +6610,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         if (this.promotionInFlightGenerationId === generationId) {
           this.promotionInFlightGenerationId = null;
         }
-        jsonResponse(res, 500, {
+        const capacityBlocked = (error as { code?: string })?.code === 'runtime_generation_capacity';
+        jsonResponse(res, capacityBlocked ? 409 : 500, {
           success: false,
-          error: 'Generation promotion failed; active generation was preserved',
+          error: capacityBlocked ? 'runtime_generation_capacity' : 'Generation promotion failed; active generation was preserved',
           generation: failedGeneration,
           activeGenerationId: this.state.activeGenerationId,
           message: error instanceof Error ? error.message : String(error),

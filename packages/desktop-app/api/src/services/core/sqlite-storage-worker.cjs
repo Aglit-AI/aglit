@@ -91,6 +91,15 @@ function createStorageRequestQueue(
   return message => {
     const read =
       ['get', 'list', 'entries', 'health', 'task-discovery', 'task-capacity', 'get-readonly', 'entries-readonly'].includes(message.operation) ||
+      // These actions only read durable runtime tables. Keep them behind earlier
+      // runtime requests, but not an unrelated namespace's blocked writer. Do not
+      // include projection reads of storage_entries: those have different scopes.
+      (message.operation === 'task-runtime' &&
+        ['lease.available', 'follow-up.list', 'run.get', 'run.list',
+          'run.list-recovery', 'run.list-capacity', 'run.list-active',
+          'run.get-execution', 'run.get-active-session', 'run.get-resumable-session',
+          'run.get-active-task', 'run.list-owned-providers',
+          'event.get', 'event.list-recent'].includes(message.action)) ||
       (message.operation === 'email-routing' &&
         ['cursor', 'thread', 'reply', 'plans'].includes(message.action));
     const cursorWrite =

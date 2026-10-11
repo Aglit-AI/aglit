@@ -1711,6 +1711,7 @@ export class TaskSchedulerService {
   private durableRecoveryPriorityBarrier: DurableTaskPriority | null = null;
   private dependencyBlockedDurableRunIds = new Set<string>();
   private includeFailedDurableRecoveryCandidates = true;
+  private readonly reconciledFailedDurableRunIds = new Set<string>();
   private inactiveGenerationLogAt = 0;
   private lastVerifiedActiveGeneration: ActiveRuntimeGenerationIdentity | null = null;
   private liveTaskProcessSessionIds = new Set<string>();
@@ -2825,6 +2826,21 @@ export class TaskSchedulerService {
       return right.updatedAt - left.updatedAt || right.enqueuedAt - left.enqueuedAt;
     });
     for (const run of maintenanceRuns) {
+      if (this.disposed) return;
+      const currentGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim();
+      if (currentGenerationId) {
+        const activeGeneration = await this.resolveActiveRuntimeGenerationIdentity();
+        if (
+          activeGeneration?.generationId !== currentGenerationId ||
+          (activeGeneration.pid !== null && activeGeneration.pid !== process.pid)
+        ) {
+          appendTaskSchedulerDebugLog('durable_runtime.maintenance_retired', {
+            currentGenerationId,
+            activeGenerationId: activeGeneration?.generationId ?? null,
+          });
+          return;
+        }
+      }
       const runStartedAt = Date.now();
       const logRunTiming = run.state === 'waiting' || run.state === 'failed';
       if (logRunTiming) {
@@ -3274,6 +3290,7 @@ export class TaskSchedulerService {
           });
         }
       } finally {
+        if (run.state === 'failed') this.reconciledFailedDurableRunIds.add(run.id);
         const durationMs = Date.now() - runStartedAt;
         if (logRunTiming || durationMs >= 100) {
           appendTaskSchedulerDebugLog('durable_runtime.maintenance_run_finished', {
@@ -3285,7 +3302,6 @@ export class TaskSchedulerService {
         }
       }
     }
-    this.includeFailedDurableRecoveryCandidates = false;
     // Refresh the cheap SQLite projection after claims/cancellations. Scheduled work consults the
     // priority barrier below so a newly due task cannot take the slot that an older durable run is
     // waiting to recover into. Without this fence, detached maintenance and normal scheduling race:
@@ -3303,10 +3319,29 @@ export class TaskSchedulerService {
     options: { includeFailed?: boolean } = {}
   ): Promise<DurableTaskRun[]> {
     const candidates = await this.durableRuntime.listRecoveryCandidates(500, options);
+    if (
+      options.includeFailed &&
+      !candidates.some(
+        run => run.state === 'failed' && !this.reconciledFailedDurableRunIds.has(run.id)
+      )
+    ) {
+      this.includeFailedDurableRecoveryCandidates = false;
+    }
     const runs: DurableTaskRun[] = [];
+    let inspectedFailedRun = false;
     for (const run of candidates) {
+      // Historical reconciliation may read a large session. Inspect at most one
+      // failure per pass, before any expensive task/session projection reads, so
+      // work resumed during this pass can enter the next live recovery snapshot.
+      if (run.state === 'failed') {
+        if (inspectedFailedRun || this.reconciledFailedDurableRunIds.has(run.id)) continue;
+        inspectedFailedRun = true;
+      }
       const task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
-      if (task?.delegatedExecution?.role === 'manager') continue;
+      if (task?.delegatedExecution?.role === 'manager') {
+        if (run.state === 'failed') this.reconciledFailedDurableRunIds.add(run.id);
+        continue;
+      }
       runs.push(run);
     }
     return runs;
@@ -3610,23 +3645,31 @@ export class TaskSchedulerService {
       });
   }
 
+  private async canContinueAutomaticScheduling(): Promise<boolean> {
+    if (this.disposed) return false;
+    const currentGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim();
+    if (!currentGenerationId) return true;
+    const activeGeneration = await this.resolveActiveRuntimeGenerationIdentity();
+    return (
+      activeGeneration?.generationId === currentGenerationId &&
+      (activeGeneration.pid === null || activeGeneration.pid === process.pid)
+    );
+  }
+
   private async runTickIfIdleAfterLeaseCheck(
     source: 'Initial' | 'Scheduled' | 'Backfill'
   ): Promise<void> {
     if (this.tickInFlight) {
       const elapsedMs =
         this.tickInFlightStartedAt > 0 ? Date.now() - this.tickInFlightStartedAt : 0;
-      if (elapsedMs < DEFAULT_TASK_TICK_STALE_TIMEOUT_MS) {
-        appendTaskSchedulerDebugLog('tick.skip.in_flight', { source, elapsedMs });
-        return;
-      }
-      appendTaskSchedulerDebugLog('tick.stale_cleared', {
+      // A timeout cannot cancel the existing promise. Keep its ownership until finally
+      // settles it; clearing the flag admits overlapping scans and provider launches.
+      appendTaskSchedulerDebugLog('tick.skip.in_flight', {
         source,
         elapsedMs,
-        staleTimeoutMs: DEFAULT_TASK_TICK_STALE_TIMEOUT_MS,
+        stale: elapsedMs >= DEFAULT_TASK_TICK_STALE_TIMEOUT_MS,
       });
-      this.tickInFlight = null;
-      this.tickInFlightStartedAt = 0;
+      return;
     }
     if (!(await this.tryOwnSchedulerLease(source))) {
       return;
@@ -4137,7 +4180,7 @@ export class TaskSchedulerService {
           !(await this.isManagedProviderProcessAlive(owner.pid)) ||
           !(await this.isNonZombieProcessAlive(persistedOwner.ownerProcessPid))) return false;
       const [currentTask, currentRun] = await Promise.all([
-        this.taskService.getTask(task.id), this.durableRuntime.get(run.id),
+        this.taskService.getTaskForLifecycle(task.id), this.durableRuntime.get(run.id),
       ]);
       if (!(await readBoundConfig())) return false;
       const currentOwner = activeOwner();
@@ -5532,6 +5575,7 @@ export class TaskSchedulerService {
     );
 
     for (const task of eligibleTasks) {
+      if (!(await this.canContinueAutomaticScheduling())) return;
       const processedMessageIds = await this.taskService.getProcessedEmailMessageIds(task.id);
       const seenThisTick = new Set<string>();
 
@@ -5764,68 +5808,78 @@ export class TaskSchedulerService {
       getResidentProviderInvocations().map(invocation => invocation.sessionId)
     );
     for (const run of pausedRuns) {
-      // Pausing is durable before native shutdown. Do not satisfy its wait while
-      // the old provider is still recording its final tool response or exiting.
-      if (run.sessionId && residentSessions.has(run.sessionId)) continue;
-      const condition = run.waitCondition!;
-      const type = condition.type;
-      let satisfied = false;
-      if (type === 'resource_available') {
-        const resourceKey =
-          typeof condition.resource_key === 'string' ? condition.resource_key : run.resourceKey;
-        satisfied = Boolean(
-          resourceKey &&
-          resourceKey === run.resourceKey &&
-          (await this.durableRuntime.isLeaseAvailable(resourceKey))
-        );
-      } else if (type === 'task_completed' && typeof condition.task_id === 'string') {
-        const prerequisite = await this.taskService.getTask(condition.task_id);
-        satisfied = prerequisite?.status === 'completed';
-      } else if (
-        type === 'action_completed' &&
-        typeof condition.task_id === 'string' &&
-        typeof condition.action_id === 'string'
-      ) {
-        const prerequisiteRuns = await this.taskService.listTaskRuns(condition.task_id);
-        const matchingRun = prerequisiteRuns.find(
-          candidate => !condition.run_id || candidate.id === condition.run_id
-        );
-        const workflowContext = (
-          matchingRun?.actionSnapshot as
-            | { workflowContext?: { nodes?: Record<string, { status?: string }> } }
-            | undefined
-        )?.workflowContext;
-        satisfied = workflowContext?.nodes?.[condition.action_id]?.status === 'succeeded';
-      }
-      if (!satisfied) continue;
-      const task = await this.taskService.getTask(run.taskId);
-      if (!task || !(await this.resumeTaskRun(task, run.id, { deferTick: true }))) continue;
-      await this.durableRuntime.appendEvent({
-        runId: run.id,
-        type: 'run.resumed',
-        idempotencyKey: `${run.id}:resumed:${run.updatedAt}`,
-        payload: { condition },
-      });
-      if (task) {
-        void this.runTaskNow(task.id, {
-          triggerSource: 'manual',
-          runtime: {
-            runId: run.id,
-            ...(run.sessionId ? { sessionId: run.sessionId } : {}),
-          },
-        }).catch(error => {
-          appendTaskSchedulerDebugLog('run.resume.launch_failed', {
-            taskId: task.id,
-            runId: run.id,
-            sessionId: run.sessionId,
-            error: error instanceof Error ? error.message : String(error),
+      if (!(await this.canContinueAutomaticScheduling())) return;
+      try {
+        // Pausing is durable before native shutdown. Do not satisfy its wait while
+        // the old provider is still recording its final tool response or exiting.
+        if (run.sessionId && residentSessions.has(run.sessionId)) continue;
+        const condition = run.waitCondition!;
+        const type = condition.type;
+        let satisfied = false;
+        if (type === 'resource_available') {
+          const resourceKey =
+            typeof condition.resource_key === 'string' ? condition.resource_key : run.resourceKey;
+          satisfied = Boolean(
+            resourceKey &&
+            resourceKey === run.resourceKey &&
+            (await this.durableRuntime.isLeaseAvailable(resourceKey))
+          );
+        } else if (type === 'task_completed' && typeof condition.task_id === 'string') {
+          const prerequisite = await this.taskService.getTaskForLifecycle(condition.task_id);
+          satisfied = prerequisite?.status === 'completed';
+        } else if (
+          type === 'action_completed' &&
+          typeof condition.task_id === 'string' &&
+          typeof condition.action_id === 'string'
+        ) {
+          const prerequisiteRuns = await this.taskService.listTaskRuns(condition.task_id);
+          const matchingRun = prerequisiteRuns.find(
+            candidate => !condition.run_id || candidate.id === condition.run_id
+          );
+          const workflowContext = (
+            matchingRun?.actionSnapshot as
+              | { workflowContext?: { nodes?: Record<string, { status?: string }> } }
+              | undefined
+          )?.workflowContext;
+          satisfied = workflowContext?.nodes?.[condition.action_id]?.status === 'succeeded';
+        }
+        if (!satisfied) continue;
+        const task = await this.taskService.getTaskForExecution(run.taskId);
+        if (!task || !(await this.resumeTaskRun(task, run.id, { deferTick: true }))) continue;
+        await this.durableRuntime.appendEvent({
+          runId: run.id,
+          type: 'run.resumed',
+          idempotencyKey: `${run.id}:resumed:${run.updatedAt}`,
+          payload: { condition },
+        });
+        if (task) {
+          void this.runTaskNow(task.id, {
+            triggerSource: 'manual',
+            runtime: {
+              runId: run.id,
+              ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+            },
+          }).catch(error => {
+            appendTaskSchedulerDebugLog('run.resume.launch_failed', {
+              taskId: task.id,
+              runId: run.id,
+              sessionId: run.sessionId,
+              error: error instanceof Error ? error.message : String(error),
+            });
           });
+        }
+      } catch (error) {
+        appendTaskSchedulerDebugLog('run.wait_condition_failed', {
+          taskId: run.taskId,
+          runId: run.id,
+          error: error instanceof Error ? error.message : String(error),
         });
       }
     }
   }
 
   private async tick(): Promise<void> {
+    if (!(await this.canContinueAutomaticScheduling())) return;
     await this.resumeSatisfiedWaits();
     if (this.disposed) {
       appendTaskSchedulerDebugLog('tick.disposed');
@@ -5865,6 +5919,7 @@ export class TaskSchedulerService {
       }
     }
 
+    if (!(await this.canContinueAutomaticScheduling())) return;
     this.runEmailTriggersIfIdle(tasks);
 
     const now = new Date();
@@ -5887,6 +5942,7 @@ export class TaskSchedulerService {
     const activeScheduledRunsAtTickStart = await this.getActiveRunCount();
 
     for (const task of this.sortTasksForScheduling(tasks, now)) {
+      if (!(await this.canContinueAutomaticScheduling())) return;
       if (task.delegatedExecution?.role === 'manager') continue;
       if (isTaskTerminalForAutomaticScheduling(task)) {
         if (task.nextRunAt) {
@@ -6075,7 +6131,17 @@ export class TaskSchedulerService {
       // task terminal while this scheduler pass is still waiting on other candidates. Re-read the
       // canonical task at the launch boundary so a stale P0 snapshot cannot start a second run
       // immediately after the durable single-flight owner is released.
-      const launchTask = await this.taskService.getTask(task.id);
+      let launchTask: Task | null;
+      try {
+        launchTask = await this.taskService.getTaskForExecution(task.id);
+      } catch (error) {
+        dueCandidates[dueCandidates.length - 1].reason = 'task_lookup_failed';
+        appendTaskSchedulerDebugLog('task.launch.lookup_failed', {
+          taskId: task.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        continue;
+      }
       if (!launchTask || isTaskTerminalForAutomaticScheduling(launchTask)) {
         dueCandidates[dueCandidates.length - 1].reason = 'terminal_status_refresh';
         if (launchTask?.nextRunAt) {
@@ -6170,8 +6236,10 @@ export class TaskSchedulerService {
         console.error(`❌ [TaskScheduler] Failed to start scheduled task ${task.id}:`, error);
         continue;
       }
-      if (execution.waitingForResource) {
-        dueCandidates[dueCandidates.length - 1].reason = 'waiting_for_resource';
+      if (execution.waitingForResource || execution.reusedRunState) {
+        dueCandidates[dueCandidates.length - 1].reason = execution.reusedRunState
+          ? `durable_${execution.reusedRunState}`
+          : 'waiting_for_resource';
         admission.reservation.release();
         this.decrementActiveRun(task.id);
         scheduledStartsReservedThisTick = Math.max(0, scheduledStartsReservedThisTick - 1);
@@ -6347,6 +6415,7 @@ export class TaskSchedulerService {
     agentId?: string;
     completion: Promise<void>;
     waitingForResource?: string;
+    reusedRunState?: DurableTaskRun['state'];
   }> {
     if (task.delegatedExecution?.role === 'manager') {
       throw new Error(`Manager tracking task ${task.id} cannot execute locally`);
@@ -6639,7 +6708,7 @@ export class TaskSchedulerService {
         } else if (triggerSource === 'time' && durableRun.state === 'succeeded') {
           // The completed row has already consumed this recurring occurrence. Advance the
           // still-overdue canonical cursor without replaying it or overwriting a new hold/schedule.
-          const currentTask = await this.taskService.getTask(task.id);
+          const currentTask = await this.taskService.getTaskForLifecycle(task.id);
           const timeTrigger = currentTask && getTimeTrigger(currentTask.trigger);
           const now = new Date();
           if (
@@ -6667,6 +6736,7 @@ export class TaskSchedulerService {
           sessionId: durableRun.sessionId ?? taskSessionId,
           ...(configuredAgentId ? { agentId: configuredAgentId } : {}),
           completion: Promise.resolve(),
+          reusedRunState: durableRun.state,
         };
       }
       // A prior generation may have durably enqueued the trigger before it acquired a provider
@@ -6918,6 +6988,10 @@ export class TaskSchedulerService {
     const deadline = Date.now() + DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS;
     while (Date.now() < deadline) {
       if (await this.hasActiveProviderForTask(task)) return;
+      // History may still say running after a durable pause. The durable owner is
+      // authoritative; a stopped run cannot attach a provider to this reservation.
+      const durableRun = await this.durableRuntime.get(runId);
+      if (durableRun && !['waiting', 'starting', 'running'].includes(durableRun.state)) return;
       const run = await this.taskService.getTaskRun(task.id, runId).catch(() => null);
       if (run && run.status !== 'running') return;
       await new Promise(resolve => setTimeout(resolve, 1_000));
@@ -7718,7 +7792,7 @@ export class TaskSchedulerService {
   ): Promise<boolean> {
     if (!run.sessionId) return false;
 
-    const taskProjection = await this.taskService.getTask(run.taskId).catch(() => null);
+    const taskProjection = await this.taskService.getTaskForLifecycle(run.taskId).catch(() => null);
     const task =
       taskProjection?.reportHandoffPolicy === 'hourly_persistent_chat'
         ? await this.taskService.getTaskForExecution(run.taskId).catch(() => null)

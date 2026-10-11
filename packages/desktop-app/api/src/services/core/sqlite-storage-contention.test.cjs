@@ -66,6 +66,49 @@ async function bounded(promise, ms = 1000) {
   }
 }
 
+test('durable task reads bypass unrelated locked writes but observe earlier task mutations', async () => {
+  const store = await setup();
+  let writer;
+  let locked = false;
+  try {
+    const runtime = (action, payload = {}) => store.request('task-runtime', '', { action, payload });
+    await runtime('run.enqueue', {
+      id: 'readable-run', taskId: 'readable-task', triggerKind: 'manual',
+      triggerKey: 'manual:readable', priority: 1,
+    });
+    await store.put('deploy', 'revision', 0);
+    writer = new DatabaseSync(store.databasePath);
+    writer.exec('BEGIN IMMEDIATE');
+    locked = true;
+    const write = store.put('deploy', 'revision', 1);
+    const [run, runs, available] = await bounded(Promise.all([
+      runtime('run.get', { runId: 'readable-run' }),
+      runtime('run.list-capacity'),
+      runtime('lease.available', { resourceKey: 'unused' }),
+    ]));
+    assert.equal(run.priority, 1);
+    assert.equal(runs[0].id, 'readable-run');
+    assert.equal(available, true);
+    const mutation = runtime('run.set-priority', { runId: 'readable-run', priority: 0 });
+    let readFinished = false;
+    const afterMutation = runtime('run.get', { runId: 'readable-run' }).then(row => {
+      readFinished = true;
+      return row;
+    });
+    await bounded(store.request('health'));
+    assert.equal(readFinished, false);
+    writer.exec('COMMIT');
+    locked = false;
+    await write;
+    await mutation;
+    assert.equal((await afterMutation).priority, 0);
+  } finally {
+    if (locked) writer.exec('ROLLBACK');
+    writer?.close();
+    await store.close();
+  }
+});
+
 test('a locked writer does not starve settings and health; same-namespace reads preserve write order', async () => {
   const store = await setup();
   let writer;
