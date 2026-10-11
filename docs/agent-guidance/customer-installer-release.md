@@ -313,3 +313,19 @@ source/fingerprint, PE and explicitly allowed NotSigned admission on
 `allens-windows`. Joe installation and visible acceptance remain required.
 The heavy-work wrapper splits inline `node -e` source on Windows: use an
 owned standalone operational file for this bounded admission command.
+
+Miki's `88ff4565` installer retry passed archive provenance and staged signature
+verification, but generation `deploy-20261011-161422-tahoe-base` failed the
+ten-minute startup gate and was terminated. The active healthy generation stayed
+`deploy-20261011-160030-tahoe-base`, serving source `dabc68a5`; its working Console
+stream is not evidence of shared-installer acceptance. Candidate startup errors
+identified a missing `sqlite-storage-request-scope.cjs`. The source exists, but
+both intermediate and packaged API output lacked that explicit CommonJS filename.
+Commit `3784c2acc` preserves the resource after SWC compilation. Native syntax
+validation passed; fresh Mac and Windows builds and device acceptance are required.
+Do not install the earlier Windows package merely because native admission passed.
+
+Keep signing credentials and device keys in their existing trusted stores or
+process memory. Operational output must redact credentials before writing logs;
+never commit answer-file credentials, tokens, private configuration, or key material.
+Screenshots and reports must contain only the relevant product evidence.
