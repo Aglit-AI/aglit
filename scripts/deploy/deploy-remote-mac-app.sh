@@ -12562,7 +12562,7 @@ if [[ "$GUEST_TARGET_COUNT" != "0" ]]; then
   # Runtime promotion has already succeeded. Recovery scheduling is ancillary:
   # retain a visible warning without turning a serving release into a failure.
   if ! printf '%s' "$GUEST_TARGETS_B64" | node "$ROOT_DIR/scripts/deploy/vm-recovery-install-payload.cjs" \
-    | run_host_shell "python3 -c $(shell_quote "$recovery_provision_code")"; then
+    | run_host_shell "python3 -c $(shell_quote "$recovery_provision_code") $(shell_quote "$host_payload_app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node")"; then
     echo "Post-deploy host recovery provisioning deferred; serving release remains promoted." >&2
   fi
 fi
