@@ -12,6 +12,11 @@ import {
 import type { SessionConversation } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
+import {
+  readChatRouteSession,
+  type AuthorizedChatHistorySnapshot,
+} from '../../../utils/chatRouteSessionRead';
+import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
 import {
   INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
@@ -167,6 +172,11 @@ const MiniChat = memo(function MiniChat({
   const activeSession = useSessionStreamingStore(state => state.activeSessions[chat.sessionId]);
   const isSessionActive = deriveSessionActivityState(activeSession).isRunActive;
   const hasPendingApproval = activeSession?.hasPendingApproval === true;
+  const hasActiveVoice = useVoiceSessionStore(state => {
+    const voice = state.sessions[chat.sessionId];
+    return Boolean(voice && (voice.isVoiceMode || voice.voiceCommand === 'start' ||
+      voice.recordingState !== 'idle'));
+  });
   const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
   const { data: persistedTaskTitle = '' } = usePersistedTaskTitle({
     taskId: linkedTaskId,
@@ -184,7 +194,6 @@ const MiniChat = memo(function MiniChat({
   const [hasEnteredHydrationRange, setHasEnteredHydrationRange] = useState(
     () => typeof window === 'undefined' || typeof window.IntersectionObserver === 'undefined'
   );
-  const [keepRuntimeMountedWhileHidden, setKeepRuntimeMountedWhileHidden] = useState(false);
   const isRuntimeInRange = !virtualizeRuntime || isRuntimeSurfaceVisible;
   const isHydrationInRange = !virtualizeRuntime || hasEnteredHydrationRange;
   const participantInventory = useAssignedStreamDevices({
@@ -269,8 +278,8 @@ const MiniChat = memo(function MiniChat({
     );
     const hydrationObserver = new window.IntersectionObserver(
       entries => {
-        if (entries[0]?.isIntersecting) {
-          setHasEnteredHydrationRange(true);
+        if (document.visibilityState !== 'hidden') {
+          setHasEnteredHydrationRange(Boolean(entries[0]?.isIntersecting));
         }
       },
       {
@@ -286,16 +295,6 @@ const MiniChat = memo(function MiniChat({
       hydrationObserver.disconnect();
     };
   }, [viewportRootRef, chat.sessionId, minimized, virtualizeRuntime]);
-
-  useEffect(() => {
-    if (minimized) {
-      setKeepRuntimeMountedWhileHidden(false);
-      return;
-    }
-    if (isDocumentVisible) {
-      setKeepRuntimeMountedWhileHidden(isRuntimeInRange);
-    }
-  }, [isDocumentVisible, isRuntimeInRange, minimized]);
 
   const attention = useMemo<MiniChatAttention>(() => {
     if (activeSession?.hasPendingApproval === true) {
@@ -343,25 +342,46 @@ const MiniChat = memo(function MiniChat({
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     setHydrationError(null);
     void hydrationQueue
-      .run(hydrationScopeKey, () =>
-        getRuntimeAPI().getChat(
+      .run(hydrationScopeKey, async () => {
+        if (!chat.deviceId || hasPendingApproval) {
+          const result = await getRuntimeAPI().getChat(
+            chat.sessionId,
+            chat.agentId,
+            {
+              includeMessages: true,
+              includeToolExecutions: true,
+              includeFullToolData: false,
+              messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+              messageOffset: 0,
+              toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
+              toolExecutionOffset: 0,
+            },
+            chat.deviceId,
+            { timeoutMs: 15_000 }
+          );
+          return { ...result, freshHistory: true };
+        }
+        const delivered: { value: AuthorizedChatHistorySnapshot | null } = { value: null };
+        const readable = await readChatRouteSession(
+          getRuntimeAPI(),
           chat.sessionId,
-          chat.agentId,
+          { deviceId: chat.deviceId, agentId: chat.agentId },
           {
-            includeMessages: true,
-            includeToolExecutions: true,
-            includeFullToolData: false,
-            messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-            messageOffset: 0,
-            toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
-            toolExecutionOffset: 0,
-          },
-          chat.deviceId,
-          // Bound both authentication and history reads so an unavailable device
-          // cannot occupy a shared hydration slot indefinitely.
-          { timeoutMs: 15_000 }
-        )
-      )
+            account: useWebChatDockStore.getState().accountScopeKey,
+            cachedConversation: useSessionConversationStore.getState()
+              .getConversation(chat.sessionId, chat),
+            onAuthorized: snapshot => { delivered.value = snapshot; },
+          }
+        );
+        if (!readable || !delivered.value) throw new Error('Chat unavailable');
+        return {
+          success: true,
+          chat: undefined,
+          error: undefined,
+          conversation: delivered.value.conversation,
+          freshHistory: delivered.value.freshHistory,
+        };
+      })
       .then(result => {
         if (cancelled) {
           return;
@@ -389,7 +409,10 @@ const MiniChat = memo(function MiniChat({
             deviceId: chat.deviceId ?? undefined,
           },
         });
-        store.markConversationHydrated(scopedConversationKey(chat.sessionId, chat));
+        // Cached history is a paint hint; ChatDialog still reconciles its fresh tail.
+        if (result.freshHistory) {
+          store.markConversationHydrated(scopedConversationKey(chat.sessionId, chat));
+        }
         setAuthoritativeHydrationScopeKey(hydrationScopeKey);
         const launchStore = useRemoteNewChatLaunchStore.getState();
         const hydrationLaunch = launchStore.peekLaunch(chat.sessionId);
@@ -415,7 +438,10 @@ const MiniChat = memo(function MiniChat({
         const cachedMessages =
           useSessionConversationStore.getState().getConversation(chat.sessionId, chat)?.messages
             ?.length ?? 0;
-        const retryDelays = cachedMessages > 0 ? [] : [750, 1500];
+        const denied = [401, 403, 404, 410].includes(
+          (error as { status?: number }).status ?? 0
+        );
+        const retryDelays = cachedMessages > 0 || denied ? [] : [2000, 10_000];
         if (hydrationAttempt < retryDelays.length) {
           retryTimer = setTimeout(
             () => setHydrationAttempt(attempt => attempt + 1),
@@ -547,10 +573,8 @@ const MiniChat = memo(function MiniChat({
   }, [chat.examplePhrases, chat.participants, renderedChat.agentId, storedAgent, storedAgentName]);
 
   const shouldMountRuntimeSurface =
-    !minimized &&
-    (isDocumentVisible
-      ? isRuntimeInRange || hasPendingApproval || isSessionActive
-      : keepRuntimeMountedWhileHidden);
+    !minimized && (hasActiveVoice || hasPendingLaunch ||
+      (isDocumentVisible && (isRuntimeInRange || hasPendingApproval)));
   const desktopPreviewParticipants =
     participantInventory.participants.length > 0
       ? participantInventory.participants
