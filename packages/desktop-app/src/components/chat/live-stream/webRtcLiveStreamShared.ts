@@ -747,6 +747,17 @@ export const isTransientWebRtcFailure = (error: unknown): boolean => {
     (typeof body?.code === 'string' ? body.code : null) ||
     (typeof payload?.error === 'string' ? payload.error : null) ||
     (typeof payload?.code === 'string' ? payload.code : null);
+  // The typed public client preserves HTTP status while using the server's
+  // human-readable message. A generic SFU 502 therefore need not contain
+  // "HTTP 502" or "bad gateway". Keep temporary transport failures on the
+  // existing reconnect path without retrying denied or unconfigured sessions.
+  const status = getWebRtcErrorStatus(error);
+  if (status === 401 || status === 403 || code === 'cloudflare_realtime_unconfigured') {
+    return false;
+  }
+  if (status != null && [408, 429, 502, 503, 504, 524, 530].includes(status)) {
+    return true;
+  }
   if (
     code === 'publisher_not_ready' ||
     code === 'runtime_unavailable' ||
