@@ -260,7 +260,6 @@ const ACTIVE_ROUTING_HEALTH_MAX_AGE_MS = 2_000;
 const ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS = 60_000;
 const ROUTING_HEALTH_TIMEOUT_MS = 2_500;
 const PROXY_REQUEST_TIMEOUT_MS = 30_000;
-const REMOTE_BOOTSTRAP_PROXY_TIMEOUT_MS = 5_000;
 // Node's default Agent.maxSockets is Infinity. One remote tab polling tools, live-stream
 // state, and session-assets opens a new 127.0.0.1 socket per request through this proxy.
 // Inbound maxConnections follows kern.ipc.somaxconn (1024 on managed guests). A fixed 64
@@ -6914,9 +6913,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     let responded = false;
     let clientClosed = false;
     let proxyTimedOut = false;
-    const proxyTimeoutMs = isRemoteBootstrapProxyRequest(req)
-      ? REMOTE_BOOTSTRAP_PROXY_TIMEOUT_MS
-      : PROXY_REQUEST_TIMEOUT_MS;
+    // Bootstrap can durably rotate credentials, including on GET repair paths.
+    // Keep the normal bounded request budget so a slow commit is not abandoned
+    // after five seconds and immediately retried as another rotation.
+    const proxyTimeoutMs = PROXY_REQUEST_TIMEOUT_MS;
     upstream.on('response', () => {
       responded = true;
     });

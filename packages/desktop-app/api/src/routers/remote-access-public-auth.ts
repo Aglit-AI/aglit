@@ -101,6 +101,9 @@ const resolveWorkspaceAuthAgentId = async (req: RemoteAccessRequest): Promise<st
     const scope = deviceId
       ? await resolveKeyBoundEmployeeScope(getStorageManager(), deviceId)
       : null;
+    // Cache only this request's authoritative device-bound assignment. A slow
+    // lookup must not invent root-agent and return the wrong bootstrap identity.
+    if (scope?.agentId) req.agentId = scope.agentId;
     return scope?.agentId ?? null;
   }
 
@@ -735,7 +738,7 @@ const handleDeviceRemoteRouteAuthState = async (
     return true;
   }
   const expectedDeviceId = extractExpectedDeviceId(req, null);
-  const resolvedAgentId = await withTimeout(resolveWorkspaceAuthAgentId(req), 1500, 'root-agent');
+  const resolvedAgentId = await resolveWorkspaceAuthAgentId(req);
   const shouldResetChallenge =
     req.query?.resetChallenge === '1' ||
     sanitizeHeaderValue(req.headers?.['x-aglit-force-challenge-reset']) === '1';
@@ -964,7 +967,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
   const code = typeof body?.code === 'string' ? body.code.trim() : '';
   const referenceAccess = await resolveReferenceAccessForRequest(req, body ?? null);
   const expectedDeviceId = extractExpectedDeviceId(req, body ?? null);
-  const resolvedAgentId = await withTimeout(resolveWorkspaceAuthAgentId(req), 1500, 'root-agent');
+  const resolvedAgentId = await resolveWorkspaceAuthAgentId(req);
 
   const result =
     challengeId && code
@@ -1446,7 +1449,7 @@ const resolveScopedOwnerSessionPayload = async (
     return null;
   }
 
-  const agentId = await withTimeout(resolveWorkspaceAuthAgentId(req), 1500, 'root-agent');
+  const agentId = await resolveWorkspaceAuthAgentId(req);
   if (!agentId) {
     return null;
   }
