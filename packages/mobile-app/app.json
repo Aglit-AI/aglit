@@ -60,7 +60,10 @@
           "audio",
           "remote-notification"
         ]
-      }
+      },
+      "associatedDomains": [
+        "applinks:console.aglit.ai"
+      ]
     },
     "android": {
       "package": "ai.aglit.mobile",
@@ -83,6 +86,21 @@
           "data": [
             {
               "scheme": "aglit-ai"
+            }
+          ]
+        },
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ],
+          "data": [
+            {
+              "scheme": "https",
+              "host": "console.aglit.ai",
+              "pathPrefix": "/invitations/"
             }
           ]
         }
