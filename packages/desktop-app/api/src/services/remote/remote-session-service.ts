@@ -22,6 +22,7 @@ import {
   verify,
 } from 'crypto';
 import { inject, singleton } from 'tsyringe';
+import { DirtyStateWriter } from '../core/dirty-state-writer';
 
 import {
   decryptRemoteSessionPayload,
@@ -195,7 +196,7 @@ export class RemoteSessionService {
   private challenges = new Map<string, StoredChallenge>();
   private initialized = false;
   private initializationPromise: Promise<void> | null = null;
-  private stateDirty = false;
+  private readonly stateWriter = new DirtyStateWriter(() => this.writeStateSnapshot());
   private summaryListeners = new Set<(summary: RemoteSessionSummary) => void>();
 
   /**
@@ -2204,10 +2205,10 @@ export class RemoteSessionService {
   }
 
   private async persistState(): Promise<void> {
-    if (!this.stateDirty) {
-      return;
-    }
+    await this.stateWriter.flush();
+  }
 
+  private async writeStateSnapshot(): Promise<void> {
     const payload: PersistedState = {
       version: STATE_VERSION,
       sessions: {},
@@ -2228,7 +2229,6 @@ export class RemoteSessionService {
     }
 
     await this.storageManager.put(STORAGE_DB, STORAGE_KEY, payload);
-    this.stateDirty = false;
   }
 
   private toClientSession(session: StoredSession): RemoteClientSession {
@@ -2517,7 +2517,7 @@ export class RemoteSessionService {
   }
 
   private markDirty(): void {
-    this.stateDirty = true;
+    this.stateWriter.markDirty();
   }
 
   // ===============================
