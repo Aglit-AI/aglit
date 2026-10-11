@@ -41,12 +41,14 @@ type PendingRequest = {
   namespace: string;
   startedAt: number;
   flight: StorageFlight | null;
+  message: Record<string, unknown>;
 };
 
 type WorkerResponse = {
   change?: { namespace: string; revision: number };
   id?: number;
   ready?: boolean;
+  needsLegacyImport?: boolean;
   result?: unknown;
   error?: string;
 };
@@ -164,6 +166,10 @@ const resolveStorageWorkerPath = (): string => {
 
 export class SqliteStorageBackend {
   private readonly worker: Worker;
+  private reader: Worker | null = null;
+  private readerReady: Promise<void> | null = null;
+  private readerReadyReject: ((error: Error) => void) | null = null;
+  private readonly namespaceWrites = new Map<string, Promise<void>>();
   private readonly diagnostics = createBackendDiagnostics({
     logDirectory: () => PathManager.getHelperLogDirectory(),
   });
@@ -217,7 +223,7 @@ export class SqliteStorageBackend {
 
   constructor(
     private readonly userDataRoot: string,
-    databasePath = path.join(userDataRoot, 'storage-v2.sqlite')
+    private readonly databasePath = path.join(userDataRoot, 'storage-v2.sqlite')
   ) {
     this.ready = new Promise<void>((resolve, reject) => {
       this.readyResolve = resolve;
@@ -242,6 +248,41 @@ export class SqliteStorageBackend {
     this.worker.on('exit', code => {
       if (code !== 0) this.fail(new Error(`SQLite storage worker exited with code ${code}`));
     });
+  }
+
+  private async getReadWorker(): Promise<Worker> {
+    if (this.closed || this.failure) throw this.failure ?? new Error('SQLite storage backend is closed');
+    if (!this.readerReady) {
+      this.readerReady = new Promise<void>((resolve, reject) => {
+        this.readerReadyReject = reject;
+        const betterSqlitePath = resolveBetterSqlitePath();
+        const reader = new Worker(resolveStorageWorkerPath(), {
+          workerData: {
+            databasePath: this.databasePath,
+            betterSqlitePath,
+            betterSqliteNativePath: resolveBetterSqliteNativePath(betterSqlitePath),
+            readOnly: true,
+          },
+        });
+        this.reader = reader;
+        reader.unref();
+        reader.on('message', (response: WorkerResponse) => {
+          if (response.ready) { this.readerReadyReject = null; resolve(); }
+          else this.handleResponse(response);
+        });
+        reader.on('error', error => { reject(error); this.fail(error); });
+        reader.on('exit', code => {
+          if (!this.closed) {
+            const error = new Error(`SQLite read worker exited with code ${code}`);
+            reject(error);
+            this.fail(error);
+          }
+        });
+      });
+    }
+    await this.readerReady;
+    if (this.closed || this.failure) throw this.failure ?? new Error('SQLite storage backend is closed');
+    return this.reader!;
   }
 
   async get<T>(namespace: string, key: string): Promise<T | null> {
@@ -325,13 +366,16 @@ export class SqliteStorageBackend {
     const error = new Error('SQLite storage backend is closed');
     this.failure = error;
     this.readyReject(error);
+    this.readerReadyReject?.(error);
     for (const request of this.pending.values()) request.reject(error);
     this.pending.clear();
     this.reads.clear();
     this.changeListeners.clear();
     this.changeWatches.clear();
+    this.namespaceWrites.clear();
     this.worker.removeAllListeners();
-    await this.worker.terminate();
+    this.reader?.removeAllListeners();
+    await Promise.all([this.worker.terminate(), this.reader?.terminate()]);
   }
 
   private request(
@@ -343,6 +387,13 @@ export class SqliteStorageBackend {
       return Promise.reject(new Error('SQLite storage backend is closed'));
     }
     const isRead = operation === 'get' || operation === 'list' || operation === 'entries';
+    const useReader = ['get', 'list', 'entries', 'health', 'task-list', 'task-discovery'].includes(operation);
+    const storageWrite = operation === 'put' || operation === 'delete' ||
+      (operation === 'task-runtime' && payload.action === 'task.advance-next-run');
+    const writeNamespace = operation === 'task-runtime' && storageWrite
+      ? String((payload.payload as Record<string, unknown> | undefined)?.namespace || '')
+      : namespace;
+    const precedingWrites = operation === 'health' ? undefined : this.namespaceWrites.get(namespace);
     const readKey = JSON.stringify([operation, payload.key, payload.prefix]);
     let namespaceReads = this.reads.get(namespace);
     if (isRead) {
@@ -352,20 +403,26 @@ export class SqliteStorageBackend {
         namespaceReads = new Map();
         this.reads.set(namespace, namespaceReads);
       }
-    } else if (operation === 'put' || operation === 'delete') {
-      // A read after a queued write must not join a read from before that write. The worker's
-      // FIFO preserves ordering; detached readers still receive their original snapshot.
-      this.reads.delete(namespace);
+    } else if (storageWrite) {
+      // Reads after a queued write must not join earlier reads. The namespace write
+      // barrier below waits for that write before taking a new committed WAL snapshot.
+      this.reads.delete(writeNamespace);
     }
-    const result = this.ready.then(
-      () =>
-        new Promise((resolve, reject) => {
+    const result = Promise.all([this.ready, useReader ? precedingWrites : undefined]).then(async () => {
+      const target = useReader ? await this.getReadWorker() : this.worker;
+      if (this.closed || this.failure) throw this.failure ?? new Error('SQLite storage backend is closed');
+      return new Promise((resolve, reject) => {
           if (this.failure) {
             reject(this.failure);
             return;
           }
           const id = this.nextRequestId++;
           const flight = this.diagnostics.begin(operation, namespace, this.pending.size + 1, payload);
+          const message = {
+            id, operation, namespace,
+            legacyPath: path.join(this.userDataRoot, `${namespace}.json`),
+            ...payload,
+          };
           this.pending.set(id, {
             resolve,
             reject,
@@ -373,26 +430,28 @@ export class SqliteStorageBackend {
             namespace,
             startedAt: performance.now(),
             flight,
+            message,
           });
           if (this.pending.size === 256) {
             console.warn('[SqliteStorageBackend] Worker backlog reached 256 requests');
           }
           try {
-            this.worker.postMessage({
-              id,
-              operation,
-              namespace,
-              legacyPath: path.join(this.userDataRoot, `${namespace}.json`),
-              ...payload,
-            });
+            target.postMessage(message);
             flight?.dispatched();
           } catch (error) {
             this.pending.delete(id);
             flight?.finish('error', undefined, this.pending.size);
             reject(error);
           }
-        })
-    );
+        });
+    });
+    if (storageWrite) {
+      const tail = result.then(() => undefined, () => undefined);
+      this.namespaceWrites.set(writeNamespace, tail);
+      void tail.then(() => {
+        if (this.namespaceWrites.get(writeNamespace) === tail) this.namespaceWrites.delete(writeNamespace);
+      });
+    }
     if (!isRead) return result;
     const group = namespaceReads!;
     const shared = result.finally(() => {
@@ -421,6 +480,14 @@ export class SqliteStorageBackend {
     if (typeof response.id !== 'number') return;
     const request = this.pending.get(response.id);
     if (!request) return;
+    if (response.needsLegacyImport) {
+      try { this.worker.postMessage(request.message); }
+      catch (error) {
+        this.pending.delete(response.id);
+        request.reject(error);
+      }
+      return;
+    }
     this.pending.delete(response.id);
     const durationMs = performance.now() - request.startedAt;
     if (durationMs >= 100) {
@@ -437,6 +504,7 @@ export class SqliteStorageBackend {
     if (this.failure) return;
     this.failure = error;
     this.readyReject(error);
+    this.readerReadyReject?.(error);
     for (const request of this.pending.values()) request.reject(error);
     this.pending.clear();
     this.reads.clear();

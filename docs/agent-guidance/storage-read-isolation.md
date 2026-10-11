@@ -1,0 +1,9 @@
+# Reads during large remote-auth snapshots
+
+The Agle incident captured a 28 MB remote-auth snapshot write taking 17.9 seconds. A 430-byte settings read waited 13 seconds behind it, exceeding tool-routing admission deadlines even though /health was green. Yielding between requests does not preempt one synchronous SQLite write.
+
+FileStorageManager retains one reference-counted backend and one mutation worker. A second worker opens the same canonical SQLite database read-only after schema initialization. It serves committed CRUD reads and task-board queries without durable writes or legacy imports. Temporary task-list indexes live only in that connection. Missing migration markers fall back to the primary writer. Locally preceding namespace writes remain barriers for subsequent reads, and every query observes the current WAL snapshot rather than a value cache. Last-owner disposal closes both workers.
+
+Validated authentication no longer awaits persistence of IP, user-agent and last-access activity. Those metadata updates coalesce for 30 seconds. Credential changes, revocations, challenges and expiry changes retain their synchronous durable-write requirements. Failed metadata saves remain dirty and retry in the background.
+
+Validation: CJS and TypeScript syntax checks; read-only worker queried the affected live settings record in 169 ms including startup, with no record contents exposed. Release acceptance requires agent and task-board reads, authenticated routing, a completed chat reply, and a stable serving generation.

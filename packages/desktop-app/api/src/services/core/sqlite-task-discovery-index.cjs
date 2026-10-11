@@ -5,7 +5,7 @@ const { createHash } = require('node:crypto');
 // A relational read projection of canonical storage_entries, not another JSON store.
 // Keep this generation's projection separate so overlapping older readers retain
 // their own table and triggers. Both observe the same canonical storage_entries.
-module.exports = function createTaskDiscoveryIndex(database) {
+module.exports = function createTaskDiscoveryIndex(database, { readOnly = false } = {}) {
   const columns =
     'id, agent_id, ticket, name, title, status, parent_id, kind, updated_at, chat_session_id';
   const source = ref => `
@@ -23,75 +23,78 @@ module.exports = function createTaskDiscoveryIndex(database) {
     AND ${ref}.deleted = 0 AND json_valid(${ref}.value)
     AND COALESCE(json_extract(${ref}.value, '$.delegatedExecution.role'), '') <> 'manager'
     AND json_extract(${ref}.value, '$.id') = substr(${ref}.key, 6)`;
-  database.exec('SAVEPOINT task_discovery_install_v2');
-  try {
-    database.exec(
-      'CREATE TABLE IF NOT EXISTS task_discovery_schema_v2 (id INTEGER PRIMARY KEY CHECK(id = 1), version INTEGER NOT NULL)'
-    );
-    const installed = database
-      .prepare('SELECT version FROM task_discovery_schema_v2 WHERE id = 1')
-      .get();
-    if (installed && ![1, 2].includes(installed.version))
-      throw new Error('Unsupported task discovery projection version');
-    // Bump the version and migrate here when projection fields or triggers change.
-    // Unversioned experimental projections are rebuilt atomically from canonical rows.
-    const rebuild = !installed || installed.version === 1;
-    if (rebuild)
-      database.exec(`
-      DROP TRIGGER IF EXISTS task_discovery_insert_v2;
-      DROP TRIGGER IF EXISTS task_discovery_update_v2;
-      DROP TRIGGER IF EXISTS task_discovery_delete_v2;
-      DROP TABLE IF EXISTS task_discovery_index_v2;
-    `);
-    database.exec(`
-      CREATE TABLE IF NOT EXISTS task_discovery_index_v2 (
-        id TEXT PRIMARY KEY, agent_id TEXT NOT NULL,
-        ticket TEXT NOT NULL, name TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
-        parent_id TEXT NOT NULL, kind TEXT NOT NULL, updated_at INTEGER NOT NULL,
-        chat_session_id TEXT NOT NULL
+  if (!readOnly) {
+    database.exec('SAVEPOINT task_discovery_install_v2');
+    try {
+      database.exec(
+        'CREATE TABLE IF NOT EXISTS task_discovery_schema_v2 (id INTEGER PRIMARY KEY CHECK(id = 1), version INTEGER NOT NULL)'
       );
-      CREATE INDEX IF NOT EXISTS task_discovery_owner_cursor_v2
-        ON task_discovery_index_v2(agent_id, updated_at DESC, id DESC);
-      CREATE INDEX IF NOT EXISTS task_discovery_owner_status_cursor_v2
-        ON task_discovery_index_v2(agent_id, status, updated_at DESC, id DESC);
-      CREATE INDEX IF NOT EXISTS task_discovery_owner_ticket_v2
-        ON task_discovery_index_v2(agent_id, ticket, updated_at DESC, id DESC);
-      CREATE INDEX IF NOT EXISTS task_discovery_owner_title_v2
-        ON task_discovery_index_v2(agent_id, title, updated_at DESC, id DESC);
-      CREATE INDEX IF NOT EXISTS task_discovery_parent_v2
-        ON task_discovery_index_v2(parent_id, agent_id);
-      CREATE TRIGGER IF NOT EXISTS task_discovery_insert_v2 AFTER INSERT ON storage_entries
-        WHEN NEW.namespace = 'tasks' AND NEW.key LIKE 'task:%'
-      BEGIN
-        DELETE FROM task_discovery_index_v2 WHERE id = substr(NEW.key, 6);
-        INSERT INTO task_discovery_index_v2 (${columns})
-          SELECT ${source('NEW')} WHERE ${valid('NEW')};
-      END;
-      CREATE TRIGGER IF NOT EXISTS task_discovery_update_v2 AFTER UPDATE ON storage_entries
-        WHEN OLD.namespace = 'tasks' OR NEW.namespace = 'tasks'
-      BEGIN
-        DELETE FROM task_discovery_index_v2 WHERE id = substr(OLD.key, 6) AND OLD.key LIKE 'task:%';
-        DELETE FROM task_discovery_index_v2 WHERE id = substr(NEW.key, 6) AND NEW.key LIKE 'task:%';
-        INSERT INTO task_discovery_index_v2 (${columns})
-          SELECT ${source('NEW')} WHERE ${valid('NEW')};
-      END;
-      CREATE TRIGGER IF NOT EXISTS task_discovery_delete_v2 AFTER DELETE ON storage_entries
-        WHEN OLD.namespace = 'tasks' AND OLD.key LIKE 'task:%'
-      BEGIN DELETE FROM task_discovery_index_v2 WHERE id = substr(OLD.key, 6); END;
-    `);
-    // One-time SQL backfill. Future reads and writes never rehydrate the catalogue.
-    if (rebuild)
+      const installed = database
+        .prepare('SELECT version FROM task_discovery_schema_v2 WHERE id = 1')
+        .get();
+      if (installed && ![1, 2].includes(installed.version))
+        throw new Error('Unsupported task discovery projection version');
+      // Bump the version and migrate here when projection fields or triggers change.
+      // Unversioned experimental projections are rebuilt atomically from canonical rows.
+      const rebuild = !installed || installed.version === 1;
+      if (rebuild)
+        database.exec(`
+        DROP TRIGGER IF EXISTS task_discovery_insert_v2;
+        DROP TRIGGER IF EXISTS task_discovery_update_v2;
+        DROP TRIGGER IF EXISTS task_discovery_delete_v2;
+        DROP TABLE IF EXISTS task_discovery_index_v2;
+      `);
       database.exec(`
-      INSERT INTO task_discovery_index_v2 (${columns})
-      SELECT ${source('entry')} FROM storage_entries entry WHERE ${valid('entry')};
-      INSERT INTO task_discovery_schema_v2 VALUES(1, 2)
-        ON CONFLICT(id) DO UPDATE SET version=excluded.version;
-    `);
-    database.exec('RELEASE task_discovery_install_v2');
-  } catch (error) {
-    database.exec('ROLLBACK TO task_discovery_install_v2');
-    database.exec('RELEASE task_discovery_install_v2');
-    throw error;
+        CREATE TABLE IF NOT EXISTS task_discovery_index_v2 (
+          id TEXT PRIMARY KEY, agent_id TEXT NOT NULL,
+          ticket TEXT NOT NULL, name TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
+          parent_id TEXT NOT NULL, kind TEXT NOT NULL, updated_at INTEGER NOT NULL,
+          chat_session_id TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS task_discovery_owner_cursor_v2
+          ON task_discovery_index_v2(agent_id, updated_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS task_discovery_owner_status_cursor_v2
+          ON task_discovery_index_v2(agent_id, status, updated_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS task_discovery_owner_ticket_v2
+          ON task_discovery_index_v2(agent_id, ticket, updated_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS task_discovery_owner_title_v2
+          ON task_discovery_index_v2(agent_id, title, updated_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS task_discovery_parent_v2
+          ON task_discovery_index_v2(parent_id, agent_id);
+        CREATE TRIGGER IF NOT EXISTS task_discovery_insert_v2 AFTER INSERT ON storage_entries
+          WHEN NEW.namespace = 'tasks' AND NEW.key LIKE 'task:%'
+        BEGIN
+          DELETE FROM task_discovery_index_v2 WHERE id = substr(NEW.key, 6);
+          INSERT INTO task_discovery_index_v2 (${columns})
+            SELECT ${source('NEW')} WHERE ${valid('NEW')};
+        END;
+        CREATE TRIGGER IF NOT EXISTS task_discovery_update_v2 AFTER UPDATE ON storage_entries
+          WHEN OLD.namespace = 'tasks' OR NEW.namespace = 'tasks'
+        BEGIN
+          DELETE FROM task_discovery_index_v2 WHERE id = substr(OLD.key, 6) AND OLD.key LIKE 'task:%';
+          DELETE FROM task_discovery_index_v2 WHERE id = substr(NEW.key, 6) AND NEW.key LIKE 'task:%';
+          INSERT INTO task_discovery_index_v2 (${columns})
+            SELECT ${source('NEW')} WHERE ${valid('NEW')};
+        END;
+        CREATE TRIGGER IF NOT EXISTS task_discovery_delete_v2 AFTER DELETE ON storage_entries
+          WHEN OLD.namespace = 'tasks' AND OLD.key LIKE 'task:%'
+        BEGIN DELETE FROM task_discovery_index_v2 WHERE id = substr(OLD.key, 6); END;
+      `);
+      // One-time SQL backfill. Future reads and writes never rehydrate the catalogue.
+      if (rebuild)
+        database.exec(`
+        INSERT INTO task_discovery_index_v2 (${columns})
+        SELECT ${source('entry')} FROM storage_entries entry WHERE ${valid('entry')};
+        INSERT INTO task_discovery_schema_v2 VALUES(1, 2)
+          ON CONFLICT(id) DO UPDATE SET version=excluded.version;
+      `);
+      database.exec('RELEASE task_discovery_install_v2');
+    } catch (error) {
+      database.exec('ROLLBACK TO task_discovery_install_v2');
+      database.exec('RELEASE task_discovery_install_v2');
+      throw error;
+    }
+
   }
 
   const hasRuntimeRuns = Boolean(
@@ -99,7 +102,7 @@ module.exports = function createTaskDiscoveryIndex(database) {
       .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'task_runtime_runs'")
       .get()
   );
-  if (hasRuntimeRuns)
+  if (hasRuntimeRuns && !readOnly)
     database.exec(
       'CREATE INDEX IF NOT EXISTS task_runtime_discovery_latest ON task_runtime_runs(task_id, enqueued_at DESC, id DESC)'
     );

@@ -197,6 +197,7 @@ export class RemoteSessionService {
   private initialized = false;
   private initializationPromise: Promise<void> | null = null;
   private readonly stateWriter = new DirtyStateWriter(() => this.writeStateSnapshot());
+  private activityPersistTimer: ReturnType<typeof setTimeout> | null = null;
   private summaryListeners = new Set<(summary: RemoteSessionSummary) => void>();
 
   /**
@@ -696,8 +697,12 @@ export class RemoteSessionService {
 
     if (this.shouldPersistSessionActivity(previousActivity, matched, nowMs)) {
       this.markDirty();
-      await this.persistState();
-      this.emitSummaryUpdate();
+      // Expiry changes remain durable before accepting authentication. Activity
+      // metadata is coalesced and never blocks a successfully validated request.
+      if (previousActivity.expiresAt !== matched.expiresAt) {
+        await this.persistState();
+        this.emitSummaryUpdate();
+      } else this.scheduleActivityPersistence();
     }
 
     return { session: this.toClientSession(matched) };
@@ -782,8 +787,12 @@ export class RemoteSessionService {
 
     if (this.shouldPersistSessionActivity(previousActivity, matched, nowMs)) {
       this.markDirty();
-      await this.persistState();
-      this.emitSummaryUpdate();
+      // Expiry changes remain durable before accepting authentication. Activity
+      // metadata is coalesced and never blocks a successfully validated request.
+      if (previousActivity.expiresAt !== matched.expiresAt) {
+        await this.persistState();
+        this.emitSummaryUpdate();
+      } else this.scheduleActivityPersistence();
     }
 
     return { session: this.toClientSession(matched) };
@@ -866,8 +875,12 @@ export class RemoteSessionService {
 
     if (this.shouldPersistSessionActivity(previousActivity, matched, nowMs)) {
       this.markDirty();
-      await this.persistState();
-      this.emitSummaryUpdate();
+      // Expiry changes remain durable before accepting authentication. Activity
+      // metadata is coalesced and never blocks a successfully validated request.
+      if (previousActivity.expiresAt !== matched.expiresAt) {
+        await this.persistState();
+        this.emitSummaryUpdate();
+      } else this.scheduleActivityPersistence();
     }
 
     return { session: this.toClientSession(matched) };
@@ -1043,8 +1056,12 @@ export class RemoteSessionService {
 
       if (this.shouldPersistSessionActivity(previousActivity, matchedSession, nowMs)) {
         this.markDirty();
-        await this.persistState();
-        this.emitSummaryUpdate();
+        // Expiry changes remain durable before accepting authentication. Activity
+        // metadata is coalesced and never blocks a successfully validated request.
+        if (previousActivity.expiresAt !== matchedSession.expiresAt) {
+          await this.persistState();
+          this.emitSummaryUpdate();
+        } else this.scheduleActivityPersistence();
       }
 
       return { session: this.toClientSession(matchedSession) };
@@ -2202,6 +2219,18 @@ export class RemoteSessionService {
       return null;
     }
     return new Date(Date.now() + SESSION_LIFETIME_MS).toISOString();
+  }
+
+  private scheduleActivityPersistence(): void {
+    if (this.activityPersistTimer) return;
+    this.activityPersistTimer = setTimeout(() => {
+      this.activityPersistTimer = null;
+      void this.persistState().then(() => this.emitSummaryUpdate()).catch(() => {
+        console.warn('[RemoteSessionService] Activity persistence failed; retrying in background');
+        this.scheduleActivityPersistence();
+      });
+    }, 30_000);
+    this.activityPersistTimer.unref?.();
   }
 
   private async persistState(): Promise<void> {

@@ -206,7 +206,7 @@ function installBetterSqliteLookup() {
 function openBetterSqliteDatabase() {
   const lookup = installBetterSqliteLookup();
   const Database = require(workerData.betterSqlitePath);
-  const options = { timeout: 5_000 };
+  const options = { timeout: 5_000, ...(workerData.readOnly ? { readonly: true, fileMustExist: true } : {}) };
   if (lookup.nativePath) {
     try {
       return new Database(workerData.databasePath, {
@@ -231,7 +231,7 @@ let database;
 let runTransaction;
 try {
   const { DatabaseSync } = require('node:sqlite');
-  database = new DatabaseSync(workerData.databasePath);
+  database = new DatabaseSync(workerData.databasePath, { readOnly: workerData.readOnly === true });
   runTransaction =
     fn =>
     (...args) => {
@@ -258,6 +258,55 @@ try {
     throw wrapped;
   }
   runTransaction = fn => database.transaction(fn);
+}
+
+// One read-only WAL connection serves committed reads independently of bulk writes.
+// It never imports legacy data, installs shared schemas, or performs durable mutations.
+if (workerData.readOnly === true) {
+  database.exec('PRAGMA busy_timeout = 25');
+  database.exec('PRAGMA temp_store = MEMORY');
+  const migrated = database.prepare('SELECT 1 FROM storage_migrations WHERE namespace = ?');
+  const entry = database.prepare('SELECT value, deleted FROM storage_entries WHERE namespace = ? AND key = ?');
+  const taskList = require('./sqlite-task-list-index.cjs')(database);
+  const taskDiscovery = require('./sqlite-task-discovery-index.cjs')(database, { readOnly: true });
+  parentPort.on('message', message => {
+    const { id, operation, namespace } = message;
+    try {
+      if (!['get', 'list', 'entries', 'health', 'task-list', 'task-discovery'].includes(operation))
+        throw new Error('Unsupported read-only storage operation');
+      if (operation === 'health') {
+        parentPort.postMessage({ id, result: database.prepare('SELECT 1 AS ok').get().ok === 1 });
+        return;
+      }
+      if (operation === 'task-list') {
+        parentPort.postMessage({ id, result: taskList(message) });
+        return;
+      }
+      if (!migrated.get(namespace)) {
+        // Only the primary writer owns one-time imports. Its normal namespace queue
+        // also orders concurrent requests until that import has committed.
+        parentPort.postMessage({ id, needsLegacyImport: true });
+        return;
+      }
+      let result;
+      if (operation === 'task-discovery') result = taskDiscovery(message);
+      else if (operation === 'get') {
+        const row = entry.get(namespace, message.key);
+        result = !row || row.deleted ? null : row.value;
+      } else {
+        const columns = operation === 'list' ? 'key' : 'key, value';
+        const rows = database.prepare(`SELECT ${columns} FROM storage_entries
+          WHERE namespace = ? AND deleted = 0 AND key LIKE ? ESCAPE '\\' ORDER BY key`)
+          .all(namespace, message.prefix ? `${escapeLike(message.prefix)}%` : '%');
+        result = operation === 'list' ? rows.map(row => row.key) : rows.map(row => [row.key, row.value]);
+      }
+      parentPort.postMessage({ id, result });
+    } catch (error) {
+      parentPort.postMessage({ id, error: `${operation} failed: ${error instanceof Error ? error.message : String(error)}` });
+    }
+  });
+  parentPort.postMessage({ ready: true });
+  return;
 }
 
 database.exec('PRAGMA busy_timeout = 5000');
