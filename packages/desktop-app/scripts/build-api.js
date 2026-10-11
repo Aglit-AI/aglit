@@ -109,6 +109,18 @@ try {
 
   const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
   console.log(`[build-api] ✅ Transpilation complete in ${elapsed}s`);
+
+  // SWC emits .js for CommonJS inputs, but the SQLite worker loads this
+  // shared classifier by its explicit .cjs filename. Preserve that runtime
+  // resource in both direct and intermediate API builds.
+  const storageRequestScope = 'services/core/sqlite-storage-request-scope.cjs';
+  const scopeSource = path.join(srcDir, storageRequestScope);
+  const scopeOutput = path.join(transpileOutDir, storageRequestScope);
+  if (!fs.statSync(scopeSource).isFile()) {
+    throw new Error(`SQLite request scope runtime resource is missing: ${scopeSource}`);
+  }
+  fs.mkdirSync(path.dirname(scopeOutput), { recursive: true });
+  fs.copyFileSync(scopeSource, scopeOutput);
 } catch (error) {
   console.error('[build-api] ❌ swc transpilation failed');
   process.exit(1);
