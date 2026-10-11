@@ -2826,6 +2826,21 @@ export class TaskSchedulerService {
       return right.updatedAt - left.updatedAt || right.enqueuedAt - left.enqueuedAt;
     });
     for (const run of maintenanceRuns) {
+      if (this.disposed) return;
+      const currentGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim();
+      if (currentGenerationId) {
+        const activeGeneration = await this.resolveActiveRuntimeGenerationIdentity();
+        if (
+          activeGeneration?.generationId !== currentGenerationId ||
+          (activeGeneration.pid !== null && activeGeneration.pid !== process.pid)
+        ) {
+          appendTaskSchedulerDebugLog('durable_runtime.maintenance_retired', {
+            currentGenerationId,
+            activeGenerationId: activeGeneration?.generationId ?? null,
+          });
+          return;
+        }
+      }
       const runStartedAt = Date.now();
       const logRunTiming = run.state === 'waiting' || run.state === 'failed';
       if (logRunTiming) {
