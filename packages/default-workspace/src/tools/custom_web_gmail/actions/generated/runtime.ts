@@ -246,7 +246,11 @@ export const browserCall = async (
     reason,
     timeoutMs,
   });
-  return runtime.unwrapToolResult(response) || {};
+  const result = runtime.unwrapToolResult(response) || {};
+  if ((response as any)?.isError === true || result.success === false) {
+    throw new Error(result.error || `Browser ${action} failed.`);
+  }
+  return result;
 };
 
 export const navigateInBackground = async (
@@ -384,9 +388,6 @@ export const clickElementByText = async (
       ...toTargetArgs(target),
       x: located.x,
       y: located.y,
-      screenshotWidth: located.viewportWidth,
-      screenshotHeight: located.viewportHeight,
-      clickType: 'left',
     },
     `${reasonPrefix}: click target`
   );
@@ -448,12 +449,9 @@ export const focusFirstSelector = async (
       ...toTargetArgs(target),
       x: located.x,
       y: located.y,
-      screenshotWidth: located.viewportWidth,
-      screenshotHeight: located.viewportHeight,
-      clickType: 'left',
     },
     `${reasonPrefix}: focus selector`
-  ).catch(() => null);
+  );
 
   return {
     focused: true,
@@ -469,18 +467,44 @@ export const typeText = async (
   submitCommand: boolean,
   clearBeforeType = false
 ): Promise<void> => {
+  if (clearBeforeType) {
+    const selected = await executeScript(
+      runtime,
+      target,
+      `(() => {
+        const element = document.activeElement;
+        if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+          element.select();
+          return { selected: element.selectionStart === 0 && element.selectionEnd === element.value.length };
+        }
+        if (element instanceof HTMLElement && element.isContentEditable) {
+          const selection = window.getSelection();
+          if (!selection) return { selected: false };
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          selection.removeAllRanges();
+          selection.addRange(range);
+          return { selected: true };
+        }
+        return { selected: false };
+      })()`,
+      `${reason}: select existing text`
+    );
+    if (selected?.selected !== true) throw new Error('Cannot replace text in the focused field.');
+  }
   await browserCall(
     runtime,
     'type_text',
     {
       ...toTargetArgs(target),
       text,
-      submit_command: submitCommand,
-      clear_before_type: clearBeforeType,
     },
     reason,
     90_000
   );
+  if (submitCommand) {
+    await browserCall(runtime, 'press_key', { ...toTargetArgs(target), key: 'Enter' }, reason);
+  }
 };
 
 export const typeIntoSelectors = async (
@@ -493,21 +517,7 @@ export const typeIntoSelectors = async (
   clearBeforeType = false
 ): Promise<{ typed: boolean; selector?: string }> => {
   const focused = await focusFirstSelector(runtime, target, selectors, reasonPrefix);
-  if (!focused.focused) {
-    try {
-      await typeText(
-        runtime,
-        target,
-        text,
-        `${reasonPrefix}: direct type text`,
-        submitCommand,
-        clearBeforeType
-      );
-      return { typed: true, selector: 'direct_input' };
-    } catch {
-      return { typed: false };
-    }
-  }
+  if (!focused.focused) return { typed: false };
   await typeText(
     runtime,
     target,
