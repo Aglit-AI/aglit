@@ -74,7 +74,11 @@ function payload(resourcesRoot, config, baselineRoot) {
     if (!exists(resourcesRoot) && !exists(baselineRoot))
       fail('runtime_resource_missing', `Published skill resource is missing: ${resource}. Rebuild the resource closure before installing.`);
   }
-  const root = path.join(resourcesRoot, 'workspaces', config.slug);
+  const incomingWorkspace = path.join(resourcesRoot, 'workspaces', config.slug);
+  // A fast delta can omit unchanged workspaces. Validate the installed roster
+  // only when the incoming workspace is absent; never mask a damaged incoming tree.
+  const root = !fs.existsSync(incomingWorkspace) && baselineRoot
+    ? path.join(baselineRoot, 'workspaces', config.slug) : incomingWorkspace;
   const metadataPath = path.join(root, 'metadata.json');
   const agentsPath = path.join(root, 'agents', 'user-agents.json');
   const metadata = read(metadataPath), agents = read(agentsPath);
@@ -128,7 +132,11 @@ async function nativeComponents(resourcesRoot, baselineRoot) {
   };
   try {
     const relativeHelper = path.join('app.asar.unpacked', 'dist-electron', 'desktop-app', 'native', 'WindowsInputHelper.exe');
-    const incomingHelper = path.join(resourcesRoot, relativeHelper);
+    // Match Resolve-IncomingDistElectron's install precedence. A supplied bad
+    // helper must fail instead of being masked by the installed baseline.
+    const incomingHelper = [path.join(resourcesRoot, 'dist-electron', 'desktop-app', 'native', 'WindowsInputHelper.exe'),
+      path.join(resourcesRoot, relativeHelper)]
+      .find(candidate => fs.existsSync(candidate)) || path.join(resourcesRoot, relativeHelper);
     const helper = !fs.existsSync(incomingHelper) && baselineRoot
       ? path.join(baselineRoot, relativeHelper) : incomingHelper;
     // Empty stdin checks the executable's contract without moving the pointer,
