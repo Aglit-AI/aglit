@@ -268,6 +268,15 @@ module.exports = async function afterPack(context) {
   if (!sqliteScopePaths.some(file => fs.existsSync(file) && fs.statSync(file).isFile())) {
     throw new Error('Packaged SQLite worker request scope is missing from the real filesystem');
   }
+  const sqliteCoreDirectory = path.dirname(sqliteScopePaths.find(file => fs.existsSync(file)));
+  const sqliteWorkerPath = path.join(sqliteCoreDirectory, 'sqlite-storage-worker.cjs');
+  const sqliteWorkerSource = fs.readFileSync(sqliteWorkerPath, 'utf8');
+  for (const match of sqliteWorkerSource.matchAll(/require\(['"]\.\/([a-zA-Z0-9-]+\.cjs)['"]\)/g)) {
+    const dependencyPath = path.join(sqliteCoreDirectory, match[1]);
+    if (!fs.existsSync(dependencyPath) || !fs.statSync(dependencyPath).isFile()) {
+      throw new Error(`Packaged SQLite worker dependency is missing: ${match[1]}`);
+    }
+  }
   if (macAppPath) {
     ensurePackagedMcpRuntime(macAppPath);
     // electron-builder may rebuild node-pty after prepare:runtime patched the source package.
