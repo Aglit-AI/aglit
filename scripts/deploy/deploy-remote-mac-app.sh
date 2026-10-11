@@ -4820,6 +4820,9 @@ def sanitized_deploy_failure(exc):
     for needle, label in (
         ('Cannot find module', 'packaged SDK module resolution failed'),
         ('Candidate packaged SDK could not load', 'candidate packaged SDK could not load'),
+        ('Packaged Codex native launch failed', 'candidate native Codex launch failed'),
+        ('ETIMEDOUT', 'native subprocess timed out'),
+        ('Library not loaded:', 'candidate native library unavailable'),
         ('Permission denied', 'transport authentication denied'),
         ('Connection refused', 'transport connection refused'),
         ('Connection reset', 'transport connection reset'),
@@ -6879,7 +6882,7 @@ if delta_js_only:
 def install_deploy_phase_timing():
     # Report phase boundaries without commands, arguments, credentials or user data.
     for name in ('build_http_payload', 'ensure_guest_managed_supervisor_preflight',
-                 'sync_host_app_to_guest', 'prepare_guest_controller_app',
+                 'sync_host_app_to_guest', 'verify_staged_app_bundle', 'prepare_guest_controller_app',
                  'promote_supervised_generation', 'install_guest_managed_launch_agent'):
         operation = globals()[name]
         def timed(*args, _operation=operation, _phase=name, **kwargs):
@@ -9960,6 +9963,9 @@ def sanitized_deploy_failure(exc):
     for needle, label in (
         ('Cannot find module', 'packaged SDK module resolution failed'),
         ('Candidate packaged SDK could not load', 'candidate packaged SDK could not load'),
+        ('Packaged Codex native launch failed', 'candidate native Codex launch failed'),
+        ('ETIMEDOUT', 'native subprocess timed out'),
+        ('Library not loaded:', 'candidate native library unavailable'),
         ('Permission denied', 'transport authentication denied'),
         ('Connection refused', 'transport connection refused'),
         ('Connection reset', 'transport connection reset'),
@@ -12007,7 +12013,7 @@ if delta_js_only:
 def install_deploy_phase_timing():
     # Report phase boundaries without commands, arguments, credentials or user data.
     for name in ('build_http_payload', 'ensure_guest_managed_supervisor_preflight',
-                 'sync_host_app_to_guest', 'prepare_guest_controller_app',
+                 'sync_host_app_to_guest', 'verify_staged_app_bundle', 'prepare_guest_controller_app',
                  'promote_supervised_generation', 'install_guest_managed_launch_agent'):
         operation = globals()[name]
         def timed(*args, _operation=operation, _phase=name, **kwargs):
