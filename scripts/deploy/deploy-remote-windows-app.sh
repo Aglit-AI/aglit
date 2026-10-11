@@ -561,7 +561,40 @@ MANAGED_DEVICE_PRIVATE_KEY_BASE64="$(
   printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(data.managedDevicePrivateKeyBase64 || "");'
 )"
 MANAGED_DEVICE_ACCOUNTS_BASE64=""
-MANAGED_ACCOUNT_PATH="$ROOT_DIR/packages/managed-devices/secrets/accounts/$MANAGED_DEVICE_ID/accounts.json"
+managed_account_json="$(node --input-type=module - "$ROOT_DIR" "$MANAGED_DEVICE_ID" <<'NODE'
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+const [root, deviceId] = process.argv.slice(2);
+const { resolveAccountsPath } = await import(pathToFileURL(`${root}/scripts/deploy/managed-device-identity-secrets.mjs`));
+const accountPath = resolveAccountsPath(deviceId);
+let guest = null;
+if (fs.existsSync(accountPath)) {
+  let payload;
+  try { payload = JSON.parse(fs.readFileSync(accountPath, 'utf8')); }
+  catch { throw new Error('Managed Windows account envelope is invalid'); }
+  if (payload.deviceId !== deviceId) throw new Error('Managed Windows account device identity mismatch');
+  const system = payload.accounts?._localSystem?.providers?.system;
+  if (system !== undefined) {
+    if (typeof system.username !== 'string' || !system.username.trim() ||
+        typeof system.password !== 'string' || !system.password) {
+      throw new Error('Managed Windows assigned system credential is incomplete');
+    }
+    guest = { username: system.username.trim(), password: system.password };
+  }
+}
+// Captured by the deploy shell only; never log this credential envelope.
+process.stdout.write(JSON.stringify({ accountPath, guest }));
+NODE
+)"
+MANAGED_ACCOUNT_PATH="$(printf '%s' "$managed_account_json" | node -e 'const fs=require("fs"); process.stdout.write(JSON.parse(fs.readFileSync(0,"utf8")).accountPath)')"
+if [[ "$RUNTIME_TARGET" == "vm" && -z "${AGLIT_MANAGED_WINDOWS_GUEST_USER:-}" && -z "${AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD:-}" ]]; then
+  assigned_guest_user="$(printf '%s' "$managed_account_json" | node -e 'const fs=require("fs"); process.stdout.write(JSON.parse(fs.readFileSync(0,"utf8")).guest?.username || "")')"
+  if [[ -n "$assigned_guest_user" ]]; then
+    GUEST_USER="$assigned_guest_user"
+    GUEST_PASSWORD="$(printf '%s' "$managed_account_json" | node -e 'const fs=require("fs"); process.stdout.write(JSON.parse(fs.readFileSync(0,"utf8")).guest.password)')"
+  fi
+fi
+unset managed_account_json assigned_guest_user
 if [[ -f "$MANAGED_ACCOUNT_PATH" ]]; then
   MANAGED_DEVICE_ACCOUNTS_BASE64="$(base64 < "$MANAGED_ACCOUNT_PATH" | tr -d '\n')"
 fi
