@@ -24,7 +24,7 @@ export function UserActionChatDialogCard({
       aria-live="polite"
       aria-atomic="true"
       data-testid={testId}
-      className="chat-message-agent-bubble flex min-h-12 w-full max-w-[720px] items-center gap-2 rounded-xl border px-3 py-1.5 !border-black !bg-black !text-white"
+      className="chat-message-agent-bubble chat-message-font flex min-h-12 w-full max-w-[720px] items-center gap-2 rounded-xl border px-3 py-1.5 !border-black !bg-black !text-white"
     >
       <div className="min-w-0 flex-1 break-words">
         <p className="text-[11px] leading-4 font-semibold text-white">{title}</p>
