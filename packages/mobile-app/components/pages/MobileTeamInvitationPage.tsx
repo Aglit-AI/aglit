@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity } from 'react-native';
-import type { components } from '@aglit-ai/types/generated/public-api-types';
+import type { PublicApiSchema } from '@aglit-ai/types';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
 import type { createMobilePublicApiClient } from '../../lib/publicApiClient';
 
-type Invitation = components['schemas']['PublicApiTeamInvitation'];
+type Invitation = PublicApiSchema.components['schemas']['PublicApiTeamInvitation'];
 type Props = {
   teamId: string;
   email: string | null;

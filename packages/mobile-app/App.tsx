@@ -47,7 +47,7 @@ import { MobileAuthenticatedWebViewPage } from './components/pages/MobileAuthent
 import { MobileLoginPage } from './components/pages/MobileLoginPage';
 import { MobileTeamInvitationPage } from './components/pages/MobileTeamInvitationPage';
 import { usePendingTeamInvitation } from './hooks/usePendingTeamInvitation';
-import type { components } from '@aglit-ai/types/generated/public-api-types';
+import type { PublicApiSchema } from '@aglit-ai/types';
 import {
   ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY,
   ACTIVE_REMOTE_DEVICE_STORAGE_KEY,
@@ -2340,7 +2340,7 @@ function AppContent(): React.JSX.Element {
     })();
   }, [buildAuthHeaders, clearAuthState]);
 
-  const continueFromInvitation = async (invitation: components['schemas']['PublicApiTeamInvitation']) => {
+  const continueFromInvitation = async (invitation: PublicApiSchema.components['schemas']['PublicApiTeamInvitation']) => {
     if (invitation.conversation) {
       const open = openInvitationConversationRef.current;
       if (!open) throw new Error('Invitation navigation is not ready');

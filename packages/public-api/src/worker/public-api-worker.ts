@@ -20,6 +20,7 @@ import {
   isBrowserHostedAppHostname,
 } from '@aglit-ai/types';
 import { Hono, type Context } from 'hono';
+import { invitationPublicSurfaces } from './invitation-public-surfaces';
 import userManagementApp, {
   USER_WORKER_PUBLIC_ROUTES,
   createAuthenticatedPublicApiWorkerDependencies,
@@ -767,6 +768,8 @@ const serveRemoteDeviceSurfaceAsset = (
   }
   return new Response('Remote access assets are unavailable.', { status: 503 });
 };
+
+app.route('/', invitationPublicSurfaces);
 
 app.get('/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
 app.on('HEAD', '/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
