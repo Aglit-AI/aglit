@@ -72,3 +72,25 @@ test('unrelated reads continue while a durable writer is locked', { timeout: 800
   }
   assert.equal(await backend.get('unrelated', 'value'), 'new');
 });
+
+test('a cold reader does not let a later unrelated mutation overtake an earlier write', { timeout: 8000 }, async t => {
+  const { backend, root } = createBackend(t);
+  await backend.put('settings', 'value', 'before');
+  const database = new DatabaseSync(path.join(root, 'storage-v2.sqlite'));
+  try {
+    database.exec(`
+      CREATE TABLE mutation_audit (namespace TEXT);
+      CREATE TRIGGER mutation_audit_insert AFTER INSERT ON storage_entries
+      WHEN NEW.key = 'ordered'
+      BEGIN INSERT INTO mutation_audit(namespace) VALUES(NEW.namespace); END;
+    `);
+    const read = backend.get('settings', 'value');
+    const first = backend.put('settings', 'ordered', 'first');
+    const second = backend.put('unrelated', 'ordered', 'second');
+    await Promise.all([read, first, second]);
+    assert.deepEqual(database.prepare('SELECT namespace FROM mutation_audit ORDER BY rowid').all()
+      .map(row => row.namespace), ['settings', 'unrelated']);
+  } finally {
+    database.close();
+  }
+});
