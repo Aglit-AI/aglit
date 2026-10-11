@@ -2525,7 +2525,10 @@ export async function getManagedResourcesSnapshot(
     // A refresh can supersede this read while package files are still loading.
     // Only the current computation may publish; its callers also receive fresh data.
     if (snapshotInFlight.get(storageManager) !== computation) {
-      return getManagedResourcesSnapshot(storageManager, options);
+      // The superseding computation already satisfies this forced refresh. Retrying
+      // with bustCache again makes concurrent refreshes repeatedly supersede each
+      // other, starving task/auth reads and continuously probing package files.
+      return getManagedResourcesSnapshot(storageManager, { ...options, bustCache: false });
     }
     if (snapshotCache.get(storageManager)?.snapshot !== snapshot) {
       snapshotCache.set(storageManager, {
