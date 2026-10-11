@@ -249,8 +249,11 @@ async function runtime(resourcesRoot, config) {
       fail('public_tunnel_not_ready', `Public alias did not verify the expected device (HTTP ${response.status}). Check tunnel-token authentication and the existing connector logs.`);
   });
   await check('chrome-extension', async () => {
-    const { response, body } = await request('http://127.0.0.1:49117/system/chrome-extension-status');
-    if (!response.ok || body?.connected !== true || body.status !== 'connected' ||
+    // API metadata follows the authenticated SDK route to the active runtime.
+    // The legacy fixed API port can belong to a different generation.
+    const sdk = require(path.join(resourcesRoot, 'app.asar.unpacked', 'node_modules', '@aglit-ai', 'sdk'));
+    const body = await sdk.callLocalSdkIpc({ method: 'GET', path: '/system/chrome-extension-status' }, { timeoutMs: 10000 });
+    if (body?.connected !== true || body.status !== 'connected' ||
         body.nativeHostManifestExists !== true || body.extensionVersion !== body.bundleVersion ||
         body.userScriptsConfigured !== true)
       fail('chrome_extension_not_ready', 'Install the prepared unpacked Aglit extension in the existing Chrome profile, enable Allow User Scripts, and verify the live bridge.');
