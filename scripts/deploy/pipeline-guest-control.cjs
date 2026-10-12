@@ -29,7 +29,31 @@ async function control(input) {
   }catch{}
   return metrics;
   }
-  if(input.action==='metrics')return {deviceId:input.deviceId,computerMetrics:await computerMetrics()};
+  async function deviceHealth(){
+    const health={checkedAt:Date.now(),supervisorReachable:false,guardedRollback:false,supervisorPid:null,activeGenerationId:null,generationId:null,healthCheckedAt:null,mainHealthy:null,remoteHealthy:null,state:'unknown',reason:'probe-unavailable'};
+    try{
+      const credential=JSON.parse(fs.readFileSync(path.join(userData,'ipc','sdk-ipc.json'),'utf8'));
+      const endpoint=new URL(credential.httpBaseUrl);
+      if(!credential.token||endpoint.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(endpoint.hostname)||endpoint.username||endpoint.password)return health;
+      const response=await fetch(new URL('/__aglit/deploy/status',endpoint),{headers:{'x-aglit-sdk-authorization':credential.token,'Connection':'close'},signal:AbortSignal.timeout(5000)});
+      const value=await response.json(),state=value.supervisor;
+      if(!response.ok||value.success!==true||!state||!Number.isSafeInteger(state.process?.pid)||state.process.pid<=0||!Object.hasOwn(state,'activeGenerationId')||state.activeGenerationId!==null&&!/^[A-Za-z0-9._-]{1,128}$/.test(state.activeGenerationId)||!state.generations||typeof state.generations!=='object'||Array.isArray(state.generations))return health;
+      health.supervisorReachable=true;health.guardedRollback=state.capabilities?.pipelineRollbackVersion===1;health.supervisorPid=state.process.pid;health.activeGenerationId=state.activeGenerationId;
+      const generations=Object.values(state.generations).filter(g=>g&&typeof g==='object'&&/^[A-Za-z0-9._-]{1,128}$/.test(g.id));
+      const generation=state.activeGenerationId?generations.find(g=>g.id===state.activeGenerationId):generations.filter(g=>g.status==='starting').sort((a,b)=>(b.startedAt||0)-(a.startedAt||0))[0];
+      health.generationId=generation?.id||null;
+      const sample=generation?.lastHealth;
+      if(Number.isSafeInteger(sample?.checkedAt)&&sample.checkedAt>=0&&sample.checkedAt<=health.checkedAt+120000){health.healthCheckedAt=sample.checkedAt;health.mainHealthy=typeof sample.mainOk==='boolean'?sample.mainOk:null;health.remoteHealthy=typeof sample.remoteOk==='boolean'?sample.remoteOk:null;}
+      if(health.healthCheckedAt!==null&&health.checkedAt-health.healthCheckedAt<=120000){
+        if(health.mainHealthy===false){health.state='unhealthy';health.reason='main-unhealthy';}
+        else if(health.remoteHealthy===false){health.state='unhealthy';health.reason='remote-unhealthy';}
+        else if(health.activeGenerationId&&health.mainHealthy===true&&health.remoteHealthy===true&&sample.ok===true){health.state='healthy';health.reason='none';}
+        else{health.state=health.activeGenerationId?'unknown':'starting';health.reason=health.activeGenerationId?'health-stale':'no-serving-generation';}
+      }else{health.state=health.activeGenerationId?'unknown':'starting';health.reason=health.activeGenerationId?'health-stale':'no-serving-generation';}
+    }catch{}
+    return health;
+  }
+  if(input.action==='metrics')return {deviceId:input.deviceId,computerMetrics:await computerMetrics(),health:await deviceHealth()};
   const sdk=JSON.parse(fs.readFileSync(path.join(userData,'ipc','sdk-ipc.json'),'utf8'));
   if(!sdk.token)throw Error('Guest SDK credential unavailable');
   const origin=new URL(sdk.httpBaseUrl||'http://127.0.0.1:49118');
@@ -139,6 +163,8 @@ async function control(input) {
     if(local==='unknown'){delete result.operationState;delete result.operationEvidence;}
   }
   result.computerMetrics=await computerMetrics();
+  const health=await deviceHealth();
+  if(!health.supervisorReachable||health.supervisorPid===result.supervisorPid&&health.activeGenerationId===result.activeGenerationId)result.health=health;
   // Emit only the schema-backed inventory, never SDK config or local paths.
   return result;
 }

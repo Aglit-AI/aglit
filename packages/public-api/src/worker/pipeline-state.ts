@@ -27,7 +27,8 @@ export class PipelineState {
       CREATE INDEX IF NOT EXISTS jobs_state_created ON jobs(state, created_at);
       CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created_at DESC);
       CREATE TABLE IF NOT EXISTS inventory (device_id TEXT PRIMARY KEY, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS observations (device_id TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, data TEXT NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS observations (device_id TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS health_failures (device_id TEXT PRIMARY KEY, generation_id TEXT NOT NULL, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL);`);
   }
   private read(id: string): PipelineJob | undefined {
     const row = [...this.ctx.storage.sql.exec<{ data: string }>('SELECT data FROM jobs WHERE id = ?', id)][0];
@@ -44,6 +45,32 @@ export class PipelineState {
   private inventory(id: string): PipelineInventory | undefined {
     const row = [...this.ctx.storage.sql.exec<{ data: string }>('SELECT data FROM inventory WHERE device_id = ?', id)][0];
     return row ? JSON.parse(row.data) : undefined;
+  }
+  private considerHealthRollback(current:PipelineInventory) {
+    const health=current.health;
+    if(!current.activeGenerationId||!health||health.state!=='unhealthy'||!health.activeGenerationId||health.generationId!==current.activeGenerationId||health.supervisorPid!==current.supervisorPid||Date.now()-health.checkedAt>120000){
+      if(health?.state==='healthy')this.ctx.storage.sql.exec('DELETE FROM health_failures WHERE device_id = ?',current.deviceId);
+      return;
+    }
+    const previous=[...this.ctx.storage.sql.exec<{generation_id:string;first_at:number;last_at:number}>('SELECT generation_id,first_at,last_at FROM health_failures WHERE device_id = ?',current.deviceId)][0];
+    const first=previous?.generation_id===current.activeGenerationId&&health.checkedAt-previous.last_at<=120000?previous.first_at:health.checkedAt;
+    this.ctx.storage.sql.exec('INSERT INTO health_failures VALUES (?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET generation_id=excluded.generation_id,first_at=excluded.first_at,last_at=excluded.last_at',current.deviceId,current.activeGenerationId,first,health.checkedAt);
+    // Distinct supervisor health checks, not repeated transport reads of one failure.
+    if(!health.guardedRollback||!previous||first===health.checkedAt||!health.healthCheckedAt||health.healthCheckedAt<=previous.last_at||health.checkedAt-first<5000||current.operationState!=='idle'||current.operationEvidence!=='supervisor-counter'||current.untrackedRuntimeCount!==0)return;
+    const channel=pipelineTargets().find(t=>t.devices.some(d=>d.deviceId===current.deviceId))?.channel;
+    if(channel!=='canary'&&channel!=='production')return;const policy=this.policies.read('desktop',channel);
+    if(!policy.autoRollbackEnabled||!policy.rollbackEnabled)return;
+    if(this.active().some(j=>pipelineOwnedDeviceIds(j).includes(current.deviceId)))return;
+    const releases=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state='succeeded' ORDER BY created_at DESC LIMIT 100")].map(r=>JSON.parse(r.data) as PipelineJob);
+    const release=releases.find(j=>['canary','promote'].includes(j.action)&&j.deviceIds.includes(current.deviceId));
+    const deployed=release?.results?.[current.deviceId];
+    if(!release||Date.now()-release.updatedAt>600000||!isPipelineOperator(release.actor)||deployed?.activeGenerationId!==current.activeGenerationId||!current.generations.some(g=>g.id===current.activeGenerationId&&g.gitCommit===release.sha))return;
+    // Only the single prior revision retained at the original deployment is admissible.
+    const candidates=deployed.generations.filter(g=>g.rollbackAvailable&&g.id!==deployed.activeGenerationId&&current.generations.some(c=>c.id===g.id&&c.rollbackAvailable&&c.gitCommit===g.gitCommit));
+    if(candidates.length!==1)return;
+    const requestId='health-'+release.id+'-'+current.deviceId;
+    const command:PipelineCommand={action:'rollback',force:false,requestId,deviceId:current.deviceId,generationId:candidates[0].id,expectedActiveGenerationId:current.activeGenerationId};
+    try{const result=this.command(command,release.actor,true);if(result.created){Object.assign(result.job,{automaticRollbackOf:release.id});this.save(result.job);}}catch(error){if(!(error instanceof Conflict))throw error;}
   }
   private command(command: PipelineCommand, actor: string, inTransaction = false): { job: PipelineJob; created: boolean } {
     const apply = () => {
@@ -179,7 +206,7 @@ export class PipelineState {
         if(!Array.isArray(values)||values.length>20)throw Error('Invalid observations');const parsed=values.map(parseInventory),ids=pipelineTargets().flatMap(t=>t.devices.map(d=>d.deviceId));
         if(new Set(parsed.map(r=>r.deviceId)).size!==parsed.length||parsed.some(r=>!ids.includes(r.deviceId))||new Set(observations.map(r=>r.deviceId)).size!==observations.length||observations.some(r=>!ids.includes(r.deviceId)))throw Error('Observation device mismatch');
         if(observations.some(r=>r.status==='available'&&!parsed.some(i=>i.deviceId===r.deviceId))||observations.some(r=>r.status!=='available'&&parsed.some(i=>i.deviceId===r.deviceId)))throw Error('Inconsistent observation');
-        this.ctx.storage.transactionSync(()=>{for(const r of parsed){if((this.inventory(r.deviceId)?.observedAt??0)>r.observedAt)continue;this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data',r.deviceId,JSON.stringify(r));}for(const r of observations)this.ctx.storage.sql.exec('INSERT INTO observations VALUES (?,?,?) ON CONFLICT(device_id) DO UPDATE SET checked_at=excluded.checked_at,data=excluded.data WHERE excluded.checked_at>=observations.checked_at',r.deviceId,r.checkedAt,JSON.stringify(r));});return Response.json({observed:true});
+        this.ctx.storage.transactionSync(()=>{for(const r of parsed){if((this.inventory(r.deviceId)?.observedAt??0)>r.observedAt)continue;this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data',r.deviceId,JSON.stringify(r));}for(const r of observations)this.ctx.storage.sql.exec('INSERT INTO observations VALUES (?,?,?) ON CONFLICT(device_id) DO UPDATE SET checked_at=excluded.checked_at,data=excluded.data WHERE excluded.checked_at>=observations.checked_at',r.deviceId,r.checkedAt,JSON.stringify(r));for(const r of parsed)if(this.inventory(r.deviceId)?.observedAt===r.observedAt)this.considerHealthRollback(r);});return Response.json({observed:true});
       }
       strictObject(body, ['action', 'jobId', 'lease', 'success', 'error', 'results', 'build', 'reconciliation', 'maintenance']);
       if (operation === 'build-runner' && body.action === 'claim') throw new Conflict('Build credential cannot claim device commands');

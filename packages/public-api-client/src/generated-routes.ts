@@ -809,7 +809,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","requestId","flowId","channel","expectedRevision","deployEnabled","rollbackEnabled","steps","releaseId","stepId"],
+    requestBodyKeys: ["action","requestId","flowId","channel","expectedRevision","deployEnabled","rollbackEnabled","autoRollbackEnabled","steps","releaseId","stepId"],
   },
   '/pipeline/runner': {
     pathTemplate: '/pipeline/runner',

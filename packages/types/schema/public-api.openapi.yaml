@@ -3406,6 +3406,7 @@ components:
         revision: { type: integer, minimum: 0 }
         deployEnabled: { type: boolean, default: false }
         rollbackEnabled: { type: boolean, default: false }
+        autoRollbackEnabled: { type: boolean, default: false }
         steps:
           type: array
           maxItems: 10
@@ -3434,6 +3435,7 @@ components:
             expectedRevision: { type: integer, minimum: 0 }
             deployEnabled: { type: boolean }
             rollbackEnabled: { type: boolean }
+            autoRollbackEnabled: { type: boolean, default: false }
             steps:
               type: array
               maxItems: 10
@@ -3616,12 +3618,29 @@ components:
       required: [deviceId, checkedAt, status, reason]
       properties:
         computerMetrics: { $ref: '#/components/schemas/PipelineComputerMetrics' }
+        health: { $ref: '#/components/schemas/PipelineDeviceHealth' }
         deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
         checkedAt: { type: integer }
         status: { type: string, enum: [available, unavailable, not-configured] }
         reason:
           type: string
           enum: [none, inventory-endpoint-missing, host-key-rejected, ssh-authentication-failed, device-identity-mismatch, transport-timeout, guest-control-failed, collector-not-configured]
+    PipelineDeviceHealth:
+      type: object
+      additionalProperties: false
+      required: [checkedAt, supervisorReachable, guardedRollback, supervisorPid, activeGenerationId, generationId, healthCheckedAt, mainHealthy, remoteHealthy, state, reason]
+      properties:
+        checkedAt: { type: integer }
+        supervisorReachable: { type: boolean }
+        guardedRollback: { type: boolean }
+        supervisorPid: { type: [integer, 'null'], minimum: 1 }
+        activeGenerationId: { type: [string, 'null'], pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        generationId: { type: [string, 'null'], pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        healthCheckedAt: { type: [integer, 'null'] }
+        mainHealthy: { type: [boolean, 'null'] }
+        remoteHealthy: { type: [boolean, 'null'] }
+        state: { type: string, enum: [healthy, unhealthy, starting, unknown] }
+        reason: { type: string, enum: [none, main-unhealthy, remote-unhealthy, no-serving-generation, health-stale, probe-unavailable] }
     PipelineReconciliation:
       type: object
       additionalProperties: false
@@ -3789,6 +3808,7 @@ components:
         - untrackedRuntimeCount
         - generations
       properties:
+        health: { $ref: '#/components/schemas/PipelineDeviceHealth' }
         computerMetrics: { $ref: '#/components/schemas/PipelineComputerMetrics' }
         legacyControllerVerification: { type: string, enum: [accepted, rejected, ineligible] }
         operationEvidence: { type: string, enum: [supervisor-counter, guarded-controller-adoption] }
@@ -3854,6 +3874,7 @@ components:
         - state
         - actor
       properties:
+        automaticRollbackOf: { type: string, readOnly: true }
         maintenance:
           type: object
           additionalProperties: { $ref: '#/components/schemas/PipelineMaintenanceRequest' }
