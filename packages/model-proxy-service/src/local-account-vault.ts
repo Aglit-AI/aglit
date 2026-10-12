@@ -86,7 +86,8 @@ export class LocalAccountVault {
     ) {
       throw new Error('Account unavailable.');
     }
-    this.unseal(record);
+    const verified = this.unseal(record);
+    verified.fill(0);
     return record;
   }
 

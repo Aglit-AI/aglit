@@ -90,6 +90,19 @@ components:
         access.
 
   schemas:
+    CustomerGuestSessionAuthorityRequest:
+      type: object
+      additionalProperties: false
+      required: [sessionId]
+      properties:
+        sessionId: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._-]+$' }
+    CustomerGuestSessionAuthorityResult:
+      type: object
+      additionalProperties: false
+      required: [ownerId, sessionId]
+      properties:
+        ownerId: { type: string, minLength: 1 }
+        sessionId: { type: string, minLength: 1 }
     ApprovalOversightContext:
       type: object
       description: Authorized original request ownership. IDs and links are routing context, never authorization.
@@ -1468,6 +1481,34 @@ components:
 # =============================================================================
 
 paths:
+  /customer-guest/session-authority:
+    post:
+      operationId: authorizeCustomerGuestSession
+      tags: [Auth]
+      summary: Verify live customer guest OAuth ownership of a canonical active session
+      description:
+        Mounted only in an enrolled local guest. Requires private localhost SDK authorization
+        and actual loopback transport. Re-resolves the unique persisted live OAuth owner and
+        canonical conversation/task requester; held, terminal and foreign sessions are denied.
+        IDs locate records and never grant access. Returns no token or credential. The native
+        host compares the resulting owner with its independently authenticated enrollment owner.
+      security:
+        - localSdk: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerGuestSessionAuthorityRequest' }
+      responses:
+        '200':
+          description: Verified live guest owner and canonical session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerGuestSessionAuthorityResult' }
+        '400': { description: Unknown or invalid input }
+        '401': { description: Missing private SDK credential or live OAuth owner }
+        '403': { description: Foreign, held, terminal or nonlocal guest session }
+        '503': { description: Guest session authority unavailable }
   /local-host-session:
     post:
       operationId: controlCustomerHostSession

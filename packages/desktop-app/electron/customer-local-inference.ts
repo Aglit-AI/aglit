@@ -99,7 +99,24 @@ export async function createCustomerLocalInference(deps: {
         grants.set(id, { ownerId: deps.ownerId, sessionId, accountId: deps.accountId,
           provider: 'codex', model: deps.model, expiresAt: Date.now() + 240_000 });
         let prepared: Awaited<ReturnType<LocalInferenceDispatch['prepare']>> | undefined;
-        const release = () => { prepared?.release(); dispatch.revoke(id); grants.delete(id); };
+        let released = false;
+        const release = async () => {
+          if (released) return;
+          released = true;
+          try {
+            await deps.assertOwner();
+            if (closed) return;
+            const handle = fs.openSync(authFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+            let credential: Buffer | undefined;
+            try {
+              const stat = fs.fstatSync(handle);
+              if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.size < 1 || stat.size > 1024 * 1024)
+                throw new Error('Customer inference unavailable');
+              credential = fs.readFileSync(handle);
+              deps.rotateCredential(credential);
+            } finally { credential?.fill(0); fs.closeSync(handle); }
+          } finally { prepared?.release(); dispatch.revoke(id); grants.delete(id); }
+        };
         try {
           prepared = await dispatch.prepare({ ownerId: deps.ownerId, sessionId, grantId: id, path: requestPath, body });
           const address = server.address();
@@ -110,7 +127,7 @@ export async function createCustomerLocalInference(deps: {
           });
           // Transport must call release in finally after consuming the stream.
           return { response, release };
-        } catch { release(); throw new Error('Customer inference unavailable'); }
+        } catch { await release().catch(() => undefined); throw new Error('Customer inference unavailable'); }
       },
       // Call after a completed request while owner is still live to retain refreshed OAuth.
       persistRefresh: async () => {
