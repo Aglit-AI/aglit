@@ -40,6 +40,8 @@ export interface CustomerMacGuestCustodyDependencies {
   principal(): Promise<CustomerHostPrincipal>;
   assertRuntime(): void;
   onProgress?(status: { vmId: string; phase: string; downloadedBytes?: number }): void;
+  startModelTransport?(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string,
+    signal: AbortSignal): Promise<{ close(): Promise<void> }>;
 }
 
 /** Main-process owner of fresh restore receipts, SSH trust, publisher and cancellation. */
@@ -48,6 +50,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   private busy = false;
   private cancellation = new AbortController();
   private readonly setupProcesses = new Map<string, ChildProcess>();
+  private readonly modelTransports = new Map<string, { close(): Promise<void> }>();
   private pendingVm?: string;
   private tart?: string;
   private tartSha256?: string;
@@ -361,18 +364,34 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   }
   async install(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string, signal: AbortSignal) {
     await this.verifyPublisher(true);
-    return installCustomerGuestApp(enrollment.options.vmId, enrollment.artifact, enrollment.publisherTeamId, ssh, destination,
+    await installCustomerGuestApp(enrollment.options.vmId, enrollment.artifact, enrollment.publisherTeamId, ssh, destination,
       () => this.assertLive(enrollment), signal, enrollment.options.guestApiPort);
+    if (!this.deps.startModelTransport) throw new Error('Customer model transport unavailable');
+    const transport = await this.deps.startModelTransport(enrollment, ssh, destination, signal);
+    try {
+      await this.assertLive(enrollment);
+      if (signal.aborted) throw new Error('Customer activation cancelled');
+      await this.modelTransports.get(enrollment.revision)?.close();
+      this.modelTransports.set(enrollment.revision, transport);
+    } catch (error) { await transport.close(); throw error; }
   }
   async stop(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string) {
     // Only authority-owned original transport arrives here, including after OAuth revocation.
-    await this.command('/usr/bin/ssh', [...ssh, destination, customerGuestStopCommand(enrollment.options.vmId)], 15000);
+    try {
+      await this.command('/usr/bin/ssh', [...ssh, destination, customerGuestStopCommand(enrollment.options.vmId)], 15000);
+    } finally {
+      const transport = this.modelTransports.get(enrollment.revision);
+      this.modelTransports.delete(enrollment.revision);
+      await transport?.close();
+    }
   }
   dispose() {
     if (this.closed) return;
     this.closed = true; this.cancellation.abort(); clearInterval(this.poll);
     for (const subscription of this.subscriptions) subscription.revoke();
     this.subscriptions.clear();
+    for (const transport of this.modelTransports.values()) void transport.close();
+    this.modelTransports.clear();
     for (const child of this.setupProcesses.values()) child.kill();
     this.setupProcesses.clear(); this.setupScopes.clear();
   }

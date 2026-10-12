@@ -14,6 +14,21 @@ version, exact DMG name, byte size and content type. Old desktop installers and
 managed runtime payloads without this manifest remain unavailable on this page.
 Authentication failures offer the existing sign-in flow with a return to download.
 
+## Customer VM implementation candidate — October 12, 2026
+
+The new 5.0.84 source mounts first-party native configuration, protected Codex login,
+Apple restore-image creation, owner-bound SSH enrollment, signed shared app installation
+and a revocable private model transport. The guest checks canonical owner/task authority;
+provider credentials remain in the host vault. The installed host app offers **Open my
+devices**, opening its normal signed-in device selector. Screen Sharing is never an
+installer prerequisite or side effect. Physical-host execution remains disabled.
+
+This candidate has not passed fresh-owner download/install/model/computer-action
+acceptance or produced the requested end-to-end video. Native macOS setup, guest account
+creation and guest OAuth sign-in remain visible first-run steps; no managed profile or
+credential may supply them. The earlier fresh-owner gate below describes the reviewed
+base revision, not proof that this candidate has been accepted.
+
 ## Production app handoff
 
 ### Fresh-owner release gate — October 12, 2026

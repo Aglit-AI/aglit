@@ -1,0 +1,166 @@
+import path from 'node:path';
+import { app, ipcMain, type BrowserWindow } from 'electron';
+import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
+import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../api/src/services/core/oauth-storage-schema';
+import { readCustomerHostOwner } from '../api/src/services/user/customer-host-owner';
+import type { CustomerHostPrincipal } from '../api/src/services/user/customer-host-session-service';
+import { readLocalGuestSetup, saveLocalGuestSetup } from '../api/src/services/user/local-guest-setup-service';
+import { resolveCodexNativeCommand } from '../api/src/services/provider/codex-native-command';
+import type { mountCustomerLocalAccounts } from './customer-local-accounts';
+import { isCustomerHostRuntime } from './customer-host-session';
+import { CustomerMacGuestCustody } from './customer-mac-guest-custody';
+import { NativeCustomerMacGuestAuthority } from './customer-mac-guest-authority';
+import type { LocalMacGuestOptions, LocalMacGuestStatus } from './local-mac-guest';
+import { startCustomerGuestModelTransport } from './customer-guest-model-transport';
+import { readCustomerFleetPublicKeys } from './customer-fleet-public-keys';
+
+// Internal first-party IPC contract. The read-only task inspection preload does
+// not expose this channel. No principals, file paths or launch commands are inputs.
+export const customerSetupRequestSchema = {
+  actions: ['state', 'save', 'connect-provider', 'create-vm', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices'] as const,
+  fields: ['action', 'input'] as const,
+  provider: 'codex' as const,
+};
+
+export function mountCustomerSetup(deps: {
+  storage: FileStorageManager;
+  accounts: ReturnType<typeof mountCustomerLocalAccounts>;
+  window: () => BrowserWindow | null;
+  origin: string;
+  status(): LocalMacGuestStatus;
+  startGuest(options: LocalMacGuestOptions): Promise<unknown>;
+  stopGuest(): Promise<unknown>;
+}) {
+  const entry = new URL('/setup/local-employee', deps.origin).href;
+  let owner: Readonly<CustomerHostPrincipal> | undefined;
+  let closed = false;
+  const active = new Set<AbortController>();
+  const principal = async (): Promise<Readonly<CustomerHostPrincipal>> => {
+    if (closed || !isCustomerHostRuntime()) throw new Error('Customer setup unavailable');
+    if (!owner) {
+      const store = await deps.storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY, 'sessions');
+      const candidates = Object.values(store?.userSessions ?? {}).filter(session =>
+        session.session.isActive && store?.activeSessionIndex[session.user.email] === session.sessionId);
+      if (candidates.length !== 1) throw new Error('Sign in to your Aglit account first');
+      const session = candidates[0];
+      const candidate = Object.freeze({ ownerId: session.user.id,
+        ownerEmail: session.user.email.toLowerCase(), oauthSessionId: session.sessionId });
+      await readCustomerHostOwner(deps.storage, candidate);
+      owner = candidate;
+    }
+    await readCustomerHostOwner(deps.storage, owner);
+    return owner;
+  };
+  const custody = new CustomerMacGuestCustody({
+    storage: deps.storage, profile: app.getPath('userData'),
+    appBundle: path.resolve(process.resourcesPath, '..', '..'), principal,
+    assertRuntime: () => { if (!isCustomerHostRuntime()) throw new Error('Packaged customer VM setup required'); },
+    startModelTransport: async (enrollment, sshArgs, destination, signal) => {
+      const current = await principal();
+      if (current.ownerId !== enrollment.owner.ownerId || current.oauthSessionId !== enrollment.owner.oauthSessionId)
+        throw new Error('Customer VM owner changed');
+      const setup = await readLocalGuestSetup(deps.storage, current.ownerId);
+      if (!setup || setup.provider !== 'codex' || setup.providerAccountIds.length !== 1)
+        throw new Error('Select one connected Codex account for this VM');
+      const node = path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node');
+      const launcher = path.join(process.resourcesPath, 'app.asar', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+      const command = resolveCodexNativeCommand(node, [launcher], { PATH: '/usr/bin:/bin' });
+      if (command.command === node || command.args.length) throw new Error('Reviewed native Codex executable unavailable');
+      return startCustomerGuestModelTransport({ sshArgs, destination, enrollmentVMId: enrollment.options.vmId,
+        signal, assertLive: () => custody.assertLive(enrollment), ownerId: current.ownerId,
+        selectedAccountId: setup.providerAccountIds[0], model: setup.model, codexCliPath: command.command,
+        assertOwner: () => readCustomerHostOwner(deps.storage, current),
+        isManagedHost: () => !isCustomerHostRuntime(), fleetPublicKeys: readCustomerFleetPublicKeys(),
+        accounts: deps.accounts });
+    },
+  });
+  const authority = new NativeCustomerMacGuestAuthority(custody);
+  ipcMain.handle('customer-first-party-setup', async (event, request: unknown) => {
+    const window = deps.window();
+    if (!window || window.isDestroyed() || event.sender !== window.webContents ||
+        event.senderFrame !== event.sender.mainFrame || event.senderFrame.url !== entry ||
+        event.sender.getURL() !== entry || !request || typeof request !== 'object' || Array.isArray(request))
+      throw new Error('Customer setup requires its own local window');
+    const fields = request as Record<string, unknown>;
+    if (Object.keys(fields).some(key => !customerSetupRequestSchema.fields.includes(key as 'action' | 'input')) ||
+        !customerSetupRequestSchema.actions.some(action => action === fields.action) ||
+        (!['save', 'connect-provider', 'enroll-vm'].includes(fields.action as string) && fields.input !== undefined))
+      throw new Error('Invalid customer setup request');
+    const scope = await principal();
+    const assertOwner = async () => {
+      if (window.isDestroyed() || window.webContents.isDestroyed() || window.webContents.getURL() !== entry)
+        throw new Error('Customer setup window closed');
+      await principal();
+    };
+    if (fields.action === 'state') {
+      const accounts = deps.accounts.list(scope.ownerId).map(account => ({ ...account, ownerEmail: scope.ownerEmail }));
+      const setup = await readLocalGuestSetup(deps.storage, scope.ownerId);
+      const vm = { ...await custody.current(), runtime: deps.status() };
+      await assertOwner();
+      return { ownerEmail: scope.ownerEmail, configurationAvailable: true, accounts, setup, vm };
+    }
+    if (fields.action === 'open-devices') {
+      await assertOwner();
+      await window.loadURL(new URL('/', deps.origin).href);
+      window.show();
+      return { success: true };
+    }
+    if (fields.action === 'create-vm') {
+      if (!await readLocalGuestSetup(deps.storage, scope.ownerId)) throw new Error('Save your VM configuration first');
+      const result = await custody.create(); await assertOwner(); return result;
+    }
+    if (fields.action === 'vm-instructions') return custody.setupInstructions();
+    if (fields.action === 'enroll-vm') {
+      if (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
+          Object.keys(fields.input).join(',') !== 'sshUser' ||
+          typeof (fields.input as Record<string, unknown>).sshUser !== 'string')
+        throw new Error('Enter the account username you created inside the VM');
+      return custody.enroll((fields.input as { sshUser: string }).sshUser);
+    }
+    if (fields.action === 'activate-vm') return deps.startGuest(await custody.options());
+    if (fields.action === 'stop-vm') return deps.stopGuest();
+    if (fields.action === 'save') {
+      const input = fields.input as Record<string, unknown> | null;
+      if (!input || input.executionTarget !== 'vm' ||
+          (Array.isArray(input.skillIds) && input.skillIds.length) ||
+          (Array.isArray(input.requestedSharedFolders) && input.requestedSharedFolders.length))
+        throw new Error('Choose a virtual machine; skill imports and shared folders are not available yet');
+      return saveLocalGuestSetup(deps.storage, scope.ownerId, scope.ownerEmail, input, {
+        accounts: id => deps.accounts.list(id), assertOwner,
+      });
+    }
+    if (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
+        Object.keys(fields.input).join(',') !== 'provider' ||
+        (fields.input as Record<string, unknown>).provider !== customerSetupRequestSchema.provider)
+      throw new Error('Unsupported provider connection');
+    const resources = process.resourcesPath;
+    const command = resolveCodexNativeCommand(
+      path.join(resources, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node'),
+      [path.join(resources, 'app.asar', 'node_modules', '@openai', 'codex', 'bin', 'codex.js')],
+      { PATH: '/usr/bin:/bin' },
+    );
+    if (command.command === path.join(resources, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node') || command.args.length)
+      throw new Error('Reviewed native Codex executable unavailable');
+    const controller = new AbortController();
+    active.add(controller);
+    const abort = () => controller.abort();
+    window.webContents.once('destroyed', abort);
+    try {
+      const account = await deps.accounts.enrollCodex(scope, { command: command.command, args: command.args }, controller.signal);
+      await assertOwner();
+      return account;
+    } finally {
+      window.webContents.removeListener('destroyed', abort);
+      active.delete(controller);
+    }
+  });
+  const dispose = () => {
+    closed = true;
+    for (const controller of active) controller.abort();
+    active.clear();
+    custody.dispose();
+    ipcMain.removeHandler('customer-first-party-setup');
+  };
+  app.once('will-quit', dispose);
+  return { principal, custody, authority, dispose };
+}

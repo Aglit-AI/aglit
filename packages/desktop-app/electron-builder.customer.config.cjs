@@ -6,6 +6,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const { createPublicKey } = require("node:crypto");
 const { validate } = require("../../scripts/deploy/package-customer-mac.cjs");
 const schema = require("../../scripts/deploy/customer-host-entry.schema.json");
 
@@ -33,11 +34,12 @@ if (process.env.NODE_ENV !== "production") {
 }
 const entryPath = process.env.AGLIT_CUSTOMER_ENTRY_MANIFEST;
 const outputPath = process.env.AGLIT_CUSTOMER_OUTPUT_DIR;
+const exclusionsPath = process.env.AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS;
 if (
   !entryPath ||
   !path.isAbsolute(entryPath) ||
   !outputPath ||
-  !path.isAbsolute(outputPath)
+  !path.isAbsolute(outputPath) || !exclusionsPath || !path.isAbsolute(exclusionsPath)
 ) {
   throw new Error(
     "Absolute reviewed customer entry manifest and isolated output directory required",
@@ -50,6 +52,20 @@ if (
   throw new Error("Customer entry manifest must be a regular file");
 }
 const entry = validate(schema, JSON.parse(fs.readFileSync(entryPath, "utf8")));
+const exclusionsStat = fs.lstatSync(exclusionsPath);
+const exclusions = JSON.parse(fs.readFileSync(exclusionsPath, "utf8"));
+if (!exclusionsStat.isFile() || exclusionsStat.isSymbolicLink() || exclusionsStat.size > 256 * 1024 ||
+    !exclusions || Object.keys(exclusions).sort().join(',') !== 'kind,publicKeys' ||
+    exclusions.kind !== 'aglit-fleet-public-key-exclusions-v1' || !Array.isArray(exclusions.publicKeys) ||
+    exclusions.publicKeys.length < 1 || exclusions.publicKeys.length > 100 ||
+    new Set(exclusions.publicKeys).size !== exclusions.publicKeys.length) {
+  throw new Error('Reviewed public fleet-key exclusion inventory required');
+}
+for (const key of exclusions.publicKeys) {
+  if (typeof key !== 'string' || !key.startsWith('-----BEGIN PUBLIC KEY-----') ||
+      key.length > 16384 || createPublicKey(key).asymmetricKeyType !== 'rsa')
+    throw new Error('Only public RSA keys may be included in the exclusion inventory');
+}
 const git = (args) =>
   execFileSync("git", ["-C", repoRoot, ...args], { encoding: "utf8" }).trim();
 if (
@@ -76,6 +92,13 @@ if (
 }
 
 const base = require("./electron-builder.config.cjs");
+const nativeDirectory = path.join(__dirname, '.build', 'customer-restore');
+fs.mkdirSync(nativeDirectory, { recursive: true });
+const restoreHelper = path.join(nativeDirectory, 'customer-restore-image');
+execFileSync('/usr/bin/xcrun', ['swiftc', '-O', '-target', 'arm64-apple-macos13.0',
+  '-module-cache-path', path.join(nativeDirectory, 'module-cache'), '-framework', 'Virtualization',
+  path.join(__dirname, 'electron/customer-restore-image.swift'), '-o', restoreHelper],
+  { stdio: 'inherit', timeout: 120000 });
 if (base.appId !== "ai.aglit.desktop" || base.productName !== "Aglit AI") {
   throw new Error("Customer packaging must retain the shared application identity");
 }
@@ -107,5 +130,7 @@ module.exports = {
   extraResources: [
     ...(base.extraResources || []),
     { from: entryPath, to: "customer-host-entry.json" },
+    { from: restoreHelper, to: "customer-restore-image" },
+    { from: exclusionsPath, to: "customer-fleet-public-keys.json" },
   ],
 };

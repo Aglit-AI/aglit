@@ -71,8 +71,8 @@ export const validateLocalMacGuestOptions = (value: unknown): LocalMacGuestOptio
   };
 };
 
-const runTart = (args: string[]): string => {
-  const result = spawnSync('tart', args, { encoding: 'utf8', timeout: 15000 });
+const runTart = (args: string[], executable: string): string => {
+  const result = spawnSync(executable, args, { encoding: 'utf8', timeout: 15000 });
   if (result.error || result.status !== 0) {
     throw new Error(
       `Tart ${args[0]} failed: ${result.error?.message || result.stderr?.trim() || 'unknown error'}`
@@ -179,10 +179,12 @@ export class LocalMacGuestController {
   private checkingAuthorization = false;
   private cancellation: AbortController | null = null;
   private stopping: Promise<LocalMacGuestStatus> | null = null;
+  private tartExecutable = '';
 
   constructor(
     private readonly onStatus: (status: LocalMacGuestStatus) => void = () => {},
-    private readonly authority?: CustomerGuestAuthority
+    private readonly authority?: CustomerGuestAuthority,
+    private readonly resolveTart?: () => Promise<string>
   ) {}
 
   private async assertActivation(generation: number): Promise<void> {
@@ -210,6 +212,9 @@ export class LocalMacGuestController {
     let enrolled: LocalMacGuestOptions;
     try {
       if (generation !== this.generation) throw new Error('Customer guest activation revoked');
+      if (!this.resolveTart) throw new Error('Verified native Tart installation required');
+      this.tartExecutable = await this.resolveTart();
+      if (!path.isAbsolute(this.tartExecutable)) throw new Error('Verified native Tart installation required');
       enrolled = validateLocalMacGuestOptions(activation.options);
       if (Object.keys(options).some(key => options[key as keyof LocalMacGuestOptions] !== enrolled[key as keyof LocalMacGuestOptions]))
         throw new Error('Guest settings do not match authenticated enrollment');
@@ -279,7 +284,7 @@ export class LocalMacGuestController {
       try { await this.cleanup(); } catch (error) { cleanupError = error; }
       if (this.guestProcess) {
         try {
-          runTart(['stop', options.vmId]);
+          runTart(['stop', options.vmId], this.tartExecutable);
           this.guestProcess = null;
         } catch (error) { cleanupError ??= error; }
       }
@@ -304,13 +309,13 @@ export class LocalMacGuestController {
           (process.getuid && stat.uid !== process.getuid()))
         throw new Error('Guest SSH trust files must be private and owned by the host user');
     }
-    const metadata = JSON.parse(runTart(['get', options.vmId, '--format', 'json'])) as Record<
+    const metadata = JSON.parse(runTart(['get', options.vmId, '--format', 'json'], this.tartExecutable)) as Record<
       string,
       unknown
     >;
     await this.assertActivation(generation);
     if (!isTartVmRunning(metadata)) {
-      this.guestProcess = spawn('tart', ['run', options.vmId, '--no-graphics'], {
+      this.guestProcess = spawn(this.tartExecutable, ['run', options.vmId, '--no-graphics'], {
         stdio: 'ignore',
       });
       this.guestProcess.on('error', () =>
@@ -326,7 +331,7 @@ export class LocalMacGuestController {
     for (let attempt = 0; attempt < 30; attempt += 1) {
       await this.assertActivation(generation);
       try {
-        guestIp = runTart(['ip', options.vmId]);
+        guestIp = runTart(['ip', options.vmId], this.tartExecutable);
         if (net.isIP(guestIp) && (guestIp.startsWith('192.168.') || guestIp.startsWith('10.')))
           break;
       } catch {}
@@ -527,7 +532,7 @@ export class LocalMacGuestController {
     try { await this.cleanup(); } catch (error) { cleanupError = error; }
     if (activeVmId && this.guestProcess) {
       try {
-        runTart(['stop', activeVmId]);
+        runTart(['stop', activeVmId], this.tartExecutable);
         this.guestProcess = null;
       } catch (error) { cleanupError ??= error; }
     }

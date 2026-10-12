@@ -1,4 +1,5 @@
 import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './listener-ports';
+import { readCustomerGuestModelEnvironment } from './customer-guest-model-config';
 import { protectConsoleOutput } from '../shared/console-output';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
 import {
@@ -3583,6 +3584,10 @@ const applyManagedRuntimeEnvFromSystemSettings = (): void => {
 };
 
 applyManagedRuntimeEnvFromSystemSettings();
+if (process.env.AGLIT_LOCAL_GUEST === '1') {
+  const customerModelEnvironment = readCustomerGuestModelEnvironment(getUserDataPathEarly());
+  if (customerModelEnvironment) Object.assign(process.env, customerModelEnvironment);
+}
 
 const hasProcessFlag = (flag: string): boolean => process.argv.includes(flag);
 
@@ -6011,12 +6016,21 @@ const requestStartupMacOSPermissions = async (): Promise<void> => {
  * These are mode-agnostic and should be registered for all app modes.
  */
 let localGuestWindow: any = null;
+let customerGuestAuthority: import('./customer-mac-guest-provisioning').CustomerGuestAuthority | undefined;
+let customerTartResolver: (() => Promise<string>) | undefined;
+let openCustomerGuest: ((options: LocalMacGuestOptions) => Promise<unknown>) | undefined;
 const localMacGuest = new LocalMacGuestController(status => {
   BrowserWindow.getAllWindows().forEach((window: any) => {
     if (window !== localGuestWindow && !window.isDestroyed()) {
       window.webContents.send('vm-execution:status-changed', status);
     }
   });
+}, { resolve: async options => {
+  if (!customerGuestAuthority) throw new Error('Complete native customer VM enrollment first');
+  return customerGuestAuthority.resolve(options);
+} }, async () => {
+  if (!customerTartResolver) throw new Error('Verified native Tart installation required');
+  return customerTartResolver();
 });
 
 const registerAppLevelIpcHandlers = () => {
@@ -6066,7 +6080,11 @@ const registerAppLevelIpcHandlers = () => {
     }
     if (request.mode !== 'remote') throw new Error('Invalid guest mode');
     if (request.vmId !== undefined) throw new Error('Use guest settings for the VM name');
-    const { status, url, token } = await localMacGuest.start(request.guest as LocalMacGuestOptions);
+    if (!openCustomerGuest) throw new Error('Customer guest window unavailable');
+    return openCustomerGuest(request.guest as LocalMacGuestOptions);
+  });
+  openCustomerGuest = async options => {
+    const { status, url, token } = await localMacGuest.start(options);
     const guestOrigin = new URL(url).origin;
     const window = new BrowserWindow({
       title: 'Aglit AI — Local Guest',
@@ -6120,7 +6138,7 @@ const registerAppLevelIpcHandlers = () => {
       await localMacGuest.stop();
       throw error;
     }
-  });
+  };
   // Version handler
   ipcMain.removeHandler('app:get-version');
   ipcMain.handle('app:get-version', () => {
@@ -8355,7 +8373,33 @@ async function initializeServices() {
       if (customerHostSession) {
         container.registerInstance('CustomerHostSessionService', customerHostSession.service);
       }
+      const customerGuestSessionRouter = process.env.AGLIT_LOCAL_GUEST === '1'
+        ? (await import('../api/src/routers/customer-guest-session-router')).createCustomerGuestSessionRouter({
+            storage: storageManager, chats: sessionService, tasks: container.resolve(TaskService),
+          }) : undefined;
       if (customerAccounts) app.once('before-quit', customerAccounts.dispose);
+      const customerSetup = customerAccounts && customerRuntime
+        ? (await import('./customer-setup-main')).mountCustomerSetup({
+            storage: storageManager,
+            accounts: customerAccounts,
+            window: () => mainWindow,
+            origin: `http://localhost:${parseInt(process.env.SERVER_PORT || '49117', 10)}`,
+            status: () => localMacGuest.getStatus(),
+            startGuest: async options => {
+              if (!openCustomerGuest) throw new Error('Customer guest window unavailable');
+              return openCustomerGuest(options);
+            },
+            stopGuest: async () => {
+              const status = await localMacGuest.stop();
+              const window = localGuestWindow; localGuestWindow = null; window?.close();
+              return status;
+            },
+          })
+        : undefined;
+      if (customerSetup) {
+        customerGuestAuthority = customerSetup.authority;
+        customerTartResolver = () => customerSetup.custody.tartExecutable();
+      }
 
       // Create user settings router
       console.log('🔧 Creating user settings router...');
@@ -8529,6 +8573,7 @@ async function initializeServices() {
       // Electron invokes before-quit listeners in registration order, so doing this work there
       // stopped the scheduler before the later generation guard could reject an incidental quit.
       app?.on?.('will-quit', async () => {
+        customerSetup?.dispose();
         if (customerHostSession) await customerHostSession.dispose();
         workspaceStartStreamHeartbeatService.stop();
         if (proactiveIdlePollInterval) {
@@ -8892,6 +8937,8 @@ async function initializeServices() {
       validateAndMountRouter('/agents', agentRouter, 'Agents');
       validateAndMountRouter('/api/agents', agentRouter, 'Agents (API compatibility)');
       validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
+      if (customerGuestSessionRouter)
+        validateAndMountRouter('/', customerGuestSessionRouter, 'Customer Guest Session Authority');
       if (customerAccounts) {
         validateAndMountRouter('/local-model-accounts', customerAccounts.router, 'Protected Local Model Accounts');
       }
@@ -11009,7 +11056,10 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     const productionAppURL = `http://localhost:${serverPort}`;
     const productionURL = managedHostOnlyWindow
       ? buildRemoteDesktopHostUrl(productionAppURL)
-      : productionAppURL;
+      : isCustomerHostPackage({ packaged: app.isPackaged, platform: process.platform,
+          resourcesPath: process.resourcesPath })
+        ? `${productionAppURL}/setup/local-employee`
+        : productionAppURL;
 
     console.log(`📁 Loading built frontend from Express server: ${productionURL}`);
 

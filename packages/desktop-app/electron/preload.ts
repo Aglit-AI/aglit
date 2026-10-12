@@ -313,6 +313,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Platform info for platform-specific UI adjustments (e.g., title bar, drag regions)
   platform: process.platform,
 
+  customerSetup: Object.freeze({
+    openDevices: () => ipcRenderer.invoke('customer-first-party-setup', { action: 'open-devices' }),
+    getState: () => ipcRenderer.invoke('customer-first-party-setup', { action: 'state' }),
+    saveConfiguration: (input: unknown) => ipcRenderer.invoke('customer-first-party-setup', { action: 'save', input }),
+    connectProvider: (input: { provider: 'codex' }) => ipcRenderer.invoke('customer-first-party-setup', { action: 'connect-provider', input }),
+    createVm: () => ipcRenderer.invoke('customer-first-party-setup', { action: 'create-vm' }),
+    getVmInstructions: () => ipcRenderer.invoke('customer-first-party-setup', { action: 'vm-instructions' }),
+    enrollVm: (input: { sshUser: string }) => ipcRenderer.invoke('customer-first-party-setup', { action: 'enroll-vm', input }),
+    activateVm: () => ipcRenderer.invoke('customer-first-party-setup', { action: 'activate-vm' }),
+    stopVm: () => ipcRenderer.invoke('customer-first-party-setup', { action: 'stop-vm' }),
+  }),
+
   // Generic IPC invoke method for UnifiedAPIService
   invoke: invokeElectronApi,
   getDesktopCaptureSourceForStream,
