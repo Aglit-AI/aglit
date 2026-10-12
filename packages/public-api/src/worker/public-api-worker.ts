@@ -501,9 +501,9 @@ const isAllowedCorsOrigin = (origin: string | undefined): origin is string => {
   }
 };
 
-// Gate every pipeline method, including preflight, before any public fallback.
+// Runner ingress remains private; human routes use verified Allen authentication below.
 app.use('*',async(c,next)=>{
-  if(isPipelineRequest(new URL(c.req.url),c.req.path)&&!await isPipelineIngress(c.req.raw,c.env)){
+  if(c.req.path === '/api/pipeline/runner'&&!await isPipelineIngress(c.req.raw,c.env)){
     c.header('Cache-Control','private, no-store');return c.json({error:'Not found'},404);
   }
   return next();
