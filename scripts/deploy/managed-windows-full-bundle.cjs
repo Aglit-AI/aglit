@@ -13,6 +13,7 @@ const requiredFiles = [
   'resources/app.asar', buildPath,
   'resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js',
   'resources/app.asar.unpacked/dist-electron/runtime/node.exe',
+  'resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared.exe',
   'resources/app.asar.unpacked/dist-electron/desktop-app/native/WindowsInputHelper.exe',
 ];
 
@@ -74,7 +75,13 @@ function inventory(root) {
   return files;
 }
 
-function prepareManagedWindowsFullBundle(root, expectedCommit) {
+function prepareManagedWindowsFullBundle(root, expectedCommit, options = {}) {
+  if (Object.keys(options).some(key => !['sharedInstallerSha256', 'allowUnsignedWindows'].includes(key)) ||
+      (options.allowUnsignedWindows !== undefined && typeof options.allowUnsignedWindows !== 'boolean') ||
+      (options.allowUnsignedWindows && !options.sharedInstallerSha256) ||
+      (options.sharedInstallerSha256 !== undefined && !/^[a-f0-9]{64}$/.test(options.sharedInstallerSha256))) {
+    throw new Error('Invalid shared installer provenance');
+  }
   if (!root || !fs.existsSync(root)) {
     throw new Error('Full Windows upgrade requires a native bundle built on a trusted allens-* Windows host. Set AGLIT_MANAGED_WINDOWS_FULL_APP_PATH to its complete win-unpacked directory.');
   }
@@ -114,23 +121,51 @@ function prepareManagedWindowsFullBundle(root, expectedCommit) {
     throw new Error('Full Windows artifact build fingerprint is inconsistent');
   }
   assertX64Pe(path.join(root, 'resources/app.asar.unpacked/dist-electron/desktop-app/native/WindowsInputHelper.exe'));
+  const sqliteCandidates = [
+    'resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node',
+    'resources/app.asar.unpacked/node_modules/better-sqlite3/prebuilds/win32-x64.node',
+  ];
+  const sqliteNative = sqliteCandidates.find(candidate => paths.has(candidate));
+  if (!sqliteNative) throw new Error('Full Windows bundle is missing its x64 SQLite native addon');
+  assertX64Pe(path.join(root, sqliteNative));
+  assertX64Pe(path.join(root, 'resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared.exe'));
   assertX64Pe(path.join(root, 'Aglit AI.exe'));
   assertX64Pe(path.join(root, 'resources/app.asar.unpacked/dist-electron/runtime/node.exe'));
   const receipt = {
     version: 1, platform: 'win32', arch: 'x64', executable: 'Aglit AI.exe',
     gitCommit: build.gitCommit, fingerprint: build.fingerprint, buildId: build.buildId, files,
   };
+  // The exact receipt hash transports this requirement to the native installer.
+  // It cannot be removed without failing the pre-existing receipt hash gate.
+  if (options.sharedInstallerSha256) receipt.sharedInstallerSha256 = options.sharedInstallerSha256;
+  if (options.allowUnsignedWindows === true) receipt.allowUnsignedWindows = true;
   const target = path.join(root, receiptName), temporary = `${target}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(temporary, `${JSON.stringify(receipt)}\n`, { flag: 'wx' });
     fs.renameSync(temporary, target);
   } finally { fs.rmSync(temporary, { force: true }); }
-  return { sourceApp: root, mode: 'full', patchMode: 'full-app-bundle', extraArgs: ['--full-app-bundle'] };
+  const extraArgs = ['--full-app-bundle'];
+  if (options.sharedInstallerSha256) {
+    extraArgs.push('--shared-installer-sha256', options.sharedInstallerSha256,
+      '--full-app-source-commit', expectedCommit);
+  }
+  if (options.allowUnsignedWindows === true) extraArgs.push('--allow-unsigned-windows');
+  return { sourceApp: root, mode: 'full', patchMode: 'full-app-bundle', extraArgs };
 }
 
 module.exports = { prepareManagedWindowsFullBundle, requiredFiles, receiptName };
 
 if (require.main === module) {
-  const [root, commit] = process.argv.slice(2);
-  prepareManagedWindowsFullBundle(root, commit);
+  const [root, commit, ...args] = process.argv.slice(2);
+  const options = {};
+  for (let index = 0; index < args.length; index += 1) {
+    const flag = args[index];
+    if (flag === '--shared-installer-sha256' && options.sharedInstallerSha256 === undefined) {
+      options.sharedInstallerSha256 = args[++index];
+      if (!/^[a-f0-9]{64}$/.test(options.sharedInstallerSha256 || '')) throw new Error('Invalid shared installer SHA-256');
+    } else if (flag === '--allow-unsigned-windows' && options.allowUnsignedWindows === undefined) {
+      options.allowUnsignedWindows = true;
+    } else throw new Error(`Unknown or duplicate full-bundle option: ${flag}`);
+  }
+  prepareManagedWindowsFullBundle(root, commit, options);
 }

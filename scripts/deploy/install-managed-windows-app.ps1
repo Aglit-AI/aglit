@@ -7,7 +7,8 @@ param(
   [string]$ExpectedChromeExtensionVersion = 'retired',
   [string]$RepairPackageSource = '',
   [string]$GuestUser = 'aglit',
-  [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD',
+  [string]$GuestPassword = '',
+  [string]$ManagedInstallConfigPath = '',
   [string]$ExpectedRuntimeUser = 'User',
   [string]$ManagedDeviceId = '',
   [string]$ManagedDeviceName = '',
@@ -29,6 +30,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Secret fields travel in the restricted configuration file, never child argv.
+if ($ManagedInstallConfigPath) {
+  $managedConfig = Get-Content -LiteralPath $ManagedInstallConfigPath -Raw | ConvertFrom-Json
+  $GuestPassword = [string]$managedConfig.guestPassword
+  $ManagedDevicePrivateKeyBase64 = [string]$managedConfig.managedDevicePrivateKeyBase64
+  $ManagedDeviceAccountsBase64 = [string]$managedConfig.managedDeviceAccountsBase64
+}
+if ([string]::IsNullOrWhiteSpace($GuestPassword)) { throw 'Missing protected guest credential.' }
+
 if ($FullAppBundle -and ($UnpackedRuntimeOnly -or $FullAppReceiptSha256 -cnotmatch '^[a-f0-9]{64}$' -or $RepairPackageSource)) { throw 'FullAppBundle requires its exact receipt hash, no runtime-only mode and no repair payload.' }
 $script:ManagedInstallStartedAt = Get-Date
 
@@ -723,8 +733,22 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
   if (-not $runtimeAppExe) {
     $runtimeAppExe = $appCandidates | Select-Object -First 1
   }
+  $freshInstall = $false
   if (-not $runtimeAppExe) {
-    throw 'Unable to find any existing Aglit AI.exe inside the guest.'
+    # A first install consumes the complete shared bundle. Do not invent a user,
+    # adopt another profile, or treat a delta as a complete application.
+    $expectedUser = [string]$using:ExpectedRuntimeUser
+    if (-not $using:FullAppBundle -or $expectedUser -notmatch '^[A-Za-z][A-Za-z0-9_.-]{0,31}$' -or
+        $activeConsoleUser -ine $expectedUser -or $using:resolvedGuestProfileUser -ine $expectedUser) {
+      throw 'First install requires a full shared bundle and the verified assigned interactive guest account.'
+    }
+    $freshProfile = Join-Path $usersRoot $expectedUser
+    if (-not (Test-Path -LiteralPath $freshProfile -PathType Container)) { throw 'Assigned runtime profile is missing.' }
+    $freshRoot = Join-Path $freshProfile 'Apps\Aglit AI Prod'
+    if (Test-Path -LiteralPath $freshRoot) { throw 'Unrecognized existing app root preserved; first install refused.' }
+    New-Item -ItemType Directory -Path (Join-Path $freshRoot 'resources') -ErrorAction Stop | Out-Null
+    $runtimeAppExe = [pscustomobject]@{ FullName = (Join-Path $freshRoot 'Aglit AI.exe') }
+    $freshInstall = $true
   }
 
   $runtimeProfileRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $runtimeAppExe.FullName))
@@ -808,6 +832,7 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
 
   [ordered]@{
     guestUser = $using:resolvedGuestUser
+    freshInstall = $freshInstall
     activeConsoleUser = $activeConsoleUser
     credentialProfileRoot = $credentialProfileRoot
     runtimeUserName = $runtimeUserName
@@ -877,6 +902,7 @@ $hostUtcIsoForLaunch = [DateTime]::UtcNow.ToString('o')
 
 $guestInstallPayloadJson = [ordered]@{
   exePath = $guestAppExe
+  freshInstall = [bool]$guestState.freshInstall
   tempPath = $guestTemp
   repairTempPath = $guestRepairTemp
   destPath = $guestDest
@@ -927,9 +953,14 @@ try {
   $guestInstallScriptBlock = {
   param($payloadPath)
 
-  $payloadJson = Get-Content -LiteralPath $payloadPath -Raw -Encoding UTF8
-  $payload = $payloadJson | ConvertFrom-Json
+  try {
+    $payloadJson = Get-Content -LiteralPath $payloadPath -Raw -Encoding UTF8
+    $payload = $payloadJson | ConvertFrom-Json
+  } finally {
+    Remove-Item -LiteralPath $payloadPath -Force -ErrorAction Stop
+  }
   $exePath = [string]$payload.exePath
+  $freshInstall = $payload.freshInstall -is [bool] -and $payload.freshInstall
   $tempPath = [string]$payload.tempPath
   $repairTempPath = [string]$payload.repairTempPath
   $destPath = [string]$payload.destPath
@@ -973,6 +1004,7 @@ try {
   $guestTimings = New-Object System.Collections.Generic.List[object]
   $resourcesInstallLock = $null
   $resourcesPublished = $false
+  $browserSetupPending = $false
   $liveResourcesDir = ''
   $previousResourcesDir = ''
   function Add-GuestTiming {
@@ -1603,10 +1635,13 @@ try {
   }
   $useGenerationPromotion = $supervisorStatus.success -eq $true -and
     $supervisorStatus.supervisor.capabilities.activeWorkCutoverContinuityVersion -ge 2
-  if ($fullAppBundle -and (-not $useGenerationPromotion -or $unpackedRuntimeOnly)) {
+  if ($freshInstall -and ($useGenerationPromotion -or $supervisorStatus -or @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in @(49117,49118) }).Count -gt 0)) {
+    throw 'Fresh installation found an existing runtime or listener; refusing a cold cutover.'
+  }
+  if ($fullAppBundle -and ((-not $useGenerationPromotion -and -not $freshInstall) -or $unpackedRuntimeOnly)) {
     throw 'Full-app upgrade requires the managed generation supervisor and cannot use runtime-only mode.'
   }
-  if (-not $useGenerationPromotion -and -not $allowDisruptiveCutover) {
+  if (-not $useGenerationPromotion -and -not $allowDisruptiveCutover -and -not $freshInstall) {
     throw 'Windows requires its one-time supervisor bootstrap with native archive staging before noninterrupting updates. Serving processes were preserved.'
   }
   $cleanupObservedBefore = Get-Date
@@ -1720,6 +1755,7 @@ try {
     }
   }
 
+  function Install-ManagedCodexProxy {
   $guestStepStartedAt = Get-Date
   if (
     -not [string]::IsNullOrWhiteSpace($managedDevicePrivateKeyBase64) -and
@@ -1828,8 +1864,22 @@ requires_openai_auth = false
       # or launch an untracked second signer during a managed rollout.
       $signerTask = Get-ScheduledTask -TaskName 'AglitCandidateModelProxy' -ErrorAction SilentlyContinue
       $signerOwnerName = ([string]$signerTask.Principal.UserId -split '\\')[-1]
-      if (-not $signerTask -or $signerOwnerName -ine $runtimeUserName) {
-        throw 'Managed model signer is offline and has no existing runtime-user recovery task.'
+      if ($freshInstall -and -not $signerTask) {
+        # First installation creates its tracked Limited interactive signer only
+        # after the complete released runtime has passed native admission.
+        $signerNode = Join-Path $appRuntimeRoot 'dist-electron\runtime\node.exe'
+        if (-not $resourcesPublished -or -not (Test-Path -LiteralPath $signerNode -PathType Leaf)) {
+          throw 'Fresh signer requires the admitted and published complete runtime.'
+        }
+        $action = New-ScheduledTaskAction -Execute $signerNode -Argument ('"' + $codexProxyPath + '"') -WorkingDirectory $codexBinRoot
+        $principal = New-ScheduledTaskPrincipal -UserId ($env:COMPUTERNAME + '\' + $runtimeUserName) -LogonType Interactive -RunLevel Limited
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User ($env:COMPUTERNAME + '\' + $runtimeUserName)
+        $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        $signerTask = Register-ScheduledTask -TaskName 'AglitCandidateModelProxy' -Action $action -Principal $principal -Trigger $trigger -Settings $settings
+        $signerOwnerName = ([string]$signerTask.Principal.UserId -split '\\')[-1]
+      }
+      if (-not $signerTask -or $signerOwnerName -ine $runtimeUserName -or $signerTask.Principal.RunLevel -ne 'Limited') {
+        throw 'Managed model signer is offline and has no valid Limited runtime-user recovery task.'
       }
       Start-ScheduledTask -TaskName $signerTask.TaskName
       $signerDeadline = (Get-Date).AddSeconds(30)
@@ -1916,6 +1966,9 @@ requires_openai_auth = false
     }
   }
   Add-GuestTiming -Name 'install-codex-proxy-wrapper' -StartedAt $guestStepStartedAt
+
+  }
+  if (-not $freshInstall) { Install-ManagedCodexProxy }
 
   function Remove-DirectoryRobust {
     param(
@@ -2142,8 +2195,8 @@ requires_openai_auth = false
         throw 'Managed Windows input helper did not exit after stdin closed.'
       }
       $ready = Get-Content -LiteralPath $outputPath -First 1 -ErrorAction SilentlyContinue | ConvertFrom-Json
-      if ($ready.type -ne 'ready') {
-        throw 'Managed Windows input helper did not report ready.'
+      if ($ready.type -ne 'ready' -or $ready.coordinateSystem -ne 'physical') {
+        throw 'Managed Windows input helper did not report physical-coordinate readiness.'
       }
     } finally {
       if ($process) { $process.Dispose() }
@@ -2792,7 +2845,6 @@ requires_openai_auth = false
     $requiredChecks = @(
       'better-sqlite3\package.json',
       'better-sqlite3\lib\index.js',
-      'better-sqlite3\build\Release\better_sqlite3.node',
       'cloudflared\bin\cloudflared.exe',
       'node-pty\package.json',
       'node-pty\lib\index.js',
@@ -2811,6 +2863,14 @@ requires_openai_auth = false
     # A manifest alone does not establish a usable Windows PTY package. Native payloads may
     # use a locally built Release directory or node-pty's architecture-specific prebuilds.
     $ptyArchitecture = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+    $sqliteNativeCandidates = @(
+      (Join-Path $NodeModulesRoot 'better-sqlite3\build\Release\better_sqlite3.node'),
+      (Join-Path $NodeModulesRoot "better-sqlite3\prebuilds\win32-$ptyArchitecture.node")
+    )
+    if (-not @($sqliteNativeCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }).Count) {
+      $missingChecks.Add('better-sqlite3 native addon (build/Release or matching N-API prebuild)') | Out-Null
+    }
+
     $ptyNativeCandidates = @(
       (Join-Path $NodeModulesRoot 'node-pty\build\Release\conpty.node'),
       (Join-Path $NodeModulesRoot "node-pty\prebuilds\win32-$ptyArchitecture\conpty.node")
@@ -3256,6 +3316,15 @@ const path = require('path');
         $build.buildId -cne $receipt.buildId -or $build.fingerprint -cne $receipt.fingerprint) {
       throw 'Complete Windows app build identity does not match its receipt.'
     }
+    if ($receipt.PSObject.Properties['sharedInstallerSha256']) {
+      if ($receipt.sharedInstallerSha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid shared installer provenance.' }
+      $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path $Root 'Aglit AI.exe')
+      if ($receipt.PSObject.Properties['allowUnsignedWindows'] -and $receipt.allowUnsignedWindows -isnot [bool]) { throw 'Invalid Windows signing policy.' }
+      $unsignedAllowed = $receipt.PSObject.Properties['allowUnsignedWindows'] -and $receipt.allowUnsignedWindows -eq $true -and $signature.Status -eq 'NotSigned'
+      if (-not $unsignedAllowed -and ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN=Aglit AI(?:,|$)')) {
+        throw 'Shared Windows installer app must have a valid Aglit AI Authenticode signature.'
+      }
+    }
     return $receipt
   }
 
@@ -3375,7 +3444,7 @@ const path = require('path');
   $liveDestPath = $destPath
   $liveRuntimeRoot = $appRuntimeRoot
   $liveDistElectron = $destUnpackedDistElectron
-  $transactionId = [guid]::NewGuid().ToString('N')
+  $transactionId = [guid]::NewGuid().ToString('N').Substring(0, 12)
   $stagedResourcesDir = "$liveResourcesDir.managed-stage-$transactionId"
   $previousResourcesDir = "$liveResourcesDir.managed-previous-$transactionId"
   $resourcesPublished = $false
@@ -3463,7 +3532,11 @@ const path = require('path');
 
   $guestStepStartedAt = Get-Date
   if ($fullAppBundle) {
-    $completeAppPayloadRoot = "$tempPath.full-app"
+    $fullAppStageParent = Join-Path (Split-Path -Parent $appRoot) '.aglit-stage'
+    if (Test-Path -LiteralPath $fullAppStageParent) {
+      if ((Get-Item -LiteralPath $fullAppStageParent -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Full app staging parent cannot be a link.' }
+    } else { New-Item -ItemType Directory -Path $fullAppStageParent -ErrorAction Stop | Out-Null }
+    $completeAppPayloadRoot = Join-Path $fullAppStageParent ('F' + $transactionId)
     if (Test-Path -LiteralPath $completeAppPayloadRoot) { throw 'Complete Windows app stage already exists.' }
     # Validate archive paths before extracting; only our own bounded full bundle is accepted.
     $members = @(& tar.exe -tf $tempPath)
@@ -3640,7 +3713,7 @@ const path = require('path');
   Add-GuestTiming -Name 'repair-runtime-packages-from-peer-install' -StartedAt $guestStepStartedAt -Details "applied=$peerRuntimeRepairApplied"
 
   $guestStepStartedAt = Get-Date
-  Copy-WindowsElectronRuntimePackagesToRootNodeModules
+  if (-not $fullAppBundle) { Copy-WindowsElectronRuntimePackagesToRootNodeModules }
   Ensure-WindowsElectronRuntimeNodeModules -NodeModulesRoot (Join-Path $appRuntimeRoot 'node_modules') -Context 'app.asar.unpacked root after runtime package mirror'
   Add-GuestTiming -Name 'mirror-windows-runtime-packages-to-root' -StartedAt $guestStepStartedAt
 
@@ -3650,7 +3723,9 @@ const path = require('path');
   $installedElectronRuntimeNodeModules = Join-Path $destUnpackedDistElectron 'runtime\node_modules'
   $installedRootNodeModules = Join-Path $appRuntimeRoot 'node_modules'
   $installedRuntimePackageJson = Join-Path $appRuntimeRoot 'package.json'
-  if (-not (Test-Path -LiteralPath $installedRuntimePackageJson -PathType Leaf)) {
+  # Standard Electron bundles keep the application manifest inside app.asar.
+  # Only the legacy unpacked/delta layout requires an additional root manifest.
+  if (-not $fullAppBundle -and -not (Test-Path -LiteralPath $installedRuntimePackageJson -PathType Leaf)) {
     throw "Managed Windows app.asar.unpacked root package.json is missing in the installed app: $installedRuntimePackageJson"
   }
   if (
@@ -3735,6 +3810,26 @@ const path = require('path');
       return
     }
 
+    if ($fullAppBundle) {
+      if ($freshInstall) {
+        if (Test-Path -LiteralPath $exePath) { throw 'Fresh app executable appeared concurrently; installation refused.' }
+        & robocopy.exe $completeAppPayloadRoot $appRoot /E /XJ /R:2 /W:2 /NFL /NDL /NJH /NJS /NC /NS /XD (Join-Path $completeAppPayloadRoot 'resources') /XF 'managed-full-windows-app.json' | Out-Null
+        if ($LASTEXITCODE -gt 7) { throw 'First-install native shell copy failed.' }
+      }
+      # A cold full-bundle launch cannot silently retain an older Electron shell.
+      foreach ($file in $completeReceipt.files) {
+        if ($file.path.StartsWith('resources/', [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $native = Get-Item -LiteralPath (Join-Path $appRoot $file.path) -ErrorAction Stop
+        if ($native.Length -ne $file.size -or (Get-FileHash -LiteralPath $native.FullName -Algorithm SHA256).Hash -ine $file.sha256) {
+          throw 'Cold Windows native shell does not match the reviewed full installer.'
+        }
+      }
+      if ($freshInstall) {
+        Remove-Item -LiteralPath $completeAppPayloadRoot -Recurse -Force -ErrorAction Stop
+        $completeAppPayloadRoot = $null
+      }
+    }
+
     # Validation above must finish before the first live-path mutation. Keep the
     # complete previous resources for recovery; never recursively remove them here.
     $previousResourcesMoved = $false
@@ -3789,6 +3884,7 @@ const path = require('path');
     (Join-Path $appResourcesDir 'workspaces')
   )
   Add-GuestTiming -Name 'grant-runtime-app-access' -StartedAt $guestStepStartedAt
+  if ($freshInstall) { Install-ManagedCodexProxy }
 
 
   $guestStepStartedAt = Get-Date
@@ -4063,12 +4159,86 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     Remove-Item -LiteralPath $bridgePath -Force
   }
 
-  & net.exe user $runtimeUserName $guestPassword | Out-Null
+  # Winlogon supports an LSA secret. Never put the password in a readable
+  # registry value or a native process command line, and preserve the existing
+  # account password already validated by the provisioning transport.
+  if (-not ('AglitManaged.AutologonSecret' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+namespace AglitManaged {
+  public static class AutologonSecret {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct UnicodeString { public ushort Length, MaximumLength; public IntPtr Buffer; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ObjectAttributes {
+      public uint Length; public IntPtr RootDirectory, ObjectName;
+      public uint Attributes; public IntPtr SecurityDescriptor, SecurityQualityOfService;
+    }
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaOpenPolicy(IntPtr system, ref ObjectAttributes attributes, uint access, out IntPtr handle);
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaStorePrivateData(IntPtr handle, ref UnicodeString name, ref UnicodeString data);
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaRetrievePrivateData(IntPtr handle, ref UnicodeString name, out IntPtr data);
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaFreeMemory(IntPtr data);
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaNtStatusToWinError(uint status);
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaClose(IntPtr handle);
+    private static UnicodeString Allocate(string value) {
+      if (value == null || value.Length > 32766) throw new ArgumentException("Invalid secret length");
+      return new UnicodeString {
+        Length = checked((ushort)(value.Length * 2)),
+        MaximumLength = checked((ushort)((value.Length + 1) * 2)),
+        Buffer = Marshal.StringToHGlobalUni(value)
+      };
+    }
+    private static void Check(uint status) {
+      if (status != 0) throw new Win32Exception((int)LsaNtStatusToWinError(status));
+    }
+    public static void Store(string password) {
+      if (String.IsNullOrEmpty(password)) throw new ArgumentException("Autologon credential required");
+      IntPtr policy = IntPtr.Zero, stored = IntPtr.Zero;
+      UnicodeString name = new UnicodeString(), data = new UnicodeString();
+      try {
+        name = Allocate("DefaultPassword"); data = Allocate(password);
+        ObjectAttributes attributes = new ObjectAttributes();
+        attributes.Length = (uint)Marshal.SizeOf(typeof(ObjectAttributes));
+        Check(LsaOpenPolicy(IntPtr.Zero, ref attributes, 0x24, out policy));
+        Check(LsaStorePrivateData(policy, ref name, ref data));
+        Check(LsaRetrievePrivateData(policy, ref name, out stored));
+        UnicodeString actual = (UnicodeString)Marshal.PtrToStructure(stored, typeof(UnicodeString));
+        if (!String.Equals(Marshal.PtrToStringUni(actual.Buffer, actual.Length / 2), password, StringComparison.Ordinal))
+          throw new InvalidOperationException("Autologon secret verification failed");
+      } finally {
+        if (stored != IntPtr.Zero) LsaFreeMemory(stored);
+        if (policy != IntPtr.Zero) LsaClose(policy);
+        if (data.Buffer != IntPtr.Zero) Marshal.ZeroFreeGlobalAllocUnicode(data.Buffer);
+        if (name.Buffer != IntPtr.Zero) Marshal.FreeHGlobal(name.Buffer);
+      }
+    }
+  }
+}
+'@
+  }
+  [AglitManaged.AutologonSecret]::Store($guestPassword)
   $winlogonKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+  Remove-ItemProperty -Path $winlogonKey -Name 'DefaultPassword' -ErrorAction SilentlyContinue
+  if ((Get-ItemProperty -Path $winlogonKey).PSObject.Properties.Name -contains 'DefaultPassword') {
+    throw 'Plaintext Winlogon password remains; refusing automatic logon'
+  }
   New-ItemProperty -Path $winlogonKey -Name 'AutoAdminLogon' -PropertyType String -Value '1' -Force | Out-Null
+  # Unattended first boot sets a one-shot count. Persistent managed login must
+  # not inherit that exhausted count, which can disable login on the next boot.
+  Remove-ItemProperty -Path $winlogonKey -Name 'AutoLogonCount' -ErrorAction SilentlyContinue
+  if ((Get-ItemProperty -Path $winlogonKey).PSObject.Properties.Name -contains 'AutoLogonCount') {
+    throw 'One-shot automatic logon count remains'
+  }
   New-ItemProperty -Path $winlogonKey -Name 'DefaultUserName' -PropertyType String -Value $runtimeUserName -Force | Out-Null
-  New-ItemProperty -Path $winlogonKey -Name 'DefaultPassword' -PropertyType String -Value $guestPassword -Force | Out-Null
-  New-ItemProperty -Path $winlogonKey -Name 'DefaultDomainName' -PropertyType String -Value '' -Force | Out-Null
+  New-ItemProperty -Path $winlogonKey -Name 'DefaultDomainName' -PropertyType String -Value $env:COMPUTERNAME -Force | Out-Null
   New-ItemProperty -Path $winlogonKey -Name 'LastUsedUsername' -PropertyType String -Value $runtimeUserName -Force | Out-Null
   Add-GuestTiming -Name 'write-startup-configuration' -StartedAt $guestStepStartedAt
 
@@ -4501,7 +4671,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   } catch {
     $originalInstallError = $_
     $resourceRecovery = $null
-    if ($resourcesPublished) {
+    if ($resourcesPublished -and $freshInstall) {
+      # A first installation has no baseline to restore. Keep the admitted
+      # resources for recovery and the healthy app for visible browser setup.
+      # Other failures quiesce this owned runtime without substituting emptiness.
+      $resourceRecovery = [ordered]@{
+        status = if ($browserSetupPending) { 'first-install-awaiting-browser-setup' } else { 'first-install-stopped' }
+        readinessIncomplete = $true
+        installedResources = $liveResourcesDir
+      }
+      if (-not $browserSetupPending) {
+        try { Stop-ManagedAglitRuntime } catch {
+          $resourceRecovery.status = 'first-install-stop-failed'
+          $resourceRecovery.error = $_.Exception.Message
+        }
+      }
+    } elseif ($resourcesPublished) {
       try {
         $resourceRecovery = Restore-ManagedWindowsPublishedResources -LiveResourcesDir $liveResourcesDir -PreviousResourcesDir $previousResourcesDir
       } catch {
