@@ -52,7 +52,7 @@ function trustedDevices(){
 }
 async function deviceInventory(id,job){
  const device=trustedDevices()[id];if(!device?.connection)throw Error('Guest control is not configured for '+id);
- const input={action:job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
+ const input={action:job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
   ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
   ...(job?.action==='rollback'?{generationId:job.generationId,expectedActiveGenerationId:job.expectedActiveGenerationId,force:job.force===true}:{})};
  const script='('+control.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
@@ -121,6 +121,11 @@ async function observeDevice(id){
  let inventory,reason='none';
  try{inventory=await deviceInventory(id);}catch(error){reason=observationReason(error);}
  const observation={deviceId:id,checkedAt:Date.now(),status:inventory?'available':reason==='collector-not-configured'?'not-configured':'unavailable',reason};
+ if(!inventory&&reason!=='collector-not-configured'){
+  try{const sample=await deviceInventory(id,{action:'metrics'});if(sample.deviceId===id&&sample.computerMetrics)observation.computerMetrics=sample.computerMetrics;}
+  catch{ /* Capacity unavailable never becomes a fabricated runtime inventory. */ }
+ }
+
  await api({action:'observe',results:inventory?[inventory]:[],observations:[observation]});
  if(!inventory)console.error('Inventory '+observation.status+' for '+id+' — '+reason);
  return inventory;
