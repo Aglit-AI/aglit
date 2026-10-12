@@ -503,7 +503,7 @@ const isAllowedCorsOrigin = (origin: string | undefined): origin is string => {
 
 // Gate every pipeline method, including preflight, before any public fallback.
 app.use('*',async(c,next)=>{
-  if(isPipelineRequest(new URL(c.req.url))&&!await isPipelineIngress(c.req.raw,c.env)){
+  if(isPipelineRequest(new URL(c.req.url),c.req.path)&&!await isPipelineIngress(c.req.raw,c.env)){
     c.header('Cache-Control','private, no-store');return c.json({error:'Not found'},404);
   }
   return next();
@@ -569,7 +569,7 @@ app.use('*', async (c, next) => {
 // before any dev proxy, mounted worker, tunnel, bootstrap, or asset fallback.
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
-  if (isPipelineRequest(url)) {
+  if (isPipelineRequest(url,c.req.path)) {
     c.header('Cache-Control', 'private, no-store');
     if (url.hostname === 'pipeline.aglit.ai' && url.pathname === '/') return c.redirect('/pipeline', 302);
     if (url.pathname === '/pipeline/login' && c.req.method === 'GET') return next();

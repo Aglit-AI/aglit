@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono';
 import { parsePipelineCommand, strictObject } from './pipeline-contract';
 import { github, type PipelineEnv } from './pipeline-state';
 import { pipelineShell, pipelineLogin } from './pipeline-shell';
-export function isPipelineRequest(url: URL) { return url.hostname === 'pipeline.aglit.ai' || url.pathname === '/pipeline' || url.pathname.startsWith('/pipeline/') || url.pathname.startsWith('/api/pipeline'); }
+export function isPipelineRequest(url: URL, routedPath: string) { return url.hostname === 'pipeline.aglit.ai' || routedPath === '/pipeline' || routedPath.startsWith('/pipeline/') || routedPath.startsWith('/api/pipeline'); }
 /** Private Agle bridge only. Forwarded IPs and claimed Tailscale identities never grant access. */
 export async function isPipelineIngress(request: Request, env: PipelineEnv): Promise<boolean> {
   if (!env.PIPELINE_INGRESS_TOKEN) return false;
