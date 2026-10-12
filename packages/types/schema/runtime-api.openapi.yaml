@@ -90,6 +90,39 @@ components:
         access.
 
   schemas:
+    CustomerGuestConfigurationRequest:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action: { type: string, enum: [authorize] }
+        - type: object
+          additionalProperties: false
+          required: [action, grantId, employeeName, systemPrompt, provider, model]
+          properties:
+            action: { type: string, enum: [configure] }
+            grantId: { type: string, format: uuid }
+            employeeName: { type: string, minLength: 1, maxLength: 100 }
+            systemPrompt: { type: string, maxLength: 16000 }
+            provider: { type: string, enum: [codex] }
+            model: { type: string, minLength: 1, maxLength: 128 }
+    CustomerGuestConfigurationResult:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [ownerId, ownerEmail, grantId]
+          properties:
+            ownerId: { type: string, minLength: 1 }
+            ownerEmail: { type: string, format: email }
+            grantId: { type: string, format: uuid }
+        - type: object
+          additionalProperties: false
+          required: [ownerId, agentId, configured]
+          properties:
+            ownerId: { type: string, minLength: 1 }
+            agentId: { type: string, format: uuid }
+            configured: { type: boolean, enum: [true] }
     CustomerGuestSessionAuthorityRequest:
       type: object
       additionalProperties: false
@@ -1481,6 +1514,36 @@ components:
 # =============================================================================
 
 paths:
+  /customer-guest/configuration:
+    post:
+      operationId: configureCustomerGuest
+      tags: [Auth]
+      summary: Apply native owner-selected configuration to one fresh guest agent
+      description:
+        Private loopback SDK-authorized local guest only. Resolves the actual unique live
+        persisted OAuth owner and issues a one-use one-minute configuration grant. The native
+        host independently verifies owner identity before using the grant. Configuration
+        revalidates that exact OAuth session before and after writes. Only the fixed native
+        owner-bound agent receipt can be created or updated; no claimed owner, agent ID, tools,
+        task creation, provider credential or publishing input is accepted.
+      security:
+        - localSdk: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerGuestConfigurationRequest' }
+      responses:
+        '200':
+          description: Native owner grant or configured private guest agent
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerGuestConfigurationResult' }
+        '400': { description: Unknown or invalid input }
+        '401': { description: Missing SDK authorization or persisted guest login }
+        '403': { description: Foreign owner, expired grant or nonlocal caller }
+        '409': { description: Configuration pending }
+        '503': { description: Guest configuration unavailable }
   /customer-guest/session-authority:
     post:
       operationId: authorizeCustomerGuestSession
