@@ -1031,6 +1031,7 @@ try {
   $guestTimings = New-Object System.Collections.Generic.List[object]
   $resourcesInstallLock = $null
   $resourcesPublished = $false
+  $browserSetupPending = $false
   $liveResourcesDir = ''
   $previousResourcesDir = ''
   function Add-GuestTiming {
@@ -4387,6 +4388,7 @@ namespace AglitManaged {
     $browserSdkHeaders = @{ 'x-aglit-sdk-authorization' = [string]$browserSdkConfig.token }
     $browserEnsure = Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49117/system/chrome-extension-ensure' -Headers $browserSdkHeaders -TimeoutSec 110
     if ($browserEnsure.success -ne $true) {
+      $browserSetupPending = $freshInstall
       throw "Managed Windows browser installation failed: $($browserEnsure.error)"
     }
     do {
@@ -4400,6 +4402,8 @@ namespace AglitManaged {
           ([bool]$browserReadiness.extensionEnabled -or [bool]$browserReadiness.connected) -and
           [bool]$browserReadiness.nativeHostManifestExists -and
           [bool]$browserReadiness.connected -and
+          [bool]$browserReadiness.userScriptsEnabled -and
+          [bool]$browserReadiness.userScriptsConfigured -and
           -not [string]::IsNullOrWhiteSpace([string]$browserReadiness.bundleVersion) -and
           ([string]$browserReadiness.extensionVersion -eq [string]$browserReadiness.bundleVersion)
         ) {
@@ -4418,11 +4422,14 @@ namespace AglitManaged {
     ([bool]$browserReadiness.extensionEnabled -or [bool]$browserReadiness.connected) -and
     [bool]$browserReadiness.nativeHostManifestExists -and
     [bool]$browserReadiness.connected -and
+    [bool]$browserReadiness.userScriptsEnabled -and
+    [bool]$browserReadiness.userScriptsConfigured -and
     -not [string]::IsNullOrWhiteSpace([string]$browserReadiness.bundleVersion) -and
     ([string]$browserReadiness.extensionVersion -eq [string]$browserReadiness.bundleVersion)
   )
   Add-GuestTiming -Name 'verify-chrome-extension-readiness' -StartedAt $guestStepStartedAt -Details "ready=$browserReady"
   if (-not $browserReady) {
+    $browserSetupPending = $freshInstall
     $browserContext = if ($null -ne $browserReadiness) {
       $browserReadiness | ConvertTo-Json -Depth 6 -Compress
     } else {
@@ -4777,7 +4784,22 @@ namespace AglitManaged {
   } catch {
     $originalInstallError = $_
     $resourceRecovery = $null
-    if ($resourcesPublished) {
+    if ($resourcesPublished -and $freshInstall) {
+      # A first installation has no baseline to restore. Keep the admitted
+      # resources for recovery and the healthy app for visible browser setup.
+      # Other failures quiesce this owned runtime without substituting emptiness.
+      $resourceRecovery = [ordered]@{
+        status = if ($browserSetupPending) { 'first-install-awaiting-browser-setup' } else { 'first-install-stopped' }
+        readinessIncomplete = $true
+        installedResources = $liveResourcesDir
+      }
+      if (-not $browserSetupPending) {
+        try { Stop-ManagedAglitRuntime } catch {
+          $resourceRecovery.status = 'first-install-stop-failed'
+          $resourceRecovery.error = $_.Exception.Message
+        }
+      }
+    } elseif ($resourcesPublished) {
       try {
         $resourceRecovery = Restore-ManagedWindowsPublishedResources -LiveResourcesDir $liveResourcesDir -PreviousResourcesDir $previousResourcesDir
       } catch {
