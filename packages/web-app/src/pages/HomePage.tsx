@@ -1167,6 +1167,7 @@ function MarketingHomePage() {
         ) ?? readStoredPostLoginRedirect())
   );
   const [isCompletingPostLoginRedirect, setIsCompletingPostLoginRedirect] = useState(false);
+  const postLoginRedirectFailedRef = useRef(false);
   const [loginAuthError, setLoginAuthError] = useState<string | null>(null);
   const [loginAuthProvider, setLoginAuthProvider] = useState<
     'google' | 'apple' | 'facebook' | 'x' | null
@@ -1388,7 +1389,8 @@ function MarketingHomePage() {
 
   const resolveCurrentSessionTransferPayload = useCallback(
     async (
-      sessionTransfer?: SessionTransferPayload | null
+      sessionTransfer?: SessionTransferPayload | null,
+      requireValidatedSession = false
     ): Promise<SessionTransferPayload | null> => {
       const explicitPayload = sessionTransfer?.sessionId ? sessionTransfer : null;
       if (explicitPayload) {
@@ -1396,7 +1398,7 @@ function MarketingHomePage() {
       }
 
       const cookiePayload = getCurrentSessionTransferPayload();
-      if (cookiePayload?.sessionId) {
+      if (!requireValidatedSession && cookiePayload?.sessionId) {
         return cookiePayload;
       }
 
@@ -1421,6 +1423,7 @@ function MarketingHomePage() {
         }
       } catch (error) {
         console.warn('Failed to resolve current session transfer payload:', error);
+        if (requireValidatedSession) throw error;
       }
 
       return null;
@@ -1433,6 +1436,7 @@ function MarketingHomePage() {
       if (typeof window === 'undefined' || isCompletingPostLoginRedirect) {
         return false;
       }
+      if (sessionTransfer?.sessionId) postLoginRedirectFailedRef.current = false;
 
       const redirectTo =
         normalizeConfiguredPostLoginRedirect(pendingPostLoginRedirect) ??
@@ -1449,7 +1453,13 @@ function MarketingHomePage() {
       try {
         const targetUrl = new URL(redirectTo);
         const effectiveSessionTransfer =
-          await resolveCurrentSessionTransferPayload(sessionTransfer);
+          await resolveCurrentSessionTransferPayload(
+            sessionTransfer, redirectTo === 'https://pipeline.aglit.ai/pipeline'
+          );
+
+        if (redirectTo === 'https://pipeline.aglit.ai/pipeline' && !effectiveSessionTransfer?.sessionId) {
+          throw new Error('Pipeline requires a validated login session');
+        }
 
         writeStoredPostLoginRedirect(null);
         setPendingPostLoginRedirect(null);
@@ -1470,14 +1480,20 @@ function MarketingHomePage() {
         return true;
       } catch (error) {
         setIsCompletingPostLoginRedirect(false);
-        throw error;
+        if (redirectTo !== 'https://pipeline.aglit.ai/pipeline') throw error;
+        postLoginRedirectFailedRef.current = true;
+        if (isPublicApiClientError(error) && error.status === 401) void signOut();
+        setIsLoginDialogOpen(true);
+        setIsLoginDialogEmailMode(false);
+        setLoginAuthError('Sign in again to open Pipeline. Your saved session could not be verified.');
+        return false;
       }
     },
-    [isCompletingPostLoginRedirect, pendingPostLoginRedirect, resolveCurrentSessionTransferPayload]
+    [isCompletingPostLoginRedirect, pendingPostLoginRedirect, resolveCurrentSessionTransferPayload, signOut]
   );
 
   useEffect(() => {
-    if (authLoading || !user || isCompletingPostLoginRedirect) {
+    if (authLoading || !user || isCompletingPostLoginRedirect || postLoginRedirectFailedRef.current) {
       return;
     }
 
