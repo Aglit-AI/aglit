@@ -3735,6 +3735,21 @@ components:
               const: claim-build
             jobId:
               type: string
+    PipelineComputerMetrics:
+      type: object
+      additionalProperties: false
+      required: [sampledAt, scope, platform, cpuCount, memoryTotalBytes, memoryFreeBytes, load1, diskTotalBytes, diskFreeBytes, socketCount]
+      properties:
+        sampledAt: { type: integer }
+        scope: { type: string, enum: [guest] }
+        platform: { type: string, enum: [darwin, win32, linux] }
+        cpuCount: { type: integer, minimum: 1 }
+        memoryTotalBytes: { type: integer, minimum: 1 }
+        memoryFreeBytes: { type: integer, minimum: 0 }
+        load1: { type: [number, 'null'], minimum: 0 }
+        diskTotalBytes: { type: [integer, 'null'], minimum: 0 }
+        diskFreeBytes: { type: [integer, 'null'], minimum: 0 }
+        socketCount: { type: [integer, 'null'], minimum: 0 }
     PipelineInventory:
       type: object
       additionalProperties: false
@@ -3747,6 +3762,7 @@ components:
         - untrackedRuntimeCount
         - generations
       properties:
+        computerMetrics: { $ref: '#/components/schemas/PipelineComputerMetrics' }
         legacyControllerVerification: { type: string, enum: [accepted, rejected, ineligible] }
         operationEvidence: { type: string, enum: [supervisor-counter, guarded-controller-adoption] }
         operationState: { type: string, enum: [idle, active] }
