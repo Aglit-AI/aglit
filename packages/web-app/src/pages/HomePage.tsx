@@ -69,6 +69,7 @@ const APP_PROTOCOL_PREFIX = getAppProtocolPrefix();
 const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
 const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
 const POST_LOGIN_REDIRECT_STORAGE_KEY = 'aglit_post_login_redirect_to';
+const PIPELINE_LOGIN_RETURN_COOKIE = 'aglit_pipeline_login_return';
 const REMOTE_LAUNCHED_QUERY_PARAM = 'remoteLaunched';
 const ALLOWED_LOCAL_POST_LOGIN_HOSTNAMES = LOCAL_DEV_APP_HOSTNAME ? [LOCAL_DEV_APP_HOSTNAME] : [];
 const normalizeConfiguredPostLoginRedirect = (value: string | null | undefined): string | null =>
@@ -214,6 +215,11 @@ const readStoredPostLoginRedirect = (): string | null => {
     return null;
   }
 
+  // OAuth returns to console.aglit.ai, while this login starts on aglit.ai.
+  // Bridge only the fixed pipeline destination, never a URL or session credential.
+  if (['aglit.ai','console.aglit.ai'].includes(window.location.hostname) && readCurrentOriginCookie(PIPELINE_LOGIN_RETURN_COOKIE) === '1') {
+    return 'https://pipeline.aglit.ai/pipeline';
+  }
   try {
     return normalizeConfiguredPostLoginRedirect(
       window.sessionStorage.getItem(POST_LOGIN_REDIRECT_STORAGE_KEY)
@@ -228,6 +234,10 @@ const writeStoredPostLoginRedirect = (value: string | null): void => {
     return;
   }
 
+  if (['aglit.ai','console.aglit.ai'].includes(window.location.hostname) && window.location.protocol === 'https:') {
+    const pipelineReturn = value && normalizeConfiguredPostLoginRedirect(value)?.startsWith('https://pipeline.aglit.ai/pipeline');
+    document.cookie = `${PIPELINE_LOGIN_RETURN_COOKIE}=${pipelineReturn ? '1' : ''}; Path=/; Domain=.aglit.ai; Secure; SameSite=Lax; Max-Age=${pipelineReturn ? 300 : 0}`;
+  }
   try {
     if (value) {
       window.sessionStorage.setItem(POST_LOGIN_REDIRECT_STORAGE_KEY, value);
