@@ -98,9 +98,9 @@ export function DownloadPage() {
         </Link>
         <h1 className="mt-10 text-4xl font-semibold">Download Aglit</h1>
         <p className="mt-4 text-lg">
-          Run Aglit on your own Mac. Guest setup requires your permission, and
-          Anywhere Access starts off. No account is required to download. Sign in
-          inside the app to set up your VM and access your devices.
+          Give your AI employee its own virtual machine. Download without an
+          account, then open Aglit and sign in to create your VM and access your
+          devices. Your employee works inside the VM.
         </p>
         <section
           className="mt-10 rounded-xl border border-slate-200 p-6"
@@ -140,10 +140,11 @@ export function DownloadPage() {
                 >
                   Download for Mac
                 </a>
-                <p className="mt-5">
-                  Open the downloaded disk image, then drag Aglit to
-                  Applications.
-                </p>
+                <ol className="mt-5 list-decimal space-y-2 pl-5">
+                  <li>Open the download and drag Aglit AI to Applications.</li>
+                  <li>Open Aglit AI from Applications and sign in.</li>
+                  <li>Follow setup to create your VM, then open it in Aglit.</li>
+                </ol>
                 <details className="mt-5">
                   <summary>Verify your download</summary>
                   <p className="mt-2 text-sm">SHA-256</p>
