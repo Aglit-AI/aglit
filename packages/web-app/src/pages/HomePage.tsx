@@ -235,7 +235,7 @@ const writeStoredPostLoginRedirect = (value: string | null): void => {
   }
 
   if (['aglit.ai','console.aglit.ai'].includes(window.location.hostname) && window.location.protocol === 'https:') {
-    const pipelineReturn = value && normalizeConfiguredPostLoginRedirect(value)?.startsWith('https://pipeline.aglit.ai/pipeline');
+    const pipelineReturn = normalizeConfiguredPostLoginRedirect(value) === 'https://pipeline.aglit.ai/pipeline';
     document.cookie = `${PIPELINE_LOGIN_RETURN_COOKIE}=${pipelineReturn ? '1' : ''}; Path=/; Domain=.aglit.ai; Secure; SameSite=Lax; Max-Age=${pipelineReturn ? 300 : 0}`;
   }
   try {
