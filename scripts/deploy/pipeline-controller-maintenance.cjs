@@ -1,0 +1,121 @@
+#!/usr/bin/env node
+'use strict';
+// Guest-local maintenance: preserve the immutable owner, publisher and serving generation.
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+const crypto = require('node:crypto'), {execFileSync} = require('node:child_process');
+const {digestPath} = require('./pipeline-artifacts.cjs');
+const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+const canonical = '/Applications/Aglit AI.app';
+const service = 'electron/runtime-generation-supervisor.js';
+function manifest(app) {
+  const roots = ['Contents/Resources/app.asar.unpacked', 'Contents/Resources/app']
+    .flatMap(relative => [path.join(app, relative), path.join(app, relative, 'dist-electron/desktop-app')])
+    .filter(root => fs.existsSync(path.join(root, 'build-info.json')) && fs.existsSync(path.join(root, service)));
+  if (roots.length !== 1) throw Error('Ambiguous controller runtime');
+  return {root: roots[0], info: JSON.parse(fs.readFileSync(path.join(roots[0], 'build-info.json')))};
+}
+function validate(input) {
+  const keys = ['mode','artifactDirectory','receiptSha256','deviceId','guestDns','physicalHost','identityFingerprint','ownerPid','activeGenerationId','loadedFingerprint','baselineRevision','controllerRevision','vmSlug'];
+  if (!input || Object.keys(input).length !== keys.length || Object.keys(input).some(key => !keys.includes(key))) throw Error('Unknown or missing maintenance input');
+  if (!['inspect','install'].includes(input.mode) || process.platform !== 'darwin') throw Error('Unsupported maintenance mode/platform');
+  for (const key of ['receiptSha256','identityFingerprint','loadedFingerprint']) if (!/^[a-f0-9]{64}$/.test(input[key])) throw Error('Invalid identity digest');
+  for (const key of ['baselineRevision','controllerRevision']) if (!/^[a-f0-9]{40}$/.test(input[key])) throw Error('Exact revision required');
+  if (!/^[a-f0-9]{16}$/.test(input.deviceId) || !Number.isSafeInteger(input.ownerPid) || input.ownerPid <= 0 || !/^[a-zA-Z0-9_-]+$/.test(input.activeGenerationId) || !/^[a-zA-Z0-9_-]+$/.test(input.vmSlug)) throw Error('Invalid target identity');
+  if (!path.isAbsolute(input.artifactDirectory) || /[\r\n]/.test(input.artifactDirectory)) throw Error('Absolute artifact path required');
+  const config = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.aglit-ai/pipeline/config.json')));
+  const target = config.devices?.[input.deviceId];
+  if (!target || target.guestDns !== input.guestDns || target.physicalHost !== input.physicalHost || target.transport !== 'local') throw Error('Registered guest binding mismatch');
+  const directory = fs.realpathSync(input.artifactDirectory);
+  const receiptBytes = fs.readFileSync(path.join(directory, 'receipt.json'));
+  if (hash(receiptBytes) !== input.receiptSha256) throw Error('Sealed receipt mismatch');
+  const receipt = JSON.parse(receiptBytes);
+  const app = path.join(directory, 'Aglit AI.app');
+  if (receipt.version !== 2 || receipt.kind !== 'controller-service' || receipt.sourceApp !== app || receipt.baselineRevision !== input.baselineRevision || receipt.controllerRevision !== input.controllerRevision || receipt.baselineFingerprint !== input.loadedFingerprint || receipt.service?.path !== service || !Array.isArray(receipt.retainedArtifacts)) throw Error('Controller receipt identity mismatch');
+  if (digestPath(app) !== receipt.digest) throw Error('Sealed app digest mismatch');
+  execFileSync('/usr/bin/codesign', ['--verify','--deep','--strict','--test-requirement','=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',app], {stdio:'pipe',timeout:30000});
+  const candidate = manifest(app);
+  if (candidate.info.fingerprint !== receipt.fingerprint || candidate.info.gitCommit !== input.baselineRevision) throw Error('Manifest mismatch');
+  const retained = candidate.info.files.filter(record => record.path !== service);
+  if (JSON.stringify(retained) !== JSON.stringify(receipt.retainedArtifacts)) throw Error('Retained manifest changed');
+  for (const record of [...retained, receipt.service]) {
+    if (!record || typeof record.path !== 'string' || path.isAbsolute(record.path) || record.path.split('/').some(part => !part || part === '..')) throw Error('Invalid manifest path');
+    const bytes = fs.readFileSync(path.join(candidate.root, record.path));
+    if (hash(bytes) !== record.sha256 || bytes.length !== record.bytes) throw Error('Runtime artifact mismatch');
+  }
+  return {receipt,app};
+}
+function runtimeIdentity(inventory) {
+  return JSON.stringify(inventory.generations.map(g => ({id:g.id,pid:g.pid,live:g.live,status:g.status,gitCommit:g.gitCommit})).sort((a,b)=>a.id.localeCompare(b.id)));
+}
+async function maintain(input) {
+  const artifact = validate(input); // All inputs and signatures checked before any side effect.
+  const userData = path.join(os.homedir(), 'Library/Application Support/Aglit AI');
+  const key = crypto.createPublicKey(fs.readFileSync(path.join(userData, 'app-rsa-key.pem'))).export({type:'spki',format:'der'});
+  if (hash(key) !== input.identityFingerprint) throw Error('Managed key binding changed');
+  const sdk = JSON.parse(fs.readFileSync(path.join(userData, 'ipc/sdk-ipc.json')));
+  const origin = new URL(sdk.httpBaseUrl);
+  if (origin.protocol !== 'http:' || !['localhost','127.0.0.1','[::1]'].includes(origin.hostname) || !sdk.token) throw Error('Authenticated loopback required');
+  const call = async (action, body) => {
+    const response = await fetch(new URL('/__aglit/deploy/'+action, origin), {method:body?'POST':'GET',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(body?90000:15000)});
+    if (!response.ok) throw Error('Native '+action+' refused: '+response.status);
+    return response.json();
+  };
+  const check = async () => {
+    const inventory = await call('inventory'), status = (await call('status')).supervisor;
+    if (inventory.deviceId !== input.deviceId || inventory.supervisorPid !== input.ownerPid || inventory.activeGenerationId !== input.activeGenerationId || inventory.untrackedRuntimeCount !== 0 || inventory.generations.some(g=>['starting','draining'].includes(g.status)) || status?.process?.pid !== input.ownerPid || status.process.buildInfo?.fingerprint !== input.loadedFingerprint || status.capabilities?.controllerServiceAdoptionVersion !== 1) throw Error('Owner is not eligible for preserving adoption');
+    if (!status.process.appPath?.startsWith('/Applications/.aglit-deploys/controllers/')) throw Error('Immutable controller owner required');
+    const loaded = manifest(status.process.appPath);
+    const retained = loaded.info.files.filter(record=>record.path!==service);
+    if (JSON.stringify(retained) !== JSON.stringify(artifact.receipt.retainedArtifacts)) throw Error('Loaded artifacts differ from sealed baseline');
+    const health = await call('canary/'+encodeURIComponent(input.activeGenerationId)+'/health');
+    if (health.success !== true || health.activeGenerationId !== input.activeGenerationId) throw Error('Serving health unavailable');
+    return {inventory,status};
+  };
+  const before = await check();
+  if (input.mode === 'inspect') return {success:true,mode:'inspect',deviceId:input.deviceId,ownerPid:input.ownerPid,activeGenerationId:input.activeGenerationId,controllerRevision:input.controllerRevision};
+  const deployRoot = path.join(os.homedir(), '.aglit-ai/deploy/aglit-ai');
+  const lease = JSON.parse(fs.readFileSync(path.join(deployRoot, '.deploy-locks/build.lease/owner.json')));
+  if (lease.pid !== Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID)) throw Error('Canonical heavy deploy lease required');
+  process.kill(lease.pid, 0);
+  let ancestor = process.pid;
+  for (let depth=0; depth<32 && ancestor>1 && ancestor!==lease.pid; depth++) {
+    ancestor = Number(execFileSync('/bin/ps',['-o','ppid=','-p',String(ancestor)],{encoding:'utf8',timeout:5000}).trim());
+  }
+  if (ancestor !== lease.pid) throw Error('Maintenance must run inside its lease owner');
+  const id = crypto.randomUUID(), lock = path.join(deployRoot, '.guest-deploy-lock-'+input.vmSlug);
+  fs.mkdirSync(lock); // Never reclaim unknown or expired device locks here.
+  fs.writeFileSync(path.join(lock,'deploy_id'),id,{flag:'wx'});
+  fs.writeFileSync(path.join(lock,'created_at'),String(Math.floor(Date.now()/1000)),{flag:'wx'});
+  const operation = path.join('/Applications/.aglit-deploys/controller-maintenance', id);
+  const staged = path.join(operation,'candidate.app'), previous = path.join(operation,'previous.app');
+  let installed = false, adoptionStarted = false;
+  try {
+    const fresh = await check();
+    if (runtimeIdentity(fresh.inventory) !== runtimeIdentity(before.inventory)) throw Error('Runtime changed before installation');
+    fs.mkdirSync(operation,{recursive:true,mode:0o700});
+    execFileSync('/usr/bin/ditto',[artifact.app,staged],{stdio:'pipe',timeout:90000});
+    if (digestPath(staged) !== artifact.receipt.digest) throw Error('Staged artifact mismatch');
+    execFileSync('/usr/bin/codesign',['--verify','--deep','--strict',staged],{stdio:'pipe',timeout:30000});
+    if (fs.lstatSync(canonical).isSymbolicLink()) throw Error('Canonical app must not be a symlink');
+    fs.renameSync(canonical,previous);
+    try {fs.renameSync(staged,canonical);installed=true;} catch(error) {fs.renameSync(previous,canonical);throw error;}
+    adoptionStarted = true;
+    const adopted = await call('restart-supervisor',{});
+    const after = await check();
+    if (adopted.success !== true || after.inventory.operationState !== 'idle' || runtimeIdentity(after.inventory) !== runtimeIdentity(before.inventory) || after.status.persistentPublisher?.pid !== before.status.persistentPublisher?.pid || after.status.cloudflareTunnel?.pid !== before.status.cloudflareTunnel?.pid) throw Error('Adoption continuity not verified; quarantine preserved');
+    const result = {success:true,mode:'install',deviceId:input.deviceId,ownerPid:input.ownerPid,activeGenerationId:input.activeGenerationId,controllerRevision:input.controllerRevision,receiptSha256:input.receiptSha256,operationState:'idle',runtimeContinuity:true,completedAt:new Date().toISOString()};
+    fs.writeFileSync(path.join(operation,'maintenance-receipt.json'),JSON.stringify(result,null,2),{flag:'wx',mode:0o600});
+    return result;
+  } catch(error) {
+    // A POST timeout may mean adoption completed. Never overwrite its candidate blindly.
+    if (installed && !adoptionStarted) {fs.renameSync(canonical,staged);fs.renameSync(previous,canonical);}
+    throw error;
+  } finally {
+    if (fs.readFileSync(path.join(lock,'deploy_id'),'utf8') === id) fs.rmSync(lock,{recursive:true});
+  }
+}
+module.exports = {maintain};
+if (require.main === module) {
+  if (process.argv.length !== 3) {console.error('Usage: pipeline-controller-maintenance.cjs input.json');process.exitCode=2;}
+  else maintain(JSON.parse(fs.readFileSync(process.argv[2]))).then(result=>console.log(JSON.stringify(result))).catch(error=>{console.error(error.message);process.exitCode=1;});
+}
