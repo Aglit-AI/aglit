@@ -341,3 +341,15 @@ existing Windows ZIP passed the corrected inspection. Final packaging also
 verifies every explicit CommonJS sibling required by the standalone SQLite worker,
 including its capacity reader, before signing. These checks are packaging evidence,
 not successful device acceptance.
+
+Joe's official ISO completed its published SHA-256 check. The new disk image
+application and guest EFI boot-file creation succeeded. `Joe-Windows-VM` booted
+on the original host and PowerShell Direct reported `JOE-VM`, user `aglit`, and
+Windows 11 Enterprise Evaluation. Its interactive login and heartbeat are ready;
+cached setup answer files and the temporary Winlogon password copy are absent.
+This evaluation OS is validation media, not proof of a permanent Windows license.
+The host runtime reported zero session pins before migration; its original
+profile remains preserved. The registry change selects this VM on the same Joe
+DNS and device ID without changing keys or access fields. Runtime adoption,
+installer activation, model/browser/capture acceptance and reboot continuity are
+still required. Automatic VM startup remains disabled until acceptance.
