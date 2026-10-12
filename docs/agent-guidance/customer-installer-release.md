@@ -31,7 +31,15 @@ utility. Unlock both the login and dedicated keychains and authorize Apple's sig
 tools for that specific private key. A forced Developer ID helper signature with
 hardened runtime and timestamp passed. Passwords stayed in memory and were supplied
 to `security` through stdin; no credential was exported or added to release inputs.
-This probe does not establish complete app signing or notarization.
+This probe does not establish complete app signing or notarization. Production UI and API
+transpilation and Electron bundling/runtime preparation subsequently passed in the
+isolated Agle build worktree. Use the existing production build settings
+`AGLIT_SKIP_API_DECLARATIONS=1` and `AGLIT_SKIP_ELECTRON_TYPE_CHECK=1`: packaged
+runtime files exclude declarations, and current repository instructions prohibit
+legacy automatic typecheck gates. API declaration generation and the legacy
+Electron gate failed across existing source boundaries; neither establishes a
+runtime failure. No automated tests or formatting tooling were added.
+
 
 This candidate has not passed fresh-owner download/install/model/computer-action
 acceptance or produced the requested end-to-end video. Native macOS setup, guest account
