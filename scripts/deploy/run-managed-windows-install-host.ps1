@@ -70,6 +70,7 @@ if ($useFullAppBundle -and ($useUnpackedRuntimeOnly -or $RepairPackageSource -or
 }
 
 $requiredValues = @{
+  ConfigPath = $ConfigPath
   InstallScriptPath = $InstallScriptPath
   VmName = $VmName
   HostSource = $HostSource
@@ -257,7 +258,7 @@ $argList = @(
   '-ChromeExtensionSource', $ChromeExtensionSource,
   '-ExpectedChromeExtensionVersion', $ExpectedChromeExtensionVersion,
   '-GuestUser', $GuestUser,
-  '-GuestPassword', $GuestPassword
+  '-ManagedInstallConfigPath', $ConfigPath
 )
 if (-not [string]::IsNullOrWhiteSpace($RepairPackageSource) -and (Test-Path -LiteralPath $RepairPackageSource)) {
   $argList += @('-RepairPackageSource', $RepairPackageSource)
@@ -272,12 +273,7 @@ if (-not [string]::IsNullOrWhiteSpace($ManagedWorkspaceIds)) {
   $argList += @('-ManagedWorkspaceIds', $ManagedWorkspaceIds)
 }
 $argList += @('-EmailTaskTriggersEnabled', $EmailTaskTriggersEnabled)
-if (-not [string]::IsNullOrWhiteSpace($ManagedDevicePrivateKeyBase64)) {
-  $argList += @('-ManagedDevicePrivateKeyBase64', $ManagedDevicePrivateKeyBase64)
-}
-if (-not [string]::IsNullOrWhiteSpace($ManagedDeviceAccountsBase64)) {
-  $argList += @('-ManagedDeviceAccountsBase64', $ManagedDeviceAccountsBase64)
-}
+
 if (
   (-not [string]::IsNullOrWhiteSpace($ConfigPath)) -and
   (

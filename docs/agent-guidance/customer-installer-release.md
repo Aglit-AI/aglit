@@ -403,3 +403,21 @@ operator checkout. Set AGLIT_MANAGED_DEVICE_IDENTITY_ROOT to that existing store
 do not generate or commit a replacement identity. Protected guest autologon also
 passed an actual VM reboot on October 12 at 01:25 UTC, with interactive aglit login
 and no plaintext Winlogon password value.
+
+
+### Final corrected 5.0.83 packages (October 12 UTC)
+
+Runtime source `2fc2f165540e82dd4ae2a64094ccc7f034e44fe7` includes the actual Chrome extension resource at `1.2.67.144`, and the SQLite CJS worker closure. These packages supersede the earlier 662/432 candidates. Apple accepted app and DMG notarization; existing Developer ID signing was reused. Windows remains explicitly unsigned by Allen’s choice.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Mac DMG | `bf112cbd628acb0ec8ac7cbec6d63a47e9475a9dfe84142cce90fdde3660181f` |
+| Mac standard ZIP | `c8456a338a152d49394ed07890fad04b5c8204ff6b7c7fc4549b6c95f8ffe4bc` |
+| Windows standard ZIP | `e982ae2d2705a145dbad0a13ef58c35d236edc93c79128d979416e4a87aa3f03` |
+| Windows NSIS EXE | `983788cae52c54cec418ff7f37e5463396159010f7bc993005d5fe38de5d3f1e` |
+
+ASAR admission found no private credential state in either package (Mac 53,861 entries; Windows 53,978). ZIP admission also rejects environment files, authentication stores and private keys without printing contents. The one-file Windows transfer used a temporary Tailscale-only peer/token restricted endpoint; its exact process count was verified zero afterward.
+
+Deployment-only hardening removes VM-password defaults and keeps guest passwords, device private keys and account envelopes out of host installer process arguments. The child reads a restricted temporary configuration; post-install probes read the same file without embedding credentials in commands, and the deploy exit trap removes it. The guest consumes and removes its secret payload immediately. Existing credentials are supplied through protected configuration/environment, never committed. Windows native parsing passed for the installer, host runner and guest probe. This does not claim secrets are inaccessible to machine administrators.
+
+Final device promotion and visible Console acceptance are still pending; package completion alone is not installed product acceptance.

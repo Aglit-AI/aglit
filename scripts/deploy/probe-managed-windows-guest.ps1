@@ -3,7 +3,8 @@ param(
   [switch]$ResolveCredentialOnly,
   [string]$VmName = 'Aglit-Windows-VM',
   [string]$GuestUser = 'aglit',
-  [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD'
+  [Parameter(Mandatory = $true)]
+  [string]$GuestPassword
 )
 
 $ErrorActionPreference = 'Stop'

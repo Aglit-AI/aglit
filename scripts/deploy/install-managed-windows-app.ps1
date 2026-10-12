@@ -9,7 +9,8 @@ param(
   [string]$ExpectedChromeExtensionVersion,
   [string]$RepairPackageSource = '',
   [string]$GuestUser = 'aglit',
-  [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD',
+  [string]$GuestPassword = '',
+  [string]$ManagedInstallConfigPath = '',
   [string]$ExpectedRuntimeUser = 'User',
   [string]$ManagedDeviceId = '',
   [string]$ManagedDeviceName = '',
@@ -31,6 +32,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Secret fields travel in the restricted configuration file, never child argv.
+if ($ManagedInstallConfigPath) {
+  $managedConfig = Get-Content -LiteralPath $ManagedInstallConfigPath -Raw | ConvertFrom-Json
+  $GuestPassword = [string]$managedConfig.guestPassword
+  $ManagedDevicePrivateKeyBase64 = [string]$managedConfig.managedDevicePrivateKeyBase64
+  $ManagedDeviceAccountsBase64 = [string]$managedConfig.managedDeviceAccountsBase64
+}
+if ([string]::IsNullOrWhiteSpace($GuestPassword)) { throw 'Missing protected guest credential.' }
+
 if ($FullAppBundle -and ($UnpackedRuntimeOnly -or $FullAppReceiptSha256 -cnotmatch '^[a-f0-9]{64}$' -or $RepairPackageSource)) { throw 'FullAppBundle requires its exact receipt hash, no runtime-only mode and no repair payload.' }
 $script:ManagedInstallStartedAt = Get-Date
 
@@ -952,8 +962,12 @@ try {
   $guestInstallScriptBlock = {
   param($payloadPath)
 
-  $payloadJson = Get-Content -LiteralPath $payloadPath -Raw -Encoding UTF8
-  $payload = $payloadJson | ConvertFrom-Json
+  try {
+    $payloadJson = Get-Content -LiteralPath $payloadPath -Raw -Encoding UTF8
+    $payload = $payloadJson | ConvertFrom-Json
+  } finally {
+    Remove-Item -LiteralPath $payloadPath -Force -ErrorAction Stop
+  }
   $exePath = [string]$payload.exePath
   $tempPath = [string]$payload.tempPath
   $chromeExtensionPath = [string]$payload.chromeExtensionPath
