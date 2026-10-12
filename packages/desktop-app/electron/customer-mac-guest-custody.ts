@@ -137,12 +137,12 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     try { return (await execute(executable, args, { timeout, maxBuffer: 65536, encoding: 'utf8' })).stdout.trim(); }
     catch { throw new Error(`Customer setup command failed: ${path.basename(executable)}`); }
   }
-  private async verifyPublisher() {
+  private async verifyPublisher(force = false) {
     const bundle = this.deps.appBundle;
     if (!path.isAbsolute(bundle) || !bundle.endsWith('.app')) throw new Error('Installed signed app required');
     const currentDigest = await this.digest(path.join(bundle, 'Contents/Resources/app.asar'));
     if (this.installedDigest && currentDigest !== this.installedDigest) throw new Error('Installed app changed; restart setup');
-    if (Date.now() - this.publisherCheckedAt < 5000) return;
+    if (!force && Date.now() - this.publisherCheckedAt < 5000) return;
     await this.command('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R',
       `anchor apple generic and certificate leaf[subject.OU] = "${team}"`, bundle]);
     await this.command('/usr/sbin/spctl', ['--assess', '--type', 'execute', bundle]);
@@ -153,14 +153,14 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     this.installedDigest = digest; this.publisherCheckedAt = Date.now();
   }
   private async appArtifact() {
-    await this.verifyPublisher();
+    await this.verifyPublisher(true);
     await this.privateDirectory(this.root);
     if (!this.artifact) {
       const directory = await fs.promises.mkdtemp(path.join(this.root, 'publisher-'));
       const file = path.join(directory, 'Aglit.zip');
       await this.command('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', this.deps.appBundle, file], 180000);
       await fs.promises.chmod(file, 0o600);
-      await this.verifyPublisher();
+      await this.verifyPublisher(true);
       this.artifact = { file, sha256: await this.digest(file, true) };
     }
     if (await this.digest(this.artifact.file, true) !== this.artifact.sha256) throw new Error('Publisher archive changed');
@@ -180,7 +180,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       const host = await readNativePhysicalHostBinding(this.deps.profile);
       const live = () => this.scope(owner, host);
       this.activeScope = live;
-      await this.verifyPublisher();
+      await this.verifyPublisher(true);
       await this.command(await this.tartExecutable(), ['--version']);
       const decision = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Create VM'], defaultId: 0, cancelId: 0,
         message: 'Create a fresh macOS virtual machine?', detail: `Download Apple's latest supported macOS restore image and create ${vmId} on this Mac. Existing VMs and employee profiles will not be copied or replaced. macOS setup and Remote Login must then be completed inside the new VM.` });
@@ -189,6 +189,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       await this.privateDirectory(this.root);
       const directory = await fs.promises.mkdtemp(path.join(this.root, 'restore-'));
       try {
+        await this.verifyPublisher(true);
         const helper = path.join(this.deps.appBundle, 'Contents/Resources/customer-restore-image');
         const url = new URL(await this.command(helper, [], 60000));
         if (url.protocol !== 'https:' || url.username || url.password || url.port ||
@@ -206,6 +207,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
           callback(null, chunk);
         } }), fs.createWriteStream(file, { flags: 'wx', mode: 0o600 }), { signal: this.cancellation.signal });
         await live();
+        await this.verifyPublisher(true);
         if (await this.command(helper, [file], 60000) !== 'supported-apple-restore')
           throw new Error('Apple restore image is incompatible with this Mac');
         const journal = new CustomerGuestRestoreJournal(this.deps.storage, owner, host, live);
@@ -346,16 +348,19 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   }
   async confirmActivation(enrollment: NativeCustomerGuestEnrollment) {
     await this.assertLive(enrollment);
+    await this.verifyPublisher(true);
     const result = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Start Aglit in VM'], defaultId: 0, cancelId: 0,
       message: 'Activate Aglit inside your VM?', detail: `Install the verified shared Aglit app into ${enrollment.options.vmId} and start its local service. Provider credentials stay in protected local storage. Anywhere Access stays off. This grants no control of your physical Mac.` });
     await this.assertLive(enrollment);
+    await this.verifyPublisher(true);
     return result.response === 1;
   }
   onRevoked(enrollment: NativeCustomerGuestEnrollment, revoke: () => void) {
     const subscription = { enrollment, revoke }; this.subscriptions.add(subscription);
     return () => { this.subscriptions.delete(subscription); };
   }
-  install(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string, signal: AbortSignal) {
+  async install(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string, signal: AbortSignal) {
+    await this.verifyPublisher(true);
     return installCustomerGuestApp(enrollment.options.vmId, enrollment.artifact, enrollment.publisherTeamId, ssh, destination,
       () => this.assertLive(enrollment), signal, enrollment.options.guestApiPort);
   }
