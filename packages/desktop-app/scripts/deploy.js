@@ -6076,6 +6076,7 @@ function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
   // Older controllers attest helpers at this root. Include it before signing;
   // adding it only in the guest invalidates the deployer-sealed resource closure.
   synchronizeManagedMacCompatibilityBin(sealedApp);
+  assertManagedMacBundleStorageWorkerStarts(sealedApp);
   if (!signManagedMacBundleForTcc(sealedApp, { preferOuterOnly: true })) {
     fs.rmSync(sealedApp, { recursive: true, force: true });
     return null;
@@ -6135,6 +6136,8 @@ async function prepareManagedMacFastPayload({
       'sqlite-task-discovery-index.cjs',
       'sqlite-storage-revisions.cjs',
       'sqlite-email-routing-index.cjs',
+      'sqlite-task-capacity-reader.cjs',
+      'sqlite-storage-diagnostics.cjs',
     ];
     const hasSqliteRuntime = () =>
       sqliteRuntimeFiles.every(filename =>
