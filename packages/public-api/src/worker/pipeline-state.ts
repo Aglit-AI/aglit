@@ -4,7 +4,7 @@ import { PipelinePolicies, parseControl, PipelinePolicyConflict } from './pipeli
 import { pipelineFlows } from './pipeline-catalog';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import { pipelineTargets } from './pipeline-targets';
-import { parseInventory, parseObservation, parseMaintenanceRequest, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineJob } from './pipeline-contract';
+import { parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCompletion, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineJob } from './pipeline-contract';
 export type PipelineEnv = {
   PIPELINE_STATE?: import('@cloudflare/workers-types').DurableObjectNamespace;
   PIPELINE_INGRESS_TOKEN?: string; PIPELINE_GITHUB_TOKEN?: string; PIPELINE_RUNNER_TOKEN?: string; PIPELINE_BUILD_TOKEN?: string;
@@ -26,6 +26,7 @@ export class PipelineState {
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS jobs_state_created ON jobs(state, created_at);
       CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created_at DESC);
+      CREATE INDEX IF NOT EXISTS jobs_workflow ON jobs(json_extract(data, '$.workflowForDeploy'));
       CREATE TABLE IF NOT EXISTS inventory (device_id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS observations (device_id TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS health_failures (device_id TEXT PRIMARY KEY, generation_id TEXT NOT NULL, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL);`);
@@ -45,6 +46,31 @@ export class PipelineState {
   private inventory(id: string): PipelineInventory | undefined {
     const row = [...this.ctx.storage.sql.exec<{ data: string }>('SELECT data FROM inventory WHERE device_id = ?', id)][0];
     return row ? JSON.parse(row.data) : undefined;
+  }
+  private workflows(job:PipelineJob):PipelineJob[] {
+    return [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.workflowForDeploy') = ? ORDER BY created_at LIMIT 40",job.id)].map(r=>JSON.parse(r.data) as PipelineJob).filter(j=>j.workflowForDeploy===job.id);
+  }
+  private workflowBlocking(job:PipelineJob):string|null {
+    if(job.workflowForDeploy){const parent=this.read(job.workflowForDeploy);if(!parent||parent.state!=='queued')return 'Deployment is no longer waiting for this workflow';const channel=parent.action==='canary'?'canary':'production';if(!this.policies.read('desktop',channel).deployEnabled)return 'Deploys disabled for this transition';return null;}
+    if(!['canary','promote'].includes(job.action))return null;
+    const required=this.workflows(job);
+    if(required.length!==job.deviceIds.length*2)return 'Automatic workflows have not been prepared';
+    for(const step of required){
+      if(job.workflowBypasses?.some(b=>b.workflowId===step.id))continue;
+      if(step.state==='failed'||step.maintenanceCompletion&&Object.values(step.maintenanceCompletion).some(c=>c.state==='failed'))return 'Workflow failed: '+step.action+' · '+step.deviceIds.join(', ');
+      if(step.state!=='succeeded'||step.action==='maintenance'&&!step.deviceIds.every(id=>step.maintenanceCompletion?.[id]?.state==='succeeded'))return 'Waiting for workflow: '+step.action;
+    }
+    return null;
+  }
+  private prepareWorkflows(job:PipelineJob){
+    if(!['canary','promote'].includes(job.action)||this.workflows(job).length||!this.policies.read('desktop',job.action==='canary'?'canary':'production').deployEnabled)return;
+    if(this.active().length+job.deviceIds.length*2>20)throw new Conflict('Workflow queue is full');
+    const channel=job.action==='canary'?'canary':'production';
+    Object.assign(job,{workflowPolicyRevision:this.policies.read('desktop',channel).revision});this.save(job);
+    for(const deviceId of job.deviceIds)for(const action of ['maintenance','sanity'] as const){
+      const command:PipelineCommand={action,requestId:'workflow-'+job.id+'-'+deviceId+'-'+action,channel,deviceId};
+      const child:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor:job.actor,deviceIds:[deviceId],createdAt:Date.now(),updatedAt:Date.now(),state:'queued',workflowForDeploy:job.id};this.save(child);
+    }
   }
   private considerHealthRollback(current:PipelineInventory) {
     const health=current.health;
@@ -146,6 +172,7 @@ export class PipelineState {
       const job: PipelineJob & { command: PipelineCommand } = { ...command, command, id: crypto.randomUUID(), actor,
         deviceIds, sha, receiptDigest: 'releaseId' in command ? this.read(command.releaseId)?.build?.receiptDigest : undefined, createdAt: Date.now(), updatedAt: Date.now(), state: command.action === 'build' && this.env.PIPELINE_GITHUB_TOKEN ? 'dispatching' : 'queued' };
       this.save(job);
+      this.prepareWorkflows(job);
       return { job, created:true };
     };
     return inTransaction ? apply() : this.ctx.storage.transactionSync(apply);
@@ -167,7 +194,7 @@ export class PipelineState {
       const { operation, body, actor } = await request.json() as { operation: string; body: unknown; actor?: string };
       if (['command','control'].includes(operation) && !isPipelineOperator(actor)) throw new Error('Verified pipeline operator required');
       if (operation === 'snapshot') {
-        const jobs = [...this.ctx.storage.sql.exec<{ data: string }>('SELECT data FROM jobs ORDER BY created_at DESC LIMIT 50')].map(row => {const {lease,leaseExpiresAt,command,...job}=JSON.parse(row.data);return {...job,...(['queued','running'].includes(job.state)?{blockingReason:this.policies.blocking(job)??undefined}:{})};});
+        const jobs = [...this.ctx.storage.sql.exec<{ data: string }>('SELECT data FROM jobs ORDER BY created_at DESC LIMIT 50')].map(row => {const {lease,leaseExpiresAt,command,...job}=JSON.parse(row.data);return {...job,...(['queued','running'].includes(job.state)?{blockingReason:this.policies.blocking(job)??this.workflowBlocking(job)??undefined}:{})};});
         return Response.json({ flows: pipelineFlows, policies:this.policies.all(), teams: pipelineTargets(), jobs, observations:[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM observations LIMIT 20')].map(r=>JSON.parse(r.data)), inventory: pipelineTargets().flatMap(t => t.devices.map(d => this.inventory(d.deviceId) ?? { deviceId: d.deviceId, observedAt: null, liveRuntimeCount: null })), localCanaryUrl: 'https://console.aglit.app' });
       }
       if(operation==='source') {
@@ -175,7 +202,16 @@ export class PipelineState {
         if(!source||Date.now()-source.checkedAt>180000)return Response.json({error:'GitHub source observation is unavailable or stale'}, {status:503});
         return Response.json(source);
       }
-      if(operation==='control'){const control=parseControl(body);return Response.json(this.policies.update(control,control.action==='complete-step'?this.read(control.releaseId):undefined,actor!));}
+      if(operation==='control'){
+        const control=parseControl(body);
+        if(control.action==='bypass-workflow')return this.ctx.storage.transactionSync(()=>{
+          const job=this.read(control.deploymentId),step=this.read(control.workflowId),policy=this.policies.read('desktop',control.channel);
+          if(!job||job.state!=='queued'||job.action!==(control.channel==='canary'?'canary':'promote')||job.workflowPolicyRevision!==control.expectedRevision||policy.revision!==control.expectedRevision||!step||step.workflowForDeploy!==job.id||!(step.state==='failed'||Object.values(step.maintenanceCompletion??{}).some(c=>c.state==='failed')))throw new Conflict('Refresh the exact failed workflow before bypassing');
+          if(!job.workflowBypasses?.some(b=>b.workflowId===step.id)){Object.assign(job,{workflowBypasses:[...(job.workflowBypasses??[]),{workflowId:step.id,actor:actor!,reason:control.reason.trim(),createdAt:Date.now()}]});this.save(job);}
+          return Response.json({job});
+        });
+        return Response.json(this.policies.update(control,control.action==='complete-step'?this.read(control.releaseId):undefined,actor!));
+      }
       if (operation === 'command') {
         const command = body as PipelineCommand;
         if (command.action !== 'build' && !this.env.PIPELINE_RUNNER_TOKEN) throw new Conflict('Device runner credential is not configured');
@@ -208,6 +244,17 @@ export class PipelineState {
         if(observations.some(r=>r.status==='available'&&!parsed.some(i=>i.deviceId===r.deviceId))||observations.some(r=>r.status!=='available'&&parsed.some(i=>i.deviceId===r.deviceId)))throw Error('Inconsistent observation');
         this.ctx.storage.transactionSync(()=>{for(const r of parsed){if((this.inventory(r.deviceId)?.observedAt??0)>r.observedAt)continue;this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data',r.deviceId,JSON.stringify(r));}for(const r of observations)this.ctx.storage.sql.exec('INSERT INTO observations VALUES (?,?,?) ON CONFLICT(device_id) DO UPDATE SET checked_at=excluded.checked_at,data=excluded.data WHERE excluded.checked_at>=observations.checked_at',r.deviceId,r.checkedAt,JSON.stringify(r));for(const r of parsed)if(this.inventory(r.deviceId)?.observedAt===r.observedAt)this.considerHealthRollback(r);});return Response.json({observed:true});
       }
+      if(operation==='runner'&&(body as {action?:string}).action==='maintenance-pending'){
+        strictObject(body,['action']);const jobs=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state='succeeded' AND json_extract(data, '$.action')='maintenance' ORDER BY created_at DESC LIMIT 100")].map(r=>JSON.parse(r.data) as PipelineJob).filter(j=>j.maintenance&&j.deviceIds.some(id=>!j.maintenanceCompletion?.[id]||j.maintenanceCompletion[id].state==='pending')).slice(0,20).map(j=>({id:j.id,deviceIds:j.deviceIds,maintenance:j.maintenance}));return Response.json({jobs});
+      }
+      if(operation==='runner'&&(body as {action?:string}).action==='maintenance-observe'){
+        strictObject(body,['action','jobId','completions']);const input=body as {jobId:string;completions:unknown[]};
+        if(typeof input.jobId!=='string'||!idPattern.test(input.jobId)||!Array.isArray(input.completions)||input.completions.length>20)throw Error('Invalid maintenance observation');
+        const job=this.read(input.jobId);if(!job||job.action!=='maintenance'||job.state!=='succeeded'||!job.maintenance)throw new Conflict('Confirmed cleanup task launch required');
+        const completions=input.completions.map(parseMaintenanceCompletion);
+        if(new Set(completions.map(c=>c.deviceId)).size!==completions.length||completions.some(c=>job.maintenance?.[c.deviceId]?.taskId!==c.taskId||job.maintenance?.[c.deviceId]?.runId!==c.runId||c.checkedAt<job.createdAt))throw Error('Cleanup completion receipt mismatch');
+        this.ctx.storage.transactionSync(()=>{for(const c of completions){const old=job.maintenanceCompletion?.[c.deviceId];if(old&&old.checkedAt>=c.checkedAt)continue;if(old&&old.state!=='pending'&&c.state!==old.state)throw new Conflict('Terminal cleanup outcome cannot be overwritten');job.maintenanceCompletion={...(job.maintenanceCompletion??{}),[c.deviceId]:c};}this.save(job);});return Response.json({observed:true});
+      }
       strictObject(body, ['action', 'jobId', 'lease', 'success', 'error', 'results', 'build', 'reconciliation', 'maintenance']);
       if (operation === 'build-runner' && body.action === 'claim') throw new Conflict('Build credential cannot claim device commands');
       if (operation === 'runner' && body.action === 'claim-build') throw new Conflict('Use the separate build credential');
@@ -223,7 +270,7 @@ export class PipelineState {
             if (!job || job.action !== 'build' || !['queued','dispatching'].includes(job.state)) throw new Conflict('Build job is not claimable');
           }else if(!this.env.PIPELINE_GITHUB_TOKEN)job=this.active().find(j=>j.action==='build'&&j.state==='queued');
           else throw new Conflict('GitHub workflow builds require an exact job ID');
-        } else job = this.active().filter(j => j.state === 'queued' && j.action !== 'build' && !this.policies.blocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];
+        } else {for(const queued of this.active().filter(j=>j.state==='queued'&&['canary','promote'].includes(j.action)))this.ctx.storage.transactionSync(()=>this.prepareWorkflows(queued));job = this.active().filter(j => j.state === 'queued' && j.action !== 'build' && !this.policies.blocking(j)&&!this.workflowBlocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];}
         if (!job) return Response.json({ job: null });
         job.state = 'running'; job.lease = crypto.randomUUID(); job.leaseExpiresAt = Date.now() + 90_000; this.save(job);
         return Response.json({ job });
@@ -235,7 +282,7 @@ export class PipelineState {
       if (operation === 'runner' && job?.action === 'build') throw new Conflict('Device credential cannot complete builds');
       if (body.action==='complete' && job?.action==='reconcile' && job.state==='succeeded' && job.lease===body.lease && job.reconciliation) return Response.json({job,reconciliation:job.reconciliation,replayed:true});
       if (!job || job.state !== 'running' || job.lease !== body.lease || (job.leaseExpiresAt ?? 0) < Date.now()) throw new Conflict('Stale runner lease');
-      if(body.action==='authorize'){const blocked=this.policies.blocking(job);if(blocked)throw new Conflict(blocked);}
+      if(body.action==='authorize'){const blocked=this.policies.blocking(job)??this.workflowBlocking(job);if(blocked)throw new Conflict(blocked);}
       if (body.action !== 'complete') { job.leaseExpiresAt = Date.now() + 90_000; this.save(job); return Response.json({ authorized: true }); }
       if(job.action==='reconcile' && body.success===false){
         if(typeof body.error!=='string'||body.error.length>500)throw Error('Invalid reconciliation failure');
@@ -298,6 +345,7 @@ export class PipelineState {
       const parsed = results.map(parseInventory);
       if (new Set(parsed.map(r => r.deviceId)).size !== parsed.length || parsed.some(r => !job.deviceIds.includes(r.deviceId))) throw new Error('Unexpected result device');
       if (body.success && ['canary','promote','inventory','rollback','sanity','permission-reset'].includes(job.action) && !job.deviceIds.every(id => parsed.some(r => r.deviceId === id))) throw new Conflict('All target results are required');
+      if(body.success&&job.action==='sanity'&&parsed.some(r=>r.health?.state!=='healthy'||r.health.activeGenerationId!==r.activeGenerationId))throw new Conflict('Fresh app health required for sanity success');
       if (body.success && ['canary','promote'].includes(job.action) && parsed.some(r => !r.generations.some(g => g.id === r.activeGenerationId && g.live && g.gitCommit === job.sha))) throw new Conflict('Serving revision does not match candidate');
       if (body.success && job.action === 'rollback' && parsed.some(r => r.activeGenerationId !== job.generationId || !r.generations.some(g => g.id === job.generationId && g.live) || job.force && r.generations.some(g => g.id === job.expectedActiveGenerationId && g.live))) throw new Conflict('Rollback outcome is not verified');
       return this.ctx.storage.transactionSync(()=>{

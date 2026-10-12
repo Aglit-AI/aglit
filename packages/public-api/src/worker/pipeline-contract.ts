@@ -14,6 +14,12 @@ export function parseObservation(value: unknown): PipelineObservation {
     (value.status==='available'?value.reason!=='none':value.status==='not-configured'?value.reason!=='collector-not-configured':['none','collector-not-configured'].includes(String(value.reason))))throw Error('Invalid observation');
   return value as PipelineObservation;
 }
+export function parseMaintenanceCompletion(value:unknown):components['schemas']['PipelineMaintenanceCompletion'] {
+  strictObject(value,['deviceId','taskId','runId','checkedAt','state','reason','diskFreeBytes','minimumFreeBytes']);
+  if(typeof value.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(value.deviceId)||[value.taskId,value.runId].some(v=>typeof v!=='string'||!idPattern.test(v))||!Number.isSafeInteger(value.checkedAt)||Math.abs(Date.now()-Number(value.checkedAt))>120000||value.minimumFreeBytes!==50e9||value.diskFreeBytes!==null&&(!Number.isSafeInteger(value.diskFreeBytes)||Number(value.diskFreeBytes)<0)||!['pending','succeeded','failed'].includes(String(value.state))||!['none','running','approval-required','task-failed','cancelled','disk-below-minimum','capacity-unavailable'].includes(String(value.reason)))throw Error('Invalid cleanup completion');
+  if(value.state==='succeeded'&&(value.reason!=='none'||value.diskFreeBytes===null||Number(value.diskFreeBytes)<50e9)||value.state==='pending'&&!['running','approval-required'].includes(String(value.reason))||value.state==='failed'&&!['task-failed','cancelled','disk-below-minimum','capacity-unavailable'].includes(String(value.reason)))throw Error('Unverified cleanup outcome');
+  return value as components['schemas']['PipelineMaintenanceCompletion'];
+}
 export const idPattern = /^[A-Za-z0-9._-]{1,128}$/;
 export function parseDeviceHealth(value:unknown):components['schemas']['PipelineDeviceHealth'] {
   strictObject(value,['checkedAt','supervisorReachable','guardedRollback','supervisorPid','activeGenerationId','generationId','healthCheckedAt','mainHealthy','remoteHealthy','state','reason']);

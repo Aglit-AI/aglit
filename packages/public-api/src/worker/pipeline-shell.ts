@@ -44,7 +44,10 @@ function browser() {
       for(const channel of ['canary','production'] as const){
         const policy=data.policies?.find(p=>p.flowId===flow.id&&p.channel===channel)||{flowId:flow.id,channel,revision:0,deployEnabled:false,rollbackEnabled:false,autoRollbackEnabled:false,steps:[],approvals:[]};
         const arrow=button('→',async()=>editTransition(policy,releases,data.teams.find(t=>t.channel===channel)!.devices));arrow.className='arrow '+(policy.deployEnabled?'enabled':'');arrow.setAttribute('aria-label',(channel==='canary'?'Source to Staging':'Staging to Production')+' transition — '+(policy.deployEnabled?'enabled':'disabled'));arrow.title='Enable / disable deploys and rollbacks';const connector=element('div',undefined,'connector');append(connector,arrow,element('small',policy.deployEnabled?'Enabled':'Disabled'));append(stages,connector);
-        const stage=element('div',undefined,'stage '+(channel==='production'?'production':''));const stageHeading=element('div',undefined,'stage-heading');append(stageHeading,element('h3',channel==='canary'?'Staging':'Production'),element('small',policy.deployEnabled?'Deploys enabled':'Deploys disabled'));append(stage,stageHeading);const cards=element('div',undefined,'resources');append(stage,cards);const stageColumn=element('div',undefined,'stage-column '+(channel==='production'?'production':''));append(stageColumn,stage);append(stages,stageColumn);
+        const stage=element('div',undefined,'stage '+(channel==='production'?'production':''));const stageHeading=element('div',undefined,'stage-heading');append(stageHeading,element('h3',channel==='canary'?'Staging':'Production'),element('small',policy.deployEnabled?'Deploys enabled':'Deploys disabled'));const deployment=data.jobs.find(j=>j.action===(channel==='canary'?'canary':'promote'));
+        const failedWorkflow=deployment&&data.jobs.some(j=>j.workflowForDeploy===deployment.id&&!deployment.workflowBypasses?.some(b=>b.workflowId===j.id)&&(j.state==='failed'||Object.values(j.maintenanceCompletion??{}).some(c=>c.state==='failed')));
+        if(failedWorkflow)append(stageHeading,element('span','Workflow failed','status failed'));
+        append(stage,stageHeading);const cards=element('div',undefined,'resources');append(stage,cards);const stageColumn=element('div',undefined,'stage-column '+(channel==='production'?'production':''));append(stageColumn,stage);append(stages,stageColumn);
         for(const resource of flow.resources.filter(r=>r.stage===channel)){
           const card=element('article',undefined,'resource');append(cards,card);const top=element('div',undefined,'resource-top');append(top,element('h3',resource.name),element('span',resource.integration==='pending'?'Not connected':resource.integration==='local'?'Local':'No executions','status'));append(card,top,element('small',resource.provider));
           if(resource.url){const link=element('a',resource.url.replace('https://','')) as HTMLAnchorElement;link.href=resource.url;link.target='_blank';link.rel='noopener';const paragraph=element('p');append(paragraph,link);append(card,paragraph);}
@@ -53,7 +56,7 @@ function browser() {
             top.querySelector('.status')!.textContent=team.devices.length+' devices';
             const stageJob=data.jobs.find(j=>j.action===(channel==='canary'?'canary':'promote'));
             if(stageJob?.blockingReason)append(card,element('p',stageJob.blockingReason,'gates'));
-            if(stageJob){const badge=top.querySelector('.status')!;badge.textContent=stageJob.state;badge.className='status '+(stageJob.state==='succeeded'?'good':stageJob.state==='failed'?'failed':'running');append(card,element('p',(stageJob.sha||'').slice(0,12)+' · '+new Date(stageJob.updatedAt).toLocaleString(),'mono'));}
+            if(stageJob){const badge=top.querySelector('.status')!;badge.textContent='Last deploy · '+stageJob.state;badge.className='status '+(stageJob.state==='succeeded'?'good':stageJob.state==='failed'?'failed':'running');append(card,element('p',(stageJob.sha||'').slice(0,12)+' · '+new Date(stageJob.updatedAt).toLocaleString(),'mono'));}
             if(channel==='canary'){const build=button('Build selected revision',async()=>command({action:'build',sha:select.value}));build.disabled=!source?.commits.length;build.className='primary';append(sourceRoot,build);}
 
             const teamPanel=element('details',undefined,'team-panel') as HTMLDetailsElement;teamPanel.dataset.panel=flow.id+'-'+channel+'-team';teamPanel.open=expanded.has(teamPanel.dataset.panel);const teamSummary=element('summary');append(teamSummary,element('strong',team.name),element('span',team.devices.length+' devices','status'));append(teamPanel,teamSummary);append(card,teamPanel);const teamBody=element('div',undefined,'team-body');append(teamPanel,teamBody);
@@ -119,9 +122,23 @@ function browser() {
         const workflows=element('section',undefined,'workflows '+channel);workflows.setAttribute('aria-label',stageLabel+' workflows');const workflowStage=stages.querySelector(channel==='canary'?'.stage:not(.production)':'.stage.production')!;workflowStage.parentNode!.insertBefore(workflows,workflowStage.nextSibling);
         const workflowHeading=element('div',undefined,'workflow-heading');append(workflowHeading,element('h3','Workflows'));append(workflows,workflowHeading);
         const addRow=(title:string,detail:string,action:HTMLButtonElement)=>{const line=element('div',undefined,'workflow-row');const panel=element('details',undefined,'workflow-panel') as HTMLDetailsElement;panel.dataset.panel=flow.id+'-'+channel+'-'+title;panel.open=expanded.has(panel.dataset.panel);append(panel,element('summary',title));const description=element('div');append(description,element('p',detail,'muted'));append(panel,description);append(line,panel,action);append(workflows,line);return description;};
+        const deployment=data.jobs.find(j=>j.action===(channel==='canary'?'canary':'promote'));
+        const children=deployment?data.jobs.filter(j=>j.workflowForDeploy===deployment.id):[];
+        if(flow.id==='desktop')append(workflowHeading,element('small',deployment?.state==='queued'?'Automatic · Deployment waits for every workflow':'Run automatically before deployment'));
+        const showGate=(description:HTMLElement,action:string)=>{for(const job of children.filter(j=>j.action===action)){
+          const name=data.teams.flatMap(t=>t.devices).find(d=>d.deviceId===job.deviceIds[0])?.name||job.deviceIds[0];const completion=job.maintenanceCompletion?.[job.deviceIds[0]];
+          const bypass=deployment?.workflowBypasses?.find(b=>b.workflowId===job.id);const failed=job.state==='failed'||completion?.state==='failed';
+          const state=bypass?'Bypassed':completion?completion.state+' · '+completion.reason:job.action==='maintenance'&&job.state==='succeeded'?'Task requested':job.state;
+          const line=element('div',undefined,'workflow-row');append(line,element('span',name+' · '+state,failed&&!bypass?'device-issue':'muted'));append(description,line);
+          if(bypass)append(description,element('small',bypass.actor+' · '+bypass.reason));
+          if(failed&&!bypass&&deployment?.state==='queued')append(line,button('Bypass failure',async()=>{
+            const reason=prompt('Reason for bypassing '+name+' '+action+' failure:');if(!reason?.trim())return;
+            await control({action:'bypass-workflow',flowId:'desktop',channel,expectedRevision:deployment.workflowPolicyRevision??policy.revision,deploymentId:deployment.id,workflowId:job.id,reason:reason.trim()});
+          }));
+        }};
         const latest=data.jobs.find(j=>j.action==='sanity'&&j.channel===channel);
         const run=button('Run',async()=>command({action:'sanity',channel}));run.disabled=flow.id!=='desktop';
-        addRow('Runtime sanity check',flow.id==='desktop'?'Identity, serving revision & runtime health · '+(latest?latest.state+' · '+new Date(latest.updatedAt).toLocaleString():'Not run'):'Resource health check · Adapter not connected',run);
+        const sanityDescription=addRow('Runtime sanity check',flow.id==='desktop'?'Identity, serving revision & runtime health · '+(latest?latest.state+' · '+new Date(latest.updatedAt).toLocaleString():'Not run'):'Resource health check · Adapter not connected',run);showGate(sanityDescription,'sanity');
 
         if(flow.id==='desktop'){
           const devices=data.teams.find(t=>t.channel===channel)!.devices;
@@ -129,8 +146,8 @@ function browser() {
           for(const device of devices){const option=element('option',device.name) as HTMLOptionElement;option.value=device.deviceId;append(cleanupTarget,option);}
           restoreSelection(cleanupTarget);
           const cleanupRun=button('Run',async()=>command({action:'maintenance',channel,deviceId:cleanupTarget.value}));
-          const cleanup=addRow('Device cleanup','Reclaim verified obsolete installs and worktrees · Keep active work and rollback revisions · Target 50 GB free',cleanupRun);append(cleanup,cleanupTarget);
-          const updateCleanup=()=>{cleanup.querySelectorAll('.cleanup-request').forEach(n=>n.remove());const job=data.jobs.find(j=>j.action==='maintenance'&&j.deviceIds.includes(cleanupTarget.value));if(!job)return;const receipt=job.maintenance?.[cleanupTarget.value];append(cleanup,element('p',receipt?'Task requested · '+new Date(receipt.requestedAt).toLocaleString()+' · Completion and reclaimed space require device readback.':'Request '+job.state+(job.error?' · '+job.error:''),'cleanup-request'));if(receipt)append(cleanup,element('p','Task '+receipt.taskId+' · Run '+receipt.runId,'cleanup-request mono'));};cleanupTarget.addEventListener('change',updateCleanup);updateCleanup();
+          const cleanup=addRow('Device cleanup','Reclaim verified obsolete installs and worktrees · Keep active work and rollback revisions · Target 50 GB free',cleanupRun);append(cleanup,cleanupTarget);showGate(cleanup,'maintenance');
+          const updateCleanup=()=>{cleanup.querySelectorAll('.cleanup-request').forEach(n=>n.remove());const job=data.jobs.find(j=>j.action==='maintenance'&&j.deviceIds.includes(cleanupTarget.value));if(!job)return;const receipt=job.maintenance?.[cleanupTarget.value];append(cleanup,element('p',receipt?(job.maintenanceCompletion?.[cleanupTarget.value]?'Cleanup '+job.maintenanceCompletion[cleanupTarget.value].state+' · '+job.maintenanceCompletion[cleanupTarget.value].reason:'Task requested · '+new Date(receipt.requestedAt).toLocaleString()+' · Waiting for actual device completion.'):'Request '+job.state+(job.error?' · '+job.error:''),'cleanup-request'));if(receipt)append(cleanup,element('p','Task '+receipt.taskId+' · Run '+receipt.runId,'cleanup-request mono'));};cleanupTarget.addEventListener('change',updateCleanup);updateCleanup();
         }
 
         const releaseSelect=document.createElement('select');releaseSelect.className='workflow-release';releaseSelect.setAttribute('aria-label',stageLabel+' workflow release');for(const release of releases){const option=document.createElement('option');option.value=release.id;option.textContent=release.sha?.slice(0,12)||release.id;append(releaseSelect,option);}

@@ -3451,6 +3451,18 @@ components:
             expectedRevision: { type: integer, minimum: 0 }
             releaseId: { type: string }
             stepId: { type: string }
+        - type: object
+          additionalProperties: false
+          required: [action, requestId, flowId, channel, expectedRevision, deploymentId, workflowId, reason]
+          properties:
+            action: { type: string, const: bypass-workflow }
+            requestId: { type: string }
+            flowId: { type: string, const: desktop }
+            channel: { type: string, enum: [canary, production] }
+            expectedRevision: { type: integer, minimum: 0 }
+            deploymentId: { type: string }
+            workflowId: { type: string }
+            reason: { type: string, minLength: 1, maxLength: 500 }
     PipelineCommand:
       oneOf:
         - type: object
@@ -3591,6 +3603,19 @@ components:
         state: { type: string, const: requested }
         diskFreeBytesBefore: { type: [integer, 'null'], minimum: 0 }
         minimumFreeBytes: { type: integer, const: 50000000000 }
+    PipelineMaintenanceCompletion:
+      type: object
+      additionalProperties: false
+      required: [deviceId, taskId, runId, checkedAt, state, reason, diskFreeBytes, minimumFreeBytes]
+      properties:
+        deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
+        taskId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        runId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        checkedAt: { type: integer }
+        state: { type: string, enum: [pending, succeeded, failed] }
+        reason: { type: string, enum: [none, running, approval-required, task-failed, cancelled, disk-below-minimum, capacity-unavailable] }
+        diskFreeBytes: { type: [integer, 'null'], minimum: 0 }
+        minimumFreeBytes: { type: integer, const: 50000000000 }
     PipelineSource:
       type: object
       additionalProperties: false
@@ -3664,6 +3689,21 @@ components:
         outcome: { type: string, readOnly: true, enum: [succeeded, failed, partial, unknown, active] }
     PipelineRunnerRequest:
       oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action: { type: string, const: maintenance-pending }
+        - type: object
+          additionalProperties: false
+          required: [action, jobId, completions]
+          properties:
+            action: { type: string, const: maintenance-observe }
+            jobId: { type: string }
+            completions:
+              type: array
+              maxItems: 20
+              items: { $ref: '#/components/schemas/PipelineMaintenanceCompletion' }
         - type: object
           additionalProperties: false
           required: [action, source]
@@ -3874,6 +3914,24 @@ components:
         - state
         - actor
       properties:
+        workflowForDeploy: { type: string, readOnly: true }
+        workflowPolicyRevision: { type: integer, readOnly: true }
+        workflowBypasses:
+          type: array
+          readOnly: true
+          maxItems: 40
+          items:
+            type: object
+            additionalProperties: false
+            required: [workflowId, actor, reason, createdAt]
+            properties:
+              workflowId: { type: string }
+              actor: { type: string }
+              reason: { type: string, minLength: 1, maxLength: 500 }
+              createdAt: { type: integer }
+        maintenanceCompletion:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/PipelineMaintenanceCompletion' }
         automaticRollbackOf: { type: string, readOnly: true }
         maintenance:
           type: object
