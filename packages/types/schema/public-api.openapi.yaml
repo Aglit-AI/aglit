@@ -3594,6 +3594,7 @@ components:
       additionalProperties: false
       required: [deviceId, checkedAt, status, reason]
       properties:
+        computerMetrics: { $ref: '#/components/schemas/PipelineComputerMetrics' }
         deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
         checkedAt: { type: integer }
         status: { type: string, enum: [available, unavailable, not-configured] }
@@ -3740,6 +3741,7 @@ components:
       additionalProperties: false
       required: [sampledAt, scope, platform, cpuCount, memoryTotalBytes, memoryFreeBytes, load1, diskTotalBytes, diskFreeBytes, socketCount]
       properties:
+        cpuPercent: { type: [number, 'null'], minimum: 0, maximum: 100 }
         sampledAt: { type: integer }
         scope: { type: string, enum: [guest] }
         platform: { type: string, enum: [darwin, win32, linux] }

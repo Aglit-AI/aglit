@@ -7,7 +7,8 @@ export function pipelineOwnedDeviceIds(job: PipelineJob): string[] {
 export type PipelineInventory = components['schemas']['PipelineInventory'];
 export type PipelineObservation = components['schemas']['PipelineObservation'];
 export function parseObservation(value: unknown): PipelineObservation {
-  strictObject(value,['deviceId','checkedAt','status','reason']);
+  strictObject(value,['deviceId','checkedAt','status','reason','computerMetrics']);
+  if(value.computerMetrics!==undefined)parseComputerMetrics(value.computerMetrics);
   if(typeof value.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(value.deviceId)||!Number.isSafeInteger(value.checkedAt)||Math.abs(Date.now()-Number(value.checkedAt))>120000||!['available','unavailable','not-configured'].includes(String(value.status))||!['none','inventory-endpoint-missing','host-key-rejected','ssh-authentication-failed','device-identity-mismatch','transport-timeout','guest-control-failed','collector-not-configured'].includes(String(value.reason))||
     (value.status==='available'?value.reason!=='none':value.status==='not-configured'?value.reason!=='collector-not-configured':['none','collector-not-configured'].includes(String(value.reason))))throw Error('Invalid observation');
   return value as PipelineObservation;
@@ -57,20 +58,23 @@ export function parseInventory(value: unknown): PipelineInventory {
   if(value.operationEvidence==='guarded-controller-adoption'&&value.legacyControllerVerification!=='accepted')throw Error('Guarded adoption receipt is not accepted');
   if(value.operationEvidence!==undefined&&(!['supervisor-counter','guarded-controller-adoption'].includes(String(value.operationEvidence))||value.operationState===undefined))throw Error('Invalid operation evidence');
   if(value.operationState!==undefined&&!['idle','active'].includes(String(value.operationState)))throw Error('Invalid operation state');
-  if(value.computerMetrics!==undefined){
-    const m=value.computerMetrics;
-    strictObject(m,['sampledAt','scope','platform','cpuCount','memoryTotalBytes','memoryFreeBytes','load1','diskTotalBytes','diskFreeBytes','socketCount']);
-    if(m.scope!=='guest'||!['darwin','win32','linux'].includes(String(m.platform))||!Number.isSafeInteger(m.sampledAt)||Math.abs(Date.now()-Number(m.sampledAt))>120000)throw Error('Invalid computer metric sample');
-    for(const key of ['cpuCount','memoryTotalBytes','memoryFreeBytes','diskTotalBytes','diskFreeBytes','socketCount']){
-      if(['diskTotalBytes','diskFreeBytes','socketCount'].includes(key)&&m[key]===null)continue;
-      if(!Number.isSafeInteger(m[key])||Number(m[key])<(['cpuCount','memoryTotalBytes'].includes(key)?1:0))throw Error('Invalid computer metric');
-    }
-    if(!(m.load1===null||typeof m.load1==='number'&&Number.isFinite(m.load1)&&m.load1>=0)||Number(m.memoryFreeBytes)>Number(m.memoryTotalBytes)||m.diskFreeBytes!==null&&m.diskTotalBytes!==null&&Number(m.diskFreeBytes)>Number(m.diskTotalBytes))throw Error('Inconsistent computer metrics');
-  }
+  if(value.computerMetrics!==undefined)parseComputerMetrics(value.computerMetrics);
   const generations = value.generations as Array<{ id: string; live: boolean; pid: number | null }>;
   if (new Set(generations.map(g => g.id)).size !== generations.length ||
       generations.filter(g => g.live).length !== value.liveRuntimeCount ||
       generations.some(g => g.live && g.pid === null) ||
       (value.activeGenerationId !== null && !generations.some(g => g.id === value.activeGenerationId && g.live))) throw new Error('Inconsistent inventory');
   return value as PipelineInventory;
+}
+
+export function parseComputerMetrics(m:unknown): components['schemas']['PipelineComputerMetrics'] {
+  strictObject(m,['sampledAt','scope','platform','cpuCount','memoryTotalBytes','memoryFreeBytes','load1','diskTotalBytes','diskFreeBytes','socketCount','cpuPercent']);
+  if(m.scope!=='guest'||!['darwin','win32','linux'].includes(String(m.platform))||!Number.isSafeInteger(m.sampledAt)||Math.abs(Date.now()-Number(m.sampledAt))>120000)throw Error('Invalid computer metric sample');
+  for(const key of ['cpuCount','memoryTotalBytes','memoryFreeBytes','diskTotalBytes','diskFreeBytes','socketCount']){
+    if(['diskTotalBytes','diskFreeBytes','socketCount'].includes(key)&&m[key]===null)continue;
+    if(!Number.isSafeInteger(m[key])||Number(m[key])<(['cpuCount','memoryTotalBytes'].includes(key)?1:0))throw Error('Invalid computer metric');
+  }
+  if(!(m.load1===null||typeof m.load1==='number'&&Number.isFinite(m.load1)&&m.load1>=0)||Number(m.memoryFreeBytes)>Number(m.memoryTotalBytes)||m.diskFreeBytes!==null&&m.diskTotalBytes!==null&&Number(m.diskFreeBytes)>Number(m.diskTotalBytes))throw Error('Inconsistent computer metrics');
+  if(m.cpuPercent!==undefined&&m.cpuPercent!==null&&(typeof m.cpuPercent!=='number'||!Number.isFinite(m.cpuPercent)||m.cpuPercent<0||m.cpuPercent>100))throw Error('Invalid CPU sample');
+  return m as components['schemas']['PipelineComputerMetrics'];
 }
