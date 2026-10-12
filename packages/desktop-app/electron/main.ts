@@ -11104,7 +11104,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   // Configure external link handling - open all links in native browser
   mainWindow.webContents.setWindowOpenHandler(({ url }: { url: string }) => {
-    console.log('🔗 Intercepting window.open for URL:', url);
+    if (isCustomerVmOnlyHost() && !isCustomerAuthenticationUrl(url)) return { action: 'deny' };
+    if (!isCustomerVmOnlyHost()) console.log('🔗 Intercepting window.open for URL:', url);
     // Open in native browser
     const { shell } = require('electron');
     shell.openExternal(url);
@@ -11114,8 +11115,9 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   // Handle new window navigation - redirect to native browser
   mainWindow.webContents.on('new-window', (event: any, navigationUrl: string) => {
-    console.log('🔗 Intercepting new-window for URL:', navigationUrl);
+    if (!isCustomerVmOnlyHost()) console.log('🔗 Intercepting new-window for URL:', navigationUrl);
     event.preventDefault();
+    if (isCustomerVmOnlyHost() && !isCustomerAuthenticationUrl(navigationUrl)) return;
     const { shell } = require('electron');
     shell.openExternal(navigationUrl);
   });
@@ -11128,13 +11130,14 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
     // Allow navigation within the same origin (our app)
     if (parsedUrl.origin === currentParsedUrl.origin) {
-      console.log('🔗 Allowing same-origin navigation:', navigationUrl);
+      if (!isCustomerVmOnlyHost()) console.log('🔗 Allowing same-origin navigation:', navigationUrl);
       return;
     }
 
     // Redirect external links to native browser
-    console.log('🔗 Redirecting external navigation to native browser:', navigationUrl);
+    if (!isCustomerVmOnlyHost()) console.log('🔗 Redirecting external navigation to native browser:', navigationUrl);
     event.preventDefault();
+    if (isCustomerVmOnlyHost() && !isCustomerAuthenticationUrl(navigationUrl)) return;
     const { shell } = require('electron');
     shell.openExternal(navigationUrl);
   });
@@ -12709,6 +12712,16 @@ function setupSystemAuthHandlers() {
  * Setup IPC handlers for opening external URLs.
  * These handlers don't depend on the API server and should be registered early.
  */
+function isCustomerAuthenticationUrl(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password &&
+      ['accounts.google.com', 'appleid.apple.com', 'www.facebook.com', 'facebook.com',
+        'twitter.com', 'api.twitter.com', 'x.com', 'login.microsoftonline.com'].includes(url.hostname);
+  } catch { return false; }
+}
+
 function setupExternalUrlHandlers() {
   console.log('🌐 Setting up external URL IPC handlers...');
   try {
@@ -12717,14 +12730,18 @@ function setupExternalUrlHandlers() {
     // Ignore if handler was not registered
   }
 
-  ipcMain.handle('openExternal', async (_event: any, url: any) => {
+  ipcMain.handle('openExternal', async (event: any, url: any) => {
+    if (isCustomerVmOnlyHost() && (!mainWindow || event.sender !== mainWindow.webContents ||
+        event.senderFrame !== mainWindow.webContents.mainFrame || !isCustomerAuthenticationUrl(url)))
+      return { success: false, error: 'Authentication navigation unavailable' };
     try {
-      console.log('📖 Main process: openExternal called with URL:', url);
+      if (!isCustomerVmOnlyHost()) console.log('📖 Main process: openExternal called with URL:', url);
       const { shell } = require('electron');
       await shell.openExternal(url);
       console.log('📖 Main process: Successfully opened URL in external browser');
       return { success: true, message: 'URL opened in external browser' };
     } catch (error) {
+      if (isCustomerVmOnlyHost()) return { success: false, error: 'Authentication navigation unavailable' };
       console.error('📖 Main process: Failed to open external URL:', error);
       return {
         success: false,
