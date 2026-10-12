@@ -9,6 +9,42 @@ STANDALONE_RELEASE="${AGLIT_MANAGED_MAC_HOST_PYTHON_RELEASE:-20260303}"
 PREFIX="${HOME}/.local/opt/python-3.12"
 LINK="${HOME}/.local/bin/python3"
 
+ensure_python_path() {
+  local startup
+  local files=()
+  case "${SHELL:-/bin/zsh}" in
+    */zsh) files=("$HOME/.zshenv" "$HOME/.zprofile") ;;
+    */bash)
+      files=("$HOME/.bashrc")
+      if [[ -f "$HOME/.bash_profile" ]]; then
+        files+=("$HOME/.bash_profile")
+      elif [[ -f "$HOME/.bash_login" ]]; then
+        files+=("$HOME/.bash_login")
+      else
+        files+=("$HOME/.profile")
+      fi
+      ;;
+    *) echo "Unsupported login shell for managed Python PATH: ${SHELL}" >&2; return 1 ;;
+  esac
+  for startup in "${files[@]}"; do
+    if [[ -L "$startup" ]]; then
+      echo "Refusing to change linked shell startup file: $startup" >&2
+      return 1
+    fi
+    if [[ ! -f "$startup" ]] || ! /usr/bin/grep -Fq '# Aglit managed Python PATH' "$startup"; then
+      cat >> "$startup" <<'AGLIT_PYTHON_PATH'
+
+# Aglit managed Python PATH
+case "$PATH" in
+  "$HOME/.local/bin"|"$HOME/.local/bin":*) ;;
+  *) export PATH="$HOME/.local/bin:$PATH" ;;
+esac
+AGLIT_PYTHON_PATH
+    fi
+  done
+  export PATH="$HOME/.local/bin:$PATH"
+}
+
 python_usable() {
   local bin="$1"
   local out
@@ -24,6 +60,7 @@ python_usable() {
 
 if python_usable "$LINK"; then
   echo "Managed host python already usable: $LINK ($("$LINK" -V 2>&1))"
+  ensure_python_path
   exit 0
 fi
 
@@ -35,6 +72,7 @@ for candidate in \
     mkdir -p "${HOME}/.local/bin"
     ln -sfn "$candidate" "$LINK"
     echo "Linked managed host python: $LINK -> $candidate"
+    ensure_python_path
     exit 0
   fi
 done
@@ -75,4 +113,5 @@ if ! python_usable "$LINK"; then
   echo "Installed $LINK but it is not a usable Python 3 interpreter" >&2
   exit 1
 fi
+ensure_python_path
 echo "Installed managed host python: $LINK ($("$LINK" -V 2>&1))"

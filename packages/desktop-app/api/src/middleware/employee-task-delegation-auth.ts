@@ -8,16 +8,9 @@ import {
   employeeTeamPublicKeys,
   parseEmployeeCapacityRequest,
   parseEmployeeTaskDiscoveryRequest,
-  isEmployeeTaskDiscoveryAuthorized,
   parseEmployeeTaskContinuationRequest,
   decodeEmployeeFileTransferManifestHeader,
-  isEmployeeTaskDelegationAuthorized,
-  isEmployeePeerCoordinationAuthorized,
-  isEmployeePeerCoordinationAction,
   resolveEmployeeDelegationAssignments,
-  resolveEmployeePeerAssignments,
-  type EmployeeTaskDelegation,
-  type EmployeeFileTransferManifest,
 } from '@aglit-ai/types/employee-task-delegation';
 const { verifyThirdPartyDeviceRequest } =
   require('../../../../public-api/src/worker/third-party-api/device-signature-auth') as {
@@ -30,7 +23,6 @@ import { assertEmployeeTaskBinding } from '../services/devices/employee-task-bin
 import { authorizeEmployeeFileTransfer } from '../services/asset/employee-file-transfer-scope';
 import { validateGeneratedToolInput } from '../services/tool/tool-input-schema-validation';
 import { resolveWorkspaceScope } from '../services/tool/first-party-providers/system/tools/workspace-scope';
-import { patchSessionConfigFile } from '../services/chat/session-config-utils';
 
 import {
   authenticatedEmployeeRequests as authenticated,
@@ -148,34 +140,10 @@ export async function authenticateEmployeeTaskDelegation(
     });
     if (!localDer.equals(targetDer)) return deny(403, 'Employee destination identity mismatch');
     const relationship = resolveEmployeeDelegationAssignments(authScope, assignments);
-    const peer = continuation ? null : resolveEmployeePeerAssignments(authScope, assignments);
-    const managerAuthorized =
-      Boolean(relationship) &&
-      isEmployeeTaskDelegationAuthorized(authScope, assignments, undefined) &&
-      route[1] === (reverse ? relationship!.manager.agentId : relationship!.employee.agentId);
-    const peerAuthorized =
-      !managerAuthorized &&
-      !reverse &&
-      Boolean(peer) &&
-      isEmployeePeerCoordinationAuthorized(
-        authScope,
-        assignments,
-        undefined,
-        file
-          ? 'get'
-          : capacity
-            ? 'capacity'
-            : typeof args?.action === 'string'
-              ? args.action
-              : undefined
-      ) &&
-      route[1] === peer!.recipient.agentId;
-    const discoveryAuthorized =
-      Boolean(discovery) &&
-      isEmployeeTaskDiscoveryAuthorized(authScope, assignments, undefined) &&
-      route[1] === authScope.agentId;
-    if (discovery ? !discoveryAuthorized : !managerAuthorized && !peerAuthorized)
-      return deny(403, 'Employee relationship denied');
+    // The verified key belongs to this registry-selected team. Resolve the destination
+    // once; reporting lines and historical control-session metadata grant no access.
+    if (!relationship || route[1] !== (reverse ? relationship.manager.agentId : relationship.employee.agentId))
+      return deny(403, 'Employee destination assignment mismatch');
     if (continuation) {
       const continuationScope = continuation.continuation;
       const tasks = container.resolve(TaskService);
@@ -303,18 +271,11 @@ export async function authenticateEmployeeTaskDelegation(
         claimPath,
       };
     } else {
-      const binding = { ...scope };
-      delete (binding as Partial<EmployeeTaskDelegation>).requestId;
-      delete (binding as Partial<EmployeeTaskDelegation>).creationRequestId;
-      delete binding.canonicalTicketId;
-      delete binding.canonicalTicketNumber;
-      delete (binding as Record<string, unknown>).projectParentTaskId;
-      // Communication uses a caller-scoped audit session, including messages from managers.
-      // It must not depend on a previous delegation origin or receipt.
-      const sessionId =
-        args!.action !== 'create' && isEmployeePeerCoordinationAction(String(args!.action))
-          ? `${scope.employeeTaskId}-peer-${hash(JSON.stringify(binding)).slice(0, 16)}`
-          : `${scope.employeeTaskId}-control`;
+      // This is an audit location, not a second authorization database. Separate
+      // teammate origins without persisting or comparing a mutable delegation snapshot.
+      const sessionId = `${scope.employeeTaskId}-peer-${hash(JSON.stringify([
+        signed.deviceId, scope.originSessionId,
+      ])).slice(0, 16)}`;
       const targetAgentId = scope.agentId;
       const sessionPath = path.join(
         storage.userDataPath,
@@ -328,7 +289,6 @@ export async function authenticateEmployeeTaskDelegation(
       const config = {
         agentId: targetAgentId,
         sessionId,
-        employeeControlScope: binding,
       };
       try {
         await fs.writeFile(configPath, JSON.stringify(config), {
@@ -337,19 +297,6 @@ export async function authenticateEmployeeTaskDelegation(
         });
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-        const existing = JSON.parse(await fs.readFile(configPath, 'utf8'));
-        // Canonical ticket adoption never changes the immutable control-session owner.
-        if (existing.employeeControlScope) {
-          delete existing.employeeControlScope.canonicalTicketId;
-          delete existing.employeeControlScope.canonicalTicketNumber;
-          delete existing.employeeControlScope.workspaceId;
-        }
-        if (
-          existing.agentId !== config.agentId ||
-          JSON.stringify(existing.employeeControlScope) !== JSON.stringify(binding)
-        )
-          return deny(403, 'Employee control session mismatch');
-        await patchSessionConfigFile(configPath, () => ({ employeeControlScope: binding }));
       }
       (req as EmployeeAuthenticatedRequest).employeeTaskDelegation = scope;
       req.body = {

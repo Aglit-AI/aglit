@@ -4,6 +4,9 @@ import { createPublicKey } from 'node:crypto';
 
 import managedDeviceRegistry from '../../../../../public-api/src/worker/managed-device-registry.json';
 
+import type { Task } from '@aglit-ai/types';
+import { getTaskDefinitionAgentId } from '../task/task-definition-contract';
+
 import { PathManager } from '../../utils/path-manager';
 import { readSessionConfig } from '../chat/chat-history-service';
 import { resolveSessionPath } from '../chat/session-path-resolver';
@@ -124,11 +127,44 @@ const readLinkedTaskRecord = (
   }
 };
 
+const readInheritedTaskParticipants = (
+  storageManager: FileStorageManager,
+  task: UnknownRecord
+): string[] => {
+  const participants = new Set<string>();
+  const visited = new Set<string>();
+  let current: UnknownRecord | null = task;
+  for (let depth = 0; current && depth < 32; depth += 1) {
+    const id = readNonEmptyString(current.id);
+    if (!id || visited.has(id)) return [];
+    visited.add(id);
+    const sessionId = readNonEmptyString(current.chatSessionId);
+    const agentId = getTaskDefinitionAgentId(current as Task);
+    const config = sessionId && agentId
+      ? asRecord(readSessionConfig(path.join(PathManager.getUserDataPath(), 'agents', agentId, 'sessions', sessionId)))
+      : null;
+    for (const email of normalizeNotificationRecipientEmails(config?.participantEmails)) participants.add(email);
+    const parentId = readNonEmptyString(current.parentTaskId);
+    if (!parentId) {
+      const requester = readRequestedByEmail(current) ?? readRequestedByEmail(config) ??
+        readNonEmptyString(asRecord(config?.remoteAuth)?.userEmail)?.toLowerCase();
+      if (requester) participants.add(requester);
+      return [...participants];
+    }
+    // Do not parse a legacy full catalogue repeatedly for each ancestor/event.
+    current = asRecord(storageManager.peek<UnknownRecord>('tasks', `${TASK_KEY_PREFIX}${parentId}`));
+  }
+  return [];
+};
+
 export function resolveNotificationSessionScope(
   storageManager: FileStorageManager,
   agentId: string,
   sessionId: string
 ): NotificationSessionScope {
+  if (!/^[A-Za-z0-9_-]+$/.test(agentId) || !/^[A-Za-z0-9_-]+$/.test(sessionId)) {
+    return { allowedNotificationRecipientEmails: [] };
+  }
   const exactAgentPath = path.join(
     PathManager.getUserDataPath(),
     'agents',
@@ -138,30 +174,36 @@ export function resolveNotificationSessionScope(
   );
   const sessionPath = fs.existsSync(exactAgentPath)
     ? exactAgentPath
-    : resolveSessionPath(storageManager, { sessionId });
+    : resolveSessionPath(storageManager, { sessionId, agentId });
   const config = readSessionConfig(sessionPath);
   const configRecord = asRecord(config);
+  if (!configRecord || (configRecord.agentId && configRecord.agentId !== agentId)) {
+    return { allowedNotificationRecipientEmails: [] };
+  }
   const linkedTaskRecord = readLinkedTaskRecord(storageManager, readLinkedTaskId(configRecord));
   const requestedByEmail =
-    readRequestedByEmail(configRecord) ?? readRequestedByEmail(linkedTaskRecord) ??
+    readRequestedByEmail(linkedTaskRecord) ?? readRequestedByEmail(configRecord) ??
     // Ordinary authenticated chats may not have been converted into tasks yet.
     // Use their saved authenticated user, never an agent/workspace routing ID.
     readNonEmptyString(asRecord(configRecord?.remoteAuth)?.userEmail)?.toLowerCase();
   const explicitRecipients = [
     ...readAllowedNotificationRecipients(linkedTaskRecord),
     ...readAllowedNotificationRecipients(configRecord),
+    ...normalizeNotificationRecipientEmails(configRecord?.participantEmails),
   ];
-  const allowedNotificationRecipientEmails = resolveAllowedNotificationRecipientEmails({
-    requestedByEmail,
-    allowedNotificationRecipientEmails: explicitRecipients,
-  });
+  const allowedNotificationRecipientEmails = linkedTaskRecord?.parentTaskId
+    ? readInheritedTaskParticipants(storageManager, linkedTaskRecord)
+    : resolveAllowedNotificationRecipientEmails({
+        requestedByEmail,
+        allowedNotificationRecipientEmails: explicitRecipients,
+      });
   const deviceId =
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
     process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
     undefined;
   return {
     ...(deviceId ? { deviceId } : {}),
-    ...(allowedNotificationRecipientEmails.length > 0
+    ...(linkedTaskRecord?.parentTaskId || allowedNotificationRecipientEmails.length > 0
       ? { allowedNotificationRecipientEmails }
       : {}),
   };
@@ -224,7 +266,7 @@ export function canReceiveSessionAttention(
   const currentRecipients = scope.allowedNotificationRecipientEmails ?? [];
   const remoteAuth = asRecord(config.remoteAuth);
   const sessionUser = readNonEmptyString(remoteAuth?.userEmail)?.toLowerCase();
-  if (currentRecipients.length > 0) return currentRecipients.includes(viewer);
+  if (scope.allowedNotificationRecipientEmails !== undefined) return currentRecipients.includes(viewer);
   if (sessionUser) return sessionUser === viewer;
   // Unknown/API-key-only private principals cannot inherit workspace-wide access.
   if (remoteAuth) return false;

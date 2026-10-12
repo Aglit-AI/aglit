@@ -719,7 +719,8 @@ function AppShell({
     }
   }, [dockAccountScopeKey, remoteScoped, storeIsAuthenticated]);
   useUserNotificationAttention(
-    remoteScoped && isAuthenticated && isAuthResolved && !isElectronDesktopContext()
+    remoteScoped && isAuthenticated && isAuthResolved && !isElectronDesktopContext(),
+    remoteScoped ? buildWebChatDockAccountScopeKey(effectiveRemoteAccountLabel) : dockAccountScopeKey
   );
   const isBootstrapping = !initialSetupChecked || !dependencyInstallChecked;
   const lastAglitSyncIdentityRef = useRef<string | null>(null);

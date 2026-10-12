@@ -165,6 +165,10 @@ that identity. Session-only actions may resolve a unique saved chat; collisions 
 explicit descriptor and must never select the first owner. Switching teams on one device retains
 the authenticated outgoing chat just as switching devices does.
 
+Explicit task/chat opens commit the dock's horizontal reveal position before
+acknowledging the request. Hydration and saved-layout updates must not leave the
+requested open window off-screen while a smooth reveal is still pending.
+
 Dock descriptors remain persisted per account. Transcript checkpoints use account-scoped v4
 session storage and exact owner metadata; account changes cancel pending checkpoints and clear
 in-memory transcripts. Legacy dock descriptors keep their recorded identity, including unknown
@@ -194,3 +198,39 @@ The shared remote chat route can use an exact device/session dock owner as a rou
 An early failed read stays loading while authentication bootstrap is pending. Authentication completion retries that failed read, but retains an already freshly authorized chat instead of unmounting it and issuing a duplicate read. Authentication loss, account/device changes, explicit retry, and failed foreground recovery still invalidate the authorized generation.
 
 Fresh chat permission reads must pass the target chat's runtime-session ID to the scoped transport, just like ordinary chat reads. The supervisor can retain a running chat on an older runtime; its handshake and protected GET must resolve to that same generation, with separate connection-cache entries.
+
+## Recent desktop connection reuse
+
+When a visible authenticated user switches employees, a healthy stream-only desktop viewer without microphone or speaker audio can be parked for 30 seconds. The cache holds at most two viewers and keeps account, agent, device and display scope separate. Returning to that scope attaches the existing media and input handlers; an unhealthy or expired entry is closed and a fresh session is created. Hidden pages, page exit, public authentication repair and cross-tab principal changes release parked viewers. Concrete chat sessions and audio capture do not enter this longer cache.
+
+## Human participant scope and refresh
+
+The default Tasks view means human participation, including the original requester and
+persisted human members inherited through the parent task/Project. The owning agent is
+not the human requester. Hydrating a task must never replace its persisted requester
+with the current viewer or a reused authentication context. Child creation inherits the
+authorized parent audience; independent work created from an existing task/chat inherits
+that source conversation's humans without changing its hierarchy.
+
+The backend returns read-only `Task.participantEmails` on bounded task pages and exact
+reads. Resolve only exact owning-agent session paths and bounded canonical ancestry;
+missing or cyclic ancestry does not fall back to the device owner. This presentation
+filter never grants access or replaces consolidated authorization.
+
+On refresh, saved task windows and attention opens wait for that participant projection.
+Nonparticipants are removed from the saved layout without acknowledging another user's
+reply. Explicit clicks remain intentional navigation through normal authorization.
+Initial notification stream history must not open windows: only events created after
+the current account listener started can request automatic opens. Audience resolution
+also applies at the shared notification publication boundary.
+
+```mermaid
+flowchart LR
+  Parent[Authorized parent Project or task] --> Members[Persisted human participants]
+  Members --> Child[Child chat audience]
+  Members --> List[Default My tasks view]
+  Members --> Attention[Scoped live attention]
+  Restore[Refresh saved windows] --> Verify[Resolve exact task participants]
+  Verify --> Mine[Restore participant windows]
+  History[Replayed stream history] --> Reconcile[Reconcile without opening windows]
+```

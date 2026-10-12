@@ -6,7 +6,7 @@ import {
 } from './mobileHistoryDiskCache';
 
 const DATABASE = 'aglit-recent-chat-snapshots-v1';
-const MAX_ENTRIES = 16;
+const MAX_ENTRIES = 32;
 const MAX_BYTES = 256 * 1024;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -171,6 +171,8 @@ const projectSnapshot = (conversation: SessionConversation): SessionConversation
     toolExecutions: tools,
     sessionContext: {
       ...conversation.sessionContext,
+      nextMessageOffset: messages.length,
+      nextToolExecutionOffset: tools.length,
       loadedMessageCount: messages.length,
       loadedToolExecutionCount: tools.length,
       hasOlderMessages: Boolean(
@@ -183,6 +185,38 @@ const projectSnapshot = (conversation: SessionConversation): SessionConversation
       ),
     },
   };
+};
+
+// Keep a useful recent tail instead of dropping an oversized conversation wholesale.
+const boundedSnapshotBytes = (conversation: SessionConversation): Uint8Array | null => {
+  let snapshot = projectSnapshot(conversation);
+  const encoder = new TextEncoder();
+  let bytes = encoder.encode(JSON.stringify(snapshot));
+  while (bytes.byteLength > MAX_BYTES) {
+    if (snapshot.toolExecutions.length > 0) {
+      snapshot = { ...snapshot, toolExecutions: snapshot.toolExecutions.slice(Math.ceil(snapshot.toolExecutions.length / 2)) };
+    } else if (snapshot.messages.length > 1) {
+      snapshot = { ...snapshot, messages: snapshot.messages.slice(Math.ceil(snapshot.messages.length / 2)) };
+    } else {
+      return null;
+    }
+    snapshot = {
+      ...snapshot,
+      sessionContext: {
+        ...snapshot.sessionContext,
+        loadedMessageCount: snapshot.messages.length,
+        loadedToolExecutionCount: snapshot.toolExecutions.length,
+        nextMessageOffset: snapshot.messages.length,
+        nextToolExecutionOffset: snapshot.toolExecutions.length,
+        hasOlderMessages: Boolean(snapshot.sessionContext?.hasOlderMessages ||
+          conversation.messages.length > snapshot.messages.length),
+        hasOlderToolExecutions: Boolean(snapshot.sessionContext?.hasOlderToolExecutions ||
+          conversation.toolExecutions.length > snapshot.toolExecutions.length),
+      },
+    };
+    bytes = encoder.encode(JSON.stringify(snapshot));
+  }
+  return bytes;
 };
 
 let writeQueue: Promise<void> = Promise.resolve();
@@ -213,10 +247,13 @@ export function persistRecentChatSnapshots(
       if (writtenConversations.get(conversation) !== account) unique.set(id, conversation);
     }
     if (!unique.size) return;
-    const projected = [...unique].slice(-MAX_ENTRIES).map(([id, conversation]) => ({
-      id,
-      bytes: new TextEncoder().encode(JSON.stringify(projectSnapshot(conversation))),
-    }));
+    const projected = [...unique]
+      .sort(([, left], [, right]) =>
+        new Date(right.lastActivity).getTime() - new Date(left.lastActivity).getTime())
+      .slice(0, MAX_ENTRIES).flatMap(([id, conversation]) => {
+      const bytes = boundedSnapshotBytes(conversation);
+      return bytes ? [{ id, bytes }] : [];
+    });
     // Mirroring is best effort and independent of IndexedDB/key cloning availability.
     await writeMobileHistoryDiskCache(account, projected);
     const db = await openDatabase();
