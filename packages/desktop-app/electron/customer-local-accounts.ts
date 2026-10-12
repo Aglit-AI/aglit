@@ -7,6 +7,9 @@ import type { FileStorageManager } from '../api/src/services/core/file-storage-m
 import { createLocalModelAccountsRouter, LocalProviderLoginOwnershipError, publicLocalModelAccountReference } from '../api/src/routers/local-model-accounts-router';
 import { LocalAccountKeyStore } from './local-account-key-store';
 import { LocalProviderLoginCustody } from './local-provider-login-custody';
+import { loginCustomerCodex, type CustomerCodexCommand } from './customer-codex-login';
+import { readCustomerHostOwner } from '../api/src/services/user/customer-host-owner';
+import type { CustomerHostPrincipal } from '../api/src/services/user/customer-host-session-service';
 
 /** Customer main-process composition. HTTP callers never receive keys or login completion. */
 export function mountCustomerLocalAccounts(storageManager: FileStorageManager, assertRuntime: () => void) {
@@ -14,6 +17,7 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
   let logins: LocalProviderLoginCustody | undefined;
   let key: Buffer | undefined;
   let closed = false;
+  let activeLogin: AbortController | undefined;
   const ensure = () => {
     assertRuntime();
     if (closed || !app.isReady()) throw new Error('Protected customer accounts unavailable');
@@ -52,8 +56,48 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
   return {
     router,
     list: (ownerId: string) => ensure().vault.list(ownerId).map(publicLocalModelAccountReference),
+    // Main-process caller must authenticate its owned first-party setup window and
+    // resolve this principal from OAuth storage; renderer-supplied principals are forbidden.
+    enrollCodex: async (principal: CustomerHostPrincipal, command: CustomerCodexCommand, signal: AbortSignal) => {
+      const owner = Object.freeze({ ...principal });
+      const assertOwner = async () => {
+        assertRuntime();
+        if (closed || signal.aborted) throw new Error('Provider login cancelled');
+        return readCustomerHostOwner(storageManager, owner);
+      };
+      await assertOwner();
+      const protectedAccounts = ensure();
+      if (activeLogin) throw new Error('A provider login is already running');
+      const login = protectedAccounts.logins.begin(owner.ownerId, 'codex');
+      const controller = new AbortController();
+      activeLogin = controller;
+      const abort = () => controller.abort();
+      signal.addEventListener('abort', abort, { once: true });
+      if (signal.aborted) abort();
+      let credential: Buffer | undefined;
+      try {
+        credential = await loginCustomerCodex({
+          root: path.join(app.getPath('userData'), 'protected-local-accounts'),
+          command, assertOwner, signal: controller.signal,
+        });
+        await assertOwner();
+        login.complete(credential);
+        credential = await protectedAccounts.logins.consume(owner.ownerId, 'codex', login.loginSessionId);
+        await assertOwner();
+        if (controller.signal.aborted) throw new Error('Provider login cancelled');
+        return publicLocalModelAccountReference(protectedAccounts.vault.enroll(owner.ownerId, 'codex', credential));
+      } catch {
+        throw new Error('Provider login unavailable or cancelled');
+      } finally {
+        credential?.fill(0);
+        login.cancel();
+        signal.removeEventListener('abort', abort);
+        if (activeLogin === controller) activeLogin = undefined;
+      }
+    },
     dispose: () => {
       closed = true;
+      activeLogin?.abort();
       logins?.dispose();
       key?.fill(0);
       key = undefined;
