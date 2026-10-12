@@ -1,0 +1,374 @@
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { isIP } from 'node:net';
+import { promisify } from 'node:util';
+import { pipeline } from 'node:stream/promises';
+import { Transform, Readable } from 'node:stream';
+import { dialog } from 'electron';
+import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
+import type { CustomerHostPrincipal } from '../api/src/services/user/customer-host-session-service';
+import { readCustomerHostOwner } from '../api/src/services/user/customer-host-owner';
+import { readNativePhysicalHostBinding } from '../api/src/services/user/local-host-hardware';
+import { CustomerGuestRestoreJournal } from './customer-guest-restore-journal';
+import type { NativeCustomerGuestCustody, NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
+import { validateLocalMacGuestOptions } from './local-mac-guest';
+import {
+  customerGuestSshOptions, customerGuestStopCommand, installCustomerGuestApp,
+  restoreCustomerMacGuest, shellQuote, type CustomerGuestArtifact,
+} from './customer-mac-guest-provisioning';
+
+const execute = promisify(execFile);
+const namespace = 'customer-native-guest-enrollments';
+const team = '8DVJD3J343';
+const name = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const sameOwner = (a: CustomerHostPrincipal, b: CustomerHostPrincipal) =>
+  a.ownerId === b.ownerId && a.ownerEmail === b.ownerEmail && a.oauthSessionId === b.oauthSessionId;
+interface StoredEnrollment extends NativeCustomerGuestEnrollment {
+  kind: 'customer-native-guest-v1';
+  identitySha256: string;
+  knownHostsSha256: string;
+  installedAsarSha256: string;
+}
+export interface CustomerMacGuestCustodyDependencies {
+  storage: FileStorageManager;
+  profile: string;
+  /** Native app.getAppPath()/process.resourcesPath resolution, never a request field. */
+  appBundle: string;
+  /** Resolves an actual persisted customer OAuth login in native main-process composition. */
+  principal(): Promise<CustomerHostPrincipal>;
+  assertRuntime(): void;
+  onProgress?(status: { vmId: string; phase: string; downloadedBytes?: number }): void;
+}
+
+/** Main-process owner of fresh restore receipts, SSH trust, publisher and cancellation. */
+export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
+  private closed = false;
+  private busy = false;
+  private cancellation = new AbortController();
+  private readonly setupProcesses = new Map<string, ChildProcess>();
+  private pendingVm?: string;
+  private tart?: string;
+  private tartSha256?: string;
+  private readonly setupScopes = new Map<string, () => Promise<void>>();
+  private publisherCheckedAt = 0;
+  private activeScope?: () => Promise<void>;
+  private polling = false;
+  private progress?: { vmId: string; phase: string; downloadedBytes?: number };
+  private digestCache = new Map<string, { signature: string; digest: string }>();
+  private readonly subscriptions = new Set<{ enrollment: NativeCustomerGuestEnrollment; revoke: () => void }>();
+  private readonly root: string;
+  private artifact?: CustomerGuestArtifact;
+  private installedDigest?: string;
+  private readonly poll: ReturnType<typeof setInterval>;
+  constructor(private readonly deps: CustomerMacGuestCustodyDependencies) {
+    this.root = path.join(deps.profile, 'customer-native-guests');
+    this.poll = setInterval(() => {
+      if (this.polling) return;
+      this.polling = true;
+      void (async () => {
+        if (this.activeScope) {
+          try { await this.activeScope(); } catch { this.cancellation.abort(); }
+        }
+        for (const [vmId, scope] of this.setupScopes) {
+          try { await scope(); }
+          catch { this.setupProcesses.get(vmId)?.kill(); this.setupScopes.delete(vmId); }
+        }
+        for (const subscription of this.subscriptions) {
+          try { await this.assertLive(subscription.enrollment); }
+          catch { this.subscriptions.delete(subscription); subscription.revoke(); }
+        }
+      })().finally(() => { this.polling = false; });
+    }, 1000);
+    this.poll.unref();
+  }
+  private async owner() {
+    this.deps.assertRuntime();
+    if (this.closed || this.cancellation.signal.aborted) throw new Error('Customer VM setup closed or revoked; restart the app');
+    const principal = await this.deps.principal();
+    await readCustomerHostOwner(this.deps.storage, principal);
+    return Object.freeze({ ...principal });
+  }
+  private async scope(owner: CustomerHostPrincipal, host: string) {
+    if (!sameOwner(await this.owner(), owner) || await readNativePhysicalHostBinding(this.deps.profile) !== host)
+      throw new Error('Customer login or physical host changed');
+  }
+  private async privateDirectory(directory: string) {
+    await fs.promises.mkdir(directory, { recursive: true, mode: 0o700 });
+    const stat = await fs.promises.lstat(directory);
+    if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() || (stat.mode & 0o077))
+      throw new Error('Customer VM custody directory must be private and owned');
+  }
+  private async digest(file: string, privateFile = false) {
+    const handle = await fs.promises.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try {
+      const before = await handle.stat();
+      if (!before.isFile() || (privateFile && (before.uid !== process.getuid?.() || (before.mode & 0o077))))
+        throw new Error('Invalid native custody file');
+      const signature = [before.dev, before.ino, before.size, before.mtimeMs, before.ctimeMs, before.mode].join(':');
+      const cached = this.digestCache.get(file);
+      if (cached?.signature === signature) return cached.digest;
+      const hash = createHash('sha256');
+      for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk);
+      const after = await handle.stat();
+      if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs)
+        throw new Error('Native custody file changed');
+      const digest = hash.digest('hex'); this.digestCache.set(file, { signature, digest }); return digest;
+    } finally { await handle.close(); }
+  }
+  async tartExecutable() {
+    if (this.tart) {
+      if (await this.digest(this.tart) !== this.tartSha256) throw new Error('Enrolled Tart executable changed; restart setup');
+      return this.tart;
+    }
+    for (const file of [path.join(process.env.HOME ?? '', '.local/bin/tart'), '/opt/homebrew/bin/tart', '/usr/local/bin/tart']) {
+      try {
+        const real = await fs.promises.realpath(file);
+        const result = await this.command('/usr/bin/codesign', ['--verify', '--strict', '-R', 'identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"', real]);
+        void result;
+        await this.command('/usr/sbin/spctl', ['--assess', '--type', 'execute', real]);
+        this.tartSha256 = await this.digest(real); this.tart = real; return real;
+      } catch { /* only a locally installed, Gatekeeper-accepted executable is eligible */ }
+    }
+    throw new Error('Install the officially signed Tart application on this Mac before creating a VM.');
+  }
+  private async command(executable: string, args: string[], timeout = 15000) {
+    try { return (await execute(executable, args, { timeout, maxBuffer: 65536, encoding: 'utf8' })).stdout.trim(); }
+    catch { throw new Error(`Customer setup command failed: ${path.basename(executable)}`); }
+  }
+  private async verifyPublisher() {
+    const bundle = this.deps.appBundle;
+    if (!path.isAbsolute(bundle) || !bundle.endsWith('.app')) throw new Error('Installed signed app required');
+    const currentDigest = await this.digest(path.join(bundle, 'Contents/Resources/app.asar'));
+    if (this.installedDigest && currentDigest !== this.installedDigest) throw new Error('Installed app changed; restart setup');
+    if (Date.now() - this.publisherCheckedAt < 5000) return;
+    await this.command('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R',
+      `anchor apple generic and certificate leaf[subject.OU] = "${team}"`, bundle]);
+    await this.command('/usr/sbin/spctl', ['--assess', '--type', 'execute', bundle]);
+    const bundleId = await this.command('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')]);
+    if (bundleId !== 'ai.aglit.desktop') throw new Error('Shared installed Aglit app required');
+    const digest = await this.digest(path.join(bundle, 'Contents/Resources/app.asar'));
+    if (this.installedDigest && digest !== this.installedDigest) throw new Error('Installed app changed; restart setup');
+    this.installedDigest = digest; this.publisherCheckedAt = Date.now();
+  }
+  private async appArtifact() {
+    await this.verifyPublisher();
+    await this.privateDirectory(this.root);
+    if (!this.artifact) {
+      const directory = await fs.promises.mkdtemp(path.join(this.root, 'publisher-'));
+      const file = path.join(directory, 'Aglit.zip');
+      await this.command('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', this.deps.appBundle, file], 180000);
+      await fs.promises.chmod(file, 0o600);
+      await this.verifyPublisher();
+      this.artifact = { file, sha256: await this.digest(file, true) };
+    }
+    if (await this.digest(this.artifact.file, true) !== this.artifact.sha256) throw new Error('Publisher archive changed');
+    return this.artifact;
+  }
+  private report(status: { vmId: string; phase: string; downloadedBytes?: number }) {
+    this.progress = status; this.deps.onProgress?.(status);
+  }
+  async create(): Promise<{ vmId: string; restoreId: string }> {
+    const vmId = 'aglit-' + randomUUID();
+    await this.owner();
+    const existing = await this.deps.storage.get<unknown>(namespace, 'current');
+    if (existing || this.pendingVm || this.busy) throw new Error('Finish the existing VM setup before creating another VM');
+    this.busy = true;
+    try {
+      const owner = await this.owner();
+      const host = await readNativePhysicalHostBinding(this.deps.profile);
+      const live = () => this.scope(owner, host);
+      this.activeScope = live;
+      await this.verifyPublisher();
+      await this.command(await this.tartExecutable(), ['--version']);
+      const decision = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Create VM'], defaultId: 0, cancelId: 0,
+        message: 'Create a fresh macOS virtual machine?', detail: `Download Apple's latest supported macOS restore image and create ${vmId} on this Mac. Existing VMs and employee profiles will not be copied or replaced. macOS setup and Remote Login must then be completed inside the new VM.` });
+      if (decision.response !== 1) throw new Error('VM creation cancelled');
+      await live();
+      await this.privateDirectory(this.root);
+      const directory = await fs.promises.mkdtemp(path.join(this.root, 'restore-'));
+      try {
+        const helper = path.join(this.deps.appBundle, 'Contents/Resources/customer-restore-image');
+        const url = new URL(await this.command(helper, [], 60000));
+        if (url.protocol !== 'https:' || url.username || url.password || url.port ||
+            !['updates.cdn-apple.com', 'updates-http.cdn-apple.com'].includes(url.hostname) || !url.pathname.endsWith('.ipsw'))
+          throw new Error('Native Apple restore catalog returned an unsupported URL');
+        this.report({ vmId, phase: 'Downloading macOS' });
+        const response = await fetch(url, { redirect: 'error', signal: this.cancellation.signal });
+        if (!response.ok || !response.body) throw new Error('Apple restore download unavailable');
+        const file = path.join(directory, 'restore.ipsw');
+        let downloadedBytes = 0; let last = 0;
+        const hash = createHash('sha256');
+        await pipeline(Readable.fromWeb(response.body as never), new Transform({ transform: (chunk, _encoding, callback) => {
+          downloadedBytes += chunk.length; hash.update(chunk);
+          if (downloadedBytes - last >= 16 * 1024 * 1024) { last = downloadedBytes; this.report({ vmId, phase: 'Downloading macOS', downloadedBytes }); }
+          callback(null, chunk);
+        } }), fs.createWriteStream(file, { flags: 'wx', mode: 0o600 }), { signal: this.cancellation.signal });
+        await live();
+        if (await this.command(helper, [file], 60000) !== 'supported-apple-restore')
+          throw new Error('Apple restore image is incompatible with this Mac');
+        const journal = new CustomerGuestRestoreJournal(this.deps.storage, owner, host, live);
+        this.report({ vmId, phase: 'Creating fresh VM' });
+        const restored = await restoreCustomerMacGuest(vmId, { file, sha256: hash.digest('hex') }, live, this.cancellation.signal, journal, await this.tartExecutable());
+        this.pendingVm = vmId;
+        // Persist the exact receipt lookup; a VM name alone can never be adopted later.
+        await this.deps.storage.put(namespace, `restore:${vmId}`, { ...restored, owner, host });
+        await this.deps.storage.put(namespace, 'current', { vmId, owner, host });
+        await live();
+        const child = spawn(await this.tartExecutable(), ['run', vmId], { stdio: 'ignore' });
+        this.setupProcesses.set(vmId, child);
+        this.setupScopes.set(vmId, live);
+        child.once('error', () => { this.setupProcesses.delete(vmId); this.setupScopes.delete(vmId); });
+        child.once('exit', () => { this.setupProcesses.delete(vmId); this.setupScopes.delete(vmId); });
+        this.report({ vmId, phase: 'Complete macOS setup in the VM window' });
+        return { vmId, ...restored };
+      } finally { await fs.promises.rm(directory, { recursive: true, force: true }); }
+    } finally { this.busy = false; this.activeScope = undefined; }
+  }
+  private async restore(vmId: string) {
+    if (!name.test(vmId)) throw new Error('Invalid VM name');
+    const owner = await this.owner(); const host = await readNativePhysicalHostBinding(this.deps.profile);
+    const saved = await this.deps.storage.get<{ restoreId: string; owner: CustomerHostPrincipal; host: string }>(namespace, `restore:${vmId}`);
+    if (!saved || !sameOwner(saved.owner, owner) || saved.host !== host) throw new Error('Fresh owner-bound restore receipt required');
+    const journal = new CustomerGuestRestoreJournal(this.deps.storage, owner, host, () => this.scope(owner, host));
+    const receipt = await journal.read(saved.restoreId);
+    if (!receipt || receipt.state !== 'created' || receipt.vmId !== vmId) throw new Error('Completed fresh restore required');
+    return { owner, host, receipt };
+  }
+  async setupInstructions(): Promise<{ publicKey: string; command: string; instructions: string }> {
+    const vmId = await this.currentVm();
+    const { owner, host } = await this.restore(vmId);
+    const directory = path.join(this.root, vmId); await this.privateDirectory(directory);
+    const identity = path.join(directory, 'identity');
+    try { await fs.promises.lstat(identity); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      await this.scope(owner, host);
+      await this.command('/usr/bin/ssh-keygen', ['-t', 'ed25519', '-N', '', '-C', `Aglit fresh VM ${vmId}`, '-f', identity]);
+    }
+    await this.digest(identity, true);
+    const publicKey = (await fs.promises.readFile(identity + '.pub', 'utf8')).trim();
+    if (!/^ssh-ed25519 [A-Za-z0-9+/=]+ Aglit fresh VM [A-Za-z0-9._-]+$/.test(publicKey)) throw new Error('Invalid generated public key');
+    await this.scope(owner, host);
+    return { publicKey, command: `mkdir -p ~/.ssh && chmod 700 ~/.ssh && printf '%s\\n' ${shellQuote(publicKey)} >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`,
+      instructions: 'Complete macOS setup in the new VM. Enable System Settings → General → Sharing → Remote Login for your VM account. Paste this public-key command into Terminal inside the VM, then enter that account username. No password or private key leaves native custody.' };
+  }
+  async enroll(sshUser: string): Promise<{ vmId: string; enrolled: true }> {
+    const vmId = await this.currentVm();
+    if (!name.test(sshUser) || this.busy) throw new Error('Valid VM account username and idle setup required');
+    this.busy = true;
+    try {
+      const { owner, host, receipt } = await this.restore(vmId);
+      const live = () => this.scope(owner, host);
+      await this.setupInstructions();
+      const ip = await this.command(await this.tartExecutable(), ['ip', vmId]);
+      if (isIP(ip) !== 4 || !(ip.startsWith('10.') || ip.startsWith('192.168.'))) throw new Error('Fresh VM private network address unavailable');
+      const directory = path.join(this.root, vmId);
+      const scanned = await this.command('/usr/bin/ssh-keyscan', ['-T', '8', '-t', 'ed25519', ip]);
+      const lines = scanned.split('\n').filter(line => line && !line.startsWith('#'));
+      if (lines.length !== 1 || !lines[0].startsWith(ip + ' ssh-ed25519 ')) throw new Error('A single fresh VM SSH host key is required');
+      const key = lines[0].split(' ')[2];
+      if (!/^[A-Za-z0-9+/=]+$/.test(key)) throw new Error('Invalid VM host key');
+      const fingerprint = 'SHA256:' + createHash('sha256').update(Buffer.from(key, 'base64')).digest('base64').replace(/=+$/, '');
+      const decision = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Trust VM Key'], defaultId: 0, cancelId: 0,
+        message: 'Verify the new VM SSH host key', detail: `Inside ${vmId}, run: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\n\nOnly trust if it exactly matches:\n${fingerprint}\n\nThis enrolls ${sshUser} on the freshly restored VM, not another computer.` });
+      if (decision.response !== 1) throw new Error('VM SSH trust cancelled');
+      await live();
+      const knownHostsFile = path.join(directory, 'known_hosts');
+      const trustedLine = `aglit-guest-${vmId} ssh-ed25519 ${key}\n`;
+      try { await fs.promises.writeFile(knownHostsFile, trustedLine, { flag: 'wx', mode: 0o600 }); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST' ||
+            await fs.promises.readFile(knownHostsFile, 'utf8') !== trustedLine)
+          throw new Error('Existing native VM SSH trust changed; enrollment refused');
+      }
+      const options = validateLocalMacGuestOptions({ vmId, sshUser, sshIdentityFile: path.join(directory, 'identity'), sshKnownHostsFile: knownHostsFile });
+      await this.command('/usr/bin/ssh', [...customerGuestSshOptions(options), `${sshUser}@${ip}`, 'test "$(sysctl -n hw.model)" = "VirtualMac2,1" || case "$(sysctl -n hw.model)" in VirtualMac*) exit 0;; *) exit 1;; esac']);
+      const enrollment: StoredEnrollment = { kind: 'customer-native-guest-v1', owner, hostEnrollmentId: host,
+        restoreId: receipt.restoreId, restoreSha256: receipt.ipswSha256, revision: randomUUID(), options,
+        artifact: await this.appArtifact(), publisherTeamId: team, expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+        identitySha256: await this.digest(options.sshIdentityFile, true), knownHostsSha256: await this.digest(knownHostsFile, true), installedAsarSha256: this.installedDigest! };
+      await live(); await this.deps.storage.put(namespace, vmId, enrollment); await live();
+      return { vmId, enrolled: true };
+    } finally { this.busy = false; }
+  }
+  private async currentVm(): Promise<string> {
+    const owner = await this.owner();
+    const host = await readNativePhysicalHostBinding(this.deps.profile);
+    const saved = await this.deps.storage.get<{ vmId: string; owner: CustomerHostPrincipal; host: string }>(namespace, 'current');
+    if (!saved || !name.test(saved.vmId) || !sameOwner(saved.owner, owner) || saved.host !== host)
+      throw new Error('Create a new VM in this setup first');
+    this.pendingVm = saved.vmId; return saved.vmId;
+  }
+  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; phase?: string; downloadedBytes?: number }> {
+    await this.owner();
+    if (this.busy && this.progress) return { state: 'creating', ...this.progress };
+    const saved = await this.deps.storage.get<unknown>(namespace, 'current');
+    if (!saved) return { state: 'new' };
+    const vmId = await this.currentVm();
+    await this.restore(vmId);
+    const enrollment = await this.deps.storage.get<StoredEnrollment>(namespace, vmId);
+    return { state: enrollment ? 'enrolled' : 'setup', vmId };
+  }
+  async options() { return (await this.resolve(await this.currentVm())).options; }
+  async resolve(vmId: string): Promise<NativeCustomerGuestEnrollment> {
+    if (vmId !== await this.currentVm()) throw new Error('Only the native current VM can be activated');
+    const stored = await this.deps.storage.get<StoredEnrollment>(namespace, vmId);
+    if (!stored || stored.kind !== 'customer-native-guest-v1') throw new Error('Complete fresh VM enrollment first');
+    await this.assertLive(stored);
+    return Object.freeze({ ...stored, owner: Object.freeze({ ...stored.owner }), options: Object.freeze({ ...stored.options }), artifact: Object.freeze({ ...stored.artifact }) });
+  }
+  async assertLive(enrollment: NativeCustomerGuestEnrollment): Promise<void> {
+    await this.scope(enrollment.owner, enrollment.hostEnrollmentId);
+    const saved = await this.deps.storage.get<StoredEnrollment>(namespace, enrollment.options.vmId);
+    if (!saved || saved.kind !== 'customer-native-guest-v1' || saved.revision !== enrollment.revision ||
+        JSON.stringify(saved.options) !== JSON.stringify(enrollment.options) || saved.expiresAt !== enrollment.expiresAt ||
+        saved.restoreId !== enrollment.restoreId || saved.restoreSha256 !== enrollment.restoreSha256 ||
+        saved.publisherTeamId !== team || enrollment.publisherTeamId !== team || Date.now() >= saved.expiresAt ||
+        !sameOwner(saved.owner, enrollment.owner)) throw new Error('Customer VM enrollment changed or expired');
+    const { receipt } = await this.restore(enrollment.options.vmId);
+    if (receipt.restoreId !== enrollment.restoreId || receipt.ipswSha256 !== enrollment.restoreSha256)
+      throw new Error('Customer VM restore provenance changed');
+    const options = validateLocalMacGuestOptions(saved.options);
+    const directory = path.join(this.root, options.vmId);
+    if (options.sshIdentityFile !== path.join(directory, 'identity') || options.sshKnownHostsFile !== path.join(directory, 'known_hosts') ||
+        await this.digest(options.sshIdentityFile, true) !== saved.identitySha256 ||
+        await this.digest(options.sshKnownHostsFile, true) !== saved.knownHostsSha256)
+      throw new Error('Customer VM SSH enrollment changed');
+    await this.verifyPublisher();
+    await this.tartExecutable();
+    if (saved.installedAsarSha256 !== this.installedDigest) throw new Error('VM publisher build differs from the installed app');
+    if (saved.artifact.file !== enrollment.artifact.file || saved.artifact.sha256 !== enrollment.artifact.sha256 ||
+        !saved.artifact.file.startsWith(this.root + path.sep) || await this.digest(saved.artifact.file, true) !== saved.artifact.sha256)
+      throw new Error('Customer VM publisher artifact changed');
+    await this.scope(enrollment.owner, enrollment.hostEnrollmentId);
+  }
+  async confirmActivation(enrollment: NativeCustomerGuestEnrollment) {
+    await this.assertLive(enrollment);
+    const result = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Start Aglit in VM'], defaultId: 0, cancelId: 0,
+      message: 'Activate Aglit inside your VM?', detail: `Install the verified shared Aglit app into ${enrollment.options.vmId} and start its local service. Provider login remains inside the VM. Anywhere Access stays off. This grants no control of your physical Mac.` });
+    await this.assertLive(enrollment);
+    return result.response === 1;
+  }
+  onRevoked(enrollment: NativeCustomerGuestEnrollment, revoke: () => void) {
+    const subscription = { enrollment, revoke }; this.subscriptions.add(subscription);
+    return () => { this.subscriptions.delete(subscription); };
+  }
+  install(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string, signal: AbortSignal) {
+    return installCustomerGuestApp(enrollment.options.vmId, enrollment.artifact, enrollment.publisherTeamId, ssh, destination,
+      () => this.assertLive(enrollment), signal, enrollment.options.guestApiPort);
+  }
+  async stop(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string) {
+    // Only authority-owned original transport arrives here, including after OAuth revocation.
+    await this.command('/usr/bin/ssh', [...ssh, destination, customerGuestStopCommand(enrollment.options.vmId)], 15000);
+  }
+  dispose() {
+    if (this.closed) return;
+    this.closed = true; this.cancellation.abort(); clearInterval(this.poll);
+    for (const subscription of this.subscriptions) subscription.revoke();
+    this.subscriptions.clear();
+    for (const child of this.setupProcesses.values()) child.kill();
+    this.setupProcesses.clear(); this.setupScopes.clear();
+  }
+}

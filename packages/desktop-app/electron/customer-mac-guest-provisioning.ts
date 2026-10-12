@@ -101,7 +101,8 @@ export async function restoreCustomerMacGuest(
   appleIpsw: CustomerGuestArtifact,
   assertLive: () => Promise<void>,
   signal: AbortSignal,
-  journal: CustomerGuestRestoreJournal
+  journal: CustomerGuestRestoreJournal,
+  tartExecutable = 'tart'
 ): Promise<{ restoreId: string }> {
   if (!name.test(vmId)) throw new Error('Invalid customer VM name');
   await assertLive();
@@ -111,7 +112,7 @@ export async function restoreCustomerMacGuest(
     directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'aglit-customer-restore-'));
     const ipsw = await stageCustomerGuestArtifact(appleIpsw, directory, 'restore.ipsw');
     // Tart create refuses an existing VM. Never delete, overwrite or borrow a fleet VM.
-    await runCustomerGuestCommand('tart', ['create', vmId, '--from-ipsw', ipsw], assertLive, signal, 1800000);
+    await runCustomerGuestCommand(tartExecutable, ['create', vmId, '--from-ipsw', ipsw], assertLive, signal, 1800000);
     await journal.finish(receipt, 'created');
     return { restoreId: receipt.restoreId };
   } catch (error) {
