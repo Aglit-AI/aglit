@@ -17,6 +17,9 @@ Options:
                                   With --full-app-bundle: complete native win-unpacked directory
                                   Default: release/win-unpacked/resources
   --full-app-bundle              Install a complete native win-unpacked directory, including executable/DLLs
+  --shared-installer-sha256 <hash> Pin the reviewed shared release archive in the native receipt
+  --full-app-source-commit <sha>   Verify that shared artifact's frozen source revision
+  --allow-unsigned-windows        Retain an explicitly authorized unsigned shared release policy
   --host-staging-path <path>      Host-local staging path on the Windows host
                                   Default: C:\Users\<host-user>\app.asar.new
   --allow-disruptive-cutover      Permit the brief guest app stop needed to switch validated
@@ -42,15 +45,19 @@ TARGET_DEVICE_ID=""
 SOURCE_APP="$ROOT_DIR/release/win-unpacked/resources"
 CHROME_EXTENSION_SOURCE="$ROOT_DIR/packages/chrome-extension"
 REPAIR_PACKAGE_ARCHIVE=""
-HOST_STAGING_PATH=""
+HOST_STAGING_PATH="${AGLIT_MANAGED_WINDOWS_HOST_STAGING_PATH:-}"
 HOST_CHROME_EXTENSION_PATH=""
 HOST_REPAIR_PACKAGE_PATH=""
 HOST_INSTALL_SCRIPT_PATH=""
 HOST_RUNNER_SCRIPT_PATH=""
 GUEST_USER="${AGLIT_MANAGED_WINDOWS_GUEST_USER:-aglit}"
-GUEST_PASSWORD="${AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD:-REDACTED_GUEST_PASSWORD}"
+GUEST_PASSWORD="${AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD:-}"
 UNPACKED_RUNTIME_ONLY=0
 FULL_APP_BUNDLE=0
+SHARED_INSTALLER_SHA256=""
+SHARED_INSTALLER_ARCHIVE=""
+FULL_APP_SOURCE_COMMIT=""
+ALLOW_UNSIGNED_WINDOWS=0
 FULL_APP_RECEIPT_SHA256=""
 INSTALL_TIMEOUT_SECONDS="${AGLIT_MANAGED_WINDOWS_INSTALL_TIMEOUT_SECONDS:-5400}"
 GUEST_HEALTH_WAIT_SECONDS="${AGLIT_MANAGED_WINDOWS_GUEST_HEALTH_WAIT_SECONDS:-180}"
@@ -256,7 +263,7 @@ capture_guest_remote_user_access_status() {
   local vm_q guest_user_q guest_password_q
   vm_q="$(powershell_single_quote "$vm_name")"
   guest_user_q="$(powershell_single_quote "$guest_user")"
-  guest_password_q="$(powershell_single_quote "$guest_password")"
+  guest_password_q="((Get-Content -LiteralPath $(powershell_single_quote "$HOST_CONFIG_PATH") -Raw | ConvertFrom-Json).guestPassword)"
   capture_ssh "powershell -NoProfile -Command \"\$ProgressPreference = 'SilentlyContinue'; \$pw = ConvertTo-SecureString $guest_password_q -AsPlainText -Force; \$cred = [pscredential]::new($guest_user_q, \$pw); Invoke-Command -VMName $vm_q -Credential \$cred -ScriptBlock { \$ProgressPreference = 'SilentlyContinue'; \$listener = Get-NetTCPConnection -LocalPort 49118 -State Listen -ErrorAction Stop | Select-Object -First 1; \$runtimeProcess = Get-CimInstance Win32_Process | Where-Object { \$_.ProcessId -eq \$listener.OwningProcess } | Select-Object -First 1; \$runtimeOwner = Invoke-CimMethod -InputObject \$runtimeProcess -MethodName GetOwnerSid; \$runtimeProfile = Get-CimInstance Win32_UserProfile | Where-Object { \$_.SID -eq \$runtimeOwner.Sid } | Select-Object -First 1; if (-not \$runtimeProfile.LocalPath) { throw 'SDK listener owner profile unavailable' }; \$sdkConfig = Get-Content -LiteralPath (Join-Path \$runtimeProfile.LocalPath 'AppData\\Roaming\\Aglit AI\\ipc\\sdk-ipc.json') -Raw | ConvertFrom-Json; (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/system/remote-user-access' -Headers @{'x-aglit-sdk-authorization'=[string]\$sdkConfig.token} -TimeoutSec 10).Content }\""
 }
 
@@ -267,7 +274,7 @@ capture_guest_cloudflared_process_count() {
   local vm_q guest_user_q guest_password_q
   vm_q="$(powershell_single_quote "$vm_name")"
   guest_user_q="$(powershell_single_quote "$guest_user")"
-  guest_password_q="$(powershell_single_quote "$guest_password")"
+  guest_password_q="((Get-Content -LiteralPath $(powershell_single_quote "$HOST_CONFIG_PATH") -Raw | ConvertFrom-Json).guestPassword)"
   capture_ssh "powershell -NoProfile -Command \"\$pw = ConvertTo-SecureString $guest_password_q -AsPlainText -Force; \$cred = [pscredential]::new($guest_user_q, \$pw); Invoke-Command -VMName $vm_q -Credential \$cred -ScriptBlock { @((Get-Process -Name 'cloudflared' -ErrorAction SilentlyContinue)).Count }\"" | tr -d '\r\n[:space:]'
 }
 
@@ -278,7 +285,7 @@ sync_managed_guest_time() {
   local vm_q guest_user_q guest_password_q host_utc_q
   vm_q="$(powershell_single_quote "$vm_name")"
   guest_user_q="$(powershell_single_quote "$guest_user")"
-  guest_password_q="$(powershell_single_quote "$guest_password")"
+  guest_password_q="((Get-Content -LiteralPath $(powershell_single_quote "$HOST_CONFIG_PATH") -Raw | ConvertFrom-Json).guestPassword)"
   host_utc_q="$(powershell_single_quote "$(date -u '+%Y-%m-%dT%H:%M:%SZ')")"
   capture_ssh "powershell -NoProfile -Command \"\$ProgressPreference = 'SilentlyContinue'; \$pw = ConvertTo-SecureString $guest_password_q -AsPlainText -Force; \$cred = [pscredential]::new($guest_user_q, \$pw); Invoke-Command -VMName $vm_q -Credential \$cred -ArgumentList $host_utc_q -ScriptBlock { param(\$HostUtc); try { Set-Service -Name W32Time -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service -Name W32Time -ErrorAction SilentlyContinue; w32tm /resync /force | Out-Null } catch {}; try { \$hostTime = [DateTime]::Parse(\$HostUtc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal); Set-Date -Date \$hostTime.ToLocalTime() | Out-Null } catch {} }\"" >/dev/null 2>&1 || true
 }
@@ -380,7 +387,7 @@ verify_managed_guest_anywhere_access() {
   probe_q="$(powershell_single_quote "${HOST_INSTALL_SCRIPT_PATH/install-managed-windows-app.ps1/probe-managed-windows-guest.ps1}")"
   vm_q="$(powershell_single_quote "$vm_name")"
   guest_user_q="$(powershell_single_quote "$guest_user")"
-  guest_password_q="$(powershell_single_quote "$guest_password")"
+  guest_password_q="((Get-Content -LiteralPath $(powershell_single_quote "$HOST_CONFIG_PATH") -Raw | ConvertFrom-Json).guestPassword)"
   resolved_user="$(capture_ssh "powershell -NoProfile -Command \"& $probe_q -ResolveCredentialOnly -VmName $vm_q -GuestUser $guest_user_q -GuestPassword $guest_password_q\"")" || return 1
   resolved_user="$(printf '%s' "$resolved_user" | tr -d '\r\n')"
   if ! [[ "$resolved_user" =~ ^[A-Za-z0-9_.-]+$ ]]; then
@@ -450,6 +457,26 @@ while [[ $# -gt 0 ]]; do
       FULL_APP_BUNDLE=1
       shift
       ;;
+    --shared-installer-archive)
+      [[ -z "$SHARED_INSTALLER_ARCHIVE" && "${2:-}" == /* && "${2:-}" == *.zip && -f "${2:-}" && ! -L "${2:-}" ]] || { echo 'Invalid or duplicate shared installer archive' >&2; exit 1; }
+      SHARED_INSTALLER_ARCHIVE="$2"
+      shift 2
+      ;;
+    --shared-installer-sha256)
+      [[ -z "$SHARED_INSTALLER_SHA256" && "${2:-}" =~ ^[a-f0-9]{64}$ ]] || { echo 'Invalid or duplicate shared installer hash' >&2; exit 1; }
+      SHARED_INSTALLER_SHA256="$2"
+      shift 2
+      ;;
+    --full-app-source-commit)
+      [[ -z "$FULL_APP_SOURCE_COMMIT" && "${2:-}" =~ ^[a-f0-9]{40}$ ]] || { echo 'Invalid or duplicate full-app source commit' >&2; exit 1; }
+      FULL_APP_SOURCE_COMMIT="$2"
+      shift 2
+      ;;
+    --allow-unsigned-windows)
+      [[ "$ALLOW_UNSIGNED_WINDOWS" == "0" ]] || { echo 'Duplicate unsigned policy option' >&2; exit 1; }
+      ALLOW_UNSIGNED_WINDOWS=1
+      shift
+      ;;
     --unpacked-runtime-only)
       UNPACKED_RUNTIME_ONLY=1
       shift
@@ -480,12 +507,29 @@ if [[ ! -f "$SOURCE_APP" && ! -d "$SOURCE_APP" ]]; then
   echo "Source app artifact or patch directory not found: $SOURCE_APP" >&2
   exit 1
 fi
+if [[ -n "$SHARED_INSTALLER_ARCHIVE" || -n "$SHARED_INSTALLER_SHA256" || -n "$FULL_APP_SOURCE_COMMIT" || "$ALLOW_UNSIGNED_WINDOWS" == "1" ]]; then
+  if [[ "$FULL_APP_BUNDLE" != "1" || -z "$SHARED_INSTALLER_SHA256" || -z "$FULL_APP_SOURCE_COMMIT" ]]; then
+    echo 'Shared installer policy requires full-app mode, an archive hash and its source commit.' >&2
+    exit 1
+  fi
+fi
+if [[ -n "$SHARED_INSTALLER_ARCHIVE" ]]; then
+  observed_archive_sha="$(node -e 'const fs=require("fs"),crypto=require("crypto");const h=crypto.createHash("sha256");fs.createReadStream(process.argv[1]).on("data",d=>h.update(d)).on("error",()=>process.exit(1)).on("end",()=>process.stdout.write(h.digest("hex")));' "$SHARED_INSTALLER_ARCHIVE")"
+  [[ "$observed_archive_sha" == "$SHARED_INSTALLER_SHA256" ]] || { echo 'Shared installer archive changed before transfer' >&2; exit 1; }
+fi
 if [[ "$FULL_APP_BUNDLE" == "1" ]]; then
   if [[ "$UNPACKED_RUNTIME_ONLY" == "1" || ! -d "$SOURCE_APP" ]]; then
     echo 'Full-app mode requires a complete directory and cannot use runtime-only mode.' >&2
     exit 1
   fi
-  node "$ROOT_DIR/scripts/deploy/managed-windows-full-bundle.cjs" "$SOURCE_APP" "${AGLIT_DEPLOY_SOURCE_REVISION:-$(git -C "$ROOT_DIR" rev-parse HEAD)}"
+  full_bundle_args=("$SOURCE_APP" "${FULL_APP_SOURCE_COMMIT:-${AGLIT_DEPLOY_SOURCE_REVISION:-$(git -C "$ROOT_DIR" rev-parse HEAD)}}")
+  if [[ -n "$SHARED_INSTALLER_SHA256" ]]; then
+    full_bundle_args+=(--shared-installer-sha256 "$SHARED_INSTALLER_SHA256")
+  fi
+  if [[ "$ALLOW_UNSIGNED_WINDOWS" == "1" ]]; then
+    full_bundle_args+=(--allow-unsigned-windows)
+  fi
+  node "$ROOT_DIR/scripts/deploy/managed-windows-full-bundle.cjs" "${full_bundle_args[@]}"
   FULL_APP_RECEIPT_SHA256="$(node -e 'const fs=require("node:fs"),crypto=require("node:crypto");process.stdout.write(crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex"))' "$SOURCE_APP/managed-full-windows-app.json")"
 fi
 if [[ -n "$REPAIR_PACKAGE_ARCHIVE" && ! -f "$REPAIR_PACKAGE_ARCHIVE" ]]; then
@@ -595,6 +639,10 @@ if [[ "$RUNTIME_TARGET" == "vm" && -z "${AGLIT_MANAGED_WINDOWS_GUEST_USER:-}" &&
   fi
 fi
 unset managed_account_json assigned_guest_user
+if [[ "$RUNTIME_TARGET" == "vm" && -z "$GUEST_PASSWORD" ]]; then
+  echo 'VM installation requires a protected assigned guest credential or AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD.' >&2
+  exit 1
+fi
 if [[ -f "$MANAGED_ACCOUNT_PATH" ]]; then
   MANAGED_DEVICE_ACCOUNTS_BASE64="$(base64 < "$MANAGED_ACCOUNT_PATH" | tr -d '\n')"
 fi
@@ -604,8 +652,13 @@ CODEX_SIGNED_PROXY_JS_BASE64="$(base64 < "$ROOT_DIR/scripts/tools/aglit-codex-si
 
 CHROME_EXTENSION_STAGE="$(mktemp -d)"
 trap 'rm -rf "$CHROME_EXTENSION_STAGE"' EXIT
-node "$ROOT_DIR/scripts/deploy/managed-chrome-extension-version.cjs" "$ROOT_DIR" "$CHROME_EXTENSION_STAGE/chrome-extension"
-CHROME_EXTENSION_SOURCE="$CHROME_EXTENSION_STAGE/chrome-extension"
+if [[ -n "$SHARED_INSTALLER_SHA256" ]]; then
+  # Preserve the released bytes/version; the checkout may be newer than the app.
+  CHROME_EXTENSION_SOURCE="$SOURCE_APP/resources/chrome-extension"
+else
+  node "$ROOT_DIR/scripts/deploy/managed-chrome-extension-version.cjs" "$ROOT_DIR" "$CHROME_EXTENSION_STAGE/chrome-extension"
+  CHROME_EXTENSION_SOURCE="$CHROME_EXTENSION_STAGE/chrome-extension"
+fi
 CHROME_EXTENSION_MANIFEST="$CHROME_EXTENSION_SOURCE/manifest.json"
 if [[ ! -f "$CHROME_EXTENSION_MANIFEST" ]]; then
   echo "Canonical Chrome extension manifest is missing: $CHROME_EXTENSION_MANIFEST" >&2
@@ -698,8 +751,9 @@ if [[ -n "$PASSWORD" ]]; then
   if [[ "$PASSWORD_SOURCE" == "guest-password-fallback" ]]; then
     echo "Windows deploy SSH note: using guest password fallback for host SSH; set AGLIT_MANAGED_WINDOWS_HOST_PASSWORD if the host password differs" >&2
   fi
-  SSH_CMD=(sshpass -p "$PASSWORD" ssh "${SSH_ARGS[@]}" "$SSH_HOST")
-  SCP_CMD=(sshpass -p "$PASSWORD" scp "${SCP_ARGS[@]}")
+  export SSHPASS="$PASSWORD"
+  SSH_CMD=(sshpass -e ssh "${SSH_ARGS[@]}" "$SSH_HOST")
+  SCP_CMD=(sshpass -e scp "${SCP_ARGS[@]}")
 else
   echo "Windows deploy SSH target: ${SSH_HOST} (vm=${VM_NAME}, device=${MANAGED_DEVICE_ID:-unknown})"
   echo "Windows deploy SSH auth: publickey"
@@ -763,7 +817,14 @@ HOST_INSTALL_STDOUT_PATH="${REMOTE_HOME_WINDOWS}\\managed-install-${RUN_ID}.stdo
 HOST_INSTALL_STDERR_PATH="${REMOTE_HOME_WINDOWS}\\managed-install-${RUN_ID}.stderr.log"
 HOST_INSTALL_EXIT_PATH="${REMOTE_HOME_WINDOWS}\\managed-install-${RUN_ID}.exitcode"
 LOCAL_CONFIG_PATH="$(mktemp)"
-trap 'rm -f "$LOCAL_CONFIG_PATH"; rm -rf "$CHROME_EXTENSION_STAGE"' EXIT
+cleanup_install_config() {
+  rm -f "$LOCAL_CONFIG_PATH"
+  rm -rf "$CHROME_EXTENSION_STAGE"
+  if [[ "${HOST_CONFIG_UPLOADED:-0}" == "1" ]]; then
+    "${SSH_CMD[@]}" "powershell -NoProfile -Command \"Remove-Item -LiteralPath $(powershell_single_quote "$HOST_CONFIG_PATH") -Force -ErrorAction SilentlyContinue\"" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup_install_config EXIT
 
 if [[ "$RUNTIME_TARGET" == "host" ]]; then
   echo "Deploying managed Windows host runtime to ${SSH_HOST} (device=${MANAGED_DEVICE_ID:-unknown})"
@@ -834,6 +895,9 @@ if [[ "$RUNTIME_TARGET" == "host" ]]; then
   exit 0
 fi
 
+AGLIT_INSTALL_GUEST_PASSWORD="$GUEST_PASSWORD" \
+AGLIT_INSTALL_DEVICE_KEY="$MANAGED_DEVICE_PRIVATE_KEY_BASE64" \
+AGLIT_INSTALL_DEVICE_ACCOUNTS="$MANAGED_DEVICE_ACCOUNTS_BASE64" \
 node -e '
 const fs = require("fs");
 const [
@@ -872,13 +936,14 @@ fs.writeFileSync(outputPath, JSON.stringify({
   expectedChromeExtensionVersion,
   repairPackageSource,
   guestUser,
-  guestPassword,
+  expectedRuntimeUser: process.env.AGLIT_MANAGED_WINDOWS_RUNTIME_USER || "User",
+  guestPassword: process.env.AGLIT_INSTALL_GUEST_PASSWORD,
   managedDeviceId,
   managedDeviceName,
   managedWorkspaceIds,
   emailTaskTriggersEnabled,
-  managedDevicePrivateKeyBase64,
-  managedDeviceAccountsBase64,
+  managedDevicePrivateKeyBase64: process.env.AGLIT_INSTALL_DEVICE_KEY,
+  managedDeviceAccountsBase64: process.env.AGLIT_INSTALL_DEVICE_ACCOUNTS,
   codexProxyWrapperPs1Base64,
   codexSignedProxyJsBase64,
   stdoutPath,
@@ -891,7 +956,7 @@ fs.writeFileSync(outputPath, JSON.stringify({
   installTimeoutSeconds: Number.parseInt(installTimeoutSeconds, 10) || 0,
   guestHealthWaitSeconds: Number.parseInt(guestHealthWaitSeconds, 10) || 0,
 }, null, 2));
-' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$HOST_CHROME_EXTENSION_PATH" "$EXPECTED_CHROME_EXTENSION_VERSION" "$HOST_REPAIR_PACKAGE_PATH" "$GUEST_USER" "$GUEST_PASSWORD" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_WORKSPACE_IDS" "$MANAGED_EMAIL_TASK_TRIGGERS_ENABLED" "$MANAGED_DEVICE_PRIVATE_KEY_BASE64" "$MANAGED_DEVICE_ACCOUNTS_BASE64" "$CODEX_PROXY_WRAPPER_PS1_BASE64" "$CODEX_SIGNED_PROXY_JS_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY" "$FULL_APP_BUNDLE" "$FULL_APP_RECEIPT_SHA256" "$INSTALL_TIMEOUT_SECONDS" "$GUEST_HEALTH_WAIT_SECONDS" "$ALLOW_DISRUPTIVE_CUTOVER"
+' "$LOCAL_CONFIG_PATH" "$HOST_INSTALL_SCRIPT_PATH" "$VM_NAME" "$HOST_STAGING_PATH" "$HOST_CHROME_EXTENSION_PATH" "$EXPECTED_CHROME_EXTENSION_VERSION" "$HOST_REPAIR_PACKAGE_PATH" "$GUEST_USER" "" "$MANAGED_DEVICE_ID" "$MANAGED_DEVICE_NAME" "$MANAGED_WORKSPACE_IDS" "$MANAGED_EMAIL_TASK_TRIGGERS_ENABLED" "" "" "$CODEX_PROXY_WRAPPER_PS1_BASE64" "$CODEX_SIGNED_PROXY_JS_BASE64" "$HOST_INSTALL_STDOUT_PATH" "$HOST_INSTALL_STDERR_PATH" "$HOST_INSTALL_EXIT_PATH" "$UNPACKED_RUNTIME_ONLY" "$FULL_APP_BUNDLE" "$FULL_APP_RECEIPT_SHA256" "$INSTALL_TIMEOUT_SECONDS" "$GUEST_HEALTH_WAIT_SECONDS" "$ALLOW_DISRUPTIVE_CUTOVER"
 
 echo "Resetting host staging paths on ${SSH_HOST}"
 if [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then
@@ -902,6 +967,12 @@ fi
 
 echo "Ensuring host staging directories exist on ${SSH_HOST}"
 run_timed "ensure-host-staging-directories" run_ssh "powershell -NoProfile -Command \"\$paths = @($(powershell_single_quote "$HOST_STAGING_PATH"), $(powershell_single_quote "$HOST_REPAIR_PACKAGE_PATH"), $(powershell_single_quote "$HOST_INSTALL_SCRIPT_PATH"), $(powershell_single_quote "$HOST_RUNNER_SCRIPT_PATH"), $(powershell_single_quote "$HOST_SSH_SCRIPT_PATH"), $(powershell_single_quote "$HOST_CONFIG_PATH")); \$dirs = @(\$paths | Where-Object { -not [string]::IsNullOrWhiteSpace(\$_) } | ForEach-Object { [System.IO.Path]::GetDirectoryName(\$_) }); foreach (\$dir in \$dirs | Select-Object -Unique) { if (-not [string]::IsNullOrWhiteSpace(\$dir) -and -not (Test-Path -LiteralPath \$dir)) { New-Item -ItemType Directory -Path \$dir -Force | Out-Null } }\""
+
+echo "Uploading managed Windows install config to ${SSH_HOST}:${HOST_CONFIG_PATH}"
+run_timed "upload-install-config" run_scp "$LOCAL_CONFIG_PATH" "${SSH_HOST}:${HOST_CONFIG_SCP_PATH}"
+HOST_CONFIG_UPLOADED=1
+run_ssh "powershell -NoProfile -Command \"\$p = $(powershell_single_quote "$HOST_CONFIG_PATH"); \$acl = New-Object System.Security.AccessControl.FileSecurity; \$acl.SetAccessRuleProtection(\$true, \$false); foreach (\$sid in @([System.Security.Principal.WindowsIdentity]::GetCurrent().User, [System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'), [System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))) { \$acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(\$sid, 'FullControl', 'Allow')) }; Set-Acl -LiteralPath \$p -AclObject \$acl\""
+
 
 echo "Uploading managed Windows host SSH hardening helper to ${SSH_HOST}:${HOST_SSH_SCRIPT_PATH}"
 run_timed "upload-host-ssh-helper" run_scp "$REMOTE_HOST_SSH_SCRIPT" "${SSH_HOST}:${HOST_SSH_SCRIPT_SCP_PATH}"
@@ -925,7 +996,7 @@ if [[ -n "$REPAIR_PACKAGE_ARCHIVE" ]]; then
   echo "Checking Windows guest preserved root package baseline before repair upload..."
   repair_check_started_at="$(now_epoch)"
   repair_status="$(
-    capture_ssh "powershell -NoProfile -Command \"\$ProgressPreference = 'SilentlyContinue'; \$vm = $(powershell_single_quote "$VM_NAME"); \$user = $(powershell_single_quote "$GUEST_USER"); \$password = $(powershell_single_quote "$GUEST_PASSWORD"); \$pw = ConvertTo-SecureString \$password -AsPlainText -Force; \$cred = [pscredential]::new(\$user, \$pw); \$required = @('package.json','node_modules\\@openai\\codex\\package.json','node_modules\\@openai\\codex-win32-x64\\package.json','node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\codex\\codex.exe','node_modules\\debug\\package.json','node_modules\\long\\package.json','node_modules\\playwright\\package.json','node_modules\\playwright-core\\package.json'); \$forbidden = @('node_modules\\@hurdlegroup\\robotjs','node_modules\\electron','node_modules\\fsevents'); \$runtimeRequired = @('node_modules\\better-sqlite3\\package.json','node_modules\\better-sqlite3\\lib\\index.js','node_modules\\better-sqlite3\\build\\Release\\better_sqlite3.node','node_modules\\cloudflared\\bin\\cloudflared.exe','node_modules\\node-pty\\package.json','node_modules\\sharp\\package.json','node_modules\\@img\\sharp-win32-x64\\package.json','node_modules\\@img\\sharp-libvips-win32-x64\\package.json','node_modules\\ws\\package.json'); \$result = Invoke-Command -VMName \$vm -Credential \$cred -ScriptBlock { param(\$Required,\$Forbidden,\$RuntimeRequired); \$roots = Get-ChildItem -Path 'C:\\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path \$_.FullName 'Apps\\Aglit AI Prod\\resources\\app.asar.unpacked' } | Where-Object { Test-Path -LiteralPath \$_ }; foreach (\$root in \$roots) { \$missing = @(\$Required | Where-Object { -not (Test-Path -LiteralPath (Join-Path \$root \$_)) }); \$runtimeMissing = @(\$RuntimeRequired | Where-Object { -not (Test-Path -LiteralPath (Join-Path \$root \$_)) }); \$presentForbidden = @(\$Forbidden | Where-Object { Test-Path -LiteralPath (Join-Path \$root \$_) }); if (\$missing.Count -eq 0 -and \$runtimeMissing.Count -eq 0 -and \$presentForbidden.Count -eq 0) { return @{ status='OK'; root=\$root } } }; return @{ status='MISSING'; roots=@(\$roots) } } -ArgumentList @(,\$required),@(,\$forbidden),@(,\$runtimeRequired); \$result | ConvertTo-Json -Compress\"" 2>/dev/null || true
+    capture_ssh "powershell -NoProfile -Command \"\$ProgressPreference = 'SilentlyContinue'; \$vm = $(powershell_single_quote "$VM_NAME"); \$user = $(powershell_single_quote "$GUEST_USER"); \$password = ((Get-Content -LiteralPath $(powershell_single_quote "$HOST_CONFIG_PATH") -Raw | ConvertFrom-Json).guestPassword); \$pw = ConvertTo-SecureString \$password -AsPlainText -Force; \$cred = [pscredential]::new(\$user, \$pw); \$required = @('package.json','node_modules\\@openai\\codex\\package.json','node_modules\\@openai\\codex-win32-x64\\package.json','node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\codex\\codex.exe','node_modules\\debug\\package.json','node_modules\\long\\package.json','node_modules\\playwright\\package.json','node_modules\\playwright-core\\package.json'); \$forbidden = @('node_modules\\@hurdlegroup\\robotjs','node_modules\\electron','node_modules\\fsevents'); \$runtimeRequired = @('node_modules\\better-sqlite3\\package.json','node_modules\\better-sqlite3\\lib\\index.js','node_modules\\better-sqlite3\\build\\Release\\better_sqlite3.node','node_modules\\cloudflared\\bin\\cloudflared.exe','node_modules\\node-pty\\package.json','node_modules\\sharp\\package.json','node_modules\\@img\\sharp-win32-x64\\package.json','node_modules\\@img\\sharp-libvips-win32-x64\\package.json','node_modules\\ws\\package.json'); \$result = Invoke-Command -VMName \$vm -Credential \$cred -ScriptBlock { param(\$Required,\$Forbidden,\$RuntimeRequired); \$roots = Get-ChildItem -Path 'C:\\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path \$_.FullName 'Apps\\Aglit AI Prod\\resources\\app.asar.unpacked' } | Where-Object { Test-Path -LiteralPath \$_ }; foreach (\$root in \$roots) { \$missing = @(\$Required | Where-Object { -not (Test-Path -LiteralPath (Join-Path \$root \$_)) }); \$runtimeMissing = @(\$RuntimeRequired | Where-Object { -not (Test-Path -LiteralPath (Join-Path \$root \$_)) }); \$presentForbidden = @(\$Forbidden | Where-Object { Test-Path -LiteralPath (Join-Path \$root \$_) }); if (\$missing.Count -eq 0 -and \$runtimeMissing.Count -eq 0 -and \$presentForbidden.Count -eq 0) { return @{ status='OK'; root=\$root } } }; return @{ status='MISSING'; roots=@(\$roots) } } -ArgumentList @(,\$required),@(,\$forbidden),@(,\$runtimeRequired); \$result | ConvertTo-Json -Compress\"" 2>/dev/null || true
   )"
   log_timing "preflight-root-package-baseline" "$repair_check_started_at"
   if ! printf '%s' "$repair_status" | grep -q '"status":"OK"'; then
@@ -939,8 +1010,17 @@ echo "Uploading Windows managed artifact to ${SSH_HOST}:${HOST_STAGING_PATH}"
 if [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then
   echo "Skipping Windows managed artifact upload; reusing ${HOST_STAGING_PATH}"
   run_timed "verify-reused-artifact" run_ssh "powershell -NoProfile -Command \"if (-not (Test-Path -LiteralPath '${HOST_STAGING_PATH//\\/\\\\}')) { throw 'Missing reusable host artifact: ${HOST_STAGING_PATH//\\/\\\\}' }\""
+  if [[ -n "$SHARED_INSTALLER_SHA256" ]]; then
+    run_timed "verify-reused-shared-receipt" run_ssh "powershell -NoProfile -Command \"\$ErrorActionPreference='Stop'; if ((Get-FileHash -LiteralPath $(powershell_single_quote "$HOST_STAGING_PATH\\managed-full-windows-app.json") -Algorithm SHA256).Hash -ine '$FULL_APP_RECEIPT_SHA256') { throw 'Reused shared installer receipt mismatch' }\""
+  fi
 else
-  if [[ -d "$SOURCE_APP" ]]; then
+  if [[ -n "$SHARED_INSTALLER_ARCHIVE" ]]; then
+    archive_remote="${HOST_STAGING_PATH}.zip"
+    receipt_remote="${HOST_STAGING_PATH}.receipt.json"
+    run_timed "upload-shared-installer-zip" run_scp "$SHARED_INSTALLER_ARCHIVE" "${SSH_HOST}:$(to_scp_remote_path "$archive_remote")"
+    run_timed "upload-shared-installer-receipt" run_scp "$SOURCE_APP/managed-full-windows-app.json" "${SSH_HOST}:$(to_scp_remote_path "$receipt_remote")"
+    run_timed "verify-extract-shared-installer-zip" run_ssh "powershell -NoProfile -Command \"\$ErrorActionPreference='Stop'; \$zip=$(powershell_single_quote "$archive_remote"); \$receipt=$(powershell_single_quote "$receipt_remote"); \$root=$(powershell_single_quote "$HOST_STAGING_PATH"); if ((Get-FileHash -LiteralPath \$zip -Algorithm SHA256).Hash -ine '$SHARED_INSTALLER_SHA256' -or (Get-FileHash -LiteralPath \$receipt -Algorithm SHA256).Hash -ine '$FULL_APP_RECEIPT_SHA256') { throw 'Shared installer transfer hash mismatch' }; if (Test-Path -LiteralPath \$root) { throw 'Shared installer extraction target already exists' }; New-Item -ItemType Directory -Path \$root -ErrorAction Stop | Out-Null; & tar.exe -xf \$zip -C \$root; if (\$LASTEXITCODE -ne 0) { throw 'Shared installer extraction failed' }; Move-Item -LiteralPath \$receipt -Destination (Join-Path \$root 'managed-full-windows-app.json') -ErrorAction Stop; Remove-Item -LiteralPath \$zip -Force -ErrorAction Stop; Write-Output 'SHARED_WINDOWS_INSTALLER_TRANSFER_HASH_VERIFIED'\""
+  elif [[ -d "$SOURCE_APP" ]]; then
     run_timed "upload-artifact-directory" run_scp -r "$SOURCE_APP" "${SSH_HOST}:${HOST_STAGING_SCP_PATH}"
   else
     run_timed "upload-artifact-file" run_scp "$SOURCE_APP" "${SSH_HOST}:${HOST_STAGING_SCP_PATH}"
@@ -963,8 +1043,6 @@ run_timed "upload-host-runner" run_scp "$REMOTE_HOST_RUNNER_SCRIPT" "${SSH_HOST}
 for recovery_script in managed-vm-recovery.cjs install-managed-vm-recovery.cjs; do
   run_timed "upload-vm-recovery" run_scp "$ROOT_DIR/scripts/deploy/$recovery_script" "${SSH_HOST}:${HOST_RUNNER_SCRIPT_SCP_PATH/run-managed-windows-install-host.ps1/$recovery_script}"
 done
-echo "Uploading managed Windows install config to ${SSH_HOST}:${HOST_CONFIG_PATH}"
-run_timed "upload-install-config" run_scp "$LOCAL_CONFIG_PATH" "${SSH_HOST}:${HOST_CONFIG_SCP_PATH}"
 
 echo "Starting managed Windows install in VM ${VM_NAME} via host ${SSH_HOST}"
 RUN_CMD="powershell -NoProfile -Command \"\$argList = @('-ExecutionPolicy','Bypass','-NoProfile','-File','${HOST_RUNNER_SCRIPT_PATH//\\/\\\\}','-ConfigPath','${HOST_CONFIG_PATH//\\/\\\\}'); \$proc = Start-Process -FilePath 'powershell.exe' -ArgumentList \$argList -PassThru; while (-not \$proc.WaitForExit(10000)) { Write-Output ('[host-runner] still running pid=' + \$proc.Id) }; exit \$proc.ExitCode\""

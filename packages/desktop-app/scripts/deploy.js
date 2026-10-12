@@ -9297,9 +9297,10 @@ async function deployManagedHosts({
   payloadsByPlatform,
   isDryRun = false,
   consolidateSharedHosts = false,
+  sharedInstallerArtifact = false,
 }) {
   const results = [];
-  if (!isDryRun) {
+  if (!isDryRun && !sharedInstallerArtifact) {
     ensureNoPhysicalMacInstallForManagedRollout({
       sourceApps: Object.values(payloadsByPlatform || {}).map(payload => payload?.sourceApp),
     });
@@ -10299,9 +10300,16 @@ Version Types:
 		  --force-rebuild-managed
 		                  - Ignore any reusable managed bundle for the current commit and rebuild locally
 		  --managed-unpacked-runtime-only
-		                  - Fast managed rollout: Windows/Linux ship unpacked dist-electron only; macOS stages a coherent full bundle
+		                  - Legacy source-build option; Mac/Windows device installation now requires --managed-release-archive
 		  --managed-full-bundle
-		                  - Managed rollout: force full bundle staging instead of the managed fast-path
+		                  - Legacy build option; shared release archives always stage a coherent full bundle
+		  --managed-release-archive <absolute.zip>
+		                  - Consume the standard release ZIP without a managed-only build or re-signing
+		  --managed-release-sha256 <sha256> --managed-release-source <commit>
+		                  - Required reviewed hash/source; requires --os mac|win and explicit --managed-device targets
+		                  - With --build-only: validate locally without changing any device
+		  --managed-release-allow-unsigned-windows
+		                  - Explicitly retain unsigned Windows releases; invalid signatures still fail
 		  --allow-active-work-promotion
 		                  - Managed macOS maintenance only: explicitly interrupt active/stale runtime work during promotion
 		  --allow-disruptive-linux-cutover
@@ -11420,8 +11428,80 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
   }
 }
 
+async function deploySharedInstallerArchive(args) {
+  const valueFlags = new Set(['--managed-release-archive', '--managed-release-sha256', '--managed-release-source', '--managed-device', '--os']);
+  const switches = new Set(['--managed-rollout', '--dry-run', '--build-only', '--local-only', '--no-pull', '--managed-release-allow-unsigned-windows']);
+  const values = new Map();
+  for (let index = 0; index < args.length; index += 1) {
+    const flag = args[index];
+    if (switches.has(flag)) continue;
+    if (!valueFlags.has(flag)) throw new Error(`Unsupported shared release option: ${flag}`);
+    const value = args[++index];
+    if (!value || value.startsWith('--')) throw new Error(`${flag} requires a value`);
+    const entries = values.get(flag) || [];
+    if (entries.length && flag !== '--managed-device') throw new Error(`Duplicate shared release option: ${flag}`);
+    entries.push(value);
+    values.set(flag, entries);
+  }
+  const managedDeviceIds = values.get('--managed-device') || [];
+  if (!args.includes('--managed-rollout') || !managedDeviceIds.length || new Set(managedDeviceIds).size !== managedDeviceIds.length) {
+    throw new Error('Shared installer rollout requires explicit unique --managed-device targets and --managed-rollout');
+  }
+  const options = {
+    archive: values.get('--managed-release-archive')?.[0],
+    sha256: values.get('--managed-release-sha256')?.[0],
+    source: values.get('--managed-release-source')?.[0],
+    platform: values.get('--os')?.[0],
+    allowUnsignedWindows: args.includes('--managed-release-allow-unsigned-windows'),
+  };
+  const { validateSharedReleaseOptions, prepareSharedReleasePayload } = require('../../../scripts/deploy/shared-release-payload.cjs');
+  validateSharedReleaseOptions(options);
+  const hosts = resolveManagedRolloutHosts({ managedDeviceIds, managedDeviceId: managedDeviceIds[0], managedOs: options.platform });
+  if (hosts.length !== managedDeviceIds.length || hosts.some(host => host.platform !== options.platform || !managedDeviceIds.includes(host.targetDeviceId))) {
+    throw new Error('Shared release targets must resolve exactly to the requested assigned devices and platform');
+  }
+  if (args.includes('--dry-run')) {
+    log(`Would verify shared release ZIP ${options.sha256} from source ${options.source} and deploy to ${managedDeviceIds.join(', ')} without building, signing or publishing.`);
+    return;
+  }
+  const validationOnly = args.includes('--build-only') || args.includes('--local-only');
+  const toolingChanges = validationOnly ? [] : getTrackedWorkingTreeChanges();
+  if (!validationOnly && (!toolingChanges || toolingChanges.length)) {
+    throw new Error('Shared installer rollout requires clean committed deployment tooling');
+  }
+  let prepared;
+  prepareDeployWorkspaceDirs();
+  try {
+    registerDeployLockSignalHandlers();
+    await acquireDeployLock();
+    prepared = prepareSharedReleasePayload(options);
+    const payloadsByPlatform = { [options.platform]: prepared.payload };
+    if (options.platform === 'mac') verifyManagedBundleIsolation(prepared.payload.sourceApp);
+    if (validationOnly) {
+      success('Shared installer archive and packaged source verified; no device was changed.');
+      return;
+    }
+    preflightManagedRolloutTransports({ hosts });
+    // Use the existing identity, immutable-generation promotion, active-work guard
+    // and readiness lifecycle. Do not change the artifact or any physical-host app.
+    releaseLocalHeavyDeployLease();
+    await deployManagedHosts({ hosts, payloadsByPlatform, sharedInstallerArtifact: true });
+    success(`Shared installer release deployed to ${managedDeviceIds.join(', ')}.`);
+  } finally {
+    prepared?.dispose();
+    releaseDeployLock();
+  }
+}
+
 async function main() {
   const args = process.argv.slice(2);
+
+  // The shared release route is artifact-only. Dispatch before all legacy source
+  // build, version bump, signer, public API and registry publication operations.
+  if (args.includes('--managed-release-archive') && !args.includes('--help') && !args.includes('-h')) {
+    await deploySharedInstallerArchive(args);
+    return;
+  }
 
   // Explicit maintenance entrypoint: no source extraction, compilation, signing,
   // publication or managed-device operations may precede this return.
@@ -11497,6 +11577,11 @@ async function main() {
       : [];
   const managedOsIndex = args.indexOf('--os');
   const managedOs = managedOsIndex >= 0 ? normalizeOptionalString(args[managedOsIndex + 1]) : null;
+  // Mac/Windows device installation consumes the public release artifact. Keep
+  // source builds and public-API maintenance separate from device installation.
+  if (managedRollout && !managedPublicApiOnly && !buildOnly && managedOs !== 'linux') {
+    throw new Error('Managed Mac/Windows installation requires --managed-release-archive, --managed-release-sha256, --managed-release-source, --os and explicit --managed-device targets. Managed-only source/delta installation is retired.');
+  }
   const forceRebuildManaged = args.includes('--force-rebuild-managed');
   const managedUnpackedRuntimeOnly = args.includes('--managed-unpacked-runtime-only');
   const reuseManagedFastPayload = args.includes('--reuse-managed-fast-payload');
@@ -12364,6 +12449,7 @@ function supportsManagedDeploymentEntry({ platform, buildOnly, managedOs }) {
 }
 
 module.exports = {
+  deploySharedInstallerArchive,
   assertManagedMacBundleCodexStarts,
   supportsManagedDeploymentEntry,
   prepareManagedWindowsFastPayload,

@@ -31,6 +31,12 @@ exports.default = async function notarizing(context) {
     return;
   }
 
+  if (process.env.CSC_IDENTITY_AUTO_DISCOVERY !== 'false' && process.env.SKIP_CODE_SIGNING !== '1') {
+    const appPath = path.join(appOutDir, `${context.packager.appInfo.productFilename}.app`);
+    const { sealMacNativeProvenance } = require('./utils/seal-mac-native-provenance');
+    sealMacNativeProvenance(appPath, path.join(__dirname, '..', 'entitlements.mac.plist'), process.env.CSC_KEYCHAIN);
+  }
+
   // Skip if explicitly disabled
   if (process.env.APPLE_SKIP_NOTARIZE === '1') {
     log('⏭️  Skipping notarization (APPLE_SKIP_NOTARIZE=1)');

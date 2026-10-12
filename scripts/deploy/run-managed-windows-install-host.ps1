@@ -7,6 +7,7 @@ param(
   [string]$ExpectedChromeExtensionVersion = '',
   [string]$RepairPackageSource = '',
   [string]$GuestUser = '',
+  [string]$ExpectedRuntimeUser = 'User',
   [string]$GuestPassword = '',
   [string]$ManagedDeviceId = '',
   [string]$ManagedDeviceName = '',
@@ -41,6 +42,7 @@ if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
   $ExpectedChromeExtensionVersion = [string]$config.expectedChromeExtensionVersion
   $RepairPackageSource = [string]$config.repairPackageSource
   $GuestUser = [string]$config.guestUser
+  if ($config.PSObject.Properties['expectedRuntimeUser']) { $ExpectedRuntimeUser = [string]$config.expectedRuntimeUser }
   $GuestPassword = [string]$config.guestPassword
   $ManagedDeviceId = [string]$config.managedDeviceId
   $ManagedDeviceName = [string]$config.managedDeviceName
@@ -70,6 +72,7 @@ if ($useFullAppBundle -and ($useUnpackedRuntimeOnly -or $RepairPackageSource -or
 }
 
 $requiredValues = @{
+  ConfigPath = $ConfigPath
   InstallScriptPath = $InstallScriptPath
   VmName = $VmName
   HostSource = $HostSource
@@ -257,7 +260,8 @@ $argList = @(
   '-ChromeExtensionSource', $ChromeExtensionSource,
   '-ExpectedChromeExtensionVersion', $ExpectedChromeExtensionVersion,
   '-GuestUser', $GuestUser,
-  '-GuestPassword', $GuestPassword
+  '-ExpectedRuntimeUser', $ExpectedRuntimeUser,
+  '-ManagedInstallConfigPath', $ConfigPath
 )
 if (-not [string]::IsNullOrWhiteSpace($RepairPackageSource) -and (Test-Path -LiteralPath $RepairPackageSource)) {
   $argList += @('-RepairPackageSource', $RepairPackageSource)
@@ -272,12 +276,7 @@ if (-not [string]::IsNullOrWhiteSpace($ManagedWorkspaceIds)) {
   $argList += @('-ManagedWorkspaceIds', $ManagedWorkspaceIds)
 }
 $argList += @('-EmailTaskTriggersEnabled', $EmailTaskTriggersEnabled)
-if (-not [string]::IsNullOrWhiteSpace($ManagedDevicePrivateKeyBase64)) {
-  $argList += @('-ManagedDevicePrivateKeyBase64', $ManagedDevicePrivateKeyBase64)
-}
-if (-not [string]::IsNullOrWhiteSpace($ManagedDeviceAccountsBase64)) {
-  $argList += @('-ManagedDeviceAccountsBase64', $ManagedDeviceAccountsBase64)
-}
+
 if (
   (-not [string]::IsNullOrWhiteSpace($ConfigPath)) -and
   (

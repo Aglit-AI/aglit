@@ -1,4 +1,11 @@
-# Customer Mac installer release
+# Shared customer installers and managed VM rollout
+
+
+## Accepted shared VM packages — October 12, 2026
+
+Managed rollout consumes the same standard release archive used for customer distribution, with reviewed source and archive hash pinned. It retains managed identity, VM preparation and readiness checks around that artifact; it does not build or repair a separate managed app payload. Final macOS source is 2fc2f165540e82dd4ae2a64094ccc7f034e44fe7; final Windows packaging source is a09237e666b6025c8c34b5075a178d11779fc6f6. The corrected Windows hashes below supersede the earlier 2fc Windows candidate. Apple signing/notarization passed. Windows remains unsigned by the user's explicit decision. Packages were installed and validated privately on Miki and Joe's assigned VMs; this work does not publish the public download feed.
+
+Both VMs passed installed identity/source/native readiness, connected Chrome 1.2.67.144 with User Scripts, real model response and local OS command, advancing Console video and visibly effective clicks/typing after viewer reconnect. Joe also passed a guest reboot with automatic login and Limited interactive app/signer startup. Historical failed attempts below remain failed; their in-place recovery and subsequent acceptance are recorded separately.
 
 The public web entry is `/download`. It reads authenticated customer-release
 metadata and `customer-installer.json` through `/api/users/me/desktop/customer-releases/mac`.
@@ -62,6 +69,12 @@ node scripts/deploy/package-customer-mac.cjs \
 ```
 
 Use the actual reviewed app version and source, not these example values.
+When the configured signer already uses `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`
+and `APPLE_TEAM_ID` in its environment, use `--notary-environment` instead of
+`--notary-profile`. The two modes are mutually exclusive. This reuses the existing
+Apple credentials in memory; it creates no keychain profile and copies no secrets
+into the release checkout or artifacts. Never put credential values in CLI options
+or recorded evidence.
 The packaging command automatically takes the existing shared heavy-build lease
 with a bounded one-minute admission wait. It verifies app signature, hardened
 runtime, Gatekeeper and stapled notarization; stages a private copy; signs and
@@ -120,3 +133,363 @@ disk-image open/install and fresh owner startup. A source preview, signed bundle
 published artifact, reachable download and installed product are separate gates.
 Windows and Intel Mac remain unavailable until their own artifacts and physical
 acceptance exist.
+
+## Shared release consumption by managed devices
+
+Managed devices must ultimately consume the same installed app bytes as personal
+downloads. The historical production builder already emits Mac DMG/ZIP and Windows
+NSIS/ZIP artifacts (see `packages/desktop-app/scripts/deploy.js` at `8daf2d724`).
+The ZIP is the standard release/updater payload; it is not a managed-only rebuild.
+
+The artifact-only managed entry consumes that ZIP with an explicitly reviewed hash
+and source revision. It rejects mixed platforms, implicit fleet targets, rebuild
+flags and other legacy deploy options before contacting a device:
+
+```sh
+cd packages/desktop-app
+node scripts/deploy.js --managed-rollout \
+  --managed-device <assigned-device-id> --os mac \
+  --managed-release-archive /absolute/path/to/released-app.zip \
+  --managed-release-sha256 <reviewed-64-character-sha256> \
+  --managed-release-source <reviewed-40-character-source-commit> \
+  --build-only
+```
+
+`--build-only` validates the artifact locally without installation or app launch;
+`--dry-run` describes the exact targets without extracting or validating bytes.
+Removing `--build-only` performs the explicitly authorized device rollout. Use a
+separate invocation with `--os win` and the Windows release ZIP for Joe. Never
+change the physical host assignment to validate an installer.
+
+Flow: reviewed ZIP/hash/source → task-owned private extraction → packaged source
+and signature gates → existing assigned-device transport → existing promotion and
+readiness checks → exact task-owned extraction cleanup. Mac checks the shared app
+ID, signature and Gatekeeper acceptance and passes `--no-sign` to preserve its seal.
+Windows checks the full native/compiled byte inventory and carries the reviewed
+archive hash in the pinned receipt; native host/guest verification requires a valid
+Aglit AI Authenticode signature before replacing the live app. Existing profiles,
+device identities, workspace configuration and active-work guards remain owned by
+the deployment lifecycle. This entry does not build, re-sign, bump versions,
+publish a release, deploy the Public API or sync fleet registry/allowlist records.
+
+When the release owner explicitly keeps the existing unsigned Windows distribution
+policy, add `--managed-release-allow-unsigned-windows` to the Windows invocation.
+This Windows-only switch is recorded in the hash-pinned receipt and admits only
+`NotSigned`; an invalid, untrusted or damaged signature is still rejected. It does
+not install a trust certificate or change Windows security settings. Archive hash,
+clean source, full byte inventory, native components and device readiness remain
+required. Personal and managed users receive the same unsigned installer/app bytes;
+public Windows publisher trust remains unavailable until signing is configured.
+
+This is the artifact-consumption migration, not completed fresh-install acceptance.
+Legacy managed build/delta entrypoints still exist until the shared installer is
+proven on Joe and Miki. The Windows customer setup/VM journey and public customer
+download remain separate unfinished gates; a legacy standard ZIP does not make
+those features available.
+
+## October 11 native packaging findings
+
+The trusted Windows builder is `allens-windows.tailnet.ts.net`, logging in as
+`shiki` with the existing SSH key. Native production compilation succeeded at
+`f08584ae81ec5820dde1620233cb1670691b6c71` (5.0.83); NSIS/ZIP packaging follows.
+No Windows publisher certificate or configured signing provider was found. The
+release owner declined a paid signing service and retained unsigned distribution.
+Do not generate or install a self-signed trust certificate as a substitute.
+
+The existing Apple Developer ID identity remains usable on the authorized signing
+VM. Apple rejected notarization job `1efe9d4f-3447-4862-8104-4cf572202083` because
+Copilot's `MediaRemoteAdapter.framework/MediaRemoteAdapter` had an invalid
+signature. The vendor dependency ships only a binary, with no framework metadata;
+after packaging, framework verification passed but contained-binary verification
+failed. Adding `Resources/Info.plist` to a temporary copy before Developer ID signing
+made both strict native signature checks pass. The afterPack hook now adds that
+missing metadata before electron-builder signs the full app. Full notarization,
+installer creation and device acceptance still must pass before merging.
+
+Both native production builds subsequently passed at reviewed source
+`ac8e157341e1a9a8b83b978dae3d737b316132ce`, including the merged controller closure
+and remote connection fixes. Mac signing required preparing the existing keychain
+inside the build lease; preparing it before a long queue was insufficient.
+Windows transport regenerates the pinned receipt before upload. Its shared archive
+hash, explicit unsigned policy and artifact source must therefore be passed through
+that regeneration, rather than inferred from the tooling checkout or discarded.
+The artifact consumer now carries those explicit arguments to the native verifier.
+
+Native packaging completed for source `ac8e157341e1a9a8b83b978dae3d737b316132ce`.
+The Mac app and DMG passed Apple notarization; the package helper completed its
+signature, Gatekeeper and staple checks. Mac shared ZIP SHA-256 is
+`2369926f04c8460f21c5cd60150fb18227d36f821158d2fb83ad651c51603101`;
+DMG SHA-256 is `f9a60674fecef4898d7576cfd35dfd47406d39d751100383c16d780a936f4706`.
+The unsigned Windows ZIP downloaded successfully and its local SHA-256 matches
+`e81f0d6ac23e364f41ce9a45e8799e2e21c6e6c38478f4ec4994a90f1df043b8`.
+These are packaging results, not device acceptance or public publication.
+
+The release owner subsequently narrowed installation scope to VMs only, deferring
+direct physical-host installation. Miki remains on its existing `tahoe-base` VM
+on its assigned physical host. Joe's current registry target is `host`; do not
+install there under the VM-only scope or invent a replacement VM identity.
+Joe validation is deferred pending identification of an existing authorized VM.
+
+The owner then explicitly authorized creating Joe's VM on its original physical
+MacBook Pro and continuing development. Windows 11 Pro has hardware virtualization
+and SLAT, with about 221 GiB free. The Hyper-V feature enum `2` means `Enabled`,
+not disabled; its named state was checked before mutation. The hypervisor was not
+running. `hypervisorlaunchtype Auto` was set on the existing Windows boot entry.
+SSH and Tailscale were running with automatic startup; C: was fully decrypted.
+After checking the supervisor's session-pin object was empty, a normal reboot was
+requested to activate the hypervisor. No partition or VM identity was replaced.
+PowerShell `@($sessionPins).Count` incorrectly counts an empty object as one: use
+its property count when interpreting this supervisor map.
+
+The shared Mac ZIP passed the committed native artifact consumer's full validation.
+Miki's first install attempt stopped before touching the device because 18 generated
+declaration files made the owned build checkout unclean. Those task-generated files
+were preserved under its ignored release directory; the retry entered the standard
+guest-only rollout and resumable full-bundle transfer. Promotion and product
+acceptance remain pending.
+
+After Joe's hypervisor reboot request, its original tailnet endpoint remained
+offline and SSH timed out. The existing Google Remote Desktop account listed no
+Joe entry; its canonical Aglit viewer could not connect to an interactive desktop.
+The boot screen is therefore unobserved. Do not claim a VM was created, change
+registry targeting, substitute another host, or infer a boot failure from offline
+network state alone. Recovery on the same physical device is the immediate gate.
+
+Miki's full-bundle transfer and staged signature verification completed, but
+promotion rejected `native_artifact_provenance_invalid` before activating the
+candidate. Both required capture-helper hashes in the signed ac8e1573 release
+manifest differ from their final bytes: electron-builder signs them after
+build-info generation. The prior active generation remained selected; its
+publisher was not ready at the follow-up read, so current video health is not
+claimed. The ac8e1573 Mac artifact is not accepted for deployment.
+
+The standard afterSign hook now records both final native hashes and re-seals only
+the outer app before notarization, preserving nested signatures. An isolated
+native app copy passed strict deep signature verification, final helper provenance
+checks, and an unchanged second invocation. Source `88ff456535dc5cf5261f6ab24fb4842bb9cddf11`
+contains the complete correction. Repackaging/notarization and Miki acceptance
+remain required; device admission was not bypassed.
+
+The owner manually restarted Joe and SSH returned on the same
+`DESKTOP-GEMPDGO` / `MacBookPro16,1`. `HypervisorPresent` is now true;
+`vmms`, `sshd` and `Tailscale` are running with automatic startup. Windows
+recorded Kernel-Power 41 and EventLog 6008 around this restart; these records
+do not establish why the earlier remote connection failed.
+
+Created `Joe-Windows-VM` on this original physical host, under
+`C:\Users\aglit\Projects\aglit-win\joe-vm-20261011`, with a new dynamic
+160 GiB disk, 4 vCPUs, 8–12 GiB memory, generation 2, Secure Boot and TPM.
+It remains stopped and has no installed OS yet. The host's original
+installation, profiles and registry runtime target remain preserved.
+Microsoft's official Windows 11 Enterprise evaluation ISO is downloading
+for initial VM validation; its published EN-US SHA-256 is
+`BC3F24086EBADC94489066B5AD78089E2CF5C3491E90E790BB81A2B199C10E38`.
+This evaluation media is not evidence of permanent Windows licensing.
+
+`provision-new-windows-vm-os.ps1` refuses populated or attached disks,
+unexpected host/VM/disk targeting, occupied temporary drive letters and
+unverified media. It applies only to the selected new virtual disk and
+sets up a guest-local account; it neither changes registry identity nor
+starts the VM. Native PowerShell parsing passed on Joe; execution and
+first-boot validation are still required. Remove the guest's cached
+answer file after account setup, before runtime adoption.
+
+Apple notarization accepted the corrected source `88ff4565` app. DMG/ZIP
+packaging and Miki acceptance are still pending. The Mac shared-release
+consumer also now verifies final capture-helper hashes before transport.
+
+Final corrected Mac packages for source `88ff456535dc5cf5261f6ab24fb4842bb9cddf11`
+completed signature/Gatekeeper/staple checks and app/DMG notarization:
+ZIP SHA-256 `3dc665a62cc4ff5907743702fcded0da6b569625961c34f6f8da475c2f177e08`;
+DMG SHA-256 `50470903e70b07547e94a3375a6752898250b3dec09874f6abbc6aa8ec5630be`.
+The updated native ZIP consumer passed and Miki's retry entered the assigned
+`tahoe-base` guest rollout. Device promotion and product acceptance remain open.
+
+The original Windows ZIP failed native admission because its metadata had
+`dirty: true`. The packaging launcher generated build-info before constructing
+the reviewed-source environment; untracked generated Python resources caused
+that dirty flag. Only the two known packaging-removed man-page links were
+restored in the owned build checkout, tracked source cleanliness was rechecked,
+and build-info was regenerated with the reviewed source before packaging.
+The replacement Windows packages remain source
+`ac8e157341e1a9a8b83b978dae3d737b316132ce`, build ID `349ff8eefcca`:
+ZIP SHA-256 `187960dcb3de5edb05fdc94d02c52622b72ba4844b71206d7c25ee7d07f2149d`;
+NSIS SHA-256 `04a51b0ad341f71df486e9f6ee150a96dd1b547f10db80839752f89b624a0d3c`.
+The exact replacement ZIP passed native full inventory, compiled manifest,
+source/fingerprint, PE and explicitly allowed NotSigned admission on
+`allens-windows`. Joe installation and visible acceptance remain required.
+The heavy-work wrapper splits inline `node -e` source on Windows: use an
+owned standalone operational file for this bounded admission command.
+
+Miki's `88ff4565` installer retry passed archive provenance and staged signature
+verification, but generation `deploy-20261011-161422-tahoe-base` failed the
+ten-minute startup gate and was terminated. The active healthy generation stayed
+`deploy-20261011-160030-tahoe-base`, serving source `dabc68a5`; its working Console
+stream is not evidence of shared-installer acceptance. Candidate startup errors
+identified a missing `sqlite-storage-request-scope.cjs`. The source exists; the
+standalone worker requires the sibling resource on the real filesystem. The
+packaging unpack list omitted it. An initial output-location check inspected
+`api/services` rather than the actual `api/src/services` layout; it did not
+establish a compiler omission. The fix preserves the exact resource beside the
+compiled worker and explicitly unpacks it. Native syntax
+validation passed; fresh Mac and Windows builds and device acceptance are required.
+Do not install the earlier Windows package merely because native admission passed.
+
+Keep signing credentials and device keys in their existing trusted stores or
+process memory. Operational output must redact credentials before writing logs;
+never commit answer-file credentials, tokens, private configuration, or key material.
+Screenshots and reports must contain only the relevant product evidence.
+
+Shared ZIP admission now also rejects runtime credential files, SSH state,
+signing credential stores, browser credential databases, and PEM private-key
+material without printing contents. A first overly broad cookie-directory rule
+matched Undici source; it was narrowed to actual browser-state filenames. The
+existing Windows ZIP passed the corrected inspection. Final packaging also
+verifies every explicit CommonJS sibling required by the standalone SQLite worker,
+including its capacity reader, before signing. These checks are packaging evidence,
+not successful device acceptance.
+
+Joe's official ISO completed its published SHA-256 check. The new disk image
+application and guest EFI boot-file creation succeeded. `Joe-Windows-VM` booted
+on the original host and PowerShell Direct reported `JOE-VM`, user `aglit`, and
+Windows 11 Enterprise Evaluation. Its interactive login and heartbeat are ready;
+cached setup answer files and the temporary Winlogon password copy are absent.
+This evaluation OS is validation media, not proof of a permanent Windows license.
+The host runtime reported zero session pins before migration; its original
+profile remains preserved. The registry change selects this VM on the same Joe
+DNS and device ID without changing keys or access fields. Runtime adoption,
+installer activation, model/browser/capture acceptance and reboot continuity are
+still required. Automatic VM startup remains disabled until acceptance.
+
+## October 11 final package and credential checks
+
+The final runtime source is `662f1bac15ec2a28de25daf4679e36e9dba29f89`.
+Mac build `4fce65b0e0cd` completed Developer ID signing and Apple notarization.
+The standard Mac ZIP SHA-256 is
+`454ba4aa6432ab6b4475b88db3be595b817c790b7565e6563dafc113fec7fcaa`;
+the DMG SHA-256 is
+`865586eea0f3886c775fd4c54ce6fcbe216c09899baf806679d343086b0bb4ac`.
+Windows build `a8a554560399` completed packaging. Its standard ZIP SHA-256 is
+`e452620b714d44ba235bf9f7d04a4685d6819c22181687c014472e61da1c291b`;
+the NSIS EXE SHA-256 is
+`9a07ec4720ae16802430082da6b85690e2b3cff4f467fee8d40c2351daeb33de`.
+Windows remains explicitly unsigned; this does not admit invalid signatures.
+The Windows ZIP transfer to the trusted Mac builder verified its exact hash and size.
+
+The Windows installer now preserves the existing account password and stores the
+Winlogon automatic-logon password in its documented LSA secret. It removes and
+checks absence of the plaintext Winlogon registry value and no longer passes the
+password to `net.exe`. Native PowerShell parsing and C# compilation passed on
+Joe's original host; the same code compiled and stored the secret successfully
+in `Joe-Windows-VM`, with the plaintext value absent. Privileged administrators
+can access LSA secrets; this is protected credential storage, not protection
+against a compromised administrator. Guest reboot continuity remains a separate gate.
+
+Managed Mac/Windows installation requires an explicit standard release archive,
+hash, source and named device. Source/delta install commands fail before build,
+publish or device effects. Linux rollout and public-API maintenance retain their
+existing routes. Installer packaging is separate from device installation.
+
+The final Miki rollout began as `deploy-20261011-181909`; Joe's rollout is queued
+behind the same deploy lock. These are in-progress attempts, not acceptance proof.
+No public download or fleet-wide publication has occurred.
+
+The final 662f1bac Miki attempt passed staged signing but failed promotion at the
+extension gate: the sparse build checkout omitted packages/chrome-extension, and
+electron-builder silently omitted its resource. The old generation remained healthy.
+The 662f1bac packages are superseded and must not be accepted as finished installers.
+The packaging hook now requires that resource and versions it consistently.
+A subsequent pre-shipping comparison found that filtered shared extension bytes
+differed from Miki's existing v1.2.66.143 bundle; the owned packaging job was stopped
+and the canonical extension version advanced to 1.2.67 instead of weakening the
+content/version gate. Both platform builds materialize the extension source.
+
+Joe's first app attempt stopped before installation because the isolated deployment
+checkout lacked his existing local identity. The identity exists in the protected
+operator checkout. Set AGLIT_MANAGED_DEVICE_IDENTITY_ROOT to that existing store;
+do not generate or commit a replacement identity. Protected guest autologon also
+passed an actual VM reboot on October 12 at 01:25 UTC, with interactive aglit login
+and no plaintext Winlogon password value.
+
+
+### Final corrected 5.0.83 packages (October 12 UTC)
+
+Runtime source `2fc2f165540e82dd4ae2a64094ccc7f034e44fe7` includes the actual Chrome extension resource at `1.2.67.144`, and the SQLite CJS worker closure. These packages supersede the earlier 662/432 candidates. Apple accepted app and DMG notarization; existing Developer ID signing was reused. Windows remains explicitly unsigned by Allen’s choice.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Mac DMG | `bf112cbd628acb0ec8ac7cbec6d63a47e9475a9dfe84142cce90fdde3660181f` |
+| Mac standard ZIP | `c8456a338a152d49394ed07890fad04b5c8204ff6b7c7fc4549b6c95f8ffe4bc` |
+| Windows standard ZIP | `e982ae2d2705a145dbad0a13ef58c35d236edc93c79128d979416e4a87aa3f03` |
+| Windows NSIS EXE | `983788cae52c54cec418ff7f37e5463396159010f7bc993005d5fe38de5d3f1e` |
+
+ASAR admission found no private credential state in either package (Mac 53,861 entries; Windows 53,978). ZIP admission also rejects environment files, authentication stores and private keys without printing contents. The one-file Windows transfer used a temporary Tailscale-only peer/token restricted endpoint; its exact process count was verified zero afterward.
+
+Deployment-only hardening removes VM-password defaults and keeps guest passwords, device private keys and account envelopes out of host installer process arguments. The child reads a restricted temporary configuration; post-install probes read the same file without embedding credentials in commands, and the deploy exit trap removes it. The guest consumes and removes its secret payload immediately. Existing credentials are supplied through protected configuration/environment, never committed. Windows native parsing passed for the installer, host runner and guest probe. This does not claim secrets are inaccessible to machine administrators.
+
+Final device promotion and visible Console acceptance are still pending; package completion alone is not installed product acceptance.
+
+
+### Miki final installed acceptance
+
+The final standard Mac ZIP promoted to `deploy-20261011-191604-tahoe-base` on original `miki.tailnet.ts.net` / `tahoe-base`, finishing at `2026-10-12T02:26:57Z`. A guest-local authenticated supervisor read independently confirmed that generation, source `2fc2f165540e82dd4ae2a64094ccc7f034e44fe7`, build `84be673b4562`, main/remote health true, capture ready and persistent publisher ready. The transient SDK refusal during controller preparation resolved; deployment exited zero.
+
+The guest-local extension status reports installed/enabled/connected, exact prepared and live version `1.2.67.144`, user scripts enabled and native host present. Authenticated Console was reconnected after promotion: live `1440×900` video advances, the Chrome popup was dismissed visibly, and disposable typing appeared in its address field without submission. The bounded owned [acceptance chat](https://console.aglit.ai/employees/9ebc83c5d85d7b0e/chats/795dd4f9-3167-4862-8599-66693649cfcf) returned a model response, executed `/usr/sbin/system_profiler SPSoftwareDataType`, and reported macOS 26.3 / Demo Mac VM with `MIKI_SHARED_INSTALLER_LOCAL_OK`. Actual terminal output was inspected; the exact owned shell was exited and its UI showed Previous session.
+
+Sanitized local proof: `/private/tmp/aglit-shared-installers-final-miki.jpg` (live input) and `/private/tmp/aglit-shared-installers-final-miki-local-command.jpg` (actual command). Automatic approval review rejected target-uncertain deletion of the disposable address-field marker and minimizing unrelated chat panes; neither rejected action was retried. The harmless marker was left unsubmitted. This is Miki VM acceptance; Joe remains pending and the PR is not yet merged.
+
+
+### Fresh Windows VM first installation
+
+Source inspection before Joe’s guest installation exposed legacy assumptions: an existing `Aglit AI.exe`, the fixed `User` profile, and an already-running supervisor. A full shared bundle now supports the first installation only when the explicitly selected existing runtime account matches both the authenticated PowerShell Direct account and active console account, its profile exists, its canonical app root is absent, and no supervisor/runtime listener exists. Existing installations retain their noninterrupting generation gate; deltas cannot bootstrap. The complete receipt, inventory, native components and signing policy are verified before the exact released Electron shell/DLLs and resources are published. No old shell is retained in a cold full-bundle launch.
+
+Use `AGLIT_MANAGED_WINDOWS_RUNTIME_USER` for an assigned account other than the existing `User` default. Joe’s verified existing guest account is `aglit`; no extra account or replacement identity is created. Native Windows parsing passed for the revised installer and host runner. Actual fresh guest execution is still pending and must not be inferred from parsing.
+
+
+Windows shared-release transport now carries the exact admitted standard ZIP plus its generated full-bundle receipt instead of recursively copying thousands of expanded files. The native host checks both hashes before creating a unique empty staging directory and extracting. All existing guest inventory/signature/source/native gates still run. No package bytes are rebuilt, changed or re-signed. The superseded recursive upload is task-owned staging only and is stopped before retrying; it never installed an app in Joe’s guest.
+
+Joe’s first complete ZIP reached the original host and passed its transfer hash and extraction checks. First-install discovery passed the assigned interactive account, but the guest stopped before native publication because signer recovery required an existing task. Fresh setup now defers signer configuration until the full runtime passes native admission and is published, then creates a tracked Limited interactive logon task using only the released Node executable and existing device identity. Existing installs retain listener ownership, drained-request and authenticated gateway checks. The first attempt left only an empty owned app root, which is verified and quarantined in place before retry; profile/identity data is preserved. Recovery may reuse the exact owned host stage through AGLIT_MANAGED_WINDOWS_HOST_STAGING_PATH and SKIP_ARTIFACT_UPLOAD, with its receipt pinned again before guest inventory validation.
+
+The second Joe attempt reached full native admission but failed closed because the deeply nested ManagedStaging full-app path exceeded Windows PowerShell’s path limit. Full-app admission now uses a short unique sibling under the existing guest Apps directory; resource transaction suffixes retain 48 bits of randomness with existing exclusive install ownership and collision checks. This avoids changing OS long-path policy or skipping inventory verification. The released inventory’s longest relative path is 184 characters; the shortened admission and resource-stage paths fit the Windows boundary. The failed attempt did not publish resources or start an app.
+
+Full native admission passed on the short-path Joe attempt. Source inspection then found the remaining legacy runtime-to-root package mirror, which could replace admitted release modules (including the SQLite closure). The installer failed its dependency guard before app publication (SQLite and cloudflared native files missing after the legacy mirror). An exact-owned stop request found it had already exited and made no process change. Full shared bundles now skip that mirror as well as repair/peer-baseline imports; packaged dependency and native component admission remain mandatory. No missing module is patched from another release.
+
+A subsequent retry refused with the legacy install-lock message before copying. Bounded diagnosis found no live installer: discovery had mistaken the admitted short staging folder’s outer executable for an installed app, then probed a nonexistent canonical root. Full-app staging now sits beneath Apps/.aglit-stage, outside the direct-child app discovery boundary; it remains short, unique, and rejects a link parent. The previous exact receipt-pinned owned stage is quarantined beneath that same dedicated parent, not adopted as a runtime.
+
+The preserved-module retry established that SQLite 13’s native addon is present at prebuilds/win32-x64.node; the older build/Release-only admission was incorrect. That check now accepts the actual matching N-API prebuild and retains native PE validation. Cloudflared was genuinely absent from the shared ZIP despite beforePack installing it in the trusted builder’s local dependency copy: PNPM’s dependency collector did not carry that binary. Standard Windows packaging now carries it explicitly, and afterPack requires a real packaged SQLite memory-database operation and cloudflared --version. Full Windows admission rejects a missing tunnel binary before any device operation. The 2fc Windows artifacts are superseded; the signed/notarized Mac artifact and Miki acceptance remain unchanged.
+
+### Corrected Windows package and native archive guard
+
+Trusted `allens-windows` packaged source `a09237e666b6025c8c34b5075a178d11779fc6f6` into `release/shared-windows-5.0.83-a09237e66-native-admission-final`. Runtime, API, Electron and extension source did not change since `2fc2f1655`; the existing compiled runtime was repackaged with corrected standard resources and regenerated source provenance. Build ID remains `a0f667af999d`. Packaged SQLite opened a memory database and packaged cloudflared ran successfully. Both final Windows signatures are `NotSigned`, under the explicit unsigned opt-in.
+
+- ZIP: `Aglit.AI-5.0.83-win-x64.zip`, 1,095,661,124 bytes, SHA-256 `dbf107ff744f1fe0611c4567b05c364041261568397bbc6c32ec0aa45be71536`.
+- EXE: `Aglit.AI-5.0.83-win-x64.exe`, 842,702,987 bytes, SHA-256 `64c4a076d4fd60fc4305826834db016a69a9543ce4a89594e3c1401c9622514f`.
+
+The ZIP transferred privately to Agle with its hash verified; the exact one-use server exited. Operator archive/source/private-state/native PE admission passed. Native Windows ZIP admission then caught a guard defect: normalized forward-slash paths were passed to ASAR's Windows metadata lookup. Policy matching remains normalized; ASAR lookup now receives native separators. This preserves rejection of browser credential files while allowing the public `undici/lib/web/cookies` source directory. The failure occurred before any Joe device operation. Native archive revalidation and Joe installed acceptance remain required.
+
+Native full-ZIP admission subsequently passed with tooling `9495080ea`. The exact ZIP uploaded to Joe as run `20261011-220816-97892`, and host transfer hash verification passed. Guest `managed-resources-f3e73bee7ecb4d798fcda1cb6ef1b907` passed immutable full-file admission in 466,891 ms, with no repair or peer import and the release extension `1.2.67.144`. Its consumed secret payload was removed. Before publication, a legacy requirement for `app.asar.unpacked/package.json` refused the standard ASAR layout. Full shared bundles now rely on their sealed ASAR manifest; legacy unpacked/delta installs retain the separate manifest requirement. Independent execution of the existing bounded production checks on that exact admitted stage passed native ConPTY spawn/output/exit and input-helper readiness, including `coordinateSystem: physical`. Input admission now requires that physical-coordinate capability explicitly. No app was published or launched in the failed attempt; Joe acceptance remains open.
+
+
+### Joe fresh-install browser recovery
+
+Run `20261011-224702-8016` with installer `0ee427ec6` reused the receipt-pinned final ZIP. Full guest admission, native runtime checks, Limited startup, authenticated signer preflight and local health passed. Automatic Chrome identity/version verification failed. Legacy recovery then restored the empty first-install baseline and could not launch it. Fresh installs now preserve admitted resources, keep the healthy candidate available for visible Chrome setup, and continue reporting incomplete readiness; other failures quiesce only the owned runtime and preserve the original failure report even if stopping fails. Browser readiness now also requires enabled and configured user scripts. Native PowerShell parsing passed all three installer/host/probe scripts.
+
+Guarded in-place recovery on `JOE-VM` verified the final outer executable, ASAR, Node, cloudflared and physical-coordinate input-helper hashes against the admitted receipt, confirmed an empty baseline and no runtime listeners, and restarted only the existing Limited interactive tasks. Selected authenticated status reports source `a09237e66`, build `a0f667af999d`, clean provenance and healthy app. Chrome live acceptance and reboot remain open. No profile, key or employee-host assignment was moved.
+
+
+Joe’s preserved physical host app was still publishing the same employee route while the VM was healthy. After closing the owned viewer, selected authenticated host status proved the exact old generation had zero session pins, provider invocations, WebRTC sessions, unknown linkages and task runs. Exact executable/path/creation-time guards passed; its startup task was disabled/stopped and only its owned app tree stopped. Host app count, runtime listeners and cloudflared count are now zero; all host files/profiles remain intact. Console reconnected to the VM. A stale/other control session required explicit user-approved Take control after automatic review refused it.
+
+Visible VM input dismissed the firewall prompt with Cancel, initialized fresh Chrome without an account import, loaded the released extension, enabled Allow User Scripts and reloaded it. Authenticated live status confirms Windows extension ID `iofbnhmcehcinljmjnjgmneadmpjchag`, exact bundle/connected version `1.2.67.144`, native host present and user scripts supported/enabled/configured. Authenticated gateway preflight returned 204/ready. Actual Console model/local-tool acceptance and guest reboot remain in progress. Earlier Chrome observations before host shutdown were from the competing physical host and do not count as VM acceptance.
+
+
+### Joe final acceptance and reboot repair
+
+The owned [Joe acceptance chat](https://console.aglit.ai/employees/ac89116073c26299/chats/b079f5fc-421b-4199-842e-2471b5840a10) produced JOE_SHARED_INSTALLER_VM_OK and an actual local Terminal command reporting Windows 11 Enterprise Evaluation, version 10.0.26300, build 26300. Its bounded follow-up read actual values JOE-VM, Microsoft Corporation, Virtual Machine, with exit code zero, and closed only owned terminal terminal-d089fe26-bcf7-4a0c-a1c2-1514c8b65c86. Packaged authenticated SDK discovery passed. The evaluation OS does not establish permanent Windows licensing.
+
+The first guest reboot returned to sign-in with AutoAdminLogon disabled and no interactive user; the installer had inherited an unattended one-shot login configuration. After explicit user approval, the revised public LSA helper compiled and stored/read back the existing account credential in memory, with no plaintext Winlogon password. The installer now removes inherited AutoLogonCount and verifies its absence. The repaired reboot began at 2026-10-12T07:18:30.9102080Z; aglit logged into console session 1 automatically, both app and signer tasks ran with Limited/Interactive principals, and source a09237e66, build a0f667af999d, clean provenance and local app health remained correct. AutoAdminLogon remained 1; DefaultPassword and AutoLogonCount registry values were absent. The precise original failure mechanism was not proven independently of the repair.
+
+Chrome reconnected at 1.2.67.144 with User Scripts still enabled. Console video advanced; lower and upper-screen clicks visibly dismissed optional backup/Chrome notices. Typing showed JOE_SHARED_INSTALLER_REBOOT_OK; after viewer reload and approved control recovery, a visible click dismissed Chrome's banner and typing showed JOE_SHARED_INSTALLER_RECONNECT_OK, left unsubmitted. App-equivalent signed Node preflight through the actual local signer returned 204/ready after reboot. PowerShell Invoke-WebRequest produced a misleading signed_proxy_failed/fetch failed; direct signed upstream and Node-through-signer checks both passed. One exact idle signer task restart followed identity, zero active/queued requests, Limited principal and PID/path guards; it did not resolve that PowerShell probe difference and is not evidence of a product repair.
+
+Native PowerShell parsing passed the installer, host runner and guest probe; the changed LSA C# helper compiled and executed successfully in Joe's approved repair. No removed test runner or formatting tooling was recreated or run. Sanitized local proof: /private/tmp/aglit-joe-shared-extension.jpg, /private/tmp/aglit-joe-shared-local-command.jpg, /private/tmp/aglit-joe-shared-reboot.jpg, and /private/tmp/aglit-joe-shared-reconnect.jpg. Temporary public repair files were removed by their execution trap. Miki's accepted generation and connected extension were independently rechecked and remained unchanged.
+
+Joe's original host and exact existing virtual disk were reverified before setting the VM to AutomaticStartAction Start and AutomaticStopAction ShutDown; the VM remained Running. The competing physical-host app remains stopped with its startup task disabled, while its files/profiles are preserved. The exact protected host validation credential configuration was removed and absence verified; seven owned credential-bearing retry helpers were deleted. Existing account credentials, device keys, profiles and guest LSA login remain intact. No public download-feed publication or other fleet rollout was performed.

@@ -208,11 +208,7 @@ if (process.platform === 'win32' && !config.asarUnpack.includes('dist-electron/d
 // through Electron's virtual app.asar filesystem. Keep its worker on the real filesystem so both
 // Electron main and candidate-generation MCP verification resolve the same packaged artifact.
 const sqliteStorageWorkerPatterns = [
-  'dist-electron/desktop-app/api/src/services/core/sqlite-storage-worker.cjs',
-  'dist-electron/desktop-app/api/src/services/core/sqlite-task-list-index.cjs',
-  'dist-electron/desktop-app/api/src/services/core/sqlite-task-discovery-index.cjs',
-  'dist-electron/desktop-app/api/src/services/core/sqlite-storage-revisions.cjs',
-  'dist-electron/desktop-app/api/src/services/core/sqlite-email-routing-index.cjs',
+  'dist-electron/desktop-app/api/src/services/core/*.cjs',
 ];
 for (const pattern of sqliteStorageWorkerPatterns) {
   if (!config.asarUnpack.includes(pattern)) {
@@ -318,6 +314,15 @@ if (Array.isArray(config.files) && process.platform === 'win32') {
   config.files = config.files.filter(
     pattern => pattern !== '!node_modules/**/prebuilds/win32-*/**'
   );
+}
+
+// PNPM's dependency collector can omit the beforePack-installed binary from
+// the dependency archive. Carry it explicitly in every standard Windows build.
+if (process.platform === 'win32') {
+  config.extraResources = [...(config.extraResources || []), {
+    from: path.join(__dirname, 'node_modules', 'cloudflared', 'bin', 'cloudflared.exe'),
+    to: 'app.asar.unpacked/node_modules/cloudflared/bin/cloudflared.exe',
+  }];
 }
 
 const releaseDirOverride = (process.env.AGLIT_RELEASE_DIR || '').trim();

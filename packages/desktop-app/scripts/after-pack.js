@@ -34,6 +34,39 @@ const endTimer = label => {
   log(`✅ END ${label} (${duration})`);
 };
 
+// Copilot ships this framework as a bare Mach-O file. Without bundle metadata,
+// codesign signs the directory but notarization rejects the contained binary.
+// Supply the missing framework metadata before electron-builder signs the app.
+const normalizeCopilotMediaRemoteFramework = appPath => {
+  for (const arch of ['arm64', 'x64']) {
+    const framework = path.join(
+      appPath,
+      `Contents/Resources/app.asar.unpacked/node_modules/@github/copilot-darwin-${arch}`,
+      `prebuilds/darwin-${arch}/mediaremote-adapter/MediaRemoteAdapter.framework`
+    );
+    if (!fs.existsSync(framework)) continue;
+    const info = path.join(framework, 'Resources', 'Info.plist');
+    if (fs.existsSync(info)) continue;
+    const entries = fs.readdirSync(framework);
+    if (entries.length !== 1 || entries[0] !== 'MediaRemoteAdapter' ||
+        !fs.lstatSync(path.join(framework, 'MediaRemoteAdapter')).isFile()) {
+      throw new Error(`Unexpected Copilot framework layout: ${framework}`);
+    }
+    fs.mkdirSync(path.dirname(info));
+    fs.writeFileSync(info, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>MediaRemoteAdapter</string>
+<key>CFBundleIdentifier</key><string>ai.aglit.vendor.MediaRemoteAdapter</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleExecutable</key><string>MediaRemoteAdapter</string>
+<key>CFBundlePackageType</key><string>FMWK</string>
+</dict></plist>
+`);
+    log(`✅ Added missing Copilot framework metadata (${arch})`);
+  }
+};
+
 /**
  * ShipIt applies quarantine/xattr changes during macOS update install.
  * If bundled files are read-only (mode 0444), ShipIt can fail with EPERM and abort update.
@@ -222,6 +255,60 @@ module.exports = async function afterPack(context) {
     context.electronPlatformName === 'darwin'
       ? path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
       : null;
+  const resourcesPath = macAppPath
+    ? path.join(macAppPath, 'Contents', 'Resources')
+    : path.join(context.appOutDir, 'resources');
+  const extensionManifestPath = path.join(resourcesPath, 'chrome-extension', 'manifest.json');
+  if (!fs.existsSync(extensionManifestPath)) {
+    throw new Error('Packaged Chrome extension is missing; materialize packages/chrome-extension before packaging');
+  }
+  const extensionManifest = JSON.parse(fs.readFileSync(extensionManifestPath, 'utf8'));
+  const { extensionRevisionCount, managedExtensionVersion } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
+  const repoRoot = path.resolve(__dirname, '../../..');
+  const revisionCount = process.env.AGLIT_MANAGED_EXTENSION_REVISION_COUNT || extensionRevisionCount(repoRoot);
+  const extensionVersion = managedExtensionVersion(extensionManifest.version, revisionCount);
+  fs.writeFileSync(extensionManifestPath, `${JSON.stringify({ ...extensionManifest, version: extensionVersion }, null, 2)}\n`);
+  log(`✅ Packaged shared Chrome extension v${extensionVersion}`);
+  const sqliteScopeRelativePath = path.join(
+    'dist-electron', 'desktop-app', 'api', 'src', 'services', 'core',
+    'sqlite-storage-request-scope.cjs'
+  );
+  const sqliteScopePaths = ['app.asar.unpacked', 'app'].map(layout =>
+    path.join(resourcesPath, layout, sqliteScopeRelativePath)
+  );
+  if (!sqliteScopePaths.some(file => fs.existsSync(file) && fs.statSync(file).isFile())) {
+    throw new Error('Packaged SQLite worker request scope is missing from the real filesystem');
+  }
+  const sqliteCoreDirectory = path.dirname(sqliteScopePaths.find(file => fs.existsSync(file)));
+  const sqliteWorkerPath = path.join(sqliteCoreDirectory, 'sqlite-storage-worker.cjs');
+  const sqliteWorkerSource = fs.readFileSync(sqliteWorkerPath, 'utf8');
+  for (const match of sqliteWorkerSource.matchAll(/require\(['"]\.\/([a-zA-Z0-9-]+\.cjs)['"]\)/g)) {
+    const dependencyPath = path.join(sqliteCoreDirectory, match[1]);
+    if (!fs.existsSync(dependencyPath) || !fs.statSync(dependencyPath).isFile()) {
+      throw new Error(`Packaged SQLite worker dependency is missing: ${match[1]}`);
+    }
+  }
+  if (context.electronPlatformName === 'win32') {
+    const unpackedRoot = path.join(resourcesPath, 'app.asar.unpacked');
+    const runtimeNode = path.join(unpackedRoot, 'dist-electron', 'runtime', 'node.exe');
+    const cloudflared = path.join(unpackedRoot, 'node_modules', 'cloudflared', 'bin', 'cloudflared.exe');
+    const sqlite = path.join(unpackedRoot, 'node_modules', 'better-sqlite3');
+    for (const filename of [runtimeNode, cloudflared]) {
+      if (!fs.existsSync(filename) || !fs.statSync(filename).isFile()) {
+        throw new Error(`Packaged Windows native runtime is missing: ${path.basename(filename)}`);
+      }
+    }
+    // Exercise the actual N-API loader, including its current prebuild layout.
+    const sqliteProbe = spawnSync(runtimeNode, ['-e',
+      `const Database=require(${JSON.stringify(sqlite)});const db=new Database(':memory:');if(db.prepare('SELECT 1 AS ready').get().ready!==1)process.exit(1);db.close();`],
+      { timeout: 30000, stdio: 'pipe', windowsHide: true });
+    const tunnelProbe = spawnSync(cloudflared, ['--version'],
+      { timeout: 15000, stdio: 'pipe', windowsHide: true });
+    if (sqliteProbe.status !== 0 || tunnelProbe.status !== 0) {
+      throw new Error('Packaged Windows SQLite or cloudflared native admission failed');
+    }
+    log('✅ Packaged Windows SQLite and cloudflared native admission passed');
+  }
   if (macAppPath) {
     ensurePackagedMcpRuntime(macAppPath);
     // electron-builder may rebuild node-pty after prepare:runtime patched the source package.
@@ -325,6 +412,7 @@ module.exports = async function afterPack(context) {
         `${context.packager.appInfo.productFilename}.app`
       );
       mirrorSharpLibvipsIntoFrameworks(appPath);
+      normalizeCopilotMediaRemoteFramework(appPath);
       normalizeMacUpdaterWritablePermissions(appPath);
       endTimer('normalize updater file permissions');
     }
