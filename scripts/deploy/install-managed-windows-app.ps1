@@ -1781,6 +1781,7 @@ try {
     }
   }
 
+  function Install-ManagedCodexProxy {
   $guestStepStartedAt = Get-Date
   if (
     -not [string]::IsNullOrWhiteSpace($managedDevicePrivateKeyBase64) -and
@@ -1889,8 +1890,22 @@ requires_openai_auth = false
       # or launch an untracked second signer during a managed rollout.
       $signerTask = Get-ScheduledTask -TaskName 'AglitCandidateModelProxy' -ErrorAction SilentlyContinue
       $signerOwnerName = ([string]$signerTask.Principal.UserId -split '\\')[-1]
-      if (-not $signerTask -or $signerOwnerName -ine $runtimeUserName) {
-        throw 'Managed model signer is offline and has no existing runtime-user recovery task.'
+      if ($freshInstall -and -not $signerTask) {
+        # First installation creates its tracked Limited interactive signer only
+        # after the complete released runtime has passed native admission.
+        $signerNode = Join-Path $appRuntimeRoot 'dist-electron\runtime\node.exe'
+        if (-not $resourcesPublished -or -not (Test-Path -LiteralPath $signerNode -PathType Leaf)) {
+          throw 'Fresh signer requires the admitted and published complete runtime.'
+        }
+        $action = New-ScheduledTaskAction -Execute $signerNode -Argument ('"' + $codexProxyPath + '"') -WorkingDirectory $codexBinRoot
+        $principal = New-ScheduledTaskPrincipal -UserId ($env:COMPUTERNAME + '\' + $runtimeUserName) -LogonType Interactive -RunLevel Limited
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User ($env:COMPUTERNAME + '\' + $runtimeUserName)
+        $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        $signerTask = Register-ScheduledTask -TaskName 'AglitCandidateModelProxy' -Action $action -Principal $principal -Trigger $trigger -Settings $settings
+        $signerOwnerName = ([string]$signerTask.Principal.UserId -split '\\')[-1]
+      }
+      if (-not $signerTask -or $signerOwnerName -ine $runtimeUserName -or $signerTask.Principal.RunLevel -ne 'Limited') {
+        throw 'Managed model signer is offline and has no valid Limited runtime-user recovery task.'
       }
       Start-ScheduledTask -TaskName $signerTask.TaskName
       $signerDeadline = (Get-Date).AddSeconds(30)
@@ -1977,6 +1992,9 @@ requires_openai_auth = false
     }
   }
   Add-GuestTiming -Name 'install-codex-proxy-wrapper' -StartedAt $guestStepStartedAt
+
+  }
+  if (-not $freshInstall) { Install-ManagedCodexProxy }
 
   function Remove-DirectoryRobust {
     param(
@@ -3930,6 +3948,7 @@ const path = require('path');
     (Join-Path $appResourcesDir 'workspaces')
   )
   Add-GuestTiming -Name 'grant-runtime-app-access' -StartedAt $guestStepStartedAt
+  if ($freshInstall) { Install-ManagedCodexProxy }
 
 
   $guestStepStartedAt = Get-Date

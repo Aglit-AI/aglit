@@ -45,7 +45,7 @@ TARGET_DEVICE_ID=""
 SOURCE_APP="$ROOT_DIR/release/win-unpacked/resources"
 CHROME_EXTENSION_SOURCE="$ROOT_DIR/packages/chrome-extension"
 REPAIR_PACKAGE_ARCHIVE=""
-HOST_STAGING_PATH=""
+HOST_STAGING_PATH="${AGLIT_MANAGED_WINDOWS_HOST_STAGING_PATH:-}"
 HOST_CHROME_EXTENSION_PATH=""
 HOST_REPAIR_PACKAGE_PATH=""
 HOST_INSTALL_SCRIPT_PATH=""
@@ -1010,6 +1010,9 @@ echo "Uploading Windows managed artifact to ${SSH_HOST}:${HOST_STAGING_PATH}"
 if [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then
   echo "Skipping Windows managed artifact upload; reusing ${HOST_STAGING_PATH}"
   run_timed "verify-reused-artifact" run_ssh "powershell -NoProfile -Command \"if (-not (Test-Path -LiteralPath '${HOST_STAGING_PATH//\\/\\\\}')) { throw 'Missing reusable host artifact: ${HOST_STAGING_PATH//\\/\\\\}' }\""
+  if [[ -n "$SHARED_INSTALLER_SHA256" ]]; then
+    run_timed "verify-reused-shared-receipt" run_ssh "powershell -NoProfile -Command \"\$ErrorActionPreference='Stop'; if ((Get-FileHash -LiteralPath $(powershell_single_quote "$HOST_STAGING_PATH\\managed-full-windows-app.json") -Algorithm SHA256).Hash -ine '$FULL_APP_RECEIPT_SHA256') { throw 'Reused shared installer receipt mismatch' }\""
+  fi
 else
   if [[ -n "$SHARED_INSTALLER_ARCHIVE" ]]; then
     archive_remote="${HOST_STAGING_PATH}.zip"
