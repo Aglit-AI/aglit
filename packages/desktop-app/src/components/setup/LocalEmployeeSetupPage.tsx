@@ -96,16 +96,17 @@ export function LocalEmployeeSetupPage({ ownerEmail }: { ownerEmail: string }) {
         ownerEmail={ownerEmail}
         providerOptions={[
           { value: 'codex', label: 'Codex', models: PROVIDER_MODELS.codex.map(model => model.id) },
-          { value: 'grok', label: 'Grok', models: PROVIDER_MODELS.grok.map(model => model.id) },
         ]}
         configurationAvailable={authorized && Boolean(state?.configurationAvailable) && !busy}
         availableProviderAccounts={authorized ? state?.accounts ?? [] : []}
         onDeviceAvailable={false}
         configurationOnly
+        maxProviderAccounts={1}
         skillImportAvailable={false}
         submitting={busy}
         onSubmit={async draft => {
           if (!bridge || !authorized || !state?.configurationAvailable || busy) throw new Error('Local configuration is unavailable.');
+          if (draft.provider !== 'codex' || draft.providerAccountIds.length !== 1) throw new Error('Choose one connected Codex account for this VM.');
           if (draft.executionTarget !== 'vm') throw new Error('This setup supports a virtual machine only.');
           const input = mapUnmanagedDraftToLocalGuestInput(draft);
           const current = generation.current;

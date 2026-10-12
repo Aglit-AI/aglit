@@ -39,6 +39,7 @@ export type UnmanagedEmployeeSetupProps = {
   onChooseSharedFolders?: () => Promise<string[]>;
   submitting?: boolean;
   configurationOnly?: boolean;
+  maxProviderAccounts?: number;
   skillImportAvailable?: boolean;
 };
 
@@ -56,6 +57,7 @@ export function UnmanagedEmployeeSetup({
   onChooseSharedFolders,
   submitting = false,
   configurationOnly = false,
+  maxProviderAccounts = Number.POSITIVE_INFINITY,
   skillImportAvailable = true,
 }: UnmanagedEmployeeSetupProps) {
   const [executionTarget, setExecutionTarget] =
@@ -115,6 +117,10 @@ export function UnmanagedEmployeeSetup({
     }
     if (!configurationAvailable || !selectedAccounts.length || !chosenModel) {
       setError('Owner-bound provider accounts and local configuration must be ready before setup.');
+      return;
+    }
+    if (selectedAccounts.length > maxProviderAccounts) {
+      setError(`Select no more than ${maxProviderAccounts} model account(s) for this setup.`);
       return;
     }
     if (skillFiles.length && !skillImportAvailable) {
@@ -364,6 +370,7 @@ export function UnmanagedEmployeeSetup({
                   <div className="flex flex-wrap gap-2">
                     <select
                       aria-label="Owner vault account"
+                      disabled={selectedAccounts.length >= maxProviderAccounts}
                       value={accountToAdd}
                       onChange={event => setAccountToAdd(event.target.value)}
                       className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm"
@@ -379,9 +386,9 @@ export function UnmanagedEmployeeSetup({
                     </select>
                     <button
                       type="button"
-                      disabled={!accountToAdd || !configurationAvailable}
+                      disabled={!accountToAdd || !configurationAvailable || selectedAccounts.length >= maxProviderAccounts}
                       onClick={() => {
-                        if (ownerAccounts.some(account => account.id === accountToAdd)) {
+                        if (selectedAccounts.length < maxProviderAccounts && ownerAccounts.some(account => account.id === accountToAdd)) {
                           setProviderAccountIds(ids => [...ids, accountToAdd]);
                           setAccountToAdd('');
                           setModelOverride('');
