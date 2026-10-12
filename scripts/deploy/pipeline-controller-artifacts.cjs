@@ -48,14 +48,17 @@ function assembleControllerRevision(options){
  const baselineManifest=path.join(options.outputDirectory,'baseline-build-info.json');
  fs.writeFileSync(baselineManifest,JSON.stringify(before.info),{flag:'wx',mode:0o600});
  // Use the baseline's actual fingerprint algorithm and retained bootstrap source.
- // An initial no-change rewrite must reproduce its identity before replacement.
+ // A no-change rewrite must reproduce every component identity and file record.
+ // Older sealed manifests can use a different aggregate-fingerprint recipe;
+ // declare that normalization separately instead of claiming the owner changed.
  const dist=path.join(options.outputDirectory,'manifest-work');
  fs.mkdirSync(dist);fs.symlinkSync(assembled.root,path.join(dist,'desktop-app'));
  const env={...process.env,AGLIT_ELECTRON_DIST_DIR:dist,AGLIT_CONTROLLER_SERVICE_REVISION_BASELINE:baselineManifest,AGLIT_DEPLOY_SOURCE_COMMIT:options.baselineSha};
  delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
  const rewrite=()=>execFileSync(process.execPath,[path.join(options.baselineSource,'packages/desktop-app/scripts/write-build-info.js')],{cwd:options.baselineSource,env,stdio:'pipe',timeout:30000});
  rewrite();
- if(runtimeRecord(app).info.fingerprint!==before.info.fingerprint)throw Error('Baseline fingerprint cannot be reproduced; controller artifact remains unsealed');
+ const normalized=runtimeRecord(app).info;
+ if(normalized.supervisorFingerprint!==before.info.supervisorFingerprint||normalized.publisherFingerprint!==before.info.publisherFingerprint||JSON.stringify(normalized.files)!==JSON.stringify(before.info.files)||JSON.stringify(normalized.uiBuild)!==JSON.stringify(before.info.uiBuild))throw Error('Baseline component identity cannot be reproduced; controller artifact remains unsealed');
  fs.writeFileSync(path.join(assembled.root,service),bytes);
  rewrite();
  const after=runtimeRecord(app).info;
@@ -76,7 +79,8 @@ function assembleControllerRevision(options){
  // Installation remains the baseline application, with separately declared controller provenance.
  const receipt={version:2,kind:'controller-service',baselineRevision:options.baselineSha,controllerRevision:options.controllerSha,
   baselineReceiptDigest:options.baselineReceiptDigest,controllerReceiptDigest:options.controllerReceiptDigest,
-  baselineFingerprint:before.info.fingerprint,fingerprint:after.fingerprint,supervisorFingerprint:after.supervisorFingerprint,
+  baselineFingerprint:before.info.fingerprint,baselineNormalizedFingerprint:normalized.fingerprint,baselineFingerprintReproduced:normalized.fingerprint===before.info.fingerprint,
+  fingerprint:after.fingerprint,supervisorFingerprint:after.supervisorFingerprint,
   service:{path:service,sha256:sha(bytes),bytes:bytes.length},retainedArtifacts:retained,
   signature:{identity:options.signingIdentity,verification:'codesign-deep-strict'},sourceApp:app,digest:digestPath(app),createdAt:Date.now()};
  fs.writeFileSync(path.join(options.outputDirectory,'receipt.json'),JSON.stringify(receipt,null,2),{flag:'wx',mode:0o600});
