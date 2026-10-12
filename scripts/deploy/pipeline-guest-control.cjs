@@ -59,13 +59,14 @@ async function control(input) {
         return value;
       };
       const key='pipeline-device-maintenance:'+input.deviceId;
-      const listed=await tool({action:'list',search:'Pipeline Device Cleanup',limit:20,summary_only:true});
+      const listed=await tool({action:'list',search:'Pipeline Device Cleanup',limit:20,summary_only:false});
+      if(listed.hasMore)throw Error('Pipeline cleanup task lookup is incomplete');
       const matches=(listed.tasks||[]).filter(task=>task.isSystemTask===true&&task.systemTaskKey===key);
       if(matches.length>1)throw Error('Multiple Pipeline cleanup tasks require inspection');
       const objective='Run guarded maintenance on this original device only. Target at least 50 GB free disk (50,000,000,000 bytes). Use the aglit-computer-cleanup skill and existing supported worktree, committed-source and installed-generation collectors. Preserve serving and rollback installs, active providers, sessions, worktrees with dirty or unmerged work, recent checkouts, pinned generations, unknown owners and active build/deploy locks. Never access or relocate the physical host, reset OS permissions, purge user data, kill unrelated processes, or create recurring schedules. Measure guest disk, RAM, CPU/load and TCP sockets before and after. Record each removed and protected resource with its reason, observed free-space delta and remaining shortfall. A requested cleanup is not a completed cleanup; finish only after fresh capacity readback, or report the exact protected blockers.';
       let task=matches[0];
       if(!task){
-        const created=await tool({action:'create',name:'Pipeline Device Cleanup',description:'Manual Pipeline maintenance for device '+input.deviceId,source:'system',isSystemTask:true,systemTaskKey:key,complexity:'low',priority:'p2',trigger:[],sequence:{tool:{id:'pipeline-device-cleanup',type:'call-tool',label:'Clean this device',config:{toolId:'p1_chat',agentId:'root-agent',arguments:{action:'send_message',message:objective,create_session_id:'{{workflow.sessionId}}'},metadata:{taskExecution:{autoApproveTools:false}}}}}});
+        const created=await tool({action:'create',status:'active',name:'Pipeline Device Cleanup',description:'Manual Pipeline maintenance for device '+input.deviceId,source:'system',isSystemTask:true,systemTaskKey:key,complexity:'low',priority:'p2',trigger:[],sequence:{tool:{id:'pipeline-device-cleanup',type:'call-tool',label:'Clean this device',config:{toolId:'p1_chat',agentId:'root-agent',arguments:{action:'send_message',message:objective,create_session_id:'{{workflow.sessionId}}'},metadata:{taskExecution:{autoApproveTools:false}}}}}});
         task=created.task;
       }
       if(!task?.id||! /^[A-Za-z0-9._-]{1,128}$/.test(task.id))throw Error('Pipeline cleanup task is unavailable');
