@@ -52,7 +52,8 @@ function trustedDevices(){
 }
 async function deviceInventory(id,job){
  const device=trustedDevices()[id];if(!device?.connection)throw Error('Guest control is not configured for '+id);
- const input={action:job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
+ const input={action:job?.action==='maintenance'?'maintenance':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
+  ...(job?.action==='maintenance'?{jobId:job.id}:{}),
   ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
   ...(job?.action==='rollback'?{generationId:job.generationId,expectedActiveGenerationId:job.expectedActiveGenerationId,force:job.force===true}:{})};
  const script='('+control.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
@@ -104,7 +105,7 @@ raise SystemExit(subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHost
  }
  const destination=(device.connection.sshUser?device.connection.sshUser+'@':'')+(['tart','hyper-v'].includes(device.connection.transport)?device.connection.physicalHost:device.connection.guestDns);
  if(!/^[A-Za-z0-9@._-]+$/.test(destination)||destination.startsWith('-'))throw Error('Invalid SSH destination');
- const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,timeout:input.action==='rollback'?240000:45000});
+ const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,timeout:['rollback','maintenance'].includes(input.action)?240000:45000});
  const result=JSON.parse(text);if(result.deviceId!==id)throw Error('Device result mismatch');return result;
 }
 function observationReason(error){
@@ -175,10 +176,23 @@ async function execute(job){
   }finally{heartbeatPending=false;}
  },15000);
  const leaseDeadline=setInterval(()=>{if(Date.now()-lastConfirmedLease>=60000){lostLease=true;stop();}},5000);
- const results=[];
+ const results=[],maintenance=[];
  const authorize=async()=>{if(lostLease||stopping)throw Error('Runner lease lost');await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
   const registered=trustedDevices();if(job.deviceIds.some(id=>!registered[id]))throw Error('Job targets differ from trusted registry');
+  if(job.action==='maintenance'){
+   if(job.deviceIds.length!==1)throw Error('Maintenance requires one explicit registered device');
+   await authorize();
+   const receipt=await deviceInventory(job.deviceIds[0],job);
+   const fields=['deviceId','taskId','runId','sessionId','requestedAt','state','diskFreeBytesBefore','minimumFreeBytes'];
+   if(!receipt||Object.keys(receipt).some(key=>!fields.includes(key))||receipt.deviceId!==job.deviceIds[0]||receipt.state!=='requested'||receipt.minimumFreeBytes!==50000000000||!Number.isSafeInteger(receipt.requestedAt)||receipt.requestedAt<job.createdAt-120000||receipt.requestedAt>Date.now()+120000||!(receipt.diskFreeBytesBefore===null||Number.isSafeInteger(receipt.diskFreeBytesBefore)&&receipt.diskFreeBytesBefore>=0))throw Error('Invalid maintenance launch receipt');
+   for(const key of ['taskId','runId','sessionId'])if(!(key==='sessionId'&&receipt[key]===undefined)&&(typeof receipt[key]!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(receipt[key])))throw Error('Invalid maintenance task binding');
+   maintenance.push(receipt);
+   // Acceptance records a task launch. Capacity and actual cleanup completion
+   // remain independently observed; do not invent an inventory result here.
+   await api({action:'complete',jobId:job.id,lease:job.lease,success:true,maintenance});
+   return;
+  }
   let build;
   if(job.action==='reconcile'){
    await authorize();
@@ -229,7 +243,7 @@ async function execute(job){
   await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results,...(build?{build}: {})});
  }catch(error){
   // A command may have changed serving state before failing. Preserve observed partial results.
-  if(!lostLease)await api({action:'complete',jobId:job.id,lease:job.lease,success:false,results,error:String(error.message||'Runner command failed').slice(0,500)}).catch(()=>{});
+  if(!lostLease)await api({action:'complete',jobId:job.id,lease:job.lease,success:false,results,...(maintenance.length?{maintenance}:{}),error:String(error.message||'Runner command failed').slice(0,500)}).catch(()=>{});
   throw error;
  }finally{executionFinished=true;clearInterval(heartbeat);clearInterval(leaseDeadline);}
 }
