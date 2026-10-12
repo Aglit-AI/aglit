@@ -4150,12 +4150,71 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     Remove-Item -LiteralPath $bridgePath -Force
   }
 
-  & net.exe user $runtimeUserName $guestPassword | Out-Null
+  # Winlogon supports an LSA secret. Never put the password in a readable
+  # registry value or a native process command line, and preserve the existing
+  # account password already validated by the provisioning transport.
+  if (-not ('AglitManaged.AutologonSecret' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+namespace AglitManaged {
+  public static class AutologonSecret {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct UnicodeString { public ushort Length, MaximumLength; public IntPtr Buffer; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ObjectAttributes {
+      public uint Length; public IntPtr RootDirectory, ObjectName;
+      public uint Attributes; public IntPtr SecurityDescriptor, SecurityQualityOfService;
+    }
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaOpenPolicy(IntPtr system, ref ObjectAttributes attributes, uint access, out IntPtr handle);
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaStorePrivateData(IntPtr handle, ref UnicodeString name, ref UnicodeString data);
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaNtStatusToWinError(uint status);
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaClose(IntPtr handle);
+    private static UnicodeString Allocate(string value) {
+      if (value == null || value.Length > 32766) throw new ArgumentException("Invalid secret length");
+      return new UnicodeString {
+        Length = checked((ushort)(value.Length * 2)),
+        MaximumLength = checked((ushort)((value.Length + 1) * 2)),
+        Buffer = Marshal.StringToHGlobalUni(value)
+      };
+    }
+    private static void Check(uint status) {
+      if (status != 0) throw new Win32Exception((int)LsaNtStatusToWinError(status));
+    }
+    public static void Store(string password) {
+      if (String.IsNullOrEmpty(password)) throw new ArgumentException("Autologon credential required");
+      IntPtr policy = IntPtr.Zero;
+      UnicodeString name = new UnicodeString(), data = new UnicodeString();
+      try {
+        name = Allocate("DefaultPassword"); data = Allocate(password);
+        ObjectAttributes attributes = new ObjectAttributes();
+        attributes.Length = (uint)Marshal.SizeOf(typeof(ObjectAttributes));
+        Check(LsaOpenPolicy(IntPtr.Zero, ref attributes, 0x20, out policy));
+        Check(LsaStorePrivateData(policy, ref name, ref data));
+      } finally {
+        if (policy != IntPtr.Zero) LsaClose(policy);
+        if (data.Buffer != IntPtr.Zero) Marshal.ZeroFreeGlobalAllocUnicode(data.Buffer);
+        if (name.Buffer != IntPtr.Zero) Marshal.FreeHGlobal(name.Buffer);
+      }
+    }
+  }
+}
+'@
+  }
+  [AglitManaged.AutologonSecret]::Store($guestPassword)
   $winlogonKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+  Remove-ItemProperty -Path $winlogonKey -Name 'DefaultPassword' -ErrorAction SilentlyContinue
+  if ((Get-ItemProperty -Path $winlogonKey).PSObject.Properties.Name -contains 'DefaultPassword') {
+    throw 'Plaintext Winlogon password remains; refusing automatic logon'
+  }
   New-ItemProperty -Path $winlogonKey -Name 'AutoAdminLogon' -PropertyType String -Value '1' -Force | Out-Null
   New-ItemProperty -Path $winlogonKey -Name 'DefaultUserName' -PropertyType String -Value $runtimeUserName -Force | Out-Null
-  New-ItemProperty -Path $winlogonKey -Name 'DefaultPassword' -PropertyType String -Value $guestPassword -Force | Out-Null
-  New-ItemProperty -Path $winlogonKey -Name 'DefaultDomainName' -PropertyType String -Value '' -Force | Out-Null
+  New-ItemProperty -Path $winlogonKey -Name 'DefaultDomainName' -PropertyType String -Value $env:COMPUTERNAME -Force | Out-Null
   New-ItemProperty -Path $winlogonKey -Name 'LastUsedUsername' -PropertyType String -Value $runtimeUserName -Force | Out-Null
   Add-GuestTiming -Name 'write-startup-configuration' -StartedAt $guestStepStartedAt
 
