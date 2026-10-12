@@ -251,7 +251,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     const publicKey = await this.command('/usr/bin/ssh-keygen', ['-y', '-f', identity]) + ` Aglit fresh VM ${vmId}`;
     if (!/^ssh-ed25519 [A-Za-z0-9+/=]+ Aglit fresh VM [A-Za-z0-9._-]+$/.test(publicKey)) throw new Error('Invalid generated public key');
     await this.scope(owner, host);
-    return { publicKey, command: `mkdir -p ~/.ssh && chmod 700 ~/.ssh && printf '%s\n' ${shellQuote(publicKey)} >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`,
+    return { publicKey, command: `mkdir -p ~/.ssh && chmod 700 ~/.ssh && printf '%s\\n' ${shellQuote(publicKey)} >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`,
       instructions: 'Complete macOS setup in the new VM. Enable System Settings → General → Sharing → Remote Login for your VM account. Paste this public-key command into Terminal inside the VM, then enter that account username. No password or private key leaves native custody.' };
   }
   async enroll(sshUser: string): Promise<{ vmId: string; enrolled: true }> {
