@@ -85,15 +85,12 @@ export const parseLocalGuestSetup = (
   if (value.ownerEmail !== undefined && email(value.ownerEmail) !== ownerEmail) {
     throw new LocalGuestSetupError('Owner email does not match authenticated user', 403);
   }
-  if (value.executionTarget !== 'vm' && value.executionTarget !== 'host') {
-    throw new LocalGuestSetupError('Invalid execution target', 400);
+  if (value.executionTarget !== 'vm') {
+    throw new LocalGuestSetupError('Local setup requires a virtual machine', 400);
   }
   const vmId = value.vmId === undefined ? undefined : text(value.vmId, 'VM name', 64);
   if (vmId && !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(vmId)) {
     throw new LocalGuestSetupError('Invalid VM name', 400);
-  }
-  if (value.executionTarget === 'host' && vmId !== undefined) {
-    throw new LocalGuestSetupError('On-device setup cannot select a VM', 400);
   }
   if (value.provider !== 'codex' && value.provider !== 'grok') {
     throw new LocalGuestSetupError('Unsupported local provider', 400);

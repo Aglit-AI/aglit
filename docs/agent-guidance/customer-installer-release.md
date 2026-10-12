@@ -641,3 +641,12 @@ Vault rotation now immediately clears the decrypted previous-credential buffer a
 ### Owner-approved Claude harness exception
 
 On 2026-10-12 the user explicitly chose to retain the Claude Code CLI harness underneath rather than use Claude subscription credentials through Codex or substitute separately billed API keys. Claude must execute inside the customer VM; it is an explicit exception to the single-Codex-harness direction for other providers. The existing Claude adapter and bundled CLI are preserved. Customer guest configuration and native customer setup currently admit Codex only, so this approval does not establish a working Claude customer path. Extend authoritative schemas, owner-bound credential custody, native setup and guest configuration together before advertising Claude. Do not route Claude subscription tokens through the host inference proxy.
+
+
+### VM-only setup contract and Claude guest harness selection
+
+LocalGuestSetupInput now admits only executionTarget=vm in the split source schema and merged OpenAPI contract. The backend parser and shared desktop setup mapper reject physical-host intent before configuration persistence. This aligns the API with the already VM-only native customer window; saved historical state is preserved rather than rewritten.
+
+The private customer guest configuration schema now admits codex or claude. The SDK-authorized loopback route preserves exact-field rejection and the one-use owner-session grant. Guest configuration validates the model against the selected provider catalog and persists that provider as chatProvider, so Claude selects the existing Claude Code adapter instead of pretending to be Codex. Native customer onboarding still exposes Codex only until Claude credential enrollment and activation are implemented together. No subscription credentials are sent through the host model proxy for this contract change.
+
+Targeted compilation passed all four changed TypeScript modules. YAML parsing confirmed both authoritative LocalGuestSetupInput schemas enumerate only vm and the private guest request enumerates codex/claude. Runtime guest, credential, UI and packaged acceptance remain required; syntax and schema inspection alone do not prove these journeys.

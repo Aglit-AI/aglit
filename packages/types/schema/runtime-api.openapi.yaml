@@ -105,7 +105,7 @@ components:
             grantId: { type: string, format: uuid }
             employeeName: { type: string, minLength: 1, maxLength: 100 }
             systemPrompt: { type: string, maxLength: 16000 }
-            provider: { type: string, enum: [codex] }
+            provider: { type: string, enum: [codex, claude] }
             model: { type: string, minLength: 1, maxLength: 128 }
     CustomerGuestConfigurationResult:
       oneOf:

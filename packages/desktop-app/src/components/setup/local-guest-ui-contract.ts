@@ -22,8 +22,8 @@ export const mapUnmanagedDraftToLocalGuestInput = (
   if (draft.provider !== 'codex' && draft.provider !== 'grok') {
     throw new Error('Unsupported local provider');
   }
-  if (executionTarget === 'host' && options.vmId) {
-    throw new Error('On-device setup cannot select a VM');
+  if (executionTarget !== 'vm') {
+    throw new Error('Local setup requires a virtual machine');
   }
   return {
     executionTarget,
