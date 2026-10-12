@@ -89,6 +89,7 @@ export function useWebChatAttentionNotifications(options: {
   useEffect(() => {
     if (!options.enabled || typeof window === 'undefined') return;
 
+    const listeningSince = Date.now();
     const handleAttentionNotification = (event: Event) => {
       const notification = (event as CustomEvent<unknown>).detail as
         | AttentionNotification
@@ -119,8 +120,10 @@ export function useWebChatAttentionNotifications(options: {
       const parsedOccurredAt = Date.parse(
         readString(data.createdAt) || readString(notification.createdAt)
       );
-      const occurredAt = Number.isFinite(parsedOccurredAt) ? parsedOccurredAt : receivedAt;
+      if (!Number.isFinite(parsedOccurredAt)) return;
+      const occurredAt = parsedOccurredAt;
       if (
+        occurredAt < listeningSince ||
         occurredAt < receivedAt - MAX_EVENT_AGE_MS ||
         occurredAt > receivedAt + MAX_FUTURE_CLOCK_SKEW_MS
       ) {

@@ -40,7 +40,7 @@ export function reconcileOpenedChatLayout(
       const cached = before.get(key);
       return [
         key,
-        { ...cached, ...chat, participants: cached?.participants ?? [] } as MiniChatDescriptor,
+        { ...cached, ...chat, openReason: 'restored', participants: cached?.participants ?? [] } as MiniChatDescriptor,
       ];
     })
   );

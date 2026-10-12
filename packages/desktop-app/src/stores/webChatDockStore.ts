@@ -35,6 +35,7 @@ export type MiniChatDescriptor = {
   title: string;
   participants: MiniChatParticipant[];
   requestedByEmail?: string | null;
+  openReason?: 'explicit' | 'attention' | 'restored';
   taskId?: string | null;
   ticketLabel?: string | null;
   deviceId?: string | null;
@@ -124,6 +125,7 @@ type WebChatDockState = {
   setAccountScope: (accountScopeKey: string | null) => void;
   chats: MiniChatDescriptor[];
   replaceSavedChats: (chats: MiniChatDescriptor[]) => void;
+  removeAutomaticChat: (chat: MiniChatDescriptor) => void;
   // Presentation cache only. Device receipt persistence is authoritative.
   viewedUpdates: Record<string, RuntimeApi.ChatViewedUpdateState>;
   viewedUpdateEpoch: number;
@@ -296,6 +298,7 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
     hasExplicitTitle,
     returnView: resolveReturnView(candidate.returnView),
     minimized: candidate.minimized === true,
+    openReason: candidate.openReason === 'explicit' || candidate.openReason === 'attention' ? candidate.openReason : 'restored',
     examplePhrases: normalizeExamplePhraseList(candidate.examplePhrases),
   };
 };
@@ -312,7 +315,7 @@ export const readPersistedChats = (accountScopeKey: string | null): MiniChatDesc
       return [];
     }
     return uniqueDockChats(
-      value.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat))
+      value.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat)).map(chat => ({ ...chat, openReason: 'restored' as const }))
     );
   } catch {
     return [];
@@ -407,6 +410,13 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       };
     }),
   chats: [],
+  removeAutomaticChat: chat => set(state => {
+    const existing = state.chats.find(candidate => sameChat(candidate, chat));
+    if (!existing || existing.openReason === 'explicit') return state;
+    const chats = state.chats.filter(candidate => !sameChat(candidate, chat));
+    persistChats(chats, state.accountScopeKey);
+    return { chats };
+  }),
   replaceSavedChats: candidates =>
     set(state => {
       const chats = uniqueDockChats(
@@ -470,6 +480,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       const existing = state.chats.find(item => sameDockEntry(item, normalized));
       const next = {
         ...normalized,
+        openReason: 'explicit' as const,
         // Reopening descriptors may identify only the owner, not the full roster.
         // Keep the authenticated participant inventory already loaded for this chat.
         participants: existing?.participants.length
@@ -510,7 +521,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
     set(state => {
       const normalized = normalizeChat(chat);
       const eventKey = attention.eventKey.trim();
-      if (!normalized || !eventKey || !Number.isFinite(attention.occurredAt)) {
+      if (!state.accountScopeKey || !normalized || !eventKey || !Number.isFinite(attention.occurredAt)) {
         return state;
       }
       const attentionState = readAttentionState(state.accountScopeKey);
@@ -537,6 +548,7 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       const existing = state.chats.find(item => sameDockEntry(item, normalized));
       const next = {
         ...normalized,
+        openReason: existing?.openReason === 'explicit' ? 'explicit' as const : 'attention' as const,
         // An attention event carries its speaker, not a replacement participant inventory.
         // A background event must not switch a task window away from the session being read.
         sessionId: existing?.sessionId ?? normalized.sessionId,
