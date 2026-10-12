@@ -58,12 +58,12 @@ export async function startCustomerGuestModelTransport(deps: {
     rotateCredential: bytes => deps.accounts.rotateCredential(deps.ownerId, deps.selectedAccountId, bytes),
     authorizeGuestSession: authorize,
   });
-  const token = randomBytes(32); const bearer = token.toString('hex'); const connectionId = randomUUID();
+  const token = randomBytes(32); const delegation = Buffer.from(token.toString('hex'), 'ascii'); const connectionId = randomUUID();
   const bridge = http.createServer((req, res) => {
     void (async () => {
       await deps.assertLive(); await deps.assertOwner();
       const provided = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
-      const expected = Buffer.from('Bearer ' + bearer); const actual = Buffer.from(provided);
+      const expected = Buffer.concat([Buffer.from('Bearer '), delegation]); const actual = Buffer.from(provided);
       const count = (header: string) => req.rawHeaders.filter((_, i) => i % 2 === 0 && req.rawHeaders[i].toLowerCase() === header).length;
       if (lifetime.signal.aborted || count('authorization') !== 1 || actual.length !== expected.length || !timingSafeEqual(actual, expected)) { res.writeHead(401); res.end(); return; }
       const url = req.url ?? '';
@@ -99,7 +99,7 @@ export async function startCustomerGuestModelTransport(deps: {
       });
     }
     bridge.closeAllConnections(); await new Promise<void>(resolve => { if (!bridge.listening) resolve(); else bridge.close(() => resolve()); });
-    await inference.dispose(); token.fill(0);
+    await inference.dispose(); token.fill(0); delegation.fill(0);
     await rpc(guestPrelude + `const file=path.join(root,'customer-model-transport.json');try{const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let value;try{value=JSON.parse(fs.readFileSync(fd,'utf8'))}finally{fs.closeSync(fd)}if(value.connectionId===data.connectionId)fs.unlinkSync(file)}catch(e){if(e.code!=='ENOENT')throw e}` + guestEnd, { connectionId }, true).catch(() => undefined);
   };
   lifetime.signal.addEventListener('abort', () => { void close(); }, { once: true });
@@ -108,7 +108,7 @@ export async function startCustomerGuestModelTransport(deps: {
     const address = bridge.address(); if (!address || typeof address === 'string') throw new Error('Transport unavailable');
     tunnel = spawn('/usr/bin/ssh', [...deps.sshArgs, '-o', 'ExitOnForwardFailure=yes', '-N', '-T', '-R', `127.0.0.1:49281:127.0.0.1:${address.port}`, deps.destination], { stdio: 'ignore', signal: lifetime.signal });
     tunnel.on('error', () => { void close(); }); tunnel.once('close', () => { if (!closed) void close(); });
-    await rpc(guestPrelude + `let ready=false;for(let i=0;i<20;i++){try{const r=await fetch('http://127.0.0.1:49281/health',{headers:{authorization:'Bearer '+data.token},signal:AbortSignal.timeout(300)});if(r.status===204){ready=true;break}}catch{}await new Promise(r=>setTimeout(r,200))}if(!ready)throw Error();const st=fs.lstatSync(root);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==process.getuid()||(st.mode&63))throw Error();const file=path.join(root,'customer-model-transport.json');const temp=file+'.'+data.connectionId;fs.writeFileSync(temp,JSON.stringify(data),{mode:384,flag:'wx'});fs.renameSync(temp,file);` + guestEnd, { version: 1, baseUrl: 'http://127.0.0.1:49281', token: bearer, connectionId });
+    await rpc(guestPrelude + `let ready=false;for(let i=0;i<20;i++){try{const r=await fetch('http://127.0.0.1:49281/health',{headers:{authorization:'Bearer '+data.token},signal:AbortSignal.timeout(300)});if(r.status===204){ready=true;break}}catch{}await new Promise(r=>setTimeout(r,200))}if(!ready)throw Error();const st=fs.lstatSync(root);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==process.getuid()||(st.mode&63))throw Error();const file=path.join(root,'customer-model-transport.json');const temp=file+'.'+data.connectionId;fs.writeFileSync(temp,JSON.stringify(data),{mode:384,flag:'wx'});fs.renameSync(temp,file);` + guestEnd, { version: 1, baseUrl: 'http://127.0.0.1:49281', token: delegation.toString('ascii'), connectionId });
     await rpc(guestPrelude + `const cp=require('child_process');const label='ai.aglit.customer-guest.'+data.vmId;const uid=process.getuid();const rootApp=path.dirname(root);const plist=path.join(rootApp,'runtime.plist');const actual=cp.execFileSync('/usr/libexec/PlistBuddy',['-c','Print :Label',plist],{encoding:'utf8'}).trim();if(actual!==label)throw Error();cp.execFileSync('/bin/launchctl',['kickstart','-k','gui/'+uid+'/'+label],{stdio:'ignore'});` + guestEnd, { vmId: deps.enrollmentVMId });
     await deps.assertLive(); return { close };
   } catch { await close(); throw new Error('Customer model transport unavailable'); }
