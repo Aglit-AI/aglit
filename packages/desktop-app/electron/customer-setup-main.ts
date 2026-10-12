@@ -53,7 +53,7 @@ export function mountCustomerSetup(deps: {
     await readCustomerHostOwner(deps.storage, owner);
     return owner;
   };
-  const custody = new CustomerMacGuestCustody({
+  const custody: CustomerMacGuestCustody = new CustomerMacGuestCustody({
     storage: deps.storage, profile: app.getPath('userData'),
     appBundle: path.resolve(process.resourcesPath, '..', '..'), principal,
     assertRuntime: () => { if (!isCustomerHostRuntime()) throw new Error('Packaged customer VM setup required'); },
