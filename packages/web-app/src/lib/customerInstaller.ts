@@ -81,7 +81,7 @@ export function customerReleaseUrl(
   assetName?: string,
   tagName?: string,
 ): string {
-  const base = apiBase.replace(/\/+$/, "") + "/users/me/desktop/customer-releases/mac";
+  const base = apiBase.replace(/\/+$/, "") + "/downloads/customer/mac";
   if (!assetName) return base;
   if (!tagName || !/^v\d+\.\d+\.\d+$/.test(tagName))
     throw new Error("A frozen customer release version is required");

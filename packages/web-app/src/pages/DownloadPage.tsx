@@ -8,7 +8,7 @@ import {
 } from "../lib/customerInstaller";
 
 type DownloadState =
-  | { kind: "loading" | "signed-out" | "unavailable" | "error" }
+  | { kind: "loading" | "unavailable" | "error" }
   | { kind: "ready"; installer: CustomerInstaller };
 
 export function DownloadPage() {
@@ -22,7 +22,7 @@ export function DownloadPage() {
       setState({ kind: "loading" });
       const request = (url: string) =>
         fetch(url, {
-          credentials: "include",
+          credentials: "omit",
           cache: "no-store",
           signal: controller.signal,
         });
@@ -34,7 +34,7 @@ export function DownloadPage() {
           metadataResponse.status === 401 ||
           metadataResponse.status === 403
         ) {
-          if (active) setState({ kind: "signed-out" });
+          if (active) setState({ kind: "error" });
           return;
         }
         if (metadataResponse.status === 404) {
@@ -60,7 +60,7 @@ export function DownloadPage() {
           manifestResponse.status === 401 ||
           manifestResponse.status === 403
         ) {
-          if (active) setState({ kind: "signed-out" });
+          if (active) setState({ kind: "error" });
           return;
         }
         if (manifestResponse.status === 404) {
@@ -90,11 +90,6 @@ export function DownloadPage() {
     };
   }, [attempt]);
 
-  const returnTo =
-    typeof window === "undefined"
-      ? "https://aglit.ai/download"
-      : new URL("/download", window.location.origin).href;
-  const signIn = "/?login=1&redirectTo=" + encodeURIComponent(returnTo);
   return (
     <main className="min-h-screen px-6 py-16 text-slate-900 bg-white">
       <div className="mx-auto max-w-2xl">
@@ -104,7 +99,8 @@ export function DownloadPage() {
         <h1 className="mt-10 text-4xl font-semibold">Download Aglit</h1>
         <p className="mt-4 text-lg">
           Run Aglit on your own Mac. Guest setup requires your permission, and
-          Anywhere Access starts off.
+          Anywhere Access starts off. No account is required to download. Sign in
+          inside the app to set up your VM and access your devices.
         </p>
         <section
           className="mt-10 rounded-xl border border-slate-200 p-6"
@@ -116,19 +112,6 @@ export function DownloadPage() {
           <div aria-live="polite">
             {state.kind === "loading" && (
               <p className="mt-4">Checking the latest customer installer…</p>
-            )}
-            {state.kind === "signed-out" && (
-              <>
-                <p className="mt-4">
-                  Sign in to check availability and download.
-                </p>
-                <a
-                  href={signIn}
-                  className="mt-5 inline-block rounded bg-black px-5 py-3 text-white"
-                >
-                  Sign in
-                </a>
-              </>
             )}
             {state.kind === "unavailable" && (
               <p className="mt-4">

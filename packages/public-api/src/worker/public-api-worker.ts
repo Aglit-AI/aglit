@@ -42,7 +42,7 @@ import {
   hashPushEncryptedAssetToken,
   PUSH_ENCRYPTED_ASSET_PREFIX,
 } from './push-notification-management-worker';
-import { createDesktopReleaseWorker } from './desktop-release-worker';
+import { createDesktopReleaseWorker, createPublicCustomerDownloadWorker } from './desktop-release-worker';
 import { createModelsWorker } from './models-worker';
 import { readAuthenticatedModelBody } from './model-request-body';
 import {
@@ -228,6 +228,9 @@ const metadataFreeNotFoundResponse = (): Response =>
 
 const PARENT_PUBLIC_API_ROUTES = [
   ...USER_WORKER_PUBLIC_ROUTES,
+  // Publisher-admitted installer bytes and public release information only.
+  buildRouteMatcher('GET', /^\/api\/downloads\/customer\/mac$/),
+  buildRouteMatcher('GET', /^\/api\/downloads\/customer\/mac\/versions\/v[0-9]+\.[0-9]+\.[0-9]+\/assets\/(?:customer-installer\.json|Aglit\.Customer-[0-9]+\.[0-9]+\.[0-9]+-mac-arm64\.dmg)$/),
   // Session sync is a bootstrap endpoint: the handler validates the submitted
   // session ID and CSRF token before setting host-scoped cookies. Keep the
   // canonical mounted path explicit so exact route matching does not force a
@@ -831,6 +834,7 @@ app.use('*', async (c,next) => {
 app.route('/', userManagementApp);
 app.route('/', pushNotificationManagementApp);
 app.route('/', desktopReleaseApp);
+app.route('/', createPublicCustomerDownloadWorker());
 app.route('/api/users', userManagementApp);
 app.route('/api/users', pushNotificationManagementApp);
 app.route('/api/users', desktopReleaseApp);

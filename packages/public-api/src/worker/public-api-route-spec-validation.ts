@@ -124,6 +124,8 @@ export const validatePublicApiRouteSpecCoverage = (options: {
 
 export const PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG = {
   topLevelRouteKeys: [
+    'GET /api/downloads/customer/mac',
+    'GET /api/downloads/customer/mac/versions/:version/assets/:assetName',
     'GET /pipeline',
     'GET /pipeline/login',
     'GET /api/pipeline',

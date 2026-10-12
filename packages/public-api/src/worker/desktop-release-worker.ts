@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import type { R2Bucket, R2ObjectBody } from '@cloudflare/workers-types';
 import customerInstallerSchema from '../../../../scripts/deploy/customer-installer-manifest.schema.json';
@@ -999,5 +1000,117 @@ export const createDesktopReleaseWorker = (
   );
 
   if (!customerChannel) app.route('/', createDesktopReleaseWorker(deps, true));
+  return app;
+};
+
+/** Public exception exposes only publisher-admitted customer downloads, never fleet/user data. */
+export const createPublicCustomerDownloadWorker = (): Hono<{ Bindings: DesktopReleaseWorkerEnv }> => {
+  const app = new Hono<{ Bindings: DesktopReleaseWorkerEnv }>();
+  const base = '/api/downloads/customer/mac';
+  const envForCustomer = (env: DesktopReleaseWorkerEnv): DesktopReleaseWorkerEnv => ({
+    ...env,
+    PUBLIC_API_DESKTOP_RELEASE_STORAGE: 'r2',
+    PUBLIC_API_DESKTOP_RELEASE_ALLOW_GITHUB_FALLBACK: '0',
+    PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_MAC: 'desktop/customer-releases/mac',
+  });
+  const admitted = async (c: DesktopReleaseContext) => {
+    const env = envForCustomer(c.env);
+    const metadata = await fetchR2ReleaseMetadata(env, 'mac', c.req.url);
+    if (!metadata || !(await hasValidCustomerInstaller(env, metadata))) return null;
+    const prefix = buildR2Key('desktop/customer-releases/mac', 'versions', metadata.tagName!, 'assets');
+    const object = await fetchR2Object(env, buildR2Key(prefix, 'customer-installer.json'));
+    if (!object) return null;
+    const manifest = await readR2Json<Record<string, unknown>>(object);
+    // Recheck the snapshot rather than accepting a replaced manifest after admission.
+    if (!manifest || manifest.version !== metadata.tagName!.slice(1) ||
+        manifest.fileName !== metadata.assetName || manifest.size !== metadata.assetSizeBytes ||
+        typeof manifest.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(manifest.sha256) ||
+        manifest.kind !== 'aglit-customer-installer' || manifest.platform !== 'mac' ||
+        manifest.arch !== 'arm64' || manifest.signed !== true || manifest.notarized !== true ||
+        Object.keys(manifest).length !== customerInstallerSchema.required.length ||
+        Object.keys(manifest).some(key => !Object.hasOwn(customerInstallerSchema.properties, key))) return null;
+    for (const [name, rule] of Object.entries(customerInstallerSchema.properties)) {
+      const value = manifest[name];
+      if ('const' in rule && value !== rule.const) return null;
+      if ('type' in rule && rule.type === 'string' &&
+          (typeof value !== 'string' || ('pattern' in rule && !new RegExp(rule.pattern).test(value)))) return null;
+      if ('type' in rule && rule.type === 'integer' &&
+          (!Number.isSafeInteger(value) || typeof value !== 'number' || ('minimum' in rule && value < rule.minimum))) return null;
+    }
+    return { env, metadata, manifest };
+  };
+  app.get(base, async c => {
+    if (new URL(c.req.url).search) return c.json({ error: 'Bad Request' }, 400);
+    const release = await admitted(c);
+    if (!release) return c.json({ error: 'Not Found' }, 404);
+    const { metadata } = release;
+    const assets = metadata.assets.filter(asset =>
+      asset.name === metadata.assetName || asset.name === 'customer-installer.json');
+    if (assets.length !== 2 || assets.some(asset => !Number.isSafeInteger(asset.size) || (asset.size ?? 0) <= 0 || typeof asset.contentType !== 'string')) {
+      return c.json({ error: 'Not Found' }, 404);
+    }
+    c.header('Cache-Control', 'no-store');
+    return c.json({ success: true, platform: 'mac', tagName: metadata.tagName,
+      assets: assets.map(({ name, size, contentType }) => ({ name, size, contentType })) });
+  });
+  app.get(`${base}/versions/:version/assets/:assetName`, async c => {
+    const version = c.req.param('version');
+    const name = c.req.param('assetName');
+    if (new URL(c.req.url).search || !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(version) ||
+        !/^(customer-installer\.json|Aglit\.Customer-[0-9]+\.[0-9]+\.[0-9]+-mac-arm64\.dmg)$/.test(name)) {
+      return c.json({ error: 'Bad Request' }, 400);
+    }
+    const release = await admitted(c);
+    if (!release || release.metadata.tagName !== version ||
+        (name !== 'customer-installer.json' && name !== release.manifest.fileName)) {
+      return c.json({ error: 'Not Found' }, 404);
+    }
+    if (name === 'customer-installer.json') {
+      c.header('Cache-Control', 'no-store');
+      return c.json(release.manifest);
+    }
+    const prefix = buildR2Key('desktop/customer-releases/mac', 'versions', version);
+    const object = await fetchR2Object(release.env, buildR2Key(prefix, 'assets', name));
+    const expectedSize = release.manifest.size as number;
+    let response: Response | null;
+    if (object) {
+      if (object.size !== expectedSize) return c.json({ error: 'Not Found' }, 404);
+      response = new Response(object.body as unknown as BodyInit);
+    } else {
+      const partsObject = await fetchR2Object(release.env, buildR2Key(prefix, 'assets', `${name}.parts`, 'manifest.json'));
+      if (!partsObject) return c.json({ error: 'Not Found' }, 404);
+      const parts = await readR2Json<R2MultipartAssetManifest>(partsObject);
+      const count = parts?.partCount;
+      if (!parts || parts.size !== expectedSize || !Number.isSafeInteger(count) ||
+          !count || count < 1 || count > 128 || !Array.isArray(parts.partKeys) || parts.partKeys.length !== count ||
+          parts.partKeys.some((key, index) => key !== buildR2Key(prefix, 'assets', `${name}.parts`, String(index).padStart(6, '0')))) {
+        return c.json({ error: 'Not Found' }, 404);
+      }
+      response = await createR2MultipartAssetResponse(release.env, prefix, name, true);
+    }
+    if (!response?.body) return c.json({ error: 'Not Found' }, 404);
+    const digest = createHash('sha256');
+    let bytes = 0;
+    const verified = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        bytes += chunk.byteLength;
+        if (bytes > expectedSize) throw new Error('Customer download validation failed');
+        digest.update(chunk);
+        controller.enqueue(chunk);
+      },
+      flush() {
+        if (bytes !== expectedSize || digest.digest('hex') !== release.manifest.sha256) {
+          throw new Error('Customer download validation failed');
+        }
+      },
+    }));
+    return new Response(verified, { headers: {
+      'Content-Type': 'application/x-apple-diskimage',
+      'Content-Length': String(expectedSize),
+      'Content-Disposition': `attachment; filename="${name}"`,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    } });
+  });
   return app;
 };

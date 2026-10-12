@@ -2626,14 +2626,9 @@ function MarketingHomePage() {
               work happen live—then review the proof.
             </p>
             <div className="home-reference-cta">
-              <button
-                type="button"
-                onClick={openHireEmployeeFlow}
-                data-analytics-skip="true"
-                className="home-reference-button home-reference-button-primary"
-              >
-                Hire Employee
-              </button>
+              <a href="/download" className="home-reference-button home-reference-button-primary">
+                Download
+              </a>
               <button
                 type="button"
                 onClick={() => {
@@ -2644,9 +2639,6 @@ function MarketingHomePage() {
               >
                 Console
               </button>
-              <a href="/download" className="home-reference-button">
-                Download app
-              </a>
             </div>
           </div>
 
