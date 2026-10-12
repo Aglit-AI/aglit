@@ -1,10 +1,35 @@
 'use strict';
 // Executed on the registered guest over existing SSH. Credentials never leave it.
 async function control(input) {
+  if(!input||typeof input!=='object'||Array.isArray(input)||!['inventory','metrics','sanity','rollback','permission-reset','verify-legacy-controller'].includes(input.action)||!/^([a-f0-9]{16})$/.test(input.deviceId)||!/^([a-f0-9]{64})$/.test(input.fingerprint))throw Error('Invalid guest control input');
+  const keys=['action','deviceId','fingerprint',...(input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:[])];
+  if(Object.keys(input).some(key=>!keys.includes(key)))throw Error('Unknown guest control input');
   const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
   const userData=process.platform==='win32'?path.join(process.env.APPDATA,'Aglit AI'):path.join(os.homedir(),'Library','Application Support','Aglit AI');
   const der=crypto.createPublicKey(fs.readFileSync(path.join(userData,'app-rsa-key.pem'))).export({type:'spki',format:'der'});
   if(crypto.createHash('sha256').update(der).digest('hex')!==input.fingerprint)throw Error('Device identity mismatch');
+  async function computerMetrics(){
+  // Aggregate guest telemetry only; no endpoint addresses or process arguments leave it.
+  const metrics={sampledAt:Date.now(),scope:'guest',platform:process.platform,cpuCount:os.cpus().length,cpuPercent:null,
+    memoryTotalBytes:os.totalmem(),memoryFreeBytes:os.freemem(),load1:process.platform==='win32'?null:os.loadavg()[0],
+    diskTotalBytes:null,diskFreeBytes:null,socketCount:null};
+  try{
+    const sample=()=>os.cpus().reduce((all,cpu)=>{for(const [key,value]of Object.entries(cpu.times)){all.total+=value;if(key==='idle')all.idle+=value;}return all;},{total:0,idle:0});
+    const start=sample();await new Promise(resolve=>setTimeout(resolve,150));const end=sample();
+    if(end.total>start.total)metrics.cpuPercent=Math.max(0,Math.min(100,100*(1-(end.idle-start.idle)/(end.total-start.total))));
+  }catch{}
+  try{const disk=fs.statfsSync(userData);metrics.diskTotalBytes=disk.blocks*disk.bsize;metrics.diskFreeBytes=disk.bavail*disk.bsize;}catch{}
+  try{
+    const {execFileSync}=require('node:child_process');
+    const output=process.platform==='win32'
+      ?execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command','(Get-NetTCPConnection -ErrorAction Stop | Measure-Object).Count'],{encoding:'utf8',timeout:5000,maxBuffer:256000})
+      :execFileSync('/usr/sbin/netstat',['-an'],{encoding:'utf8',timeout:5000,maxBuffer:256000});
+    const count=process.platform==='win32'?Number(output.trim()):output.split('\n').filter(line=>/^tcp[46]?\s/.test(line)).length;
+    if(Number.isSafeInteger(count)&&count>=0)metrics.socketCount=count;
+  }catch{}
+  return metrics;
+  }
+  if(input.action==='metrics')return {deviceId:input.deviceId,computerMetrics:await computerMetrics()};
   const sdk=JSON.parse(fs.readFileSync(path.join(userData,'ipc','sdk-ipc.json'),'utf8'));
   if(!sdk.token)throw Error('Guest SDK credential unavailable');
   const origin=new URL(sdk.httpBaseUrl||'http://127.0.0.1:49118');
@@ -67,20 +92,7 @@ async function control(input) {
     if(local==='active')result.operationState='active';
     if(local==='unknown'){delete result.operationState;delete result.operationEvidence;}
   }
-  // Aggregate guest telemetry only; no endpoint addresses or process arguments leave it.
-  const metrics={sampledAt:Date.now(),scope:'guest',platform:process.platform,cpuCount:os.cpus().length,
-    memoryTotalBytes:os.totalmem(),memoryFreeBytes:os.freemem(),load1:process.platform==='win32'?null:os.loadavg()[0],
-    diskTotalBytes:null,diskFreeBytes:null,socketCount:null};
-  try{const disk=fs.statfsSync(userData);metrics.diskTotalBytes=disk.blocks*disk.bsize;metrics.diskFreeBytes=disk.bavail*disk.bsize;}catch{}
-  try{
-    const {execFileSync}=require('node:child_process');
-    const output=process.platform==='win32'
-      ?execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command','(Get-NetTCPConnection -ErrorAction Stop | Measure-Object).Count'],{encoding:'utf8',timeout:5000,maxBuffer:256000})
-      :execFileSync('/usr/sbin/netstat',['-an'],{encoding:'utf8',timeout:5000,maxBuffer:256000});
-    const count=process.platform==='win32'?Number(output.trim()):output.split('\n').filter(line=>/^tcp[46]?\s/.test(line)).length;
-    if(Number.isSafeInteger(count)&&count>=0)metrics.socketCount=count;
-  }catch{}
-  result.computerMetrics=metrics;
+  result.computerMetrics=await computerMetrics();
   // Emit only the schema-backed inventory, never SDK config or local paths.
   return result;
 }
