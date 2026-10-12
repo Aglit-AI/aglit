@@ -87,19 +87,19 @@ export type DesktopReleaseWorkerDependencies = {
 const RELEASE_TARGETS: Record<DesktopPlatform, DesktopReleaseTarget> = {
   mac: {
     platform: 'mac',
-    repo: 'Aglit-AI/desktop-app-release-mac',
+    repo: 'Aglit-AI/desktop-app-release',
     primaryAssetExtensions: ['.dmg', '.zip'],
     managedUpdateAssetExtensions: ['.zip'],
   },
   win: {
     platform: 'win',
-    repo: 'Aglit-AI/desktop-app-release-win',
+    repo: 'Aglit-AI/desktop-app-release',
     primaryAssetExtensions: ['.exe', '.msi', '.zip'],
     managedUpdateAssetExtensions: ['.exe', '.msi'],
   },
   linux: {
     platform: 'linux',
-    repo: 'Aglit-AI/desktop-app-release-linux',
+    repo: 'Aglit-AI/desktop-app-release',
     primaryAssetExtensions: ['.appimage', '.zip', '.deb', '.rpm', '.tar.gz'],
     managedUpdateAssetExtensions: ['.appimage', '.deb', '.rpm', '.tar.gz'],
   },

@@ -76,7 +76,7 @@ function Get-ProtectedDeploymentPaths {
   # but do not mistake historical stopped/failed records for live dependencies.
   foreach ($g in $s.generations.PSObject.Properties) {
     if ([string]::IsNullOrWhiteSpace([string]$g.Value.appPath)) { throw 'Missing generation path; cleanup skipped.' }
-    if ($g.Name -eq $s.activeGenerationId -or $g.Name -in $pinned -or $g.Value.status -notin @('stopped', 'failed')) {
+    if ($g.Name -eq $s.activeGenerationId -or $g.Name -eq $s.rollbackGenerationId -or $g.Name -in $pinned -or $g.Value.status -notin @('stopped', 'failed')) {
       $paths += [string]$g.Value.appPath
     }
   }

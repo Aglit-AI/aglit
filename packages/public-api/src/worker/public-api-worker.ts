@@ -1,3 +1,5 @@
+import { pipelineApp, isPipelineIngress, isPipelineRequest, isPipelineRunner, authorizePipelineActor } from './pipeline-worker';
+import type { PipelineEnv } from './pipeline-state';
 import {
   RemoteAuthenticationUnavailableError,
   remoteAuthenticationUnavailableResponse,
@@ -78,7 +80,7 @@ import { authenticateEmployeeRequest } from './remote-access/employee-task-deleg
 import { authenticateVmRestartRequest } from './vm-restart-auth';
 import { authenticateMusicRequest, createMusicWorker, type MusicEnv } from './music-worker';
 
-interface Env extends DatadogMetricsEnv, DatadogLogsEnv, MusicEnv {
+interface Env extends DatadogMetricsEnv, DatadogLogsEnv, MusicEnv, PipelineEnv {
   VM_RESTART_STATE?: DurableObjectNamespace;
   USER_OPENED_CHATS?: KVNamespace;
   USER_CHAT_STARS?: DurableObjectNamespace;
@@ -559,6 +561,30 @@ app.use('*', async (c, next) => {
 // before any dev proxy, mounted worker, tunnel, bootstrap, or asset fallback.
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
+  if (isPipelineRequest(url)) {
+    c.header('Cache-Control', 'private, no-store');
+    if (!await isPipelineIngress(c.req.raw,c.env)) return c.json({error:'Not found'},404);
+    if (url.hostname === 'pipeline.aglit.ai' && url.pathname === '/') return c.redirect('/pipeline', 302);
+    if (url.pathname === '/pipeline/login' && c.req.method === 'GET') return next();
+    if (url.hostname === 'pipeline.aglit.ai' && ['/auth/email/request-code','/auth/email/verify-code'].includes(url.pathname) && c.req.method === 'POST') {
+      const input = await c.req.raw.clone().json().catch(() => null) as {email?:string} | null;
+      if (input?.email?.trim().toLowerCase() !== 'allen@aglit.ai') return c.json({error:'Pipeline access denied'},403);
+      return next(); // Existing rate-limited login establishes the verified session.
+    }
+    if (url.pathname === '/api/pipeline/runner') {
+      if (!await isPipelineRunner(c.req.raw,c.env)) return c.json({error:'Runner authentication required'},401);
+      return next();
+    }
+    ensureUserManagementAuthServices(c as never);
+    const result = await requireAuth(c as never, async () => {
+      const denial = authorizePipelineActor(c as Context);
+      if (denial) { c.res=denial; return; }
+      await next();
+    });
+    if (result instanceof Response && result.status === 401 && url.pathname === '/pipeline' && c.req.method === 'GET') return c.redirect('/pipeline/login',302);
+    return result;
+  }
+
   const isScopedNavigation =
     url.pathname === '/employees' ||
     url.pathname.startsWith('/employees/') ||
@@ -792,6 +818,11 @@ app.route('/api/subdomains', publicSubdomainManagementApp);
 // Music has already passed consolidated auth. Keep its dedicated worker
 // principal out of the human-only service catch-all middleware.
 app.route('/api/users', musicApp);
+app.route('/', pipelineApp);
+app.use('*', async (c,next) => {
+  if (new URL(c.req.url).hostname === 'pipeline.aglit.ai' && !['/auth/email/request-code','/auth/email/verify-code'].includes(c.req.path)) return c.json({error:'Not found'},404);
+  return next();
+});
 app.route('/', userManagementApp);
 app.route('/', pushNotificationManagementApp);
 app.route('/', desktopReleaseApp);
@@ -1275,3 +1306,5 @@ export { RealtimeSessionState } from './realtime-session-state';
 export { UserNotificationEventState } from './notification-event-state';
 
 export { MusicJobState } from './music-job-state';
+
+export { PipelineState } from './pipeline-state';

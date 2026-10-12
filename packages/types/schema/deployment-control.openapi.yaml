@@ -75,6 +75,7 @@ paths:
                     type: object
                     properties:
                       status: { type: string, enum: [pending, complete] }
+                      retainedGenerationIds: { type: array, items: { type: string } }
         '400':
           description: Unknown or invalid lifecycle input rejected before side effects.
         '401':
@@ -83,3 +84,105 @@ paths:
           description: Promotion conflict, runtime_generation_capacity while two runtime processes remain live, or requested serving/cleanup gate unverified; inspect authenticated exact generation state and let existing work drain before retrying.
         '500':
           description: Promotion failed; inspect preserved active generation.
+  /__aglit/deploy/inventory:
+    get:
+      operationId: managedPipelineInventory
+      responses:
+        "200":
+          description: Live process inventory from local supervisor
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - deviceId
+                  - observedAt
+                  - supervisorPid
+                  - activeGenerationId
+                  - liveRuntimeCount
+                  - untrackedRuntimeCount
+                  - generations
+                properties:
+                  deviceId:
+                    type: string
+                    pattern: ^[a-f0-9]{16}$
+                  observedAt:
+                    type: integer
+                  supervisorPid:
+                    type: integer
+                    minimum: 1
+                  activeGenerationId:
+                    type:
+                      - string
+                      - "null"
+                  liveRuntimeCount:
+                    type: integer
+                    minimum: 0
+                  untrackedRuntimeCount:
+                    type: integer
+                    minimum: 0
+                  generations:
+                    type: array
+                    maxItems: 100
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - id
+                        - pid
+                        - live
+                        - status
+                        - gitCommit
+                        - rollbackAvailable
+                      properties:
+                        id:
+                          type: string
+                        pid:
+                          type:
+                            - integer
+                            - "null"
+                        live:
+                          type: boolean
+                        status:
+                          type: string
+                        gitCommit:
+                          type:
+                            - string
+                            - "null"
+                        rollbackAvailable:
+                          type: boolean
+        "401":
+          description: Local SDK credential required
+  /__aglit/deploy/rollback:
+    post:
+      operationId: rollbackManagedGeneration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - generationId
+                - expectedActiveGenerationId
+              properties:
+                generationId:
+                  type: string
+                  minLength: 1
+                expectedActiveGenerationId:
+                  type: string
+                  minLength: 1
+                force:
+                  type: boolean
+                  default: false
+      responses:
+        "200":
+          description: Verified rollback; displaced runtime retirement reported separately
+        "400":
+          description: Unknown or invalid input
+        "401":
+          description: Local SDK credential required
+        "409":
+          description: Stale active generation or unhealthy rollback target

@@ -127,6 +127,28 @@ export interface GeneratedPublicApiRoutes {
   "sdp": string;
 };
   };
+  '/pipeline': {
+    input: {};
+    output: components['schemas']['PipelineSnapshot'];
+  };
+  '/pipeline/commands': {
+    input: components['schemas']['PipelineCommand'];
+    output: {
+  "job": components['schemas']['PipelineJob'];
+};
+  };
+  '/pipeline/commits': {
+    input: {};
+    output: components['schemas']['PipelineSource'];
+  };
+  '/pipeline/controls': {
+    input: components['schemas']['PipelineControlRequest'];
+    output: components['schemas']['PipelinePolicy'];
+  };
+  '/pipeline/runner': {
+    input: components['schemas']['PipelineRunnerRequest'];
+    output: Record<string, unknown>;
+  };
   '/subdomains/register-device': {
     input: components['schemas']['PublicApiDeviceTunnelRegistrationRequest'];
     output: components['schemas']['PublicApiDeviceTunnelTokenResponse'];
@@ -756,6 +778,46 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["sdp","voice"],
+  },
+  '/pipeline': {
+    pathTemplate: '/pipeline',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/pipeline/commands': {
+    pathTemplate: '/pipeline/commands',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["action","requestId","sha","resetPermissions","releaseId","deviceId","generationId","expectedActiveGenerationId","force","channel"],
+  },
+  '/pipeline/commits': {
+    pathTemplate: '/pipeline/commits',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/pipeline/controls': {
+    pathTemplate: '/pipeline/controls',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["action","requestId","flowId","channel","expectedRevision","deployEnabled","rollbackEnabled","steps","releaseId","stepId"],
+  },
+  '/pipeline/runner': {
+    pathTemplate: '/pipeline/runner',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["action","source","results","jobId","lease","success","error","build"],
   },
   '/subdomains/register-device': {
     pathTemplate: '/subdomains/register-device',
