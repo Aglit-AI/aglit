@@ -24,6 +24,7 @@ export type CustomerSetupBridge = {
   enrollVm(input: { sshUser: string }): Promise<unknown>;
   activateVm(): Promise<unknown>;
   stopVm(): Promise<unknown>;
+  openDevices(): Promise<unknown>;
 };
 
 export function getCustomerSetupBridge(): CustomerSetupBridge | null {

@@ -72,6 +72,23 @@ export function LocalEmployeeSetupPage({ ownerEmail }: { ownerEmail: string }) {
           }}>
           {busy ? 'Please wait…' : 'Connect Codex account'}
         </button>
+        <button type="button" disabled={busy || !authorized || typeof bridge?.openDevices !== 'function'}
+          className="ml-3 rounded-lg border border-neutral-300 px-4 py-2 disabled:opacity-50"
+          onClick={async () => {
+            if (!bridge || !authorized || busy || typeof bridge.openDevices !== 'function') return;
+            const current = generation.current;
+            setError(null);
+            setBusy(true);
+            try {
+              await bridge.openDevices();
+            } catch {
+              if (generation.current === current) setError('Your devices could not be opened. Check your sign-in and try again.');
+            } finally {
+              if (generation.current === current) setBusy(false);
+            }
+          }}>
+          Open my devices
+        </button>
       </div>
       <UnmanagedEmployeeSetup
         key={ownerEmail}
