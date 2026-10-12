@@ -126,6 +126,15 @@ module.exports = {
   // selects its existing profile without granting identity from the bundle itself.
   forceCodeSigning: true,
   asar: true,
+  beforePack: async (context) => {
+    const hook = typeof base.beforePack === 'function'
+      ? base.beforePack : require(path.resolve(__dirname, base.beforePack));
+    await hook(context);
+    if (git(["rev-parse", "HEAD"]) !== entry.sourceCommit ||
+        git(["status", "--porcelain", "--untracked-files=no"])) {
+      throw new Error("Packaging changed the frozen customer release source");
+    }
+  },
   directories: { ...base.directories, output },
   extraResources: [
     ...(base.extraResources || []),

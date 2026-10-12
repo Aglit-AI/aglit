@@ -1075,7 +1075,9 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
 
   // Keep source and dist shared runtimes in sync so HMR/dev and packaged execution
   // both use the same shared runtime behavior.
-  syncToolSharedRuntime(path.join(srcToolDir, 'shared'), generatedTypesPath, true);
+  if (!preserveSourceRuntimes) {
+    syncToolSharedRuntime(path.join(srcToolDir, 'shared'), generatedTypesPath, true);
+  }
   syncToolSharedRuntime(path.join(distToolDir, 'shared'), generatedTypesPath, false);
 
   const mainTsPath = path.join(srcToolDir, 'main.ts');
@@ -1129,6 +1131,9 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
 };
 
 const selectedTool = process.argv.find(arg => arg.startsWith('--tool='))?.slice('--tool='.length);
+// Packaging consumes canonical shared modules directly into dist. It must not
+// rewrite checked-in development mirrors after the release source is frozen.
+const preserveSourceRuntimes = process.argv.includes('--preserve-source-runtimes');
 if (selectedTool && !/^[a-zA-Z0-9_-]+$/.test(selectedTool)) throw new Error('Invalid --tool name');
 
 const run = () => {
