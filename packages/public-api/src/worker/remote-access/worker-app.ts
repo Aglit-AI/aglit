@@ -3678,9 +3678,15 @@ const handleSessionSync = async (c: HonoRequestContext) => {
   const sessionSyncOrigins = buildSessionSyncOrigins(env);
   try {
     const origin = c.req.header('Origin');
+    // Pipeline starts on the shared marketing login, which is a different
+    // origin from workspace vanity hosts. This exception is only a session
+    // handoff source; persisted session + CSRF and Pipeline operator checks
+    // still authorize the resulting request.
+    const pipelineHomepageHandoff = origin === 'https://aglit.ai' &&
+      new URL(c.req.url).origin === 'https://pipeline.aglit.ai';
     if (
       !origin ||
-      (!sessionSyncOrigins.has(origin) && !isAllowedVanitySessionSyncOrigin(origin, env))
+      (!pipelineHomepageHandoff && !sessionSyncOrigins.has(origin) && !isAllowedVanitySessionSyncOrigin(origin, env))
     ) {
       return respondWithError(
         c,
