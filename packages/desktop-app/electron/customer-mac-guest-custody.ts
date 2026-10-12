@@ -6,7 +6,7 @@ import { isIP } from 'node:net';
 import { promisify } from 'node:util';
 import { pipeline } from 'node:stream/promises';
 import { Transform, Readable } from 'node:stream';
-import { dialog } from 'electron';
+import { dialog, shell } from 'electron';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import type { CustomerHostPrincipal } from '../api/src/services/user/customer-host-session-service';
 import { readCustomerHostOwner } from '../api/src/services/user/customer-host-owner';
@@ -123,21 +123,75 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       const digest = hash.digest('hex'); this.digestCache.set(file, { signature, digest }); return digest;
     } finally { await handle.close(); }
   }
+  private async verifyTart(file: string, appBundle?: string) {
+    const real = await fs.promises.realpath(file);
+    const requirement = 'identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"';
+    if (appBundle) {
+      await this.command('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R', requirement, appBundle]);
+      await this.command('/usr/sbin/spctl', ['--assess', '--type', 'execute', appBundle]);
+    }
+    await this.command('/usr/bin/codesign', ['--verify', '--strict', '-R', requirement, real]);
+    if (!appBundle) await this.command('/usr/sbin/spctl', ['--assess', '--type', 'execute', real]);
+    const version = await this.command(real, ['--version']);
+    if (!/(?:^|\s)2\.32\.1(?:\s|$)/.test(version))
+      throw new Error('This Aglit release requires the reviewed Tart 2.32.1 runtime');
+    this.tartSha256 = await this.digest(real); this.tart = real; return real;
+  }
   async tartExecutable() {
     if (this.tart) {
       if (await this.digest(this.tart) !== this.tartSha256) throw new Error('Enrolled Tart executable changed; restart setup');
       return this.tart;
     }
+    const selected = await this.deps.storage.get<{ appBundle: string }>(namespace, 'tart-runtime');
+    if (selected) {
+      if (typeof selected.appBundle !== 'string' || !path.isAbsolute(selected.appBundle) || !selected.appBundle.endsWith('/tart.app'))
+        throw new Error('Invalid native Tart runtime selection');
+      return this.verifyTart(path.join(selected.appBundle, 'Contents/MacOS/tart'), selected.appBundle);
+    }
+    for (const bundle of [path.join(process.env.HOME ?? '', 'Applications/tart.app'), '/Applications/tart.app']) {
+      try { return await this.verifyTart(path.join(bundle, 'Contents/MacOS/tart'), bundle); }
+      catch { /* only an intact, publisher-verified application is eligible */ }
+    }
     for (const file of [path.join(process.env.HOME ?? '', '.local/bin/tart'), '/opt/homebrew/bin/tart', '/usr/local/bin/tart']) {
-      try {
-        const real = await fs.promises.realpath(file);
-        const result = await this.command('/usr/bin/codesign', ['--verify', '--strict', '-R', 'identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"', real]);
-        void result;
-        await this.command('/usr/sbin/spctl', ['--assess', '--type', 'execute', real]);
-        this.tartSha256 = await this.digest(real); this.tart = real; return real;
-      } catch { /* only a locally installed, Gatekeeper-accepted executable is eligible */ }
+      try { return await this.verifyTart(file); }
+      catch { /* existing official command-line installations remain eligible */ }
     }
     throw new Error('Install the officially signed Tart application on this Mac before creating a VM.');
+  }
+  /** Explicit native prerequisite guidance. Never installs or accepts a third-party
+   * license silently; selection paths originate exclusively from the native picker. */
+  private async ensureTartRuntime() {
+    try { return await this.tartExecutable(); }
+    catch {
+      await this.owner();
+      const decision = await dialog.showMessageBox({ type: 'info',
+        buttons: ['Cancel', 'View License', 'Open Official Download', 'Choose Installed Tart'], defaultId: 0, cancelId: 0,
+        message: 'Install the VM runtime before creating your VM',
+        detail: 'Aglit needs the separately installed, officially signed Tart 2.32.1 runtime. Review its license and usage limits, download the official release archive, extract it, and keep the complete tart.app in your Applications folder. Then choose that installed app here. Aglit does not accept Tart’s terms for you, run an installation script, or copy an employee VM.' });
+      if (decision.response === 1) {
+        await shell.openExternal('https://raw.githubusercontent.com/cirruslabs/tart/2.32.1/LICENSE');
+        throw new Error('Review the Tart license, install its official application, then create your VM again.');
+      }
+      if (decision.response === 2) {
+        await shell.openExternal('https://github.com/cirruslabs/tart/releases/tag/2.32.1');
+        throw new Error('Extract the official release, keep the complete tart.app, then create your VM again.');
+      }
+      if (decision.response !== 3) throw new Error('VM runtime setup cancelled');
+      const owner = await this.owner();
+      const host = await readNativePhysicalHostBinding(this.deps.profile);
+      const selection = await dialog.showOpenDialog({ title: 'Choose the installed official Tart application',
+        defaultPath: path.join(process.env.HOME ?? '', 'Applications'), properties: ['openFile'],
+        filters: [{ name: 'Tart application', extensions: ['app'] }] });
+      if (selection.canceled || selection.filePaths.length !== 1) throw new Error('Tart selection cancelled');
+      const appBundle = await fs.promises.realpath(selection.filePaths[0]);
+      if (!appBundle.endsWith('/tart.app')) throw new Error('Choose the complete official tart.app application');
+      await this.scope(owner, host);
+      const executable = await this.verifyTart(path.join(appBundle, 'Contents/MacOS/tart'), appBundle);
+      await this.scope(owner, host);
+      await this.deps.storage.put(namespace, 'tart-runtime', { appBundle });
+      await this.scope(owner, host);
+      return executable;
+    }
   }
   private async command(executable: string, args: string[], timeout = 15000) {
     try { return (await execute(executable, args, { timeout, maxBuffer: 65536, encoding: 'utf8' })).stdout.trim(); }
@@ -187,7 +241,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       const live = () => this.scope(owner, host);
       this.activeScope = live;
       await this.verifyPublisher(true);
-      await this.command(await this.tartExecutable(), ['--version']);
+      await this.command(await this.ensureTartRuntime(), ['--version']);
       const decision = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Create VM'], defaultId: 0, cancelId: 0,
         message: 'Create a fresh macOS virtual machine?', detail: `Download Apple's latest supported macOS restore image and create ${vmId} on this Mac. Existing VMs and employee profiles will not be copied or replaced. macOS setup and Remote Login must then be completed inside the new VM.` });
       if (decision.response !== 1) throw new Error('VM creation cancelled');
