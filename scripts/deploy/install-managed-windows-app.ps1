@@ -4259,6 +4259,10 @@ namespace AglitManaged {
     [DllImport("advapi32.dll")]
     private static extern uint LsaStorePrivateData(IntPtr handle, ref UnicodeString name, ref UnicodeString data);
     [DllImport("advapi32.dll")]
+    private static extern uint LsaRetrievePrivateData(IntPtr handle, ref UnicodeString name, out IntPtr data);
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaFreeMemory(IntPtr data);
+    [DllImport("advapi32.dll")]
     private static extern uint LsaNtStatusToWinError(uint status);
     [DllImport("advapi32.dll")]
     private static extern uint LsaClose(IntPtr handle);
@@ -4275,15 +4279,20 @@ namespace AglitManaged {
     }
     public static void Store(string password) {
       if (String.IsNullOrEmpty(password)) throw new ArgumentException("Autologon credential required");
-      IntPtr policy = IntPtr.Zero;
+      IntPtr policy = IntPtr.Zero, stored = IntPtr.Zero;
       UnicodeString name = new UnicodeString(), data = new UnicodeString();
       try {
         name = Allocate("DefaultPassword"); data = Allocate(password);
         ObjectAttributes attributes = new ObjectAttributes();
         attributes.Length = (uint)Marshal.SizeOf(typeof(ObjectAttributes));
-        Check(LsaOpenPolicy(IntPtr.Zero, ref attributes, 0x20, out policy));
+        Check(LsaOpenPolicy(IntPtr.Zero, ref attributes, 0x24, out policy));
         Check(LsaStorePrivateData(policy, ref name, ref data));
+        Check(LsaRetrievePrivateData(policy, ref name, out stored));
+        UnicodeString actual = (UnicodeString)Marshal.PtrToStructure(stored, typeof(UnicodeString));
+        if (!String.Equals(Marshal.PtrToStringUni(actual.Buffer, actual.Length / 2), password, StringComparison.Ordinal))
+          throw new InvalidOperationException("Autologon secret verification failed");
       } finally {
+        if (stored != IntPtr.Zero) LsaFreeMemory(stored);
         if (policy != IntPtr.Zero) LsaClose(policy);
         if (data.Buffer != IntPtr.Zero) Marshal.ZeroFreeGlobalAllocUnicode(data.Buffer);
         if (name.Buffer != IntPtr.Zero) Marshal.FreeHGlobal(name.Buffer);
@@ -4300,6 +4309,12 @@ namespace AglitManaged {
     throw 'Plaintext Winlogon password remains; refusing automatic logon'
   }
   New-ItemProperty -Path $winlogonKey -Name 'AutoAdminLogon' -PropertyType String -Value '1' -Force | Out-Null
+  # Unattended first boot sets a one-shot count. Persistent managed login must
+  # not inherit that exhausted count, which can disable login on the next boot.
+  Remove-ItemProperty -Path $winlogonKey -Name 'AutoLogonCount' -ErrorAction SilentlyContinue
+  if ((Get-ItemProperty -Path $winlogonKey).PSObject.Properties.Name -contains 'AutoLogonCount') {
+    throw 'One-shot automatic logon count remains'
+  }
   New-ItemProperty -Path $winlogonKey -Name 'DefaultUserName' -PropertyType String -Value $runtimeUserName -Force | Out-Null
   New-ItemProperty -Path $winlogonKey -Name 'DefaultDomainName' -PropertyType String -Value $env:COMPUTERNAME -Force | Out-Null
   New-ItemProperty -Path $winlogonKey -Name 'LastUsedUsername' -PropertyType String -Value $runtimeUserName -Force | Out-Null
