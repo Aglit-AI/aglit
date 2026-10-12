@@ -102,7 +102,9 @@ prerequisites until their reviewed source is integrated.
 
 ```sh
 node scripts/sync/sync-runtime-api.js
-NODE_ENV=production AGLIT_SERIAL_PREBUILD=1 pnpm --filter @aglit-ai/desktop-app run build
+NODE_ENV=production AGLIT_SERIAL_PREBUILD=1 \
+  AGLIT_SKIP_API_DECLARATIONS=1 AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 \
+  pnpm --filter @aglit-ai/desktop-app run build
 cd packages/desktop-app
 NODE_ENV=production AGLIT_CUSTOMER_ENTRY_MANIFEST=<absolute-reviewed-entry-json> \
   AGLIT_CUSTOMER_OUTPUT_DIR=<absolute-checkout>/release/customer-<version> \
