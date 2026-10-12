@@ -20,7 +20,7 @@ export function strictObject(value: unknown, keys: string[]): asserts value is R
 export function parsePipelineCommand(value: unknown): PipelineCommand {
   strictObject(value, ['action', 'requestId', 'sha', 'releaseId', 'deviceId', 'generationId', 'expectedActiveGenerationId', 'force', 'channel', 'resetPermissions', 'targetJobId', 'expectedUpdatedAt', 'verifyLegacyController']);
   const fields: Record<string, string[]> = {
-    reconcile: ['targetJobId','expectedUpdatedAt','verifyLegacyController'], build: ['sha'], canary: ['releaseId','resetPermissions','deviceId'], promote: ['releaseId','resetPermissions','deviceId'], inventory: ['channel'], sanity: ['channel','deviceId'],
+    reconcile: ['targetJobId','expectedUpdatedAt','verifyLegacyController'], build: ['sha'], canary: ['releaseId','resetPermissions','deviceId'], promote: ['releaseId','resetPermissions','deviceId'], inventory: ['channel'], sanity: ['channel','deviceId'], maintenance: ['channel','deviceId'],
     'permission-reset': ['deviceId','expectedActiveGenerationId'],
     rollback: ['deviceId', 'generationId', 'expectedActiveGenerationId', 'force'],
   };
@@ -30,7 +30,7 @@ export function parsePipelineCommand(value: unknown): PipelineCommand {
   for (const key of fields[value.action].filter(key => !['force','resetPermissions','expectedUpdatedAt','verifyLegacyController'].includes(key)&&!(key==='deviceId'&&['canary','promote','sanity'].includes(String(value.action))&&value.deviceId===undefined)&&!(value.action==='inventory'&&key==='channel'&&value.channel===undefined))) {
     if (typeof value[key] !== 'string' || !(key === 'sha' ? /^[a-f0-9]{40}$/ : idPattern).test(value[key] as string)) throw new Error('Invalid ' + key);
   }
-  if ((value.action === 'sanity' || value.action==='inventory'&&value.channel!==undefined) && !['canary','production'].includes(String(value.channel))) throw new Error('Invalid channel');
+  if ((['sanity','maintenance'].includes(String(value.action)) || value.action==='inventory'&&value.channel!==undefined) && !['canary','production'].includes(String(value.channel))) throw new Error('Invalid channel');
   if(value.action==='reconcile'&&(!Number.isSafeInteger(value.expectedUpdatedAt)||Number(value.expectedUpdatedAt)<1))throw Error('Invalid reconciliation revision');
   if (value.deviceId !== undefined && (typeof value.deviceId !== 'string' || !/^[a-f0-9]{16}$/.test(value.deviceId))) throw new Error('Invalid deviceId');
   if (value.resetPermissions !== undefined && typeof value.resetPermissions !== 'boolean') throw new Error('Invalid resetPermissions');
@@ -77,4 +77,11 @@ export function parseComputerMetrics(m:unknown): components['schemas']['Pipeline
   if(!(m.load1===null||typeof m.load1==='number'&&Number.isFinite(m.load1)&&m.load1>=0)||Number(m.memoryFreeBytes)>Number(m.memoryTotalBytes)||m.diskFreeBytes!==null&&m.diskTotalBytes!==null&&Number(m.diskFreeBytes)>Number(m.diskTotalBytes))throw Error('Inconsistent computer metrics');
   if(m.cpuPercent!==undefined&&m.cpuPercent!==null&&(typeof m.cpuPercent!=='number'||!Number.isFinite(m.cpuPercent)||m.cpuPercent<0||m.cpuPercent>100))throw Error('Invalid CPU sample');
   return m as components['schemas']['PipelineComputerMetrics'];
+}
+
+export function parseMaintenanceRequest(value:unknown): components['schemas']['PipelineMaintenanceRequest'] {
+  strictObject(value,['deviceId','taskId','runId','sessionId','requestedAt','state','diskFreeBytesBefore','minimumFreeBytes']);
+  if(typeof value.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(value.deviceId)||value.state!=='requested'||value.minimumFreeBytes!==50e9||!Number.isSafeInteger(value.requestedAt)||Number(value.requestedAt)<1||Number(value.requestedAt)>Date.now()+120000||!(value.diskFreeBytesBefore===null||Number.isSafeInteger(value.diskFreeBytesBefore)&&Number(value.diskFreeBytesBefore)>=0))throw Error('Invalid maintenance request');
+  for(const key of ['taskId','runId','sessionId'])if(!(key==='sessionId'&&value[key]===undefined)&&(typeof value[key]!=='string'||!idPattern.test(value[key] as string)))throw Error('Invalid maintenance task binding');
+  return value as components['schemas']['PipelineMaintenanceRequest'];
 }
