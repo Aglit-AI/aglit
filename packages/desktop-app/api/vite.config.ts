@@ -23,8 +23,6 @@ const externalModules = [
   'sharp',
   'onnxruntime-node',
 
-  // Playwright (has native bindings)
-  'playwright',
 
   // FFmpeg binary remains external for recording and video processing.
   '@ffmpeg-installer/ffmpeg',
@@ -41,9 +39,6 @@ const externalModules = [
   '@xenova/transformers',
   '@hurdlegroup/robotjs',
 
-  // Playwright plugins (optional)
-  'playwright-extra-plugin-stealth',
-  'puppeteer-extra-plugin-stealth',
 
   // Node built-ins that shouldn't be bundled
   'child_process',

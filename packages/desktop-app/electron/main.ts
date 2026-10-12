@@ -2962,7 +2962,6 @@ import {
   AutoUpdaterService,
   BaseRouter,
   BrowserProfileService,
-  BrowserService,
   BugReportService,
   ChatGPTDesktopManager,
   ChatHistoryService,
@@ -7737,7 +7736,7 @@ async function initializeServices() {
       container.registerInstance('ConversationSearchService', conversationSearchService);
       console.log('✅ ConversationSearchService initialized and registered');
 
-      // Initialize and register BrowserProfileService (needed by BrowserService)
+      // Initialize and register browser profile policy
       const browserProfileService = container.resolve<BrowserProfileService>(BrowserProfileService);
       container.registerInstance('BrowserProfileService', browserProfileService);
       console.log('✅ BrowserProfileService initialized and registered');
@@ -7777,15 +7776,12 @@ async function initializeServices() {
       }
       console.log('✅ LiveStreamControllerService initialized and registered');
 
-      // Initialize and register DesktopService (needed by BrowserService)
+      // Initialize and register desktop capture and human input
       const desktopService = new DesktopService(storageManager, liveStreamControllerService);
       container.registerInstance('DesktopService', desktopService);
       container.registerInstance(DesktopService, desktopService);
       console.log('✅ DesktopService initialized and registered');
 
-      // Initialize and register BrowserService (depends on StorageManager, BrowserProfileService, and DesktopService)
-      const browserService = container.resolve<BrowserService>(BrowserService);
-      container.registerInstance('BrowserService', browserService);
 
       const desktopAppProfileService =
         container.resolve<DesktopAppProfileService>(DesktopAppProfileService);
@@ -9035,13 +9031,6 @@ async function initializeServices() {
               const storageManager = container.resolve<any>('StorageManager');
 
               // Resolve optional services for finalization
-              let browserService: any;
-              try {
-                browserService = container.resolve<any>('BrowserService');
-              } catch {
-                browserService = undefined;
-              }
-
               let terminalService: any;
               try {
                 terminalService = container.resolve<any>('TerminalService');

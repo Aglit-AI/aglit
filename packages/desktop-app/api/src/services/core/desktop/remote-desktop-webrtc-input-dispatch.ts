@@ -5,7 +5,8 @@ import * as path from 'path';
 import { spawn } from 'child_process';
 import { container } from 'tsyringe';
 
-import { BrowserService } from '../browser/browser-automation-service';
+import { CodexBrowserRegistryService } from '../browser/codex-browser-registry-service';
+import { randomUUID } from 'crypto';
 import { DesktopService } from '../desktop-automation-service';
 import { PathManager } from '../../../utils/path-manager';
 import { dispatchMacWebRtcInput } from './macos-webrtc-input-worker';
@@ -283,7 +284,7 @@ const getWebRtcInputMaxAgeMs = (message: WebRtcInputMessage): number => {
 };
 
 const getDesktopService = () => container.resolve(DesktopService);
-const getBrowserService = () => container.resolve(BrowserService);
+const getNativeBrowserService = () => container.resolve(CodexBrowserRegistryService);
 let lastDesktopWebRtcPermissionRequestAt = 0;
 
 const enqueueUserActionWrite = (filePath: string, writer: () => Promise<void>): Promise<void> => {
@@ -833,93 +834,6 @@ export const readRemoteClipboardText = async (): Promise<string> => {
   );
 };
 
-const buildBrowserFileDropScript = (
-  message: Extract<WebRtcInputMessage, { type: 'fileDrop' }>
-): string => {
-  const payload = {
-    name: message.name || 'dropped-file',
-    mimeType: message.mimeType || 'application/octet-stream',
-    dataBase64: message.dataBase64 || '',
-    x: typeof message.x === 'number' ? Math.round(message.x) : null,
-    y: typeof message.y === 'number' ? Math.round(message.y) : null,
-  };
-
-  return `
-const payload = ${JSON.stringify(payload)};
-const decodeBase64 = value => {
-  const binary = atob(value || '');
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes;
-};
-const file = new File([decodeBase64(payload.dataBase64)], payload.name, {
-  type: payload.mimeType || 'application/octet-stream',
-});
-const dataTransfer = new DataTransfer();
-dataTransfer.items.add(file);
-const x = Number.isFinite(payload.x) ? payload.x : Math.floor(window.innerWidth / 2);
-const y = Number.isFinite(payload.y) ? payload.y : Math.floor(window.innerHeight / 2);
-const pointTarget = document.elementFromPoint(x, y) || document.body || document.documentElement;
-const fileInput =
-  pointTarget?.matches?.('input[type="file"]')
-    ? pointTarget
-    : pointTarget?.closest?.('label,[data-testid],[role="button"],form,body')
-        ?.querySelector?.('input[type="file"]:not([disabled])') ||
-      document.querySelector('input[type="file"]:not([disabled])');
-if (fileInput) {
-  fileInput.files = dataTransfer.files;
-  fileInput.dispatchEvent(new Event('input', { bubbles: true }));
-  fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-  return { ok: true, mode: 'file-input', fileName: file.name };
-}
-for (const type of ['dragenter', 'dragover', 'drop']) {
-  const event = new DragEvent(type, {
-    bubbles: true,
-    cancelable: true,
-    clientX: x,
-    clientY: y,
-    dataTransfer,
-  });
-  pointTarget.dispatchEvent(event);
-}
-return { ok: true, mode: 'drop-event', fileName: file.name };
-`;
-};
-
-const tryDispatchBrowserFileDrop = async (
-  sessionId: string,
-  message: Extract<WebRtcInputMessage, { type: 'fileDrop' }>
-): Promise<boolean> => {
-  if (!message.dataBase64) {
-    return false;
-  }
-  const browserService = getBrowserService();
-  const targetWindowId =
-    typeof message.target.windowId === 'string' && message.target.windowId.trim().length > 0
-      ? message.target.windowId.trim()
-      : sessionId;
-  const result = await browserService.executeJavaScript(
-    targetWindowId,
-    buildBrowserFileDropScript(message),
-    {
-      ...(typeof message.target.tabId === 'number' ? { tabId: message.target.tabId } : {}),
-      timeoutMs: 15_000,
-    }
-  );
-  if (!result.success) {
-    console.warn('[remote-desktop-webrtc-input] browser fileDrop injection failed', {
-      sessionId,
-      windowId: targetWindowId,
-      tabId: message.target.tabId,
-      error: result.error,
-    });
-    return false;
-  }
-  return true;
-};
-
 const dispatchWebRtcInputOnceUnarbitrated = async (
   agentId: string | null | undefined,
   sessionId: string,
@@ -1057,127 +971,56 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
   }
 
   if (message.target.streamType === 'browser') {
-    const browserService = getBrowserService();
-    if (!browserService.hasSession(sessionId)) {
-      const normalizedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
-      if (!normalizedAgentId) {
-        throw new Error('Browser WebRTC input requires a tracked session or agentId');
+    if (!agentId || !Number.isSafeInteger(message.target.tabId) ||
+        !message.target.streamId || !sessionId) throw new Error('Browser input requires an authenticated native stream target.');
+    if ('coordinateSystem' in message && message.coordinateSystem && message.coordinateSystem !== 'viewport') {
+      throw new Error('Native browser input requires viewport coordinates.');
+    }
+    const point = (x: number, y: number) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > 32768 || y > 32768) throw new Error('Invalid browser input coordinates.');
+      return JSON.stringify([Math.round(x), Math.round(y)]);
+    };
+    const buildOperation = async (tab: string): Promise<string> => {
+    let operation: string;
+    switch (message.type) {
+      case 'click': operation = `await ${tab}.click(${point(message.x,message.y)},{mouseButton:${JSON.stringify(message.clickType === 'right' ? 'right' : 'left')},clickCount:${message.clickType === 'double' ? 2 : 1}});`; break;
+      case 'drag': operation = `await ${tab}.drag(${point(message.fromX,message.fromY)},${point(message.toX,message.toY)});`; break;
+      case 'type': operation = `await ${tab}.typeText(null,${JSON.stringify(message.text)});`; break;
+      case 'clipboard': operation = `await ${tab}.paste(null,${JSON.stringify(message.text)},{format:"text"});`; break;
+      case 'key': {
+        if (message.keyEvent && message.keyEvent !== 'press') throw new Error('Native browser keys require complete key presses.');
+        const keys: Record<string,string> = {Enter:'Return',Escape:'Escape',ArrowUp:'Up',ArrowDown:'Down',ArrowLeft:'Left',ArrowRight:'Right',PageUp:'Prior',PageDown:'Next',' ':'space'};
+        const mapped = mapBrowserKey(message.key);
+        const chord = [message.modifiers?.command ? 'super' : '',message.modifiers?.control ? 'ctrl' : '',message.modifiers?.option ? 'alt' : '',message.modifiers?.shift ? 'shift' : '',keys[mapped] ?? mapped].filter(Boolean).join('+');
+        const repeat = message.repeat ?? 1;
+        if (!Number.isSafeInteger(repeat) || repeat < 1 || repeat > 32) throw new Error('Invalid native key repeat.');
+        operation = `for(let i=0;i<${repeat};i++) await ${tab}.pressKey(null,${JSON.stringify(chord)});`; break;
       }
-      await browserService.ensureSessionForAgent({
-        sessionId,
-        agentId: normalizedAgentId,
-        windowId: message.target.windowId ?? undefined,
-        ...(typeof message.target.tabId === 'number' ? { tabId: message.target.tabId } : {}),
-      });
-    }
-
-    if (message.type === 'move') {
-      await browserService.mouseMove(sessionId, Math.round(message.x), Math.round(message.y));
-      return;
-    }
-    if (message.type === 'mouseDown') {
-      await browserService.mouseDown(sessionId, Math.round(message.x), Math.round(message.y));
-      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
-        directDesktop: false,
-      });
-      return;
-    }
-    if (message.type === 'mouseDrag') {
-      await browserService.mouseMove(sessionId, Math.round(message.x), Math.round(message.y));
-      return;
-    }
-    if (message.type === 'mouseUp') {
-      await browserService.mouseUp(sessionId, Math.round(message.x), Math.round(message.y));
-      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
-        directDesktop: false,
-      });
-      return;
-    }
-    if (message.type === 'click') {
-      await browserService.clickAtCoordinates(
-        sessionId,
-        Math.round(message.x),
-        Math.round(message.y),
-        {
-          clickType: message.clickType ?? 'left',
-          ...(typeof message.target.tabId === 'number' ? { tabId: message.target.tabId } : {}),
-        }
-      );
-      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
-        directDesktop: false,
-      });
-      return;
-    }
-    if (message.type === 'drag') {
-      await browserService.mouseMove(
-        sessionId,
-        Math.round(message.fromX),
-        Math.round(message.fromY)
-      );
-      await browserService.mouseDown(
-        sessionId,
-        Math.round(message.fromX),
-        Math.round(message.fromY)
-      );
-      await browserService.mouseMove(sessionId, Math.round(message.toX), Math.round(message.toY));
-      await browserService.mouseUp(sessionId, Math.round(message.toX), Math.round(message.toY));
-      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
-        directDesktop: false,
-      });
-      return;
-    }
-    if (message.type === 'scroll') {
-      await browserService.scrollBy(
-        sessionId,
-        {
-          deltaX: message.deltaX ?? 0,
-          deltaY: message.deltaY ?? 0,
-        },
-        {
-          ...(typeof message.target.tabId === 'number' ? { tabId: message.target.tabId } : {}),
-          ...(typeof message.x === 'number' ? { x: Math.round(message.x) } : {}),
-          ...(typeof message.y === 'number' ? { y: Math.round(message.y) } : {}),
-        }
-      );
-      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
-        directDesktop: false,
-      });
-      return;
-    }
-    if (message.type === 'type') {
-      await browserService.typeWithSpecialKeys(sessionId, message.text, {
-        ...(typeof message.target.tabId === 'number' ? { tabId: message.target.tabId } : {}),
-      } as any);
-      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
-        directDesktop: false,
-      });
-      return;
-    }
-    if (message.type === 'key') {
-      const repeat = message.repeat ?? 1;
-      await browserService.typeWithSpecialKeys(sessionId, '', {
-        specialKeys: Array.from({ length: repeat }, () => mapBrowserKey(message.key)),
-        ...(typeof message.target.tabId === 'number' ? { tabId: message.target.tabId } : {}),
-      } as any);
-      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
-        directDesktop: false,
-      });
-    }
-    if (message.type === 'fileDrop') {
-      await writeDroppedFileToTransferDirectory(message);
-      if (!(await tryDispatchBrowserFileDrop(sessionId, message))) {
-        console.warn(
-          '[remote-desktop-webrtc-input] browser fileDrop fell back to transfer directory only',
-          {
-            sessionId,
-            fileName: message.name,
-          }
-        );
+      case 'scroll': {
+        const dx = message.deltaX ?? 0, dy = message.deltaY ?? 0;
+        if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new Error('Invalid scroll delta.');
+        const vertical = Math.abs(dy) >= Math.abs(dx), amount = vertical ? dy : dx;
+        if (!amount) return 'const unchanged = true;';
+        const direction = vertical ? amount > 0 ? 'down' : 'up' : amount > 0 ? 'right' : 'left';
+        operation = `await ${tab}.scroll(${point(message.x ?? 1,message.y ?? 1)},${JSON.stringify(direction)},${Math.min(4,Math.max(0.05,Math.abs(amount)/700))});`; break;
       }
-      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
-        directDesktop: false,
-      });
+      case 'fileDrop': {
+        if (!message.dataBase64) throw new Error('Browser upload requires a received file.');
+        const droppedFile = await writeDroppedFileToTransferDirectory(message);
+        // Native chooser handles files; never mutate page DOM or fabricate drag events.
+        operation = `const chooserPromise = ${tab}.playwright.waitForEvent("filechooser",{timeoutMs:10000});
+          chooserPromise.catch(()=>{});
+          await ${tab}.click(${point(message.x ?? 1,message.y ?? 1)});
+          const chooser = await chooserPromise;
+          await chooser.setFiles(${JSON.stringify(droppedFile)});`; break;
+      }
+      default: throw new Error('Native browser input supports complete gestures; held pointer and hover events are unavailable.');
     }
+    return operation;
+    };
+    await getNativeBrowserService().input(message.target.streamId, message.target.tabId!, buildOperation,
+      {id:randomUUID(),agentId,sessionId});
+    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {directDesktop:false});
     return;
   }
 
@@ -1758,9 +1601,10 @@ export const dispatchWebRtcInput = (
       entry.completedAt = Date.now();
     },
     error => {
-      if (recentInputDispatches.get(dedupKey) === entry) {
-        recentInputDispatches.delete(dedupKey);
-      }
+      // A native timeout may follow a completed mutation. Preserve its failed
+      // receipt so the HTTP fallback cannot replay this exact browser action.
+      if (message.target.streamType === 'browser') entry.completedAt = Date.now();
+      else if (recentInputDispatches.get(dedupKey) === entry) recentInputDispatches.delete(dedupKey);
       throw error;
     }
   );

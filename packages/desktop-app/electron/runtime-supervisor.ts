@@ -217,7 +217,6 @@ app
             appPath: process.execPath,
             stableMainPort: Number(process.env.SERVER_PORT || 55217),
             startTunnel: false,
-            managedChromeExtension: false,
             firstGenerationMainPort: Number(process.env.SERVER_PORT || 55217) + 20,
             firstGenerationRemotePort: Number(process.env.REMOTE_ACCESS_SERVER_PORT || 55218) + 20,
           }

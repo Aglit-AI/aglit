@@ -5,7 +5,6 @@ import * as path from 'path';
 import { container } from 'tsyringe';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
-import { ChromeExtensionService } from '../services/core/browser/chrome-extension-service';
 import {
   enumerateWindows,
   getAppIconBase64,
@@ -18,7 +17,6 @@ import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 export interface DesktopSessionRouterDependencies {
   desktopService: DesktopService;
   desktopCapturerService?: WindowRecordingService;
-  chromeExtensionService?: ChromeExtensionService;
 }
 
 export function createDesktopSessionRouter(
@@ -83,53 +81,8 @@ export function createDesktopSessionRouter(
     }
   };
 
-  const listBrowserTabsHandler = async (req: Request, res: Response) => {
-    try {
-      const rawWindowId = req.query.browserWindowId ?? req.query.windowId;
-      const browserWindowId =
-        typeof rawWindowId === 'string' && /^\d+$/.test(rawWindowId.trim())
-          ? Number(rawWindowId.trim())
-          : typeof rawWindowId === 'number' && Number.isFinite(rawWindowId)
-            ? Math.trunc(rawWindowId)
-            : undefined;
-      const chromeExtensionService =
-        deps.chromeExtensionService ??
-        (() => {
-          try {
-            return container.resolve(ChromeExtensionService);
-          } catch {
-            return null;
-          }
-        })();
-      if (!chromeExtensionService) {
-        return res.json({ tabs: [], totalTabs: 0, runtime: 'chrome-extension-unavailable' });
-      }
-
-      const extensionTabs = await chromeExtensionService.listTabs({ skipAvailabilityCheck: true });
-      const tabs = extensionTabs
-        .filter(tab => browserWindowId === undefined || tab.windowId === browserWindowId)
-        .map(tab => ({
-          tabId: tab.id,
-          index: tab.index,
-          url: typeof tab.url === 'string' ? tab.url : '',
-          title:
-            typeof tab.title === 'string' && tab.title.trim().length > 0
-              ? tab.title.trim()
-              : 'Browser Tab',
-          isActive: Boolean(tab.active),
-          ...(typeof tab.windowId === 'number' ? { windowId: tab.windowId } : {}),
-        }));
-
-      res.json({
-        tabs,
-        totalTabs: tabs.length,
-        activeTabIndex: tabs.findIndex(tab => tab.isActive),
-        runtime: 'chrome-extension-direct',
-      });
-    } catch (error) {
-      console.error('List browser tabs error:', error);
-      res.status(500).json({ error: 'Failed to list browser tabs' });
-    }
+  const listBrowserTabsHandler = (_req: Request, res: Response) => {
+    res.status(410).json({ error: 'Global extension tab inventory is retired. Use native browser inventory in the current chat.' });
   };
 
   // Get windows for a specific application (via JXA/CGWindowList on macOS)
