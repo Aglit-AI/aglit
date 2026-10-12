@@ -113,12 +113,12 @@ export function createCustomerGeminiInference(deps: {
           if (failed || code !== 0 || signal.aborted) reject(new Error('Gemini request failed. Sign in with Gemini CLI and retry.'));
           else resolve();
         });
-        child.stdin.end(JSON.stringify({ request: converted, sessionId, promptId: randomUUID() }));
+        child.stdin.end(JSON.stringify({ request: converted.request, sessionId, promptId: randomUUID() }));
       });
       await live();
       const resultBytes = readPrivate(path.join(home, 'result.json'), 4 * 1024 * 1024);
       let translated: ReturnType<typeof fromCustomerGeminiResponse>;
-      try { translated = fromCustomerGeminiResponse(JSON.parse(resultBytes.toString('utf8')), deps.model); }
+      try { translated = fromCustomerGeminiResponse(JSON.parse(resultBytes.toString('utf8')), deps.model, converted.bindings); }
       finally { resultBytes.fill(0); }
       for (const [id, call] of translated.calls) requestCalls.set(id, call);
       while (requestCalls.size > 256) requestCalls.delete(requestCalls.keys().next().value!);

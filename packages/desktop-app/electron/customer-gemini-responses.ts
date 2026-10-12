@@ -1,9 +1,76 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 
 type Item = Record<string, any>;
-export type GeminiCall = { name: string; vendorId?: string; signature?: string };
+export type GeminiBinding = { name: string; namespace?: string; custom?: boolean; wireName: string };
+export type GeminiCall = GeminiBinding & { vendorId?: string; signature?: string };
+const toolKey = (name: string, namespace?: string) => JSON.stringify([namespace ?? null, name]);
 const object = (value: unknown): value is Item => Boolean(value && typeof value === 'object' && !Array.isArray(value));
 const validName = (name: unknown): name is string => typeof name === 'string' && /^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(name);
+
+function compileGeminiTools(body: Item, input: Item[]) {
+  const extraTools: Item[] = [];
+  for (const item of input) if (object(item) && item.type === 'additional_tools') {
+    if (!Array.isArray(item.tools) || Object.keys(item).some(key => !['type', 'tools'].includes(key)))
+      throw new Error('Unsupported Gemini tool declarations');
+    extraTools.push(...item.tools);
+  }
+  const declarations: Item[] = [];
+  const bindings = new Map<string, GeminiBinding>();
+  const declaredNames = new Map<string, GeminiBinding>();
+  const declarationsByKey = new Map<string, string>();
+  if (body.tools !== undefined && !Array.isArray(body.tools)) throw new Error('Unsupported Gemini tools');
+  let visited = 0;
+  const declare = (tool: Item, depth = 0, namespace?: string) => {
+    if (!object(tool) || ++visited > 256 || depth > 4 || (namespace !== undefined && !validName(namespace)) ||
+        (tool.description !== undefined && typeof tool.description !== 'string')) throw new Error('Unsupported Gemini tool');
+    if (tool.type === 'namespace') {
+      if (!validName(tool.name) || !Array.isArray(tool.tools) ||
+          Object.keys(tool).some(key => !['type', 'name', 'description', 'tools'].includes(key)))
+        throw new Error('Unsupported Gemini tool namespace');
+      for (const nested of tool.tools) declare(nested, depth + 1, namespace ? namespace + '.' + tool.name : tool.name);
+      return;
+    }
+    const custom = tool.type === 'custom';
+    if ((!custom && tool.type !== 'function') || !validName(tool.name) ||
+        (!custom && !object(tool.parameters)) ||
+        Object.keys(tool).some(key => !(custom
+          ? ['type', 'name', 'description', 'format', 'defer_loading']
+          : ['type', 'name', 'description', 'parameters', 'strict', 'defer_loading']).includes(key)))
+      throw new Error('Unsupported Gemini tool');
+    if (custom && tool.format !== undefined && (!object(tool.format) ||
+        !['text', 'grammar'].includes(tool.format.type) ||
+        (tool.format.type === 'grammar' && (!['lark', 'regex'].includes(tool.format.syntax) || typeof tool.format.definition !== 'string')) ||
+        Object.keys(tool.format).some(key => !(tool.format.type === 'text' ? ['type'] : ['type', 'syntax', 'definition']).includes(key))))
+      throw new Error('Unsupported Gemini custom tool format');
+    const key = toolKey(tool.name, namespace);
+    const fingerprint = JSON.stringify(tool);
+    const previous = declarationsByKey.get(key);
+    if (previous !== undefined) {
+      // A continuation may retain the original additional_tools declaration.
+      // Identical repetition is harmless; changed or conflicting declarations fail.
+      if (previous !== fingerprint) throw new Error('Ambiguous Gemini tool declaration');
+      return;
+    }
+    declarationsByKey.set(key, fingerprint);
+    const wireName = !namespace && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(tool.name) ? tool.name
+      : 'aglit_' + createHash('sha256').update(toolKey(tool.name, namespace)).digest('hex').slice(0,24);
+    if (bindings.has(wireName)) throw new Error('Ambiguous Gemini tool');
+    const binding = { name: tool.name, wireName, ...(namespace ? { namespace } : {}), ...(custom ? { custom: true } : {}) };
+    bindings.set(wireName, binding); declaredNames.set(toolKey(tool.name, namespace), binding);
+    declarations.push({ name: wireName, description: [tool.description, 'Codex tool: ' + (namespace ? namespace + '.' : '') + tool.name].filter(value => typeof value === 'string').join('\n'),
+      parametersJsonSchema: custom ? { type: 'object', properties: { input: { type: 'string',
+        description: 'Raw tool input. ' + JSON.stringify(tool.format ?? { type: 'text' }) } }, required: ['input'], additionalProperties: false } : tool.parameters });
+  };
+  for (const tool of [...(body.tools ?? []), ...extraTools]) declare(tool);
+  return { declarations, bindings, declaredNames };
+}
+
+const inlineImage = (url: unknown): Item => {
+  if (typeof url !== 'string') throw new Error('Gemini requires an embedded image');
+  const image = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/.exec(url);
+  if (!image) throw new Error('Gemini requires an embedded image');
+  return { inlineData: { mimeType: image[1], data: image[2] } };
+};
 
 /** Convert the admitted Responses wire contract, retaining tool names and instructions.
  * No provider tool or agent runs here: Codex executes returned calls in the VM. */
@@ -11,6 +78,7 @@ export function toCustomerGeminiRequest(body: Item, input: Item[], savedCalls: R
   const calls = new Map(savedCalls);
   const contents: Item[] = [];
   const system: string[] = [];
+  const { declarations, bindings, declaredNames } = compileGeminiTools(body, input);
   if (body.instructions !== undefined) {
     if (typeof body.instructions !== 'string') throw new Error('Unsupported Gemini request');
     system.push(body.instructions);
@@ -23,27 +91,47 @@ export function toCustomerGeminiRequest(body: Item, input: Item[], savedCalls: R
   };
   for (const item of input) {
     if (!object(item)) throw new Error('Unsupported Gemini input');
+    if (item.type === 'additional_tools') continue;
     if (item.type === 'reasoning') continue; // No opaque Codex reasoning is sent to another provider.
-    if (item.type === 'function_call') {
-      if (!validName(item.name) || typeof item.call_id !== 'string' || typeof item.arguments !== 'string')
+    if (item.type === 'function_call' || item.type === 'custom_tool_call') {
+      const custom = item.type === 'custom_tool_call';
+      if (!validName(item.name) || typeof item.call_id !== 'string' ||
+          typeof (custom ? item.input : item.arguments) !== 'string')
         throw new Error('Unsupported Gemini tool call');
-      const args = JSON.parse(item.arguments);
+      const args = custom ? { input: item.input } : JSON.parse(item.arguments);
       if (!object(args)) throw new Error('Unsupported Gemini tool arguments');
       const saved = calls.get(item.call_id);
-      if (saved && saved.name !== item.name) throw new Error('Gemini tool association changed');
-      calls.set(item.call_id, saved ?? { name: item.name });
-      append('model', [{ functionCall: { name: item.name, args,
+      if (item.namespace !== undefined && !validName(item.namespace)) throw new Error('Unsupported Gemini namespace');
+      if (saved && (saved.name !== item.name || saved.namespace !== item.namespace || Boolean(saved.custom) !== custom))
+        throw new Error('Gemini tool association changed');
+      const binding = saved ?? declaredNames.get(toolKey(item.name, item.namespace));
+      if (!binding || Boolean(binding.custom) !== custom) throw new Error('Gemini tool declaration unavailable');
+      calls.set(item.call_id, binding);
+      append('model', [{ functionCall: { name: binding.wireName, args,
         ...(saved?.vendorId ? { id: saved.vendorId } : {}) },
         ...(saved?.signature ? { thoughtSignature: saved.signature } : {}) }]);
       continue;
     }
-    if (item.type === 'function_call_output') {
+    if (item.type === 'function_call_output' || item.type === 'custom_tool_call_output') {
       const call = typeof item.call_id === 'string' ? calls.get(item.call_id) : undefined;
-      if (!call || typeof item.output !== 'string') throw new Error('Gemini tool result has no matching call');
+      if (!call || (!Array.isArray(item.output) && typeof item.output !== 'string') || Boolean(call.custom) !== (item.type === 'custom_tool_call_output'))
+        throw new Error('Gemini tool result has no matching call');
       let output: unknown = item.output;
-      try { output = JSON.parse(item.output); } catch { /* Plain tool text remains unchanged. */ }
-      append('user', [{ functionResponse: { name: call.name, response: { output },
-        ...(call.vendorId ? { id: call.vendorId } : {}) } }]);
+      const images: Item[] = [];
+      if (Array.isArray(item.output)) {
+        const texts: string[] = [];
+        for (const part of item.output) {
+          if (!object(part)) throw new Error('Unsupported Gemini tool result');
+          if (part.type === 'input_text' && typeof part.text === 'string') texts.push(part.text);
+          else if (part.type === 'input_image') images.push(inlineImage(part.image_url));
+          else throw new Error('Unsupported Gemini tool result');
+        }
+        output = texts;
+      } else {
+        try { output = JSON.parse(item.output); } catch { /* Plain tool text remains unchanged. */ }
+      }
+      append('user', [{ functionResponse: { name: call.wireName, response: { output },
+        ...(call.vendorId ? { id: call.vendorId } : {}) } }, ...images]);
       continue;
     }
     if (item.type !== undefined && item.type !== 'message') throw new Error('Unsupported Gemini input');
@@ -58,29 +146,22 @@ export function toCustomerGeminiRequest(body: Item, input: Item[], savedCalls: R
         else parts.push({ text: piece.text });
       } else if (piece.type === 'input_image' && item.role === 'user' && typeof piece.image_url === 'string') {
         // Never fetch a renderer/model-provided URL from the physical host.
-        const image = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/.exec(piece.image_url);
-        if (!image) throw new Error('Gemini requires an embedded image');
-        parts.push({ inlineData: { mimeType: image[1], data: image[2] } });
+        parts.push(inlineImage(piece.image_url));
       } else throw new Error('Unsupported Gemini content');
     }
     append(item.role === 'assistant' ? 'model' : 'user', parts);
-  }
-  const declarations: Item[] = [];
-  if (body.tools !== undefined && !Array.isArray(body.tools)) throw new Error('Unsupported Gemini tools');
-  for (const tool of body.tools ?? []) {
-    if (!object(tool) || tool.type !== 'function' || !validName(tool.name) || !object(tool.parameters) ||
-        Object.keys(tool).some(key => !['type', 'name', 'description', 'parameters', 'strict', 'defer_loading'].includes(key)))
-      throw new Error('Unsupported Gemini tool');
-    declarations.push({ name: tool.name, ...(typeof tool.description === 'string' ? { description: tool.description } : {}),
-      parametersJsonSchema: tool.parameters });
   }
   if (declarations.length > 256 || !contents.length) throw new Error('Unsupported Gemini request');
   const choice = body.tool_choice;
   let functionCallingConfig: Item = { mode: 'AUTO' };
   if (choice === 'none') functionCallingConfig = { mode: 'NONE' };
   else if (choice === 'required') functionCallingConfig = { mode: 'ANY' };
-  else if (object(choice) && choice.type === 'function' && validName(choice.name) && declarations.some(tool => tool.name === choice.name))
-    functionCallingConfig = { mode: 'ANY', allowedFunctionNames: [choice.name] };
+  else if (object(choice) && ['function', 'custom'].includes(choice.type) && validName(choice.name) &&
+      Object.keys(choice).every(key => ['type', 'name', 'namespace'].includes(key)) &&
+      (choice.namespace === undefined || validName(choice.namespace)) &&
+      declaredNames.has(toolKey(choice.name, choice.namespace)) &&
+      Boolean(declaredNames.get(toolKey(choice.name, choice.namespace))!.custom) === (choice.type === 'custom'))
+    functionCallingConfig = { mode: 'ANY', allowedFunctionNames: [declaredNames.get(toolKey(choice.name, choice.namespace))!.wireName] };
   else if (choice !== undefined && choice !== 'auto') throw new Error('Unsupported Gemini tool choice');
   const config: Item = {
     ...(system.length ? { systemInstruction: { parts: system.map(text => ({ text })) } } : {}),
@@ -91,10 +172,10 @@ export function toCustomerGeminiRequest(body: Item, input: Item[], savedCalls: R
       throw new Error('Unsupported Gemini token limit');
     config.maxOutputTokens = body.max_output_tokens;
   }
-  return { model: body.model, contents, config };
+  return { request: { model: body.model, contents, config }, bindings };
 }
 
-export function fromCustomerGeminiResponse(result: Item, model: string) {
+export function fromCustomerGeminiResponse(result: Item, model: string, bindings: ReadonlyMap<string, GeminiBinding>) {
   const candidate = result.candidates?.[0];
   if (!object(candidate) || !Array.isArray(candidate.content?.parts) ||
       !['STOP', 'MAX_TOKENS', undefined].includes(candidate.finishReason))
@@ -111,14 +192,22 @@ export function fromCustomerGeminiResponse(result: Item, model: string) {
     if (!object(part)) throw new Error('Gemini response unavailable');
     if (part.thought) continue;
     if (typeof part.text === 'string') text += part.text;
-    else if (object(part.functionCall) && validName(part.functionCall.name) && object(part.functionCall.args)) {
+    else if (object(part.functionCall) && validName(part.functionCall.name) &&
+        (part.functionCall.args === undefined || object(part.functionCall.args))) {
       flush();
+      const args = part.functionCall.args ?? {};
       const callId = 'call_' + randomUUID();
-      calls.set(callId, { name: part.functionCall.name,
+      const binding = bindings.get(part.functionCall.name);
+      if (!binding) throw new Error('Undeclared Gemini tool response');
+      const custom = Boolean(binding.custom);
+      if (custom && (typeof args.input !== 'string' || Object.keys(args).some(key => key !== 'input')))
+        throw new Error('Gemini custom tool input unavailable');
+      calls.set(callId, { ...binding,
+        ...(custom ? { custom: true } : {}),
         ...(typeof part.functionCall.id === 'string' ? { vendorId: part.functionCall.id } : {}),
         ...(typeof part.thoughtSignature === 'string' ? { signature: part.thoughtSignature } : {}) });
-      output.push({ id: 'fc_' + randomUUID(), type: 'function_call', call_id: callId,
-        name: part.functionCall.name, arguments: JSON.stringify(part.functionCall.args), status: 'completed' });
+      output.push({ id: (custom ? 'ctc_' : 'fc_') + randomUUID(), type: custom ? 'custom_tool_call' : 'function_call', call_id: callId,
+        name: binding.name, ...(binding.namespace ? { namespace: binding.namespace } : {}), ...(custom ? { input: args.input } : { arguments: JSON.stringify(args) }), status: 'completed' });
     } else throw new Error('Unsupported Gemini response');
   }
   flush();
@@ -143,7 +232,7 @@ export function customerGeminiSse(response: Item): string {
   emit('response.created', { response: pending }); emit('response.in_progress', { response: pending });
   response.output.forEach((item: Item, output_index: number) => {
     emit('response.output_item.added', { output_index, item: { ...item, status: 'in_progress',
-      ...(item.type === 'message' ? { content: [] } : { arguments: '' }) } });
+      ...(item.type === 'message' ? { content: [] } : item.type === 'custom_tool_call' ? { input: '' } : { arguments: '' }) } });
     if (item.type === 'message') {
       const part = item.content[0];
       const common = { item_id: item.id, output_index, content_index: 0 };
@@ -154,9 +243,12 @@ export function customerGeminiSse(response: Item): string {
       emit('response.content_part.done', { ...common, part });
     } else {
       const common = { item_id: item.id, output_index };
-      for (let offset = 0; offset < item.arguments.length; offset += 4096)
-        emit('response.function_call_arguments.delta', { ...common, delta: item.arguments.slice(offset, offset + 4096) });
-      emit('response.function_call_arguments.done', { ...common, arguments: item.arguments });
+      const custom = item.type === 'custom_tool_call';
+      const value = custom ? item.input : item.arguments;
+      const event = custom ? 'response.custom_tool_call_input' : 'response.function_call_arguments';
+      for (let offset = 0; offset < value.length; offset += 4096)
+        emit(event + '.delta', { ...common, delta: value.slice(offset, offset + 4096) });
+      emit(event + '.done', { ...common, ...(custom ? { input: value } : { arguments: value }) });
     }
     emit('response.output_item.done', { output_index, item });
   });
