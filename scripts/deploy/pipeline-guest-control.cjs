@@ -67,6 +67,20 @@ async function control(input) {
     if(local==='active')result.operationState='active';
     if(local==='unknown'){delete result.operationState;delete result.operationEvidence;}
   }
+  // Aggregate guest telemetry only; no endpoint addresses or process arguments leave it.
+  const metrics={sampledAt:Date.now(),scope:'guest',platform:process.platform,cpuCount:os.cpus().length,
+    memoryTotalBytes:os.totalmem(),memoryFreeBytes:os.freemem(),load1:process.platform==='win32'?null:os.loadavg()[0],
+    diskTotalBytes:null,diskFreeBytes:null,socketCount:null};
+  try{const disk=fs.statfsSync(userData);metrics.diskTotalBytes=disk.blocks*disk.bsize;metrics.diskFreeBytes=disk.bavail*disk.bsize;}catch{}
+  try{
+    const {execFileSync}=require('node:child_process');
+    const output=process.platform==='win32'
+      ?execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command','(Get-NetTCPConnection -ErrorAction Stop | Measure-Object).Count'],{encoding:'utf8',timeout:5000,maxBuffer:256000})
+      :execFileSync('/usr/sbin/netstat',['-an'],{encoding:'utf8',timeout:5000,maxBuffer:256000});
+    const count=process.platform==='win32'?Number(output.trim()):output.split('\n').filter(line=>/^tcp[46]?\s/.test(line)).length;
+    if(Number.isSafeInteger(count)&&count>=0)metrics.socketCount=count;
+  }catch{}
+  result.computerMetrics=metrics;
   // Emit only the schema-backed inventory, never SDK config or local paths.
   return result;
 }

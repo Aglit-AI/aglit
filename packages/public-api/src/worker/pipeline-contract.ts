@@ -38,7 +38,7 @@ export function parsePipelineCommand(value: unknown): PipelineCommand {
   return value as PipelineCommand;
 }
 export function parseInventory(value: unknown): PipelineInventory {
-  strictObject(value, ['deviceId', 'observedAt', 'supervisorPid', 'activeGenerationId', 'liveRuntimeCount', 'untrackedRuntimeCount', 'generations', 'operationState', 'operationEvidence', 'legacyControllerVerification']);
+  strictObject(value, ['deviceId', 'observedAt', 'supervisorPid', 'activeGenerationId', 'liveRuntimeCount', 'untrackedRuntimeCount', 'generations', 'operationState', 'operationEvidence', 'legacyControllerVerification', 'computerMetrics']);
   if (typeof value.deviceId !== 'string' || !/^[a-f0-9]{16}$/.test(value.deviceId) ||
       !Number.isSafeInteger(value.observedAt) || Math.abs(Date.now() - Number(value.observedAt)) > 120_000 ||
       !Number.isSafeInteger(value.supervisorPid) || Number(value.supervisorPid) < 1 ||
@@ -57,6 +57,16 @@ export function parseInventory(value: unknown): PipelineInventory {
   if(value.operationEvidence==='guarded-controller-adoption'&&value.legacyControllerVerification!=='accepted')throw Error('Guarded adoption receipt is not accepted');
   if(value.operationEvidence!==undefined&&(!['supervisor-counter','guarded-controller-adoption'].includes(String(value.operationEvidence))||value.operationState===undefined))throw Error('Invalid operation evidence');
   if(value.operationState!==undefined&&!['idle','active'].includes(String(value.operationState)))throw Error('Invalid operation state');
+  if(value.computerMetrics!==undefined){
+    const m=value.computerMetrics;
+    strictObject(m,['sampledAt','scope','platform','cpuCount','memoryTotalBytes','memoryFreeBytes','load1','diskTotalBytes','diskFreeBytes','socketCount']);
+    if(m.scope!=='guest'||!['darwin','win32','linux'].includes(String(m.platform))||!Number.isSafeInteger(m.sampledAt)||Math.abs(Date.now()-Number(m.sampledAt))>120000)throw Error('Invalid computer metric sample');
+    for(const key of ['cpuCount','memoryTotalBytes','memoryFreeBytes','diskTotalBytes','diskFreeBytes','socketCount']){
+      if(['diskTotalBytes','diskFreeBytes','socketCount'].includes(key)&&m[key]===null)continue;
+      if(!Number.isSafeInteger(m[key])||Number(m[key])<(['cpuCount','memoryTotalBytes'].includes(key)?1:0))throw Error('Invalid computer metric');
+    }
+    if(!(m.load1===null||typeof m.load1==='number'&&Number.isFinite(m.load1)&&m.load1>=0)||Number(m.memoryFreeBytes)>Number(m.memoryTotalBytes)||m.diskFreeBytes!==null&&m.diskTotalBytes!==null&&Number(m.diskFreeBytes)>Number(m.diskTotalBytes))throw Error('Inconsistent computer metrics');
+  }
   const generations = value.generations as Array<{ id: string; live: boolean; pid: number | null }>;
   if (new Set(generations.map(g => g.id)).size !== generations.length ||
       generations.filter(g => g.live).length !== value.liveRuntimeCount ||
