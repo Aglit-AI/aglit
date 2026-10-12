@@ -248,10 +248,10 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       await this.command('/usr/bin/ssh-keygen', ['-t', 'ed25519', '-N', '', '-C', `Aglit fresh VM ${vmId}`, '-f', identity]);
     }
     await this.digest(identity, true);
-    const publicKey = (await fs.promises.readFile(identity + '.pub', 'utf8')).trim();
+    const publicKey = await this.command('/usr/bin/ssh-keygen', ['-y', '-f', identity]) + ` Aglit fresh VM ${vmId}`;
     if (!/^ssh-ed25519 [A-Za-z0-9+/=]+ Aglit fresh VM [A-Za-z0-9._-]+$/.test(publicKey)) throw new Error('Invalid generated public key');
     await this.scope(owner, host);
-    return { publicKey, command: `mkdir -p ~/.ssh && chmod 700 ~/.ssh && printf '%s\\n' ${shellQuote(publicKey)} >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`,
+    return { publicKey, command: `mkdir -p ~/.ssh && chmod 700 ~/.ssh && printf '%s\n' ${shellQuote(publicKey)} >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`,
       instructions: 'Complete macOS setup in the new VM. Enable System Settings → General → Sharing → Remote Login for your VM account. Paste this public-key command into Terminal inside the VM, then enter that account username. No password or private key leaves native custody.' };
   }
   async enroll(sshUser: string): Promise<{ vmId: string; enrolled: true }> {
@@ -347,7 +347,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   async confirmActivation(enrollment: NativeCustomerGuestEnrollment) {
     await this.assertLive(enrollment);
     const result = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Start Aglit in VM'], defaultId: 0, cancelId: 0,
-      message: 'Activate Aglit inside your VM?', detail: `Install the verified shared Aglit app into ${enrollment.options.vmId} and start its local service. Provider login remains inside the VM. Anywhere Access stays off. This grants no control of your physical Mac.` });
+      message: 'Activate Aglit inside your VM?', detail: `Install the verified shared Aglit app into ${enrollment.options.vmId} and start its local service. Provider credentials stay in protected local storage. Anywhere Access stays off. This grants no control of your physical Mac.` });
     await this.assertLive(enrollment);
     return result.response === 1;
   }
