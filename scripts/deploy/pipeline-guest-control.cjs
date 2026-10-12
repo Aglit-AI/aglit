@@ -54,7 +54,7 @@ async function control(input) {
         const fingerprint=r=>JSON.stringify(r.generations.map(g=>({id:g.id,pid:g.pid,live:g.live,status:g.status,gitCommit:g.gitCommit})).sort((a,b)=>a.id.localeCompare(b.id)));
         if(verified.success===true&&verified.supervisor?.activeGenerationId===before.activeGenerationId&&
            after.deviceId===input.deviceId&&after.supervisorPid===before.supervisorPid&&after.activeGenerationId===before.activeGenerationId&&
-           after.untrackedRuntimeCount===0&&fingerprint(after)===fingerprint(before)&&localOperationState()==='idle'){
+           after.operationState==='idle'&&after.untrackedRuntimeCount===0&&fingerprint(after)===fingerprint(before)&&localOperationState()==='idle'){
           result={...after,operationState:'idle',operationEvidence:'guarded-controller-adoption',legacyControllerVerification:'accepted'};
         }
       }catch{

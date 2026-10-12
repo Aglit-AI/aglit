@@ -2756,7 +2756,7 @@ export class RuntimeGenerationSupervisor {
       this.isStandby ||
       this.isClosing ||
       this.promotionInFlightGenerationId ||
-      this.activeRecoveryPromise
+      this.activeRecoveryPromise || this.reapPromise || this.retiringGenerationIds.size > 0
     ) {
       throw new Error('Development controller is not available for handoff');
     }
@@ -2797,7 +2797,7 @@ export class RuntimeGenerationSupervisor {
       } finally {
         await standby.close();
       }
-      if (this.isClosing || this.promotionInFlightGenerationId || this.activeRecoveryPromise) {
+      if (this.isClosing || this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.reapPromise || this.retiringGenerationIds.size > 0) {
         throw new Error('Development controller changed during standby preflight');
       }
       // Service adoption must retain the listener owner, not close and rebind its
@@ -2818,7 +2818,7 @@ export class RuntimeGenerationSupervisor {
       if (
         this.isClosing ||
         this.promotionInFlightGenerationId ||
-        this.activeRecoveryPromise ||
+        this.activeRecoveryPromise || this.reapPromise || this.retiringGenerationIds.size > 0 ||
         this.state.activeGenerationId !== selectedGenerationId
       ) {
         throw new Error('Development controller changed during the durable handoff barrier');
