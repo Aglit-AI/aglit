@@ -13,6 +13,7 @@ const requiredFiles = [
   'resources/app.asar', buildPath,
   'resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js',
   'resources/app.asar.unpacked/dist-electron/runtime/node.exe',
+  'resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared.exe',
   'resources/app.asar.unpacked/dist-electron/desktop-app/native/WindowsInputHelper.exe',
 ];
 
@@ -120,6 +121,14 @@ function prepareManagedWindowsFullBundle(root, expectedCommit, options = {}) {
     throw new Error('Full Windows artifact build fingerprint is inconsistent');
   }
   assertX64Pe(path.join(root, 'resources/app.asar.unpacked/dist-electron/desktop-app/native/WindowsInputHelper.exe'));
+  const sqliteCandidates = [
+    'resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node',
+    'resources/app.asar.unpacked/node_modules/better-sqlite3/prebuilds/win32-x64.node',
+  ];
+  const sqliteNative = sqliteCandidates.find(candidate => paths.has(candidate));
+  if (!sqliteNative) throw new Error('Full Windows bundle is missing its x64 SQLite native addon');
+  assertX64Pe(path.join(root, sqliteNative));
+  assertX64Pe(path.join(root, 'resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared.exe'));
   assertX64Pe(path.join(root, 'Aglit AI.exe'));
   assertX64Pe(path.join(root, 'resources/app.asar.unpacked/dist-electron/runtime/node.exe'));
   const receipt = {

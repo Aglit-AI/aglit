@@ -288,6 +288,27 @@ module.exports = async function afterPack(context) {
       throw new Error(`Packaged SQLite worker dependency is missing: ${match[1]}`);
     }
   }
+  if (context.electronPlatformName === 'win32') {
+    const unpackedRoot = path.join(resourcesPath, 'app.asar.unpacked');
+    const runtimeNode = path.join(unpackedRoot, 'dist-electron', 'runtime', 'node.exe');
+    const cloudflared = path.join(unpackedRoot, 'node_modules', 'cloudflared', 'bin', 'cloudflared.exe');
+    const sqlite = path.join(unpackedRoot, 'node_modules', 'better-sqlite3');
+    for (const filename of [runtimeNode, cloudflared]) {
+      if (!fs.existsSync(filename) || !fs.statSync(filename).isFile()) {
+        throw new Error(`Packaged Windows native runtime is missing: ${path.basename(filename)}`);
+      }
+    }
+    // Exercise the actual N-API loader, including its current prebuild layout.
+    const sqliteProbe = spawnSync(runtimeNode, ['-e',
+      `const Database=require(${JSON.stringify(sqlite)});const db=new Database(':memory:');if(db.prepare('SELECT 1 AS ready').get().ready!==1)process.exit(1);db.close();`],
+      { timeout: 30000, stdio: 'pipe', windowsHide: true });
+    const tunnelProbe = spawnSync(cloudflared, ['--version'],
+      { timeout: 15000, stdio: 'pipe', windowsHide: true });
+    if (sqliteProbe.status !== 0 || tunnelProbe.status !== 0) {
+      throw new Error('Packaged Windows SQLite or cloudflared native admission failed');
+    }
+    log('✅ Packaged Windows SQLite and cloudflared native admission passed');
+  }
   if (macAppPath) {
     ensurePackagedMcpRuntime(macAppPath);
     // electron-builder may rebuild node-pty after prepare:runtime patched the source package.

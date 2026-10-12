@@ -2888,7 +2888,6 @@ requires_openai_auth = false
     $requiredChecks = @(
       'better-sqlite3\package.json',
       'better-sqlite3\lib\index.js',
-      'better-sqlite3\build\Release\better_sqlite3.node',
       'cloudflared\bin\cloudflared.exe',
       'node-pty\package.json',
       'node-pty\lib\index.js',
@@ -2907,6 +2906,14 @@ requires_openai_auth = false
     # A manifest alone does not establish a usable Windows PTY package. Native payloads may
     # use a locally built Release directory or node-pty's architecture-specific prebuilds.
     $ptyArchitecture = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+    $sqliteNativeCandidates = @(
+      (Join-Path $NodeModulesRoot 'better-sqlite3\build\Release\better_sqlite3.node'),
+      (Join-Path $NodeModulesRoot "better-sqlite3\prebuilds\win32-$ptyArchitecture.node")
+    )
+    if (-not @($sqliteNativeCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }).Count) {
+      $missingChecks.Add('better-sqlite3 native addon (build/Release or matching N-API prebuild)') | Out-Null
+    }
+
     $ptyNativeCandidates = @(
       (Join-Path $NodeModulesRoot 'node-pty\build\Release\conpty.node'),
       (Join-Path $NodeModulesRoot "node-pty\prebuilds\win32-$ptyArchitecture\conpty.node")

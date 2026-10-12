@@ -316,6 +316,15 @@ if (Array.isArray(config.files) && process.platform === 'win32') {
   );
 }
 
+// PNPM's dependency collector can omit the beforePack-installed binary from
+// the dependency archive. Carry it explicitly in every standard Windows build.
+if (process.platform === 'win32') {
+  config.extraResources = [...(config.extraResources || []), {
+    from: path.join(__dirname, 'node_modules', 'cloudflared', 'bin', 'cloudflared.exe'),
+    to: 'app.asar.unpacked/node_modules/cloudflared/bin/cloudflared.exe',
+  }];
+}
+
 const releaseDirOverride = (process.env.AGLIT_RELEASE_DIR || '').trim();
 if (releaseDirOverride) {
   const resolved = path.isAbsolute(releaseDirOverride)
