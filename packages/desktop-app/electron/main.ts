@@ -8378,6 +8378,10 @@ async function initializeServices() {
             storage: storageManager, chats: sessionService, tasks: container.resolve(TaskService),
           }) : undefined;
       if (customerAccounts) app.once('before-quit', customerAccounts.dispose);
+      const customerGuestConfigurationRouter = process.env.AGLIT_LOCAL_GUEST === '1'
+        ? (await import('../api/src/routers/customer-guest-configuration-router')).createCustomerGuestConfigurationRouter(
+            new (await import('../api/src/services/user/customer-guest-configuration-service')).CustomerGuestConfigurationService(
+              storageManager, agentManagementService)) : undefined;
       const customerSetup = customerAccounts && customerRuntime
         ? (await import('./customer-setup-main')).mountCustomerSetup({
             storage: storageManager,
@@ -8939,6 +8943,8 @@ async function initializeServices() {
       validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
       if (customerGuestSessionRouter)
         validateAndMountRouter('/', customerGuestSessionRouter, 'Customer Guest Session Authority');
+      if (customerGuestConfigurationRouter)
+        validateAndMountRouter('/', customerGuestConfigurationRouter, 'Customer Guest Configuration');
       if (customerAccounts) {
         validateAndMountRouter('/local-model-accounts', customerAccounts.router, 'Protected Local Model Accounts');
       }

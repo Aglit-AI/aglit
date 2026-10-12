@@ -71,6 +71,7 @@ export function mountCustomerSetup(deps: {
       return startCustomerGuestModelTransport({ sshArgs, destination, enrollmentVMId: enrollment.options.vmId,
         signal, assertLive: () => custody.assertLive(enrollment), ownerId: current.ownerId,
         selectedAccountId: setup.providerAccountIds[0], model: setup.model, codexCliPath: command.command,
+        ownerEmail: current.ownerEmail, employeeName: setup.employeeName, systemPrompt: setup.systemPrompt,
         assertOwner: () => readCustomerHostOwner(deps.storage, current),
         isManagedHost: () => !isCustomerHostRuntime(), fleetPublicKeys: readCustomerFleetPublicKeys(),
         accounts: deps.accounts });

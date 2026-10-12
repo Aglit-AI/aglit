@@ -43,7 +43,7 @@ export interface CustomerMacGuestCustodyDependencies {
   assertRuntime(): void;
   onProgress?(status: { vmId: string; phase: string; downloadedBytes?: number }): void;
   startModelTransport?(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string,
-    signal: AbortSignal): Promise<{ close(): Promise<void> }>;
+    signal: AbortSignal): Promise<{ close(): Promise<void>; configuration: Promise<{ agentId: string }> }>;
 }
 
 /** Main-process owner of fresh restore receipts, SSH trust, publisher and cancellation. */
@@ -53,6 +53,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   private cancellation = new AbortController();
   private readonly setupProcesses = new Map<string, ChildProcess>();
   private readonly modelTransports = new Map<string, { close(): Promise<void> }>();
+  private readonly configurationStates = new Map<string, { state: 'waiting-for-login' | 'ready' | 'error'; agentId?: string }>();
   private pendingVm?: string;
   private tart?: string;
   private tartSha256?: string;
@@ -384,7 +385,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       throw new Error('Create a new VM in this setup first');
     this.pendingVm = saved.vmId; return saved.vmId;
   }
-  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean }> {
+  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean; configuration?: { state: 'waiting-for-login' | 'ready' | 'error'; agentId?: string } }> {
     const owner = await this.owner();
     if (this.busy && this.activeScope && this.progress) return { state: 'creating', ...this.progress };
     const saved = await this.deps.storage.get<unknown>(namespace, 'current');
@@ -393,7 +394,8 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     await this.restore(vmId);
     const enrollment = await this.deps.storage.get<StoredEnrollment>(namespace, vmId);
     const current = await this.deps.storage.get<{ owner: CustomerHostPrincipal }>(namespace, 'current');
-    return { state: enrollment ? 'enrolled' : 'setup', vmId, renewalRequired:
+    return { state: enrollment ? 'enrolled' : 'setup', vmId,
+      ...(enrollment ? { configuration: this.configurationStates.get(enrollment.revision) } : {}), renewalRequired:
       !current || !sameOwner(current.owner, owner) || Boolean(enrollment && (!sameOwner(enrollment.owner, owner) || Date.now() >= enrollment.expiresAt)) };
   }
   async options() { await this.renew(); return (await this.resolve(await this.currentVm())).options; }
@@ -441,6 +443,15 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       if (signal.aborted) throw new Error('Customer activation cancelled');
       await this.modelTransports.get(enrollment.revision)?.close();
       this.modelTransports.set(enrollment.revision, transport);
+      this.configurationStates.set(enrollment.revision, { state: 'waiting-for-login' });
+      void transport.configuration.then(async result => {
+        await this.assertLive(enrollment);
+        if (this.modelTransports.get(enrollment.revision) === transport)
+          this.configurationStates.set(enrollment.revision, { state: 'ready', agentId: result.agentId });
+      }).catch(() => {
+        if (this.modelTransports.get(enrollment.revision) === transport)
+          this.configurationStates.set(enrollment.revision, { state: 'error' });
+      });
     } catch (error) { await transport.close(); throw error; }
   }
   async stop(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string) {
@@ -450,6 +461,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     } finally {
       const transport = this.modelTransports.get(enrollment.revision);
       this.modelTransports.delete(enrollment.revision);
+      this.configurationStates.delete(enrollment.revision);
       await transport?.close();
     }
   }
@@ -460,6 +472,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     this.subscriptions.clear();
     for (const transport of this.modelTransports.values()) void transport.close();
     this.modelTransports.clear();
+    this.configurationStates.clear();
     for (const child of this.setupProcesses.values()) child.kill();
     this.setupProcesses.clear(); this.setupScopes.clear();
   }
