@@ -2091,6 +2091,9 @@ export class RuntimeGenerationSupervisor {
   private readonly children = new Map<string, ChildProcess>();
   private readonly server: http.Server;
   private mainServer: http.Server | null = null;
+  // Keep the retired controller's own-property layout for preserving service adoption.
+  // This inert slot has no extension updater or dependency behind it.
+  private managedChromeExtensionRefreshPromise: null = null;
   private readonly isStandby: boolean;
   private tunnelProcess: ChildProcess | null = null;
   private adoptedTunnelPid: number | null = null;
