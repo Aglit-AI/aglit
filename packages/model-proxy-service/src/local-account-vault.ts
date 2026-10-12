@@ -186,7 +186,8 @@ export class LocalAccountVault {
 
   rotate(ownerId: string, accountId: string, provider: LocalAccountProvider, credential: Buffer): void {
     if (!credential.length) throw new Error('Invalid account credential.');
-    this.credential(ownerId, accountId, provider);
+    const previous = this.credential(ownerId, accountId, provider);
+    previous.fill(0);
     const { id, models } = this.read(ownerId, accountId);
     this.persist(ownerId, this.seal(ownerId, { id, provider, models }, credential));
   }
