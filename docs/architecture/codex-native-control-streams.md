@@ -121,10 +121,37 @@ was much quicker; the slowdown is observed, not attributed to a proven root caus
 Do not present default-view ratios as a universal native speedup. Native state refresh
 and input latency require further diagnosis before a performance-driven sunset.
 
-Legacy browser diagnostics still reported native-host unavailable in the isolated
-dev namespace. Automatic approval review rejected temporary access to the installed
-extension secret across that boundary; browser comparisons await explicit approval.
-No installed extension profile or native-host manifest was changed.
+After explicit approval, the isolated dev runtime temporarily authenticated to the
+existing installed Aglit extension host (pinned extension
+`fkjcbdidifphmbaegopaofhomoflgbmi`, version `1.2.66.143`). Installed profiles and
+native-host manifests were preserved. Both browser tools then passed on an owned
+loopback HTML fixture, avoiding external network variability.
+
+| Browser task | Legacy median | Codex median | Ratio |
+| --- | ---: | ---: | ---: |
+| Screenshot proof | 559 ms | 366 ms | Codex 1.53× faster |
+| Counter button click then proof | 1,735 ms | 686 ms | Codex 2.53× faster |
+| Batched fill, click, assertion and screenshot | 2,074 ms | 784 ms | Codex 2.65× faster |
+
+Three alternating completed warm samples were measured through the same registry.
+The individual click task used two calls per backend; the batch used one call each:
+legacy `run_sequence` and native persistent REPL execution with documented locators,
+read-only assertions and `getAXStateAndScreenshot`. Final screenshots were visually
+inspected: both showed count 4 and `PR706 sample 3`. The initial legacy batch exceeded
+the soft timeout and its deferred receipt stayed executing despite visible successful
+outcomes; that receipt was excluded and was never replayed. A new sequence with a
+new ID and new expected result supplied the third completed warm sample.
+
+Desktop batching also passed on the same Finder window: legacy `run_sequence`
+Escape plus view had median **5,951 ms**, versus **1,236 ms** for one native call
+with state refresh, Escape and final AX/screenshot (**4.81× faster**), three warm
+samples each. The desktop sequence schema does not expose the legacy view's fast
+option, so this is the default enriched sequence, not the optimized fast path.
+
+Native batching does not automatically preserve the existing sequence contract's
+idempotent sequence IDs, named tabs or structured per-step audit/timings. Retain
+those higher-level semantics in a thin adapter if existing callers require them;
+free-form native execution is not drop-in sequence API parity.
 
 One cold browser create exceeded the registry's 10-second soft timeout; its deferred
 receipt remained pending although subsequent native capture succeeded. Warm failures
