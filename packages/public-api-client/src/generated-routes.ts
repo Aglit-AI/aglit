@@ -110,6 +110,17 @@ export interface GeneratedPublicApiRoutes {
   "success": boolean;
 };
   };
+  '/downloads/customer/mac': {
+    input: {};
+    output: components['schemas']['PublicCustomerDownload'];
+  };
+  '/downloads/customer/mac/versions/:version/assets/:assetName': {
+    input: {
+  "version": string;
+  "assetName": string;
+};
+    output: unknown;
+  };
   '/models/:proxyPath': {
     input: {
   "proxyPath": string;
@@ -763,6 +774,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["platform","specs"],
   },
+  '/downloads/customer/mac': {
+    pathTemplate: '/downloads/customer/mac',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/downloads/customer/mac/versions/:version/assets/:assetName': {
+    pathTemplate: '/downloads/customer/mac/versions/:version/assets/:assetName',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'arrayBuffer',
+    requestBodyKeys: null,
+  },
   '/models/:proxyPath': {
     pathTemplate: '/models/:proxyPath',
     method: 'GET',
@@ -793,7 +820,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","requestId","sha","resetPermissions","releaseId","deviceId","generationId","expectedActiveGenerationId","force","channel"],
+    requestBodyKeys: ["action","requestId","sha","deviceId","resetPermissions","releaseId","generationId","expectedActiveGenerationId","force","channel"],
   },
   '/pipeline/commits': {
     pathTemplate: '/pipeline/commits',
