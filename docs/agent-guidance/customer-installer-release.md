@@ -79,6 +79,41 @@ real model/computer actions and the requested visible recording remain unverifie
 The validation app, debugger and one-use transfer server were stopped; no public
 download feed was published.
 
+### Corrected fresh installation — October 12, 2026
+
+Frozen source `2d92e48dc11f694ffcdeccd2fb5cafb4a9e3a865` was rebuilt,
+signed and notarized on Agle. Both the shared ZIP and customer DMG completed;
+the build lease was released. The DMG is 1,103,422,214 bytes with SHA-256
+`4878fae408b070a2aa73ceca04a6f9622c66b4791f02e74dad2befdf66a2f797`.
+Its private transfer to Miki matched the manifest. Read-only mounting, app
+copying, deep strict publisher verification, notarized Gatekeeper admission,
+bundle identity and bundled Codex 0.159.2 all passed.
+
+The corrected app then passed normal LaunchServices startup (`open -n -a`)
+with an absent customer profile. It created a private 0700 profile without
+permission repairs. `/health` and the actual `/setup/local-employee` page
+returned 200; the page included its origin-root base and all three sampled
+script/style requests returned 200. The private native startup record confirmed
+frontend loading. Host chat, terminal and tool routes stayed denied. All five
+validation ports and owned app processes stopped afterward. Miki's original
+`tahoe-base` VM remains running and host Screen Sharing remains disabled.
+
+Validation lesson: adding `open --stdout/--stderr` caused LaunchServices error
+`-10810` on this host before the app ran. The standard launch without those
+diagnostic options succeeded. Use the app's private startup records instead.
+Probe the actual setup route; the root document is not its nested SPA fallback.
+Direct executable diagnosis and manual profile fixes do not count as normal
+fresh-install acceptance.
+
+This proves installation and fresh startup, not completed customer onboarding.
+Fresh-owner VM creation, owner/provider authentication, existing OAuth reuse,
+real guest model/computer actions and the visible end-to-end recording remain
+open. Existing credentials were not read or borrowed from Miki. The current
+native setup connects a new Codex login; it does not yet prove reuse of existing
+Codex, Grok, Gemini or Claude accounts. The public download still reports no
+installer available, and the live homepage still shows Hire Employee; the
+reviewed download/CTA source changes have not been promoted to production.
+
 ## Production app handoff
 
 ### Fresh-owner release gate — October 12, 2026
