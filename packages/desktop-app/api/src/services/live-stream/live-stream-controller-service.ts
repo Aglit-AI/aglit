@@ -1917,6 +1917,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         windowId: streamSnapshot?.windowId ?? identity.windowId,
         tabId: streamSnapshot?.tabId ?? undefined,
         tabName: streamSnapshot?.tabName ?? undefined,
+        captureTransport: streamSnapshot?.captureTransport,
         windowName: streamSnapshot?.windowName ?? identity.windowName,
         appIcon:
           typeof streamSnapshot?.appIcon !== 'undefined' ? streamSnapshot?.appIcon : undefined,

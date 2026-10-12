@@ -11,7 +11,8 @@ type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; 
 type Runtime = {
   child: ChildProcessWithoutNullStreams; threadId: string; nativeSessionId: string; nextId: number;
   pending: Map<number, Pending>; buffer: string; queue: Promise<unknown>;
-  activeTurn?: string; idle?: NodeJS.Timeout; closed: boolean; browserOnly: boolean; queued: number;
+  activeTurn?: string; lastTurn?: string; idle?: NodeJS.Timeout; closed: boolean; browserOnly: boolean; queued: number;
+  nativeTurnId: string;
   deniedRequest?: { method: string; connector?: string; tool?: string };
 };
 
@@ -124,7 +125,8 @@ export class CodexComputerService {
       cwd: sessionPath, env: command.env, stdio: 'pipe', windowsHide: true,
     });
     const runtime: Runtime = { child, threadId: '', nativeSessionId: '', nextId: 0, pending: new Map(),
-      buffer: '', queue: Promise.resolve(), closed: false, browserOnly: this.browserOnly, queued: 0 };
+      buffer: '', queue: Promise.resolve(), closed: false, browserOnly: this.browserOnly, queued: 0,
+      nativeTurnId: randomUUID() };
     child.stderr.on('data', () => {}); // Do not log native configuration or page content.
     child.on('error', () => this.terminate(runtime));
     child.on('exit', () => this.terminate(runtime));
@@ -166,7 +168,7 @@ export class CodexComputerService {
   }
 
   async execute(agentId: string, sessionId: string, code: string, title: string,
-    signal?: AbortSignal): Promise<{ result: NativeRecord; invocationId: string }> {
+    signal?: AbortSignal, captureOnly = false): Promise<{ result: NativeRecord; invocationId: string }> {
     const key = this.key(agentId, sessionId);
     if (signal?.aborted) throw new Error('Native computer execution cancelled.');
     let entry = this.runtimes.get(key);
@@ -177,22 +179,32 @@ export class CodexComputerService {
     let runtime: Runtime;
     try { runtime = await entry; } catch (error) { this.runtimes.delete(key); throw error; }
     if (signal?.aborted) {
-      this.runtimes.delete(key); this.terminate(runtime);
+      if (!runtime.lastTurn) { this.runtimes.delete(key); this.terminate(runtime); }
       throw new Error('Native computer execution cancelled.');
     }
     if (runtime.queued >= 8) throw new Error('Native execution queue is full; execution was not started.');
     runtime.queued++;
     const operation = runtime.queue.catch(() => {}).then(async () => {
-      if (signal?.aborted) throw new Error('Native computer execution cancelled.');
+      if (signal?.aborted) {
+        if (!runtime.lastTurn) { this.runtimes.delete(key); this.terminate(runtime); }
+        throw new Error('Native computer execution cancelled.');
+      }
       if (runtime.idle) clearTimeout(runtime.idle);
-      const invocationId = randomUUID(); runtime.activeTurn = invocationId;
+      // A persistent REPL is one native turn. Changing it on every registry call
+      // clears handoff marks and separates native cleanup from the tabs it created.
+      // Audit/proof invocation IDs remain unique for each approved registry call.
+      const invocationId = randomUUID(); runtime.activeTurn = runtime.nativeTurnId; runtime.lastTurn = runtime.nativeTurnId;
       runtime.deniedRequest = undefined;
-      const cancel = () => { this.runtimes.delete(key); this.terminate(runtime); };
+      const cancel = () => {
+        // A bounded screenshot has no input side effect. Drain it without
+        // publishing a late frame; killing it would strand the native debugger.
+        if (!captureOnly) { this.runtimes.delete(key); this.terminate(runtime); }
+      };
       signal?.addEventListener('abort', cancel, { once: true });
       try {
         const result = await this.request(runtime, 'mcpServer/tool/call', {
           threadId: runtime.threadId, server: 'cua_repl', tool: 'js', arguments: { code, title },
-          _meta: { 'x-codex-turn-metadata': JSON.stringify({ session_id: runtime.nativeSessionId, turn_id: invocationId }) },
+          _meta: { 'x-codex-turn-metadata': JSON.stringify({ session_id: runtime.nativeSessionId, turn_id: runtime.nativeTurnId }) },
         });
         if (runtime.deniedRequest) result._meta = { ...result._meta, nativeApprovalDenied: runtime.deniedRequest };
         return { result, invocationId };
@@ -200,7 +212,9 @@ export class CodexComputerService {
         runtime.activeTurn = undefined; signal?.removeEventListener('abort', cancel);
         if (runtime.closed) this.runtimes.delete(key);
         else {
-          runtime.idle = setTimeout(() => { this.runtimes.delete(key); this.terminate(runtime); }, 120_000);
+          runtime.idle = setTimeout(() => {
+            if (this.runtimes.get(key) === entry) void this.close(agentId, sessionId).catch(() => this.terminate(runtime));
+          }, 120_000);
           runtime.idle.unref();
         }
       }
@@ -221,7 +235,10 @@ export class CodexComputerService {
           const servers = Array.isArray(status.data) ? status.data : [];
           const server = servers.find((value: any) => value.name === 'cua_repl');
           if (server?.tools?.turn_ended) {
-            const turnId = randomUUID();
+            // Native cleanup tracks the actual last operation. A fresh ID silently
+            // misses its registered cleanup callback and leaves debugger state behind.
+            const turnId = runtime.lastTurn;
+            if (!turnId) return;
             await this.request(runtime, 'mcpServer/tool/call', { threadId: runtime.threadId,
               server: 'cua_repl', tool: 'turn_ended', arguments: {
                 hook_event_name: 'Stop', session_id: runtime.nativeSessionId, turn_id: turnId },

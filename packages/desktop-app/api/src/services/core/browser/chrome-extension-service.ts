@@ -3836,18 +3836,6 @@ export class ChromeExtensionService {
     return { success: false, error: response.error || 'Failed to close tab' };
   }
 
-  /** Exact-tab foreground focus for trusted native-result bindings. Never launch or recover Chrome. */
-  async focusExistingTab(tabId: number): Promise<{ success: boolean; error?: string }> {
-    if (!Number.isSafeInteger(tabId) || tabId <= 0) {
-      throw new Error('An exact positive Chrome tab ID is required.');
-    }
-    const response = await this.sendNativeMessage(
-      { type: 'switchTab', tabId, focusWindow: true }, 5000, 0, false
-    );
-    return { success: response.ok === true,
-      ...(response.ok === true ? {} : { error: response.error || 'Native tab focus failed' }) };
-  }
-
   async activateTab(
     tabId: number,
     options?: ExtensionAvailabilityOptions & ExtensionControllerMetadataOptions

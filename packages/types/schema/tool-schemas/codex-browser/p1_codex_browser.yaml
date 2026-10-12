@@ -1,6 +1,6 @@
 p1_codex_browser:
   displayName: Codex Browser
-  description: Control Chrome through the preinstalled Codex browser extension and persistent cua_repl. Native app access is denied in this browser runtime. Execute JavaScript using only the API documentation returned by the first call. On first use call only cua.getState, cua.getBrowser, cua.getTab, cua.createBrowserTab or cua.getApp; read the returned documentation before further actions. Browser and terminal permissions must be unrestricted. Use task ticket and title in browser session names. Original screenshots feed Aglit's live streams and proof. Close ends the native runtime; it does not close user tabs or apps. Do not retry a failed mutation automatically.
+  description: Control Chrome through the preinstalled Codex browser extension and persistent cua_repl. Native app access is denied in this browser runtime. Execute JavaScript using only the API documentation returned by the first call. On first use call only cua.getState, cua.getBrowser, cua.getTab, cua.createBrowserTab; read the returned documentation before further actions. Browser and terminal permissions must be unrestricted. Use task ticket and title in browser session names. Original screenshots feed Aglit's live streams and proof. Use capture for final proof. Mark tabs for handoff before close when they must survive; native Stop cleanup can close unmarked automation tabs. Close ends the runtime without closing user apps. Do not retry a failed mutation automatically.
   categories: [Browser, App]
   inputSchema:
     oneOf:
@@ -24,6 +24,17 @@ p1_codex_browser:
         properties:
           action:
             type: string
+            const: capture
+          target_variable:
+            type: string
+            pattern: '^[a-zA-Z_$][a-zA-Z0-9_$]{0,79}$'
+            description: Existing native tab or app variable. Capture its original image with exact native target identity for proof and thumbnails.
+        required: [action, target_variable]
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
             const: start_stream
           target_variable:
             type: string
@@ -35,6 +46,18 @@ p1_codex_browser:
             maximum: 120
             default: 30
         required: [action, target_variable]
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: focus
+          stream_id:
+            type: string
+            minLength: 1
+            maxLength: 240
+            description: Exact native stream ID returned by this tool. Focus its captured tab or window without legacy browser session recovery.
+        required: [action, stream_id]
       - type: object
         additionalProperties: false
         properties:

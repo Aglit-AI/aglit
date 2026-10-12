@@ -5,8 +5,9 @@ import {
 export function resolveUniqueNativeAppWindow(appId: string, windows: Array<{
   id: number; appId: string; title: string; ownerName: string;
   bounds: { width: number; height: number };
-}>): { windowId: string; windowName: string } | null {
+}>, capturedWindowName?: string): { windowId: string; windowName: string } | null {
   const matching = windows.filter(window => window.appId === appId &&
+    (!capturedWindowName || window.title === capturedWindowName) &&
     Number.isSafeInteger(window.id) && window.id > 0 &&
     window.bounds.width > 0 && window.bounds.height > 0);
   const distinct = new Map(matching.map(window => [window.id, window]));

@@ -22,7 +22,7 @@ import { Loader2, MessageCircle } from 'lucide-react';
 
 import { getRuntimeAPI, runtimeAPI } from '../../../api/runtime-api';
 import { isRemoteUserChat } from '../../../config/api';
-import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
+import { p1_browserTools, p1_desktopTools, p1_codex_browserTools, p1_codex_computerTools } from '../../../generated/tool-client';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 import {
@@ -321,6 +321,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     frames,
     annotations,
     status,
+    captureTransport,
   } = event;
   const { t } = useTypedTranslation();
   const streamType = useMemo(() => getVisualStreamType(appId, event.type), [appId, event.type]);
@@ -364,6 +365,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const hasInteractionContext = useMemo(
     () =>
       hasVisualStreamInteractionContext({
+        captureTransport,
         sessionId,
         agentId,
         streamType,
@@ -371,11 +373,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         browserInteractionWindowId,
         browserTabId,
       }),
-    [agentId, appId, browserInteractionWindowId, browserTabId, sessionId, streamType]
+    [agentId, appId, browserInteractionWindowId, browserTabId, sessionId, streamType, captureTransport]
   );
   const shouldOfferLiveWebRtc = useMemo(
     () =>
       shouldUseDedicatedWebRtcVisualStream({
+        captureTransport,
         appId,
         variant,
         status,
@@ -384,7 +387,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         streamType,
         windowId,
       }),
-    [appId, sessionId, status, streamId, streamType, variant, windowId]
+    [appId, sessionId, status, streamId, streamType, variant, windowId, captureTransport]
   );
   const canSwitchToLiveWebRtc = shouldOfferLiveWebRtc && typeof onChangeStartFrame === 'function';
 
@@ -1570,6 +1573,16 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     }
 
     try {
+      if (captureTransport === 'native-screenshot-frames' && streamId) {
+        const focus = streamType === 'browser' ? p1_codex_browserTools.browser : p1_codex_computerTools.computer;
+        const result = await focus({ action: 'focus', stream_id: streamId },
+          'UI: Focus native stream target', {
+            agentId: agentId ?? undefined, sessionId: sessionId ?? undefined,
+            source: 'user', userInitiated: true, userHidden: true,
+          });
+        if (!result.success) throw new Error('Native stream focus failed.');
+        return;
+      }
       if (isExtensionBrowserStream) {
         if (browserTabId == null) {
           return;
@@ -1625,6 +1638,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     browserInteractionWindowId,
     windowId,
     desktopDisplayId,
+    captureTransport,
+    streamType,
   ]);
 
   // Determine if focus button should be shown

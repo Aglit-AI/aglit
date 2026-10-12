@@ -162,6 +162,16 @@ function resetHmrBootstrapState(reason: string): void {
   container.clearInstances();
 }
 
+async function disposeNativeControl(reason: string): Promise<void> {
+  // Finish native turn hooks before replacing their module/container graph.
+  try {
+    const { disposeAllCodexComputerProviders } = require('./src/services/tool/first-party-providers/codex-computer/codex-computer-provider');
+    await disposeAllCodexComputerProviders();
+  } catch (error) {
+    console.warn(`[HMR] Native control cleanup failed during ${reason}:`, error instanceof Error ? error.message : error);
+  }
+}
+
 async function disposeReplacedStorageServices(services: any, reason: string): Promise<void> {
   try {
     await services?.conversationSearchService?.close?.();
@@ -636,6 +646,7 @@ async function reloadServices(changedFiles: string[]): Promise<boolean> {
     );
   }
 
+  await disposeNativeControl('service reload');
   const cleared = clearApiCache();
   console.log(`[HMR] Cleared ${cleared} cached modules for service reload`);
 
@@ -726,6 +737,7 @@ async function reloadFromChanges(changedFiles: string[]) {
 // Graceful shutdown
 async function shutdown() {
   console.log('[HMR Dev] Shutting down...');
+  await disposeNativeControl('dev server shutdown');
   if (cachedServices?.taskScheduler) {
     cachedServices.taskScheduler.stop();
   }

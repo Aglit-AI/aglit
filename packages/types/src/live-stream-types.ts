@@ -941,6 +941,8 @@ export type ToolAnnotation =
  * Display title is derived as: "AppName: WindowName" (or just AppName if same)
  */
 export interface LiveStream {
+  /** Native image frames use the frame viewer, without legacy video/input routing. */
+  captureTransport?: 'native-screenshot-frames';
   /** Unique stream identifier */
   streamId: string;
 

@@ -1,5 +1,5 @@
-/** Native Codex result metadata is the only source of target identity here.
- * Never extract routing IDs from model-authored JavaScript or accessibility text. */
+/** Target identity comes from native metadata or the registry's bounded native
+ * capture receipt. Never parse IDs from model-authored code or accessibility text. */
 export type NativeRecord = Record<string, unknown>;
 export const nativeRecord = (value: unknown): NativeRecord =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as NativeRecord : {};
@@ -27,7 +27,7 @@ export interface CodexNativeTarget {
   url?: string;
   browserId?: string;
   extensionInstanceId?: string;
-  /** Only Chrome can currently use Aglit's existing non-debugger tab-focus bridge. */
+  /** Chrome has an exact-tab platform focus adapter; other native families do not. */
   canFocus: boolean;
 }
 
@@ -42,7 +42,7 @@ export interface CodexNativeObservation {
 }
 
 export class CodexBrowserExtensionService {
-  observe(result: NativeRecord, known: CodexNativeTarget[]): CodexNativeObservation | null {
+  observe(result: NativeRecord, known: CodexNativeTarget[], capturedTabId?: string): CodexNativeObservation | null {
     const meta = nativeRecord(result._meta);
     const surface = nativeRecord(meta['codex/toolSurface']);
     if (surface.kind !== 'browserUse') return null;
@@ -69,7 +69,7 @@ export class CodexBrowserExtensionService {
       if (id) targets.push(target(id, info));
     }
     const screenshot = nativeRecord(surface.screenshot);
-    const explicitId = nativeTabId(screenshot.tabId);
+    const explicitId = nativeTabId(screenshot.tabId) ?? nativeTabId(capturedTabId);
     // Native toolSurface URLs can be sanitized to an origin (even dropping a local
     // port). browser_use.url retains the observed full URL and must win for binding.
     const pageUrl = nativeString(nativeRecord(meta.browser_use).url) ?? nativeString(screenshot.pageUrl);
@@ -84,7 +84,7 @@ export class CodexBrowserExtensionService {
       const candidates = new Map([...known.filter(t => t.browserId === browserId &&
         t.appId === (family === 'chrome' ? 'com.google.Chrome' : 'com.microsoft.edgemac')), ...targets]
         .filter(t => samePageUrl(t.url, pageUrl)).map(t => [t.key, t]));
-      // A unique owned URL is sufficient for native screenshot-only calls. Never use last-active.
+      // A unique observed URL is sufficient for native screenshot-only calls. Never use last-active.
       if (candidates.size === 1) frameTarget = [...candidates.values()][0];
     }
     if (frameTarget) {

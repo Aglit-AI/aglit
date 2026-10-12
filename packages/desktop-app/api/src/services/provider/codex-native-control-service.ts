@@ -16,6 +16,10 @@ export interface NativeControlContext {
   invocationId?: string;
   /** Registry-owned continuous native frames do not require an OS capture window. */
   nativeFrameStream?: boolean;
+  /** Identity read by the registry's bounded capture code from the native Tab object. */
+  capturedTabId?: string;
+  capturedWindowName?: string;
+  nativeCaptureTransport?: boolean;
 }
 export interface NativeControlProjection {
   executionId: string;
@@ -27,9 +31,10 @@ export interface NativeControlProjection {
 export interface NativeControlPorts {
   publish(context: NativeControlContext, snapshot: LiveStream): Promise<void>;
   record(context: NativeControlContext, projection: NativeControlProjection): Promise<void>;
-  focusChromeTab(tabId: number): Promise<{ success: boolean; error?: string }>;
+  focusChromeTab(tabId: number): Promise<{ success: boolean; error?: string; targetUnavailable?: boolean }>;
+  focusAppWindow?(windowId: number, appId: string): Promise<void>;
   /** Resolve only a unique OS window for the native app selector; never choose frontmost. */
-  resolveAppCaptureWindow?(appId: string): Promise<{ windowId: string; windowName: string } | null>;
+  resolveAppCaptureWindow?(appId: string, capturedWindowName?: string): Promise<{ windowId: string; windowName: string } | null>;
   onError(error: unknown): void;
 }
 type SessionState = {
@@ -46,7 +51,6 @@ export class CodexNativeControlService {
   private readonly browser = new CodexBrowserExtensionService();
   private readonly cua = new CodexCuaService();
   private readonly sessions = new Map<string, SessionState>();
-  private readonly owners = new Map<string, string>();
   private readonly ports: NativeControlPorts;
   constructor(ports: NativeControlPorts) { this.ports = ports; }
 
@@ -62,6 +66,21 @@ export class CodexNativeControlService {
     let state = this.sessions.get(key);
     if (!state) {
       state = { targets: new Map(), queue: Promise.resolve(), pending: 0, completed: new Set() };
+      // These are routing receipts, not ownership grants. Focus still requires current
+      // registry authorization and a live exact target in the native transport.
+      const bindingsPath = path.join(context.sessionPath, 'native-control', 'targets.json');
+      if (fs.existsSync(bindingsPath)) {
+        try {
+          if (fs.statSync(bindingsPath).size > 128 * 1024) throw new Error('Oversized native bindings.');
+          const bindings = JSON.parse(fs.readFileSync(bindingsPath, 'utf8'));
+          if (Array.isArray(bindings)) for (const target of bindings.slice(0, 128)) {
+            if (typeof target.key === 'string' && typeof target.streamId === 'string' &&
+                /^[a-zA-Z0-9_.-]{1,180}$/.test(target.appId) && typeof target.windowId === 'string' &&
+                ['app', 'browser'].includes(target.streamType) &&
+                (!target.tabId || /^[1-9]\d*$/.test(target.tabId))) state.targets.set(target.key, target);
+          }
+        } catch { /* A fresh native capture repairs missing or invalid routing receipts. */ }
+      }
       this.sessions.set(key, state);
     }
     return state;
@@ -108,41 +127,45 @@ export class CodexNativeControlService {
   /** Registry executions already have an audit receipt; reuse projection without a second one. */
   async projectRegistryResult(context: NativeControlContext, item: NativeRecord): Promise<NativeRecord> {
     const state = this.state(context);
-    await state.queue;
-    const projection = await this.project(context, state, item, Date.now(), false);
+    const capturedAt = Date.now();
+    const operation = state.queue.then(() =>
+      this.project({ ...context, nativeCaptureTransport: true }, state, item, capturedAt, false));
+    state.queue = operation.then(() => {}, () => {});
+    const projection = await operation;
     return projection?.metadata ?? {};
   }
 
   async endRegistryStream(context: NativeControlContext, streamId: string): Promise<void> {
     const state = this.state(context);
     const target = [...state.targets.values()].find(target => target.streamId === streamId);
-    if (target) await this.ports.publish(context, this.snapshot(context, target, Date.now(), undefined, true));
+    if (target) await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now(), undefined, true));
   }
 
-  /** Aglit's existing authenticated browser tool calls this only for an exact observed tab. */
-  async focusOwnedTab(context: NativeControlContext, tabId: string): Promise<NativeRecord | null> {
-    const state = this.sessions.get(`${context.agentId}/${context.sessionId}`);
-    if (state) await state.queue;
-    const matches = [...(state?.targets.values() ?? [])].filter(t => t.tabId === tabId);
-    if (matches.length === 0) {
-      const owner = `${context.agentId}/${context.sessionId}`;
-      if ([...this.owners.entries()].some(([key, targetOwner]) =>
-          key.endsWith(`:${tabId}`) && targetOwner !== owner)) {
-        throw new Error('Native browser tab belongs to another invocation.');
-      }
-      return null;
-    }
-    if (matches.length !== 1 || !matches[0].canFocus) {
-      throw new Error('Native tab has no unambiguous supported focus transport.');
-    }
+  /** Stream bindings route focus; registry policy, not legacy ownership records, grants access. */
+  async focusStream(context: NativeControlContext, streamId: string, browserOnly = false): Promise<NativeRecord> {
+    const state = this.state(context);
+    await state.queue;
+    const matches = [...state.targets.values()].filter(target => target.streamId === streamId);
+    if (matches.length !== 1) throw new Error('Native stream target is missing or ambiguous; capture it again.');
     const target = matches[0];
-    if (this.owners.get(target.key) !== `${context.agentId}/${context.sessionId}`) {
-      throw new Error('Native browser tab belongs to another invocation.');
-    }
-    const focused = await this.ports.focusChromeTab(Number(tabId));
-    if (!focused.success) throw new Error(focused.error ?? 'Native tab focus failed.');
-    return { success: true, tabId: Number(tabId), streamId: target.streamId,
-      appId: target.appId, title: target.windowName, url: target.url };
+    if (browserOnly && !target.tabId) throw new Error('Browser focus cannot target an app.');
+    if (target.tabId && target.appId === 'com.google.Chrome') {
+      const result = await this.ports.focusChromeTab(Number(target.tabId));
+      if (!result.success) {
+        if (result.targetUnavailable) await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now(), undefined, true));
+        throw new Error(result.error ?? 'Native browser focus failed.');
+      }
+    } else if (!target.tabId && /^[1-9]\d*$/.test(target.windowId) && this.ports.focusAppWindow) {
+      try { await this.ports.focusAppWindow(Number(target.windowId), target.appId); }
+      catch (error) {
+        if ((error as { code?: string }).code === 'native_target_unavailable') {
+          await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now(), undefined, true));
+        }
+        throw error;
+      }
+    } else throw new Error('Native stream has no exact supported focus target.');
+    return { success: true, streamId, appId: target.appId, windowId: target.windowId,
+      ...(target.tabId ? { tabId: Number(target.tabId) } : {}) };
   }
 
   private async saveImage(context: NativeControlContext, itemId: string,
@@ -176,6 +199,7 @@ export class CodexNativeControlService {
     return {
       agentId: context.agentId, sessionId: context.sessionId,
       streamId: target.streamId, appId: target.appId, appName: target.appName,
+      ...(context.nativeCaptureTransport ? { captureTransport: 'native-screenshot-frames' as const } : {}),
       windowId: target.windowId, windowName: target.windowName,
       type: target.streamType, tabId: target.tabId, tabName: target.tabId ? target.windowName : undefined,
       url: target.url, tabUrl: target.url, timestamp, updatedAt: timestamp,
@@ -190,23 +214,25 @@ export class CodexNativeControlService {
     item: NativeRecord, timestamp: number, record = true): Promise<NativeControlProjection | undefined> {
     const started = performance.now();
     const result = nativeRecord(item.result); const meta = nativeRecord(result._meta);
-    const observation = this.browser.observe(result, [...state.targets.values()]) ?? this.cua.observe(result);
+    const observation = this.browser.observe(result, [...state.targets.values()], context.capturedTabId) ?? this.cua.observe(result);
     if (!observation) return;
     const executionId = `${context.invocationId}:${String(item.id)}`;
-    const owner = `${context.agentId}/${context.sessionId}`;
     const diagnostics = observation.diagnostic ? [observation.diagnostic] : [];
     const isError = item.status === 'failed' || Boolean(item.error || result.isError);
     let proof: string | undefined;
     const accepted = new Set<string>();
     if (!isError) {
       for (const target of observation.targets) {
-        if (!context.nativeFrameStream && !target.tabId && this.ports.resolveAppCaptureWindow) {
+        if (!target.tabId && this.ports.resolveAppCaptureWindow) {
           try {
-            const binding = await this.ports.resolveAppCaptureWindow(target.appId);
+            const binding = await this.ports.resolveAppCaptureWindow(target.appId, context.capturedWindowName);
             if (binding && /^[1-9]\d*$/.test(binding.windowId) &&
                 Number.isSafeInteger(Number(binding.windowId))) {
               target.windowId = binding.windowId;
               target.windowName = binding.windowName;
+              target.canFocus = Boolean(this.ports.focusAppWindow);
+              target.key = `cua:${target.appId}:${binding.windowId}`;
+              target.streamId = `codex-window-${binding.windowId}`;
             } else {
               diagnostics.push('Native app has no unique OS window; continuous video is unavailable.');
             }
@@ -214,13 +240,6 @@ export class CodexNativeControlService {
             diagnostics.push('Native app window lookup failed; continuous video is unavailable.');
           }
         }
-        const priorOwner = this.owners.get(target.key);
-        // App selectors can be shared across chats; browser tabs cannot.
-        if (target.tabId && priorOwner && priorOwner !== owner) {
-          diagnostics.push('Native result attempted to adopt another session’s tab.');
-          continue;
-        }
-        if (target.tabId) this.owners.set(target.key, owner);
         state.targets.set(target.key, target);
         accepted.add(target.key);
       }
@@ -240,8 +259,16 @@ export class CodexNativeControlService {
           if (!target.key.startsWith(`${observation.inventoryScope}:`) ||
               observation.openTargetKeys.includes(target.key)) continue;
           await this.ports.publish(context, this.snapshot(context, target, timestamp, undefined, true));
-          state.targets.delete(target.key); this.owners.delete(target.key);
+          state.targets.delete(target.key);
         }
+      }
+      const directory = path.join(context.sessionPath, 'native-control');
+      fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+      const bindingsPath = path.join(directory, 'targets.json');
+      const bindings = JSON.stringify([...state.targets.values()].slice(-128));
+      if (!fs.existsSync(bindingsPath) || fs.readFileSync(bindingsPath, 'utf8') !== bindings) {
+        fs.writeFileSync(`${bindingsPath}.tmp`, bindings, { mode: 0o600 });
+        fs.renameSync(`${bindingsPath}.tmp`, bindingsPath);
       }
     }
     const browser = nativeRecord(meta['codex/toolSurface']).kind === 'browserUse';
@@ -258,7 +285,7 @@ export class CodexNativeControlService {
       evidenceMode: context.nativeFrameStream ? 'native-continuous-frames' : 'native-result-snapshot',
       focusSupported: target?.canFocus ?? false,
       continuousNativeFramesSupported: Boolean(target),
-      continuousVideoSupported: Boolean(target && !target.tabId && /^[1-9]\d*$/.test(target.windowId)),
+      continuousVideoSupported: Boolean(!context.nativeCaptureTransport && target && !target.tabId && /^[1-9]\d*$/.test(target.windowId)),
       ...(diagnostics.length ? { evidenceDiagnostics: diagnostics } : {}),
     };
     // Do not persist base64 images, native documentation, or executable JS in the preview.

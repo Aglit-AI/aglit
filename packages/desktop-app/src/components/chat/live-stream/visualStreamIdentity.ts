@@ -68,6 +68,7 @@ const hasNativeDesktopWindowTarget = (windowId: string | null | undefined): bool
 };
 
 export const shouldUseDedicatedWebRtcVisualStream = ({
+  captureTransport,
   appId,
   allowPreviewWebRtc = false,
   variant,
@@ -76,6 +77,7 @@ export const shouldUseDedicatedWebRtcVisualStream = ({
   streamType,
   windowId,
 }: {
+  captureTransport?: LiveStream['captureTransport'];
   appId?: string | null;
   allowPreviewWebRtc?: boolean;
   variant: LiveStreamWindowVariant;
@@ -86,6 +88,7 @@ export const shouldUseDedicatedWebRtcVisualStream = ({
   windowId?: string | null;
   latestActivityTimestamp?: number | null;
 }): boolean =>
+  captureTransport !== 'native-screenshot-frames' &&
   hasWebRtcViewerSupport() &&
   (variant === 'full' || (variant === 'preview' && allowPreviewWebRtc)) &&
   Boolean(sessionId) &&
@@ -168,6 +171,7 @@ export const resolveDesktopDisplayId = ({
 };
 
 export const hasVisualStreamInteractionContext = ({
+  captureTransport,
   sessionId,
   agentId,
   streamType,
@@ -175,6 +179,7 @@ export const hasVisualStreamInteractionContext = ({
   browserInteractionWindowId,
   browserTabId,
 }: {
+  captureTransport?: LiveStream['captureTransport'];
   sessionId?: string | null;
   agentId?: string | null;
   streamType: VisualStreamType;
@@ -182,6 +187,7 @@ export const hasVisualStreamInteractionContext = ({
   browserInteractionWindowId?: string | null;
   browserTabId?: number | null;
 }): boolean => {
+  if (captureTransport === 'native-screenshot-frames') return false;
   if (!sessionId) {
     return false;
   }
