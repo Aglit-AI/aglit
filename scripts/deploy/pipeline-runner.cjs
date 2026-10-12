@@ -85,7 +85,20 @@ async function deviceInventory(id,job){
  if(device.connection.transport==='tart'){
   const quote=s=>"'"+s.replace(/'/g,"'\\''")+"'";
   const guestCommand='env ELECTRON_RUN_AS_NODE=1 '+command;
-  command='PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" tart exec '+quote(device.connection.vmName)+' /bin/sh -lc '+quote(guestCommand);
+  // Use the canonical vmnet SSH path: Tart's vsock can fail while the guest
+  // and its supervisor remain healthy. Resolve only the registered VM on its
+  // original host, retain SSH host-key checks and the guest device-key gate.
+  const hostControl=`import ipaddress, shutil, subprocess, sys
+tart = shutil.which('tart')
+if not tart:
+    raise SystemExit('Registered Tart executable unavailable')
+result = subprocess.run([tart, 'ip', sys.argv[1]], capture_output=True, text=True, timeout=8, check=True)
+address = ipaddress.ip_address(result.stdout.strip())
+if address.version != 4 or not address.is_private:
+    raise SystemExit('Registered guest address unavailable')
+raise SystemExit(subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', 'admin@'+str(address), '/bin/sh -lc '+sys.argv[2]]).returncode)
+`;
+  command='PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" "$HOME/.local/bin/python3" -c '+quote(hostControl)+' '+quote(device.connection.vmName)+' '+quote(quote(guestCommand));
  }
  const destination=(device.connection.sshUser?device.connection.sshUser+'@':'')+(['tart','hyper-v'].includes(device.connection.transport)?device.connection.physicalHost:device.connection.guestDns);
  if(!/^[A-Za-z0-9@._-]+$/.test(destination)||destination.startsWith('-'))throw Error('Invalid SSH destination');
