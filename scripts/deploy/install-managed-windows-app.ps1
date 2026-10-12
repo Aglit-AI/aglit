@@ -3480,7 +3480,7 @@ const path = require('path');
   $liveDestPath = $destPath
   $liveRuntimeRoot = $appRuntimeRoot
   $liveDistElectron = $destUnpackedDistElectron
-  $transactionId = [guid]::NewGuid().ToString('N')
+  $transactionId = [guid]::NewGuid().ToString('N').Substring(0, 12)
   $stagedResourcesDir = "$liveResourcesDir.managed-stage-$transactionId"
   $previousResourcesDir = "$liveResourcesDir.managed-previous-$transactionId"
   $resourcesPublished = $false
@@ -3568,7 +3568,7 @@ const path = require('path');
 
   $guestStepStartedAt = Get-Date
   if ($fullAppBundle) {
-    $completeAppPayloadRoot = "$tempPath.full-app"
+    $completeAppPayloadRoot = Join-Path (Split-Path -Parent $appRoot) ('F' + $transactionId)
     if (Test-Path -LiteralPath $completeAppPayloadRoot) { throw 'Complete Windows app stage already exists.' }
     # Validate archive paths before extracting; only our own bounded full bundle is accepted.
     $members = @(& tar.exe -tf $tempPath)
