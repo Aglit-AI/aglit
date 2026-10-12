@@ -49,6 +49,9 @@ async function buildIsolatedLocalHostShell({ portable = false } = {}) {
       'sqlite-task-discovery-index.cjs',
       'sqlite-storage-revisions.cjs',
       'sqlite-email-routing-index.cjs',
+      'sqlite-task-capacity-reader.cjs',
+      'sqlite-storage-request-scope.cjs',
+      'sqlite-storage-diagnostics.cjs',
     ]) {
       fs.copyFileSync(
         path.join(packageDir, 'api/src/services/core', name),

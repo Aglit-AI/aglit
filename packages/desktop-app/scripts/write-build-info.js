@@ -29,6 +29,9 @@ const supervisorRuntimeFiles = [
   'api/src/services/core/sqlite-task-list-index.cjs',
   'api/src/services/core/sqlite-task-discovery-index.cjs',
   'api/src/services/core/sqlite-storage-revisions.cjs',
+  'api/src/services/core/sqlite-task-capacity-reader.cjs',
+  'api/src/services/core/sqlite-email-routing-index.cjs',
+  'api/src/services/core/sqlite-storage-diagnostics.cjs',
 ];
 const publisherRuntimeFiles = [
   'electron/persistent-desktop-publisher.html',
