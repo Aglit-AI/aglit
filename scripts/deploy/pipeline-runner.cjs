@@ -30,13 +30,13 @@ function run(exe,args,options={}){
   if(stopping)return reject(Error('Runner stopped'));
   const env={...process.env,...options.env};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
   if(options.input!==undefined&&(typeof options.input!=='string'||Buffer.byteLength(options.input)>128000))return reject(Error('Guest transport input exceeds limit'));
-  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:options.capture?[options.input===undefined?'ignore':'pipe','pipe','pipe']:'inherit',shell:false});ownedChildren.add(child);
+  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:options.capture?[options.input===undefined?'ignore':'pipe','pipe','pipe']:['inherit','inherit','pipe'],shell:false});ownedChildren.add(child);
   if(options.input!==undefined){child.stdin.on('error',()=>{});child.stdin.end(options.input);}
   let output='',diagnostic='',size=0,timedOut=false,killTimer;
-  if(options.capture)child.stderr.on('data',data=>{if(diagnostic.length<8000)diagnostic+=data.toString().replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));});const timer=setTimeout(()=>{timedOut=true;child.kill('SIGTERM');killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);},options.timeout||7200000);
+  child.stderr.on('data',data=>{if(!options.capture)process.stderr.write(data);diagnostic=(diagnostic+data.toString().replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)))).slice(-8000);});const timer=setTimeout(()=>{timedOut=true;child.kill('SIGTERM');killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);},options.timeout||7200000);
   if(options.capture)child.stdout.on('data',data=>{size+=data.length;if(size>256000){child.kill();return;}output+=data;});
   child.on('error',error=>{clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);reject(error);});
-  child.on('exit',code=>{clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);diagnostic+=(output||'').replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));code===0&&!timedOut&&size<=256000?resolve(output):reject(Error('Runner command failed ('+code+')'+(/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/.test(diagnostic)?' — registered host key verification failed':/Permission denied/.test(diagnostic)?' — SSH authentication failed':/Could not resolve hostname/.test(diagnostic)?' — registered guest address unavailable':/Argument list too long|File name too long/.test(diagnostic)?' — transport command exceeded size limit':/Supervisor inventory failed: 404/.test(diagnostic)?' — supervisor inventory endpoint unavailable':/Device identity mismatch/.test(diagnostic)?' — device identity mismatch':/Get-Command|node.exe.*not recognized|Packaged guest Node runtime unavailable/.test(diagnostic)?' — guest Node executable unavailable':/Guest device binding mismatch/.test(diagnostic)?' — supervisor device binding mismatch':/Guest pipeline control failed/.test(diagnostic)?' — guest control execution failed':/Supervisor [a-z/0-9._-]+ failed: [0-9]{3}/.test(diagnostic)?' — supervisor request failed':/ParserError|Unexpected token/.test(diagnostic)?' — guest transport syntax failed':/NativeCommandError/.test(diagnostic)?' — guest runtime command failed':/Cannot bind|Cannot convert/.test(diagnostic)?' — guest transport argument failed':'')));});
+  child.on('exit',code=>{clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);diagnostic+=(output||'').replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));code===0&&!timedOut&&size<=256000?resolve(output):reject(Error('Runner command failed ('+code+')'+(/Managed Mac\/Windows installation requires --managed-release-archive/.test(diagnostic)?' — standard release archive required':/Managed extension versioning requires complete Git history/.test(diagnostic)?' — complete Git history required':/Insufficient disk headroom/.test(diagnostic)?' — insufficient disk headroom':/browser-profile-tool\.ts.*(?:Cannot find module|unresolved)|Cannot find module.*(?:agent-management-service|codex-browser-registry-service)/s.test(diagnostic)?' — frozen source import failure':/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/.test(diagnostic)?' — registered host key verification failed':/Permission denied/.test(diagnostic)?' — SSH authentication failed':/Could not resolve hostname/.test(diagnostic)?' — registered guest address unavailable':/Argument list too long|File name too long/.test(diagnostic)?' — transport command exceeded size limit':/Supervisor inventory failed: 404/.test(diagnostic)?' — supervisor inventory endpoint unavailable':/Device identity mismatch/.test(diagnostic)?' — device identity mismatch':/Get-Command|node.exe.*not recognized|Packaged guest Node runtime unavailable/.test(diagnostic)?' — guest Node executable unavailable':/Guest device binding mismatch/.test(diagnostic)?' — supervisor device binding mismatch':/Guest pipeline control failed/.test(diagnostic)?' — guest control execution failed':/Supervisor [a-z/0-9._-]+ failed: [0-9]{3}/.test(diagnostic)?' — supervisor request failed':/ParserError|Unexpected token/.test(diagnostic)?' — guest transport syntax failed':/NativeCommandError/.test(diagnostic)?' — guest runtime command failed':/Cannot bind|Cannot convert/.test(diagnostic)?' — guest transport argument failed':'')));});
  });
 }
 function trustedDevices(){
@@ -54,8 +54,8 @@ function trustedDevices(){
 }
 async function deviceInventory(id,job){
  const device=trustedDevices()[id];if(!device?.connection)throw Error('Guest control is not configured for '+id);
- const input={action:job?.action==='maintenance'?'maintenance':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
-  ...(job?.action==='maintenance'?{jobId:job.id}:{}),
+ const input={action:job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
+  ...(['maintenance','maintenance-status'].includes(job?.action)?{jobId:job.id}:{}),
   ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
   ...(job?.action==='rollback'?{generationId:job.generationId,expectedActiveGenerationId:job.expectedActiveGenerationId,force:job.force===true}:{})};
  const script='('+control.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
@@ -128,13 +128,31 @@ async function observeDevice(id){
  try{inventory=await deviceInventory(id);}catch(error){reason=observationReason(error);}
  const observation={deviceId:id,checkedAt:Date.now(),status:inventory?'available':reason==='collector-not-configured'?'not-configured':'unavailable',reason};
  if(!inventory&&reason!=='collector-not-configured'){
-  try{const sample=await deviceInventory(id,{action:'metrics'});if(sample.deviceId===id&&sample.computerMetrics)observation.computerMetrics=sample.computerMetrics;}
+  try{const sample=await deviceInventory(id,{action:'metrics'});if(sample.deviceId===id){if(sample.computerMetrics)observation.computerMetrics=sample.computerMetrics;if(sample.health)observation.health=sample.health;}}
   catch{ /* Capacity unavailable never becomes a fabricated runtime inventory. */ }
  }
 
  await api({action:'observe',results:inventory?[inventory]:[],observations:[observation]});
  if(!inventory)console.error('Inventory '+observation.status+' for '+id+' — '+reason);
  return inventory;
+}
+async function observeMaintenance(){
+ const {jobs}=await api({action:'maintenance-pending'});
+ if(!Array.isArray(jobs)||jobs.length>20)throw Error('Invalid pending cleanup list');
+ const devices=trustedDevices();
+ for(const job of jobs){
+  if(!job||typeof job.id!=='string'||! /^[A-Za-z0-9._-]{1,128}$/.test(job.id)||!Array.isArray(job.deviceIds)||job.deviceIds.length>20||new Set(job.deviceIds).size!==job.deviceIds.length||job.deviceIds.some(id=>!devices[id]||!job.maintenance?.[id]))throw Error('Invalid pending cleanup binding');
+  const outcomes=await Promise.allSettled(job.deviceIds.map(id=>deviceInventory(id,{action:'maintenance-status',id:job.id})));
+  const completions=[];
+  for(let i=0;i<outcomes.length;i++){
+   const outcome=outcomes[i],receipt=job.maintenance[job.deviceIds[i]];
+   if(outcome.status==='rejected'){console.error('Cleanup completion unavailable for '+job.deviceIds[i]);continue;}
+   const result=outcome.value;
+   if(result.deviceId!==job.deviceIds[i]||result.taskId!==receipt.taskId||result.runId!==receipt.runId)throw Error('Cleanup completion does not match its launch receipt');
+   completions.push(result);
+  }
+  if(completions.length)await api({action:'maintenance-observe',jobId:job.id,completions});
+ }
 }
 function git(args){return execFileSync('git',args,{cwd:config.repo,encoding:'utf8',maxBuffer:2000000}).trim();}
 async function candidate(job){
@@ -152,6 +170,18 @@ async function candidate(job){
  const receipt=path.join(payload,'receipt.json');
  if(job.action!=='build'&&(!fs.existsSync(receipt)||crypto.createHash('sha256').update(fs.readFileSync(receipt)).digest('hex')!==job.receiptDigest))throw Error('Candidate receipt mismatch');
  return {source,payload,receipt};
+}
+async function admittedArchive(job,platform){
+ const directory=path.join(config.stateDirectory,'admitted-releases',job.releaseId,platform);
+ const filename=path.join(directory,'receipt.json');
+ if(!fs.existsSync(filename))throw Error('Standard '+platform+' release archive is not admitted; prepare it before deploying');
+ const r=JSON.parse(fs.readFileSync(filename,'utf8'));
+ const keys=['version','platform','source','parentReceiptDigest','archive','sha256','admission','createdAt'];
+ if(!r||typeof r!=='object'||Object.keys(r).length!==keys.length||Object.keys(r).some(k=>!keys.includes(k))||r.version!==1||r.platform!==platform||r.source!==job.sha||r.parentReceiptDigest!==job.receiptDigest||r.archive!==path.join(directory,'release.zip')||! /^[a-f0-9]{64}$/.test(r.sha256)||r.admission!==(platform==='mac'?'notarized':'authenticode')||!Number.isSafeInteger(r.createdAt))throw Error('Admitted release receipt mismatch');
+ const stat=fs.lstatSync(r.archive);if(!stat.isFile()||stat.isSymbolicLink()||stat.size<1||stat.size>8*1024**3)throw Error('Invalid admitted archive');
+ const hash=crypto.createHash('sha256');for await(const bytes of fs.createReadStream(r.archive))hash.update(bytes);
+ if(hash.digest('hex')!==r.sha256)throw Error('Admitted archive checksum mismatch');
+ return r;
 }
 function runnerOperationState(targetJobId,targetAction){
  try{
@@ -239,7 +269,13 @@ async function execute(job){
     build={receiptDigest:crypto.createHash('sha256').update(fs.readFileSync(c.receipt)).digest('hex'),packages:packages.map(name=>({name,sourceDigest:git(['rev-parse',job.sha+':packages/'+name])})),modes:Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(c.receipt,'utf8')).payloads).map(([platform,p])=>[platform,p.mode]))};
     fs.writeFileSync(baselinePath,job.sha);
    }else{
-    for(const id of job.deviceIds){await authorize();await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-deploy-'+job.id,'--wait-ms','7200000','--',process.execPath,...args,'--pipeline-reuse-payload','--managed-device',id],{cwd:c.source,env});results.push(await deviceInventory(id));}
+    // Validate every target's admitted archive before the first installation.
+    const archives=Object.fromEntries(await Promise.all([...new Set(job.deviceIds.map(id=>registered[id].platform))].map(async platform=>[platform,await admittedArchive(job,platform)])));
+    for(const id of job.deviceIds){
+     await authorize();const platform=registered[id].platform,archive=archives[platform];
+     const releaseArgs=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--no-pull','--managed-release-archive',archive.archive,'--managed-release-sha256',archive.sha256,'--managed-release-source',job.sha,'--os',platform,'--managed-device',id];
+     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-deploy-'+job.id,'--wait-ms','240000','--',process.execPath,...releaseArgs],{cwd:c.source,env});results.push(await deviceInventory(id));
+    }
    }
   }else for(const id of job.deviceIds){await authorize();results.push(await deviceInventory(id,job));}
   if (results.length) {
@@ -273,6 +309,7 @@ async function execute(job){
       // Independent bounded probes prevent a slow device from aging every other card.
       const outcomes=await Promise.allSettled(Object.keys(trustedDevices()).map(observeDevice));
       for(const outcome of outcomes)if(outcome.status==='rejected')console.error('Inventory publication unavailable');
+      await observeMaintenance().catch(error=>console.error('Cleanup completion observation unavailable'+(error.status?' ('+error.status+')':'')));
       nextObservation=Date.now()+30000;
     }
     if(!watching){const {job}=await api({action:listeningBuilds?'claim-build':'claim'});if(job)await execute(job).catch(error=>console.error(error.message));}
