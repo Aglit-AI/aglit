@@ -6,6 +6,7 @@ import { UnmanagedEmployeeSetup } from '../../../../shared-ui/src/components/Unm
 import { getApiBaseUrl } from '../../config/api';
 import { getCustomerSetupBridge, type CustomerSetupState } from './customerSetupBridge';
 import { mapUnmanagedDraftToLocalGuestInput } from './local-guest-ui-contract';
+import { CustomerVmSetup } from './CustomerVmSetup';
 import { readLocalHostShellMetadata } from './localHostShellMetadata';
 
 export function LocalEmployeeSetupPage({ ownerEmail }: { ownerEmail: string }) {
@@ -107,6 +108,10 @@ export function LocalEmployeeSetupPage({ ownerEmail }: { ownerEmail: string }) {
           }
         }}
       />
+      {authorized && state && bridge && (
+        <CustomerVmSetup state={state} bridge={bridge} ownerEmail={ownerEmail}
+          onState={setState} busy={busy} onBusy={setBusy} />
+      )}
       <p role="status" className="mx-auto max-w-3xl px-4 pb-4 text-sm text-neutral-600">{status}</p>
       {error && <p role="alert" className="mx-auto max-w-3xl px-4 pb-8 text-sm text-red-700">{error}</p>}
     </>

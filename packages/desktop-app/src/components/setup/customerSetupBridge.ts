@@ -6,13 +6,24 @@ export type CustomerSetupState = {
   configurationAvailable: boolean;
   accounts: UnmanagedProviderAccount[];
   setup: unknown | null;
-  vm: { state: string; vmId?: string; error?: string };
+  vm: {
+    state: 'new' | 'creating' | 'setup' | 'enrolled';
+    vmId?: string;
+    phase?: string;
+    downloadedBytes?: number;
+    runtime?: { state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; error?: string };
+  };
 };
 
 export type CustomerSetupBridge = {
   getState(): Promise<CustomerSetupState>;
   saveConfiguration(input: components['schemas']['LocalGuestSetupInput']): Promise<unknown>;
   connectProvider(input: { provider: 'codex' }): Promise<unknown>;
+  createVm(): Promise<unknown>;
+  getVmInstructions(): Promise<{ publicKey: string; command: string; instructions: string }>;
+  enrollVm(input: { sshUser: string }): Promise<unknown>;
+  activateVm(): Promise<unknown>;
+  stopVm(): Promise<unknown>;
 };
 
 export function getCustomerSetupBridge(): CustomerSetupBridge | null {
