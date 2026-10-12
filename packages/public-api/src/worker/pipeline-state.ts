@@ -4,7 +4,7 @@ import { PipelinePolicies, parseControl, PipelinePolicyConflict } from './pipeli
 import { pipelineFlows } from './pipeline-catalog';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import { pipelineTargets } from './pipeline-targets';
-import { parseInventory, parseObservation, strictObject, idPattern, type PipelineCommand, type PipelineInventory, type PipelineJob } from './pipeline-contract';
+import { parseInventory, parseObservation, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineJob } from './pipeline-contract';
 export type PipelineEnv = {
   PIPELINE_STATE?: import('@cloudflare/workers-types').DurableObjectNamespace;
   PIPELINE_INGRESS_TOKEN?: string; PIPELINE_GITHUB_TOKEN?: string; PIPELINE_RUNNER_TOKEN?: string; PIPELINE_BUILD_TOKEN?: string;
@@ -59,7 +59,7 @@ export class PipelineState {
         const target=this.read(command.targetJobId);
         if(!target||target.state!=='uncertain'||target.updatedAt!==command.expectedUpdatedAt||(target.leaseExpiresAt??0)>=Date.now()||!['build','canary','promote','rollback','permission-reset'].includes(target.action))throw new Conflict('Refresh the exact expired device command before reconciling');
         if(this.active().some(j=>j.action==='reconcile'&&j.targetJobId===target.id))throw new Conflict('Reconciliation already owns this command');
-        const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:target.action==='build'?[]:[...target.deviceIds],reconciliationTargetAction:target.action as NonNullable<PipelineJob['reconciliationTargetAction']>,sha:target.sha,createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
+        const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:target.action==='build'?[]:pipelineOwnedDeviceIds(target),reconciliationTargetAction:target.action as NonNullable<PipelineJob['reconciliationTargetAction']>,sha:target.sha,createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
         this.save(job);return {job,created:true};
       }
       const teams = pipelineTargets();
@@ -104,7 +104,7 @@ export class PipelineState {
       const active = this.active();
       for (const other of active) {
         if (['inventory','sanity','reconcile'].includes(other.action)) continue;
-        if (!other.deviceIds.some(id => deviceIds.includes(id))) continue;
+        if (!pipelineOwnedDeviceIds(other).some(id => deviceIds.includes(id))) continue;
         if (['inventory','sanity'].includes(command.action)) continue;
         if (command.action === 'rollback' && other.state === 'queued') { other.state = 'cancelled'; this.save(other); continue; }
         if (command.action === 'build' && other.action === 'build' && other.state === 'uncertain') throw new Conflict('Reconcile the unconfirmed GitHub build before requesting another');
@@ -214,13 +214,29 @@ export class PipelineState {
         const results=body.results.map(parseInventory);
         if(new Set(results.map(r=>r.deviceId)).size!==results.length||results.some(r=>!job.deviceIds.includes(r.deviceId)))throw Error('Unexpected reconciliation device');
         return this.ctx.storage.transactionSync(()=>{
-          const target=this.read(job.targetJobId!);
-          if(!target||target.state!=='uncertain'||target.updatedAt!==job.expectedUpdatedAt||(target.leaseExpiresAt??0)>=Date.now())throw new Conflict('Stale command ownership changed; evidence was not applied');
-          if(target.action!=='build'&&this.active().some(j=>j.id!==job.id&&j.id!==target.id&&!['build','inventory','sanity','reconcile'].includes(j.action)&&j.deviceIds.some(id=>target.deviceIds.includes(id))))throw new Conflict('Another command owns these devices');
+          const originalTarget=this.read(job.targetJobId!);
+          if(!originalTarget||originalTarget.state!=='uncertain'||originalTarget.updatedAt!==job.expectedUpdatedAt||(originalTarget.leaseExpiresAt??0)>=Date.now())throw new Conflict('Stale command ownership changed; evidence was not applied');
+          let target:PipelineJob=originalTarget;
+          if(target.action!=='build'&&this.active().some(j=>j.id!==job.id&&j.id!==target.id&&!['build','inventory','sanity','reconcile'].includes(j.action)&&pipelineOwnedDeviceIds(j).some(id=>pipelineOwnedDeviceIds(target).includes(id))))throw new Conflict('Another command owns these devices');
           const parsedReceipt=parseReconciliation(body.reconciliation,target,results);const receipt={...parsedReceipt,outcome:reconciliationOutcome(target,parsedReceipt,results)};
           job.reconciliation=receipt;job.results=Object.fromEntries(results.map(r=>[r.deviceId,r]));job.state='succeeded';
           for(const r of results){if((this.inventory(r.deviceId)?.observedAt??0)<=r.observedAt)this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data',r.deviceId,JSON.stringify(r));}
-          if(['succeeded','failed'].includes(receipt.outcome)){target.state=receipt.outcome as 'succeeded'|'failed';target.results=job.results;target.reconciliation=receipt;target.error=receipt.outcome==='failed'?(target.action==='build'?'Reconciled: interrupted build has no running process; request a new candidate build':'Reconciled: quiescent devices do not serve the requested outcome'):undefined;this.save(target);}
+          if(target.action==='build' && receipt.outcome==='failed'){
+            target.state='failed';target.reconciliation=receipt;target.error='Reconciled: interrupted build has no running process; request a new candidate build';this.save(target);
+          }else if(['canary','promote','rollback'].includes(target.action)){
+            const released=receipt.runnerState==='idle'?receipt.devices.filter(d=>d.operationState==='idle'&&results.some(r=>r.deviceId===d.deviceId&&r.untrackedRuntimeCount===0)).map(d=>d.deviceId):[];
+            if(released.length){
+              target={...target,reconciledDeviceIds:[...new Set([...(target.reconciledDeviceIds||[]),...released])]};
+              target.results={...target.results,...job.results};target.reconciliation=receipt;
+              if(target.deviceIds.every(id=>target.reconciledDeviceIds!.includes(id))){
+                const allResults=target.deviceIds.map(id=>target.results![id]);
+                const completeTarget={...target,state:'uncertain' as const,reconciledDeviceIds:[]};
+                const outcome=reconciliationOutcome(completeTarget,{...receipt,devices:target.deviceIds.map(deviceId=>({deviceId,operationState:'idle' as const,reason:'verified' as const}))},allResults);
+                target.state=outcome==='succeeded'?'succeeded':'failed';target.error=outcome==='succeeded'?undefined:'Reconciled: quiescent devices did not all serve the requested outcome';
+              }
+              this.save(target);
+            }
+          }
           this.save(job);return Response.json({job,reconciliation:receipt,ownershipRetained:target.state==='uncertain'});
         });
       }

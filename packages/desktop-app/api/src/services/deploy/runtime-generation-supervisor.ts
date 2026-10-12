@@ -6074,7 +6074,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             preparedCandidateLifecycleVersion: 1,
             servingDeploymentCompletionVersion: 1,
             pipelineRollbackVersion: 1,
-            runtimeInventoryVersion: 1,
+            runtimeInventoryVersion: 2,
             controllerServiceAdoptionVersion: 1,
             preservesPublisherOnPromotion: true,
           },
