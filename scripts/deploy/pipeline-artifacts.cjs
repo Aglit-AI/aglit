@@ -43,7 +43,8 @@ function readCandidate(directory, sha, platforms) {
     const payload=receipt.payloads[platform];
     if(!payload||!['fast-patch','full'].includes(payload.mode)||
        !path.resolve(payload.sourceApp).startsWith(path.resolve(directory)+path.sep)||
-       !Array.isArray(payload.extraArgs)||payload.extraArgs.some(arg=>!['--no-sign'].includes(arg))||
+       !Array.isArray(payload.extraArgs)||payload.extraArgs.some(arg=>!['--no-sign','--unpacked-runtime-only'].includes(arg))||
+       (payload.extraArgs.includes('--unpacked-runtime-only')&&payload.mode!=='fast-patch')||
        digestPath(payload.sourceApp)!==payload.digest)throw Error('Candidate artifact mismatch: '+platform);
     result[platform]={sourceApp:payload.sourceApp,mode:payload.mode,extraArgs:payload.extraArgs};
   }
