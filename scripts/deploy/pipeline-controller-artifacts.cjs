@@ -70,10 +70,9 @@ function assembleControllerRevision(options){
  for(const record of after.files){
   if(typeof record.path!=='string'||path.isAbsolute(record.path)||record.path.split('/').some(p=>p==='..'||p===''))throw Error('Invalid controller artifact record');
   const artifact=path.join(assembled.root,record.path);
-  if(fs.existsSync(artifact)){
-   const actual=fs.readFileSync(artifact);
-   if(sha(actual)!==record.sha256||actual.length!==record.bytes)throw Error('Signing changed a retained runtime artifact');
-  }
+  if(!fs.existsSync(artifact))throw Error('Controller manifest artifact is missing');
+  const actual=fs.readFileSync(artifact);
+  if(sha(actual)!==record.sha256||actual.length!==record.bytes)throw Error('Signing changed a retained runtime artifact');
  }
  if(runtimeRecord(app).info.fingerprint!==after.fingerprint)throw Error('Signing changed controller manifest identity');
  // Installation remains the baseline application, with separately declared controller provenance.
