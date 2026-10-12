@@ -79,7 +79,7 @@ async function deviceInventory(id,job){
   if(!/^[A-Za-z0-9._-]+$/.test(device.connection.vmName))throw Error('Invalid registered VM name');
   const innerCompressed=require('node:zlib').gzipSync(Buffer.from(script,'utf8')).toString('base64');
   const transportEncoded=Buffer.from("eval(require('node:zlib').gunzipSync(Buffer.from('"+innerCompressed+"','base64')).toString())").toString('base64');
-  const hostScript='& { '+probe+' } -VmName '+"'"+device.connection.vmName+"' -GuestUser 'User' -PipelineControlBase64 '"+transportEncoded+"'";
+  const hostScript='& { '+probe+' } -VmName '+"'"+device.connection.vmName+"' -GuestUser 'User' -ManagedInstallConfigPath (Join-Path $env:USERPROFILE 'managed-install-config.json') -ExpectedDeviceId '"+id+"' -PipelineControlBase64 '"+transportEncoded+"'";
   const compressed=require('node:zlib').gzipSync(Buffer.from(hostScript,'utf8')).toString('base64');
   const unpack="$m=New-Object IO.MemoryStream(,[Convert]::FromBase64String('"+compressed+"'));$g=New-Object IO.Compression.GZipStream($m,[IO.Compression.CompressionMode]::Decompress);$r=New-Object IO.StreamReader($g);Invoke-Expression $r.ReadToEnd()";
   command='powershell.exe -NoProfile -NonInteractive -Command '+String.fromCharCode(34)+unpack+String.fromCharCode(34);
@@ -106,7 +106,9 @@ raise SystemExit(subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHost
  const destination=(device.connection.sshUser?device.connection.sshUser+'@':'')+(['tart','hyper-v'].includes(device.connection.transport)?device.connection.physicalHost:device.connection.guestDns);
  if(!/^[A-Za-z0-9@._-]+$/.test(destination)||destination.startsWith('-'))throw Error('Invalid SSH destination');
  const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,timeout:['rollback','maintenance'].includes(input.action)?240000:45000});
- const result=JSON.parse(text);if(result.deviceId!==id)throw Error('Device result mismatch');return result;
+ if(!text.trim())throw Error('Guest transport returned no control result');
+ let result;try{result=JSON.parse(text);}catch{throw Error('Guest transport returned an invalid control result');}
+ if(result.deviceId!==id)throw Error('Device result mismatch');return result;
 }
 function observationReason(error){
  const message=String(error.message||'');
