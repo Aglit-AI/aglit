@@ -12042,8 +12042,23 @@ async function main() {
       }
 
       if (buildOnly) {
-        if (pipelineCandidateDir) require('../../../scripts/deploy/pipeline-artifacts.cjs').writeCandidate(
-          pipelineCandidateDir, normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION) || getCurrentCommitSha(), payloadsByPlatform);
+        if (pipelineCandidateDir) {
+          // A sealed Mac bundle must arrive intact. Overlaying its runtime onto
+          // another generation leaves baseline-dependent files under its seal.
+          const candidatePayloads = { ...payloadsByPlatform };
+          if (candidatePayloads.mac) {
+            if (candidatePayloads.mac.signedForStableTcc !== true) {
+              throw new Error('Pipeline Mac candidate requires a signed complete bundle');
+            }
+            candidatePayloads.mac = {
+              ...candidatePayloads.mac,
+              mode: 'full',
+              extraArgs: ['--no-sign'],
+            };
+          }
+          require('../../../scripts/deploy/pipeline-artifacts.cjs').writeCandidate(
+            pipelineCandidateDir, normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION) || getCurrentCommitSha(), candidatePayloads);
+        }
         const buildPaths = Object.entries(payloadsByPlatform)
           .map(([platform, payload]) => `${platform}: ${payload.sourceApp}`)
           .join(', ');
