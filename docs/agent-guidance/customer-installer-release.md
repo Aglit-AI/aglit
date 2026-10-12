@@ -353,3 +353,36 @@ profile remains preserved. The registry change selects this VM on the same Joe
 DNS and device ID without changing keys or access fields. Runtime adoption,
 installer activation, model/browser/capture acceptance and reboot continuity are
 still required. Automatic VM startup remains disabled until acceptance.
+
+## October 11 final package and credential checks
+
+The final runtime source is `662f1bac15ec2a28de25daf4679e36e9dba29f89`.
+Mac build `4fce65b0e0cd` completed Developer ID signing and Apple notarization.
+The standard Mac ZIP SHA-256 is
+`454ba4aa6432ab6b4475b88db3be595b817c790b7565e6563dafc113fec7fcaa`;
+the DMG SHA-256 is
+`865586eea0f3886c775fd4c54ce6fcbe216c09899baf806679d343086b0bb4ac`.
+Windows build `a8a554560399` completed packaging. Its standard ZIP SHA-256 is
+`e452620b714d44ba235bf9f7d04a4685d6819c22181687c014472e61da1c291b`;
+the NSIS EXE SHA-256 is
+`9a07ec4720ae16802430082da6b85690e2b3cff4f467fee8d40c2351daeb33de`.
+Windows remains explicitly unsigned; this does not admit invalid signatures.
+The Windows ZIP transfer to the trusted Mac builder verified its exact hash and size.
+
+The Windows installer now preserves the existing account password and stores the
+Winlogon automatic-logon password in its documented LSA secret. It removes and
+checks absence of the plaintext Winlogon registry value and no longer passes the
+password to `net.exe`. Native PowerShell parsing and C# compilation passed on
+Joe's original host; the same code compiled and stored the secret successfully
+in `Joe-Windows-VM`, with the plaintext value absent. Privileged administrators
+can access LSA secrets; this is protected credential storage, not protection
+against a compromised administrator. Guest reboot continuity remains a separate gate.
+
+Managed Mac/Windows installation requires an explicit standard release archive,
+hash, source and named device. Source/delta install commands fail before build,
+publish or device effects. Linux rollout and public-API maintenance retain their
+existing routes. Installer packaging is separate from device installation.
+
+The final Miki rollout began as `deploy-20261011-181909`; Joe's rollout is queued
+behind the same deploy lock. These are in-progress attempts, not acceptance proof.
+No public download or fleet-wide publication has occurred.

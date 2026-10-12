@@ -11570,6 +11570,11 @@ async function main() {
       : [];
   const managedOsIndex = args.indexOf('--os');
   const managedOs = managedOsIndex >= 0 ? normalizeOptionalString(args[managedOsIndex + 1]) : null;
+  // Mac/Windows device installation consumes the public release artifact. Keep
+  // source builds and public-API maintenance separate from device installation.
+  if (managedRollout && !managedPublicApiOnly && !buildOnly && managedOs !== 'linux') {
+    throw new Error('Managed Mac/Windows installation requires --managed-release-archive, --managed-release-sha256, --managed-release-source, --os and explicit --managed-device targets. Managed-only source/delta installation is retired.');
+  }
   const forceRebuildManaged = args.includes('--force-rebuild-managed');
   const managedUnpackedRuntimeOnly = args.includes('--managed-unpacked-runtime-only');
   const reuseManagedFastPayload = args.includes('--reuse-managed-fast-payload');
