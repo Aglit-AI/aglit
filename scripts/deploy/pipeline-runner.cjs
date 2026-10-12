@@ -68,6 +68,10 @@ async function deviceInventory(id,job){
   if(!/^\/[A-Za-z0-9/._ -]+$/.test(exe))throw Error('Invalid guest node executable');
   const quote=s=>"'"+s.replace(/'/g,"'\\''")+"'";command=quote(exe)+' -e '+quote(evalScript);
  }
+ if(device.connection.transport==='local'){
+  if(id!=='6274c588cc041450'||device.platform!=='mac'||device.connection.guestDns!=='agle.tailnet.ts.net')throw Error('Local control is restricted to the registered Agle guest');
+  const result=await control(input);if(result.deviceId!==id)throw Error('Device result mismatch');return result;
+ }
  if(device.connection.transport==='hyper-v'){
   const probe=fs.readFileSync(path.join(config.repo,'scripts/deploy/probe-managed-windows-guest.ps1'),'utf8').split('if ($CandidateReadiness)')[0];
   if(!probe.includes('$PipelineControlBase64'))throw Error('Hyper-V pipeline transport unavailable');
