@@ -68,7 +68,6 @@ import { withTaskLifecycleActor } from '../services/chat/task-lifecycle-context'
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { SessionTodoService } from '../services/chat/session-todo-service';
-import { BrowserService } from '../services/core/browser/browser-automation-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -284,7 +283,6 @@ export interface ChatsRouterDependencies {
   liveStreamStateService?: StreamStateRepository;
   liveStreamControllerService?: LiveStreamControllerService;
   storageManager?: FileStorageManager;
-  browserService?: BrowserService;
   desktopService?: DesktopService;
   terminalService?: TerminalService;
   toolsProviderService?: any;
@@ -380,22 +378,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     ...config,
     prefix: 'chats',
   });
-
-  let browserService = deps.browserService;
-  if (!browserService) {
-    try {
-      browserService = container.resolve<BrowserService>('BrowserService');
-    } catch (error) {
-      try {
-        browserService = container.resolve(BrowserService);
-      } catch {
-        browserService = undefined;
-        console.warn(
-          '⚠️ [ChatsRouter] BrowserService not available; screencast streaming disabled.'
-        );
-      }
-    }
-  }
 
   let terminalService = deps.terminalService;
   if (!terminalService) {
@@ -540,7 +522,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       storageManager,
       toolApprovalService,
       toolsProviderService,
-      browserService,
       desktopService,
       terminalService,
       desktopCapturerService,

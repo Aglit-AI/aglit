@@ -2,6 +2,7 @@ import { type ToolExecutionRecord, createToolPresentation } from '@aglit-ai/type
 import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
+import type { BrowserWindow } from 'electron';
 
 import { resolveDesktopDistDir } from '../../utils/dist-path-resolver';
 import { getNonImagePreviewLines } from '../tool/first-party-providers/terminal/terminal-proof-image-service';
@@ -24,11 +25,10 @@ export type ToolPreviewCaptureInput = {
   sourceImage?: string;
 };
 
-let captureBrowser: Promise<import('playwright').Browser> | null = null;
-let captureIdleTimer: ReturnType<typeof setTimeout> | null = null;
+const activeCaptureWindows = new Set<BrowserWindow>();
 
-// Cold Chromium startup, page load, and screenshot capture on a managed VM can
-// exceed the Chrome launch and page-load budgets while other tools are busy.
+// Component page load and screenshot capture on a managed VM can
+// exceed a short page-load budget while other tools are busy.
 // Wait for the real preview instead of sending a text-only approval.
 export const APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS = 60_000;
 
@@ -55,144 +55,96 @@ export async function captureApprovalNotificationWithDeadline<T>(
 }
 
 export async function closeApprovalNotificationCaptureBrowser(): Promise<void> {
-  if (captureIdleTimer) clearTimeout(captureIdleTimer);
-  captureIdleTimer = null;
-  const pendingBrowser = captureBrowser;
-  captureBrowser = null;
-  if (pendingBrowser) await pendingBrowser.then(browser => browser.close()).catch(() => {});
+  for (const window of activeCaptureWindows) if (!window.isDestroyed()) window.destroy();
+  activeCaptureWindows.clear();
 }
 
-const acquireCaptureBrowser = async (attempt = 0): Promise<import('playwright').Browser> => {
-  if (captureIdleTimer) clearTimeout(captureIdleTimer);
-  captureIdleTimer = null;
-  if (!captureBrowser) {
-    captureBrowser = import('playwright')
-      .then(async ({ chromium }) => {
-        // Managed VMs can omit Playwright's browser cache while retaining system Chrome.
-        // Skip the guaranteed failing bundled launch instead of spending the capture budget on it.
-        const bundledChromium = chromium.executablePath();
-        if (fs.existsSync(bundledChromium)) {
-          try {
-            return await chromium.launch({ headless: true, timeout: 20_000 });
-          } catch (error) {
-            console.warn(
-              '[tool-preview-capture] Bundled Chromium launch failed; trying Chrome:',
-              error instanceof Error ? error.message : error
-            );
-          }
-        }
-        return chromium.launch({ channel: 'chrome', headless: true, timeout: 20_000 });
-      })
-      .catch(error => {
-        captureBrowser = null;
-        throw error;
-      });
-  }
-  const browser = await captureBrowser;
-  if (!browser.isConnected()) {
-    captureBrowser = null;
-    if (attempt >= 1) throw new Error('Approval capture browser disconnected');
-    return acquireCaptureBrowser(attempt + 1);
-  }
-  return browser;
-};
+/** Render only the installed shared component. No external browser, runtime API,
+ * network request, user profile or arbitrary local HTML is permitted. */
+let previewQueue: Promise<void> = Promise.resolve();
+let pendingPreviewCaptures = 0;
+async function captureToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<Buffer> {
+  if (pendingPreviewCaptures >= 2) throw new Error('Notification preview queue is full.');
+  pendingPreviewCaptures++;
+  const operation = previewQueue.then(() => renderToolPreviewBuffer(input));
+  previewQueue = operation.then(() => {}, () => {});
+  try { return await operation; } finally { pendingPreviewCaptures--; }
+}
 
-const releaseCaptureBrowser = (): void => {
-  if (captureIdleTimer) clearTimeout(captureIdleTimer);
-  captureIdleTimer = setTimeout(() => {
-    void closeApprovalNotificationCaptureBrowser();
-  }, 15_000);
-  captureIdleTimer.unref?.();
-};
-
-/** The caller owns the returned page's isolated context and must close it. */
-export async function createToolPreviewCapturePage(
-  browser: import('playwright').Browser,
-  input: ToolPreviewCaptureInput
-): Promise<import('playwright').Page> {
-  let context: import('playwright').BrowserContext | null = null;
+async function renderToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<Buffer> {
+  const electron = await import('electron');
+  if (typeof electron.BrowserWindow !== 'function' || !electron.app?.isReady()) {
+    throw new Error('Notification preview requires the running Electron desktop bridge.');
+  }
+  const dist = fs.realpathSync(resolveDesktopDistDir(['preview-capture.html']));
+  if (!fs.existsSync(path.join(dist, 'preview-capture.html'))) throw new Error('Built preview-capture.html is missing');
+  const isolated = electron.session.fromPartition('tool-preview', { cache: false });
+  const origin = 'https://preview.aglit.invalid';
+  isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  isolated.setPermissionCheckHandler(() => false);
+  isolated.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !details.url.startsWith(origin + '/') }));
+  await isolated.protocol.handle('https', async request => {
+    const url = new URL(request.url);
+    const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+    if (url.origin !== origin || !(relative === 'preview-capture.html' || relative.startsWith('assets/'))) return new Response(null, { status: 403 });
+    try {
+      const file = fs.realpathSync(path.resolve(dist, relative));
+      if (!file.startsWith(dist + path.sep)) return new Response(null, { status: 403 });
+      const types: Record<string,string> = { '.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.woff2':'font/woff2', '.woff':'font/woff', '.png':'image/png', '.svg':'image/svg+xml' };
+      return new Response(new Uint8Array(await fs.promises.readFile(file)), { headers: { 'content-type': types[path.extname(file)] ?? 'application/octet-stream' } });
+    } catch { return new Response(null, { status: 404 }); }
+  });
+  let window: BrowserWindow | null = null;
+  let deadline: NodeJS.Timeout | undefined;
   try {
-    const dist = resolveDesktopDistDir(['preview-capture.html']);
-    if (!fs.existsSync(path.join(dist, 'preview-capture.html')))
-      throw new Error('Built preview-capture.html is missing');
-    context = await browser.newContext({
-      viewport: { width: 390, height: 900 },
-      deviceScaleFactor: 2,
-      serviceWorkers: 'block',
-    });
-    await context.route('**/*', async route => {
-      const url = new URL(route.request().url());
-      const relativePath = decodeURIComponent(url.pathname).replace(/^\/+/, '');
-      const candidate = path.resolve(dist, relativePath);
-      // No runtime API, external websites, filesystem escape, or arbitrary file reads.
-      if (
-        url.origin !== new URL('https://preview.aglit.invalid/').origin ||
-        !candidate.startsWith(path.resolve(dist) + path.sep) ||
-        !(relativePath === 'preview-capture.html' || relativePath.startsWith('assets/'))
-      ) {
-        await route.abort();
-        return;
-      }
-      try {
-        const contentType: Record<string, string> = {
-          '.html': 'text/html',
-          '.js': 'text/javascript',
-          '.css': 'text/css',
-          '.woff2': 'font/woff2',
-          '.woff': 'font/woff',
-          '.png': 'image/png',
-          '.svg': 'image/svg+xml',
-        };
-        await route.fulfill({
-          body: await fs.promises.readFile(candidate),
-          contentType: contentType[path.extname(candidate)] || 'application/octet-stream',
-        });
-      } catch {
-        await route.abort();
-      }
-    });
-    const page = await context.newPage();
-    const errors: string[] = [];
-    page.on('pageerror', error => errors.push(error.message));
-    await page.goto('https://preview.aglit.invalid/preview-capture.html', {
-      waitUntil: 'load',
-      timeout: 10_000,
-    });
-    await page.waitForFunction(
-      () => typeof (window as any).__aglitRenderToolPreview === 'function',
-      undefined,
-      { timeout: 6000 }
-    );
-    await page.evaluate(value => (window as any).__aglitRenderToolPreview(value), input);
-    await page.evaluate(async () => {
+  window = new electron.BrowserWindow({ width: 390, height: 900, show: false, useContentSize: true,
+    webPreferences: { partition: 'tool-preview', nodeIntegration: false,
+      contextIsolation: true, sandbox: true, backgroundThrottling: false, webSecurity: true } });
+  activeCaptureWindows.add(window);
+  deadline = setTimeout(() => { if (window && !window.isDestroyed()) window.destroy(); }, 25_000);
+  deadline.unref();
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', (event, url) => { if (url !== origin + '/preview-capture.html') event.preventDefault(); });
+    await window.loadURL(origin + '/preview-capture.html');
+    // Electron needs a loaded render frame before device emulation is enabled.
+    window.webContents.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: {width:390,height:900},
+      viewSize: {width:390,height:900}, deviceScaleFactor: 2, scale: 1 });
+    const inspected = await window.webContents.executeJavaScript(`(async () => {
+      if (typeof window.__aglitRenderToolPreview !== 'function') throw new Error('Shared preview renderer unavailable');
+      await window.__aglitRenderToolPreview(${JSON.stringify(input)});
       await document.fonts.ready;
       await Promise.all(Array.from(document.images).map(image => image.decode().catch(() => {})));
-    });
-    if (errors.length) throw new Error(errors.join('; '));
-    const preview = page.locator('#tool-preview-capture');
-    if (!(await preview.innerText()).trim() && !(await preview.locator('img').count()))
-      throw new Error('Empty tool preview');
+      const preview = document.querySelector('#tool-preview-capture');
+      if (!preview) throw new Error('Shared preview missing');
+      const rect = preview.getBoundingClientRect();
+      return { text: preview.innerText, images: preview.querySelectorAll('img').length,
+        auditedBody: preview.getAttribute('data-audited-response'),
+        rect: {x:Math.floor(rect.x), y:Math.floor(rect.y), width:Math.ceil(rect.width), height:Math.ceil(rect.height)} };
+    })()`);
+    if (!inspected.text?.trim() && !inspected.images) throw new Error('Empty tool preview');
     if (input.phase === 'response' && !input.sourceImage) {
       const result = input.execution.result;
-      const resultText =
-        result && typeof result === 'object' && !Array.isArray(result)
-          ? ((result as Record<string, unknown>).content ??
-            (result as Record<string, unknown>).output)
-          : null;
-      const auditedBody =
-        (await preview.getAttribute('data-audited-response'))?.trim() ||
-        (typeof resultText === 'string'
-          ? resultText.replace(/\u001b\[[0-?]*[ -/]*[@-~]/gu, '').trim()
-          : '');
-      const visibleBody = await preview.innerText();
-      if (!isAuditedToolPreviewBodyVisible(auditedBody, visibleBody)) {
-        throw new Error('Audited result is not visible in the tool preview');
-      }
+      const resultText = result && typeof result === 'object' && !Array.isArray(result)
+        ? ((result as Record<string,unknown>).content ?? (result as Record<string,unknown>).output) : null;
+      const auditedBody = inspected.auditedBody?.trim() || (typeof resultText === 'string' ? resultText.trim() : '');
+      if (!isAuditedToolPreviewBodyVisible(auditedBody, inspected.text)) throw new Error('Audited result is not visible in the tool preview');
     }
-    return page;
-  } catch (error) {
-    await context?.close().catch(() => {});
-    throw error;
+    const rect = inspected.rect;
+    if (![rect.x, rect.y, rect.width, rect.height].every(Number.isSafeInteger) || rect.x < 0 || rect.y < 0 || rect.width <= 0 || rect.width > 390 || rect.height <= 0 || rect.height > 6000) throw new Error('Invalid preview capture bounds');
+    const height = Math.max(900, rect.y + rect.height);
+    window.setContentSize(390, height);
+    window.webContents.enableDeviceEmulation({ screenPosition:'desktop',screenSize:{width:390,height},
+      viewSize:{width:390,height},deviceScaleFactor:2,scale:1 });
+    await window.webContents.executeJavaScript('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    const image = await window.webContents.capturePage(rect, { stayHidden: true });
+    if (image.isEmpty()) throw new Error('Preview capture returned no image');
+    return image.toPNG();
+  } finally {
+    if (deadline) clearTimeout(deadline);
+    if (window) { activeCaptureWindows.delete(window); if (!window.isDestroyed()) window.destroy(); }
+    isolated.protocol.unhandle('https');
+    isolated.webRequest.onBeforeRequest(null);
+    await isolated.clearStorageData();
   }
 }
 
@@ -202,15 +154,10 @@ export async function captureToolPreviewImage(
   outputPath: string,
   notificationImagePath?: string
 ): Promise<boolean> {
-  let browser: import('playwright').Browser | null = null;
-  let page: import('playwright').Page | null = null;
   try {
-    browser = await acquireCaptureBrowser();
-    page = await createToolPreviewCapturePage(browser, input);
+    const preview = await captureToolPreviewBuffer(input);
     await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
-    await page
-      .locator('#tool-preview-capture')
-      .screenshot({ path: outputPath, animations: 'disabled', timeout: 8000 });
+    await fs.promises.writeFile(outputPath, preview);
     if (notificationImagePath) {
       try {
         // Keep the same rendered preview and colors in the notification. iOS
@@ -245,12 +192,6 @@ export async function captureToolPreviewImage(
   } catch (error) {
     console.warn('[tool-preview-capture] Failed:', error instanceof Error ? error.message : error);
     return false;
-  } finally {
-    await page
-      ?.context()
-      .close()
-      .catch(() => {});
-    if (browser?.isConnected()) releaseCaptureBrowser();
   }
 }
 
@@ -475,7 +416,7 @@ export async function createTodoNotificationPreview(
   }
 }
 
-/** A capture can finish writing its PNG while Chromium teardown is still pending. */
+/** A capture can finish writing its PNG while renderer teardown is still pending. */
 export async function captureTodoNotificationPreviewWithDeadline(
   input: TodoNotificationPreviewInput,
   timeoutMs = APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS,

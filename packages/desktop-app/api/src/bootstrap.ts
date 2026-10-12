@@ -30,8 +30,6 @@ import { TerminalProfileService } from './services/profile/terminal-profile-serv
 import { DesktopAppProfileService } from './services/profile/desktop-app-profile-service';
 import { SystemSettingsService } from './services/system-settings-service';
 import { DesktopService } from './services/core/desktop-automation-service';
-import { BrowserService } from './services/core/browser/browser-automation-service';
-import { ChromeExtensionService } from './services/core/browser/chrome-extension-service';
 import { WindowRecordingService } from './services/core/window';
 import { TerminalService } from './services/core/terminal/terminal-automation-service';
 import { ContainerBackendManager } from './services/core/container-service';
@@ -106,8 +104,6 @@ export interface BootstrapResult {
   remoteAccessService: RemoteAccessService;
   oauthManager: OAuthManager;
   terminalService: TerminalService;
-  browserService: BrowserService;
-  chromeExtensionService: ChromeExtensionService;
   desktopService: DesktopService;
   liveStreamControllerService: LiveStreamControllerService;
   chatHistoryService: ChatHistoryService;
@@ -195,10 +191,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('DesktopService', desktopService);
   container.registerInstance(DesktopService, desktopService);
 
-  const browserService = container.resolve<BrowserService>(BrowserService);
-  container.registerInstance('BrowserService', browserService);
-  const chromeExtensionService = container.resolve<ChromeExtensionService>(ChromeExtensionService);
-  container.registerInstance('ChromeExtensionService', chromeExtensionService);
 
   const desktopAppProfileService =
     container.resolve<DesktopAppProfileService>(DesktopAppProfileService);
@@ -586,8 +578,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     remoteAccessService,
     oauthManager,
     terminalService,
-    browserService,
-    chromeExtensionService,
     desktopService,
     liveStreamControllerService,
     chatHistoryService,

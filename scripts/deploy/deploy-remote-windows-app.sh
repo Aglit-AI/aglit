@@ -43,7 +43,7 @@ REMOTE_HOST_SSH_SCRIPT="$ROOT_DIR/scripts/deploy/ensure-managed-windows-host-ssh
 HOST_ID=""
 TARGET_DEVICE_ID=""
 SOURCE_APP="$ROOT_DIR/release/win-unpacked/resources"
-CHROME_EXTENSION_SOURCE="$ROOT_DIR/packages/chrome-extension"
+CHROME_EXTENSION_SOURCE=""
 REPAIR_PACKAGE_ARCHIVE=""
 HOST_STAGING_PATH="${AGLIT_MANAGED_WINDOWS_HOST_STAGING_PATH:-}"
 HOST_CHROME_EXTENSION_PATH=""
@@ -650,21 +650,7 @@ fi
 CODEX_PROXY_WRAPPER_PS1_BASE64="$(base64 < "$ROOT_DIR/scripts/tools/codex-proxy-wrapper.ps1" | tr -d '\n')"
 CODEX_SIGNED_PROXY_JS_BASE64="$(base64 < "$ROOT_DIR/scripts/tools/aglit-codex-signed-proxy.js" | tr -d '\n')"
 
-CHROME_EXTENSION_STAGE="$(mktemp -d)"
-trap 'rm -rf "$CHROME_EXTENSION_STAGE"' EXIT
-if [[ -n "$SHARED_INSTALLER_SHA256" ]]; then
-  # Preserve the released bytes/version; the checkout may be newer than the app.
-  CHROME_EXTENSION_SOURCE="$SOURCE_APP/resources/chrome-extension"
-else
-  node "$ROOT_DIR/scripts/deploy/managed-chrome-extension-version.cjs" "$ROOT_DIR" "$CHROME_EXTENSION_STAGE/chrome-extension"
-  CHROME_EXTENSION_SOURCE="$CHROME_EXTENSION_STAGE/chrome-extension"
-fi
-CHROME_EXTENSION_MANIFEST="$CHROME_EXTENSION_SOURCE/manifest.json"
-if [[ ! -f "$CHROME_EXTENSION_MANIFEST" ]]; then
-  echo "Canonical Chrome extension manifest is missing: $CHROME_EXTENSION_MANIFEST" >&2
-  exit 1
-fi
-EXPECTED_CHROME_EXTENSION_VERSION="$(node -e 'const manifest=require(process.argv[1]); if (!manifest.version) process.exit(1); process.stdout.write(manifest.version)' "$CHROME_EXTENSION_MANIFEST")"
+EXPECTED_CHROME_EXTENSION_VERSION="retired"
 
 if [[ -z "$HOST_STAGING_PATH" ]]; then
   source_app_leaf="$(basename "$SOURCE_APP")"
@@ -819,7 +805,6 @@ HOST_INSTALL_EXIT_PATH="${REMOTE_HOME_WINDOWS}\\managed-install-${RUN_ID}.exitco
 LOCAL_CONFIG_PATH="$(mktemp)"
 cleanup_install_config() {
   rm -f "$LOCAL_CONFIG_PATH"
-  rm -rf "$CHROME_EXTENSION_STAGE"
   if [[ "${HOST_CONFIG_UPLOADED:-0}" == "1" ]]; then
     "${SSH_CMD[@]}" "powershell -NoProfile -Command \"Remove-Item -LiteralPath $(powershell_single_quote "$HOST_CONFIG_PATH") -Force -ErrorAction SilentlyContinue\"" >/dev/null 2>&1 || true
   fi
@@ -1026,9 +1011,6 @@ else
     run_timed "upload-artifact-file" run_scp "$SOURCE_APP" "${SSH_HOST}:${HOST_STAGING_SCP_PATH}"
   fi
 fi
-echo "Uploading canonical Chrome extension ${EXPECTED_CHROME_EXTENSION_VERSION} to ${SSH_HOST}:${HOST_CHROME_EXTENSION_PATH}"
-run_timed "reset-host-chrome-extension" run_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_CHROME_EXTENSION_PATH//\\/\\\\}') { Remove-Item -LiteralPath '${HOST_CHROME_EXTENSION_PATH//\\/\\\\}' -Recurse -Force }\""
-run_timed "upload-canonical-chrome-extension" run_scp -r "$CHROME_EXTENSION_SOURCE" "${SSH_HOST}:${HOST_CHROME_EXTENSION_SCP_PATH}"
 if [[ "$REPAIR_PACKAGE_REQUIRED" == "1" ]]; then
   echo "Uploading Windows root package repair archive to ${SSH_HOST}:${HOST_REPAIR_PACKAGE_PATH}"
   run_timed "upload-repair-package-archive" run_scp "$REPAIR_PACKAGE_ARCHIVE" "${SSH_HOST}:${HOST_REPAIR_PACKAGE_SCP_PATH}"

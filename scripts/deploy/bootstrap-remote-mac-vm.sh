@@ -1324,12 +1324,13 @@ for extension_id in extension_ids:
 payload["ExtensionSettings"] = settings
 # Default Store install; deliberately separate from Aglit file URL grants.
 # Official identity/permission review: docs/managed-default-chrome-extensions.md.
-nopecha_id = "dknlfmjaanfblgfdfebhijalfmhmjjjo"
+default_store_ids = ["dknlfmjaanfblgfdfebhijalfmhmjjjo", "dhdgffkkebhmkfjojejmpbldmpobfkfo"]
 force_list = payload.get("ExtensionInstallForcelist", [])
 if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
     raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
-if not any(entry.split(";", 1)[0] == nopecha_id for entry in force_list):
-    force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
+for default_store_id in default_store_ids:
+    if not any(entry.split(";", 1)[0] == default_store_id for entry in force_list):
+        force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
 payload["ExtensionInstallForcelist"] = force_list
 
 # Force installation must be mandatory on macOS. Ordinary /Library/Preferences
@@ -1344,8 +1345,9 @@ if os.path.exists(managed_policy_path):
 managed_force_list = managed_payload.setdefault("ExtensionInstallForcelist", [])
 if not isinstance(managed_force_list, list) or not all(isinstance(entry, str) for entry in managed_force_list):
     raise ValueError("Existing managed ExtensionInstallForcelist must be a list of strings")
-if not any(entry.split(";", 1)[0] == nopecha_id for entry in managed_force_list):
-    managed_force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
+for default_store_id in default_store_ids:
+    if not any(entry.split(";", 1)[0] == default_store_id for entry in managed_force_list):
+        managed_force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
 managed_tmp_path = "/tmp/com.google.Chrome.aglit-nopecha-policy.plist"
 with open(managed_tmp_path, "wb") as handle:
     plistlib.dump(managed_payload, handle, sort_keys=True)

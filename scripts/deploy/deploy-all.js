@@ -51,142 +51,6 @@ const colors = {
 
 // Assign unique colors to each package
 const labelColors = [colors.cyan, colors.magenta, colors.yellow, colors.blue, colors.green];
-const CHROME_EXTENSION_STORE_UPLOAD_URL =
-  'https://chrome.google.com/u/6/webstore/devconsole/7767c08c-ee13-44ac-b013-7a20d8f9511b/bbobmchijgohbkajmidhccpdgmdfinno/edit/package';
-
-function resolveChromeExtensionSource() {
-  const candidates = [
-    path.join(root, 'packages', 'chrome-extension'),
-    path.join(root, 'packages', 'desktop-app', 'chrome-extension'),
-    path.join(root, 'chrome-extension'),
-  ];
-
-  for (const candidate of candidates) {
-    const manifestPath = path.join(candidate, 'manifest.json');
-    if (fs.existsSync(manifestPath)) {
-      return candidate;
-    }
-  }
-  return null;
-}
-
-function readExtensionVersion(extensionPath) {
-  const manifestPath = path.join(extensionPath, 'manifest.json');
-  if (!fs.existsSync(manifestPath)) {
-    return null;
-  }
-  try {
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    return typeof manifest.version === 'string' ? manifest.version : null;
-  } catch {
-    return null;
-  }
-}
-
-function zipAvailable() {
-  const probe = spawnSync('zip', ['-v'], { stdio: 'ignore' });
-  return probe.status === 0;
-}
-
-function listManifestFiles(rootDir) {
-  const matches = [];
-  const stack = [rootDir];
-  while (stack.length > 0) {
-    const current = stack.pop();
-    const entries = fs.readdirSync(current, { withFileTypes: true });
-    for (const entry of entries) {
-      const entryPath = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        stack.push(entryPath);
-        continue;
-      }
-      if (entry.isFile() && entry.name === 'manifest.json') {
-        matches.push(entryPath);
-      }
-    }
-  }
-  return matches;
-}
-
-function zipWithPowerShell(sourceDir, zipPath) {
-  const escapedSource = sourceDir.replace(/'/g, "''");
-  const escapedZip = zipPath.replace(/'/g, "''");
-  const command = [
-    'powershell',
-    '-NoProfile',
-    '-Command',
-    `Compress-Archive -Path '${escapedSource}\\*' -DestinationPath '${escapedZip}' -Force`,
-  ];
-  const result = spawnSync(command[0], command.slice(1), { stdio: 'ignore', shell: true });
-  return result.status === 0;
-}
-
-function prepareChromeExtensionUpload() {
-  const extensionSource = resolveChromeExtensionSource();
-  if (!extensionSource) {
-    console.warn('⚠️  Chrome extension source not found; skipping upload bundle.');
-    return null;
-  }
-
-  const downloadsDir = path.join(os.homedir(), 'Downloads');
-  if (!fs.existsSync(downloadsDir)) {
-    console.warn('⚠️  Downloads folder not found; skipping extension copy.');
-    return null;
-  }
-
-  const version = readExtensionVersion(extensionSource);
-  const safeVersion = version ? `-${version}` : '';
-  const primaryBundleName = `aglit-ai-chrome-extension${safeVersion}`;
-  const legacyBundleName = `aglit-chrome-extension${safeVersion}`;
-  const targetDir = path.join(downloadsDir, primaryBundleName);
-  const zipPath = path.join(downloadsDir, `${primaryBundleName}.zip`);
-
-  try {
-    for (const bundleName of [primaryBundleName, legacyBundleName]) {
-      const bundleDir = path.join(downloadsDir, bundleName);
-      fs.rmSync(bundleDir, { recursive: true, force: true });
-      fs.mkdirSync(bundleDir, { recursive: true });
-      fs.cpSync(extensionSource, bundleDir, { recursive: true });
-    }
-  } catch (error) {
-    console.warn(`⚠️  Failed to copy extension bundle: ${error.message}`);
-    return null;
-  }
-
-  const rootManifest = path.join(targetDir, 'manifest.json');
-  const manifests = listManifestFiles(targetDir);
-  if (!fs.existsSync(rootManifest)) {
-    console.warn('⚠️  Extension manifest.json missing in staging directory.');
-    return null;
-  }
-  if (manifests.length !== 1 || manifests[0] !== rootManifest) {
-    console.warn('⚠️  Multiple manifest.json files found in extension bundle:');
-    manifests.forEach(filePath => console.warn(`   - ${filePath}`));
-    return null;
-  }
-
-  if (fs.existsSync(zipPath)) {
-    fs.rmSync(zipPath, { force: true });
-  }
-
-  let zipCreated = false;
-  if (process.platform === 'win32') {
-    zipCreated = zipWithPowerShell(targetDir, zipPath);
-  } else if (zipAvailable()) {
-    const zipResult = spawnSync('zip', ['-r', zipPath, '.'], {
-      cwd: targetDir,
-      stdio: 'ignore',
-    });
-    zipCreated = zipResult.status === 0;
-  }
-
-  return {
-    targetDir,
-    zipPath: zipCreated ? zipPath : null,
-    version: version || 'unknown',
-  };
-}
-
 function findDeployablePackages() {
   const dirs = fs.readdirSync(packagesDir, { withFileTypes: true })
     .filter(entry => entry.isDirectory())
@@ -388,24 +252,6 @@ function runDeployParallel(packageName, label, color) {
     console.log(`${colors.bright}🚀 Starting parallel deployment for ${deployable.length} packages...${colors.reset}\n`);
 
     if (tmuxAvailable() && process.env.AGLIT_DEPLOY_TMUX !== '0') {
-      const extensionBundle = prepareChromeExtensionUpload();
-      if (extensionBundle) {
-        console.log(
-          `${colors.green}📦 Chrome extension bundle copied to:${colors.reset} ${extensionBundle.targetDir}`
-        );
-        if (extensionBundle.zipPath) {
-          console.log(
-            `${colors.green}📦 Chrome extension zip ready:${colors.reset} ${extensionBundle.zipPath}`
-          );
-        } else {
-          console.log(
-            `${colors.yellow}⚠️  Zip creation skipped; upload the folder or zip it manually.${colors.reset}`
-          );
-        }
-        console.log(
-          `${colors.dim}🔗 Upload: ${CHROME_EXTENSION_STORE_UPLOAD_URL}${colors.reset}`
-        );
-      }
       runDeployTmux(deployable);
       return;
     }
@@ -430,18 +276,6 @@ function runDeployParallel(packageName, label, color) {
     failed.forEach(r => {
       console.log(`  ${colors.red}❌ ${r.packageName}${colors.reset}`);
     });
-
-    const extensionBundle = prepareChromeExtensionUpload();
-    if (extensionBundle) {
-      console.log(`\n${colors.bright}📦 Chrome Extension Upload Bundle:${colors.reset}`);
-      console.log(`  Folder: ${extensionBundle.targetDir}`);
-      if (extensionBundle.zipPath) {
-        console.log(`  Zip: ${extensionBundle.zipPath}`);
-      } else {
-        console.log(`  Zip: (skipped; zip manually if needed)`);
-      }
-      console.log(`  Upload: ${CHROME_EXTENSION_STORE_UPLOAD_URL}`);
-    }
 
     if (failed.length > 0) {
       console.error(`\n${colors.red}❌ ${failed.length} deployment(s) failed.${colors.reset}`);

@@ -235,7 +235,6 @@ import type { PendingUserMessageService } from '../chat/pending-user-message-ser
 import type { SessionTodoService } from '../chat/session-todo-service';
 import { DurableTaskRuntimeStore, type DurableTaskRun } from '../task/durable-task-runtime-store';
 import { TaskService } from '../task/task-service';
-import type { BrowserService } from '../core/browser/browser-automation-service';
 import type { DesktopService } from '../core/desktop-automation-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { TerminalService } from '../core/terminal/terminal-automation-service';
@@ -1710,7 +1709,6 @@ export interface ProviderRequestHandlerDependencies {
   storageManager: FileStorageManager;
   toolApprovalService: PausedToolService;
   toolsProviderService: any;
-  browserService?: BrowserService;
   desktopService?: DesktopService;
   terminalService?: TerminalService;
   desktopCapturerService?: WindowRecordingService;

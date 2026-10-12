@@ -7,9 +7,6 @@
 
 const { ensurePodman } = require('./install-podman.js');
 const { ensurePython } = require('../../../scripts/install/install-python.js');
-const {
-  ensurePlaywrightBrowsers,
-} = require('../../../scripts/install/install-playwright-browsers.js');
 const { validateMainFromAsar } = require('./validate-electron-main-bundle');
 const { reportBundleSize } = require('./report-bundle-size');
 const { patchNodePtyRuntimeSources } = require('./fix-node-pty-debug');
@@ -258,17 +255,6 @@ module.exports = async function afterPack(context) {
   const resourcesPath = macAppPath
     ? path.join(macAppPath, 'Contents', 'Resources')
     : path.join(context.appOutDir, 'resources');
-  const extensionManifestPath = path.join(resourcesPath, 'chrome-extension', 'manifest.json');
-  if (!fs.existsSync(extensionManifestPath)) {
-    throw new Error('Packaged Chrome extension is missing; materialize packages/chrome-extension before packaging');
-  }
-  const extensionManifest = JSON.parse(fs.readFileSync(extensionManifestPath, 'utf8'));
-  const { extensionRevisionCount, managedExtensionVersion } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
-  const repoRoot = path.resolve(__dirname, '../../..');
-  const revisionCount = process.env.AGLIT_MANAGED_EXTENSION_REVISION_COUNT || extensionRevisionCount(repoRoot);
-  const extensionVersion = managedExtensionVersion(extensionManifest.version, revisionCount);
-  fs.writeFileSync(extensionManifestPath, `${JSON.stringify({ ...extensionManifest, version: extensionVersion }, null, 2)}\n`);
-  log(`✅ Packaged shared Chrome extension v${extensionVersion}`);
   const sqliteScopeRelativePath = path.join(
     'dist-electron', 'desktop-app', 'api', 'src', 'services', 'core',
     'sqlite-storage-request-scope.cjs'
@@ -382,18 +368,6 @@ module.exports = async function afterPack(context) {
         log('✅ Podman runtime ensured');
       } else {
         warn('⚠️  Podman installation skipped or failed during packaging');
-      }
-
-      // Install Playwright browsers (Chromium) for browser automation
-      log('📦 Installing Playwright browsers...');
-      const playwrightSuccess = await ensurePlaywrightBrowsers({
-        logPrefix: '[PlaywrightInstaller:afterPack]',
-        bundleForDistribution: false,
-      });
-      if (playwrightSuccess) {
-        log('✅ Playwright browsers installed locally (not bundled into the app)');
-      } else {
-        warn('⚠️  Playwright browser installation failed, but continuing build');
       }
 
       endTimer('runtime installers');

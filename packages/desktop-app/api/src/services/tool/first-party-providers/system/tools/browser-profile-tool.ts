@@ -1,5 +1,7 @@
-import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
+import { CallToolResult, ExtendedJSONSchema, DEFAULT_BROWSER_PROFILE_IDS } from '@aglit-ai/types';
 import { container } from 'tsyringe';
+import { AgentManagementService } from '../../../agent/agent-management-service';
+import { CodexBrowserRegistryService } from '../../../core/browser/codex-browser-registry-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
@@ -30,37 +32,7 @@ interface BrowserProfileService {
   updateProfile(id: string, updates: any): Promise<any>;
   deleteProfile(id: string): Promise<void>;
   markProfileAsUsed(id: string): Promise<void>;
-  getResourcesForSession(sessionId: string): any[];
-  getActiveResources(profileId: string): any[];
-  refreshActiveResources(): void;
-  unregisterResource(profileId: string, resourceId: string): void;
-}
 
-interface BrowserService {
-  generateBrowserId(): string;
-  getOrCreateSession(
-    sessionId: string,
-    options: any,
-    source: string,
-    windowId: string
-  ): Promise<any>;
-  navigateToUrl(
-    sessionId: string,
-    windowId: string,
-    url: string,
-    options: any,
-    source: string
-  ): Promise<any>;
-  getSessionsForProfile(profileId: string): Promise<any[]>;
-  getActiveWindowsForChatSession?(
-    chatSessionId: string
-  ): Array<{ sessionId: string; agentId: string; windowId: string }>;
-  closeSession(
-    sessionId: string,
-    agentId?: string,
-    windowId?: string
-  ): Promise<{ recordingPath?: string; thumbnailPath?: string }>;
-  closeByWindowId?(windowId: string): Promise<boolean>;
 }
 
 /**
@@ -70,7 +42,6 @@ interface BrowserService {
  */
 export class BrowserProfileTool extends BaseAgentBuilderTool {
   private profileService?: BrowserProfileService;
-  private browserService?: BrowserService;
   get id(): string {
     return 'internal_profile_browser';
   }
@@ -163,34 +134,34 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
           if (!profileId) {
             return this.createErrorResult('profileId is required for launch action');
           }
-          return await this.launchProfile(profileId, url, headless);
+          return await this.launchProfile(profileId, url, headless, context);
 
         case 'list_sessions':
-          return await this.listSessions(profileId);
+          return await this.listSessions(profileId, context);
 
         case 'get_sessions':
           if (!profileId) {
             return this.createErrorResult('profileId is required for get_sessions action');
           }
-          return await this.getProfileSessions(profileId);
+          return await this.listSessions(profileId, context, 'get_sessions');
 
         case 'get_resources':
           if (!profileId) {
             return this.createErrorResult('profileId is required for get_resources action');
           }
-          return await this.getResources(profileId, sessionId);
+          return await this.getResources(profileId, sessionId, context);
 
         case 'close_resources':
           if (!profileId) {
             return this.createErrorResult('profileId is required for close_resources action');
           }
-          return await this.closeResources(profileId, sessionId);
+          return await this.closeResources(profileId, sessionId, context);
 
         case 'close_session':
           if (!sessionId) {
             return this.createErrorResult('sessionId is required for close_session action');
           }
-          return await this.closeSession(sessionId);
+          return await this.closeSession(sessionId, context);
 
         default:
           // TypeScript will error here if any BrowserProfileAction is not handled
@@ -304,315 +275,66 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
     });
   }
 
-  private async launchProfile(
-    profileId: string,
-    url?: string,
-    headless?: boolean
-  ): Promise<CallToolResult> {
-    const profileService = this.ensureService();
-    const browserService = this.ensureBrowserService();
-
-    const profile = await profileService.getProfile(profileId);
-    if (!profile) {
-      return this.createErrorResult(`Profile not found: ${profileId}`);
-    }
-
-    // Mark profile as used
-    await profileService.markProfileAsUsed(profileId);
-
-    // Get security settings from profile
-    const securitySettings = profile.settings?.securitySettings;
-    const allowedOrigins = securitySettings?.allowedOrigins;
-
-    const options = {
-      headless: Boolean(headless),
-      allowedOrigins,
-      browserProfileId: profileId,
-      timeoutMs: 30000,
-      forkProfile:
-        profile.settings?.sessionOptions?.mode === 'ephemeral-sandbox'
-          ? true
-          : profile.settings?.sessionOptions?.mode === 'reusable-sandbox'
-            ? false
-            : profile.settings?.sessionOptions?.mode === 'real'
-              ? undefined
-              : process.platform === 'win32',
-    };
-
-    // Generate unique session ID while associating with profile
-    const sessionId = `${profileId}-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
-    const windowId = browserService.generateBrowserId();
-    // Browser profiles share the singleton extension-backed Chrome process.
-    // Launching a profile allocates a tab instead of a browser process.
-    let navigation;
-    try {
-      navigation = await browserService.navigateToUrl(
-        sessionId,
-        windowId,
-        url && typeof url === 'string' ? url : 'about:blank',
-        options,
-        'browser-profile-manager'
-      );
-    } catch (navError) {
-      navigation = { error: String(navError) };
-    }
-
-    return this.createSuccessResult({
-      success: true,
-      action: 'launch',
-      profile: { id: profile.id, name: profile.name, description: profile.description },
-      session: {
-        sessionId,
-        browserProfileId: profileId,
-        agentId: 'browser-profile-manager',
-        windowId: 'windowId' in navigation ? navigation.windowId || windowId : windowId,
-        createdAt: new Date(),
-      },
-      securitySettings: {
-        allowedOrigins: allowedOrigins || null,
-        hasRestrictions: Boolean(allowedOrigins?.length),
-      },
-      navigation,
-    });
+  private async nativeContext(profileId: string | undefined, context?: ToolExecutionContext): Promise<ToolExecutionContext> {
+    if (!context?.agentId || !context.sessionId) throw new Error('Browser controls require an authenticated chat context.');
+    const agent = await container.resolve(AgentManagementService).getAgent(context.agentId);
+    if (!agent?.toolIds?.includes('p1_codex_browser' as any)) throw new Error('Native browser tool access denied.');
+    const security = agent.securityConfig ?? (agent as any).security;
+    const actualProfile = security?.browserProfileId ?? DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX;
+    if (profileId && profileId !== actualProfile) throw new Error('Browser controls use the authoritative agent profile; selecting another profile is unsupported.');
+    return context;
   }
 
-  private async listSessions(profileId?: string): Promise<CallToolResult> {
-    const browserService = this.ensureBrowserService();
-
-    // If profileId provided, get sessions for that profile
-    if (profileId) {
-      const sessions = await browserService.getSessionsForProfile(profileId);
-      return this.createSuccessResult({
-        success: true,
-        action: 'list_sessions',
-        sessions,
-        total: sessions.length,
-      });
-    }
-
-    // Otherwise, we don't have a getAllSessions method, so return empty
-    return this.createSuccessResult({
-      success: true,
-      action: 'list_sessions',
-      sessions: [],
-      total: 0,
-      message: 'Provide profileId to list sessions for a specific profile',
-    });
+  private async launchProfile(profileId: string, url?: string, headless?: boolean, context?: ToolExecutionContext): Promise<CallToolResult> {
+    const scoped = await this.nativeContext(profileId, context);
+    const profile = await this.ensureService().getProfile(profileId);
+    if (!profile) throw new Error(`Profile not found: ${profileId}`);
+    if (headless) throw new Error('Native browser profiles use the installed visible Chrome extension.');
+    const { result, value } = await container.resolve(CodexBrowserRegistryService).open(url ?? 'about:blank', scoped);
+    await this.ensureService().markProfileAsUsed(profileId);
+    return { ...result, structuredContent: { ...result.structuredContent, success: true, action: 'launch',
+      profile: this.serializeProfile(profile), session: { sessionId: scoped.sessionId, agentId: scoped.agentId,
+        browserProfileId: profileId, ...value }, navigation: value } };
   }
 
-  private async getProfileSessions(profileId: string): Promise<CallToolResult> {
-    const profileService = this.ensureService();
-    const browserService = this.ensureBrowserService();
-
-    // Verify profile exists
-    const profile = await profileService.getProfile(profileId);
-    if (!profile) {
-      return this.createErrorResult(`Profile not found: ${profileId}`);
-    }
-
-    const sessions = await browserService.getSessionsForProfile(profileId);
-    return this.createSuccessResult({
-      success: true,
-      action: 'get_sessions',
-      sessions,
-      total: sessions.length,
-    });
+  private async listSessions(profileId?: string, context?: ToolExecutionContext, action = 'list_sessions'): Promise<CallToolResult> {
+    const scoped = await this.nativeContext(profileId, context);
+    const tabs = await container.resolve(CodexBrowserRegistryService).listTabs(scoped);
+    const sessions = tabs.map(tab => ({ ...tab, tabId: tab.id, windowId: tab.id,
+      sessionId: scoped.sessionId, agentId: scoped.agentId, browserProfileId: profileId }));
+    return this.createSuccessResult({ success: true, action, sessions, total: sessions.length });
   }
 
-  private async getResources(profileId: string, sessionId?: string): Promise<CallToolResult> {
-    const profileService = this.ensureService();
-    profileService.refreshActiveResources();
-
-    const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-    let resources = profileService.getActiveResources(profileId);
-    if (normalizedSessionId) {
-      resources = resources.filter(resource => resource.sessionId === normalizedSessionId);
-    }
-
-    return this.createSuccessResult({
-      success: true,
-      action: 'get_resources',
-      resources,
-      total: resources.length,
-    });
+  private async getResources(profileId: string, sessionId?: string, context?: ToolExecutionContext): Promise<CallToolResult> {
+    const scoped = await this.nativeContext(profileId, context);
+    if (sessionId && sessionId !== scoped.sessionId) throw new Error('Browser resource scope must match the authenticated chat.');
+    const tabs = await container.resolve(CodexBrowserRegistryService).listTabs(scoped);
+    const resources = tabs.map(tab => ({ ...tab, resourceId: tab.id, tabId: tab.id,
+      sessionId: scoped.sessionId, agentId: scoped.agentId, profileId }));
+    return this.createSuccessResult({ success: true, action: 'get_resources', resources, total: resources.length });
   }
 
-  private async closeResources(profileId: string, sessionId?: string): Promise<CallToolResult> {
-    const profileService = this.ensureService();
-    const browserService = this.ensureBrowserService();
-    profileService.refreshActiveResources();
-
-    const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-    let resources = profileService.getActiveResources(profileId);
-    if (normalizedSessionId) {
-      resources = resources.filter(resource => resource.sessionId === normalizedSessionId);
+  private async closeResources(profileId: string, sessionId?: string, context?: ToolExecutionContext): Promise<CallToolResult> {
+    const scoped = await this.nativeContext(profileId, context);
+    if (sessionId && sessionId !== scoped.sessionId) throw new Error('Browser resource scope must match the authenticated chat.');
+    // Native tabs are explicitly selected; there is no legacy ownership lookup or process kill.
+    const service = container.resolve(CodexBrowserRegistryService);
+    const tabs = await service.listTabs(scoped);
+    const closedResources: string[] = [], failedResources: Array<{resourceId:string;error:string}> = [];
+    for (const tab of tabs) {
+      try { await service.closeTab(String(tab.id), scoped); closedResources.push(String(tab.id)); }
+      catch (error) { failedResources.push({ resourceId: String(tab.id), error: error instanceof Error ? error.message : 'Native tab close failed.' }); }
     }
-
-    const closedResources: string[] = [];
-    const failedResources: Array<{ resourceId: string; error: string }> = [];
-
-    if (
-      resources.length === 0 &&
-      normalizedSessionId &&
-      browserService.getActiveWindowsForChatSession
-    ) {
-      const windows = browserService.getActiveWindowsForChatSession(normalizedSessionId);
-      for (const window of windows) {
-        try {
-          let closed = false;
-          if (browserService.closeByWindowId) {
-            closed = await browserService.closeByWindowId(window.windowId);
-            if (!closed) {
-              await browserService.closeSession(window.sessionId, window.agentId, window.windowId);
-              closed = true;
-            }
-          } else {
-            await browserService.closeSession(window.sessionId, window.agentId, window.windowId);
-            closed = true;
-          }
-
-          if (closed) {
-            closedResources.push(window.windowId);
-          } else {
-            failedResources.push({
-              resourceId: window.windowId,
-              error: 'Browser window not found for close',
-            });
-          }
-        } catch (error) {
-          failedResources.push({
-            resourceId: window.windowId,
-            error: error instanceof Error ? error.message : 'Unknown error',
-          });
-        }
-      }
-    }
-
-    for (const resource of resources) {
-      try {
-        const windowId =
-          typeof resource.resourceId === 'string'
-            ? resource.resourceId.trim()
-            : String(resource.resourceId ?? '').trim();
-
-        let closed = false;
-        if (windowId) {
-          if (browserService.closeByWindowId) {
-            closed = await browserService.closeByWindowId(windowId);
-            if (!closed) {
-              await browserService.closeSession(resource.sessionId, resource.agentId, windowId);
-              closed = true;
-            }
-          } else {
-            await browserService.closeSession(resource.sessionId, resource.agentId, windowId);
-            closed = true;
-          }
-        } else {
-          await browserService.closeSession(resource.sessionId, resource.agentId);
-          closed = true;
-        }
-
-        if (closed) {
-          profileService.unregisterResource(profileId, resource.resourceId);
-          closedResources.push(resource.resourceId);
-        } else {
-          failedResources.push({
-            resourceId: resource.resourceId,
-            error: 'Browser window not found for close',
-          });
-        }
-      } catch (error) {
-        failedResources.push({
-          resourceId: resource.resourceId,
-          error: error instanceof Error ? error.message : 'Unknown error',
-        });
-      }
-    }
-
-    return this.createSuccessResult({
-      success: failedResources.length === 0,
-      action: 'close_resources',
-      closedCount: closedResources.length,
-      closedResources,
-      failedResources,
-    });
+    return this.createSuccessResult({ success: failedResources.length === 0, action: 'close_resources',
+      closedCount: closedResources.length, closedResources, failedResources });
   }
 
-  private async closeSession(sessionId: string): Promise<CallToolResult> {
-    const browserService = this.ensureBrowserService();
-    const profileService = this.ensureService();
-    profileService.refreshActiveResources();
-
-    try {
-      const profiles = await profileService.listProfiles();
-      let found = false;
-
-      for (const profile of profiles) {
-        const resources = profileService
-          .getActiveResources(profile.id)
-          .filter(resource => resource.sessionId === sessionId);
-
-        for (const resource of resources) {
-          try {
-            const windowId =
-              typeof resource.resourceId === 'string'
-                ? resource.resourceId.trim()
-                : String(resource.resourceId ?? '').trim();
-
-            let closed = false;
-            if (windowId && browserService.closeByWindowId) {
-              closed = await browserService.closeByWindowId(windowId);
-              if (!closed) {
-                await browserService.closeSession(resource.sessionId, resource.agentId, windowId);
-                closed = true;
-              }
-            } else if (windowId) {
-              await browserService.closeSession(resource.sessionId, resource.agentId, windowId);
-              closed = true;
-            } else {
-              await browserService.closeSession(resource.sessionId, resource.agentId);
-              closed = true;
-            }
-
-            if (closed) {
-              profileService.unregisterResource(profile.id, resource.resourceId);
-              found = true;
-            }
-          } catch {
-            // Keep trying other resources.
-          }
-        }
-      }
-
-      const normalizedSessionId = sessionId.trim();
-      if (!found && browserService.getActiveWindowsForChatSession) {
-        const windows = browserService.getActiveWindowsForChatSession(normalizedSessionId);
-        for (const window of windows) {
-          try {
-            if (browserService.closeByWindowId) {
-              await browserService.closeByWindowId(window.windowId);
-            } else {
-              await browserService.closeSession(window.sessionId, window.agentId, window.windowId);
-            }
-            found = true;
-          } catch {
-            // Keep trying other windows.
-          }
-        }
-      }
-
-      if (!found) {
-        await browserService.closeSession(sessionId);
-      }
-
-      return this.createSuccessResult({
-        success: true,
-        action: 'close_session',
-        sessionId,
-      });
-    } catch (error) {
-      return this.createErrorResult(`Failed to close session: ${error}`);
-    }
+  private async closeSession(sessionId: string, context?: ToolExecutionContext): Promise<CallToolResult> {
+    const scoped = await this.nativeContext(undefined, context);
+    if (sessionId !== scoped.sessionId) throw new Error('Browser session scope must match the authenticated chat.');
+    const agent = await container.resolve(AgentManagementService).getAgent(scoped.agentId!);
+    const security = agent!.securityConfig ?? (agent as any).security;
+    return this.closeResources(security?.browserProfileId ?? DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX, sessionId, scoped);
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -628,17 +350,6 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
       }
     }
     return this.profileService;
-  }
-
-  private ensureBrowserService(): BrowserService {
-    if (!this.browserService) {
-      try {
-        this.browserService = container.resolve<BrowserService>('BrowserService');
-      } catch {
-        throw new Error('BrowserService not available');
-      }
-    }
-    return this.browserService;
   }
 
   private serializeProfile(profile: any): any {

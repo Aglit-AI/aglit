@@ -1,3 +1,4 @@
+import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import { selectRuntimeRecoverySeed } from './runtime-recovery-seed';
 import { createGenerationProxyAgent } from './generation-proxy-agent';
 import { readProviderInvocationRegistry } from './provider-invocation-registry';
@@ -36,8 +37,6 @@ import {
 } from './verified-generation-retirement';
 import { isGenerationElectronHelperCommand } from './runtime-generation-electron-helper';
 import { isMcpHttpHealthReady } from '../../standalone/mcp-http-discovery';
-import { waitForManagedChromeExtensionReadiness } from './managed-chrome-extension-readiness';
-import { createCandidateDesktopClient } from './candidate-desktop-client';
 import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 import { PathManager } from '../../utils/path-manager';
@@ -59,14 +58,6 @@ import {
   GENERATION_PROXY_MAX_SOCKETS,
   readSupervisorMaxConnections,
 } from './supervisor-socket-limits';
-import {
-  addManagedExtensionOriginToNativeHosts,
-  ensureManagedChromeExtensionArtifacts,
-  getManagedChromeExtensionPaths,
-  retireManagedChromeExtensionMacPolicy,
-  type ManagedChromeExtensionMetadata,
-} from './managed-chrome-extension';
-
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 type DeploymentCompletion = DeploymentControlComponents['schemas']['DeploymentCompletion'];
 
@@ -203,9 +194,6 @@ export type SupervisorOptions = {
   startTunnel?: boolean;
   stableMainPort?: number;
   standby?: boolean;
-  managedChromeExtension?: boolean;
-  managedChromeExtensionSourceDirectory?: string;
-  managedChromeExtensionPolicyPath?: string;
   persistentPublisherLifecycle?: {
     reconcile(release: { appPath: string; fingerprint: string }): Promise<unknown>;
     orchestrate?(request: {
@@ -2100,8 +2088,6 @@ export class RuntimeGenerationSupervisor {
   private readonly children = new Map<string, ChildProcess>();
   private readonly server: http.Server;
   private mainServer: http.Server | null = null;
-  private managedChromeExtensionRefreshPromise: Promise<ManagedChromeExtensionMetadata | null> | null =
-    null;
   private readonly isStandby: boolean;
   private tunnelProcess: ChildProcess | null = null;
   private adoptedTunnelPid: number | null = null;
@@ -2494,19 +2480,6 @@ export class RuntimeGenerationSupervisor {
     // canonical supervisor; doing cleanup first can kill the healthy runtime and trigger a
     // self-amplifying orphan/recovery loop.
     await this.listenOnStablePort();
-    try {
-      await this.prepareManagedChromeExtension();
-    } catch (error) {
-      // Browser-extension packaging is an auxiliary managed service. A stale CRX version or
-      // policy failure must never take down the runtime supervisor, stable device alias, or
-      // remote input path. Keep serving the core runtime and let the next correctly versioned
-      // deployment repair the extension updater.
-      console.error(
-        '[DeploySupervisor] Managed Chrome extension updater failed; continuing core runtime:',
-        error
-      );
-    }
-
     // Do not kill existing Cloudflare connectors during supervisor startup. They may be
     // the only live origin for the named tunnel while this replacement supervisor is
     // recovering state. ensureCloudflareTunnel() will preserve a healthy orphaned
@@ -2655,59 +2628,6 @@ export class RuntimeGenerationSupervisor {
         throw error;
       }
     }
-  }
-
-  private isManagedChromeExtensionEnabled(): boolean {
-    return (
-      this.options.managedChromeExtension === true ||
-      (this.options.managedChromeExtension !== false &&
-        (readBoolEnv('AGLIT_MANAGED_DEVICE') || Boolean(process.env.AGLIT_MANAGED_DEVICE_ID)))
-    );
-  }
-
-  private async prepareManagedChromeExtension(): Promise<void> {
-    if (process.platform !== 'darwin' || !this.isManagedChromeExtensionEnabled() || this.isStandby)
-      return;
-    const metadata = await this.refreshManagedChromeExtension();
-    if (!metadata) throw new Error('Managed Chrome extension bundle was not prepared');
-    await retireManagedChromeExtensionMacPolicy({
-      extensionId: metadata.extensionId,
-      policyPath: this.options.managedChromeExtensionPolicyPath,
-    });
-  }
-
-  async refreshManagedChromeExtension(
-    sourceDirectory = this.options.managedChromeExtensionSourceDirectory ||
-      path.join(
-        this.getActiveGeneration()?.appPath ?? this.appPath,
-        'Contents',
-        'Resources',
-        'chrome-extension'
-      )
-  ): Promise<ManagedChromeExtensionMetadata | null> {
-    if (process.platform !== 'darwin' || !this.isManagedChromeExtensionEnabled() || this.isStandby)
-      return null;
-    if (this.managedChromeExtensionRefreshPromise) {
-      // A promotion may request a newer source while startup is packaging the
-      // previous one. Wait for that write, then process this request's source.
-      await this.managedChromeExtensionRefreshPromise.catch(() => undefined);
-      return this.refreshManagedChromeExtension(sourceDirectory);
-    }
-    this.managedChromeExtensionRefreshPromise = (async () => {
-      const metadata = await ensureManagedChromeExtensionArtifacts({
-        sourceDirectory,
-        userDataPath: PathManager.getUserDataPath(),
-      });
-      await addManagedExtensionOriginToNativeHosts(metadata.extensionId);
-      process.env.AGLIT_MANAGED_CHROME_EXTENSION_ID = metadata.extensionId;
-      console.log(
-        `[DeploySupervisor] Managed Chrome extension ${metadata.extensionId} v${metadata.version} is prepared for direct reload.`
-      );
-      return metadata;
-    })().finally(() => {
-      this.managedChromeExtensionRefreshPromise = null;
-    });
-    return this.managedChromeExtensionRefreshPromise;
   }
 
   private async listRuntimeSupervisorPortOwners(): Promise<number[]> {
@@ -4744,18 +4664,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
     await this.persistStateDurably();
     this.publishActiveGenerationSdkConfig(next, 'promotion');
-    // Explicit managed rollouts already passed the awaited live-extension gate. Recovery and
-    // initial-startup promotions keep this auxiliary refresh non-blocking for core availability.
-    if (!this.options.developmentEntryPath)
-      void this.refreshManagedChromeExtension(
-        path.join(next.appPath, 'Contents', 'Resources', 'chrome-extension')
-      ).catch(error => {
-        console.warn(
-          `[DeploySupervisor] Failed to refresh the managed Chrome extension for generation ${next.id}:`,
-          error
-        );
-      });
-
     if (previous && previous.id !== id) {
       setTimeout(() => {
         void this.reapDrainedGenerations().catch(error => {
@@ -4865,7 +4773,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
   private async promoteGenerationWithRollback(id: string): Promise<PromotionOutcome> {
     const previousId = this.state.activeGenerationId;
-    await this.verifyManagedChromeExtensionBeforePromotion(id);
+    await this.verifyNativeControlBeforePromotion(id);
     if (!EXTENDED_DEPLOY_CHECKS_ENABLED) {
       await this.promoteGeneration(id);
       return {
@@ -4938,95 +4846,37 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
   }
 
-  private async verifyManagedChromeExtensionBeforePromotion(id: string): Promise<void> {
+  /** Launch preparation only. Interactive browser/app acceptance remains a release check. */
+  private async verifyNativeControlBeforePromotion(id: string): Promise<void> {
     const generation = this.state.generations[id];
     if (!generation) throw new Error(`Generation not found: ${id}`);
-    if (
-      !this.isManagedChromeExtensionEnabled() ||
-      this.options.developmentEntryPath ||
-      generation.developmentEntryPath
-    )
-      return;
-    const baseline = this.getActiveGeneration();
-    const config = createMcpCanarySdkConfig(resolveLocalSdkConfigPath(), generation.mainPort);
-    try {
-      const metadata =
-        process.platform === 'darwin'
-          ? await this.refreshManagedChromeExtension(
-              path.join(generation.appPath, 'Contents', 'Resources', 'chrome-extension')
-            )
-          : (() => {
-              const manifest = JSON.parse(
-                fs.readFileSync(
-                  path.join(
-                    path.dirname(resolveAppExecutable(generation.appPath)),
-                    'resources',
-                    'chrome-extension',
-                    'manifest.json'
-                  ),
-                  'utf8'
-                )
-              );
-              if (typeof manifest.key !== 'string' || typeof manifest.version !== 'string') {
-                throw new Error('Candidate browser bundle identity/version is missing');
-              }
-              const alphabet = 'abcdefghijklmnop';
-              const extensionId = Array.from(
-                crypto
-                  .createHash('sha256')
-                  .update(Buffer.from(manifest.key, 'base64'))
-                  .digest()
-                  .subarray(0, 16)
-              )
-                .map(byte => alphabet[byte >> 4] + alphabet[byte & 15])
-                .join('');
-              return { extensionId, version: manifest.version as string };
-            })();
-      if (!metadata) throw new Error('Candidate managed extension metadata is unavailable');
-      const client = createCandidateDesktopClient(config.configPath, generation.mainPort);
-      // Both existing endpoints prepare the serving runtime's extension bundle. Keep them
-      // pinned to the candidate so the active baseline cannot overwrite the new source.
-      const verifyLiveExtension = () =>
-        waitForManagedChromeExtensionReadiness({
-          expected: metadata,
-          timeoutMs: 120000,
-          readStatus: async () => {
-            const result = await client.GET('/system/chrome-extension-status', {
-              signal: AbortSignal.timeout(15000),
-            });
-            if (!result.data) throw new Error('Candidate extension status endpoint failed');
-            return result.data;
-          },
-        });
-      const ensured = await client.POST('/system/chrome-extension-ensure', {
-        signal: AbortSignal.timeout(90000),
-      });
-      if (ensured.data?.success !== true) {
-        throw new Error(
-          ensured.data?.error || 'Candidate extension installation did not verify the live bundle'
-        );
-      }
-      await verifyLiveExtension();
-      console.log(
-        `[DeploySupervisor] Managed Chrome extension ${metadata.extensionId} v${metadata.version} verified before promotion of ${id}`
-      );
-    } catch (error) {
-      // The baseline remains active throughout this gate. Restore its update source when
-      // possible, without replacing its process, Chrome profile, or tunnel on failure.
-      if (baseline && baseline.id !== id && this.state.activeGenerationId === baseline.id) {
-        await this.refreshManagedChromeExtension(
-          path.join(baseline.appPath, 'Contents', 'Resources', 'chrome-extension')
-        ).catch(restoreError =>
-          console.warn(
-            '[DeploySupervisor] Failed to restore baseline extension update source:',
-            restoreError
-          )
-        );
-      }
-      throw error;
-    } finally {
-      config.cleanup();
+    if (this.options.developmentEntryPath || generation.developmentEntryPath) return;
+    const pluginSource = process.env.AGLIT_CODEX_NATIVE_PLUGIN_SOURCE?.trim() ||
+      [PathManager.getCodexConfigDir(), path.join(os.homedir(), '.codex')].find(root =>
+        fs.existsSync(path.join(root, '.tmp', 'bundled-marketplaces', 'openai-bundled')));
+    if (!pluginSource || !path.isAbsolute(pluginSource) ||
+      !fs.statSync(path.join(pluginSource, '.tmp', 'bundled-marketplaces', 'openai-bundled')).isDirectory()) {
+      throw new Error('Candidate native Codex plugin assets are not prepared.');
     }
+    const resources = generation.appPath.endsWith('.app')
+      ? path.join(generation.appPath, 'Contents', 'Resources')
+      : path.join(path.dirname(resolveAppExecutable(generation.appPath)), 'resources');
+    const node = ['app.asar.unpacked', 'app'].map(root => path.join(resources, root,
+      'dist-electron', 'runtime', process.platform === 'win32' ? 'node.exe' : 'node')).find(file => fs.existsSync(file));
+    const launcher = ['app.asar', 'app.asar.unpacked', 'app'].map(root => path.join(resources, root,
+      'node_modules', '@openai', 'codex', 'bin', 'codex.js')).find(file => fs.existsSync(file));
+    if (!node || !launcher) throw new Error('Candidate packaged native Codex launcher is missing.');
+    const isolatedHome = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-native-preflight-'));
+    try {
+      const launch = resolveCodexNativeCommand(node, [launcher, '--version'], { ...process.env, HOME: isolatedHome, USERPROFILE: isolatedHome, CODEX_HOME: isolatedHome });
+      const result = spawnSync(launch.command, launch.args, { cwd: isolatedHome,
+        env: launch.env,
+        encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'pipe'] });
+      if (result.error || result.status !== 0 || !/^codex-cli \S+\s*$/.test(result.stdout ?? '')) {
+        throw new Error('Candidate packaged native Codex launch failed.');
+      }
+      console.log(`[DeploySupervisor] Native Codex launch prepared for ${id}; interactive acceptance is separate.`);
+    } finally { fs.rmSync(isolatedHome, { recursive: true, force: true }); }
   }
 
   private async verifyCandidateMcp(
@@ -6212,7 +6062,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             stableSdkHttpPublicationVersion: 2,
             retiredGenerationProfileRetentionVersion: 1,
             verifiedGenerationRetirementVersion: 1,
-            managedChromeExtensionReadinessVersion: 2,
+            nativeControlPreparationVersion: 1,
             // Version 2 includes native Windows archive staging outside Electron's ASAR layer.
             activeWorkCutoverContinuityVersion: 2,
             immutableBundleRecoveryVersion: 2,

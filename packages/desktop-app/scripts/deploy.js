@@ -22,10 +22,6 @@ const {
   assertGeneratedOutputsExcludedFromGit,
   knownDeployDeveloperCaches,
 } = require('./utils/generated-output-git-guard.cjs');
-const {
-  extensionRevisionCount,
-  stageManagedExtension,
-} = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
 const { validateMainFile } = require('./validate-electron-main-bundle');
 const { resolveManagedHostConcurrency } = require('./utils/managed-host-concurrency.cjs');
 const {
@@ -328,8 +324,6 @@ const MANAGED_WINDOWS_ELECTRON_RUNTIME_ENTRY_PACKAGES = [
   'cloudflared',
   'electron',
   'node-pty',
-  'playwright',
-  'playwright-core',
   'semver',
   'sharp',
   '@img/sharp-win32-x64',
@@ -354,8 +348,6 @@ const MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_NODE_MODULE_FILES = [
   path.join('@openai', 'codex-win32-x64', 'package.json'),
   path.join('debug', 'package.json'),
   path.join('long', 'package.json'),
-  path.join('playwright', 'package.json'),
-  path.join('playwright-core', 'package.json'),
 ];
 const MANAGED_WINDOWS_CODEX_NATIVE_BINARY_CANDIDATE_FILES = [
   path.join('@openai', 'codex-win32-x64', 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe'),
@@ -371,8 +363,6 @@ const MANAGED_WINDOWS_UNPACKED_ROOT_ENTRY_PACKAGES = [
     '@aglit-ai/sdk',
     'debug',
     'long',
-    'playwright',
-    'playwright-core',
   ]),
 ];
 const MANAGED_WINDOWS_UNPACKED_ROOT_EXCLUDED_PACKAGES = new Set([
@@ -827,7 +817,6 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/desktop-app/scripts/fix-node-pty-debug.js',
   'packages/desktop-app/scripts/fix-node-pty-debug.test.js',
   'packages/desktop-app/scripts/deploy.js',
-  'packages/chrome-extension/',
   'packages/shared-ui/',
   'packages/sdk/',
   'packages/public-api-client/',
@@ -862,7 +851,6 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'packages/desktop-app/scripts/fix-node-pty-debug.test.js',
   'packages/desktop-app/scripts/sync-public-company-assets.js',
   'packages/desktop-app/scripts/deploy.js',
-  'packages/chrome-extension/',
   'scripts/deploy/deploy-remote-mac-app.sh',
   'scripts/deploy/deploy-remote-windows-app.sh',
   'scripts/deploy/deploy-remote-linux-app.sh',
@@ -5613,23 +5601,6 @@ function syncManagedActionToolsResources(resourcesDir) {
   actionToolsArtifactCache.publish({ cacheRoot, key, source: actionToolsResourcesDir, log });
 }
 
-function syncManagedChromeExtensionResources(resourcesDir) {
-  const chromeExtensionSource = path.join(REPO_ROOT, 'packages', 'chrome-extension');
-  if (!fs.existsSync(path.join(chromeExtensionSource, 'manifest.json'))) {
-    log(
-      `Skipping managed Chrome extension resource sync; source missing: ${chromeExtensionSource}`
-    );
-    return;
-  }
-
-  const chromeExtensionResourcesDir = path.join(resourcesDir, 'chrome-extension');
-  const version = stageManagedExtension({
-    repoRoot: REPO_ROOT,
-    destination: chromeExtensionResourcesDir,
-  });
-  log(`Prepared managed Chrome extension ${version}.`);
-}
-
 function prepareManagedPlatformBuildSources(platform) {
   const platformBuildRoot = path.join(MANAGED_FAST_PLATFORM_BUILD_ROOT, platform);
   const distElectronTarget = path.join(platformBuildRoot, 'dist-electron');
@@ -5867,7 +5838,6 @@ function patchManagedResourcesTree({ resourcesDir, mode = 'full', buildSources =
   const plainAppDir = path.join(resourcesDir, 'app');
   if (mode === 'unpacked-runtime-only') {
     syncManagedActionToolsResources(resourcesDir);
-    syncManagedChromeExtensionResources(resourcesDir);
 
     if (fs.existsSync(path.join(plainAppDir, 'package.json'))) {
       const plainDistElectronDir = path.join(plainAppDir, 'dist-electron');
@@ -5908,7 +5878,6 @@ function patchManagedResourcesTree({ resourcesDir, mode = 'full', buildSources =
   }
 
   syncManagedActionToolsResources(resourcesDir);
-  syncManagedChromeExtensionResources(resourcesDir);
 
   if (fs.existsSync(path.join(plainAppDir, 'package.json'))) {
     const plainDesktopElectronAppDist = path.join(plainAppDir, 'dist-electron', 'desktop-app');
@@ -6309,7 +6278,6 @@ async function prepareManagedMacFastPayload({
       preserveUnchanged: true,
     });
     syncManagedActionToolsResources(resourcesDir);
-    syncManagedChromeExtensionResources(resourcesDir);
     success(
       `Prepared managed macOS runtime delta in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`
     );
@@ -6717,7 +6685,6 @@ function copyManagedWindowsElectronRuntimeNodeModules(runtimeRootDir) {
       ...closure.packages,
       '@aglit-ai/types',
       'debug',
-      'playwright-extra',
     ])
   );
   const installedPackages = new Map();
@@ -7561,7 +7528,6 @@ async function prepareManagedWindowsFastPayload({
       preserveUnchanged: true,
     });
     syncManagedActionToolsResources(stageDir);
-    syncManagedChromeExtensionResources(stageDir);
     if (seededRuntimeRoot && !fs.existsSync(seededRuntimeRoot)) {
       throw new Error(`Managed Windows seed runtime root is missing: ${seededRuntimeRoot}`);
     }
@@ -8496,7 +8462,6 @@ async function packageManagedMacBundle({
     throw new Error(`Managed rollout bundle missing: ${appPath}`);
   }
 
-  syncManagedChromeExtensionResources(path.join(appPath, 'Contents', 'Resources'));
   verifyManagedBundleIsolation(appPath, { stripSource: true });
   await validateManagedMacBundle({ releaseDir });
   writeManagedMacBundleMetadata({
@@ -10986,7 +10951,6 @@ function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
   return [
     'packages/desktop-app/scripts/utils/generated-output-git-guard.cjs',
     'scripts/deploy/managed-macos-tcc.py',
-    'scripts/deploy/managed-chrome-extension-version.cjs',
     'scripts/deploy/release-artifact-retention.cjs',
     ...(spawnSync('git', ['cat-file', '-e', `${revision}:scripts/deploy/deploy-startup-cleanup.cjs`], { cwd: repoRoot, stdio: 'ignore' }).status === 0
       ? ['scripts/deploy/deploy-startup-cleanup.cjs'] : []),
@@ -11373,7 +11337,6 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       // an explicit request from the outer caller disables exact-artifact reuse.
       AGLIT_DEPLOY_ALLOW_PREPARED_REUSE: args.includes('--force-rebuild-managed') ? '0' : '1',
       AGLIT_DEPLOY_SOURCE_COMMIT: sourceCommit,
-      AGLIT_MANAGED_EXTENSION_REVISION_COUNT: extensionRevisionCount(REPO_ROOT, sourceCommit),
       AGLIT_DEPLOY_SOURCE_BRANCH: sourceBranch,
       AGLIT_DEPLOY_SOURCE_MANIFEST: manifestPath,
       AGLIT_DEPLOY_SOURCE_GIT_ROOT: REPO_ROOT,
