@@ -684,7 +684,7 @@ const openCamera = async (
   }
 
   const response = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: { action: 'navigate', url: cameraUrl },
     reason: 'Open Bambu camera feed in browser',
   });
@@ -783,7 +783,7 @@ const imageToStamp = async (input: ToolInput): Promise<StampResult> => {
   if (cropHint) {
     try {
       const visionResponse = await runTool({
-        toolName: 'p1_desktop',
+        toolName: 'p1_codex_computer',
         args: {
           action: 'analyze_image',
           imagePath,

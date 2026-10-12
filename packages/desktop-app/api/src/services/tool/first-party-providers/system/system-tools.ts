@@ -199,7 +199,7 @@ const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 const MAX_OPEN_APPS_SUMMARY = 5;
 const RESPOND_TO_USER_RELAY_TIMEOUT_MS = 5_000;
 const OPEN_APPS_OCR_HINT =
-  'Hint: to read on-screen text, use `p1_desktop` action="view" (returns screenshotPath). If you need a specific window, first use `p1_desktop` (action=list) to get a real windowId, then screenshot it (`p1_desktop` action="view" with windowId). Then OCR with `p1_file` (action=image_to_text).';
+  'Hint: to read on-screen text, use `p1_codex_computer` action="view" (returns screenshotPath). If you need a specific window, first use `p1_codex_computer` (action=list) to get a real windowId, then screenshot it (`p1_codex_computer` action="view" with windowId). Then OCR with `p1_file` (action=image_to_text).';
 
 const formatOpenAppsSummary = (openApps?: OpenAppInfo[] | null): string | null => {
   if (!openApps || openApps.length === 0) {
@@ -221,7 +221,7 @@ const formatOpenAppsSummary = (openApps?: OpenAppInfo[] | null): string | null =
   const lines = visibleApps.map((app, index) => {
     const title = app.windowTitle?.trim();
     const titleSuffix = title ? ` - "${truncate(title)}"` : '';
-    // Include the OS windowId explicitly so the agent can call p1_desktop view reliably.
+    // Include the OS windowId explicitly so the agent can call p1_codex_computer view reliably.
     return `${index + 1}. ${app.appName}${titleSuffix} (Window Id ${app.windowId})`;
   });
   if (sorted.length > MAX_OPEN_APPS_SUMMARY) {
@@ -4166,12 +4166,12 @@ export class SystemToolsProvider {
         return null;
       }
       if (params.tabId) {
-        return `Fallback hint: use p1_browser on tabId="${params.tabId}" to finish the flow from the current page (upload/submit/download) instead of retrying the same custom tool immediately.`;
+        return `Fallback hint: use p1_codex_browser on tabId="${params.tabId}" to finish the flow from the current page (upload/submit/download) instead of retrying the same custom tool immediately.`;
       }
       if (params.windowId) {
-        return `Fallback hint: use p1_browser on windowId="${params.windowId}" to finish the flow from the current page (upload/submit/download) instead of retrying the same custom tool immediately.`;
+        return `Fallback hint: use p1_codex_browser on windowId="${params.windowId}" to finish the flow from the current page (upload/submit/download) instead of retrying the same custom tool immediately.`;
       }
-      return 'Fallback hint: use p1_browser to inspect the existing provider tab and finish the flow manually (upload/submit/download) instead of retrying the same custom tool immediately.';
+      return 'Fallback hint: use p1_codex_browser to inspect the existing provider tab and finish the flow manually (upload/submit/download) instead of retrying the same custom tool immediately.';
     };
 
     const toolExecutionIdRaw = args.toolExecutionId ?? args.tool_execution_id;

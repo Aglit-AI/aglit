@@ -32,7 +32,7 @@ export async function runAppTool(config: AppToolConfig): Promise<void> {
   const shouldOpen = input.open !== false;
   if (shouldOpen) {
     await runTool({
-      toolName: 'p1_desktop',
+      toolName: 'p1_codex_computer',
       args: { action: 'open', appId },
       reason: `Open ${config.appName}`,
     });
@@ -43,7 +43,7 @@ export async function runAppTool(config: AppToolConfig): Promise<void> {
   }
 
   const viewResponse = await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: {
       action: 'view',
       appId,

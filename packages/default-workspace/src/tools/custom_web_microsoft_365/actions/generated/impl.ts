@@ -110,10 +110,10 @@ class MicrosoftGraphClient {
 
 class MicrosoftAuthExperience {
   private readonly oauthPopupGuidance =
-    'Microsoft 365 OAuth is required. Open the Microsoft OAuth popup or consent page, finish sign-in/consent there, then retry the original action. If the popup does not appear automatically, use p1_browser to open the Microsoft sign-in page or OAuth callback proof page in the existing tab.';
+    'Microsoft 365 OAuth is required. Open the Microsoft OAuth popup or consent page, finish sign-in/consent there, then retry the original action. If the popup does not appear automatically, use p1_codex_browser to open the Microsoft sign-in page or OAuth callback proof page in the existing tab.';
 
   private readonly adminConsentGuidance =
-    'Admin consent is required. Ask a Microsoft Entra admin to grant tenant-wide consent for the Aglit Microsoft 365 app and requested Microsoft Graph scopes in Entra ID, then retry. If you need proof of the blocked consent screen, use p1_browser to open the Microsoft consent page in the existing tab.';
+    'Admin consent is required. Ask a Microsoft Entra admin to grant tenant-wide consent for the Aglit Microsoft 365 app and requested Microsoft Graph scopes in Entra ID, then retry. If you need proof of the blocked consent screen, use p1_codex_browser to open the Microsoft consent page in the existing tab.';
 
   private readonly apiBaseCandidates = this.resolveLocalApiBaseUrls();
 

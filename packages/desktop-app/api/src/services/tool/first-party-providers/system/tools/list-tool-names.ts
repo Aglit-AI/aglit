@@ -9,13 +9,13 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
  */
 const PROVIDER_DEFINITIONS = {
   // First-party providers
-  p1_browser: {
-    prefix: 'p1_browser_',
-    description: 'Browser automation: navigation, tabs, JavaScript execution, downloads',
+  p1_codex_browser: {
+    prefix: 'p1_codex_browser',
+    description: 'Codex browser extension: browser control, proof, streams and tab focus',
   },
-  p1_desktop: {
-    prefix: 'p1_desktop_',
-    description: 'Desktop automation: click, type, scroll, screenshot, window management',
+  p1_codex_computer: {
+    prefix: 'p1_codex_computer',
+    description: 'Codex native CUA: app control, proof, streams and window focus',
   },
   p1_file: {
     prefix: 'p1_file_',

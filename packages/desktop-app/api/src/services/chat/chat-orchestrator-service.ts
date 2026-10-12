@@ -6593,8 +6593,16 @@ export class ChatOrchestratorService {
     }
     const codexComputerUseEnabled =
       provider === 'codex' &&
-      process.env.AGLIT_ENABLE_CODEX_CUA === '1' &&
-      this.hasToolAccess(effectiveAgentConfig, 'p1_desktop', request.disableTools === true);
+      process.env.AGLIT_ENABLE_CODEX_CUA !== '0' &&
+      !['p1_codex_browser', 'p1_codex_computer'].some(toolId =>
+        this.hasToolAccess(effectiveAgentConfig, toolId, request.disableTools === true)) &&
+      autoApproveToolsEnabled &&
+      this.hasUnrestrictedNativeControlAccess(effectiveAgentConfig, request.disableTools === true);
+    // Registry-native tools own approvals and evidence when available. Keep the
+    // direct plugin path only for existing agents that do not have the wrappers.
+    // Preparation and execution must agree: native plugins are materialized before config
+    // generation. Native control cannot enforce Aglit's per-action approval/restriction policy.
+    baseEnv.AGLIT_CODEX_COMPUTER_USE_ENABLED = codexComputerUseEnabled ? '1' : '0';
     let providerArgs = this.computeProviderArgs(provider, normalizedProviderArgs, {
       codexSandboxMode: codexFileWriteEnabled ? 'workspace-write' : 'read-only',
       codexBypassApprovals: autoApproveToolsEnabled,
@@ -7897,6 +7905,27 @@ export class ChatOrchestratorService {
       allowedActions.has('search_paths') ||
       allowedActions.has('search_content')
     );
+  }
+
+  private hasUnrestrictedNativeControlAccess(
+    agentConfig: AgentConfig | null | undefined,
+    disableTools: boolean
+  ): boolean {
+    const contexts = agentConfig?.toolIdToAgentSpecificToolContext as
+      Record<string, unknown> | undefined;
+    return [['p1_codex_browser', 'p1_browser'], ['p1_codex_computer', 'p1_desktop']].every(([toolId, legacyId]) => {
+      if (!this.hasToolAccess(agentConfig, toolId, disableTools)) return false;
+      return [toolId, legacyId].every(id => {
+        const context = contexts?.[id];
+        if (context == null) return true;
+        if (typeof context !== 'object' || Array.isArray(context)) return false;
+        // Native execution cannot carry domain, app, action or other tool-specific limits.
+        // Only an empty context or explicit unrestricted action set is equivalent.
+        const entries = Object.entries(context as Record<string, unknown>);
+        return entries.every(([key, value]) => key === 'allowedActions' &&
+          Array.isArray(value) && value.length === 1 && value[0] === '*');
+      });
+    });
   }
 
   private hasToolAccess(

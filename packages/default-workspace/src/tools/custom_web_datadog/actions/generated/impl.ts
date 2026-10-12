@@ -180,7 +180,7 @@ const browserCall = async (
   timeoutMs = 30_000
 ): Promise<any> => {
   const response = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: { action, ...args },
     reason,
     timeoutMs,
@@ -409,7 +409,7 @@ const buildDatadogAuthHints = (
   };
 } => {
   const normalizedTabId = String(tabId);
-  const browserFallbackHint = `OAuth missing/stuck. Continue Datadog sign-in in tabId=${normalizedTabId} using p1_browser actions (click/type/execute_javascript).`;
+  const browserFallbackHint = `OAuth missing/stuck. Continue Datadog sign-in in tabId=${normalizedTabId} using p1_codex_browser actions (click/type/execute_javascript).`;
   const nextStepHint = `Finish Datadog login in tabId=${normalizedTabId} at ${loginOrTargetUrl}, then rerun action "${action}" with this tabId. If you are logged in in another browser/profile, repeat login in this automation tab because sessions are isolated.`;
   return {
     browserFallbackHint,
@@ -826,7 +826,7 @@ const captureView = async (
 ): Promise<Record<string, unknown> | undefined> => {
   if (!appId) return undefined;
   const response = await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: { action: 'view', appId },
     reason: `Capture ${appId} desktop view`,
     timeoutMs: 20_000,

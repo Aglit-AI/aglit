@@ -3382,10 +3382,10 @@ export class AgentManagementService {
 
   private ensureAlwaysEnabledTools(agent: AgentConfig): AgentConfig {
     const sourceToolIds = Array.isArray(agent.toolIds) ? [...agent.toolIds] : [];
-    const toolIds = sourceToolIds.filter(toolId => !DISABLED_AGENT_TOOL_IDS.has(toolId as ToolId));
+    const toolIds = this.ensureAlwaysEnabledToolIds(sourceToolIds);
     const canonicalAgentName = resolveCanonicalAgentName(agent.id, agent.name);
     let changed = false;
-    if (toolIds.length !== sourceToolIds.length) {
+    if (toolIds.length !== sourceToolIds.length || toolIds.some((id, index) => id !== sourceToolIds[index])) {
       changed = true;
     }
     if (canonicalAgentName && canonicalAgentName !== agent.name) {
@@ -3412,7 +3412,8 @@ export class AgentManagementService {
 
   private ensureAlwaysEnabledToolIds(toolIds?: ToolId[] | null): ToolId[] {
     const normalized = Array.isArray(toolIds)
-      ? toolIds.filter(toolId => !DISABLED_AGENT_TOOL_IDS.has(toolId as ToolId))
+      ? [...new Set(toolIds.map(toolId => (getToolSchema(toolId)?.replacementToolId ?? toolId) as ToolId))]
+          .filter(toolId => !DISABLED_AGENT_TOOL_IDS.has(toolId) && !getToolSchema(toolId)?.isRetired)
       : [];
     for (const toolId of ALWAYS_ENABLED_TOOL_IDS) {
       if (!normalized.includes(toolId as ToolId)) {
@@ -6996,6 +6997,35 @@ export class AgentManagementService {
     }
   }
 
+  /** Internal provider result observer: records what already executed, never executes a tool. */
+  async recordProviderNativeToolResult(params: {
+    agentId: string;
+    sessionId: string;
+    sessionPath: string;
+    executionId: string;
+    toolName: string;
+    arguments: Record<string, unknown>;
+    result: CallToolResult;
+    metadata: Record<string, unknown>;
+  }): Promise<void> {
+    const executionId = `codex-native-${crypto.createHash('sha256')
+      .update(`${params.sessionId}:${params.executionId}`).digest('hex')}`;
+    await this.logToolExecution(params.agentId, params.toolName, params.arguments,
+      params.result, params.sessionPath, {
+        toolExecutionId: executionId,
+        displayName: String(params.metadata.displayName),
+        metadata: params.metadata,
+        throwOnError: true,
+      });
+    emitEventToSession(params.sessionId, {
+      type: 'tool_complete', provider: 'codex', data: {
+        id: executionId, toolName: params.toolName,
+        arguments: params.arguments, result: params.result,
+        timestamp: new Date().toISOString(), metadata: params.metadata,
+      },
+    });
+  }
+
   async recordRemoteMcpToolExecution(params: {
     agentId: string;
     sessionId: string;
@@ -9525,6 +9555,7 @@ export class AgentManagementService {
       message?: string;
       displayName?: string;
       metadata?: Record<string, unknown>;
+      throwOnError?: boolean;
     }
   ): Promise<void> {
     try {
@@ -9832,6 +9863,7 @@ export class AgentManagementService {
     } catch (error) {
       // Don't throw - logging failures shouldn't break tool execution
       console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
+      if (options?.throwOnError) throw error;
     }
   }
 

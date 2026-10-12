@@ -39,7 +39,7 @@ const browserCall = async (
   timeoutMs = 40_000
 ): Promise<any> => {
   const response = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: { action, ...args },
     reason,
     timeoutMs,
@@ -201,7 +201,7 @@ const runSearchInputFallback = async (
 
           for (const trigger of triggerCandidates) {
             try {
-              trigger.click();
+              aglitNativeClick(trigger);
             } catch {}
             found = findTarget();
             if (found) break;
@@ -214,7 +214,7 @@ const runSearchInputFallback = async (
         }
 
         try {
-          target.focus();
+          aglitNativeClick(target);
         } catch {}
 
         return {

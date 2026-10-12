@@ -8,6 +8,7 @@ import {
   MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS,
   MANAGED_TERMINAL_PROFILE_DEFINITIONS,
   getAllToolIds,
+  getToolSchema,
 } from '@aglit-ai/types';
 
 export interface OsWorldStat {
@@ -46,7 +47,7 @@ export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [];
 
 const excludedRootToolIds = new Set<string>(['p1_approvals']);
 export const ROOT_AGENT_TOOLS: ToolId[] = getAllToolIds().filter(
-  toolId => !excludedRootToolIds.has(toolId)
+  toolId => !excludedRootToolIds.has(toolId) && !getToolSchema(toolId)?.isRetired
 );
 
 export const ROOT_AGENT_PROFILES = {

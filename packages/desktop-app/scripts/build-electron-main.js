@@ -133,6 +133,23 @@ async function build() {
     }
     await esbuild.build({
       entryPoints,
+      // Managed deltas ship the complete current SDK outside the baseline ASAR.
+      // Resolve it before the bootstrap's packaged-first fallback can select an
+      // old archive header that lacks newly added SDK modules. Preloads skip this.
+      banner: { js: `if (process.type === 'browser' && process.resourcesPath) {
+        const nativeSdkModule = require('module');
+        const nativeSdkPath = require('path').join(process.resourcesPath, 'app.asar.unpacked', 'node_modules', '@aglit-ai', 'sdk');
+        if (require('fs').existsSync(nativeSdkPath)) {
+          const previousSdkResolve = nativeSdkModule._resolveFilename;
+          nativeSdkModule._resolveFilename = function(request, parent, isMain, options) {
+            if (request === '@aglit-ai/sdk' || request.startsWith('@aglit-ai/sdk/')) {
+              const exact = request === '@aglit-ai/sdk' ? nativeSdkPath : require('path').join(nativeSdkPath, request.slice('@aglit-ai/sdk/'.length));
+              return previousSdkResolve.call(this, exact, parent, isMain, options);
+            }
+            return previousSdkResolve.call(this, request, parent, isMain, options);
+          };
+        }
+      }` },
       plugins: [
         {
           name: 'separate-runtime-controller',

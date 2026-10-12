@@ -168,7 +168,7 @@ const browserCall = async (
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
       const response = await runtime.runTool({
-        toolName: 'p1_browser',
+        toolName: 'p1_codex_browser',
         args: { action, ...args },
         reason,
         timeoutMs,
@@ -735,7 +735,7 @@ const captureView = async (
 ): Promise<MinimalNewsActionResult['view'] | undefined> => {
   if (!appId) return undefined;
   const response = await runtime.runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: { action: 'view', appId },
     reason: `${reasonPrefix}: capture desktop view`,
     timeoutMs: 20_000,

@@ -33,10 +33,10 @@ export const hasCanonicalApprovalPreview = (input: {
   if (!hasStream || !CANONICAL_VISUAL_ACTIONS.has(action)) {
     return false;
   }
-  if (toolId === 'p1_browser') {
+  if (toolId === 'p1_browser' || toolId === 'p1_codex_browser') {
     return typeof input.tabId === 'string' && input.tabId.trim().length > 0;
   }
-  if (toolId === 'p1_desktop') {
+  if (toolId === 'p1_desktop' || toolId === 'p1_codex_computer') {
     return typeof input.windowId === 'string' && input.windowId.trim().length > 0;
   }
   return false;

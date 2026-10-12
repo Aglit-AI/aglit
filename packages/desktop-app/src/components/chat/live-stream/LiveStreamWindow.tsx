@@ -211,6 +211,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   const eligibleForDedicatedWebRtcViewer =
     !deferWebRtc &&
     shouldUseDedicatedWebRtcVisualStream({
+      captureTransport: effectiveLiveEvent.captureTransport,
       appId: effectiveLiveEvent.appId,
       allowPreviewWebRtc,
       variant,

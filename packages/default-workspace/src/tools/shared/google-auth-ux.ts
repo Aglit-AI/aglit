@@ -82,7 +82,7 @@ const browserCall = async (
   timeoutMs = 30_000
 ): Promise<any> => {
   const response = await runtime.runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: { action, ...args },
     reason,
     timeoutMs,
@@ -278,7 +278,7 @@ export const maybeResolveGoogleAuthUx = async (
       reason: 'google_admin_policy_change_required',
       debugHint:
         `${appName} appears blocked by Google Workspace admin policy. Ask admin to allow this app/service and enable required Google APIs/scopes. ` +
-        'If still blocked, fallback to direct browser control with p1_browser in the opened tab.',
+        'If still blocked, fallback to direct browser control with p1_codex_browser in the opened tab.',
       data: {
         authUx: {
           appName,
@@ -290,7 +290,7 @@ export const maybeResolveGoogleAuthUx = async (
           adminHelpLinks: ADMIN_HELP_LINKS,
           fallbackToBrowserControl: true,
           llmFallbackHint:
-            'Use p1_browser (navigate/query_dom/click/type_text/execute_javascript) directly in the current tab as fallback.',
+            'Use p1_codex_browser (navigate/query_dom/click/type_text/execute_javascript) directly in the current tab as fallback.',
         },
       },
     };
@@ -309,7 +309,7 @@ export const maybeResolveGoogleAuthUx = async (
     debugHint:
       `${appName} requires Google authentication. ` +
       `${oauthOpen.opened ? 'Opened OAuth page.' : 'Could not auto-open OAuth page.'} ` +
-      'If auth still fails, fallback to direct browser control with p1_browser in the opened Google tab.',
+      'If auth still fails, fallback to direct browser control with p1_codex_browser in the opened Google tab.',
     data: {
       authUx: {
         appName,
@@ -326,7 +326,7 @@ export const maybeResolveGoogleAuthUx = async (
         pageTitle: authSignals.pageTitle,
         fallbackToBrowserControl: true,
         llmFallbackHint:
-          'Use p1_browser (navigate/query_dom/click/type_text/execute_javascript) directly in the current tab as fallback.',
+          'Use p1_codex_browser (navigate/query_dom/click/type_text/execute_javascript) directly in the current tab as fallback.',
       },
     },
   };

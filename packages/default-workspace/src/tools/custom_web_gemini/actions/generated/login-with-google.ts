@@ -61,7 +61,7 @@ const browserCall = async (
   timeoutMs = 30_000
 ): Promise<Record<string, unknown>> => {
   const response = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: { action, ...args },
     reason,
     timeoutMs,
@@ -252,12 +252,12 @@ const recoverGeminiEntry = async (target: Target, reasonPrefix: string): Promise
           });
         const retry = findMatch(['got it', 'dismiss', 'close', 'ok']);
         if (retry instanceof HTMLElement) {
-          retry.click();
+          aglitNativeClick(retry);
           return { clicked: true, kind: 'dismiss' };
         }
         const cta = findMatch(ctaPatterns);
         if (cta instanceof HTMLElement) {
-          cta.click();
+          aglitNativeClick(cta);
           return { clicked: true, kind: 'entry' };
         }
         return { clicked: false, kind: '' };

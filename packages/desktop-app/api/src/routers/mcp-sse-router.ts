@@ -297,12 +297,12 @@ function setupMCPHandlers(
         const action = typeof toolArgs.action === 'string' ? toolArgs.action.toLowerCase() : '';
         const normalized = toolName.toLowerCase();
 
-        if (normalized.startsWith('p1_browser')) {
+        if (normalized === 'p1_codex_browser' || normalized.startsWith('p1_browser')) {
           if (action === 'navigate') return 'Opening a web page';
           if (action === 'execute_javascript') return 'Reading the page';
           return action ? `Using the browser (${action.replace(/_/g, ' ')})` : 'Using the browser';
         }
-        if (normalized.startsWith('p1_desktop')) {
+        if (normalized === 'p1_codex_computer' || normalized.startsWith('p1_desktop')) {
           return 'Working on the desktop';
         }
         if (normalized.startsWith('p1_terminal')) {

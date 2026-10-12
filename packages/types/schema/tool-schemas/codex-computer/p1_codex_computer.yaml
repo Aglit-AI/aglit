@@ -1,0 +1,83 @@
+p1_codex_computer:
+  displayName: Codex Computer
+  description: Control browsers and native apps through Codex's persistent cua_repl. Execute JavaScript using only the API documentation returned by the first call. On first use call only cua.getState, cua.getBrowser, cua.getTab, cua.createBrowserTab or cua.getApp; read the returned documentation before further actions. Browser and desktop permissions must be unrestricted. Use task ticket and title in browser session names. Original screenshots feed Aglit's live streams and proof. Use capture for final proof. Mark tabs for handoff before close when they must survive; native Stop cleanup can close unmarked automation tabs. Close ends the runtime without closing user apps. Do not retry a failed mutation automatically.
+  categories: [Browser, App]
+  inputSchema:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: execute
+          code:
+            type: string
+            minLength: 1
+            maxLength: 32000
+          title:
+            type: string
+            minLength: 1
+            maxLength: 160
+        required: [action, code, title]
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: capture
+          target_variable:
+            type: string
+            pattern: '^[a-zA-Z_$][a-zA-Z0-9_$]{0,79}$'
+            description: Existing native tab or app variable. Capture its original image with exact native target identity for proof and thumbnails.
+        required: [action, target_variable]
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: start_stream
+          target_variable:
+            type: string
+            pattern: '^[a-zA-Z_$][a-zA-Z0-9_$]{0,79}$'
+            description: Existing native app or tab variable from this tool's runtime. Captures original screenshots continuously; does not execute arbitrary repeated action code.
+          duration_seconds:
+            type: integer
+            minimum: 1
+            maximum: 120
+            default: 30
+        required: [action, target_variable]
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            const: focus
+          stream_id:
+            type: string
+            minLength: 1
+            maxLength: 240
+            description: Exact native stream ID returned by this tool. Focus its captured tab or window without legacy browser session recovery.
+        required: [action, stream_id]
+      - type: object
+        additionalProperties: false
+        properties:
+          action:
+            type: string
+            enum: [stop_stream, close]
+        required: [action]
+  outputSchema:
+    type: object
+    additionalProperties: true
+    properties:
+      success:
+        type: boolean
+      streamId:
+        type: string
+      windowId:
+        type: string
+      tabId:
+        type: string
+      imageAssetUri:
+        type: string
+      screenshotPath:
+        type: string

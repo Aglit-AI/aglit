@@ -1832,6 +1832,14 @@ export class StreamStateRepository {
       const existingMetadata = existing as LiveStream & { displayName?: unknown; alias?: unknown };
       const next: LiveStream = {
         streamId: normalizedStreamId,
+        ...(update.captureTransport === 'native-screenshot-frames' ||
+            existing.captureTransport === 'native-screenshot-frames'
+          ? { captureTransport: 'native-screenshot-frames' as const } : {}),
+        ...(update.tabId ?? existing.tabId ? { tabId: update.tabId ?? existing.tabId } : {}),
+        ...(update.tabName ?? existing.tabName ? { tabName: update.tabName ?? existing.tabName } : {}),
+        ...(update.url ?? existing.url ? { url: update.url ?? existing.url } : {}),
+        ...(update.tabUrl ?? existing.tabUrl ? { tabUrl: update.tabUrl ?? existing.tabUrl } : {}),
+        type: incomingStreamType,
         ...(typeof updateMetadata.displayName === 'string' &&
         updateMetadata.displayName.trim().length > 0
           ? { displayName: updateMetadata.displayName.trim() }

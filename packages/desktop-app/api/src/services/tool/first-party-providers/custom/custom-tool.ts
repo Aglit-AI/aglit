@@ -68,15 +68,15 @@ const buildCustomWebBrowserFallbackHint = (params: {
     return params.browserFallbackHint;
   }
   if (params.tabId) {
-    return `Fallback: use p1_browser on tabId="${params.tabId}" to finish from the current page (verify upload, send/submit, wait for final artifact URL, then download) instead of immediately retrying the same custom tool call.`;
+    return `Fallback: use p1_codex_browser on tabId="${params.tabId}" to finish from the current page (verify upload, send/submit, wait for final artifact URL, then download) instead of immediately retrying the same custom tool call.`;
   }
   if (params.windowId) {
-    return `Fallback: use p1_browser on windowId="${params.windowId}" to finish from the current page (verify upload, send/submit, wait for final artifact URL, then download) instead of immediately retrying the same custom tool call.`;
+    return `Fallback: use p1_codex_browser on windowId="${params.windowId}" to finish from the current page (verify upload, send/submit, wait for final artifact URL, then download) instead of immediately retrying the same custom tool call.`;
   }
   if (params.continuationHint) {
-    return `${params.continuationHint} Then use p1_browser to finish from the current page rather than restarting.`;
+    return `${params.continuationHint} Then use p1_codex_browser to finish from the current page rather than restarting.`;
   }
-  return 'Fallback: use p1_browser to inspect the existing provider tab and finish the flow manually (upload/submit/download) instead of immediately retrying the same custom tool call.';
+  return 'Fallback: use p1_codex_browser to inspect the existing provider tab and finish the flow manually (upload/submit/download) instead of immediately retrying the same custom tool call.';
 };
 
 const getInvokeInlineLimitBytes = (): number => {

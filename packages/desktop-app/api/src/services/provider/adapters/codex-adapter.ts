@@ -46,6 +46,7 @@ import {
 } from './codex-native-search';
 import { mirrorProviderNativeSearch } from './provider-native-search-mirror';
 import { mirrorProviderReadTool } from './provider-read-tool-mirror';
+import { getCodexNativeControlService, nativeControlContext } from './codex-native-control-mirror';
 import {
   recordDelegatedRepairProviderEvent,
   recordDelegatedRepairQuotaFailure,
@@ -929,15 +930,16 @@ ${
   computerUseEnabled
     ? `[plugins."computer-use@openai-bundled"]
 enabled = true
+
+[plugins."unified-computer-use@openai-bundled"]
+enabled = true
 `
     : ''
 }
 `;
-    // Aglit sessions use first-party p1_* tools. Loading Codex's bundled plugin
-    // marketplace when native Computer Use is disabled expands ~78 MB into every
-    // session and performs thousands of file operations during startup for no
-    // user-visible capability. Keep the plugin subsystem off by default and only
-    // configure the marketplace for the explicit native Computer Use escape hatch.
+    // Eligible Codex sessions use native control with original-result proof publishing.
+    // Restricted or approval-gated sessions retain p1_* control and do not materialize
+    // the bundled marketplace. Eligibility is resolved by the trusted orchestrator.
     const computerUsePluginConfig = computerUseEnabled ? bundledPluginConfig : '';
     const mcpArgs = [
       `"${escapedCommandPath}"`,
@@ -1210,7 +1212,7 @@ ${aglitModelProviderConfig}`;
     const preparationMarker = path.join(
       _sessionPath,
       '.codex-home',
-      `.aglit-prepared-${process.pid}`
+      `.aglit-prepared-${process.pid}-${context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1' ? 'native-control' : 'p1-control'}`
     );
     if (fs.existsSync(preparationMarker)) {
       await refreshCodexAgentSkills(
@@ -1243,6 +1245,24 @@ ${aglitModelProviderConfig}`;
         const seedFiles = ['models_cache.json', 'version.json'];
         const seedDirectories = ['skills', 'vendor_imports'];
         const codexComputerUseEnabled = context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1';
+        // Plugin assets are independent of provider accounts. Managed home discovery
+        // intentionally excludes the user's account; provision an explicit asset source
+        // rather than importing authentication/configuration from that home.
+        const nativePluginSource = process.env.AGLIT_CODEX_NATIVE_PLUGIN_SOURCE?.trim();
+        if (nativePluginSource && !path.isAbsolute(nativePluginSource)) {
+          throw new Error('AGLIT_CODEX_NATIVE_PLUGIN_SOURCE requires an absolute asset directory.');
+        }
+        const nativePluginSources = nativePluginSource
+          ? [nativePluginSource, ...seedSourceDirs]
+          : seedSourceDirs;
+        if (codexComputerUseEnabled && !nativePluginSources.some(source => {
+          try {
+            return fs.statSync(path.join(source, '.tmp', 'bundled-marketplaces',
+              'openai-bundled')).isDirectory();
+          } catch { return false; }
+        })) {
+          throw new Error('Native Codex control requires provisioned bundled plugin assets.');
+        }
         // Session authentication belongs exclusively to the Aglit model proxy.
         for (const authPath of [
           path.join(sessionCodexDir, 'auth.json'),
@@ -1298,18 +1318,23 @@ ${aglitModelProviderConfig}`;
         }
         linkRelativeDirectoryFromSources(
           path.join('.tmp', 'plugins'),
-          codexComputerUseEnabled ? seedSourceDirs : [],
+          codexComputerUseEnabled ? nativePluginSources : [],
           sessionCodexDir
         );
         if (codexComputerUseEnabled) {
           linkRelativeDirectoryFromSources(
             path.join('.tmp', 'bundled-marketplaces', 'openai-bundled'),
-            seedSourceDirs,
+            nativePluginSources,
             sessionCodexDir
           );
           linkRelativeDirectoryFromSources(
             path.join('plugins', 'cache', 'openai-bundled', 'computer-use'),
-            seedSourceDirs,
+            nativePluginSources,
+            sessionCodexDir
+          );
+          linkRelativeDirectoryFromSources(
+            path.join('plugins', 'cache', 'openai-bundled', 'unified-computer-use'),
+            nativePluginSources,
             sessionCodexDir
           );
         }
@@ -1367,6 +1392,7 @@ ${aglitModelProviderConfig}`;
           `⚠️ [CodexAdapter] Failed to prepare session-scoped Codex HOME at ${sessionHome}:`,
           error
         );
+        if (context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1') throw error;
       }
     }
   }
@@ -1456,6 +1482,12 @@ ${aglitModelProviderConfig}`;
 
   handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
     return this.getRuntime(context).handleProcessExit();
+  }
+
+  async flushPostToolResults(context: AdapterInvocationContext): Promise<void> {
+    if (context.runtimeState.codexNativeControlObserved === true) {
+      await getCodexNativeControlService().flush(nativeControlContext(context));
+    }
   }
 }
 
@@ -1968,6 +2000,24 @@ class CodexInvocationRuntime {
         (typeof item.type === 'string' ? item.type : undefined) ??
         '';
       const normalizedItemType = rawItemType.toLowerCase();
+      if (normalizedItemType === 'mcp_tool_call') {
+        try {
+          const nativeKind = item.result?._meta?.['codex/toolSurface']?.kind;
+          if (nativeKind === 'browserUse' || nativeKind === 'computerUse') {
+            const handled = getCodexNativeControlService().enqueue(
+              { ...nativeControlContext(this.context), invocationId: this.messageIdentityScope },
+              item as Record<string, unknown>
+            );
+            if (handled) {
+              this.context.runtimeState.codexNativeControlObserved = true;
+              return { handled: true };
+            }
+          }
+        } catch (error) {
+          console.warn('[CodexAdapter] Native evidence hook failed:',
+            error instanceof Error ? error.message : 'Unknown evidence hook failure');
+        }
+      }
       if (
         normalizedItemType === 'mcp_tool_call' &&
         item.server === `aglit-${this.context.agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}` &&

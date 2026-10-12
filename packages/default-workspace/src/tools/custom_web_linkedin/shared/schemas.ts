@@ -113,7 +113,7 @@ export const APP_TOOL_OUTPUT_SCHEMA: Record<string, unknown> = {
     view: {
       type: 'object',
       additionalProperties: true,
-      description: 'Raw view payload from p1_desktop view action.',
+      description: 'Original native app proof and observation payload.',
     },
   },
 };

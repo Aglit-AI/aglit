@@ -586,6 +586,7 @@ const setComposeBodyHtml = async (
     true
   );
   return { applied: typed.typed, selector: typed.selector, mode: 'text' };
+
 };
 
 export function buildGmailTemplateBodies(

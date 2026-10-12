@@ -158,7 +158,7 @@ export async function closeTrackedTabs(params: {
     try {
       await Promise.race([
         params.harness.executeTool(
-          'p1_browser',
+          'p1_codex_browser',
           {
             action: 'close_tab',
             tabId,

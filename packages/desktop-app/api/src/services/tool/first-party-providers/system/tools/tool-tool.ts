@@ -1368,7 +1368,7 @@ exit 1
  */
 
 // Aglit SDK - for invoking other tools
-import { executeTool } from '@aglit-ai/sdk';
+import { executeNativeControl } from '@aglit-ai/sdk';
 
 // ============================================================================
 // Configuration
@@ -1395,7 +1395,7 @@ interface ToolResult<T = unknown> {
  * Invoke another Aglit tool using the SDK
  *
  * @example
- * const result = await invokeTool('p1_browser', {
+ * const result = await invokeTool('p1_codex_browser', {
  *   action: 'navigate',
  *   url: 'https://example.com'
  * }, 'Opening page');
@@ -1406,15 +1406,9 @@ async function invokeTool<T = unknown>(
   reason: string
 ): Promise<ToolResult<T>> {
   try {
-    const { data } = await executeTool({
-      agentId: config.agentId,
-      request: {
-        params: {
-          name: toolName,
-          arguments: { ...args, x_aglit_ai_tool_reason: reason },
-        },
-        _meta: { sessionId: config.sessionId },
-      },
+    const { data } = await executeNativeControl({
+      toolName, args, reason, agentId: config.agentId, sessionId: config.sessionId,
+      internalCustomToolId: process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID,
     });
 
     if (data?.error) {
@@ -1594,6 +1588,14 @@ async function invokeTool(toolName, args, reason) {
   const agentId = getAgentId();
   const sessionId = getSessionId();
   const internalCustomToolId = getInternalCustomToolId();
+  if (toolName === 'p1_codex_browser' || toolName === 'p1_codex_computer') {
+    try {
+      const { executeNativeControl } = require('@aglit-ai/sdk');
+      const { data } = await executeNativeControl({toolName,args,reason,agentId,sessionId,internalCustomToolId});
+      if(data?.error) return {success:false,error:data.error.message};
+      return {success:true,data:data?.result};
+    } catch(error) { return {success:false,error:error.message || String(error)}; }
+  }
 
   const request = {
     jsonrpc: '2.0',
@@ -1807,10 +1809,10 @@ npm run build    # Recompile TypeScript
 The template uses the Aglit SDK (\`@aglit-ai/sdk\`) for invoking other tools via IPC:
 
 \`\`\`typescript
-import { executeTool } from '@aglit-ai/sdk';
+import { executeNativeControl } from '@aglit-ai/sdk';
 
 // Use the invokeTool helper (defined in the template)
-const result = await invokeTool('p1_browser', {
+const result = await invokeTool('p1_codex_browser', {
   action: 'navigate',
   url: 'https://example.com'
 }, 'Opening page');
@@ -1825,9 +1827,9 @@ const termResult = await invokeTool('p1_terminal', {
 
 | Tool ID | Description |
 |---------|-------------|
-| \`p1_browser\` | Browser automation (navigate, tabs, JS, downloads) |
+| \`p1_codex_browser\` | Browser automation (navigate, tabs, JS, downloads) |
 | \`p1_terminal\` | Run terminal commands |
-| \`p1_desktop\` | Mouse/keyboard input and window management |
+| \`p1_codex_computer\` | Mouse/keyboard input and window management |
 | \`p1_file\` | Read/write/update/search files |
 | \`p1_photos\` | Native Photos library browsing/search/export |
 

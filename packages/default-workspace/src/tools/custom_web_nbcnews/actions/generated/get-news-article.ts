@@ -64,7 +64,7 @@ const browserCall = async (
   timeoutMs = 35_000
 ): Promise<Record<string, unknown>> => {
   const response = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: { action, ...args },
     reason,
     timeoutMs,

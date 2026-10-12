@@ -95,12 +95,12 @@ const buildCustomWebFallbackHint = (params: {
     return null;
   }
   if (params.tabId) {
-    return `Fallback hint: use p1_browser on tabId="${params.tabId}" to finish the flow from the current page (upload/submit/download) instead of re-running the same custom_web tool blindly.`;
+    return `Fallback hint: use p1_codex_browser on tabId="${params.tabId}" to finish the flow from the current page (upload/submit/download) instead of re-running the same custom_web tool blindly.`;
   }
   if (params.windowId) {
-    return `Fallback hint: use p1_browser on windowId="${params.windowId}" to finish the flow from the current page (upload/submit/download) instead of re-running the same custom_web tool blindly.`;
+    return `Fallback hint: use p1_codex_browser on windowId="${params.windowId}" to finish the flow from the current page (upload/submit/download) instead of re-running the same custom_web tool blindly.`;
   }
-  return 'Fallback hint: use p1_browser to inspect the existing provider tab and finish the flow manually (upload/submit/download) instead of re-running the same custom_web tool blindly.';
+  return 'Fallback hint: use p1_codex_browser to inspect the existing provider tab and finish the flow manually (upload/submit/download) instead of re-running the same custom_web tool blindly.';
 };
 
 const resolveToolRecordAgeMs = (

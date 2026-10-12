@@ -106,7 +106,7 @@ const browserCall = async (
   timeoutMs = 30_000
 ): Promise<Record<string, unknown>> => {
   const response = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: { action, ...args },
     reason,
     timeoutMs,
@@ -430,12 +430,12 @@ const recoverGeminiEntry = async (target: Target, reasonPrefix: string): Promise
           });
         const dismiss = findMatch(['got it', 'dismiss', 'close', 'ok']);
         if (dismiss instanceof HTMLElement) {
-          dismiss.click();
+          aglitNativeClick(dismiss);
           return { clicked: true, kind: 'dismiss' };
         }
         const cta = findMatch(ctaPatterns);
         if (cta instanceof HTMLElement) {
-          cta.click();
+          aglitNativeClick(cta);
           return { clicked: true, kind: 'entry' };
         }
         return { clicked: false, kind: '' };
@@ -624,7 +624,7 @@ const openUploadSurface = async (target: Target, reasonPrefix: string): Promise<
         const clickFirst = (nodes) => {
           for (const node of nodes) {
             if (!(node instanceof HTMLElement) || !visible(node) || !enabled(node)) continue;
-            node.click();
+            aglitNativeClick(node);
             return true;
           }
           return false;
@@ -1373,7 +1373,7 @@ const clickDownloadControl = async (target: Target, reasonPrefix: string): Promi
           return /\b(download|save|export)\b/.test(label);
         });
         if (preferred instanceof HTMLElement) {
-          preferred.click();
+          aglitNativeClick(preferred);
           return { clicked: true };
         }
         return { clicked: false };

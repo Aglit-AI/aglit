@@ -13,7 +13,7 @@ const INSTAGRAM_BASE_URL = 'https://www.instagram.com';
 const INSTAGRAM_LOGIN_URL = 'https://www.instagram.com/accounts/login/';
 const META_OAUTH_PROVIDER_ID = 'facebook';
 const OAUTH_BROWSER_TOOL_HINT =
-  'OAuth is required. Use p1_browser on this tab to complete login/consent: inspect page, fill credentials if prompted, click Continue/Allow, wait for callback/success, then retry the original action.';
+  'OAuth is required. Use p1_codex_browser on this tab to complete login/consent: inspect page, fill credentials if prompted, click Continue/Allow, wait for callback/success, then retry the original action.';
 
 const toNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -163,7 +163,7 @@ const browserCall = async (
   timeoutMs = 40_000
 ): Promise<any> => {
   const response = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: { action, ...args },
     reason,
     timeoutMs,

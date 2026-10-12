@@ -1,4 +1,4 @@
-/** Current p1_browser.navigate contract used by Google OAuth recovery. */
+/** Current p1_codex_browser.navigate contract used by Google OAuth recovery. */
 export type GoogleBrowserNavigateRequest = {
   action: 'navigate';
   url: string;
@@ -66,7 +66,7 @@ export function parseGoogleBrowserNavigateResponse(value: unknown): GoogleBrowse
   };
 }
 
-/** Preserve the session-scoped proof returned by p1_browser.view. */
+/** Preserve the session-scoped proof returned by p1_codex_browser.view. */
 export function readGoogleBrowserProof(value: unknown): {
   screenshotPath?: string;
   sessionAssetUri?: string;

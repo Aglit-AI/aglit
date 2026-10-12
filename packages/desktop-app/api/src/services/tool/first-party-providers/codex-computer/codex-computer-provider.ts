@@ -1,0 +1,206 @@
+import { container, singleton } from 'tsyringe';
+import { getToolSchema, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
+import type { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
+import { deriveProviderMetadata, type ProviderTool, type ToolExecutionContext } from '../../tool-provider-types';
+import { AgentManagementService } from '../../../agent/agent-management-service';
+import { BrowserProfileService } from '../../../profile/browser-profile-service';
+import { DesktopAppProfileService } from '../../../profile/desktop-app-profile-service';
+import { CodexComputerService } from '../../../core/codex-computer-service';
+import { CodexBrowserService } from '../../../core/browser/codex-browser-service';
+import { getCodexNativeControlService, nativeControlContext } from '../../../provider/adapters/codex-native-control-mirror';
+import { PathManager } from '../../../../utils/path-manager';
+import * as path from 'path';
+import { randomUUID } from 'crypto';
+import { nativeTabId } from '../../../core/browser/codex-browser-extension-service';
+
+const activeProviders = new Set<CodexComputerProvider>();
+export async function disposeAllCodexComputerProviders(): Promise<void> {
+  await Promise.all([...activeProviders].map(provider => provider.dispose()));
+}
+
+@singleton()
+export class CodexComputerProvider implements FirstPartyToolProvider {
+  name = 'codex-computer'; requiresAuth = false;
+  private service = new CodexComputerService();
+  private browserService = new CodexBrowserService();
+  private knownStreams = new Map<string, Set<string>>();
+  private scopes = new Set<string>();
+  private streams = new Map<string, { abort: AbortController; timer?: NodeJS.Timeout; streamId?: string;
+    inFlight?: Promise<any>; removeAbort?: () => void }>();
+  constructor() { activeProviders.add(this); }
+  async dispose(): Promise<void> {
+    try {
+      await Promise.all([...this.scopes].map(async key => {
+        const [name, agentId, sessionId] = key.split('/');
+        await this.executeTool(name, { action: 'close' }, { agentId, sessionId } as ToolExecutionContext);
+      }));
+    } finally { activeProviders.delete(this); }
+  }
+  getTools(): ProviderTool[] {
+    return ['p1_codex_computer', 'p1_codex_browser'].flatMap(id => {
+    const schema = getToolSchema(id as any);
+    if (!schema) return [];
+    return [{ id, name: id, displayName: schema.displayName,
+      description: schema.description, categories: schema.categories,
+      ...deriveProviderMetadata(id), providerId: 'first-party', requiresAuth: false,
+      inputSchema: schema.inputSchema as any, outputSchema: schema.outputSchema as any,
+      isReadOnly: false, defaultTimeout: 45_000, maxTimeout: 45_000 }];
+    });
+  }
+
+  private async authorize(name: string, context: ToolExecutionContext): Promise<void> {
+    const agent = await container.resolve(AgentManagementService).getAgent(context.agentId!);
+    if (!agent?.toolIds?.includes(name as any)) throw new Error('Native tool access denied.');
+    const security = agent.securityConfig ?? (agent as any).security;
+    // Native JS cannot enforce a terminal sandbox, even when used for UI control.
+    if ((security?.terminalProfileId ?? DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX) !== DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX) {
+      throw new Error('Native JavaScript requires unrestricted terminal access.');
+    }
+    const [browser, desktop] = await Promise.all([
+      container.resolve(BrowserProfileService).getProfile(security?.browserProfileId ?? DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX),
+      name === 'p1_codex_computer' ? container.resolve(DesktopAppProfileService).getProfile(
+        security?.desktopAppProfileId ?? DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP) : Promise.resolve(null),
+    ]);
+    if (!browser || (browser.settings.securitySettings?.allowedOrigins?.length ?? 0) > 0 ||
+      (browser.settings.networkAccessControls?.allowedDomains?.length ?? 0) > 0 ||
+      browser.settings.networkAccessControls?.allowAllByDefault === false ||
+      (name === 'p1_codex_computer' && (!desktop || !desktop.settings.securitySettings.allowedAppIds.includes('*')))) {
+      throw new Error('Native code requires unrestricted control profiles.');
+    }
+    const toolContexts = agent.toolIdToAgentSpecificToolContext ?? {};
+    for (const tool of ['p1_browser', 'p1_terminal', name, ...(name === 'p1_codex_computer' ? ['p1_desktop'] : [])]) {
+      const limits = (toolContexts as any)[tool];
+      if (limits != null && (typeof limits !== 'object' || Array.isArray(limits) ||
+        Object.entries(limits).some(([key, value]) => key !== 'allowedActions' ||
+          !Array.isArray(value) || value.length !== 1 || value[0] !== '*'))) {
+        throw new Error('Native code cannot enforce tool-specific restrictions.');
+      }
+    }
+  }
+  async executeTool(name: string, args: Record<string, any>, context?: ToolExecutionContext) {
+    try {
+      if (!['p1_codex_computer', 'p1_codex_browser'].includes(name) || !context?.agentId || !context.sessionId) {
+        throw new Error('Native computer control requires a scoped registry execution.');
+      }
+      const allowed = args.action === 'execute' ? ['action', 'code', 'title', 'x_aglit_ai_tool_reason']
+        : args.action === 'start_stream' ? ['action', 'target_variable', 'duration_seconds', 'x_aglit_ai_tool_reason']
+        : args.action === 'capture' ? ['action', 'target_variable', 'x_aglit_ai_tool_reason']
+        : args.action === 'focus' ? ['action', 'stream_id', 'x_aglit_ai_tool_reason']
+        : ['action', 'x_aglit_ai_tool_reason'];
+      if (!['execute', 'capture', 'focus', 'start_stream', 'stop_stream', 'close'].includes(args.action) || Object.keys(args).some(key => !allowed.includes(key))) {
+        throw new Error('Invalid native computer input.');
+      }
+      if (args.action === 'execute' && (typeof args.code !== 'string' || !args.code.trim() ||
+        args.code.length > 32000 || typeof args.title !== 'string' || !args.title.trim() || args.title.length > 160)) {
+        throw new Error('Native execution requires bounded code and a title.');
+      }
+      const service = name === 'p1_codex_browser' ? this.browserService : this.service;
+      const key = `${name}/${context.agentId}/${context.sessionId}`;
+      const scoped = nativeControlContext({ agentId: context.agentId, sessionId: context.sessionId,
+        sessionPath: path.join(PathManager.getUserDataPath(), 'agents', context.agentId, 'sessions', context.sessionId) });
+      const stop = async (expected?: { abort: AbortController }) => {
+        if (expected && this.streams.get(key) !== expected) return;
+        const stream = this.streams.get(key); this.streams.delete(key);
+        if (stream) { stream.abort.abort(); if (stream.timer) clearTimeout(stream.timer);
+          stream.removeAbort?.(); await stream.inFlight?.catch(() => {});
+          if (stream.streamId) await getCodexNativeControlService().endRegistryStream(scoped, stream.streamId); }
+      };
+      // Cleanup remains possible after access is revoked. It grants no new UI action.
+      if (args.action === 'close' || args.action === 'stop_stream') {
+        await stop();
+        if (args.action === 'close') {
+          try { await service.close(context.agentId, context.sessionId); }
+          finally {
+            for (const streamId of this.knownStreams.get(key) ?? []) {
+              await getCodexNativeControlService().endRegistryStream(scoped, streamId);
+            }
+            this.knownStreams.delete(key);
+            this.scopes.delete(key);
+          }
+        }
+        return { content: [{ type: 'text' as const, text: 'Native control stopped.' }], structuredContent: { success: true } };
+      }
+      await this.authorize(name, context);
+      if (args.action === 'focus') {
+        if (typeof args.stream_id !== 'string' || !args.stream_id.trim() || args.stream_id.length > 240) {
+          throw new Error('Invalid native focus stream.');
+        }
+        const focused = await getCodexNativeControlService().focusStream(scoped, args.stream_id, name === 'p1_codex_browser');
+        return { content: [{ type: 'text' as const, text: 'Focused the native stream target.' }],
+          structuredContent: focused, _meta: { ...focused, action: 'focus' } };
+      }
+      this.scopes.add(key);
+      const capture = async (code: string, title: string, signal?: AbortSignal, nativeFrameStream = false, receiptPrefix?: string) => {
+        await this.authorize(name, context); // Revalidate background capture after profile changes.
+        const started = performance.now();
+        const { result, invocationId } = await service.execute(context.agentId!, context.sessionId!, code, title, signal, Boolean(receiptPrefix));
+        if (signal?.aborted) throw new Error('Native capture cancelled.');
+        let capturedTabId: string | undefined;
+        let capturedWindowName: string | undefined;
+        if (receiptPrefix && !result.isError && Array.isArray(result.content)) {
+          // Only this host-generated capture invocation can produce its nonce.
+          // No receipt is accepted from arbitrary execute code or caller routing IDs.
+          const receipts = result.content.filter((item: any) => item.type === 'text' &&
+            typeof item.text === 'string' && item.text.startsWith(receiptPrefix));
+          if (receipts.length !== 1) throw new Error('Native capture identity receipt missing or ambiguous.');
+          const receipt = JSON.parse(String((receipts[0] as any).text).slice(receiptPrefix.length));
+          capturedTabId = nativeTabId(receipt.tabId);
+          if (typeof receipt.windowName === 'string' && receipt.windowName.length <= 500) capturedWindowName = receipt.windowName;
+          if ((result._meta as any)?.['codex/toolSurface']?.kind === 'browserUse' && !capturedTabId) {
+            throw new Error('Native browser capture requires an exact tab identity.');
+          }
+          result.content = result.content.filter(item => !receipts.includes(item));
+        }
+        const evidence = await getCodexNativeControlService().projectRegistryResult({ ...scoped, invocationId, nativeFrameStream, capturedTabId, capturedWindowName },
+          { type: 'mcp_tool_call', server: 'cua_repl', tool: 'js', id: context.id,
+            status: result.isError ? 'failed' : 'completed', arguments: { code, title }, result });
+        if (typeof evidence.streamId === 'string') {
+          const streams = this.knownStreams.get(key) ?? new Set<string>();
+          streams.add(evidence.streamId); this.knownStreams.set(key, streams);
+        }
+        // Screenshots in content remain original. Avoid a duplicate base64 image in metadata/audit.
+        const meta = JSON.parse(JSON.stringify(result._meta ?? {}, (_key, value) =>
+          typeof value === 'string' && value.startsWith('data:image/') ? undefined : value));
+        return { ...result, _meta: { ...meta, ...evidence, nativeRoundTripMs: Math.round(performance.now() - started) },
+          structuredContent: { ...(result.structuredContent as any), success: !result.isError, ...evidence } } as any;
+      };
+      if (args.action === 'execute') return await capture(args.code, args.title, context.abortSignal);
+      if (typeof args.target_variable !== 'string' || !/^[a-zA-Z_$][a-zA-Z0-9_$]{0,79}$/.test(args.target_variable) ||
+        (args.duration_seconds !== undefined && (!Number.isInteger(args.duration_seconds) || args.duration_seconds < 1 || args.duration_seconds > 120))) {
+        throw new Error('Invalid native stream target or duration.');
+      }
+      if (args.action === 'start_stream') await stop();
+      const stream = { abort: new AbortController(), streamId: undefined as string | undefined,
+        timer: undefined as NodeJS.Timeout | undefined, inFlight: undefined as Promise<any> | undefined,
+        removeAbort: undefined as (() => void) | undefined };
+      const target = args.target_variable;
+      const receiptPrefix = `aglit-native-capture:${randomUUID()}:`;
+      const code = `{ const target = ${target}; let windowName = null; if (typeof target.screenshot === "function") { await nodeRepl.emitImage(await target.screenshot()); } else { const ax = await target.getAXState({emit:false, disableDiffing:true}); windowName = /^Window: "(.*)", App:/m.exec(ax)?.[1] ?? null; await target.getScreenshot(); } nodeRepl.write(${JSON.stringify(receiptPrefix)} + JSON.stringify({tabId: typeof target.id === "string" ? target.id : null, windowName})); }`;
+      const first = await capture(code, 'Native target screenshot', context.abortSignal, args.action === 'start_stream', receiptPrefix);
+      if (first.isError || !first.structuredContent?.imageAssetUri) throw new Error('Native stream requires a verified original frame.');
+      if (args.action === 'capture') return first;
+      stream.streamId = first.structuredContent.streamId; this.streams.set(key, stream);
+      const cancelStream = () => { void stop(stream).catch(() => {}); };
+      context.abortSignal?.addEventListener('abort', cancelStream, { once: true });
+      stream.removeAbort = () => context.abortSignal?.removeEventListener('abort', cancelStream);
+      const expires = Date.now() + (args.duration_seconds ?? 30) * 1000;
+      const tick = async () => {
+        if (this.streams.get(key) !== stream) return;
+        try {
+          if (Date.now() >= expires) { await stop(stream); return; }
+          const started = performance.now();
+          stream.inFlight = capture(code, 'Native continuous screenshot', stream.abort.signal, true, receiptPrefix);
+          const frame = await stream.inFlight;
+          if (frame.isError || !frame.structuredContent?.imageAssetUri) { await stop(stream); return; }
+          if (this.streams.get(key) !== stream) return;
+          stream.timer = setTimeout(() => void tick(), Math.max(0, 500 - (performance.now() - started))); stream.timer.unref();
+        } catch { await stop(stream).catch(() => {}); }
+      };
+      stream.timer = setTimeout(() => void tick(), 500); stream.timer.unref();
+      return { ...first, structuredContent: { ...first.structuredContent,
+        streamTransport: 'native-screenshot-frames', durationSeconds: args.duration_seconds ?? 30 } };
+    } catch (error) {
+      return { content: [{ type: 'text' as const, text: error instanceof Error ? error.message : 'Native computer control failed.' }], isError: true };
+    }
+  }
+}

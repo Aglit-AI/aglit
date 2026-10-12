@@ -1917,6 +1917,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         windowId: streamSnapshot?.windowId ?? identity.windowId,
         tabId: streamSnapshot?.tabId ?? undefined,
         tabName: streamSnapshot?.tabName ?? undefined,
+        captureTransport: streamSnapshot?.captureTransport,
         windowName: streamSnapshot?.windowName ?? identity.windowName,
         appIcon:
           typeof streamSnapshot?.appIcon !== 'undefined' ? streamSnapshot?.appIcon : undefined,
@@ -2338,9 +2339,9 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
     // Any bundle ID (including browsers like com.google.Chrome) is controlled through desktop.
     if (normalizedAppId && normalizedAppId !== WELL_KNOWN_APP_IDS.DESKTOP) {
-      return 'p1_desktop';
+      return hints.streamType === 'browser' ? 'p1_codex_browser' : 'p1_codex_computer';
     }
-    return 'p1_desktop';
+    return hints.streamType === 'browser' ? 'p1_codex_browser' : 'p1_codex_computer';
   }
 
   private extractLatestVisualFrame(stream: LiveStream | null | undefined): VisualFrame | null {

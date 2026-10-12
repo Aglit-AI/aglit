@@ -170,7 +170,7 @@ const maybeDraftPost = async (
         if (!editor) {
           return { drafted: false, editorFound: false };
         }
-        editor.focus();
+        aglitNativeClick(editor);
         return { drafted: false, editorFound: true, selector: '[contenteditable="true"], div[role="textbox"]' };
       })()`,
       timeout: 8_000,
@@ -220,7 +220,7 @@ const maybeSendMessageDraft = async (
           return label.includes('message') || label.includes('send message');
         });
         if (messageButton) {
-          messageButton.click();
+          aglitNativeClick(messageButton);
         }
 
         const editor = document.querySelector('[contenteditable="true"], div[role="textbox"], textarea');
@@ -228,7 +228,7 @@ const maybeSendMessageDraft = async (
           return { drafted: false, editorFound: false, clickedMessageButton: Boolean(messageButton) };
         }
 
-        editor.focus();
+        aglitNativeClick(editor);
         return { drafted: false, editorFound: true, clickedMessageButton: Boolean(messageButton), selector: '[contenteditable="true"], div[role="textbox"], textarea' };
       })()`,
       timeout: 8_000,

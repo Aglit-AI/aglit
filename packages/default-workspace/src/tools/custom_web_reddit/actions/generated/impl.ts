@@ -51,7 +51,7 @@ const browserCall = async (
   timeoutMs = 30_000
 ): Promise<any> => {
   const response = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: { action, ...args },
     reason,
     timeoutMs,
@@ -147,35 +147,17 @@ const draftCreatePost = async (
         const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
         const clickIfNeeded = element => {
           if (element && typeof element.click === 'function') {
-            element.click();
+            aglitNativeClick(element);
             return true;
           }
           return false;
         };
         const setInputValue = (element, value) => {
           if (!element) return false;
-          const proto =
-            element instanceof HTMLTextAreaElement
-              ? HTMLTextAreaElement.prototype
-              : HTMLInputElement.prototype;
-          const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
-          if (descriptor?.set) {
-            descriptor.set.call(element, value);
-          } else {
-            element.value = value;
-          }
-          element.dispatchEvent(new Event('input', { bubbles: true }));
-          element.dispatchEvent(new Event('change', { bubbles: true }));
+          aglitNativeFill(element, value);
           return true;
         };
-        const setEditableValue = (element, value) => {
-          if (!element) return false;
-          element.focus();
-          element.textContent = value;
-          element.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' }));
-          element.dispatchEvent(new Event('change', { bubbles: true }));
-          return true;
-        };
+        const setEditableValue = setInputValue;
 
         const titleSelectors = [
           'textarea[name="title"]',

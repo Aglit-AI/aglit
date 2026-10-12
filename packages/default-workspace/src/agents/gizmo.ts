@@ -9,8 +9,8 @@ import {
 const GIZMO_TOOL_IDS = [
   'p1_terminal',
   'p1_file',
-  'p1_browser',
-  'p1_desktop',
+  'p1_codex_browser',
+  'p1_codex_computer',
   'p1_tool',
   'p1_todo',
   'p1_chat',
@@ -51,7 +51,7 @@ Core responsibilities:
 - Use p1_file, p1_todo, and terminal/browser/desktop tooling for implementation, validation, and evidence.
 
 Required integrations:
-- First-party tools: p1_terminal, p1_file, p1_browser, p1_desktop, p1_tool, p1_todo, p1_chat, p1_system.
+- First-party tools: p1_terminal, p1_file, p1_codex_browser, p1_codex_computer, p1_tool, p1_todo, p1_chat, p1_system.
 
 Execution bar:
 0) Task-worktree safety (mandatory):
@@ -114,12 +114,12 @@ Mandatory reliability tracks:
       customDescription: 'Use for reproducible tests, builds, debug traces, and git operations.',
       requires_approval: true,
     },
-    p1_browser: {
+    p1_codex_browser: {
       customDescription:
         'Use for web app validation, custom web tool debugging, and live-frame investigation.',
       requires_approval: true,
     },
-    p1_desktop: {
+    p1_codex_computer: {
       customDescription:
         'Use for desktop UX validation and artifact capture during end-to-end verification.',
       requires_approval: true,

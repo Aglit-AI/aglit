@@ -1,4 +1,5 @@
 import type { TaskContinuationSender } from '../chat/task-continuation-sender';
+import { adaptNativeControl, unwrapNativeControlResult } from '@aglit-ai/sdk';
 import { cancelOrphanedDurableTaskRun } from './orphaned-task-run-cancellation';
 import { createHash, randomUUID } from 'crypto';
 import { getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
@@ -9310,12 +9311,32 @@ export class TaskSchedulerService {
             : undefined
         )
       : executionContext;
-    let result = await this.raceWithTaskCancellation(
-      task.id,
-      this.toolsProviderService.executeTool(scheduledToolId, toolArgs, {
+    // Migrate stored sequence configuration at the caller boundary. Retired public
+    // registry IDs remain denied; every generated native call uses this node's
+    // existing authenticated execution context and permission profile.
+    const storedNativeToolId = scheduledToolId === 'p1_browser'
+      ? 'p1_codex_browser'
+      : scheduledToolId === 'p1_desktop' ? 'p1_codex_computer' : undefined;
+    const invokeNodeTool = (toolId: string, args: Record<string, unknown>) =>
+      this.toolsProviderService.executeTool(toolId, args, {
         ...nodeExecutionContext,
         sessionId: createChatSessionId ? executionContext.sessionId : ensuredTaskSessionId,
-      })
+      });
+    const nodeResult = storedNativeToolId
+      ? adaptNativeControl(
+          { toolName: storedNativeToolId, args: toolArgs, reason: `Stored task ${task.id}, node ${node.id}` },
+          async native => {
+            this.ensureNotCancelled(task.id);
+            const response = await invokeNodeTool(native.toolName, native.args);
+            if (isToolError(response)) throw new Error('Stored task native control failed; do not replay the mutation.');
+            return response;
+          },
+          unwrapNativeControlResult
+        ).then(response => (response as any)?.data?.result ?? response)
+      : invokeNodeTool(scheduledToolId, toolArgs);
+    let result = await this.raceWithTaskCancellation(
+      task.id,
+      nodeResult
     );
     const resultIsError = isToolError(result);
     const nonzeroExitMessage = getNonzeroToolExitMessage(result);

@@ -2773,8 +2773,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // message with context so the LLM knows to acknowledge and plan before acting.
         const prefixedQuery =
           `[INSTRUCTIONS]\n` +
-          `1) Screen-first rule: If the user refers to something visible ("this", "that", "on screen", "this page", "this bear", etc.), your FIRST tool call MUST be p1_desktop action:"view". ` +
-          `If a browser is frontmost, immediately follow with p1_browser to read page content. Do NOT ask the user to upload or describe the asset until after you have viewed the screen.\n` +
+          `1) Screen-first rule: If the user refers to something visible ("this", "that", "on screen", "this page", "this bear", etc.), first use p1_codex_computer action:"execute" with cua.getState to identify the visible app, then capture its exact native binding. ` +
+          `If a browser is frontmost, immediately follow with p1_codex_browser using documented native APIs to read page content. Do NOT ask the user to upload or describe the asset until after you have viewed the screen.\n` +
           `1b) For image-editing or image-to-3D requests, check recommended skills early and prefer the primary web/image workflow before switching to local terminal image processing (ffmpeg/sips/python/imagemagick/etc.). Only switch to local/offline CLI processing when the user explicitly asks for that or the web workflow is unavailable.\n` +
           `1c) When multiple near-identical screenshots/frames exist, use the latest relevant frame from the active stream; do not stall trying to find an exact historical image match.\n` +
           `2) Otherwise, ${buildAutomaticSpokenReplyInstruction()}\n` +
@@ -7312,7 +7312,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               });
 
               // Handle process completion
-              invocationHandle.onExit((code: number | null, signal: NodeJS.Signals | null) => {
+              invocationHandle.onExit(async (code: number | null, signal: NodeJS.Signals | null) => {
                 if (attemptHandled) {
                   return;
                 }
@@ -7333,6 +7333,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   const processResult = adapter.handleProcessExit?.(adapterContext);
                   assistantResponse = processResult?.assistantResponse;
                   providerEventPayload = providerEventPayload ?? processResult?.providerEvent;
+                  if (adapter.flushPostToolResults) {
+                    await adapter.flushPostToolResults(adapterContext);
+                  }
                 } catch (adapterError) {
                   console.warn(
                     'âš ï¸ [ProviderInvocationRouter] Adapter failed during process exit handling:',

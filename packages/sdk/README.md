@@ -222,3 +222,32 @@ The SDK resolves the current OpenAPI source files from `@aglit-ai/types`:
 - Desktop API: `@aglit-ai/types/schema/api.openapi.yaml`
 - Tool Builder API: `@aglit-ai/types/schema/tools-api.openapi.yaml`
 - Provider SPI API: `@aglit-ai/types/schema/provider-spi.openapi.yaml`
+
+## Native control migration
+
+`executeNativeControl({toolName, args, reason, agentId, sessionId})` adapts structured
+custom-tool browser/app actions to `p1_codex_browser` and `p1_codex_computer`. Existing
+native execute/capture/stream/focus calls pass through. The retired IDs remain rejected.
+
+```ts
+import { executeNativeControl } from '@aglit-ai/sdk';
+const result = await executeNativeControl({
+  toolName: 'p1_codex_browser',
+  args: {action: 'navigate', url: 'https://example.com'},
+  reason: 'Open the requested example page',
+  agentId, sessionId,
+});
+```
+
+The adapter keeps exact native targets, preserves typing/submit flags, returns original
+proof and familiar result fields, and never replays an uncertain mutation. Page evaluation
+is read-only. Authored DOM input plans use `aglitNativeClick(element)` and
+`aglitNativeFill(element, text)` during inspection; the adapter performs those actions
+through native input APIs afterward. No page mutation, CDP or terminal fallback is used.
+Custom runtimes package this same SDK adapter locally, so they need no new SDK dependency.
+
+Native control still requires the agent's existing unrestricted profiles and explicit
+access. Upload/file permissions remain separate native grants. Downloads return a saved
+path directly; old download progress stream IDs are unsupported. App window requests are
+verified against the private capture receipt before input; ambiguous/mismatched targets
+fail. Encoded recording and some legacy desktop-only APIs have no native equivalent.

@@ -32,6 +32,8 @@ const defaultWorkspaceDistToolsRoot = path.join(packagesRoot, 'default-workspace
 
 // Shared utilities and generated types are stored in default-workspace/src/tools
 const sharedRoot = path.join(defaultWorkspaceToolsRoot, 'shared-runtime');
+// One authored native adapter is packaged into dependency-free custom runtimes.
+const nativeAdapterSource = path.join(packagesRoot, 'sdk', 'src', 'native-control-adapter.ts');
 const generatedTypesPath = path.join(
   defaultWorkspaceToolsRoot,
   'generated',
@@ -533,7 +535,7 @@ const transpileToolSupportTsFiles = (toolDir: string) => {
   }
 };
 
-const SOURCE_SHARED_RUNTIME_FILES = ['args.ts', 'compact-preview.ts', 'runtime.ts'] as const;
+const SOURCE_SHARED_RUNTIME_FILES = ['args.ts', 'compact-preview.ts', 'native-controls.ts', 'runtime.ts'] as const;
 const SOURCE_SHARED_LEGACY_FILES = [
   'action-tool-types.js',
   'app-tool.js',
@@ -587,7 +589,7 @@ const syncGeneratedRuntimeArtifacts = (targetDir: string) => {
 
   for (const fileName of SOURCE_SHARED_RUNTIME_FILES) {
     const moduleName = fileName.replace(/\.ts$/, '');
-    const inputPath = path.join(targetDir, fileName);
+    const inputPath = fileName === 'native-controls.ts' ? nativeAdapterSource : path.join(targetDir, fileName);
     if (!fs.existsSync(inputPath)) continue;
     const outputPath = path.join(generatedDir, `${moduleName}.js`);
     transpileTsToJs(inputPath, outputPath);
@@ -600,7 +602,12 @@ const syncGeneratedRuntimeArtifacts = (targetDir: string) => {
 };
 
 const copySharedWithJs = (targetDir: string, sourceMode: boolean) => {
+  fs.copyFileSync(nativeAdapterSource, path.join(sharedRoot, 'native-controls.ts'));
   copyDir(sharedRoot, targetDir);
+  if (sourceMode) {
+    const nativeSpecifier = normalizePath(path.relative(targetDir, nativeAdapterSource)).replace(/\.ts$/, '');
+    fs.writeFileSync(path.join(targetDir, 'native-controls.ts'), `export { adaptNativeControl } from '${nativeSpecifier}';\n`, 'utf-8');
+  }
   if (!fs.existsSync(targetDir)) return;
   const entries = fs.readdirSync(targetDir);
   for (const entry of entries) {

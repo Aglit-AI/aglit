@@ -861,7 +861,7 @@ const viewMuseScore = async (
   try {
     const response = await withTimeout(
       runTool({
-        toolName: 'p1_desktop',
+        toolName: 'p1_codex_computer',
         args: {
           action: 'view',
           appId,
@@ -885,7 +885,7 @@ const viewMuseScore = async (
   } catch (error: any) {
     return {
       message:
-        `Could not capture MuseScore view via p1_desktop (${error?.message || String(error)}). ` +
+        `Could not capture MuseScore view via p1_codex_computer (${error?.message || String(error)}). ` +
         'The app may still be opening or appId may differ on this platform.',
     };
   }

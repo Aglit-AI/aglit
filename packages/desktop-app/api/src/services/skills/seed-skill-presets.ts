@@ -369,7 +369,7 @@ const buildWebsiteActionContent = (spec: BasicWebsiteSeedSpec, action: string): 
   const actionUrl = spec.actionUrls?.[action];
   if (action === 'open') {
     return withReturnDataFormat(
-      `Use p1_browser action="navigate" to ${baseUrl}. Reuse existing windowId when available, wait for the page shell to stabilize, and return windowId/appId plus capture metadata.`,
+      `Use p1_codex_browser action="execute" with documented cua.getTab or cua.createBrowserTab to open ${baseUrl}. Retain the exact native tab binding and use action="capture" for proof.`,
       OPEN_RETURN_FORMAT
     );
   }
@@ -387,7 +387,7 @@ Search query templates:
       );
     }
     return withReturnDataFormat(
-      `Keep the same tab, submit query text through the site's search UI (prefer p1_browser action="execute_javascript"), and return top results with URLs.
+      `Keep the same tab, submit query text through the site's search UI (use p1_codex_browser action="execute" with native locators for input and read-only tab.playwright.evaluate for inspection), and return top results with URLs.
 
 Search query templates:
 - Broad: "<query>"
@@ -418,7 +418,7 @@ Search query templates:
   }
 
   if (action === 'download' || action === 'download_audio') {
-    return 'Use the download flow in the same finished result tab. Trigger a visible `Download`, `Export`, `Save`, or overflow-menu download control first. If a direct media URL is available, call p1_browser action="download_file" and poll p1_browser action="check_download_progress" until completed. For audio pages, if no direct URL is visible yet, click play once and poll `audio.currentSrc`, `audio.src`, or `audio source.src` before downloading.';
+    return 'Use the download flow in the same finished result tab. Trigger a visible `Download`, `Export`, `Save`, or overflow-menu download control first. If a direct media URL is available, use the native tab.playwright.waitForEvent("download") before clicking the observed download control, then await the native download.path(). For audio pages, if no direct URL is visible yet, click play once and poll `audio.currentSrc`, `audio.src`, or `audio source.src` before downloading.';
   }
 
   if (action === 'generate_image' || action === 'imagine') {
@@ -694,7 +694,7 @@ Search query templates:
   }
 
   return withReturnDataFormat(
-    `Run the ${action} workflow in ${spec.name} using p1_browser navigation + execute_javascript (and p1_desktop view only when needed for verification).`,
+    `Run the ${action} workflow in ${spec.name} using p1_codex_browser action="execute" with documented native browser APIs and action="capture" for proof (or p1_codex_computer for native app control).`,
     SECTION_ROWS_RETURN_FORMAT
   );
 };
@@ -711,9 +711,9 @@ const createBasicWebsiteSeedSkill = (spec: BasicWebsiteSeedSpec): SeedSkillPrese
     tags: normalizedTags,
     content: `${spec.name} workflow recipe.
 
-Execution style: keep one active browser tab/window, prefer p1_browser action="execute_javascript" over desktop clicks, and only use p1_desktop action="view" for visual confirmation when DOM queries are insufficient.
+Execution style: keep one active browser tab/window, use p1_codex_browser action="execute" with native locators for input and read-only tab.playwright.evaluate for inspection over desktop clicks, and use p1_codex_computer action="capture" on an existing app binding for visual confirmation when DOM queries are insufficient.
 
-Download handling (when applicable): trigger download in-page, then track completion with p1_browser action="download_file" + action="check_download_progress" and return saved file paths.`,
+Download handling (when applicable): trigger download in-page, then use native waitForEvent("download") before the control click and await download.path() and return saved file paths.`,
     actions: spec.actions.map(action => {
       const actionTokens = splitActionTokens(action);
       const actionTags = Array.from(new Set([slug, ...actionTokens, 'website']));
@@ -1669,7 +1669,7 @@ If a file path is missing or upload fails, keep the draft unsent and report the 
 
 Send behavior:
 - Use exact email recipient values when available.
-- Click the Gmail Send button directly (p1_browser action="click" on the Send button selector).
+- Click the Gmail Send button directly (p1_codex_browser action="execute" with a native locator click on the Send button).
 - Do not submit multiple sends for the same draft.
 
 Required verification:

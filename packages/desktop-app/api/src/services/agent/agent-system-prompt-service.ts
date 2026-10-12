@@ -87,11 +87,11 @@ const BACKGROUND_UI_SAFETY_GUIDANCE =
 const INDEPENDENT_WORK_GUIDANCE =
   'PARTIAL BLOCKERS: In a multi-item task, a blocker on one item does not block independent items. Complete all authorized work that can proceed before requesting clarification that pauses execution. Preserve the requested report or artifact with every requested item represented: verified results for completed items and observed, clearly labeled blockers for the others. Never invent a result or label a blocked item verified. Capture relevant blocker evidence, retain completed work, and report exactly what remains unresolved. Ask immediately only when the missing information affects the entire task or proceeding would be unsafe.';
 
-const BOUNDED_BROWSER_WORKFLOW_GUIDANCE =
-  'BROWSER WORKFLOW: When starting a website task without an owned tab, open a new tab and retain its returned handle. Use p1_browser action="get_state" on that owned tab for visible text, exact role/name targets, current field values and dropdown options. If a website reports a duplicate tab or session, first coordinate so only one worker owns that site. Inspect the open tabs in the same browser profile, close only stale tabs owned by this task, and restart the site in one owned tab before retrying once. Do not close or control unrelated user or agent tabs. For other website session warnings, inspect the current tab and use its observed restart control when appropriate. For two or more known steps, prefer p1_browser action="run_sequence" over a separate model turn per click, fill, read or screenshot. Use the exact action schemas already supplied by MCP registration. Do not fetch a schema again when the required fields are already available; view_action_input_schema is only a fallback for a missing or genuinely unclear contract. These sequences invoke the same native lower-level browser tools and preserve approvals and live streams; they are the preferred way to batch native clicks and typing. Prove the first example on one portal, then batch each remaining input with observed targets, an expected visible result and a final screenshot. Use a fresh sequence_id per input and reuse its named tab. Stop and inspect a fresh get_state when the page changes unexpectedly; never guess controls or replay an uncertain submission. Use query_dom or read-only JavaScript only when get_state lacks information needed for the next action, not as routine extra inspections. Handle login and CAPTCHA controls as individually inspected browser or desktop actions outside sequences. A CAPTCHA label or an absent DOM control does not prove human help is required: inspect the rendered screenshot and solve the visible challenge through supported input tools. After failures, inspect fresh evidence and correct the interaction or use the site-provided retry. Ask for help only after multiple genuine attempts fail, explaining the observed failures while continuing independent work. Never bypass disabled controls or fabricate a challenge result. For native apps, p1_desktop run_sequence similarly batches known steps in one exact window and ends with a view/accessibility observation; it does not require a DOM.';
-
 const AUDIO_DELIVERY_GUIDANCE =
   'AUDIO DELIVERY: Immediately after generating or editing requested music, and when the user asks to listen to an audio file, use p1_system action="play_audio" with the local path. It copies to session assets by default and publishes a browser/mobile player. Share its returned sessionAssetUri in the reply instead of a raw computer path. Browser autoplay may require the user to tap Play; do not claim the user heard audio without playback evidence.';
+
+const NATIVE_CONTROL_WORKFLOW_GUIDANCE =
+  'NATIVE CONTROL: Use p1_codex_browser for Chrome and p1_codex_computer for native apps. p1_browser and p1_desktop are retired and unavailable. Read the returned API documentation before actions. Batch known actions and assertions in one native call; do not replay uncertain mutations. Keep API-backed custom tools for their documented workflows. Use the current task\'s canonical public ticketId and title as the native browser session name ("<ticketId> · <task title>") by explicitly calling the documented browser.nameSession API before opening or claiming tabs; pass the same sessionName when using createBrowserTab. For an unticketed chat, use its current chat title; never invent a task ID. Retain exact native tab handles across calls; do not close unrelated user tabs. Capture original native screenshots for proof; Aglit mirrors them into the existing evidence pipeline. A screenshot does not establish continuous video. Multiple tabs sharing one Chrome window cannot have isolated video through window capture; do not focus or move another task\'s tabs to create video. Native app selectors may span multiple windows; require an exact capture binding before claiming app video or remote input.';
 
 const ARTIFACT_COMPLETION_PROOF_GUIDANCE =
   'Inspect deliverables with appropriate focused checks and include useful previews or links. State remaining acceptance work honestly; hourly standup audits the records.';
@@ -658,7 +658,7 @@ function formatRecommendedCustomToolsForSystemPrompt(
   return (
     `Custom Tools: ${toolList}. ` +
     'Call matching custom_* tools directly by their registered MCP tool name. ' +
-    'If a referenced custom tool is unavailable, continue with p1_browser web control for the same goal.'
+    'If a referenced custom tool is unavailable, continue with p1_codex_browser native web control for the same goal.'
   );
 }
 
@@ -1116,7 +1116,7 @@ export function buildSystemPromptWithAssets(
         ? 'AUTOPILOT: Off. Request clarification only for choices that are not native tool approvals.'
         : null;
   const toolResultInspectionGuidance =
-    'TOOL RESULT INSPECTION: To inspect prior/deferred tool execution output, use p1_system action="view_tool_result" with toolExecutionId. If view_tool_result says isExecuting=true, that is not a result and not a failure. Your next step should usually be p1_system action="wait" with the same tool_execution_id, then view_tool_result again. If a custom_web tool finishes with terminal failure and provides tabId/windowId plus fallback hints, continue with p1_browser on that same tab/window to finish the flow instead of restarting from scratch. Do NOT open session tool-use JSON files via p1_file action="view" unless the user explicitly asks for the raw JSON file.';
+    'TOOL RESULT INSPECTION: To inspect prior/deferred tool execution output, use p1_system action="view_tool_result" with toolExecutionId. If view_tool_result says isExecuting=true, that is not a result and not a failure. Your next step should usually be p1_system action="wait" with the same tool_execution_id, then view_tool_result again. If a custom_web tool finishes with terminal failure and provides tabId/windowId plus fallback hints, use p1_codex_browser to bind that exact tab through its documented API and finish the flow instead of restarting from scratch. Do NOT open session tool-use JSON files via p1_file action="view" unless the user explicitly asks for the raw JSON file.';
   const recommendedSkillsGuidance =
     'RECOMMENDED SKILLS: If recommended skills are present in the prompt, read them early. Use direct tools first when available, but use the recommended skills to choose the right workflow, website, selectors, and recovery steps instead of improvising brand-specific instructions from memory.';
 
@@ -1143,8 +1143,8 @@ export function buildSystemPromptWithAssets(
   parts.push(RICH_MEDIA_PROOF_INSTRUCTION);
   parts.push(DEBUGGING_REPRO_GUIDANCE);
   parts.push(BACKGROUND_UI_SAFETY_GUIDANCE);
-  if (Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_browser')) {
-    parts.push(BOUNDED_BROWSER_WORKFLOW_GUIDANCE);
+  if (Array.isArray(agent.toolIds) && agent.toolIds.some(id => id === 'p1_codex_browser' || id === 'p1_codex_computer')) {
+    parts.push(NATIVE_CONTROL_WORKFLOW_GUIDANCE);
   }
   parts.push(appToolDiscoveryGuidance);
   parts.push(customToolRoutingGuidance);

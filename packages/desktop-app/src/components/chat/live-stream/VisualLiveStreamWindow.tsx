@@ -22,7 +22,7 @@ import { Loader2, MessageCircle } from 'lucide-react';
 
 import { getRuntimeAPI, runtimeAPI } from '../../../api/runtime-api';
 import { isRemoteUserChat } from '../../../config/api';
-import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
+import { p1_codex_browserTools, p1_codex_computerTools } from '../../../generated/tool-client';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 import {
@@ -321,6 +321,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     frames,
     annotations,
     status,
+    captureTransport,
   } = event;
   const { t } = useTypedTranslation();
   const streamType = useMemo(() => getVisualStreamType(appId, event.type), [appId, event.type]);
@@ -364,6 +365,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const hasInteractionContext = useMemo(
     () =>
       hasVisualStreamInteractionContext({
+        captureTransport,
         sessionId,
         agentId,
         streamType,
@@ -371,11 +373,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         browserInteractionWindowId,
         browserTabId,
       }),
-    [agentId, appId, browserInteractionWindowId, browserTabId, sessionId, streamType]
+    [agentId, appId, browserInteractionWindowId, browserTabId, sessionId, streamType, captureTransport]
   );
   const shouldOfferLiveWebRtc = useMemo(
     () =>
       shouldUseDedicatedWebRtcVisualStream({
+        captureTransport,
         appId,
         variant,
         status,
@@ -384,7 +387,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         streamType,
         windowId,
       }),
-    [appId, sessionId, status, streamId, streamType, variant, windowId]
+    [appId, sessionId, status, streamId, streamType, variant, windowId, captureTransport]
   );
   const canSwitchToLiveWebRtc = shouldOfferLiveWebRtc && typeof onChangeStartFrame === 'function';
 
@@ -1541,75 +1544,56 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       return;
     }
 
-    if (appId === WELL_KNOWN_APP_IDS.DESKTOP) {
-      if (desktopDisplayId == null) {
-        return;
-      }
-      try {
-        await p1_desktopTools.desktop(
-          {
-            action: 'view',
-            appId: 'desktop',
-            display: desktopDisplayId,
-            fast: true,
-            visionMode: 'skip',
-          },
-          'UI: Focus desktop stream from live stream',
-          {
-            agentId: agentId ?? undefined,
-            sessionId: sessionId ?? undefined,
-            source: 'user',
-            userInitiated: true,
-            userHidden: true,
-          }
-        );
-      } catch (error) {
-        console.error('[VisualLiveStreamWindow] Failed to refocus desktop stream:', error);
-      }
-      return;
-    }
+    if (appId === WELL_KNOWN_APP_IDS.DESKTOP) return;
 
     try {
+      if (captureTransport === 'native-screenshot-frames' && streamId) {
+        const focus = streamType === 'browser' ? p1_codex_browserTools.browser : p1_codex_computerTools.computer;
+        const result = await focus({ action: 'focus', stream_id: streamId },
+          'UI: Focus native stream target', {
+            agentId: agentId ?? undefined, sessionId: sessionId ?? undefined,
+            source: 'user', userInitiated: true, userHidden: true,
+          });
+        if (!result.success) throw new Error('Native stream focus failed.');
+        return;
+      }
       if (isExtensionBrowserStream) {
         if (browserTabId == null) {
           return;
         }
-        await p1_browserTools.browser(
-          {
-            action: 'switch_tab',
-            tabId: browserTabId,
-            focus_window: true,
-          },
-          'UI: Focus browser tab from live stream',
-          {
-            agentId: agentId ?? undefined,
-            sessionId: sessionId ?? undefined,
-            source: 'user',
-            userInitiated: true,
-            userHidden: true,
-          }
-        );
+        const options = { agentId: agentId ?? undefined, sessionId: sessionId ?? undefined,
+          source: 'user' as const, userInitiated: true, userHidden: true };
+        const target = `focusTab_${Date.now()}`;
+        await p1_codex_browserTools.browser({action:'execute',
+          code:`var ${target} = await cua.getTab(${JSON.stringify(String(browserTabId))},{browser:"chrome"});`,
+          title:'Bind exact browser tab for focus'}, 'UI: Bind exact browser tab', options);
+        await p1_codex_browserTools.browser({action:'execute',code:`await ${target}.markHandoff();`,
+          title:'Keep existing focus tab available'}, 'UI: Preserve existing focus tab', options);
+        const captured = await p1_codex_browserTools.browser({action:'capture',target_variable:target},
+          'UI: Verify exact native browser focus target', options);
+        if (!captured.success || !captured.streamId) throw new Error('Native tab focus binding failed.');
+        await p1_codex_browserTools.browser({action:'focus',stream_id:captured.streamId},
+          'UI: Focus exact browser tab', options);
         return;
       }
       const numericWindowId = extractNumericId(windowId, { prefix: 'window' });
       if (numericWindowId == null) {
         return;
       }
-      await p1_desktopTools.desktop(
-        {
-          action: 'focus',
-          windowId: numericWindowId,
-          ...(appId ? { appId } : {}),
-        },
-        'UI: Focus exact window from live stream',
-        {
-          agentId: agentId ?? undefined,
-          sessionId: sessionId ?? undefined,
-          source: 'user',
-          userInitiated: true,
-          userHidden: true,
-        }
-      );
+      const options = { agentId: agentId ?? undefined, sessionId: sessionId ?? undefined,
+        source: 'user' as const, userInitiated: true, userHidden: true };
+      const target = `focusApp_${Date.now()}`;
+      await p1_codex_computerTools.computer({action:'execute',
+        code:`var ${target} = await cua.getApp(${JSON.stringify(appId)});`,
+        title:'Bind app for exact window focus'}, 'UI: Bind app focus target', options);
+      const captured = await p1_codex_computerTools.computer({action:'capture',target_variable:target},
+        'UI: Verify exact native app focus target', options);
+      if (!captured.success || !captured.streamId || String(captured.windowId) !== String(numericWindowId)) {
+        throw new Error('Native app binding does not match the requested window.');
+      }
+      await p1_codex_computerTools.computer({action:'focus',stream_id:captured.streamId},
+        'UI: Focus exact window', options);
+
     } catch (error) {
       console.error('[VisualLiveStreamWindow] Failed to focus window:', error);
     }
@@ -1625,6 +1609,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     browserInteractionWindowId,
     windowId,
     desktopDisplayId,
+    captureTransport,
+    streamType,
   ]);
 
   // Determine if focus button should be shown
@@ -1632,8 +1618,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const canFocusWindow = Boolean(
     sessionId &&
     agentId &&
-    ((appId === WELL_KNOWN_APP_IDS.DESKTOP && desktopDisplayId != null) ||
-      (isExtensionBrowserStream && browserTabId != null) ||
+    appId !== WELL_KNOWN_APP_IDS.DESKTOP &&
+    ((isExtensionBrowserStream && browserTabId != null) ||
       extractNumericId(windowId, { prefix: 'window' }) != null)
   );
   const handleOpenChat = useCallback(() => {

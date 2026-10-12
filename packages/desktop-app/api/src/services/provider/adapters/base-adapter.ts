@@ -298,6 +298,8 @@ export interface HarnessAdapter {
    * Optional hook invoked when the provider process exits
    */
   handleProcessExit?(context: AdapterInvocationContext): ProcessExitResult | void;
+  /** Drain provider-native evidence before session finalization. Does not rerun native actions. */
+  flushPostToolResults?(context: AdapterInvocationContext): Promise<void>;
 }
 
 /** @deprecated Use HarnessAdapter. */

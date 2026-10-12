@@ -504,7 +504,7 @@ export class AndroidTool extends BaseTool {
       maxFps,
       maxSize,
       reused: false,
-      note: 'Opened one visible, reusable scrcpy window. Use p1_desktop to inspect the same audit surface.',
+      note: 'Opened one visible, reusable scrcpy window. Use p1_codex_computer to inspect the same audit surface.',
     };
   }
 

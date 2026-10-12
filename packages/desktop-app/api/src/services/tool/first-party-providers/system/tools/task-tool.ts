@@ -1791,7 +1791,7 @@ export class TaskTool extends BaseTool {
                 : 'Open an ephemeral browser link.',
             config: {
               toolId:
-                options.openMode === 'native-browser' ? 'native_browser_open_url' : 'p1_browser',
+                options.openMode === 'native-browser' ? 'native_browser_open_url' : 'p1_codex_browser',
               agentId: 'root-agent',
               arguments:
                 options.openMode === 'native-browser'
@@ -1799,11 +1799,9 @@ export class TaskTool extends BaseTool {
                       url: normalizedUrl,
                     }
                   : {
-                      action: 'navigate',
-                      url: normalizedUrl,
-                      openInBackground: false,
-                      background: false,
-                      active: true,
+                      action: 'execute',
+                      code: `var aglitLinkTab = await cua.createBrowserTab("chrome",${JSON.stringify(normalizedUrl)},{sessionName:${JSON.stringify(name)}});`,
+                      title: name.slice(0, 160),
                     },
               metadata: {
                 taskExecution: {

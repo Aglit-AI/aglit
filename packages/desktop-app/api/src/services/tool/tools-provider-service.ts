@@ -1,4 +1,4 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, getToolSchema } from '@aglit-ai/types';
 import {
   withTaskLifecycleActor,
   resolveTaskLifecycleActor,
@@ -398,7 +398,9 @@ export class ToolsProviderService {
       await this.refreshToolCache();
     }
 
-    return Array.from(this.toolCache!.values());
+    return Array.from(this.toolCache!.values()).filter(tool =>
+      !getToolSchema(tool.id)?.isRetired
+    );
   }
 
   async getRecommendedCustomTools(
@@ -543,6 +545,9 @@ export class ToolsProviderService {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     this.ensureDependencyInjection();
+    if (getToolSchema(toolId)?.isRetired) {
+      return { isError: true, content: [{ type: 'text', text: `Tool ${toolId} is retired. Use p1_codex_browser for Chrome or p1_codex_computer for native apps.` }] };
+    }
 
     // Parse the tool ID to extract provider information
     const parsed = parseToolId(toolId);
@@ -1096,6 +1101,7 @@ export class ToolsProviderService {
   }
 
   async getTool(toolId: string): Promise<ProviderTool | undefined> {
+    if (getToolSchema(toolId)?.isRetired) return undefined;
     if (!this.toolCache) {
       await this.refreshToolCache();
     }

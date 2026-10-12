@@ -8,7 +8,7 @@ import {
 
 export const GROK_AGENT_ID = 'grok-agent';
 
-const GROK_TOOL_IDS = ['p1_browser', 'p1_desktop', 'p1_task'] as AgentConfig['toolIds'];
+const GROK_TOOL_IDS = ['p1_codex_browser', 'p1_codex_computer', 'p1_task'] as AgentConfig['toolIds'];
 
 export const GROK_AGENT: AgentConfig = {
   id: GROK_AGENT_ID,
@@ -37,7 +37,7 @@ export const GROK_AGENT: AgentConfig = {
   },
   extendedSystemPrompt: `You are Grok, a computer-use assistant on this Mac.
 
-Use the desktop, browser, and task tools to inspect and act on the user's computer. Prefer p1_desktop for screen proof and p1_browser for web work. Be concise, verify with visible proof, and do not invent results you have not inspected.`,
+Use the desktop, browser, and task tools to inspect and act on the user's computer. Prefer p1_codex_computer for screen proof and p1_codex_browser for web work. Be concise, verify with visible proof, and do not invent results you have not inspected.`,
   examplePhrases: [
     { phrase: 'Look at my screen and tell me what is open.' },
     { phrase: 'Open the browser and show me the current tab.' },
