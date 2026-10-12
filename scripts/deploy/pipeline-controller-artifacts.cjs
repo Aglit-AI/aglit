@@ -15,10 +15,11 @@ function runtimeRecord(app){
  return {root,info};
 }
 function assembleControllerRevision(options){
- const keys=['baselineDirectory','baselineSource','baselineSha','baselineReceiptDigest','controllerDirectory','controllerSha','controllerReceiptDigest','outputDirectory'];
+ const keys=['baselineDirectory','baselineSource','baselineSha','baselineReceiptDigest','controllerDirectory','controllerSha','controllerReceiptDigest','outputDirectory','signingIdentity'];
  if(!options||typeof options!=='object'||Object.keys(options).some(k=>!keys.includes(k))||keys.some(k=>typeof options[k]!=='string'))throw Error('Invalid controller assembly inputs');
  for(const k of ['baselineSha','controllerSha'])if(!/^[a-f0-9]{40}$/.test(options[k]))throw Error('Controller assembly requires exact source revisions');
  for(const k of ['baselineReceiptDigest','controllerReceiptDigest'])if(!/^[a-f0-9]{64}$/.test(options[k]))throw Error('Controller assembly requires sealed receipts');
+ if(process.platform!=='darwin'||!/^Developer ID Application: [^\r\n]+ \([A-Z0-9]{10}\)$/.test(options.signingIdentity))throw Error('Controller assembly requires the configured Developer ID identity on macOS');
  for(const k of ['baselineDirectory','baselineSource','controllerDirectory','outputDirectory'])if(!path.isAbsolute(options[k]))throw Error('Controller assembly paths must be absolute');
  const output=path.resolve(options.outputDirectory);
  for(const key of ['baselineDirectory','baselineSource','controllerDirectory']){
@@ -60,12 +61,24 @@ function assembleControllerRevision(options){
  const after=runtimeRecord(app).info;
  const retained=before.info.files.filter(f=>f.path!==service);
  if(after.gitCommit!==options.baselineSha||after.publisherFingerprint!==before.info.publisherFingerprint||JSON.stringify(after.files.filter(f=>f.path!==service))!==JSON.stringify(retained))throw Error('Controller assembly changed a retained artifact identity');
+ // Re-seal only the outer application. Never deep-force-sign retained nested code.
+ execFileSync('/usr/bin/codesign',['--force','--sign',options.signingIdentity,'--preserve-metadata=entitlements,requirements,flags','--timestamp',app],{stdio:'pipe',timeout:90000});
+ execFileSync('/usr/bin/codesign',['--verify','--deep','--strict',app],{stdio:'pipe',timeout:30000});
+ for(const record of after.files){
+  if(typeof record.path!=='string'||path.isAbsolute(record.path)||record.path.split('/').some(p=>p==='..'||p===''))throw Error('Invalid controller artifact record');
+  const artifact=path.join(assembled.root,record.path);
+  if(fs.existsSync(artifact)){
+   const actual=fs.readFileSync(artifact);
+   if(sha(actual)!==record.sha256||actual.length!==record.bytes)throw Error('Signing changed a retained runtime artifact');
+  }
+ }
+ if(runtimeRecord(app).info.fingerprint!==after.fingerprint)throw Error('Signing changed controller manifest identity');
  // Installation remains the baseline application, with separately declared controller provenance.
  const receipt={version:2,kind:'controller-service',baselineRevision:options.baselineSha,controllerRevision:options.controllerSha,
   baselineReceiptDigest:options.baselineReceiptDigest,controllerReceiptDigest:options.controllerReceiptDigest,
   baselineFingerprint:before.info.fingerprint,fingerprint:after.fingerprint,supervisorFingerprint:after.supervisorFingerprint,
   service:{path:service,sha256:sha(bytes),bytes:bytes.length},retainedArtifacts:retained,
-  sourceApp:app,digest:digestPath(app),createdAt:Date.now()};
+  signature:{identity:options.signingIdentity,verification:'codesign-deep-strict'},sourceApp:app,digest:digestPath(app),createdAt:Date.now()};
  fs.writeFileSync(path.join(options.outputDirectory,'receipt.json'),JSON.stringify(receipt,null,2),{flag:'wx',mode:0o600});
  return receipt;
 }
