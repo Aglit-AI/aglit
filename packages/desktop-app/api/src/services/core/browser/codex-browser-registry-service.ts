@@ -27,7 +27,7 @@ export class CodexBrowserRegistryService {
     const result = await this.execute(`{ ${code} nodeRepl.write(${JSON.stringify(nonce)} + JSON.stringify(value)); }`, 'Browser profile control', context);
     const receipts = result.content.filter(item => item.type === 'text' && item.text.startsWith(nonce));
     if (receipts.length !== 1 || receipts[0].type !== 'text') throw new Error('Native completion receipt missing; no mutation was replayed.');
-    return { result, value: JSON.parse(receipts[0].text.slice(nonce.length)) };
+    return { result, value: JSON.parse(receipts[0].text.slice(nonce.length).split(/\r?\n/, 1)[0]) };
   }
 
   async listTabs(context: ToolExecutionContext): Promise<any[]> {
@@ -49,6 +49,23 @@ export class CodexBrowserRegistryService {
     const { value } = await this.receipt(`await ${variable}.markHandoff(); const value = {tabId:${variable}.id,windowId:${variable}.id};`, context);
     const result = await this.invoke({ action: 'capture', target_variable: variable }, context);
     return { result, value };
+  }
+
+  /** Human stream input is authenticated by the remote route and re-enters the
+   * registry policy. Native observations supply routing; tab IDs grant no access. */
+  async input(streamId: string, tabId: number, operation: (tab: string) => string | Promise<string>, context: ToolExecutionContext) {
+    if (!Number.isSafeInteger(tabId) || tabId <= 0) throw new Error('Invalid native tab ID.');
+    // This selection is read-only and revalidates the agent's current native grant.
+    const variable = `aglitInputTab_${tabId}`;
+    const scoped = nativeControlContext({ agentId: context.agentId!, sessionId: context.sessionId!,
+      sessionPath: path.join(PathManager.getUserDataPath(), 'agents', context.agentId!, 'sessions', context.sessionId!) });
+    const targets = await getCodexNativeControlService().listBrowserTargets(scoped);
+    if (targets.filter(target => target.streamId === streamId && target.tabId === String(tabId)).length !== 1) {
+      throw new Error('Native stream target is unavailable; capture it again.');
+    }
+    await this.execute(`var ${variable} = await cua.getTab(${JSON.stringify(String(tabId))},{browser:"chrome"});`, 'Select browser stream target', context);
+    await this.receipt(`${await operation(variable)} const value = {completed:true,tabId:${variable}.id};`, context);
+    await this.invoke({ action: 'capture', target_variable: variable }, context);
   }
 
   async closeTab(tabId: string, context: ToolExecutionContext): Promise<void> {

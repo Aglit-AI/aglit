@@ -2,7 +2,6 @@ import { type ToolExecutionRecord, createToolPresentation } from '@aglit-ai/type
 import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import { randomUUID } from 'node:crypto';
 import type { BrowserWindow } from 'electron';
 
 import { resolveDesktopDistDir } from '../../utils/dist-path-resolver';
@@ -62,14 +61,24 @@ export async function closeApprovalNotificationCaptureBrowser(): Promise<void> {
 
 /** Render only the installed shared component. No external browser, runtime API,
  * network request, user profile or arbitrary local HTML is permitted. */
+let previewQueue: Promise<void> = Promise.resolve();
+let pendingPreviewCaptures = 0;
 async function captureToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<Buffer> {
+  if (pendingPreviewCaptures >= 2) throw new Error('Notification preview queue is full.');
+  pendingPreviewCaptures++;
+  const operation = previewQueue.then(() => renderToolPreviewBuffer(input));
+  previewQueue = operation.then(() => {}, () => {});
+  try { return await operation; } finally { pendingPreviewCaptures--; }
+}
+
+async function renderToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<Buffer> {
   const electron = await import('electron');
   if (typeof electron.BrowserWindow !== 'function' || !electron.app?.isReady()) {
     throw new Error('Notification preview requires the running Electron desktop bridge.');
   }
   const dist = fs.realpathSync(resolveDesktopDistDir(['preview-capture.html']));
   if (!fs.existsSync(path.join(dist, 'preview-capture.html'))) throw new Error('Built preview-capture.html is missing');
-  const isolated = electron.session.fromPartition(`tool-preview-${randomUUID()}`, { cache: false });
+  const isolated = electron.session.fromPartition('tool-preview', { cache: false });
   const origin = 'https://preview.aglit.invalid';
   isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   isolated.setPermissionCheckHandler(() => false);
@@ -82,21 +91,24 @@ async function captureToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise
       const file = fs.realpathSync(path.resolve(dist, relative));
       if (!file.startsWith(dist + path.sep)) return new Response(null, { status: 403 });
       const types: Record<string,string> = { '.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.woff2':'font/woff2', '.woff':'font/woff', '.png':'image/png', '.svg':'image/svg+xml' };
-      return new Response(await fs.promises.readFile(file), { headers: { 'content-type': types[path.extname(file)] ?? 'application/octet-stream' } });
+      return new Response(new Uint8Array(await fs.promises.readFile(file)), { headers: { 'content-type': types[path.extname(file)] ?? 'application/octet-stream' } });
     } catch { return new Response(null, { status: 404 }); }
   });
-  const window = new electron.BrowserWindow({ width: 390, height: 900, show: false,
-    webPreferences: { session: isolated, nodeIntegration: false,
+  let window: BrowserWindow | null = null;
+  let deadline: NodeJS.Timeout | undefined;
+  try {
+  window = new electron.BrowserWindow({ width: 390, height: 900, show: false, useContentSize: true,
+    webPreferences: { partition: 'tool-preview', nodeIntegration: false,
       contextIsolation: true, sandbox: true, backgroundThrottling: false, webSecurity: true } });
   activeCaptureWindows.add(window);
-  const deadline = setTimeout(() => { if (!window.isDestroyed()) window.destroy(); }, 25_000);
+  deadline = setTimeout(() => { if (window && !window.isDestroyed()) window.destroy(); }, 25_000);
   deadline.unref();
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => { if (url !== origin + '/preview-capture.html') event.preventDefault(); });
-  try {
+    await window.loadURL(origin + '/preview-capture.html');
+    // Electron needs a loaded render frame before device emulation is enabled.
     window.webContents.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: {width:390,height:900},
       viewSize: {width:390,height:900}, deviceScaleFactor: 2, scale: 1 });
-    await window.loadURL(origin + '/preview-capture.html');
     const inspected = await window.webContents.executeJavaScript(`(async () => {
       if (typeof window.__aglitRenderToolPreview !== 'function') throw new Error('Shared preview renderer unavailable');
       await window.__aglitRenderToolPreview(${JSON.stringify(input)});
@@ -119,13 +131,17 @@ async function captureToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise
     }
     const rect = inspected.rect;
     if (![rect.x, rect.y, rect.width, rect.height].every(Number.isSafeInteger) || rect.x < 0 || rect.y < 0 || rect.width <= 0 || rect.width > 390 || rect.height <= 0 || rect.height > 6000) throw new Error('Invalid preview capture bounds');
-    window.setContentSize(390, Math.max(900, rect.y + rect.height));
+    const height = Math.max(900, rect.y + rect.height);
+    window.setContentSize(390, height);
+    window.webContents.enableDeviceEmulation({ screenPosition:'desktop',screenSize:{width:390,height},
+      viewSize:{width:390,height},deviceScaleFactor:2,scale:1 });
+    await window.webContents.executeJavaScript('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     const image = await window.webContents.capturePage(rect, { stayHidden: true });
     if (image.isEmpty()) throw new Error('Preview capture returned no image');
     return image.toPNG();
   } finally {
-    clearTimeout(deadline); activeCaptureWindows.delete(window);
-    if (!window.isDestroyed()) window.destroy();
+    if (deadline) clearTimeout(deadline);
+    if (window) { activeCaptureWindows.delete(window); if (!window.isDestroyed()) window.destroy(); }
     isolated.protocol.unhandle('https');
     isolated.webRequest.onBeforeRequest(null);
     await isolated.clearStorageData();
@@ -400,7 +416,7 @@ export async function createTodoNotificationPreview(
   }
 }
 
-/** A capture can finish writing its PNG while Chromium teardown is still pending. */
+/** A capture can finish writing its PNG while renderer teardown is still pending. */
 export async function captureTodoNotificationPreviewWithDeadline(
   input: TodoNotificationPreviewInput,
   timeoutMs = APPROVAL_NOTIFICATION_CAPTURE_WAIT_MS,

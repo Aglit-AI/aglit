@@ -16,7 +16,6 @@ import { addVoiceRoutes } from './voice-subrouter';
 import { addMimicRoutes } from './mimic-subrouter';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
-import { ChromeExtensionService } from '../services/core/browser/chrome-extension-service';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { PausedToolService } from '../services/agent/paused-tool-service';
@@ -1318,11 +1317,9 @@ const createSurfaceApiRouter = (): Router => {
     '/desktop-sessions',
     lazyMount(() => {
       const desktopCapturerService = tryResolve(WindowRecordingService);
-      const chromeExtensionService = tryResolve(ChromeExtensionService);
       return createDesktopSessionRouter({
         desktopService: container.resolve(DesktopService),
         ...(desktopCapturerService ? { desktopCapturerService } : {}),
-        ...(chromeExtensionService ? { chromeExtensionService } : {}),
       });
     })
   );

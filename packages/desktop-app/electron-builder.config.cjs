@@ -20,12 +20,10 @@ const EXTERNAL_RUNTIME_VISION_PACKAGES = [
   '@mediapipe/drawing_utils',
   '@mediapipe/holistic',
 ];
-const EXTERNAL_RUNTIME_BROWSER_PACKAGES = ['playwright', 'playwright-core', 'playwright-extra'];
 const NATIVE_IMAGE_RUNTIME_UNPACK_PATTERNS = ['node_modules/sharp/**', 'node_modules/@img/**'];
 const EXTERNAL_RUNTIME_TOOL_PACKAGES = [
   ...EXTERNAL_RUNTIME_PROVIDER_PACKAGES,
   ...EXTERNAL_RUNTIME_VISION_PACKAGES,
-  ...EXTERNAL_RUNTIME_BROWSER_PACKAGES,
 ];
 // Bundle runtime tools/python by default. Set to "0" to externalize.
 const shouldBundleRuntimeTools = (process.env.AGLIT_BUNDLE_RUNTIME_TOOLS || '').trim() !== '0';
@@ -74,12 +72,8 @@ if (shouldBundleRuntimeTools) {
     const providerUnpackPatterns = providerClosure.packages.map(
       packageName => `node_modules/${packageName}/**`
     );
-    const browserUnpackPatterns = EXTERNAL_RUNTIME_BROWSER_PACKAGES.map(
-      packageName => `node_modules/${packageName}/**`
-    );
     const requiredUnpackPatterns = [
       ...providerUnpackPatterns,
-      ...browserUnpackPatterns,
       ...NATIVE_IMAGE_RUNTIME_UNPACK_PATTERNS,
     ];
 
@@ -262,7 +256,7 @@ if (desktopDistSourceOverride) {
   console.log(`[electron-builder] Using desktop dist snapshot: ${resolvedDesktopDistSource}`);
 }
 
-const requiredRuntimeKeepPatterns = ['node_modules/playwright/lib/mcp/test/**'];
+const requiredRuntimeKeepPatterns = [];
 for (const pattern of requiredRuntimeKeepPatterns) {
   if (!config.files.includes(pattern)) {
     config.files.push(pattern);

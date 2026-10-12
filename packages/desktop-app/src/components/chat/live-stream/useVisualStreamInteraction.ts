@@ -497,6 +497,11 @@ export function useVisualStreamInteraction({
     [fallbackInputScheduler, requireDirectInputTransport]
   );
 
+  // Codex sends complete gestures. Keep intermediate pointer samples local;
+  // only the completed action enters transport and receives a dispatch ACK.
+  const browserGesture = useRef<{x:number;y:number;startedAt:number;button:'left'|'right'} | null>(null);
+  useEffect(() => { browserGesture.current = null; }, [sessionId,streamId,tabId,enabled]);
+
   const move = useCallback(
     async ({
       x,
@@ -507,6 +512,7 @@ export function useVisualStreamInteraction({
         return;
       }
 
+      if (effectiveDirectInputStreamType === 'browser') return;
       const normalizedX = Math.round(x);
       const normalizedY = Math.round(y);
       const payload = {
@@ -584,6 +590,10 @@ export function useVisualStreamInteraction({
         console.warn('[VisualStreamInteraction] Not ready for interactions');
         return;
       }
+      if (effectiveDirectInputStreamType === 'browser') {
+        browserGesture.current = {x:Math.round(x),y:Math.round(y),startedAt:Date.now(),button:clickType === 'right' ? 'right' : 'left'};
+        return;
+      }
       const normalizedX = Math.round(x);
       const normalizedY = Math.round(y);
       const resolvedCoordinateSystem =
@@ -626,6 +636,16 @@ export function useVisualStreamInteraction({
     async ({ x, y, clickType = 'left', coordinateSystem }: Omit<ClickParams, 'reason'>) => {
       if (!isReady) {
         console.warn('[VisualStreamInteraction] Not ready for interactions');
+        return;
+      }
+      if (effectiveDirectInputStreamType === 'browser') {
+        const start = browserGesture.current; browserGesture.current = null;
+        if (!start || Date.now() - start.startedAt > 60000) return;
+        const moved = Math.hypot(x-start.x,y-start.y) > 2;
+        if (moved && start.button === 'right') throw new Error('Native browser does not support right-button drags.');
+        const payload = moved ? {type:'drag',fromX:start.x,fromY:start.y,toX:Math.round(x),toY:Math.round(y),coordinateSystem:'viewport'}
+          : {type:'click',x:Math.round(x),y:Math.round(y),clickType:start.button,coordinateSystem:'viewport'};
+        if (!sendDirectInput(payload) && !await sendFallbackInput(payload)) warnDirectInputUnavailable('click','browser');
         return;
       }
       const normalizedX = Math.round(x);
@@ -678,6 +698,7 @@ export function useVisualStreamInteraction({
         console.warn('[VisualStreamInteraction] Not ready for interactions');
         return;
       }
+      if (effectiveDirectInputStreamType === 'browser') return;
       const normalizedX = Math.round(x);
       const normalizedY = Math.round(y);
       const resolvedCoordinateSystem =

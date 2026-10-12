@@ -70,7 +70,6 @@ export { PdfConversionService } from './services/asset/pdf-conversion-service';
 export { ApiKeyOAuthProvider } from './services/auth/api-key-oauth-provider';
 export { ApiKeyService } from './services/auth/api-key-service';
 export { AutoUpdaterService } from './services/core/auto-updater-service';
-export { BrowserService } from './services/core/browser/browser-automation-service';
 export { BugReportService } from './services/bug/bug-report-service';
 export { BugReportStorageService } from './services/bug/bug-report-storage-service';
 export { ContainerBackendManager } from './services/core/container-service';

@@ -7,9 +7,6 @@
 
 const { ensurePodman } = require('./install-podman.js');
 const { ensurePython } = require('../../../scripts/install/install-python.js');
-const {
-  ensurePlaywrightBrowsers,
-} = require('../../../scripts/install/install-playwright-browsers.js');
 const { validateMainFromAsar } = require('./validate-electron-main-bundle');
 const { reportBundleSize } = require('./report-bundle-size');
 const { patchNodePtyRuntimeSources } = require('./fix-node-pty-debug');
@@ -295,18 +292,6 @@ module.exports = async function afterPack(context) {
         log('✅ Podman runtime ensured');
       } else {
         warn('⚠️  Podman installation skipped or failed during packaging');
-      }
-
-      // Install Playwright browsers (Chromium) for browser automation
-      log('📦 Installing Playwright browsers...');
-      const playwrightSuccess = await ensurePlaywrightBrowsers({
-        logPrefix: '[PlaywrightInstaller:afterPack]',
-        bundleForDistribution: false,
-      });
-      if (playwrightSuccess) {
-        log('✅ Playwright browsers installed locally (not bundled into the app)');
-      } else {
-        warn('⚠️  Playwright browser installation failed, but continuing build');
       }
 
       endTimer('runtime installers');

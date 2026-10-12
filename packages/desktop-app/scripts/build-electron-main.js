@@ -69,7 +69,6 @@ const externalModules = [
   'mock-aws-s3',
   'aws-sdk',
   'nock',
-  'playwright',
   'ws',
   '@ffmpeg-installer/ffmpeg',
   'node-pty',

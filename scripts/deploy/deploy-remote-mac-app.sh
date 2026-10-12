@@ -1363,7 +1363,6 @@ else
     delta_entry_suffix="${delta_entry_suffix//[^A-Za-z0-9._-]/-}"
     bundled_workspace_delta_entry="__aglit_bundled_workspaces-${delta_entry_suffix}"
     bundled_action_tools_delta_entry="__aglit_action_tools-${delta_entry_suffix}"
-    bundled_chrome_extension_delta_entry="__aglit_chrome_extension-${delta_entry_suffix}"
     runtime_delta_stage_root="$(mktemp -d "${TMPDIR:-/tmp}/aglit-managed-runtime-delta.${delta_entry_suffix}.XXXXXX")"
     runtime_delta_tar_args=(-C "$source_runtime_root" "${runtime_delta_entries[@]}")
     bundled_workspace_resources="$SOURCE_APP/Contents/Resources/workspaces"
@@ -1375,16 +1374,6 @@ else
     if [[ -d "$bundled_action_tools_resources" ]]; then
       cp -R "$bundled_action_tools_resources" "$runtime_delta_stage_root/$bundled_action_tools_delta_entry"
       runtime_delta_tar_args+=(-C "$runtime_delta_stage_root" "$bundled_action_tools_delta_entry")
-    fi
-    # Preserve the version and bytes already sealed into the source artifact.
-    bundled_chrome_extension_resources="$SOURCE_APP/Contents/Resources/chrome-extension"
-    if [[ ! -f "$bundled_chrome_extension_resources/manifest.json" ]]; then
-      echo "Managed source artifact is missing its Chrome extension manifest" >&2
-      exit 1
-    fi
-    if [[ -d "$bundled_chrome_extension_resources" ]]; then
-      cp -R "$bundled_chrome_extension_resources" "$runtime_delta_stage_root/$bundled_chrome_extension_delta_entry"
-      runtime_delta_tar_args+=(-C "$runtime_delta_stage_root" "$bundled_chrome_extension_delta_entry")
     fi
     (
       trap 'rm -rf "$runtime_delta_stage_root"' EXIT INT TERM
@@ -1445,12 +1434,6 @@ else
         if [ -n \"\$action_tools_delta_dir\" ]; then
           rm -rf \"\$target_resources/action-tools\"
           mv \"\$action_tools_delta_dir\" \"\$target_resources/action-tools\"
-        fi
-        chrome_extension_delta_dir=\$(find \"\$incoming_dir\" -maxdepth 1 -type d -name '__aglit_chrome_extension*' -print -quit)
-        if [ -n \"\$chrome_extension_delta_dir\" ]; then
-          rm -rf \"\$target_resources/chrome-extension\" 2>/dev/null || sudo -n rm -rf \"\$target_resources/chrome-extension\"
-          mv \"\$chrome_extension_delta_dir\" \"\$target_resources/chrome-extension\" 2>/dev/null || sudo -n mv \"\$chrome_extension_delta_dir\" \"\$target_resources/chrome-extension\"
-          chmod -R a+rX \"\$target_resources/chrome-extension\" 2>/dev/null || sudo -n chmod -R a+rX \"\$target_resources/chrome-extension\"
         fi
         rmdir \"\$incoming_dir\" || true
         "
@@ -3102,7 +3085,6 @@ def build_http_payload():
     for source_name, wire_prefix in (
         ('workspaces', '__aglit_bundled_workspaces'),
         ('action-tools', '__aglit_action_tools'),
-        ('chrome-extension', '__aglit_chrome_extension'),
     ):
         if not os.path.isdir(os.path.join(resources_root, source_name)):
             continue
@@ -4273,17 +4255,6 @@ done
 if [ -n "$action_tools_delta_dir" ]; then
   rm -rf "$target_resources_dir/action-tools"
   mv "$action_tools_delta_dir" "$target_resources_dir/action-tools"
-fi
-chrome_extension_delta_dir=""
-for candidate_dir in "$temp_unpack_root"/__aglit_chrome_extension*; do
-  [ -d "$candidate_dir" ] || continue
-  chrome_extension_delta_dir="$candidate_dir"
-  break
-done
-if [ -n "$chrome_extension_delta_dir" ]; then
-  rm -rf "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n rm -rf "$target_resources_dir/chrome-extension"
-  mv "$chrome_extension_delta_dir" "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n mv "$chrome_extension_delta_dir" "$target_resources_dir/chrome-extension"
-  chmod -R a+rX "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n chmod -R a+rX "$target_resources_dir/chrome-extension"
 fi
 if [ -d "$plain_runtime_parent" ]; then
   rm -rf "$plain_runtime_parent/dist-electron"
@@ -5720,7 +5691,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None, canoni
         and int(capabilities.get('mcpCanaryVerifyTimeoutMs') or 0) >= 120000
         and int(capabilities.get('pinnedMcpSdkConfigVersion') or 0) >= 1
         and int(capabilities.get('stableSdkHttpPublicationVersion') or 0) >= 2
-        and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
+        and int(capabilities.get('nativeControlPreparationVersion') or 0) >= 1
         and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
         and int(capabilities.get('verifiedGenerationRetirementVersion') or 0) >= 1
         and int(capabilities.get('activeWorkCutoverContinuityVersion') or 0) >= 1
@@ -6130,12 +6101,13 @@ for extension_id in extension_ids:
 payload["ExtensionSettings"] = settings
 # Default Store install; deliberately separate from Aglit file URL grants.
 # Official identity/permission review: docs/managed-default-chrome-extensions.md.
-nopecha_id = "dknlfmjaanfblgfdfebhijalfmhmjjjo"
+default_store_ids = ["dknlfmjaanfblgfdfebhijalfmhmjjjo", "dhdgffkkebhmkfjojejmpbldmpobfkfo"]
 force_list = payload.get("ExtensionInstallForcelist", [])
 if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
     raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
-if not any(entry.split(";", 1)[0] == nopecha_id for entry in force_list):
-    force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
+for default_store_id in default_store_ids:
+    if not any(entry.split(";", 1)[0] == default_store_id for entry in force_list):
+        force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
 payload["ExtensionInstallForcelist"] = force_list
 
 # Force installation must be mandatory on macOS. Ordinary /Library/Preferences
@@ -6150,8 +6122,9 @@ if os.path.exists(managed_policy_path):
 managed_force_list = managed_payload.setdefault("ExtensionInstallForcelist", [])
 if not isinstance(managed_force_list, list) or not all(isinstance(entry, str) for entry in managed_force_list):
     raise ValueError("Existing managed ExtensionInstallForcelist must be a list of strings")
-if not any(entry.split(";", 1)[0] == nopecha_id for entry in managed_force_list):
-    managed_force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
+for default_store_id in default_store_ids:
+    if not any(entry.split(";", 1)[0] == default_store_id for entry in managed_force_list):
+        managed_force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
 managed_tmp_path = "/tmp/com.google.Chrome.aglit-nopecha-policy.plist"
 with open(managed_tmp_path, "wb") as handle:
     plistlib.dump(managed_payload, handle, sort_keys=True)
@@ -8277,7 +8250,6 @@ def build_http_payload():
     for source_name, wire_prefix in (
         ('workspaces', '__aglit_bundled_workspaces'),
         ('action-tools', '__aglit_action_tools'),
-        ('chrome-extension', '__aglit_chrome_extension'),
     ):
         if not os.path.isdir(os.path.join(resources_root, source_name)):
             continue
@@ -9446,17 +9418,6 @@ done
 if [ -n "$action_tools_delta_dir" ]; then
   rm -rf "$target_resources_dir/action-tools"
   mv "$action_tools_delta_dir" "$target_resources_dir/action-tools"
-fi
-chrome_extension_delta_dir=""
-for candidate_dir in "$temp_unpack_root"/__aglit_chrome_extension*; do
-  [ -d "$candidate_dir" ] || continue
-  chrome_extension_delta_dir="$candidate_dir"
-  break
-done
-if [ -n "$chrome_extension_delta_dir" ]; then
-  rm -rf "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n rm -rf "$target_resources_dir/chrome-extension"
-  mv "$chrome_extension_delta_dir" "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n mv "$chrome_extension_delta_dir" "$target_resources_dir/chrome-extension"
-  chmod -R a+rX "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n chmod -R a+rX "$target_resources_dir/chrome-extension"
 fi
 if [ -d "$plain_runtime_parent" ]; then
   rm -rf "$plain_runtime_parent/dist-electron"
@@ -10895,7 +10856,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None, canoni
         and int(capabilities.get('mcpCanaryVerifyTimeoutMs') or 0) >= 120000
         and int(capabilities.get('pinnedMcpSdkConfigVersion') or 0) >= 1
         and int(capabilities.get('stableSdkHttpPublicationVersion') or 0) >= 2
-        and int(capabilities.get('managedChromeExtensionReadinessVersion') or 0) >= 2
+        and int(capabilities.get('nativeControlPreparationVersion') or 0) >= 1
         and int(capabilities.get('retiredGenerationProfileRetentionVersion') or 0) >= 1
         and int(capabilities.get('verifiedGenerationRetirementVersion') or 0) >= 1
         and int(capabilities.get('activeWorkCutoverContinuityVersion') or 0) >= 1
@@ -11296,12 +11257,13 @@ for extension_id in extension_ids:
 payload["ExtensionSettings"] = settings
 # Default Store install; deliberately separate from Aglit file URL grants.
 # Official identity/permission review: docs/managed-default-chrome-extensions.md.
-nopecha_id = "dknlfmjaanfblgfdfebhijalfmhmjjjo"
+default_store_ids = ["dknlfmjaanfblgfdfebhijalfmhmjjjo", "dhdgffkkebhmkfjojejmpbldmpobfkfo"]
 force_list = payload.get("ExtensionInstallForcelist", [])
 if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
     raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
-if not any(entry.split(";", 1)[0] == nopecha_id for entry in force_list):
-    force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
+for default_store_id in default_store_ids:
+    if not any(entry.split(";", 1)[0] == default_store_id for entry in force_list):
+        force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
 payload["ExtensionInstallForcelist"] = force_list
 
 # Force installation must be mandatory on macOS. Ordinary /Library/Preferences
@@ -11316,8 +11278,9 @@ if os.path.exists(managed_policy_path):
 managed_force_list = managed_payload.setdefault("ExtensionInstallForcelist", [])
 if not isinstance(managed_force_list, list) or not all(isinstance(entry, str) for entry in managed_force_list):
     raise ValueError("Existing managed ExtensionInstallForcelist must be a list of strings")
-if not any(entry.split(";", 1)[0] == nopecha_id for entry in managed_force_list):
-    managed_force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
+for default_store_id in default_store_ids:
+    if not any(entry.split(";", 1)[0] == default_store_id for entry in managed_force_list):
+        managed_force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
 managed_tmp_path = "/tmp/com.google.Chrome.aglit-nopecha-policy.plist"
 with open(managed_tmp_path, "wb") as handle:
     plistlib.dump(managed_payload, handle, sort_keys=True)

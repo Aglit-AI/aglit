@@ -3,10 +3,8 @@ param(
   [string]$VmName,
   [Parameter(Mandatory = $true)]
   [string]$HostSource,
-  [Parameter(Mandatory = $true)]
-  [string]$ChromeExtensionSource,
-  [Parameter(Mandatory = $true)]
-  [string]$ExpectedChromeExtensionVersion,
+  [string]$ChromeExtensionSource = '',
+  [string]$ExpectedChromeExtensionVersion = 'retired',
   [string]$RepairPackageSource = '',
   [string]$GuestUser = 'aglit',
   [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD',
@@ -352,8 +350,8 @@ function Install-ManagedChromeFileUrlPolicy {
     # grants Aglit's file:// navigation permission, not installation defaults.
     # NopeCHA identity/source/permissions: docs/managed-default-chrome-extensions.md.
     $defaultStoreExtensions = @(
-      'bbobmchijgohbkajmidhccpdgmdfinno',
-      'dknlfmjaanfblgfdfebhijalfmhmjjjo'
+      'dknlfmjaanfblgfdfebhijalfmhmjjjo',
+      'dhdgffkkebhmkfjojejmpbldmpobfkfo'
     )
     $existingForceList = Get-ItemProperty -Path $forceListPath -ErrorAction Stop
     $occupiedNames = [System.Collections.Generic.HashSet[string]]::new()
@@ -625,14 +623,6 @@ function Copy-AppArtifactToGuest {
 if (-not (Test-Path -LiteralPath $HostSource)) {
   throw "Host source not found: $HostSource"
 }
-if (-not (Test-Path -LiteralPath (Join-Path $ChromeExtensionSource 'manifest.json') -PathType Leaf)) {
-  throw "Canonical Chrome extension source is invalid: $ChromeExtensionSource"
-}
-$hostChromeExtensionVersion = [string](Get-Content -LiteralPath (Join-Path $ChromeExtensionSource 'manifest.json') -Raw | ConvertFrom-Json).version
-if ($hostChromeExtensionVersion -ne $ExpectedChromeExtensionVersion) {
-  throw "Canonical Chrome extension version mismatch. expected=$ExpectedChromeExtensionVersion actual=$hostChromeExtensionVersion"
-}
-
 $generatedHostArchive = ''
 $hostSourceIsDirectory = Test-Path -LiteralPath $HostSource -PathType Container
 if ($hostSourceIsDirectory) {
@@ -840,7 +830,6 @@ $guestState = $guestStateJson | ConvertFrom-Json
 $guestTemp = [string]$guestState.tempPath
 $guestRepairTemp = if (-not [string]::IsNullOrWhiteSpace($RepairPackageSource)) { "$guestTemp.repair.tar" } else { '' }
 $guestInstallPayloadTemp = "$guestTemp.install-payload.json"
-$guestChromeExtensionTemp = "$guestTemp.chrome-extension.tar"
 $guestInstallResultTemp = "$guestTemp.install-result.json"
 $guestDest = [string]$guestState.appAsar
 $guestUnpackedDistElectron = [string]$guestState.appUnpackedDistElectron
@@ -878,18 +867,6 @@ try {
   }
 }
 Write-ManagedInstallTiming -Name 'copy-artifact-host-to-guest' -StartedAt $stepStartedAt -Details "method=$copyMethod"
-$stepStartedAt = Get-Date
-$hostChromeExtensionArchive = Join-Path ([System.IO.Path]::GetTempPath()) ("aglit-managed-chrome-extension-{0}.tar" -f ([guid]::NewGuid().ToString('N')))
-try {
-  & tar.exe -cf $hostChromeExtensionArchive -C $ChromeExtensionSource .
-  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $hostChromeExtensionArchive -PathType Leaf)) {
-    throw "Failed to archive canonical Chrome extension: $ChromeExtensionSource"
-  }
-  $chromeExtensionCopyMethod = Copy-AppArtifactToGuest -VmName $VmName -Credential $cred -HostSource $hostChromeExtensionArchive -GuestTempPath $guestChromeExtensionTemp
-} finally {
-  Remove-Item -LiteralPath $hostChromeExtensionArchive -Force -ErrorAction SilentlyContinue
-}
-Write-ManagedInstallTiming -Name 'copy-chrome-extension-host-to-guest' -StartedAt $stepStartedAt -Details "method=$chromeExtensionCopyMethod version=$ExpectedChromeExtensionVersion"
 $repairCopyMethod = ''
 if (-not [string]::IsNullOrWhiteSpace($RepairPackageSource) -and (Test-Path -LiteralPath $RepairPackageSource)) {
   $stepStartedAt = Get-Date
@@ -901,8 +878,6 @@ $hostUtcIsoForLaunch = [DateTime]::UtcNow.ToString('o')
 $guestInstallPayloadJson = [ordered]@{
   exePath = $guestAppExe
   tempPath = $guestTemp
-  chromeExtensionPath = $guestChromeExtensionTemp
-  expectedChromeExtensionVersion = $ExpectedChromeExtensionVersion
   repairTempPath = $guestRepairTemp
   destPath = $guestDest
   destUnpackedDistElectron = $guestUnpackedDistElectron
@@ -956,8 +931,6 @@ try {
   $payload = $payloadJson | ConvertFrom-Json
   $exePath = [string]$payload.exePath
   $tempPath = [string]$payload.tempPath
-  $chromeExtensionPath = [string]$payload.chromeExtensionPath
-  $expectedChromeExtensionVersion = [string]$payload.expectedChromeExtensionVersion
   $repairTempPath = [string]$payload.repairTempPath
   $destPath = [string]$payload.destPath
   $destUnpackedDistElectron = [string]$payload.destUnpackedDistElectron
@@ -2647,23 +2620,6 @@ requires_openai_auth = false
         -Description 'action-tools resources'
     }
 
-    $incomingChromeExtension = $null
-    foreach ($candidate in @(
-      (Join-Path $PayloadRoot 'chrome-extension'),
-      (Join-Path $PayloadRoot 'resources\chrome-extension')
-    )) {
-      if (Test-Path -LiteralPath $candidate) {
-        $incomingChromeExtension = $candidate
-        break
-      }
-    }
-    if (-not [string]::IsNullOrWhiteSpace($incomingChromeExtension)) {
-      $targetChromeExtension = Join-Path $appResourcesDir 'chrome-extension'
-      Move-ManagedDirectoryReplacingTarget `
-        -Source $incomingChromeExtension `
-        -Destination $targetChromeExtension `
-        -Description 'Chrome extension resources'
-    }
   }
 
   function Install-ManagedRootNodeModulesRepairPayload {
@@ -3674,40 +3630,6 @@ const path = require('path');
   }
   Add-GuestTiming -Name 'apply-payload' -StartedAt $guestStepStartedAt -Details "unpackedRuntimeOnly=$unpackedRuntimeOnly hostSourceIsDirectory=$hostSourceIsDirectory"
 
-  $guestStepStartedAt = Get-Date
-  if (Test-Path -LiteralPath $chromeExtensionPath -PathType Leaf) {
-    $chromeExtensionExtractPath = "$chromeExtensionPath.extracted"
-    if (Test-Path -LiteralPath $chromeExtensionExtractPath) {
-      Remove-Item -LiteralPath $chromeExtensionExtractPath -Recurse -Force
-    }
-    New-Item -ItemType Directory -Path $chromeExtensionExtractPath -Force | Out-Null
-    & tar.exe -xf $chromeExtensionPath -C $chromeExtensionExtractPath
-    if ($LASTEXITCODE -ne 0) {
-      throw "Failed to extract canonical Chrome extension archive: $chromeExtensionPath"
-    }
-    Remove-Item -LiteralPath $chromeExtensionPath -Force -ErrorAction SilentlyContinue
-    $chromeExtensionPath = $chromeExtensionExtractPath
-  }
-  $incomingExtensionManifest = Join-Path $chromeExtensionPath 'manifest.json'
-  if (-not (Test-Path -LiteralPath $incomingExtensionManifest -PathType Leaf)) {
-    throw "Canonical Chrome extension did not reach the guest: $incomingExtensionManifest"
-  }
-  $incomingExtensionVersion = [string](Get-Content -LiteralPath $incomingExtensionManifest -Raw | ConvertFrom-Json).version
-  if ($incomingExtensionVersion -ne $expectedChromeExtensionVersion) {
-    throw "Guest Chrome extension version mismatch before install. expected=$expectedChromeExtensionVersion actual=$incomingExtensionVersion"
-  }
-  $targetChromeExtension = Join-Path $appResourcesDir 'chrome-extension'
-  if (Test-Path -LiteralPath $targetChromeExtension) {
-    Remove-Item -LiteralPath $targetChromeExtension -Recurse -Force
-  }
-  Copy-Item -LiteralPath $chromeExtensionPath -Destination $targetChromeExtension -Recurse -Force
-  Remove-Item -LiteralPath $chromeExtensionPath -Recurse -Force -ErrorAction SilentlyContinue
-  $installedExtensionVersion = [string](Get-Content -LiteralPath (Join-Path $targetChromeExtension 'manifest.json') -Raw | ConvertFrom-Json).version
-  if ($installedExtensionVersion -ne $expectedChromeExtensionVersion) {
-    throw "Installed Chrome extension version mismatch. expected=$expectedChromeExtensionVersion actual=$installedExtensionVersion"
-  }
-  Add-GuestTiming -Name 'install-canonical-chrome-extension' -StartedAt $guestStepStartedAt -Details "version=$installedExtensionVersion"
-
   $repairArchivePresent = -not [string]::IsNullOrWhiteSpace($repairTempPath) -and (Test-Path -LiteralPath $repairTempPath -PathType Leaf)
   $guestStepStartedAt = Get-Date
   if (-not $fullAppBundle) { Install-ManagedRootNodeModulesRepairPayload -RepairArchivePath $repairTempPath }
@@ -4226,57 +4148,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       throw 'Windows bootstrap did not start a capable supervisor with an active generation.'
     }
   }
-  $browserReadiness = $null
-  if ($health) {
-    $browserDeadline = (Get-Date).AddSeconds([Math]::Max(30, $guestHealthWaitSeconds))
-    $browserSdkConfig = Get-Content -LiteralPath $sdkConfigPath -Raw | ConvertFrom-Json
-    $browserSdkHeaders = @{ 'x-aglit-sdk-authorization' = [string]$browserSdkConfig.token }
-    $browserEnsure = Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:49117/system/chrome-extension-ensure' -Headers $browserSdkHeaders -TimeoutSec 110
-    if ($browserEnsure.success -ne $true) {
-      throw "Managed Windows browser installation failed: $($browserEnsure.error)"
-    }
-    do {
-      try {
-        $browserReadiness = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/system/chrome-extension-status' -Headers $browserSdkHeaders -TimeoutSec 5 |
-          Select-Object -ExpandProperty Content |
-          ConvertFrom-Json
-        if (
-          [bool]$browserReadiness.chromeInstalled -and
-          [bool]$browserReadiness.extensionInstalled -and
-          ([bool]$browserReadiness.extensionEnabled -or [bool]$browserReadiness.connected) -and
-          [bool]$browserReadiness.nativeHostManifestExists -and
-          [bool]$browserReadiness.connected -and
-          -not [string]::IsNullOrWhiteSpace([string]$browserReadiness.bundleVersion) -and
-          ([string]$browserReadiness.extensionVersion -eq [string]$browserReadiness.bundleVersion)
-        ) {
-          break
-        }
-      } catch {
-        $browserReadiness = $null
-      }
-      Start-Sleep -Seconds 2
-    } while ((Get-Date) -lt $browserDeadline)
-  }
-  $browserReady = (
-    $null -ne $browserReadiness -and
-    [bool]$browserReadiness.chromeInstalled -and
-    [bool]$browserReadiness.extensionInstalled -and
-    ([bool]$browserReadiness.extensionEnabled -or [bool]$browserReadiness.connected) -and
-    [bool]$browserReadiness.nativeHostManifestExists -and
-    [bool]$browserReadiness.connected -and
-    -not [string]::IsNullOrWhiteSpace([string]$browserReadiness.bundleVersion) -and
-    ([string]$browserReadiness.extensionVersion -eq [string]$browserReadiness.bundleVersion)
-  )
-  Add-GuestTiming -Name 'verify-chrome-extension-readiness' -StartedAt $guestStepStartedAt -Details "ready=$browserReady"
-  if (-not $browserReady) {
-    $browserContext = if ($null -ne $browserReadiness) {
-      $browserReadiness | ConvertTo-Json -Depth 6 -Compress
-    } else {
-      'no status response'
-    }
-    throw "Managed Windows browser readiness failed. Chrome, the native host, and a live extension connection running the bundled version are mandatory. status=$browserContext"
-  }
-
   if ($launchProcess -and $null -ne $launchSessionId -and -not ($explorerSessionIds -contains $launchSessionId)) {
     throw "Aglit AI launched outside an interactive Explorer desktop session. pid=$($launchProcess.Id) sessionId=$launchSessionId explorerSessionIds=$($explorerSessionIds -join ',')"
   }
@@ -4530,6 +4401,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     $displayDiagnosticsError = $_.Exception.Message
   }
   $displayReady = @($displayModes | Where-Object { $_.width -eq 1440 -and $_.height -eq 900 }).Count -gt 0
+  # This is preparation, not proof of an interactive browser connection.
+  # Missing native assets block rollout instead of falling back to the retired extension.
+  $nativePluginRoot = if ($env:AGLIT_CODEX_NATIVE_PLUGIN_SOURCE) { $env:AGLIT_CODEX_NATIVE_PLUGIN_SOURCE } else { Join-Path $runtimeProfileRoot '.codex' }
+  $nativeControlPrepared = (
+    (Test-Path -LiteralPath (Join-Path $nativePluginRoot '.tmp\bundled-marketplaces\openai-bundled') -PathType Container) -and
+    (Test-Path -LiteralPath (Join-Path $appRuntimeRoot 'node_modules\@openai\codex\bin\codex.js') -PathType Leaf)
+  )
   $startupGates = [ordered]@{
     activeConsoleUser = $activeConsoleUserName
     activeConsoleSessionId = $activeConsoleSessionId
@@ -4538,8 +4416,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     launchSessionId = $launchSessionId
     interactiveSessionReady = ($launchSessionId -eq 1 -and $activeConsoleSessionId -eq 1 -and $activeConsoleState -eq 'Active' -and $activeConsoleUserName -eq $runtimeUserName)
     runtimePortsReady = $runtimePortsReady
-    browserReady = $browserReady
-    browserReadiness = $browserReadiness
+    nativeControlPrepared = $nativeControlPrepared
+    nativeControlAcceptanceRequired = $true
     displayReady = $displayReady
     displayModes = $displayModes
     displayDiagnosticsError = $displayDiagnosticsError
@@ -4590,7 +4468,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     }
   }
   $installStatus = 'health_not_ready'
-  if ([bool]$health -and $startupGates.interactiveSessionReady -and $startupGates.runtimePortsReady -and $startupGates.browserReady -and $startupGates.displayReady -and $startupGates.temporaryRecoveryTaskAbsent -and $startupGates.durableStartupTaskRunning) {
+  if ([bool]$health -and $startupGates.interactiveSessionReady -and $startupGates.runtimePortsReady -and $startupGates.nativeControlPrepared -and $startupGates.displayReady -and $startupGates.temporaryRecoveryTaskAbsent -and $startupGates.durableStartupTaskRunning) {
     $installStatus = 'ok'
   }
   $launchPid = $null
