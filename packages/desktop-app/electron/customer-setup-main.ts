@@ -128,6 +128,9 @@ export function mountCustomerSetup(deps: {
           (Array.isArray(input.skillIds) && input.skillIds.length) ||
           (Array.isArray(input.requestedSharedFolders) && input.requestedSharedFolders.length))
         throw new Error('Choose a virtual machine; skill imports and shared folders are not available yet');
+      if (input.provider !== 'codex' || !Array.isArray(input.providerAccountIds) ||
+          input.providerAccountIds.length !== 1)
+        throw new Error('Choose Codex and exactly one connected account for this VM');
       return saveLocalGuestSetup(deps.storage, scope.ownerId, scope.ownerEmail, input, {
         accounts: id => deps.accounts.list(id), assertOwner,
       });
