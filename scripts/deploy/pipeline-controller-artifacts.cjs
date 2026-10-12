@@ -5,6 +5,33 @@ const {execFileSync}=require('node:child_process');
 const {readCandidate,digestPath}=require('./pipeline-artifacts.cjs');
 const service='electron/runtime-generation-supervisor.js';
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+function cleanupFailedAssembly(output,owned){
+ const ledger=output+'.failure-cleanup.json',result={version:1,createdAt:Date.now(),output,disposition:'preserved',reason:'unverified',freeBytesBefore:null,freeBytesAfter:null,netFreeBytes:null};
+ let ledgerFd;
+ try{
+  ledgerFd=fs.openSync(ledger,'wx',0o600);fs.writeFileSync(ledgerFd,JSON.stringify(result,null,2));fs.fsyncSync(ledgerFd);
+  const stat=fs.lstatSync(output);
+  if(!stat.isDirectory()||stat.isSymbolicLink()||stat.dev!==owned.dev||stat.ino!==owned.ino||fs.realpathSync(output)!==owned.real)throw Error('Output ownership changed');
+  if(fs.existsSync(path.join(output,'receipt.json')))throw Error('Output has a receipt');
+  const processes=execFileSync('/bin/ps',['-axo','pid=,args='],{encoding:'utf8',timeout:10000,maxBuffer:8000000});
+  if(processes.split('\n').some(line=>{const match=line.match(/^\s*(\d+)\s+(.*)$/);return match&&Number(match[1])!==process.pid&&match[2].includes(owned.real);}))throw Error('Output has a process reference');
+  let references;
+  try{references=execFileSync('/usr/sbin/lsof',['-nP','-Fpn'],{encoding:'utf8',timeout:10000,maxBuffer:16000000});}
+  catch(error){if(error.status!==1||String(error.stderr||'').trim())throw Error('Native open-file inventory unavailable');references=String(error.stdout||'');}
+  if(references.split('\n').some(line=>line.startsWith('n')&&(line.slice(1)===owned.real||line.slice(1).startsWith(owned.real+path.sep))))throw Error('Output has an open-file reference');
+  // Synchronous build/signing calls have returned; revalidate immediately before removal.
+  const current=fs.lstatSync(output);
+  if(current.dev!==owned.dev||current.ino!==owned.ino||fs.realpathSync(output)!==owned.real||fs.existsSync(path.join(output,'receipt.json')))throw Error('Output changed during inspection');
+  const parent=path.dirname(output),before=fs.statfsSync(parent,{bigint:true});
+  result.freeBytesBefore=Number(before.bavail*before.bsize);
+  fs.rmSync(output,{recursive:true,force:false});
+  const after=fs.statfsSync(parent,{bigint:true});result.freeBytesAfter=Number(after.bavail*after.bsize);result.netFreeBytes=result.freeBytesAfter-result.freeBytesBefore;
+  result.disposition='removed';result.reason='new-owned-unsealed-output-without-native-references';
+ }catch(error){result.reason=String(error.message).slice(0,300);}
+ // The interval includes concurrent writes and APFS sharing; it is not exclusive reclaim.
+ try{if(ledgerFd===undefined)throw Error('Ledger unavailable');fs.ftruncateSync(ledgerFd,0);fs.writeSync(ledgerFd,JSON.stringify(result,null,2),0,'utf8');fs.fsyncSync(ledgerFd);}catch{result.ledgerUnavailable=true;}finally{if(ledgerFd!==undefined)fs.closeSync(ledgerFd);}
+ return result;
+}
 function runtimeRecord(app){
  const roots=[path.join(app,'Contents/Resources/app.asar.unpacked'),path.join(app,'Contents/Resources/app')];
  const records=roots.flatMap(root=>[root,path.join(root,'dist-electron/desktop-app')])
@@ -42,6 +69,8 @@ function assembleControllerRevision(options){
  if(sha(bytes)!==serviceRecords[0].sha256||bytes.length!==serviceRecords[0].bytes)throw Error('Controller service bytes do not match sealed manifest');
  if(fs.existsSync(options.outputDirectory))throw Error('Controller revision already exists; never overwrite sealed artifacts');
  fs.mkdirSync(options.outputDirectory,{recursive:false,mode:0o700});
+ const stat=fs.lstatSync(output),owned={dev:stat.dev,ino:stat.ino,real:fs.realpathSync(output)};
+ try{
  const app=path.join(options.outputDirectory,'Aglit AI.app');
  fs.cpSync(baseline.sourceApp,app,{recursive:true,dereference:false,verbatimSymlinks:true,errorOnExist:true,force:false,mode:fs.constants.COPYFILE_FICLONE});
  const assembled=runtimeRecord(app);
@@ -84,5 +113,9 @@ function assembleControllerRevision(options){
   signature:{identity:options.signingIdentity,verification:'codesign-deep-strict'},sourceApp:app,digest:digestPath(app),createdAt:Date.now()};
  fs.writeFileSync(path.join(options.outputDirectory,'receipt.json'),JSON.stringify(receipt,null,2),{flag:'wx',mode:0o600});
  return receipt;
+ }catch(error){
+  error.controllerAssemblyCleanup=cleanupFailedAssembly(output,owned);
+  throw error;
+ }
 }
 module.exports={assembleControllerRevision,runtimeRecord};
