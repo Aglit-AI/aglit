@@ -60,9 +60,11 @@ async function maintain(input) {
     if (!response.ok) throw Error('Native '+action+' refused: '+response.status);
     return response.json();
   };
-  const check = async () => {
+  const check = async (adopted = false) => {
     const inventory = await call('inventory'), status = (await call('status')).supervisor;
-    if (inventory.deviceId !== input.deviceId || inventory.supervisorPid !== input.ownerPid || inventory.activeGenerationId !== input.activeGenerationId || inventory.untrackedRuntimeCount !== 0 || inventory.generations.some(g=>['starting','draining'].includes(g.status)) || status?.process?.pid !== input.ownerPid || status.process.buildInfo?.fingerprint !== input.loadedFingerprint || status.capabilities?.controllerServiceAdoptionVersion !== 1) throw Error('Owner is not eligible for preserving adoption');
+    const acceptedFingerprints = adopted ? [input.loadedFingerprint,artifact.receipt.fingerprint] : [input.loadedFingerprint];
+    if (inventory.deviceId !== input.deviceId || inventory.supervisorPid !== input.ownerPid || inventory.activeGenerationId !== input.activeGenerationId || inventory.untrackedRuntimeCount !== 0 || inventory.operationState === 'active' || inventory.generations.some(g=>['starting','draining'].includes(g.status)) || status?.process?.pid !== input.ownerPid || !acceptedFingerprints.includes(status.process.buildInfo?.fingerprint) || status.capabilities?.controllerServiceAdoptionVersion !== 1) throw Error('Owner is not eligible for preserving adoption');
+    if (!Number.isSafeInteger(status.persistentPublisher?.pid) || status.persistentPublisher.pid <= 0 || status.persistentPublisher.alive !== true || !Number.isSafeInteger(status.cloudflareTunnel?.pid) || status.cloudflareTunnel.pid <= 0 || status.cloudflareTunnel.processAlive !== true) throw Error('Positive publisher/tunnel identity required');
     if (!status.process.appPath?.startsWith('/Applications/.aglit-deploys/controllers/')) throw Error('Immutable controller owner required');
     const loaded = manifest(status.process.appPath);
     const retained = loaded.info.files.filter(record=>record.path!==service);
@@ -101,8 +103,10 @@ async function maintain(input) {
     try {fs.renameSync(staged,canonical);installed=true;} catch(error) {fs.renameSync(previous,canonical);throw error;}
     adoptionStarted = true;
     const adopted = await call('restart-supervisor',{});
-    const after = await check();
-    if (adopted.success !== true || after.inventory.operationState !== 'idle' || runtimeIdentity(after.inventory) !== runtimeIdentity(before.inventory) || after.status.persistentPublisher?.pid !== before.status.persistentPublisher?.pid || after.status.cloudflareTunnel?.pid !== before.status.cloudflareTunnel?.pid) throw Error('Adoption continuity not verified; quarantine preserved');
+    const after = await check(true);
+    const expectedSupervisorFingerprint = after.status.process.buildInfo.fingerprint === artifact.receipt.fingerprint ? artifact.receipt.supervisorFingerprint : before.status.process.buildInfo.supervisorFingerprint;
+    const pinsPreserved = Object.entries(before.status.sessionPins || {}).every(([key,value])=>JSON.stringify(after.status.sessionPins?.[key]) === JSON.stringify(value));
+    if (adopted.success !== true || after.inventory.operationState !== 'idle' || runtimeIdentity(after.inventory) !== runtimeIdentity(before.inventory) || after.status.process.appPath !== before.status.process.appPath || after.status.process.buildInfo.supervisorFingerprint !== expectedSupervisorFingerprint || !pinsPreserved || after.status.persistentPublisher.pid !== before.status.persistentPublisher.pid || after.status.cloudflareTunnel.pid !== before.status.cloudflareTunnel.pid) throw Error('Adoption continuity not verified; quarantine preserved');
     const result = {success:true,mode:'install',deviceId:input.deviceId,ownerPid:input.ownerPid,activeGenerationId:input.activeGenerationId,controllerRevision:input.controllerRevision,receiptSha256:input.receiptSha256,operationState:'idle',runtimeContinuity:true,completedAt:new Date().toISOString()};
     fs.writeFileSync(path.join(operation,'maintenance-receipt.json'),JSON.stringify(result,null,2),{flag:'wx',mode:0o600});
     return result;
