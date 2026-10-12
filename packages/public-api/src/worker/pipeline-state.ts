@@ -1,3 +1,4 @@
+import { parseReconciliation, reconciliationOutcome } from './pipeline-recovery';
 import { isPipelineOperator } from './pipeline-access';
 import { PipelinePolicies, parseControl, PipelinePolicyConflict } from './pipeline-policy';
 import { pipelineFlows } from './pipeline-catalog';
@@ -53,6 +54,14 @@ export class PipelineState {
         if (JSON.stringify((job as PipelineJob & { command: PipelineCommand }).command) !== JSON.stringify(command)) throw new Conflict('Idempotency key belongs to different inputs');
         return { job, created:false };
       }
+      if(command.action==='reconcile'){
+        if(this.active().length>=20)throw new Conflict('Command queue is full');
+        const target=this.read(command.targetJobId);
+        if(!target||target.state!=='uncertain'||target.updatedAt!==command.expectedUpdatedAt||(target.leaseExpiresAt??0)>=Date.now()||!['build','canary','promote','rollback','permission-reset'].includes(target.action))throw new Conflict('Refresh the exact expired device command before reconciling');
+        if(this.active().some(j=>j.action==='reconcile'&&j.targetJobId===target.id))throw new Conflict('Reconciliation already owns this command');
+        const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:target.action==='build'?[]:[...target.deviceIds],reconciliationTargetAction:target.action as NonNullable<PipelineJob['reconciliationTargetAction']>,sha:target.sha,createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
+        this.save(job);return {job,created:true};
+      }
       const teams = pipelineTargets();
       const ids = (channel: string) => teams.find(team => team.channel === channel)!.devices.map(device => device.deviceId);
       let deviceIds = command.action === 'canary' ? ids('canary') : command.action === 'promote' ? ids('production') : teams.flatMap(team => team.devices.map(device => device.deviceId));
@@ -94,7 +103,7 @@ export class PipelineState {
       if(blocked && !inTransaction && (blocked.includes('disabled')||blocked==='Unknown transition target'))throw new Conflict(blocked);
       const active = this.active();
       for (const other of active) {
-        if (['inventory','sanity'].includes(other.action)) continue;
+        if (['inventory','sanity','reconcile'].includes(other.action)) continue;
         if (!other.deviceIds.some(id => deviceIds.includes(id))) continue;
         if (['inventory','sanity'].includes(command.action)) continue;
         if (command.action === 'rollback' && other.state === 'queued') { other.state = 'cancelled'; this.save(other); continue; }
@@ -167,13 +176,13 @@ export class PipelineState {
         if(observations.some(r=>r.status==='available'&&!parsed.some(i=>i.deviceId===r.deviceId))||observations.some(r=>r.status!=='available'&&parsed.some(i=>i.deviceId===r.deviceId)))throw Error('Inconsistent observation');
         this.ctx.storage.transactionSync(()=>{for(const r of parsed){if((this.inventory(r.deviceId)?.observedAt??0)>r.observedAt)continue;this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data',r.deviceId,JSON.stringify(r));}for(const r of observations)this.ctx.storage.sql.exec('INSERT INTO observations VALUES (?,?,?) ON CONFLICT(device_id) DO UPDATE SET checked_at=excluded.checked_at,data=excluded.data WHERE excluded.checked_at>=observations.checked_at',r.deviceId,r.checkedAt,JSON.stringify(r));});return Response.json({observed:true});
       }
-      strictObject(body, ['action', 'jobId', 'lease', 'success', 'error', 'results', 'build']);
+      strictObject(body, ['action', 'jobId', 'lease', 'success', 'error', 'results', 'build', 'reconciliation']);
       if (operation === 'build-runner' && body.action === 'claim') throw new Conflict('Build credential cannot claim device commands');
       if (operation === 'runner' && body.action === 'claim-build') throw new Conflict('Use the separate build credential');
       if (body.action === 'claim' || body.action === 'claim-build') {
         strictObject(body, body.action === 'claim' ? ['action'] : ['action', 'jobId']);
         // Lease expiry requires reconciliation; never automatically replay ambiguous deployment.
-        for (const active of this.active()) if (active.state === 'running' && (active.leaseExpiresAt ?? 0) < Date.now()) { active.state = 'uncertain'; active.error = 'Runner lease expired; inspect actual device state'; this.save(active); }
+        for (const active of this.active()) if (active.state === 'running' && (active.leaseExpiresAt ?? 0) < Date.now()) { active.state = active.action==='reconcile'?'failed':'uncertain'; active.error = active.action==='reconcile'?'Read-only inspection expired; device ownership retained':'Runner lease expired; inspect actual device state'; this.save(active); }
         let job: PipelineJob | undefined;
         if (body.action === 'claim-build') {
           if(body.jobId!==undefined){
@@ -187,14 +196,34 @@ export class PipelineState {
         job.state = 'running'; job.lease = crypto.randomUUID(); job.leaseExpiresAt = Date.now() + 90_000; this.save(job);
         return Response.json({ job });
       }
-      strictObject(body, body.action === 'complete' ? ['action','jobId','lease','success','error','results','build'] : ['action','jobId','lease']);
+      strictObject(body, body.action === 'complete' ? ['action','jobId','lease','success','error','results','build','reconciliation'] : ['action','jobId','lease']);
       if (!['heartbeat','authorize','complete'].includes(String(body.action)) || typeof body.jobId !== 'string') throw new Error('Invalid runner operation');
       const job = this.read(body.jobId);
       if (operation === 'build-runner' && job?.action !== 'build') throw new Conflict('Build credential is scoped to candidate builds');
       if (operation === 'runner' && job?.action === 'build') throw new Conflict('Device credential cannot complete builds');
+      if (body.action==='complete' && job?.action==='reconcile' && job.state==='succeeded' && job.lease===body.lease && job.reconciliation) return Response.json({job,reconciliation:job.reconciliation,replayed:true});
       if (!job || job.state !== 'running' || job.lease !== body.lease || (job.leaseExpiresAt ?? 0) < Date.now()) throw new Conflict('Stale runner lease');
       if(body.action==='authorize'){const blocked=this.policies.blocking(job);if(blocked)throw new Conflict(blocked);}
       if (body.action !== 'complete') { job.leaseExpiresAt = Date.now() + 90_000; this.save(job); return Response.json({ authorized: true }); }
+      if(job.action==='reconcile' && body.success===false){
+        if(typeof body.error!=='string'||body.error.length>500)throw Error('Invalid reconciliation failure');
+        job.state='failed';job.error=body.error;this.save(job);return Response.json({job,ownershipRetained:true});
+      }
+      if(job.action==='reconcile'){
+        if(body.success!==true||!Array.isArray(body.results)||body.results.length>20)throw Error('Invalid reconciliation completion');
+        const results=body.results.map(parseInventory);
+        if(new Set(results.map(r=>r.deviceId)).size!==results.length||results.some(r=>!job.deviceIds.includes(r.deviceId)))throw Error('Unexpected reconciliation device');
+        return this.ctx.storage.transactionSync(()=>{
+          const target=this.read(job.targetJobId!);
+          if(!target||target.state!=='uncertain'||target.updatedAt!==job.expectedUpdatedAt||(target.leaseExpiresAt??0)>=Date.now())throw new Conflict('Stale command ownership changed; evidence was not applied');
+          if(target.action!=='build'&&this.active().some(j=>j.id!==job.id&&j.id!==target.id&&!['build','inventory','sanity','reconcile'].includes(j.action)&&j.deviceIds.some(id=>target.deviceIds.includes(id))))throw new Conflict('Another command owns these devices');
+          const parsedReceipt=parseReconciliation(body.reconciliation,target,results);const receipt={...parsedReceipt,outcome:reconciliationOutcome(target,parsedReceipt,results)};
+          job.reconciliation=receipt;job.results=Object.fromEntries(results.map(r=>[r.deviceId,r]));job.state='succeeded';
+          for(const r of results){if((this.inventory(r.deviceId)?.observedAt??0)<=r.observedAt)this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data',r.deviceId,JSON.stringify(r));}
+          if(['succeeded','failed'].includes(receipt.outcome)){target.state=receipt.outcome as 'succeeded'|'failed';target.results=job.results;target.reconciliation=receipt;target.error=receipt.outcome==='failed'?(target.action==='build'?'Reconciled: interrupted build has no running process; request a new candidate build':'Reconciled: quiescent devices do not serve the requested outcome'):undefined;this.save(target);}
+          this.save(job);return Response.json({job,reconciliation:receipt,ownershipRetained:target.state==='uncertain'});
+        });
+      }
       if (typeof body.success !== 'boolean' || body.error !== undefined && (typeof body.error !== 'string' || body.error.length > 500)) throw new Error('Invalid completion');
       if (body.build !== undefined) {
         if (job.action !== 'build') throw new Error('Only builds report artifacts');

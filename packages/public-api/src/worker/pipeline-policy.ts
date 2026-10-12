@@ -57,7 +57,7 @@ export class PipelinePolicies {
     });
   }
   blocking(job:Pick<PipelineJob,'action'|'deviceIds'|'releaseId'>):string|null {
-    if(['build','inventory','sanity'].includes(job.action))return null;
+    if(['build','inventory','sanity','reconcile'].includes(job.action))return null;
     const channel=job.action==='canary'?'canary':job.action==='promote'?'production':pipelineTargets().find(t=>t.devices.some(d=>job.deviceIds.includes(d.deviceId)))?.channel;
     if(channel!=='canary'&&channel!=='production')return 'Unknown transition target';
     const policy=this.read('desktop',channel);

@@ -27,6 +27,17 @@ async function control(input) {
   if(input.action==='rollback')await call('rollback',{generationId:input.generationId,expectedActiveGenerationId:input.expectedActiveGenerationId,force:input.force===true});
   const result=input.action==='rollback'?await call('inventory'):before;
   if(result.deviceId!==input.deviceId)throw Error('Guest device binding changed');
+  // Cross-check guest deployment processes as well as the supervisor's in-flight operations.
+  // Legacy supervisors provide no quiescence receipt; do not manufacture an idle result.
+  if(result.operationState==='idle'){
+    try{
+      const {execFileSync}=require('node:child_process');
+      const commands=process.platform==='win32'
+        ?execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command','Get-CimInstance Win32_Process | Select-Object -ExpandProperty CommandLine'],{encoding:'utf8',timeout:10000,maxBuffer:2000000})
+        :execFileSync('/bin/ps',['-axo','args='],{encoding:'utf8',timeout:5000,maxBuffer:2000000});
+      if(commands.split('\n').some(line=>/deploy(?:-remote|-managed)-(?:mac|windows)|packages[\\/]desktop-app[\\/]scripts[\\/]deploy\.js/.test(line)&&!line.includes('--build-only')))result.operationState='active';
+    }catch{delete result.operationState;}
+  }
   // Emit only the schema-backed inventory, never SDK config or local paths.
   return result;
 }
