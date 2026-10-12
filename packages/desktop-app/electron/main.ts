@@ -2961,7 +2961,6 @@ import {
   AutoUpdaterService,
   BaseRouter,
   BrowserProfileService,
-  BrowserProvider,
   BrowserService,
   BugReportService,
   ChatGPTDesktopManager,
@@ -7816,11 +7815,6 @@ async function initializeServices() {
       container.registerInstance('HomeAssistantService', homeAssistantService);
       container.registerInstance(HomeAssistantService, homeAssistantService);
       console.log('ℹ️ [HomeAssistant] Startup is lazy (will launch on first smart-home use)');
-
-      // Initialize and register BrowserProvider (depends on BrowserService and BrowserProfileService)
-      const browserProvider = container.resolve<BrowserProvider>(BrowserProvider);
-      container.registerInstance('BrowserProvider', browserProvider);
-      console.log('✅ Browser provider initialized and registered');
 
       // Initialize PausedToolService (needed by AgentManagementService)
       const toolApprovalService = new PausedToolService(storageManager);
