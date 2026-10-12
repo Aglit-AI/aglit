@@ -1,6 +1,9 @@
 import { CloudflareRealtimeViewer } from './cloudflareRealtimeViewer';
+import { getRemoteUserEmail } from '../../../config/api-auth-storage';
 
 const VIEWER_HANDOFF_GRACE_MS = 5_000;
+const EMPLOYEE_SWITCH_GRACE_MS = 30_000;
+const MAX_PARKED_VIEWERS = 2;
 
 type ViewerHandoffScope = {
   agentId: string;
@@ -11,10 +14,36 @@ type ViewerHandoffScope = {
 type ViewerHandoffEntry = {
   viewer: CloudflareRealtimeViewer;
   cleanupTimer: ReturnType<typeof setTimeout>;
+  account: string | null;
+  employeeSwitch: boolean;
 };
 
 const parkedViewers = new Map<string, ViewerHandoffEntry>();
 const requestedSourceHandoffs = new Map<string, number>();
+let cleanupListenersInstalled = false;
+
+const clearParkedViewers = (): void => {
+  for (const entry of parkedViewers.values()) {
+    clearTimeout(entry.cleanupTimer);
+    void entry.viewer.close();
+  }
+  parkedViewers.clear();
+  requestedSourceHandoffs.clear();
+};
+
+const installCleanupListeners = (): void => {
+  if (cleanupListenersInstalled || typeof window === 'undefined') return;
+  cleanupListenersInstalled = true;
+  window.addEventListener('remoteSessionAuthRequired', clearParkedViewers);
+  window.addEventListener('pagehide', clearParkedViewers);
+  window.addEventListener('storage', event => {
+    if (event.key === null || event.key === 'aglit.remoteUser.email' ||
+        event.key?.startsWith('aglit.publicChat.')) clearParkedViewers();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') clearParkedViewers();
+  });
+};
 
 export const requestCloudflareRealtimeViewerHandoff = (scope: ViewerHandoffScope): void => {
   const key = buildCloudflareRealtimeViewerHandoffKey(scope);
@@ -34,15 +63,17 @@ export const consumeCloudflareRealtimeViewerHandoffRequest = (key: string): bool
 };
 
 export const buildCloudflareRealtimeViewerHandoffKey = (scope: ViewerHandoffScope): string =>
-  [scope.agentId, scope.deviceId, scope.streamId]
+  [getRemoteUserEmail() ?? '', scope.agentId, scope.deviceId, scope.streamId]
     .map(value => value.trim())
     .filter(Boolean)
     .join(':');
 
 export const parkCloudflareRealtimeViewer = (
   key: string,
-  viewer: CloudflareRealtimeViewer
+  viewer: CloudflareRealtimeViewer,
+  employeeSwitch = false
 ): void => {
+  installCleanupListeners();
   const existing = parkedViewers.get(key);
   if (existing) {
     if (existing.viewer !== viewer) {
@@ -58,6 +89,15 @@ export const parkCloudflareRealtimeViewer = (
   }
 
   viewer.detachEventHandlers();
+  parkedViewers.delete(key);
+  while (parkedViewers.size >= MAX_PARKED_VIEWERS) {
+    const oldestKey = parkedViewers.keys().next().value;
+    if (!oldestKey) break;
+    const oldest = parkedViewers.get(oldestKey)!;
+    clearTimeout(oldest.cleanupTimer);
+    parkedViewers.delete(oldestKey);
+    void oldest.viewer.close();
+  }
   const cleanupTimer = setTimeout(() => {
     const parked = parkedViewers.get(key);
     if (parked?.viewer !== viewer) {
@@ -65,8 +105,8 @@ export const parkCloudflareRealtimeViewer = (
     }
     parkedViewers.delete(key);
     void viewer.close();
-  }, VIEWER_HANDOFF_GRACE_MS);
-  parkedViewers.set(key, { viewer, cleanupTimer });
+  }, employeeSwitch ? EMPLOYEE_SWITCH_GRACE_MS : VIEWER_HANDOFF_GRACE_MS);
+  parkedViewers.set(key, { viewer, cleanupTimer, account: getRemoteUserEmail(), employeeSwitch });
 };
 
 export const claimCloudflareRealtimeViewer = (key: string): CloudflareRealtimeViewer | null => {
@@ -76,7 +116,8 @@ export const claimCloudflareRealtimeViewer = (key: string): CloudflareRealtimeVi
   }
   parkedViewers.delete(key);
   clearTimeout(parked.cleanupTimer);
-  if (!parked.viewer.isReusable) {
+  if (parked.account !== getRemoteUserEmail() || !parked.viewer.isReusable ||
+      (parked.employeeSwitch && !parked.viewer.canParkForEmployeeSwitch)) {
     void parked.viewer.close();
     return null;
   }
