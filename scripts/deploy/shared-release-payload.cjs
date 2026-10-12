@@ -15,14 +15,18 @@ function assertNoPrivateAsarState(filename) {
   const forbidden = new Set(['.git', '.codex', '.ssh', 'codex-home', 'codex-proxy-home',
     'auth.json', 'sdk-ipc.json', 'credentials.json', 'app-rsa-key.pem']);
   for (const entry of entries) {
-    const parts = entry.split('/').filter(Boolean).map(part => part.toLowerCase());
+    const normalized = entry.split(path.sep).join('/');
+    const relative = normalized.startsWith('/') ? normalized.slice(1) : normalized;
+    const parts = normalized.split('/').filter(Boolean).map(part => part.toLowerCase());
     const leaf = parts.at(-1) || '';
     if (parts.some(part => forbidden.has(part) || part === '.env' || part.startsWith('.env.')) ||
         /\.(pfx|p12|keychain|keychain-db)$/.test(leaf)) {
       throw new Error('Private credential state in shared release ASAR; contents withheld');
     }
+    if (['cookies', 'login data'].includes(leaf) && Number.isInteger(asar.statFile(filename, relative).size)) {
+      throw new Error('Browser credential state in shared release ASAR; contents withheld');
+    }
     if (/\.(pem|key)$/.test(leaf)) {
-      const relative = entry.replace(/^\/+/, '');
       const metadata = asar.statFile(filename, relative);
       if (metadata.link || !Number.isInteger(metadata.size) || metadata.size > 1024 * 1024) {
         throw new Error('Invalid or unbounded key resource in shared release ASAR');
