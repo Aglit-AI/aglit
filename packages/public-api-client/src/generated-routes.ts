@@ -793,7 +793,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","requestId","targetJobId","expectedUpdatedAt","sha","deviceId","resetPermissions","releaseId","generationId","expectedActiveGenerationId","force","channel"],
+    requestBodyKeys: ["action","verifyLegacyController","requestId","targetJobId","expectedUpdatedAt","sha","deviceId","resetPermissions","releaseId","generationId","expectedActiveGenerationId","force","channel"],
   },
   '/pipeline/commits': {
     pathTemplate: '/pipeline/commits',

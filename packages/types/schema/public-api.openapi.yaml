@@ -3456,6 +3456,7 @@ components:
           required: [action, requestId, targetJobId, expectedUpdatedAt]
           properties:
             action: { type: string, const: reconcile }
+            verifyLegacyController: { type: boolean, default: false }
             requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
             targetJobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
             expectedUpdatedAt: { type: integer, minimum: 1 }
@@ -3618,7 +3619,7 @@ components:
             properties:
               deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
               operationState: { type: string, enum: [idle, active, unknown] }
-              reason: { type: string, enum: [verified, active-operation, operation-telemetry-missing, inventory-stale, inventory-unavailable] }
+              reason: { type: string, enum: [verified, active-operation, operation-telemetry-missing, inventory-stale, inventory-unavailable, controller-guard-rejected] }
         outcome: { type: string, readOnly: true, enum: [succeeded, failed, partial, unknown, active] }
     PipelineRunnerRequest:
       oneOf:
@@ -3746,6 +3747,8 @@ components:
         - untrackedRuntimeCount
         - generations
       properties:
+        legacyControllerVerification: { type: string, enum: [accepted, rejected, ineligible] }
+        operationEvidence: { type: string, enum: [supervisor-counter, guarded-controller-adoption] }
         operationState: { type: string, enum: [idle, active] }
         deviceId:
           type: string
@@ -3814,6 +3817,7 @@ components:
           maxItems: 20
           items: { type: string, pattern: '^[a-f0-9]{16}$' }
         reconciliationTargetAction: { type: string, enum: [build, canary, promote, rollback, permission-reset] }
+        verifyLegacyController: { type: boolean }
         targetJobId: { type: string }
         expectedUpdatedAt: { type: integer }
         reconciliation: { $ref: '#/components/schemas/PipelineReconciliation' }

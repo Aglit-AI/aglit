@@ -58,6 +58,9 @@ import {
   GENERATION_PROXY_MAX_SOCKETS,
   readSupervisorMaxConnections,
 } from './supervisor-socket-limits';
+// Keep telemetry outside instance layout so the guarded controller service adoption remains compatible.
+const controlMutationCounts = new WeakMap<object, number>();
+
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 type DeploymentCompletion = DeploymentControlComponents['schemas']['DeploymentCompletion'];
 
@@ -2102,7 +2105,6 @@ export class RuntimeGenerationSupervisor {
   private reapTimer: NodeJS.Timeout | null = null;
   private activeHealthMonitorTimer: NodeJS.Timeout | null = null;
   private activeHealthMonitorInFlight = false;
-  private controlMutationsInFlight = 0;
   private reapPromise: Promise<void> | null = null;
   private reapForceRequested = false;
   private reapForceActive = false;
@@ -2754,7 +2756,7 @@ export class RuntimeGenerationSupervisor {
       this.isStandby ||
       this.isClosing ||
       this.promotionInFlightGenerationId ||
-      this.activeRecoveryPromise
+      this.activeRecoveryPromise || this.reapPromise || this.retiringGenerationIds.size > 0
     ) {
       throw new Error('Development controller is not available for handoff');
     }
@@ -2795,7 +2797,7 @@ export class RuntimeGenerationSupervisor {
       } finally {
         await standby.close();
       }
-      if (this.isClosing || this.promotionInFlightGenerationId || this.activeRecoveryPromise) {
+      if (this.isClosing || this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.reapPromise || this.retiringGenerationIds.size > 0) {
         throw new Error('Development controller changed during standby preflight');
       }
       // Service adoption must retain the listener owner, not close and rebind its
@@ -2816,7 +2818,7 @@ export class RuntimeGenerationSupervisor {
       if (
         this.isClosing ||
         this.promotionInFlightGenerationId ||
-        this.activeRecoveryPromise ||
+        this.activeRecoveryPromise || this.reapPromise || this.retiringGenerationIds.size > 0 ||
         this.state.activeGenerationId !== selectedGenerationId
       ) {
         throw new Error('Development controller changed during the durable handoff barrier');
@@ -6032,7 +6034,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       jsonResponse(res, 200, {
         deviceId: (process.env.AGLIT_MANAGED_DEVICE_ID || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim(),
         observedAt: now(), supervisorPid: process.pid, activeGenerationId: this.state.activeGenerationId,
-        operationState: this.controlMutationsInFlight > 0 || this.isClosing ||
+        operationState: (controlMutationCounts.get(this) || 0) > 0 || this.isClosing ||
           this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.reapPromise ||
           this.retiringGenerationIds.size > 0 || Object.values(this.state.generations).some(g => g.status === 'starting' || g.status === 'draining')
           ? 'active' : 'idle',
@@ -6791,9 +6793,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
     if (url.pathname.startsWith(CONTROL_PREFIX)) {
       const mutating = req.method !== 'GET' && req.method !== 'HEAD';
-      if (mutating) this.controlMutationsInFlight++;
+      if (mutating) controlMutationCounts.set(this,(controlMutationCounts.get(this) || 0)+1);
       try { await this.handleControlRequest(req, res); }
-      finally { if (mutating) this.controlMutationsInFlight--; }
+      finally { if (mutating) controlMutationCounts.set(this,Math.max(0,(controlMutationCounts.get(this) || 1)-1)); }
       return;
     }
 

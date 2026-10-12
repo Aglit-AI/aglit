@@ -71,8 +71,10 @@ if ($PipelineControlBase64) {
     $node = Get-Command node.exe -ErrorAction SilentlyContinue
     $nodePath = if ($node) { $node.Source } else {
       $sdk = Get-Content -LiteralPath (Join-Path $env:APPDATA 'Aglit AI\ipc\sdk-ipc.json') -Raw | ConvertFrom-Json
-      $status = Invoke-RestMethod -Uri ($sdk.httpBaseUrl.TrimEnd('/') + '/__aglit/deploy/status') -Headers @{'x-aglit-sdk-authorization'=$sdk.token} -TimeoutSec 10
-      $owner = Get-Process -Id $status.supervisor.process.pid -ErrorAction Stop
+      $sdkOrigin = [Uri]$sdk.httpBaseUrl
+      if ($sdkOrigin.Scheme -ne 'http' -or $sdkOrigin.Host -notin @('127.0.0.1','localhost','[::1]','::1') -or $sdkOrigin.UserInfo) { throw 'SDK control must remain loopback' }
+      $status = Invoke-RestMethod -Uri ($sdkOrigin.GetLeftPart([UriPartial]::Authority) + '/__aglit/deploy/inventory') -Headers @{'x-aglit-sdk-authorization'=$sdk.token} -TimeoutSec 10
+      $owner = Get-Process -Id $status.supervisorPid -ErrorAction Stop
       if ($owner.ProcessName -eq 'node') { $owner.Path } else {
         Join-Path (Split-Path $owner.Path -Parent) 'resources\app.asar.unpacked\dist-electron\runtime\node.exe'
       }
@@ -80,8 +82,16 @@ if ($PipelineControlBase64) {
     if (-not (Test-Path -LiteralPath $nodePath)) { throw 'Packaged guest Node runtime unavailable' }
     # Windows PowerShell native argument passing removes embedded quotes.
     # Encode the trusted script without quotes so Node receives it unchanged.
-    $controlCodes = ([char[]]$EncodedControl | ForEach-Object { [int]$_ }) -join ','
-    $evalControl = 'eval(Buffer.from(String.fromCharCode(' + $controlCodes + '),String.fromCharCode(98,97,115,101,54,52)).toString())'
+    # Compress before quote-free numeric encoding: raw Base64 character codes
+    # can exceed Windows' 32767-character native command-line limit.
+    $controlBytes = [Convert]::FromBase64String($EncodedControl)
+    $controlMemory = New-Object IO.MemoryStream
+    $controlGzip = New-Object IO.Compression.GZipStream($controlMemory, [IO.Compression.CompressionMode]::Compress, $true)
+    try { $controlGzip.Write($controlBytes, 0, $controlBytes.Length) } finally { $controlGzip.Dispose() }
+    $controlCodes = ($controlMemory.ToArray() | ForEach-Object { [int]$_ }) -join ','
+    $controlMemory.Dispose()
+    $evalControl = 'eval(require(String.fromCharCode(110,111,100,101,58,122,108,105,98)).gunzipSync(Buffer.from([' + $controlCodes + '])).toString())'
+    if ($evalControl.Length -gt 30000) { throw 'Pipeline control exceeds guest native transport limit' }
     & $nodePath -e $evalControl
     if ($LASTEXITCODE -ne 0) { throw 'Guest pipeline control failed' }
   }
