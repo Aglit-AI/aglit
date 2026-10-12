@@ -428,6 +428,11 @@ p1_task:
             maxItems: 10
             items:
               $ref: '../../api/components/schemas.yaml#/components/schemas/TaskCompletionArtifact'
+          participantEmails:
+            type: array
+            readOnly: true
+            description: Effective human participants inherited from the parent task or Project; presentation scope only.
+            items: { type: string, format: email }
           parentTaskId:
             type: string
             description: Parent task/session ticket id or task id. Use this whenever creating a subtask for a larger user request so the Tasks page can group delegated work.

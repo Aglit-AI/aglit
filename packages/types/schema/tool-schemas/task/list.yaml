@@ -113,6 +113,7 @@ $defs:
       descriptionTruncated: { type: boolean }
       workspaceId: { type: string }
       requestedByEmail: { type: string }
+      participantEmails: { type: array, items: { type: string, format: email }, readOnly: true }
       parentTaskId: { type: string }
       priority: { type: string }
       resolution: { type: string }

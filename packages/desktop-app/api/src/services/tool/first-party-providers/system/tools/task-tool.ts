@@ -1575,7 +1575,16 @@ export class TaskTool extends BaseTool {
       };
     }
     const task = materializeTaskForOutput(
-      await this.taskService.createTask(payload, trustedIdentity)
+      await this.taskService.createTask(payload, trustedIdentity,
+        args._employeeTaskDelegation ? undefined : callerTask
+          ? await this.taskService.resolveTaskAudience(callerTask)
+          : callerConfig ? {
+              requesterEmail: inheritedRequester,
+              participantEmails: [...new Set([
+                ...(inheritedRequester ? [inheritedRequester.toLowerCase()] : []),
+                ...(readStringList(callerConfig.participantEmails) ?? []).map(value => value.toLowerCase()),
+              ])],
+            } : undefined)
     );
     if (args._employeeTaskDelegation) {
       return await this.runDelegatedTaskAfterCreate(task, {
@@ -1643,9 +1652,9 @@ export class TaskTool extends BaseTool {
     }
     const targetAgentId = getTaskSequenceAgentId(task.sequence) ?? 'root-agent';
     const requestedByEmail = parseOptionalNonEmptyString(task.requestedByEmail)?.toLowerCase();
-    const allowedNotificationRecipientEmails = requestedByEmail
-      ? [requestedByEmail]
-      : readStringList(task.allowedNotificationRecipientEmails)?.map(value => value.toLowerCase());
+    const allowedNotificationRecipientEmails = Array.isArray(task.allowedNotificationRecipientEmails)
+      ? task.allowedNotificationRecipientEmails.map(value => value.toLowerCase())
+      : requestedByEmail ? [requestedByEmail] : [];
     void this.agentManagementService
       .sendTaskCreatedPushNotification(
         targetAgentId,
@@ -3100,9 +3109,10 @@ export class TaskTool extends BaseTool {
       task.delegatedExecution?.role === 'employee'
         ? (await this.taskService.listTaskRuns(task.id))[0]
         : undefined;
-    const outputTask = materializeTaskForOutput(
-      (await this.taskService.attachCanonicalProgress([projectResolver.project(task)], latestRun))[0]
-    );
+    const outputTask = materializeTaskForOutput({
+      ...(await this.taskService.attachCanonicalProgress([projectResolver.project(task)], latestRun))[0],
+      participantEmails: await this.taskService.resolveTaskParticipantEmails(task),
+    });
     const chatLink = buildTaskChatRouteLink(outputTask);
     return this.createSuccessResult(
       {

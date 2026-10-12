@@ -24,7 +24,7 @@ import {
 } from '../../../constants/sessionHistoryPagination';
 import { useChatViewedUpdate } from '../../../hooks/useChatViewedUpdate';
 import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
-import { usePersistedTaskTitle } from '../../../hooks/usePersistedTaskTitle';
+import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { useAgentStore } from '../../../stores/agentStore';
 import {
   getRetryableLaunchDraft,
@@ -178,12 +178,25 @@ const MiniChat = memo(function MiniChat({
       voice.recordingState !== 'idle'));
   });
   const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
-  const { data: persistedTaskTitle = '' } = usePersistedTaskTitle({
+  const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
     taskId: linkedTaskId,
     sessionId: chat.sessionId,
     agentId: chat.agentId,
     deviceId: chat.deviceId,
   });
+  const persistedTaskTitle = persistedTaskMetadata?.title ?? '';
+  const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
+  const viewerEmail = accountScopeKey?.startsWith('email:') ? accountScopeKey.slice(6) : '';
+  const automaticTask = Boolean(linkedTaskId && chat.openReason !== 'explicit');
+  const participantEmails = persistedTaskMetadata?.participantEmails ??
+    (persistedTaskMetadata?.requestedByEmail ? [persistedTaskMetadata.requestedByEmail] : undefined);
+  const belongsToViewer = Boolean(viewerEmail && participantEmails?.some(email => email.trim().toLowerCase() === viewerEmail));
+  const hideAutomaticTask = automaticTask && !belongsToViewer;
+  useEffect(() => {
+    if (automaticTask && participantEmails && !belongsToViewer) {
+      useWebChatDockStore.getState().removeAutomaticChat(chat);
+    }
+  }, [automaticTask, participantEmails, belongsToViewer, chat]);
   const viewedUpdate = useChatViewedUpdate(chat);
   const hasUnreadReply = viewedUpdate ? !viewedUpdate.viewed : false;
   const articleRef = useRef<HTMLElement | null>(null);
@@ -623,6 +636,8 @@ const MiniChat = memo(function MiniChat({
         ))}
       </>
     ) : undefined;
+
+  if (hideAutomaticTask) return null;
 
   return (
     <article
