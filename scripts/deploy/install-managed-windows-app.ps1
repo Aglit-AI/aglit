@@ -3568,7 +3568,11 @@ const path = require('path');
 
   $guestStepStartedAt = Get-Date
   if ($fullAppBundle) {
-    $completeAppPayloadRoot = Join-Path (Split-Path -Parent $appRoot) ('F' + $transactionId)
+    $fullAppStageParent = Join-Path (Split-Path -Parent $appRoot) '.aglit-stage'
+    if (Test-Path -LiteralPath $fullAppStageParent) {
+      if ((Get-Item -LiteralPath $fullAppStageParent -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Full app staging parent cannot be a link.' }
+    } else { New-Item -ItemType Directory -Path $fullAppStageParent -ErrorAction Stop | Out-Null }
+    $completeAppPayloadRoot = Join-Path $fullAppStageParent ('F' + $transactionId)
     if (Test-Path -LiteralPath $completeAppPayloadRoot) { throw 'Complete Windows app stage already exists.' }
     # Validate archive paths before extracting; only our own bounded full bundle is accepted.
     $members = @(& tar.exe -tf $tempPath)
