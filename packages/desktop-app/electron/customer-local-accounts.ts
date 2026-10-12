@@ -7,7 +7,7 @@ import type { FileStorageManager } from '../api/src/services/core/file-storage-m
 import { createLocalModelAccountsRouter, LocalProviderLoginOwnershipError, publicLocalModelAccountReference } from '../api/src/routers/local-model-accounts-router';
 import { LocalAccountKeyStore } from './local-account-key-store';
 import { LocalProviderLoginCustody } from './local-provider-login-custody';
-import { loginCustomerCodex, type CustomerCodexCommand } from './customer-codex-login';
+import { loginCustomerCodex, importExistingCustomerCodex, type CustomerCodexCommand } from './customer-codex-login';
 import { readCustomerHostOwner } from '../api/src/services/user/customer-host-owner';
 import type { CustomerHostPrincipal } from '../api/src/services/user/customer-host-session-service';
 
@@ -62,7 +62,8 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
       ensure().vault.rotate(ownerId, accountId, 'codex', credential),
     // Main-process caller must authenticate its owned first-party setup window and
     // resolve this principal from OAuth storage; renderer-supplied principals are forbidden.
-    enrollCodex: async (principal: CustomerHostPrincipal, command: CustomerCodexCommand, signal: AbortSignal) => {
+    enrollCodex: async (principal: CustomerHostPrincipal, command: CustomerCodexCommand, signal: AbortSignal,
+      source: 'new-login' | 'existing-login' = 'new-login') => {
       const owner = Object.freeze({ ...principal });
       const assertOwner = async () => {
         assertRuntime();
@@ -80,7 +81,9 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
       if (signal.aborted) abort();
       let credential: Buffer | undefined;
       try {
-        credential = await loginCustomerCodex({
+        credential = source === 'existing-login' ? await importExistingCustomerCodex({
+          home: app.getPath('home'), assertOwner, signal: controller.signal,
+        }) : await loginCustomerCodex({
           root: path.join(app.getPath('userData'), 'protected-local-accounts'),
           command, assertOwner, signal: controller.signal,
         });

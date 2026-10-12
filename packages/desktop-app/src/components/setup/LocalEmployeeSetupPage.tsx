@@ -50,28 +50,30 @@ export function LocalEmployeeSetupPage({ ownerEmail }: { ownerEmail: string }) {
   return (
     <>
       <div className="mx-auto max-w-3xl px-4 pt-8 text-sm">
-        <button type="button" disabled={busy || !authorized || !bridge}
-          className="rounded-lg border border-neutral-300 px-4 py-2 disabled:opacity-50"
+        {(['existing-login', 'new-login'] as const).map(source => (
+        <button key={source} type="button" disabled={busy || !authorized || !bridge}
+          className="mr-3 rounded-lg border border-neutral-300 px-4 py-2 disabled:opacity-50"
           onClick={async () => {
             if (!bridge || busy || !authorized) return;
             const current = generation.current;
             setBusy(true);
             setError(null);
             try {
-              await bridge.connectProvider({ provider: 'codex' });
+              await bridge.connectProvider({ provider: 'codex', source });
               const result = await bridge.getState();
               if (generation.current !== current) return;
               if (result.ownerEmail.toLowerCase() !== ownerEmail.toLowerCase()) throw new Error('Owner changed');
               setState(result);
               setStatus('Model account connected. Choose the account below and save your configuration.');
             } catch {
-              if (generation.current === current) setError('The model account could not be connected. Complete sign-in and try again.');
+              if (generation.current === current) setError(source === 'existing-login' ? 'No reusable Codex login was found in the standard local file, or import was cancelled. Use Sign in to Codex instead.' : 'The model account could not be connected. Complete sign-in and try again.');
             } finally {
               setBusy(false);
             }
           }}>
-          {busy ? 'Please wait…' : 'Connect Codex account'}
+          {busy ? 'Please wait…' : source === 'existing-login' ? 'Use existing Codex login' : 'Sign in to Codex'}
         </button>
+        ))}
         <button type="button" disabled={busy || !authorized || typeof bridge?.openDevices !== 'function'}
           className="ml-3 rounded-lg border border-neutral-300 px-4 py-2 disabled:opacity-50"
           onClick={async () => {

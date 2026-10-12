@@ -19,7 +19,7 @@ export type CustomerSetupState = {
 export type CustomerSetupBridge = {
   getState(): Promise<CustomerSetupState>;
   saveConfiguration(input: components['schemas']['LocalGuestSetupInput']): Promise<unknown>;
-  connectProvider(input: { provider: 'codex' }): Promise<unknown>;
+  connectProvider(input: { provider: 'codex'; source?: 'new-login' | 'existing-login' }): Promise<unknown>;
   createVm(): Promise<unknown>;
   getVmInstructions(): Promise<{ publicKey: string; command: string; instructions: string }>;
   enrollVm(input: { sshUser: string }): Promise<unknown>;

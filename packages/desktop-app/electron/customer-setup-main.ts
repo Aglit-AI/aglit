@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { app, ipcMain, BrowserWindow } from 'electron';
+import { app, ipcMain, BrowserWindow, dialog } from 'electron';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../api/src/services/core/oauth-storage-schema';
 import { readCustomerHostOwner } from '../api/src/services/user/customer-host-owner';
@@ -20,6 +20,7 @@ export const customerSetupRequestSchema = {
   actions: ['state', 'save', 'connect-provider', 'create-vm', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices'] as const,
   fields: ['action', 'input'] as const,
   provider: 'codex' as const,
+  connectionSources: ['new-login', 'existing-login'] as const,
 };
 
 export function mountCustomerSetup(deps: {
@@ -144,9 +145,22 @@ export function mountCustomerSetup(deps: {
       });
     }
     if (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
-        Object.keys(fields.input).join(',') !== 'provider' ||
-        (fields.input as Record<string, unknown>).provider !== customerSetupRequestSchema.provider)
+        Object.keys(fields.input).some(key => !['provider', 'source'].includes(key)) ||
+        (fields.input as Record<string, unknown>).provider !== customerSetupRequestSchema.provider ||
+        !customerSetupRequestSchema.connectionSources.includes(
+          ((fields.input as Record<string, unknown>).source === undefined ? 'new-login' : (fields.input as Record<string, unknown>).source) as 'new-login' | 'existing-login'))
       throw new Error('Unsupported provider connection');
+    const source = (fields.input as { source?: 'new-login' | 'existing-login' }).source ?? 'new-login';
+    if (source === 'existing-login') {
+      const approval = await dialog.showMessageBox(window, {
+        type: 'question', title: 'Use your existing Codex login?',
+        message: 'Allow Aglit to reuse the Codex login saved on this Mac?',
+        detail: 'Aglit will read only ~/.codex/auth.json and store an encrypted copy for your signed-in Aglit account. Your VM will use this account for model requests. The original file will not be changed. If Codex stores your login in Keychain or a custom folder, use a new sign-in instead.',
+        buttons: ['Cancel', 'Use existing login'], defaultId: 0, cancelId: 0, noLink: true,
+      });
+      await assertOwner();
+      if (approval.response !== 1) throw new Error('Provider connection cancelled');
+    }
     const resources = process.resourcesPath;
     const command = resolveCodexNativeCommand(
       path.join(resources, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node'),
@@ -160,7 +174,7 @@ export function mountCustomerSetup(deps: {
     const abort = () => controller.abort();
     window.webContents.once('destroyed', abort);
     try {
-      const account = await deps.accounts.enrollCodex(scope, { command: command.command, args: command.args }, controller.signal);
+      const account = await deps.accounts.enrollCodex(scope, { command: command.command, args: command.args }, controller.signal, source);
       await assertOwner();
       return account;
     } finally {

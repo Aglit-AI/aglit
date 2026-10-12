@@ -4,6 +4,58 @@ import { spawn } from 'node:child_process';
 
 export type CustomerCodexCommand = { command: string; args: readonly string[] };
 
+function assertChatGPTCredential(credential: Buffer): void {
+  const parsed = JSON.parse(credential.toString('utf8'));
+  if (parsed.auth_mode !== 'chatgpt' || !parsed.tokens ||
+      typeof parsed.tokens.access_token !== 'string' || !parsed.tokens.access_token ||
+      typeof parsed.tokens.refresh_token !== 'string' || !parsed.tokens.refresh_token ||
+      typeof parsed.tokens.id_token !== 'string' || !parsed.tokens.id_token || parsed.OPENAI_API_KEY)
+    throw new Error('Provider login unavailable');
+}
+
+/** Only called after native user consent. Fixed path; no renderer paths or keychain enumeration. */
+export async function importExistingCustomerCodex(options: {
+  home: string; assertOwner: () => Promise<unknown>; signal: AbortSignal;
+}): Promise<Buffer> {
+  let credential: Buffer | undefined;
+  let handle: number | undefined;
+  try {
+    await options.assertOwner();
+    if (process.platform !== 'darwin' || options.signal.aborted || !path.isAbsolute(options.home))
+      throw new Error('Provider login unavailable');
+    const home = fs.realpathSync(options.home);
+    const directory = path.join(home, '.codex');
+    const directoryStat = fs.lstatSync(directory);
+    if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink() ||
+        directoryStat.uid !== process.getuid?.() || (directoryStat.mode & 0o022) !== 0 ||
+        fs.realpathSync(directory) !== directory)
+      throw new Error('Provider login unavailable');
+    handle = fs.openSync(path.join(directory, 'auth.json'), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const stat = fs.fstatSync(handle);
+    if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.nlink !== 1 ||
+        (stat.mode & 0o077) !== 0 || stat.size < 1 || stat.size > 1024 * 1024)
+      throw new Error('Provider login unavailable');
+    credential = Buffer.alloc(stat.size);
+    let offset = 0;
+    while (offset < credential.length) {
+      const count = fs.readSync(handle, credential, offset, credential.length - offset, offset);
+      if (!count) throw new Error('Provider login unavailable');
+      offset += count;
+    }
+    const after = fs.fstatSync(handle);
+    if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs ||
+        fs.realpathSync(directory) !== directory)
+      throw new Error('Provider login unavailable');
+    assertChatGPTCredential(credential);
+    await options.assertOwner();
+    if (options.signal.aborted) throw new Error('Provider login cancelled');
+    return credential;
+  } catch {
+    credential?.fill(0);
+    throw new Error('Existing Codex login unavailable; use a new sign-in');
+  } finally { if (handle !== undefined) fs.closeSync(handle); }
+}
+
 /** Trusted native driver only. No CLI output, credential paths or tokens cross IPC. */
 export async function loginCustomerCodex(options: {
   root: string;
@@ -67,12 +119,7 @@ export async function loginCustomerCodex(options: {
       if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.size < 1 || stat.size > 1024 * 1024)
         throw new Error('Provider login unavailable');
       credential = fs.readFileSync(handle);
-      const parsed = JSON.parse(credential.toString('utf8'));
-      if (parsed.auth_mode !== 'chatgpt' || !parsed.tokens ||
-          typeof parsed.tokens.access_token !== 'string' || !parsed.tokens.access_token ||
-          typeof parsed.tokens.refresh_token !== 'string' || !parsed.tokens.refresh_token ||
-          typeof parsed.tokens.id_token !== 'string' || !parsed.tokens.id_token || parsed.OPENAI_API_KEY)
-        throw new Error('Provider login unavailable');
+      assertChatGPTCredential(credential);
       return credential;
     } catch {
       credential?.fill(0);
