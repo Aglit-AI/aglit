@@ -3,7 +3,7 @@ import { idPattern, parseInventory, strictObject, pipelineOwnedDeviceIds, type P
 
 export type Reconciliation = components['schemas']['PipelineReconciliation'];
 
-export function parseReconciliation(value: unknown, target: PipelineJob, results: PipelineInventory[]): Reconciliation {
+export function parseReconciliation(value: unknown, target: PipelineJob, results: PipelineInventory[], allowLegacyVerification=false): Reconciliation {
   strictObject(value, ['targetJobId','expectedUpdatedAt','checkedAt','runnerState','devices']);
   if (value.targetJobId !== target.id || !idPattern.test(String(value.targetJobId)) || value.expectedUpdatedAt !== target.updatedAt ||
       !Number.isSafeInteger(value.checkedAt) || Math.abs(Date.now()-Number(value.checkedAt)) > 20_000 ||
@@ -11,10 +11,11 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
   for (const device of value.devices) {
     strictObject(device, ['deviceId','operationState','reason']);
     if (!pipelineOwnedDeviceIds(target).includes(String(device.deviceId)) || !['idle','active','unknown'].includes(String(device.operationState)) ||
-        !['verified','active-operation','operation-telemetry-missing','inventory-stale','inventory-unavailable'].includes(String(device.reason))) throw Error('Invalid device reconciliation');
+        !['verified','active-operation','operation-telemetry-missing','inventory-stale','inventory-unavailable','controller-guard-rejected'].includes(String(device.reason))) throw Error('Invalid device reconciliation');
     const inventory = results.find(r=>r.deviceId===device.deviceId);
+    if(inventory?.operationEvidence==='guarded-controller-adoption'&&!allowLegacyVerification)throw Error('Guarded controller evidence requires an explicit verification job');
     if (device.operationState !== 'unknown' && (!inventory || inventory.operationState !== device.operationState || Date.now()-inventory.observedAt > 30_000)) throw Error('Operation receipt must match fresh authenticated inventory');
-    if (device.reason !== (device.operationState==='idle'?'verified':device.operationState==='active'?'active-operation':inventory?(Date.now()-inventory.observedAt>25_000?'inventory-stale':'operation-telemetry-missing'):'inventory-unavailable')) throw Error('Inconsistent reconciliation reason');
+    if (device.reason !== (device.operationState==='idle'?'verified':device.operationState==='active'?'active-operation':inventory?(Date.now()-inventory.observedAt>25_000?'inventory-stale':inventory.legacyControllerVerification==='rejected'?'controller-guard-rejected':'operation-telemetry-missing'):'inventory-unavailable')) throw Error('Inconsistent reconciliation reason');
   }
   if (new Set(value.devices.map(d=>d.deviceId)).size !== value.devices.length) throw Error('Duplicate reconciliation device');
   results.forEach(parseInventory);

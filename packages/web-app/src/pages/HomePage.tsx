@@ -69,6 +69,7 @@ const APP_PROTOCOL_PREFIX = getAppProtocolPrefix();
 const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
 const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
 const POST_LOGIN_REDIRECT_STORAGE_KEY = 'aglit_post_login_redirect_to';
+const PIPELINE_LOGIN_RETURN_COOKIE = 'aglit_pipeline_login_return';
 const REMOTE_LAUNCHED_QUERY_PARAM = 'remoteLaunched';
 const ALLOWED_LOCAL_POST_LOGIN_HOSTNAMES = LOCAL_DEV_APP_HOSTNAME ? [LOCAL_DEV_APP_HOSTNAME] : [];
 const normalizeConfiguredPostLoginRedirect = (value: string | null | undefined): string | null =>
@@ -214,6 +215,11 @@ const readStoredPostLoginRedirect = (): string | null => {
     return null;
   }
 
+  // OAuth returns to console.aglit.ai, while this login starts on aglit.ai.
+  // Bridge only the fixed pipeline destination, never a URL or session credential.
+  if (['aglit.ai','console.aglit.ai'].includes(window.location.hostname) && readCurrentOriginCookie(PIPELINE_LOGIN_RETURN_COOKIE) === '1') {
+    return 'https://pipeline.aglit.ai/pipeline';
+  }
   try {
     return normalizeConfiguredPostLoginRedirect(
       window.sessionStorage.getItem(POST_LOGIN_REDIRECT_STORAGE_KEY)
@@ -228,6 +234,10 @@ const writeStoredPostLoginRedirect = (value: string | null): void => {
     return;
   }
 
+  if (['aglit.ai','console.aglit.ai'].includes(window.location.hostname) && window.location.protocol === 'https:') {
+    const pipelineReturn = normalizeConfiguredPostLoginRedirect(value) === 'https://pipeline.aglit.ai/pipeline';
+    document.cookie = `${PIPELINE_LOGIN_RETURN_COOKIE}=${pipelineReturn ? '1' : ''}; Path=/; Domain=.aglit.ai; Secure; SameSite=Lax; Max-Age=${pipelineReturn ? 300 : 0}`;
+  }
   try {
     if (value) {
       window.sessionStorage.setItem(POST_LOGIN_REDIRECT_STORAGE_KEY, value);
@@ -1157,6 +1167,7 @@ function MarketingHomePage() {
         ) ?? readStoredPostLoginRedirect())
   );
   const [isCompletingPostLoginRedirect, setIsCompletingPostLoginRedirect] = useState(false);
+  const postLoginRedirectFailedRef = useRef(false);
   const [loginAuthError, setLoginAuthError] = useState<string | null>(null);
   const [loginAuthProvider, setLoginAuthProvider] = useState<
     'google' | 'apple' | 'facebook' | 'x' | null
@@ -1378,7 +1389,8 @@ function MarketingHomePage() {
 
   const resolveCurrentSessionTransferPayload = useCallback(
     async (
-      sessionTransfer?: SessionTransferPayload | null
+      sessionTransfer?: SessionTransferPayload | null,
+      requireValidatedSession = false
     ): Promise<SessionTransferPayload | null> => {
       const explicitPayload = sessionTransfer?.sessionId ? sessionTransfer : null;
       if (explicitPayload) {
@@ -1386,7 +1398,7 @@ function MarketingHomePage() {
       }
 
       const cookiePayload = getCurrentSessionTransferPayload();
-      if (cookiePayload?.sessionId) {
+      if (!requireValidatedSession && cookiePayload?.sessionId) {
         return cookiePayload;
       }
 
@@ -1411,6 +1423,7 @@ function MarketingHomePage() {
         }
       } catch (error) {
         console.warn('Failed to resolve current session transfer payload:', error);
+        if (requireValidatedSession) throw error;
       }
 
       return null;
@@ -1423,6 +1436,7 @@ function MarketingHomePage() {
       if (typeof window === 'undefined' || isCompletingPostLoginRedirect) {
         return false;
       }
+      if (sessionTransfer?.sessionId) postLoginRedirectFailedRef.current = false;
 
       const redirectTo =
         normalizeConfiguredPostLoginRedirect(pendingPostLoginRedirect) ??
@@ -1439,7 +1453,13 @@ function MarketingHomePage() {
       try {
         const targetUrl = new URL(redirectTo);
         const effectiveSessionTransfer =
-          await resolveCurrentSessionTransferPayload(sessionTransfer);
+          await resolveCurrentSessionTransferPayload(
+            sessionTransfer, redirectTo === 'https://pipeline.aglit.ai/pipeline'
+          );
+
+        if (redirectTo === 'https://pipeline.aglit.ai/pipeline' && !effectiveSessionTransfer?.sessionId) {
+          throw new Error('Pipeline requires a validated login session');
+        }
 
         writeStoredPostLoginRedirect(null);
         setPendingPostLoginRedirect(null);
@@ -1460,14 +1480,20 @@ function MarketingHomePage() {
         return true;
       } catch (error) {
         setIsCompletingPostLoginRedirect(false);
-        throw error;
+        if (redirectTo !== 'https://pipeline.aglit.ai/pipeline') throw error;
+        postLoginRedirectFailedRef.current = true;
+        if (isPublicApiClientError(error) && error.status === 401) void signOut();
+        setIsLoginDialogOpen(true);
+        setIsLoginDialogEmailMode(false);
+        setLoginAuthError('Sign in again to open Pipeline. Your saved session could not be verified.');
+        return false;
       }
     },
-    [isCompletingPostLoginRedirect, pendingPostLoginRedirect, resolveCurrentSessionTransferPayload]
+    [isCompletingPostLoginRedirect, pendingPostLoginRedirect, resolveCurrentSessionTransferPayload, signOut]
   );
 
   useEffect(() => {
-    if (authLoading || !user || isCompletingPostLoginRedirect) {
+    if (authLoading || !user || isCompletingPostLoginRedirect || postLoginRedirectFailedRef.current) {
       return;
     }
 

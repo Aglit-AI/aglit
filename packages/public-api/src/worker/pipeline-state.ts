@@ -4,7 +4,7 @@ import { PipelinePolicies, parseControl, PipelinePolicyConflict } from './pipeli
 import { pipelineFlows } from './pipeline-catalog';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import { pipelineTargets } from './pipeline-targets';
-import { parseInventory, parseObservation, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineJob } from './pipeline-contract';
+import { parseInventory, parseObservation, parseMaintenanceRequest, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineJob } from './pipeline-contract';
 export type PipelineEnv = {
   PIPELINE_STATE?: import('@cloudflare/workers-types').DurableObjectNamespace;
   PIPELINE_INGRESS_TOKEN?: string; PIPELINE_GITHUB_TOKEN?: string; PIPELINE_RUNNER_TOKEN?: string; PIPELINE_BUILD_TOKEN?: string;
@@ -59,14 +59,19 @@ export class PipelineState {
         const target=this.read(command.targetJobId);
         if(!target||target.state!=='uncertain'||target.updatedAt!==command.expectedUpdatedAt||(target.leaseExpiresAt??0)>=Date.now()||!['build','canary','promote','rollback','permission-reset'].includes(target.action))throw new Conflict('Refresh the exact expired device command before reconciling');
         if(this.active().some(j=>j.action==='reconcile'&&j.targetJobId===target.id))throw new Conflict('Reconciliation already owns this command');
-        const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:target.action==='build'?[]:pipelineOwnedDeviceIds(target),reconciliationTargetAction:target.action as NonNullable<PipelineJob['reconciliationTargetAction']>,sha:target.sha,createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
+        const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:target.action==='build'?[]:pipelineOwnedDeviceIds(target),releaseId:target.releaseId,reconciliationTargetAction:target.action as NonNullable<PipelineJob['reconciliationTargetAction']>,sha:target.sha,createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
+        if(command.verifyLegacyController){
+          const squad=pipelineTargets().find(t=>t.channel==='canary')!.devices.map(d=>d.deviceId);
+          if(target.action==='build'||!job.deviceIds.length||job.deviceIds.some(id=>!squad.includes(id)))throw new Conflict('Legacy controller verification is restricted to quarantined Squad devices');
+          const blocked=this.policies.blocking(job);if(blocked)throw new Conflict(blocked);
+        }
         this.save(job);return {job,created:true};
       }
       const teams = pipelineTargets();
       const ids = (channel: string) => teams.find(team => team.channel === channel)!.devices.map(device => device.deviceId);
       let deviceIds = command.action === 'canary' ? ids('canary') : command.action === 'promote' ? ids('production') : teams.flatMap(team => team.devices.map(device => device.deviceId));
-      if (command.action === 'sanity' || command.action==='inventory'&&command.channel) deviceIds = ids(command.channel!);
-      if (['canary','promote','sanity'].includes(command.action) && 'deviceId' in command && command.deviceId !== undefined) {
+      if (command.action==='sanity' || command.action==='maintenance' || command.action==='inventory'&&command.channel) deviceIds = ids(command.channel!);
+      if (['canary','promote','sanity','maintenance'].includes(command.action) && 'deviceId' in command && command.deviceId !== undefined) {
         if (!deviceIds.includes(command.deviceId)) throw new Conflict('Device is outside the selected pipeline stage');
         deviceIds = [command.deviceId];
       }
@@ -103,7 +108,7 @@ export class PipelineState {
       if(blocked && !inTransaction && (blocked.includes('disabled')||blocked==='Unknown transition target'))throw new Conflict(blocked);
       const active = this.active();
       for (const other of active) {
-        if (['inventory','sanity','reconcile'].includes(other.action)) continue;
+        if (['inventory','sanity'].includes(other.action)||other.action==='reconcile'&&!other.verifyLegacyController) continue;
         if (!pipelineOwnedDeviceIds(other).some(id => deviceIds.includes(id))) continue;
         if (['inventory','sanity'].includes(command.action)) continue;
         if (command.action === 'rollback' && other.state === 'queued') { other.state = 'cancelled'; this.save(other); continue; }
@@ -176,7 +181,7 @@ export class PipelineState {
         if(observations.some(r=>r.status==='available'&&!parsed.some(i=>i.deviceId===r.deviceId))||observations.some(r=>r.status!=='available'&&parsed.some(i=>i.deviceId===r.deviceId)))throw Error('Inconsistent observation');
         this.ctx.storage.transactionSync(()=>{for(const r of parsed){if((this.inventory(r.deviceId)?.observedAt??0)>r.observedAt)continue;this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data',r.deviceId,JSON.stringify(r));}for(const r of observations)this.ctx.storage.sql.exec('INSERT INTO observations VALUES (?,?,?) ON CONFLICT(device_id) DO UPDATE SET checked_at=excluded.checked_at,data=excluded.data WHERE excluded.checked_at>=observations.checked_at',r.deviceId,r.checkedAt,JSON.stringify(r));});return Response.json({observed:true});
       }
-      strictObject(body, ['action', 'jobId', 'lease', 'success', 'error', 'results', 'build', 'reconciliation']);
+      strictObject(body, ['action', 'jobId', 'lease', 'success', 'error', 'results', 'build', 'reconciliation', 'maintenance']);
       if (operation === 'build-runner' && body.action === 'claim') throw new Conflict('Build credential cannot claim device commands');
       if (operation === 'runner' && body.action === 'claim-build') throw new Conflict('Use the separate build credential');
       if (body.action === 'claim' || body.action === 'claim-build') {
@@ -196,7 +201,7 @@ export class PipelineState {
         job.state = 'running'; job.lease = crypto.randomUUID(); job.leaseExpiresAt = Date.now() + 90_000; this.save(job);
         return Response.json({ job });
       }
-      strictObject(body, body.action === 'complete' ? ['action','jobId','lease','success','error','results','build','reconciliation'] : ['action','jobId','lease']);
+      strictObject(body, body.action === 'complete' ? ['action','jobId','lease','success','error','results','build','reconciliation','maintenance'] : ['action','jobId','lease']);
       if (!['heartbeat','authorize','complete'].includes(String(body.action)) || typeof body.jobId !== 'string') throw new Error('Invalid runner operation');
       const job = this.read(body.jobId);
       if (operation === 'build-runner' && job?.action !== 'build') throw new Conflict('Build credential is scoped to candidate builds');
@@ -218,7 +223,7 @@ export class PipelineState {
           if(!originalTarget||originalTarget.state!=='uncertain'||originalTarget.updatedAt!==job.expectedUpdatedAt||(originalTarget.leaseExpiresAt??0)>=Date.now())throw new Conflict('Stale command ownership changed; evidence was not applied');
           let target:PipelineJob=originalTarget;
           if(target.action!=='build'&&this.active().some(j=>j.id!==job.id&&j.id!==target.id&&!['build','inventory','sanity','reconcile'].includes(j.action)&&pipelineOwnedDeviceIds(j).some(id=>pipelineOwnedDeviceIds(target).includes(id))))throw new Conflict('Another command owns these devices');
-          const parsedReceipt=parseReconciliation(body.reconciliation,target,results);const receipt={...parsedReceipt,outcome:reconciliationOutcome(target,parsedReceipt,results)};
+          const parsedReceipt=parseReconciliation(body.reconciliation,target,results,job.verifyLegacyController===true);const receipt={...parsedReceipt,outcome:reconciliationOutcome(target,parsedReceipt,results)};
           job.reconciliation=receipt;job.results=Object.fromEntries(results.map(r=>[r.deviceId,r]));job.state='succeeded';
           for(const r of results){if((this.inventory(r.deviceId)?.observedAt??0)<=r.observedAt)this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data',r.deviceId,JSON.stringify(r));}
           if(target.action==='build' && receipt.outcome==='failed'){
@@ -255,6 +260,12 @@ export class PipelineState {
         job.build = body.build as PipelineJob['build'];
       }
       if (body.success && job.action === 'build' && !job.build?.receiptDigest) throw new Conflict('A sealed candidate receipt is required');
+      if(body.maintenance!==undefined&&job.action!=='maintenance')throw Error('Only maintenance commands report task launches');
+      const maintenance=body.maintenance===undefined?[]:body.maintenance;
+      if(!Array.isArray(maintenance)||maintenance.length>20)throw Error('Invalid maintenance request count');
+      const requests=maintenance.map(parseMaintenanceRequest);
+      if(new Set(requests.map(r=>r.deviceId)).size!==requests.length||requests.some(r=>!job.deviceIds.includes(r.deviceId)||r.requestedAt<job.createdAt-120000))throw Error('Unexpected maintenance request device');
+      if(body.success&&job.action==='maintenance'&&!job.deviceIds.every(id=>requests.some(r=>r.deviceId===id)))throw new Conflict('Accepted task launch required for every maintenance target');
       const results = body.results === undefined ? [] : body.results;
       if (!Array.isArray(results) || results.length > 20) throw new Error('Invalid result count');
       const parsed = results.map(parseInventory);
@@ -264,6 +275,7 @@ export class PipelineState {
       if (body.success && job.action === 'rollback' && parsed.some(r => r.activeGenerationId !== job.generationId || !r.generations.some(g => g.id === job.generationId && g.live) || job.force && r.generations.some(g => g.id === job.expectedActiveGenerationId && g.live))) throw new Conflict('Rollback outcome is not verified');
       return this.ctx.storage.transactionSync(()=>{
       for (const inventory of parsed) this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data', inventory.deviceId, JSON.stringify(inventory));
+      if(requests.length)job.maintenance=Object.fromEntries(requests.map(r=>[r.deviceId,r]));
       job.results = Object.fromEntries(parsed.map(r => [r.deviceId,r])); job.state = body.success ? 'succeeded' : 'failed';
       job.error = typeof body.error === 'string' ? body.error : undefined; this.save(job);
       if(body.success && ['canary','promote'].includes(job.action) && job.resetPermissions){

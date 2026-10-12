@@ -56,8 +56,8 @@ export class PipelinePolicies {
       return policy;
     });
   }
-  blocking(job:Pick<PipelineJob,'action'|'deviceIds'|'releaseId'>):string|null {
-    if(['build','inventory','sanity','reconcile'].includes(job.action))return null;
+  blocking(job:Pick<PipelineJob,'action'|'deviceIds'|'releaseId'|'verifyLegacyController'>):string|null {
+    if(['build','inventory','sanity','maintenance'].includes(job.action)||job.action==='reconcile'&&!job.verifyLegacyController)return null;
     const channel=job.action==='canary'?'canary':job.action==='promote'?'production':pipelineTargets().find(t=>t.devices.some(d=>job.deviceIds.includes(d.deviceId)))?.channel;
     if(channel!=='canary'&&channel!=='production')return 'Unknown transition target';
     const policy=this.read('desktop',channel);

@@ -3532,6 +3532,7 @@ components:
           required: [action, requestId, targetJobId, expectedUpdatedAt]
           properties:
             action: { type: string, const: reconcile }
+            verifyLegacyController: { type: boolean, default: false }
             requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
             targetJobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
             expectedUpdatedAt: { type: integer, minimum: 1 }
@@ -3643,6 +3644,27 @@ components:
             requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
             deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
             expectedActiveGenerationId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        - type: object
+          additionalProperties: false
+          required: [action, requestId, channel, deviceId]
+          properties:
+            action: { type: string, const: maintenance }
+            requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+            channel: { type: string, enum: [canary, production] }
+            deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
+    PipelineMaintenanceRequest:
+      type: object
+      additionalProperties: false
+      required: [deviceId, taskId, runId, requestedAt, state, diskFreeBytesBefore, minimumFreeBytes]
+      properties:
+        deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
+        taskId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        runId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        sessionId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        requestedAt: { type: integer }
+        state: { type: string, const: requested }
+        diskFreeBytesBefore: { type: [integer, 'null'], minimum: 0 }
+        minimumFreeBytes: { type: integer, const: 50000000000 }
     PipelineSource:
       type: object
       additionalProperties: false
@@ -3669,6 +3691,7 @@ components:
       additionalProperties: false
       required: [deviceId, checkedAt, status, reason]
       properties:
+        computerMetrics: { $ref: '#/components/schemas/PipelineComputerMetrics' }
         deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
         checkedAt: { type: integer }
         status: { type: string, enum: [available, unavailable, not-configured] }
@@ -3694,7 +3717,7 @@ components:
             properties:
               deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
               operationState: { type: string, enum: [idle, active, unknown] }
-              reason: { type: string, enum: [verified, active-operation, operation-telemetry-missing, inventory-stale, inventory-unavailable] }
+              reason: { type: string, enum: [verified, active-operation, operation-telemetry-missing, inventory-stale, inventory-unavailable, controller-guard-rejected] }
         outcome: { type: string, readOnly: true, enum: [succeeded, failed, partial, unknown, active] }
     PipelineRunnerRequest:
       oneOf:
@@ -3795,6 +3818,10 @@ components:
                       - fast-patch
                       - full
             reconciliation: { $ref: '#/components/schemas/PipelineReconciliation' }
+            maintenance:
+              type: array
+              maxItems: 20
+              items: { $ref: '#/components/schemas/PipelineMaintenanceRequest' }
             results:
               type: array
               maxItems: 20
@@ -3810,6 +3837,22 @@ components:
               const: claim-build
             jobId:
               type: string
+    PipelineComputerMetrics:
+      type: object
+      additionalProperties: false
+      required: [sampledAt, scope, platform, cpuCount, memoryTotalBytes, memoryFreeBytes, load1, diskTotalBytes, diskFreeBytes, socketCount]
+      properties:
+        cpuPercent: { type: [number, 'null'], minimum: 0, maximum: 100 }
+        sampledAt: { type: integer }
+        scope: { type: string, enum: [guest] }
+        platform: { type: string, enum: [darwin, win32, linux] }
+        cpuCount: { type: integer, minimum: 1 }
+        memoryTotalBytes: { type: integer, minimum: 1 }
+        memoryFreeBytes: { type: integer, minimum: 0 }
+        load1: { type: [number, 'null'], minimum: 0 }
+        diskTotalBytes: { type: [integer, 'null'], minimum: 0 }
+        diskFreeBytes: { type: [integer, 'null'], minimum: 0 }
+        socketCount: { type: [integer, 'null'], minimum: 0 }
     PipelineInventory:
       type: object
       additionalProperties: false
@@ -3822,6 +3865,9 @@ components:
         - untrackedRuntimeCount
         - generations
       properties:
+        computerMetrics: { $ref: '#/components/schemas/PipelineComputerMetrics' }
+        legacyControllerVerification: { type: string, enum: [accepted, rejected, ineligible] }
+        operationEvidence: { type: string, enum: [supervisor-counter, guarded-controller-adoption] }
         operationState: { type: string, enum: [idle, active] }
         deviceId:
           type: string
@@ -3884,12 +3930,16 @@ components:
         - state
         - actor
       properties:
+        maintenance:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/PipelineMaintenanceRequest' }
         reconciledDeviceIds:
           type: array
           readOnly: true
           maxItems: 20
           items: { type: string, pattern: '^[a-f0-9]{16}$' }
         reconciliationTargetAction: { type: string, enum: [build, canary, promote, rollback, permission-reset] }
+        verifyLegacyController: { type: boolean }
         targetJobId: { type: string }
         expectedUpdatedAt: { type: integer }
         reconciliation: { $ref: '#/components/schemas/PipelineReconciliation' }
@@ -3908,6 +3958,7 @@ components:
             - sanity
             - permission-reset
             - reconcile
+            - maintenance
         channel:
           type: string
           enum: [canary, production]

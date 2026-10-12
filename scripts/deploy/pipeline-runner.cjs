@@ -29,7 +29,9 @@ function run(exe,args,options={}){
  return new Promise((resolve,reject)=>{
   if(stopping)return reject(Error('Runner stopped'));
   const env={...process.env,...options.env};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
-  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:options.capture?['ignore','pipe','pipe']:'inherit',shell:false});ownedChildren.add(child);
+  if(options.input!==undefined&&(typeof options.input!=='string'||Buffer.byteLength(options.input)>128000))return reject(Error('Guest transport input exceeds limit'));
+  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:options.capture?[options.input===undefined?'ignore':'pipe','pipe','pipe']:'inherit',shell:false});ownedChildren.add(child);
+  if(options.input!==undefined){child.stdin.on('error',()=>{});child.stdin.end(options.input);}
   let output='',diagnostic='',size=0,timedOut=false,killTimer;
   if(options.capture)child.stderr.on('data',data=>{if(diagnostic.length<8000)diagnostic+=data.toString().replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));});const timer=setTimeout(()=>{timedOut=true;child.kill('SIGTERM');killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);},options.timeout||7200000);
   if(options.capture)child.stdout.on('data',data=>{size+=data.length;if(size>256000){child.kill();return;}output+=data;});
@@ -52,14 +54,15 @@ function trustedDevices(){
 }
 async function deviceInventory(id,job){
  const device=trustedDevices()[id];if(!device?.connection)throw Error('Guest control is not configured for '+id);
- const input={action:job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
+ const input={action:job?.action==='maintenance'?'maintenance':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
+  ...(job?.action==='maintenance'?{jobId:job.id}:{}),
   ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
   ...(job?.action==='rollback'?{generationId:job.generationId,expectedActiveGenerationId:job.expectedActiveGenerationId,force:job.force===true}:{})};
  const script='('+control.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
  const encoded=Buffer.from(script).toString('base64');
  const evalScript='eval(Buffer.from("'+encoded+'","base64").toString())';
  const exe=device.connection.nodeExecutable;
- let command;
+ let command,transportInput;
  if(device.platform==='win'){
   if(!/^[A-Za-z]:\\[^\r\n]*\.exe$/.test(exe))throw Error('Invalid Windows node executable');
   const ps='& '+"'"+exe.replace(/'/g,"''")+"' -e '"+evalScript.replace(/'/g,"''")+"'";
@@ -76,11 +79,14 @@ async function deviceInventory(id,job){
   const probe=fs.readFileSync(path.join(config.repo,'scripts/deploy/probe-managed-windows-guest.ps1'),'utf8').split('if ($CandidateReadiness)')[0];
   if(!probe.includes('$PipelineControlBase64'))throw Error('Hyper-V pipeline transport unavailable');
   if(!/^[A-Za-z0-9._-]+$/.test(device.connection.vmName))throw Error('Invalid registered VM name');
-  const hostScript='& { '+probe+' } -VmName '+"'"+device.connection.vmName+"' -GuestUser 'User' -PipelineControlBase64 '"+encoded+"'";
-  const compressed=require('node:zlib').gzipSync(Buffer.from(hostScript,'utf8')).toString('base64');
-  const unpack="$m=New-Object IO.MemoryStream(,[Convert]::FromBase64String('"+compressed+"'));$g=New-Object IO.Compression.GZipStream($m,[IO.Compression.CompressionMode]::Decompress);$r=New-Object IO.StreamReader($g);Invoke-Expression $r.ReadToEnd()";
-  command='powershell.exe -NoProfile -NonInteractive -Command '+String.fromCharCode(34)+unpack+String.fromCharCode(34);
-  if(command.length>7500)throw Error('Hyper-V guest control command exceeds transport limit');
+  const innerCompressed=require('node:zlib').gzipSync(Buffer.from(script,'utf8')).toString('base64');
+  const transportEncoded=Buffer.from("eval(require('node:zlib').gunzipSync(Buffer.from('"+innerCompressed+"','base64')).toString())").toString('base64');
+  const hostScript='& { '+probe+' } -VmName '+"'"+device.connection.vmName+"' -GuestUser 'User' -ManagedInstallConfigPath (Join-Path $env:USERPROFILE 'managed-install-config.json') -ExpectedDeviceId '"+id+"' -PipelineControlBase64 '"+transportEncoded+"'";
+  // Carry trusted code on encrypted SSH stdin. Putting the growing native
+  // control service in argv exceeded Windows' shell limit before execution.
+  const bootstrap='& ([scriptblock]::Create([Console]::In.ReadToEnd()))';
+  command='powershell.exe -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(bootstrap,'utf16le').toString('base64');
+  transportInput=hostScript+'\n';
  }
  if(device.connection.transport==='tart'){
   const quote=s=>"'"+s.replace(/'/g,"'\\''")+"'";
@@ -102,8 +108,10 @@ raise SystemExit(subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHost
  }
  const destination=(device.connection.sshUser?device.connection.sshUser+'@':'')+(['tart','hyper-v'].includes(device.connection.transport)?device.connection.physicalHost:device.connection.guestDns);
  if(!/^[A-Za-z0-9@._-]+$/.test(destination)||destination.startsWith('-'))throw Error('Invalid SSH destination');
- const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,timeout:input.action==='rollback'?240000:45000});
- const result=JSON.parse(text);if(result.deviceId!==id)throw Error('Device result mismatch');return result;
+ const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,input:transportInput,timeout:['rollback','maintenance'].includes(input.action)?240000:45000});
+ if(!text.trim())throw Error('Guest transport returned no control result');
+ let result;try{result=JSON.parse(text);}catch{throw Error('Guest transport returned an invalid control result');}
+ if(result.deviceId!==id)throw Error('Device result mismatch');return result;
 }
 function observationReason(error){
  const message=String(error.message||'');
@@ -119,6 +127,11 @@ async function observeDevice(id){
  let inventory,reason='none';
  try{inventory=await deviceInventory(id);}catch(error){reason=observationReason(error);}
  const observation={deviceId:id,checkedAt:Date.now(),status:inventory?'available':reason==='collector-not-configured'?'not-configured':'unavailable',reason};
+ if(!inventory&&reason!=='collector-not-configured'){
+  try{const sample=await deviceInventory(id,{action:'metrics'});if(sample.deviceId===id&&sample.computerMetrics)observation.computerMetrics=sample.computerMetrics;}
+  catch{ /* Capacity unavailable never becomes a fabricated runtime inventory. */ }
+ }
+
  await api({action:'observe',results:inventory?[inventory]:[],observations:[observation]});
  if(!inventory)console.error('Inventory '+observation.status+' for '+id+' — '+reason);
  return inventory;
@@ -168,14 +181,29 @@ async function execute(job){
   }finally{heartbeatPending=false;}
  },15000);
  const leaseDeadline=setInterval(()=>{if(Date.now()-lastConfirmedLease>=60000){lostLease=true;stop();}},5000);
- const results=[];
+ const results=[],maintenance=[];
  const authorize=async()=>{if(lostLease||stopping)throw Error('Runner lease lost');await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
   const registered=trustedDevices();if(job.deviceIds.some(id=>!registered[id]))throw Error('Job targets differ from trusted registry');
+  if(job.action==='maintenance'){
+   if(job.deviceIds.length!==1)throw Error('Maintenance requires one explicit registered device');
+   await authorize();
+   const receipt=await deviceInventory(job.deviceIds[0],job);
+   const fields=['deviceId','taskId','runId','sessionId','requestedAt','state','diskFreeBytesBefore','minimumFreeBytes'];
+   if(!receipt||Object.keys(receipt).some(key=>!fields.includes(key))||receipt.deviceId!==job.deviceIds[0]||receipt.state!=='requested'||receipt.minimumFreeBytes!==50000000000||!Number.isSafeInteger(receipt.requestedAt)||receipt.requestedAt<job.createdAt-120000||receipt.requestedAt>Date.now()+120000||!(receipt.diskFreeBytesBefore===null||Number.isSafeInteger(receipt.diskFreeBytesBefore)&&receipt.diskFreeBytesBefore>=0))throw Error('Invalid maintenance launch receipt');
+   for(const key of ['taskId','runId','sessionId'])if(!(key==='sessionId'&&receipt[key]===undefined)&&(typeof receipt[key]!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(receipt[key])))throw Error('Invalid maintenance task binding');
+   maintenance.push(receipt);
+   // Acceptance records a task launch. Capacity and actual cleanup completion
+   // remain independently observed; do not invent an inventory result here.
+   await api({action:'complete',jobId:job.id,lease:job.lease,success:true,maintenance});
+   return;
+  }
   let build;
   if(job.action==='reconcile'){
    await authorize();
-   const probes=await Promise.allSettled(job.deviceIds.map(id=>deviceInventory(id)));
+   const initialRunnerState=runnerOperationState(job.targetJobId,job.reconciliationTargetAction);
+   const probeJob=initialRunnerState==='idle'?job:{...job,verifyLegacyController:false};
+   const probes=await Promise.allSettled(job.deviceIds.map(id=>deviceInventory(id,probeJob)));
    const devices=[];
    for(let i=0;i<probes.length;i++){
     const probe=probes[i],deviceId=job.deviceIds[i];
@@ -183,17 +211,24 @@ async function execute(job){
     if(inventory)results.push(inventory);
     const stale=inventory&&Date.now()-inventory.observedAt>25000;
     const operationState=!stale&&(inventory?.operationState==='idle'||inventory?.operationState==='active')?inventory.operationState:'unknown';
-    devices.push({deviceId,operationState,reason:operationState==='idle'?'verified':operationState==='active'?'active-operation':inventory?(stale?'inventory-stale':'operation-telemetry-missing'):'inventory-unavailable'});
+    devices.push({deviceId,operationState,reason:operationState==='idle'?'verified':operationState==='active'?'active-operation':inventory?(stale?'inventory-stale':inventory.legacyControllerVerification==='rejected'?'controller-guard-rejected':'operation-telemetry-missing'):'inventory-unavailable'});
    }
-   // No mutation or process termination: an expired lease alone is never proof of completion.
-   const reconciliation={targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState:runnerOperationState(job.targetJobId,job.reconciliationTargetAction),devices};
+   // Default probes are read-only. Explicit legacy verification uses preserving controller guards; no process is terminated.
+   const reconciliation={targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState:initialRunnerState==='idle'?runnerOperationState(job.targetJobId,job.reconciliationTargetAction):initialRunnerState,devices};
    await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results,reconciliation});
    return;
   }
   if(['build','canary','promote'].includes(job.action)){
+   // Run guarded cleanup once for both builds and artifact-only deployments.
+   // Collection precedes the worktree disk-headroom gate and archive dispatch.
+   // Heavy lease + deploy lock protect active source caches, generations and owners.
+   {
+    await authorize();
+    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-cleanup-'+job.id,'--wait-ms','240000','--',process.execPath,'packages/desktop-app/scripts/deploy.js','--cleanup-only'],{env:{AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo}});
+   }
    const c=await candidate(job);await authorize();
-   const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-unpacked-runtime-only','--no-pull','--no-bump','--skip-checks','--skip-startup-cleanup','--skip-public-api-remote-access-deploy'];
-   const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload};
+   const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-unpacked-runtime-only','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy'];
+   const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1'};
    if(job.action==='build'){
     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-dependencies-'+job.id,'--wait-ms','7200000','--','pnpm','install','--filter','@aglit-ai/desktop-app...','--frozen-lockfile','--ignore-scripts'],{cwd:c.source,env});
     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-build-'+job.id,'--wait-ms','7200000','--',process.execPath,...args,'--build-only',...job.deviceIds.flatMap(id=>['--managed-device',id])],{cwd:c.source,env});
@@ -213,7 +248,7 @@ async function execute(job){
   await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results,...(build?{build}: {})});
  }catch(error){
   // A command may have changed serving state before failing. Preserve observed partial results.
-  if(!lostLease)await api({action:'complete',jobId:job.id,lease:job.lease,success:false,results,error:String(error.message||'Runner command failed').slice(0,500)}).catch(()=>{});
+  if(!lostLease)await api({action:'complete',jobId:job.id,lease:job.lease,success:false,results,...(maintenance.length?{maintenance}:{}),error:String(error.message||'Runner command failed').slice(0,500)}).catch(()=>{});
   throw error;
  }finally{executionFinished=true;clearInterval(heartbeat);clearInterval(leaseDeadline);}
 }
