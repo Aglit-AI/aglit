@@ -55,6 +55,7 @@ GUEST_PASSWORD="${AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD:-}"
 UNPACKED_RUNTIME_ONLY=0
 FULL_APP_BUNDLE=0
 SHARED_INSTALLER_SHA256=""
+SHARED_INSTALLER_ARCHIVE=""
 FULL_APP_SOURCE_COMMIT=""
 ALLOW_UNSIGNED_WINDOWS=0
 FULL_APP_RECEIPT_SHA256=""
@@ -456,6 +457,11 @@ while [[ $# -gt 0 ]]; do
       FULL_APP_BUNDLE=1
       shift
       ;;
+    --shared-installer-archive)
+      [[ -z "$SHARED_INSTALLER_ARCHIVE" && "${2:-}" == /* && "${2:-}" == *.zip && -f "${2:-}" && ! -L "${2:-}" ]] || { echo 'Invalid or duplicate shared installer archive' >&2; exit 1; }
+      SHARED_INSTALLER_ARCHIVE="$2"
+      shift 2
+      ;;
     --shared-installer-sha256)
       [[ -z "$SHARED_INSTALLER_SHA256" && "${2:-}" =~ ^[a-f0-9]{64}$ ]] || { echo 'Invalid or duplicate shared installer hash' >&2; exit 1; }
       SHARED_INSTALLER_SHA256="$2"
@@ -501,11 +507,15 @@ if [[ ! -f "$SOURCE_APP" && ! -d "$SOURCE_APP" ]]; then
   echo "Source app artifact or patch directory not found: $SOURCE_APP" >&2
   exit 1
 fi
-if [[ -n "$SHARED_INSTALLER_SHA256" || -n "$FULL_APP_SOURCE_COMMIT" || "$ALLOW_UNSIGNED_WINDOWS" == "1" ]]; then
+if [[ -n "$SHARED_INSTALLER_ARCHIVE" || -n "$SHARED_INSTALLER_SHA256" || -n "$FULL_APP_SOURCE_COMMIT" || "$ALLOW_UNSIGNED_WINDOWS" == "1" ]]; then
   if [[ "$FULL_APP_BUNDLE" != "1" || -z "$SHARED_INSTALLER_SHA256" || -z "$FULL_APP_SOURCE_COMMIT" ]]; then
     echo 'Shared installer policy requires full-app mode, an archive hash and its source commit.' >&2
     exit 1
   fi
+fi
+if [[ -n "$SHARED_INSTALLER_ARCHIVE" ]]; then
+  observed_archive_sha="$(node -e 'const fs=require("fs"),crypto=require("crypto");const h=crypto.createHash("sha256");fs.createReadStream(process.argv[1]).on("data",d=>h.update(d)).on("error",()=>process.exit(1)).on("end",()=>process.stdout.write(h.digest("hex")));' "$SHARED_INSTALLER_ARCHIVE")"
+  [[ "$observed_archive_sha" == "$SHARED_INSTALLER_SHA256" ]] || { echo 'Shared installer archive changed before transfer' >&2; exit 1; }
 fi
 if [[ "$FULL_APP_BUNDLE" == "1" ]]; then
   if [[ "$UNPACKED_RUNTIME_ONLY" == "1" || ! -d "$SOURCE_APP" ]]; then
@@ -1001,7 +1011,13 @@ if [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then
   echo "Skipping Windows managed artifact upload; reusing ${HOST_STAGING_PATH}"
   run_timed "verify-reused-artifact" run_ssh "powershell -NoProfile -Command \"if (-not (Test-Path -LiteralPath '${HOST_STAGING_PATH//\\/\\\\}')) { throw 'Missing reusable host artifact: ${HOST_STAGING_PATH//\\/\\\\}' }\""
 else
-  if [[ -d "$SOURCE_APP" ]]; then
+  if [[ -n "$SHARED_INSTALLER_ARCHIVE" ]]; then
+    archive_remote="${HOST_STAGING_PATH}.zip"
+    receipt_remote="${HOST_STAGING_PATH}.receipt.json"
+    run_timed "upload-shared-installer-zip" run_scp "$SHARED_INSTALLER_ARCHIVE" "${SSH_HOST}:$(to_scp_remote_path "$archive_remote")"
+    run_timed "upload-shared-installer-receipt" run_scp "$SOURCE_APP/managed-full-windows-app.json" "${SSH_HOST}:$(to_scp_remote_path "$receipt_remote")"
+    run_timed "verify-extract-shared-installer-zip" run_ssh "powershell -NoProfile -Command \"\$ErrorActionPreference='Stop'; \$zip=$(powershell_single_quote "$archive_remote"); \$receipt=$(powershell_single_quote "$receipt_remote"); \$root=$(powershell_single_quote "$HOST_STAGING_PATH"); if ((Get-FileHash -LiteralPath \$zip -Algorithm SHA256).Hash -ine '$SHARED_INSTALLER_SHA256' -or (Get-FileHash -LiteralPath \$receipt -Algorithm SHA256).Hash -ine '$FULL_APP_RECEIPT_SHA256') { throw 'Shared installer transfer hash mismatch' }; if (Test-Path -LiteralPath \$root) { throw 'Shared installer extraction target already exists' }; New-Item -ItemType Directory -Path \$root -ErrorAction Stop | Out-Null; & tar.exe -xf \$zip -C \$root; if (\$LASTEXITCODE -ne 0) { throw 'Shared installer extraction failed' }; Move-Item -LiteralPath \$receipt -Destination (Join-Path \$root 'managed-full-windows-app.json') -ErrorAction Stop; Remove-Item -LiteralPath \$zip -Force -ErrorAction Stop; Write-Output 'SHARED_WINDOWS_INSTALLER_TRANSFER_HASH_VERIFIED'\""
+  elif [[ -d "$SOURCE_APP" ]]; then
     run_timed "upload-artifact-directory" run_scp -r "$SOURCE_APP" "${SSH_HOST}:${HOST_STAGING_SCP_PATH}"
   else
     run_timed "upload-artifact-file" run_scp "$SOURCE_APP" "${SSH_HOST}:${HOST_STAGING_SCP_PATH}"

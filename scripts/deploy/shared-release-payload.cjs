@@ -107,6 +107,7 @@ function prepareSharedReleasePayload(options) {
       assertNoPrivateAsarState(path.join(extracted, 'resources/app.asar'));
       const payload = require('./managed-windows-full-bundle.cjs').prepareManagedWindowsFullBundle(extracted, options.source,
         { sharedInstallerSha256: options.sha256, allowUnsignedWindows: options.allowUnsignedWindows === true });
+      payload.extraArgs.push('--shared-installer-archive', archive);
       if (process.platform === 'win32') {
         command('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
           '$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_RELEASE_EXECUTABLE; $unsigned=$env:AGLIT_RELEASE_ALLOW_UNSIGNED -eq "1" -and $s.Status -eq "NotSigned"; if(-not $unsigned -and ($s.Status -ne "Valid" -or $s.SignerCertificate.Subject -notmatch "(?:^|,\\s*)CN=Aglit AI(?:,|$)")){throw "Shared Windows app signature invalid"}'],
