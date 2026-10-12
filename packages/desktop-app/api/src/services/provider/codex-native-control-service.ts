@@ -141,6 +141,14 @@ export class CodexNativeControlService {
     if (target) await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now(), undefined, true));
   }
 
+  /** Routing bindings come from native observations, not caller ownership claims.
+   * Callers must pass through registry authorization before reading them. */
+  async listBrowserTargets(context: NativeControlContext): Promise<CodexNativeTarget[]> {
+    const state = this.state(context);
+    await state.queue;
+    return [...state.targets.values()].filter(target => Boolean(target.tabId)).map(target => ({ ...target }));
+  }
+
   /** Stream bindings route focus; registry policy, not legacy ownership records, grants access. */
   async focusStream(context: NativeControlContext, streamId: string, browserOnly = false): Promise<NativeRecord> {
     const state = this.state(context);

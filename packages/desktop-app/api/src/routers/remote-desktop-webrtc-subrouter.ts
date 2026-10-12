@@ -15,7 +15,6 @@ import {
   summarizeRemoteDesktopWebRtcIceServers,
   type RemoteDesktopWebRtcSessionTarget,
 } from '../services/core/desktop/remote-desktop-webrtc-service';
-import { BrowserService } from '../services/core/browser/browser-automation-service';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import {
   dispatchWebRtcInput,
@@ -41,7 +40,6 @@ export interface RemoteDesktopWebRtcSubrouterOptions {
 const getRemoteDesktopWebRtcService = () => container.resolve(RemoteDesktopWebRtcService);
 const getRemoteDesktopHostService = () => container.resolve(RemoteDesktopHostService);
 const getDesktopService = () => container.resolve(DesktopService);
-const getBrowserService = () => container.resolve(BrowserService);
 const getStreamStateRepository = () => container.resolve(StreamStateRepository);
 const WORKER_WEBRTC_ICE_SERVERS_HEADER = 'x-aglit-worker-webrtc-ice-servers';
 const WEBRTC_HOST_READY_TIMEOUT_MS = 30_000;

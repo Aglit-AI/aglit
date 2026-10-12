@@ -31,7 +31,6 @@ import {
   readSessionUserTurnTimestamps,
 } from '../chat/session-timeline-log';
 import { readSessionAgentIdFromPath } from '../chat/session-path-resolver';
-import type { BrowserService } from '../core/browser/browser-automation-service';
 import { isBrowserAppIcon } from '../core/browser/browser-app-icons';
 import type { WindowRecordingService } from '../core/window/window-recording-service';
 import { DesktopService } from '../core/desktop-automation-service';

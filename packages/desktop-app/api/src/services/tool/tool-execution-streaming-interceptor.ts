@@ -1,7 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container, singleton } from 'tsyringe';
 
-import { BrowserService } from '../core/browser/browser-automation-service';
 import { DesktopService } from '../core/desktop-automation-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { WindowManagementService } from '../core/window';
@@ -50,7 +49,7 @@ interface StreamingTarget {
   streamId?: string;
   /** True when request is explicitly user-initiated (allows interactive streaming) */
   userInitiated?: boolean;
-  /** Browser automation stream (extension or Playwright screenshot capture path) */
+  /** Native browser stream */
   browserAutomation?: boolean;
 }
 
@@ -235,10 +234,6 @@ export class ToolExecutionStreamingInterceptor {
 
   private get desktopService(): DesktopService {
     return container.resolve(DesktopService);
-  }
-
-  private get browserService(): BrowserService {
-    return container.resolve(BrowserService);
   }
 
   private get windowManager(): WindowManagementService {
@@ -467,57 +462,8 @@ export class ToolExecutionStreamingInterceptor {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): StreamingTarget | null {
-    // Check for browser tools - only return target if we have explicit browser windowId from args
-    // Never use context.windowId or default appId - we must have the actual browser's windowId
-    if (toolId === 'p1_browser') {
-      const windowId = args?.windowId as string;
-      const tabIdRaw = args?.tabId;
-      const tabId =
-        typeof tabIdRaw === 'number' && Number.isFinite(tabIdRaw)
-          ? String(Math.trunc(tabIdRaw))
-          : typeof tabIdRaw === 'string' && tabIdRaw.trim().length > 0
-            ? tabIdRaw.trim()
-            : undefined;
-
-      // Browser live streams must be tab-scoped to avoid cross-tab churn and incorrect previews.
-      if (!tabId) {
-        return null;
-      }
-
-      const agentId = context?.agentId;
-      const sessionId = context?.sessionId;
-      const normalizedWindowId = this.normalizeStreamWindowId(windowId, 'browser');
-      const normalizedTabId = this.normalizeStreamWindowId(tabId, 'browser');
-      const extensionLookupWindowId = normalizedTabId ?? normalizedWindowId;
-
-      if (
-        agentId &&
-        sessionId &&
-        extensionLookupWindowId &&
-        this.browserService.isExtensionSession(sessionId, agentId, extensionLookupWindowId)
-      ) {
-        const extensionStreamWindowId = this.browserService.resolveExtensionStreamWindowId(
-          sessionId,
-          extensionLookupWindowId,
-          normalizedTabId
-        );
-        const extensionStreamIdSource = normalizedTabId ?? extensionStreamWindowId;
-        if (!extensionStreamIdSource) {
-          return null;
-        }
-        return {
-          appId: this.browserService.getExtensionAppId(),
-          windowId: extensionStreamIdSource,
-          tabId: normalizedTabId ?? extensionStreamIdSource,
-          streamId: this.browserService.getExtensionStreamId(extensionStreamIdSource),
-          browserAutomation: true,
-        };
-      }
-
-      // We have a windowId but need to resolve appId from it - don't assume any default
-      // Return null and let post-execution handle it with proper appId from result metadata
-      return null;
-    }
+    // Native browser providers publish their own exact-tab streams and proof.
+    if (toolId === 'p1_browser') return null;
 
     // Check for terminal tools (headless PTY)
     const terminalId = (args?.terminal_id as string) ?? (args?.terminalId as string);
@@ -746,33 +692,7 @@ export class ToolExecutionStreamingInterceptor {
       return null;
     }
 
-    // Browser tools: require both appId and windowId from metadata - no fallbacks
-    if (toolId === 'p1_browser') {
-      if (!metaTabId) {
-        return null;
-      }
-      if (!appId || !targetWindowId) {
-        // Browser tool didn't provide required metadata - skip streaming
-        return null;
-      }
-      const normalizedWindowId =
-        this.normalizeStreamWindowId(targetWindowId, 'browser') ?? targetWindowId;
-      const hasOsaResolver =
-        typeof (this.browserService as { isOSASession?: unknown }).isOSASession === 'function';
-      const isOsaBrowserSession = Boolean(
-        context?.sessionId &&
-        context?.agentId &&
-        normalizedWindowId &&
-        hasOsaResolver &&
-        this.browserService.isOSASession(context.sessionId, context.agentId, normalizedWindowId)
-      );
-      return {
-        appId,
-        windowId: normalizedWindowId,
-        tabId: metaTabId,
-        browserAutomation: !isOsaBrowserSession,
-      };
-    }
+    if (toolId === 'p1_browser') return null;
 
     // If we have appId from metadata, use it
     if (appId && targetWindowId) {
@@ -830,7 +750,7 @@ export class ToolExecutionStreamingInterceptor {
       // No action needed here - they're already streaming
       this.activeStreamKeys.add(streamKey);
     } else if (this.isBrowserAutomationTarget(target)) {
-      // Browser streams are screenshot-driven via BrowserAutomationService
+      // Browser streams are projected by CodexNativeControlService
       // and should never flow through desktop app window capture.
       this.activeStreamKeys.add(streamKey);
     } else if (normalizedAppId === 'browser') {
@@ -975,29 +895,8 @@ export class ToolExecutionStreamingInterceptor {
       this.lastCaptureTime.set(streamKey, now);
     }
 
-    if (this.isBrowserAutomationTarget(target)) {
-      if (
-        typeof (this.browserService as { captureBrowserLiveFrameNow?: unknown })
-          .captureBrowserLiveFrameNow === 'function'
-      ) {
-        await this.browserService.captureBrowserLiveFrameNow(
-          sessionId,
-          agentId,
-          target.windowId,
-          'ToolExecutionStreamingInterceptor',
-          target.tabId
-        );
-      } else {
-        await this.browserService.captureExtensionLiveFrameNow(
-          sessionId,
-          agentId,
-          target.windowId,
-          'ToolExecutionStreamingInterceptor',
-          target.tabId
-        );
-      }
-      return;
-    }
+    // Browser frames are projected by CodexNativeControlService.
+    if (this.isBrowserAutomationTarget(target)) return;
 
     const captureTarget = this.desktopService.getCaptureTarget(agentId, sessionId, streamKey);
     if (!captureTarget) {
