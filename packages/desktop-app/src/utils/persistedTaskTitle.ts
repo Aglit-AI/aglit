@@ -34,6 +34,7 @@ export type PersistedTaskPresentationMetadata = {
   icon?: Task['icon'];
   ticketLabel: string;
   requestedByEmail: string;
+  participantEmails?: string[];
   project?: { id: string; name: string; color: string; isSelf: boolean; icon?: Task['icon'] };
 };
 
@@ -64,6 +65,9 @@ export const readPersistedTaskPresentationMetadata = (
   const projectColor = readString(isProject ? record?.projectColor : reference?.projectColor);
   return {
     title: readPersistedTaskTitle(record),
+    ...(Array.isArray(record?.participantEmails)
+      ? { participantEmails: record.participantEmails.filter((value): value is string => typeof value === 'string') }
+      : {}),
     ...(record?.kind === 'project' || record?.kind === 'task' ? { kind: record.kind } : {}),
     ...(record?.icon ? { icon: record.icon as Task['icon'] } : {}),
     ticketLabel: readString(record?.ticketId) || readString(record?.ticket_id),

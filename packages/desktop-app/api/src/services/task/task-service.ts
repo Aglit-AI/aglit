@@ -1831,13 +1831,52 @@ export class TaskService {
     return null;
   }
 
+  async resolveTaskParticipantEmails(
+    task: Task,
+    cache?: Map<string, { task: Task; config: Record<string, unknown> | null }>
+  ): Promise<string[]> {
+    return (await this.resolveTaskAudience(task, cache)).participantEmails;
+  }
+
+  /** Resolve an exact, bounded ancestry; never use the viewing user as the requester. */
+  async resolveTaskAudience(
+    task: Task,
+    cache = new Map<string, { task: Task; config: Record<string, unknown> | null }>()
+  ): Promise<{ requesterEmail?: string; participantEmails: string[] }> {
+    const participants = new Set<string>();
+    const visited = new Set<string>();
+    let current: Task | null = task;
+    for (let depth = 0; current && depth < 32; depth += 1) {
+      if (visited.has(current.id)) return { participantEmails: [] };
+      visited.add(current.id);
+      let cached = cache.get(current.id);
+      if (!cached) {
+        cached = { task: current, config: await this.readChatSessionConfigForTask(current) };
+        cache.set(current.id, cached);
+      }
+      const config = cached.config;
+      for (const email of normalizeNotificationRecipientEmails(config?.participantEmails)) participants.add(email);
+      if (!current.parentTaskId) {
+        const requester = toTrimmedString(current.requestedByEmail)?.toLowerCase() ??
+          toTrimmedString(config?.requestedByEmail)?.toLowerCase() ??
+          toTrimmedString(asRecord(config?.remoteAuth)?.userEmail)?.toLowerCase();
+        if (requester) participants.add(requester);
+        return { requesterEmail: requester, participantEmails: [...participants] };
+      }
+      current = cache.get(current.parentTaskId)?.task ?? await this.getTaskForLifecycle(current.parentTaskId);
+    }
+    // Missing/cyclic ancestry cannot implicitly select the current viewer or device owner.
+    return { participantEmails: [] };
+  }
+
   private async readChatSessionConfigForTask(task: Task): Promise<Record<string, unknown> | null> {
     const sessionId = getTaskChatSessionId(task);
-    if (!sessionId) {
+    const agentId = getTaskDefinitionAgentId(task);
+    if (!sessionId || !agentId) {
       return null;
     }
     try {
-      const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
+      const sessionPath = getAgentSessionPath(this.storageManager, agentId, sessionId, { ensureDirectory: false });
       const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
       const parsed = JSON.parse(await fs.promises.readFile(configPath, 'utf-8')) as unknown;
       return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
@@ -1964,7 +2003,7 @@ export class TaskService {
       timelinePreview.latestMessage && isGenericChatTaskDescription
         ? timelinePreview.latestMessage
         : task.description;
-    const shouldSetRequester = requestedByEmail && requestedByEmail !== currentRequestedByEmail;
+    const shouldSetRequester = requestedByEmail && !currentRequestedByEmail;
 
     if (nextName === task.name && nextDescription === task.description && !shouldSetRequester) {
       return task;
@@ -1974,7 +2013,7 @@ export class TaskService {
       ...task,
       name: nextName,
       description: nextDescription,
-      ...(requestedByEmail ? { requestedByEmail } : {}),
+      ...(shouldSetRequester ? { requestedByEmail } : {}),
       updatedAt: new Date().toISOString(),
     } as Task;
     return nextTask;
@@ -2013,7 +2052,7 @@ export class TaskService {
     const nextDescription =
       latestUpdate && isGenericChatTaskDescription ? latestUpdate : task.description;
     const nextRequestedByEmail =
-      requestedByEmail && requestedByEmail !== currentRequestedByEmail
+      requestedByEmail && !currentRequestedByEmail
         ? requestedByEmail
         : currentRequestedByEmail;
     const nextStatus = updates.status ?? task.status;
@@ -3033,7 +3072,7 @@ export class TaskService {
     const managedIds = new Set(snapshot.tasks.map(entry => entry.task.id));
     const local = await this.storageManager.readTaskBoard<Task>(page.filter(task => !managedIds.has(task.id)).map(task => task.id));
     const byId = new Map(local.map(task => [task.id, task]));
-    return page.flatMap(candidate => {
+    const hydrated = page.flatMap(candidate => {
       if (managedIds.has(candidate.id)) return [candidate];
       const stored = byId.get(candidate.id);
       if (!stored || isTaskExpired(stored)) return [];
@@ -3042,6 +3081,12 @@ export class TaskService {
         ...stored, status: 'paused', nextRunAt: null, taskDefinitionRejection: admission.rejection,
       } as Task)];
     });
+    const result: Task[] = [];
+    const participantCache = new Map<string, { task: Task; config: Record<string, unknown> | null }>();
+    for (const task of hydrated) {
+      result.push({ ...task, participantEmails: await this.resolveTaskParticipantEmails(task, participantCache) });
+    }
+    return result;
   }
 
   async listTasks(options?: ListTasksOptions): Promise<Task[]> {
@@ -3805,7 +3850,8 @@ export class TaskService {
       ticketId?: string;
       ticketNumber?: number;
       delegatedExecution?: NonNullable<Task['delegatedExecution']>;
-    }
+    },
+    sourceParticipants?: { requesterEmail?: string; participantEmails: string[] }
   ): Promise<Task> {
     // Only authenticated employee-task admission supplies a preallocated identity.
     // Public task payloads cannot select or overwrite an existing task record.
@@ -3841,10 +3887,12 @@ export class TaskService {
     if (kind === 'project' && parentTaskId) {
       throw new Error('Projects cannot be child tasks');
     }
+    let participantParent: Task | null = null;
     if (parentTaskId) {
       const parent = await this.getTaskForLifecycle(
         await this.resolveCanonicalTaskId(parentTaskId)
       );
+      participantParent = parent;
       if (!parent && !trustedIdentity?.delegatedExecution) {
         throw new Error(`Parent task not found: ${parentTaskId}`);
       }
@@ -3853,11 +3901,19 @@ export class TaskService {
     const priority = toOptionalTaskPriority(payloadRecord.priority);
     const resolution = toOptionalTaskResolution(payloadRecord.resolution);
     const resolutionNote = toOptionalResolutionNote(payloadRecord.resolutionNote);
-    const requestedByEmail = toTrimmedString(payloadRecord.requestedByEmail)?.toLowerCase();
-    const allowedNotificationRecipientEmails = resolveAllowedNotificationRecipientEmails({
-      requestedByEmail,
-      allowedNotificationRecipientEmails: payloadRecord.allowedNotificationRecipientEmails,
-    });
+    const parentAudience = participantParent ? await this.resolveTaskAudience(participantParent) : undefined;
+    const requestedByEmail = parentAudience
+      ? parentAudience.requesterEmail
+      : toTrimmedString(sourceParticipants?.requesterEmail)?.toLowerCase() ??
+        toTrimmedString(payloadRecord.requestedByEmail)?.toLowerCase();
+    const inheritedParticipants = parentAudience?.participantEmails ??
+      normalizeNotificationRecipientEmails(sourceParticipants?.participantEmails);
+    const allowedNotificationRecipientEmails = participantParent || sourceParticipants
+      ? [...new Set([...inheritedParticipants, ...normalizeNotificationRecipientEmails(payloadRecord.allowedNotificationRecipientEmails)])]
+      : resolveAllowedNotificationRecipientEmails({
+          requestedByEmail,
+          allowedNotificationRecipientEmails: payloadRecord.allowedNotificationRecipientEmails,
+        });
     const requestedStatus = payload.status ?? 'draft';
 
     const taskWithoutTicket: Task = {
@@ -4002,6 +4058,8 @@ export class TaskService {
       ticketNumber: task.ticketNumber,
       title: task.name,
       titleSource: 'task',
+      requestedByEmail: task.requestedByEmail,
+      participantEmails: task.allowedNotificationRecipientEmails ?? [],
     });
     ensureSessionTimeline(sessionPath);
   }
