@@ -3694,7 +3694,7 @@ components:
             properties:
               deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
               operationState: { type: string, enum: [idle, active, unknown] }
-              reason: { type: string, enum: [verified, active-operation, operation-telemetry-missing, inventory-unavailable] }
+              reason: { type: string, enum: [verified, active-operation, operation-telemetry-missing, inventory-stale, inventory-unavailable] }
         outcome: { type: string, readOnly: true, enum: [succeeded, failed, partial, unknown, active] }
     PipelineRunnerRequest:
       oneOf:
@@ -3884,6 +3884,11 @@ components:
         - state
         - actor
       properties:
+        reconciledDeviceIds:
+          type: array
+          readOnly: true
+          maxItems: 20
+          items: { type: string, pattern: '^[a-f0-9]{16}$' }
         reconciliationTargetAction: { type: string, enum: [build, canary, promote, rollback, permission-reset] }
         targetJobId: { type: string }
         expectedUpdatedAt: { type: integer }

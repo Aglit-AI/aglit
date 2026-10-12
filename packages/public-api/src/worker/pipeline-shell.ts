@@ -116,6 +116,7 @@ function browser() {
         const reconcile=button('Reconcile device outcomes',async()=>{await command({action:'reconcile',targetJobId:job.id,expectedUpdatedAt:job.updatedAt});});
         reconcile.disabled=data.jobs.some(j=>j.action==='reconcile'&&j.targetJobId===job.id&&['queued','running'].includes(j.state));append(execution,reconcile,element('p','Read-only checks. Ownership stays quarantined while any operation or device outcome is unknown.'));
       }
+      if(job.reconciledDeviceIds?.length)append(execution,element('p','Ownership released for: '+job.reconciledDeviceIds.map(id=>data.teams.flatMap(t=>t.devices).find(d=>d.deviceId===id)?.name||id).join(', ')+' · Remaining devices stay quarantined until verified.','gates'));
       if(job.reconciliation){append(execution,element('p','Reconciliation: '+job.reconciliation.outcome+' · Runner '+job.reconciliation.runnerState+' · '+new Date(job.reconciliation.checkedAt).toLocaleString(),'gates'));for(const r of job.reconciliation.devices)append(execution,element('p',r.deviceId+' · '+r.operationState+' · '+r.reason,'mono'));}
       if(job.error||job.blockingReason)append(execution,element('p',job.error||job.blockingReason,'gates'));
       if(job.build){append(execution,element('p','Payloads: '+Object.entries(job.build.modes).map(([platform,mode])=>platform+' '+mode).join(', '),'mono'),element('p','Changed packages: '+(job.build.packages.map(p=>p.name).join(', ')||'None'),'mono'),element('p','Sealed receipt: '+job.build.receiptDigest,'mono'));}
