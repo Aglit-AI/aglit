@@ -2115,6 +2115,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
           setDataSrc(dataUrl);
           lastGoodSrcRef.current = dataUrl;
+          secureFetchErrorCountsRef.current.delete(cacheKey ?? resolvedSrc);
           onSignedUrlReadyRef.current?.(dataUrl);
         }
       } catch (error) {
@@ -2139,11 +2140,15 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         }
         const fetchRetryKey = cacheKey ?? resolvedSrc;
         const previousFetchFailures = secureFetchErrorCountsRef.current.get(fetchRetryKey) ?? 0;
+        // Device aliases can need a minute to recover after a runtime handoff. Keep a
+        // bounded recovery attempt after the quick retries instead of leaving recent
+        // chat thumbnails blank until their menu is closed and reopened.
+        const fetchRetryDelays = [2000, 10_000, 60_000];
         if (
           mountedRef.current &&
           currentUrlRef.current === resolvedSrc &&
           urlNeedsSecureFetch(resolvedSrc) &&
-          previousFetchFailures < 2
+          previousFetchFailures < fetchRetryDelays.length
         ) {
           secureFetchErrorCountsRef.current.set(fetchRetryKey, previousFetchFailures + 1);
           setDataSrc(lastGoodSrcRef.current);
@@ -2154,7 +2159,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
               }
               setRetryNonce(current => current + 1);
             },
-            [2000, 10_000][previousFetchFailures]
+            fetchRetryDelays[previousFetchFailures]
           );
           return;
         }
