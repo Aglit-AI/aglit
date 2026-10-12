@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { createCustomerLocalInference } from './customer-local-inference';
 
 const quote = (text: string) => "'" + text.replace(/'/g, "'\\''") + "'";
-const guestProgram = (source: string) => '"$HOME/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources/app/dist-electron/runtime/node" -e ' + quote(source);
+const guestProgram = (source: string) => '"$HOME/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node" -e ' + quote(source);
 const guestPrelude = `const fs=require('fs'),path=require('path');const root=path.join(process.env.HOME,'Library/Application Support/Aglit Customer Guest/profile');let input='';process.stdin.on('data',b=>{input+=b;if(input.length>16384)process.exit(1)});process.stdin.on('end',async()=>{try{const data=JSON.parse(input);`;
 const guestEnd = `}catch{process.exitCode=1}});`;
 
@@ -57,7 +57,7 @@ export async function startCustomerGuestModelTransport(deps: {
     credential: () => deps.accounts.credential(deps.ownerId, deps.selectedAccountId),
     rotateCredential: bytes => deps.accounts.rotateCredential(deps.ownerId, deps.selectedAccountId, bytes),
     authorizeGuestSession: authorize,
-  });
+  }).catch(() => { deps.signal.removeEventListener('abort', abort); throw new Error('Customer model transport unavailable'); });
   const token = randomBytes(32); const delegation = Buffer.from(token.toString('hex'), 'ascii'); const connectionId = randomUUID();
   const bridge = http.createServer((req, res) => {
     const requestLife = new AbortController();
@@ -100,9 +100,13 @@ export async function startCustomerGuestModelTransport(deps: {
         child.kill('SIGTERM');
       });
     }
-    bridge.closeAllConnections(); await new Promise<void>(resolve => { if (!bridge.listening) resolve(); else bridge.close(() => resolve()); });
-    await inference.dispose(); token.fill(0); delegation.fill(0);
-    await rpc(guestPrelude + `const file=path.join(root,'customer-model-transport.json');try{const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let value;try{value=JSON.parse(fs.readFileSync(fd,'utf8'))}finally{fs.closeSync(fd)}if(value.connectionId===data.connectionId)fs.unlinkSync(file)}catch(e){if(e.code!=='ENOENT')throw e}` + guestEnd, { connectionId }, true).catch(() => undefined);
+    try {
+      bridge.closeAllConnections(); await new Promise<void>(resolve => { if (!bridge.listening) resolve(); else bridge.close(() => resolve()); });
+      await inference.dispose();
+    } finally {
+      token.fill(0); delegation.fill(0);
+      await rpc(guestPrelude + `const file=path.join(root,'customer-model-transport.json');try{const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let value;try{value=JSON.parse(fs.readFileSync(fd,'utf8'))}finally{fs.closeSync(fd)}if(value.connectionId===data.connectionId)fs.unlinkSync(file)}catch(e){if(e.code!=='ENOENT')throw e}` + guestEnd, { connectionId }, true).catch(() => undefined);
+    }
   };
   lifetime.signal.addEventListener('abort', () => { void close(); }, { once: true });
   try {
