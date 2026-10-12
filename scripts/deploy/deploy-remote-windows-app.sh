@@ -926,6 +926,7 @@ fs.writeFileSync(outputPath, JSON.stringify({
   expectedChromeExtensionVersion,
   repairPackageSource,
   guestUser,
+  expectedRuntimeUser: process.env.AGLIT_MANAGED_WINDOWS_RUNTIME_USER || "User",
   guestPassword: process.env.AGLIT_INSTALL_GUEST_PASSWORD,
   managedDeviceId,
   managedDeviceName,

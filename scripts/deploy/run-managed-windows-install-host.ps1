@@ -7,6 +7,7 @@ param(
   [string]$ExpectedChromeExtensionVersion = '',
   [string]$RepairPackageSource = '',
   [string]$GuestUser = '',
+  [string]$ExpectedRuntimeUser = 'User',
   [string]$GuestPassword = '',
   [string]$ManagedDeviceId = '',
   [string]$ManagedDeviceName = '',
@@ -41,6 +42,7 @@ if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
   $ExpectedChromeExtensionVersion = [string]$config.expectedChromeExtensionVersion
   $RepairPackageSource = [string]$config.repairPackageSource
   $GuestUser = [string]$config.guestUser
+  if ($config.PSObject.Properties['expectedRuntimeUser']) { $ExpectedRuntimeUser = [string]$config.expectedRuntimeUser }
   $GuestPassword = [string]$config.guestPassword
   $ManagedDeviceId = [string]$config.managedDeviceId
   $ManagedDeviceName = [string]$config.managedDeviceName
@@ -258,6 +260,7 @@ $argList = @(
   '-ChromeExtensionSource', $ChromeExtensionSource,
   '-ExpectedChromeExtensionVersion', $ExpectedChromeExtensionVersion,
   '-GuestUser', $GuestUser,
+  '-ExpectedRuntimeUser', $ExpectedRuntimeUser,
   '-ManagedInstallConfigPath', $ConfigPath
 )
 if (-not [string]::IsNullOrWhiteSpace($RepairPackageSource) -and (Test-Path -LiteralPath $RepairPackageSource)) {

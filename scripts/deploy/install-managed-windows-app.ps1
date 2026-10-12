@@ -743,8 +743,22 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
   if (-not $runtimeAppExe) {
     $runtimeAppExe = $appCandidates | Select-Object -First 1
   }
+  $freshInstall = $false
   if (-not $runtimeAppExe) {
-    throw 'Unable to find any existing Aglit AI.exe inside the guest.'
+    # A first install consumes the complete shared bundle. Do not invent a user,
+    # adopt another profile, or treat a delta as a complete application.
+    $expectedUser = [string]$using:ExpectedRuntimeUser
+    if (-not $using:FullAppBundle -or $expectedUser -notmatch '^[A-Za-z][A-Za-z0-9_.-]{0,31}$' -or
+        $activeConsoleUser -ine $expectedUser -or $using:resolvedGuestProfileUser -ine $expectedUser) {
+      throw 'First install requires a full shared bundle and the verified assigned interactive guest account.'
+    }
+    $freshProfile = Join-Path $usersRoot $expectedUser
+    if (-not (Test-Path -LiteralPath $freshProfile -PathType Container)) { throw 'Assigned runtime profile is missing.' }
+    $freshRoot = Join-Path $freshProfile 'Apps\Aglit AI Prod'
+    if (Test-Path -LiteralPath $freshRoot) { throw 'Unrecognized existing app root preserved; first install refused.' }
+    New-Item -ItemType Directory -Path (Join-Path $freshRoot 'resources') -ErrorAction Stop | Out-Null
+    $runtimeAppExe = [pscustomobject]@{ FullName = (Join-Path $freshRoot 'Aglit AI.exe') }
+    $freshInstall = $true
   }
 
   $runtimeProfileRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $runtimeAppExe.FullName))
@@ -828,6 +842,7 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
 
   [ordered]@{
     guestUser = $using:resolvedGuestUser
+    freshInstall = $freshInstall
     activeConsoleUser = $activeConsoleUser
     credentialProfileRoot = $credentialProfileRoot
     runtimeUserName = $runtimeUserName
@@ -910,6 +925,7 @@ $hostUtcIsoForLaunch = [DateTime]::UtcNow.ToString('o')
 
 $guestInstallPayloadJson = [ordered]@{
   exePath = $guestAppExe
+  freshInstall = [bool]$guestState.freshInstall
   tempPath = $guestTemp
   chromeExtensionPath = $guestChromeExtensionTemp
   expectedChromeExtensionVersion = $ExpectedChromeExtensionVersion
@@ -969,6 +985,7 @@ try {
     Remove-Item -LiteralPath $payloadPath -Force -ErrorAction Stop
   }
   $exePath = [string]$payload.exePath
+  $freshInstall = $payload.freshInstall -is [bool] -and $payload.freshInstall
   $tempPath = [string]$payload.tempPath
   $chromeExtensionPath = [string]$payload.chromeExtensionPath
   $expectedChromeExtensionVersion = [string]$payload.expectedChromeExtensionVersion
@@ -1644,10 +1661,13 @@ try {
   }
   $useGenerationPromotion = $supervisorStatus.success -eq $true -and
     $supervisorStatus.supervisor.capabilities.activeWorkCutoverContinuityVersion -ge 2
-  if ($fullAppBundle -and (-not $useGenerationPromotion -or $unpackedRuntimeOnly)) {
+  if ($freshInstall -and ($useGenerationPromotion -or $supervisorStatus -or @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in @(49117,49118) }).Count -gt 0)) {
+    throw 'Fresh installation found an existing runtime or listener; refusing a cold cutover.'
+  }
+  if ($fullAppBundle -and ((-not $useGenerationPromotion -and -not $freshInstall) -or $unpackedRuntimeOnly)) {
     throw 'Full-app upgrade requires the managed generation supervisor and cannot use runtime-only mode.'
   }
-  if (-not $useGenerationPromotion -and -not $allowDisruptiveCutover) {
+  if (-not $useGenerationPromotion -and -not $allowDisruptiveCutover -and -not $freshInstall) {
     throw 'Windows requires its one-time supervisor bootstrap with native archive staging before noninterrupting updates. Serving processes were preserved.'
   }
   $cleanupObservedBefore = Get-Date
@@ -3834,6 +3854,26 @@ const path = require('path');
       Set-Content -LiteralPath $resultPath -Value $installResultJson -Encoding UTF8
       'managed-install-result-written'
       return
+    }
+
+    if ($fullAppBundle) {
+      if ($freshInstall) {
+        if (Test-Path -LiteralPath $exePath) { throw 'Fresh app executable appeared concurrently; installation refused.' }
+        & robocopy.exe $completeAppPayloadRoot $appRoot /E /XJ /R:2 /W:2 /NFL /NDL /NJH /NJS /NC /NS /XD (Join-Path $completeAppPayloadRoot 'resources') /XF 'managed-full-windows-app.json' | Out-Null
+        if ($LASTEXITCODE -gt 7) { throw 'First-install native shell copy failed.' }
+      }
+      # A cold full-bundle launch cannot silently retain an older Electron shell.
+      foreach ($file in $completeReceipt.files) {
+        if ($file.path.StartsWith('resources/', [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $native = Get-Item -LiteralPath (Join-Path $appRoot $file.path) -ErrorAction Stop
+        if ($native.Length -ne $file.size -or (Get-FileHash -LiteralPath $native.FullName -Algorithm SHA256).Hash -ine $file.sha256) {
+          throw 'Cold Windows native shell does not match the reviewed full installer.'
+        }
+      }
+      if ($freshInstall) {
+        Remove-Item -LiteralPath $completeAppPayloadRoot -Recurse -Force -ErrorAction Stop
+        $completeAppPayloadRoot = $null
+      }
     }
 
     # Validation above must finish before the first live-path mutation. Keep the
