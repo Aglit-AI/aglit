@@ -155,7 +155,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     'trap \'if test "$complete" = 0 && test -d "$stage/previous.app"; then rm -rf "$root/Aglit AI.app"; mv "$stage/previous.app" "$root/Aglit AI.app"; fi; rm -rf "$stage"; rm -f "$archive"\' EXIT',
     '/usr/bin/ditto -x -k "$archive" "$stage"',
     'bundle="$stage/Aglit AI.app"',
-    '/usr/bin/codesign --verify --deep --strict -R ' + shellQuote('anchor apple generic and certificate leaf[subject.OU] = "' + teamId + '"') + ' "$bundle"',
+    '/usr/bin/codesign --verify --deep --strict -R ' + shellQuote('=anchor apple generic and certificate leaf[subject.OU] = "' + teamId + '"') + ' "$bundle"',
     'test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$bundle/Contents/Info.plist")" = ai.aglit.desktop',
     'executable="$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$bundle/Contents/Info.plist")"',
     'case "$executable" in ""|*/*|*..*) exit 1;; esac',

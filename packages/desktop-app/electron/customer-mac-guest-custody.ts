@@ -125,7 +125,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   }
   private async verifyTart(file: string, appBundle?: string) {
     const real = await fs.promises.realpath(file);
-    const requirement = 'identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"';
+    const requirement = '=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"';
     if (appBundle) {
       await this.command('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R', requirement, appBundle]);
       await this.command('/usr/sbin/spctl', ['--assess', '--type', 'execute', appBundle]);
@@ -204,7 +204,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     if (this.installedDigest && currentDigest !== this.installedDigest) throw new Error('Installed app changed; restart setup');
     if (!force && Date.now() - this.publisherCheckedAt < 5000) return;
     await this.command('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R',
-      `anchor apple generic and certificate leaf[subject.OU] = "${team}"`, bundle]);
+      `=anchor apple generic and certificate leaf[subject.OU] = "${team}"`, bundle]);
     await this.command('/usr/sbin/spctl', ['--assess', '--type', 'execute', bundle]);
     const bundleId = await this.command('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')]);
     if (bundleId !== 'ai.aglit.desktop') throw new Error('Shared installed Aglit app required');
