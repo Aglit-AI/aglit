@@ -17,21 +17,24 @@ function assertNoPrivateAsarState(filename) {
   for (const entry of entries) {
     const normalized = entry.split(path.sep).join('/');
     const relative = normalized.startsWith('/') ? normalized.slice(1) : normalized;
+    // ASAR uses the host path separator for header lookup. Normalize only for
+    // policy matching; pass native separators back to its metadata/file API.
+    const nativeRelative = relative.split('/').join(path.sep);
     const parts = normalized.split('/').filter(Boolean).map(part => part.toLowerCase());
     const leaf = parts.at(-1) || '';
     if (parts.some(part => forbidden.has(part) || part === '.env' || part.startsWith('.env.')) ||
         /\.(pfx|p12|keychain|keychain-db)$/.test(leaf)) {
       throw new Error('Private credential state in shared release ASAR; contents withheld');
     }
-    if (['cookies', 'login data'].includes(leaf) && Number.isInteger(asar.statFile(filename, relative).size)) {
+    if (['cookies', 'login data'].includes(leaf) && Number.isInteger(asar.statFile(filename, nativeRelative).size)) {
       throw new Error('Browser credential state in shared release ASAR; contents withheld');
     }
     if (/\.(pem|key)$/.test(leaf)) {
-      const metadata = asar.statFile(filename, relative);
+      const metadata = asar.statFile(filename, nativeRelative);
       if (metadata.link || !Number.isInteger(metadata.size) || metadata.size > 1024 * 1024) {
         throw new Error('Invalid or unbounded key resource in shared release ASAR');
       }
-      if (/-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/.test(asar.extractFile(filename, relative).toString('utf8'))) {
+      if (/-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/.test(asar.extractFile(filename, nativeRelative).toString('utf8'))) {
         throw new Error('Private key in shared release ASAR; contents withheld');
       }
     }
