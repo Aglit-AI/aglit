@@ -8,6 +8,7 @@ import {
   assertFreshCustomerProfileEnvironment,
   configureCustomerHostProfile,
   isCustomerHostPackage,
+  isPrivateCustomerProfile,
 } from './customer-host-package';
 import {
   LocalMacGuestController,
@@ -548,8 +549,19 @@ let startupProfilePrepared = false;
 
 function prepareStartupProfile(): void {
   if (startupProfilePrepared) return;
-  startupProfilePrepared = true;
+  if (isCustomerHostPackage({
+    packaged: Boolean(process.versions.electron) && !process.defaultApp,
+    platform: process.platform,
+    resourcesPath: process.resourcesPath,
+  })) {
+    // Recursive creation of logs would otherwise create the profile as 0755,
+    // before configureCustomerHostProfile can establish its private directory.
+    const profile = path.dirname(path.dirname(STARTUP_PROFILE_PATH));
+    fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
+    if (!isPrivateCustomerProfile(profile)) return;
+  }
   fs.mkdirSync(path.dirname(STARTUP_PROFILE_PATH), { recursive: true });
+  startupProfilePrepared = true;
   try {
     const stats = fs.statSync(STARTUP_PROFILE_PATH);
     if (stats.size < STARTUP_PROFILE_MAX_BYTES) return;
@@ -1840,7 +1852,9 @@ try {
   if (process.platform === 'darwin') {
     const isDevMode = isDevModeEarly();
     const logOrgDir = isDevMode ? '@aglit-ai-dev' : '@aglit-ai';
-    const logDir = path.join(os.homedir(), 'Library', 'Logs', logOrgDir, 'desktop-app');
+    const logDir = isCustomerVmOnlyHost()
+      ? path.join(app.getPath('userData'), 'logs')
+      : path.join(os.homedir(), 'Library', 'Logs', logOrgDir, 'desktop-app');
     try {
       fs.mkdirSync(logDir, { recursive: true });
       log.transports.file.resolvePath = () => path.join(logDir, 'main.log');
@@ -9324,7 +9338,14 @@ async function initializeServices() {
         const indexPath = path.join(distDir, 'index.html');
         if (fs.existsSync(indexPath)) {
           console.log(`📄 [SPA] Serving index.html for client route: ${req.path}`);
-          res.sendFile(indexPath);
+          if (isCustomerVmOnlyHost()) {
+            // Vite's relative asset URLs need an origin root for nested setup/auth
+            // pages; /setup/assets is intentionally outside the host allowlist.
+            const html = fs.readFileSync(indexPath, 'utf8');
+            res.type('html').send(html.replace(/<head(?:\s[^>]*)?>/i, '$&<base href="/">'));
+          } else {
+            res.sendFile(indexPath);
+          }
         } else {
           next();
         }

@@ -47,6 +47,38 @@ creation and guest OAuth sign-in remain visible first-run steps; no managed prof
 credential may supply them. The earlier fresh-owner gate below describes the reviewed
 base revision, not proof that this candidate has been accepted.
 
+### SSH installation check on Miki — October 12, 2026
+
+The private 5.0.84 DMG at source `21f5137ad90ada519adaa5eaf749112a0339bb0d`
+was signed, notarized and admitted on Agle, then transferred to Miki's original
+physical host over the private network. Its 1,104,594,869 bytes matched SHA-256
+`cc1699866e7fd631cd6916129bccf30ef96d75f1ae236d2c4220b378f7c8a83d`.
+Read-only DMG mounting, app copying, deep strict signature verification and
+Gatekeeper notarized Developer ID admission passed. The installed bundle is
+`ai.aglit.desktop`, version 5.0.84; bundled Codex returned `codex-cli 0.159.2`.
+Screen Sharing was not required or enabled for this check.
+
+Fresh startup failed. Early startup profiling recursively created the customer
+profile with mode 0755 before native composition, which correctly requires 0700.
+A bounded localhost debugger captured `Customer profile initialization denied`.
+After tightening only this validation-created, owner-matching profile, native
+startup and `/health` succeeded. The setup HTML then exposed another failure:
+Vite's relative assets resolved under `/setup/assets` and received 403. Probing
+the actual same-origin `/assets` URLs returned 200 for all three selected assets.
+The native window loaded its HTML, and `/chat`, `/terminal/sessions` and
+`/tools/execute` all remained denied with `customer_host_vm_only`.
+
+Source now creates the customer profile privately before profiling, keeps customer
+disk logs in that profile, and supplies an origin-root HTML base on customer SPA
+pages. Targeted TypeScript syntax transpilation passed on the trusted builder.
+The installed source-21 artifact does **not** contain these corrections: the
+diagnostic profile repair and root-asset probe are not fresh-install acceptance.
+Rebuild, sign, notarize and repeat installation with a new empty profile before
+accepting the corrected package. Owner login, VM creation, provider enrollment,
+real model/computer actions and the requested visible recording remain unverified.
+The validation app, debugger and one-use transfer server were stopped; no public
+download feed was published.
+
 ## Production app handoff
 
 ### Fresh-owner release gate — October 12, 2026
