@@ -195,15 +195,16 @@ async function execute(job){
    return;
   }
   if(['build','canary','promote'].includes(job.action)){
-   // Run the existing guarded collector before the worktree disk-headroom gate.
+   // Run guarded cleanup once for both builds and artifact-only deployments.
+   // Collection precedes the worktree disk-headroom gate and archive dispatch.
    // Heavy lease + deploy lock protect active source caches, generations and owners.
-   if(job.action==='build'){
+   {
     await authorize();
     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-cleanup-'+job.id,'--wait-ms','240000','--',process.execPath,'packages/desktop-app/scripts/deploy.js','--cleanup-only'],{env:{AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo}});
    }
    const c=await candidate(job);await authorize();
    const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-unpacked-runtime-only','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy'];
-   const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,...(job.action==='build'?{AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1'}:{})};
+   const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1'};
    if(job.action==='build'){
     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-dependencies-'+job.id,'--wait-ms','7200000','--','pnpm','install','--filter','@aglit-ai/desktop-app...','--frozen-lockfile','--ignore-scripts'],{cwd:c.source,env});
     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-build-'+job.id,'--wait-ms','7200000','--',process.execPath,...args,'--build-only',...job.deviceIds.flatMap(id=>['--managed-device',id])],{cwd:c.source,env});
