@@ -3779,7 +3779,7 @@ const path = require('path');
   Add-GuestTiming -Name 'repair-runtime-packages-from-peer-install' -StartedAt $guestStepStartedAt -Details "applied=$peerRuntimeRepairApplied"
 
   $guestStepStartedAt = Get-Date
-  Copy-WindowsElectronRuntimePackagesToRootNodeModules
+  if (-not $fullAppBundle) { Copy-WindowsElectronRuntimePackagesToRootNodeModules }
   Ensure-WindowsElectronRuntimeNodeModules -NodeModulesRoot (Join-Path $appRuntimeRoot 'node_modules') -Context 'app.asar.unpacked root after runtime package mirror'
   Add-GuestTiming -Name 'mirror-windows-runtime-packages-to-root' -StartedAt $guestStepStartedAt
 
