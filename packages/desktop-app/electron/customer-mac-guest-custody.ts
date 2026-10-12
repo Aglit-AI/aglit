@@ -350,8 +350,8 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     if (!saved || !sameIdentity(saved.owner, owner) || saved.hostEnrollmentId !== host)
       throw new Error('Complete your original VM enrollment before activation');
     if (sameOwner(saved.owner, owner) && Date.now() < saved.expiresAt) return;
-    if (this.busy) throw new Error('VM setup is busy');
     const current = await this.deps.storage.get<unknown>(namespace, 'current');
+    if (this.busy) throw new Error('VM setup is busy');
     this.busy = true;
     try {
       await this.verifyEnrollmentProvenance(saved);
@@ -386,7 +386,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   }
   async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean }> {
     const owner = await this.owner();
-    if (this.busy && this.progress) return { state: 'creating', ...this.progress };
+    if (this.busy && this.activeScope && this.progress) return { state: 'creating', ...this.progress };
     const saved = await this.deps.storage.get<unknown>(namespace, 'current');
     if (!saved) return { state: 'new' };
     const vmId = await this.currentVm();
