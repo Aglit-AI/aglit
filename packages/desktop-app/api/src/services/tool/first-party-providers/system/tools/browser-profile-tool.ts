@@ -1,7 +1,7 @@
 import { CallToolResult, ExtendedJSONSchema, DEFAULT_BROWSER_PROFILE_IDS } from '@aglit-ai/types';
 import { container } from 'tsyringe';
-import { AgentManagementService } from '../../../agent/agent-management-service';
-import { CodexBrowserRegistryService } from '../../../core/browser/codex-browser-registry-service';
+import { AgentManagementService } from '../../../../agent/agent-management-service';
+import { CodexBrowserRegistryService } from '../../../../core/browser/codex-browser-registry-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
