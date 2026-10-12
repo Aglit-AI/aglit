@@ -50,8 +50,10 @@ export function LocalEmployeeSetupPage({ ownerEmail }: { ownerEmail: string }) {
   return (
     <>
       <div className="mx-auto max-w-3xl px-4 pt-8 text-sm">
-        {(['existing-login', 'new-login'] as const).map(source => (
-        <button key={source} type="button" disabled={busy || !authorized || !bridge}
+        {([{ provider: 'codex', source: 'existing-login', label: 'Use existing Codex login' },
+          { provider: 'codex', source: 'new-login', label: 'Sign in to Codex' },
+          { provider: 'claude', source: 'existing-login', label: 'Use existing Claude Code login' }] as const).map(({ provider, source, label }) => (
+        <button key={provider + source} type="button" disabled={busy || !authorized || !bridge}
           className="mr-3 rounded-lg border border-neutral-300 px-4 py-2 disabled:opacity-50"
           onClick={async () => {
             if (!bridge || busy || !authorized) return;
@@ -59,19 +61,19 @@ export function LocalEmployeeSetupPage({ ownerEmail }: { ownerEmail: string }) {
             setBusy(true);
             setError(null);
             try {
-              await bridge.connectProvider({ provider: 'codex', source });
+              await bridge.connectProvider({ provider, source });
               const result = await bridge.getState();
               if (generation.current !== current) return;
               if (result.ownerEmail.toLowerCase() !== ownerEmail.toLowerCase()) throw new Error('Owner changed');
               setState(result);
               setStatus('Model account connected. Choose the account below and save your configuration.');
             } catch {
-              if (generation.current === current) setError(source === 'existing-login' ? 'No reusable Codex login was found in the standard local file, or import was cancelled. Use Sign in to Codex instead.' : 'The model account could not be connected. Complete sign-in and try again.');
+              if (generation.current === current) setError(source === 'existing-login' ? 'No reusable login was found in the standard local credential file, or import was cancelled. Approve Claude Code Keychain access if prompted. Custom folders and Codex Keychain imports are not supported yet.' : 'The model account could not be connected. Complete sign-in and try again.');
             } finally {
               setBusy(false);
             }
           }}>
-          {busy ? 'Please wait…' : source === 'existing-login' ? 'Use existing Codex login' : 'Sign in to Codex'}
+          {busy ? 'Please wait…' : label}
         </button>
         ))}
         <button type="button" disabled={busy || !authorized || typeof bridge?.openDevices !== 'function'}
@@ -98,6 +100,7 @@ export function LocalEmployeeSetupPage({ ownerEmail }: { ownerEmail: string }) {
         ownerEmail={ownerEmail}
         providerOptions={[
           { value: 'codex', label: 'Codex', models: PROVIDER_MODELS.codex.map(model => model.id) },
+          { value: 'claude', label: 'Claude Code', models: PROVIDER_MODELS.claude.map(model => model.id) },
         ]}
         configurationAvailable={authorized && Boolean(state?.configurationAvailable) && !busy}
         availableProviderAccounts={authorized ? state?.accounts ?? [] : []}
@@ -108,7 +111,7 @@ export function LocalEmployeeSetupPage({ ownerEmail }: { ownerEmail: string }) {
         submitting={busy}
         onSubmit={async draft => {
           if (!bridge || !authorized || !state?.configurationAvailable || busy) throw new Error('Local configuration is unavailable.');
-          if (draft.provider !== 'codex' || draft.providerAccountIds.length !== 1) throw new Error('Choose one connected Codex account for this VM.');
+          if (!['codex', 'claude'].includes(draft.provider) || draft.providerAccountIds.length !== 1) throw new Error('Choose one connected account for this VM.');
           if (draft.executionTarget !== 'vm') throw new Error('This setup supports a virtual machine only.');
           const input = mapUnmanagedDraftToLocalGuestInput(draft);
           const current = generation.current;

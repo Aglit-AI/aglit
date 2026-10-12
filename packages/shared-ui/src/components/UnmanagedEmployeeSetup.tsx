@@ -4,7 +4,7 @@ import { DEFAULT_AGLIT_MODEL, PROVIDER_MODELS, type Provider } from '@aglit-ai/t
 
 export type UnmanagedProviderAccount = {
   id: string;
-  provider: 'codex' | 'grok';
+  provider: 'codex' | 'grok' | 'claude';
   models: string[];
   label: string;
   ownerEmail: string;

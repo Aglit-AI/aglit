@@ -386,7 +386,7 @@ components:
           format: uuid
         provider:
           type: string
-          enum: [codex, grok]
+          enum: [codex, grok, claude]
         models:
           type: array
           items:
@@ -418,7 +418,7 @@ components:
       properties:
         provider:
           type: string
-          enum: [codex, grok]
+          enum: [codex, grok, claude]
         loginSessionId:
           type: string
           format: uuid

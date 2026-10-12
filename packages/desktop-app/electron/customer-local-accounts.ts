@@ -7,7 +7,7 @@ import type { FileStorageManager } from '../api/src/services/core/file-storage-m
 import { createLocalModelAccountsRouter, LocalProviderLoginOwnershipError, publicLocalModelAccountReference } from '../api/src/routers/local-model-accounts-router';
 import { LocalAccountKeyStore } from './local-account-key-store';
 import { LocalProviderLoginCustody } from './local-provider-login-custody';
-import { loginCustomerCodex, importExistingCustomerCodex, type CustomerCodexCommand } from './customer-codex-login';
+import { loginCustomerCodex, importExistingCustomerCodex, importExistingCustomerClaude, type CustomerCodexCommand } from './customer-codex-login';
 import { readCustomerHostOwner } from '../api/src/services/user/customer-host-owner';
 import type { CustomerHostPrincipal } from '../api/src/services/user/customer-host-session-service';
 
@@ -34,6 +34,7 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
       const nextVault = new LocalAccountVault(path.join(root, 'accounts'), key, {
         codex: PROVIDER_MODELS.codex.map(model => model.id),
         grok: PROVIDER_MODELS.grok.map(model => model.id),
+        claude: PROVIDER_MODELS.claude.map(model => model.id),
       });
       const nextLogins = new LocalProviderLoginCustody(keyStore, LocalProviderLoginOwnershipError);
       vault = nextVault;
@@ -57,23 +58,25 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
     router,
     list: (ownerId: string) => ensure().vault.list(ownerId).map(publicLocalModelAccountReference),
     // Native inference composition only. Never mount these adapters on IPC or HTTP.
-    credential: (ownerId: string, accountId: string) => ensure().vault.credential(ownerId, accountId, 'codex'),
+    credential: (ownerId: string, accountId: string, provider: 'codex' | 'claude' = 'codex') => ensure().vault.credential(ownerId, accountId, provider),
     rotateCredential: (ownerId: string, accountId: string, credential: Buffer) =>
       ensure().vault.rotate(ownerId, accountId, 'codex', credential),
     // Main-process caller must authenticate its owned first-party setup window and
     // resolve this principal from OAuth storage; renderer-supplied principals are forbidden.
-    enrollCodex: async (principal: CustomerHostPrincipal, command: CustomerCodexCommand, signal: AbortSignal,
-      source: 'new-login' | 'existing-login' = 'new-login') => {
+    enrollProvider: async (principal: CustomerHostPrincipal, command: CustomerCodexCommand, signal: AbortSignal, assertSetupWindow: () => Promise<void>,
+      source: 'new-login' | 'existing-login' = 'new-login', provider: 'codex' | 'claude' = 'codex') => {
+      if (provider === 'claude' && source !== 'existing-login') throw new Error('Import your existing Claude Code login');
       const owner = Object.freeze({ ...principal });
       const assertOwner = async () => {
         assertRuntime();
         if (closed || signal.aborted) throw new Error('Provider login cancelled');
+        await assertSetupWindow();
         return readCustomerHostOwner(storageManager, owner);
       };
       await assertOwner();
       const protectedAccounts = ensure();
       if (activeLogin) throw new Error('A provider login is already running');
-      const login = protectedAccounts.logins.begin(owner.ownerId, 'codex');
+      const login = protectedAccounts.logins.begin(owner.ownerId, provider);
       const controller = new AbortController();
       activeLogin = controller;
       const abort = () => controller.abort();
@@ -81,7 +84,9 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
       if (signal.aborted) abort();
       let credential: Buffer | undefined;
       try {
-        credential = source === 'existing-login' ? await importExistingCustomerCodex({
+        credential = provider === 'claude' ? await importExistingCustomerClaude({
+          home: app.getPath('home'), assertOwner, signal: controller.signal,
+        }) : source === 'existing-login' ? await importExistingCustomerCodex({
           home: app.getPath('home'), assertOwner, signal: controller.signal,
         }) : await loginCustomerCodex({
           root: path.join(app.getPath('userData'), 'protected-local-accounts'),
@@ -89,10 +94,10 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
         });
         await assertOwner();
         login.complete(credential);
-        credential = await protectedAccounts.logins.consume(owner.ownerId, 'codex', login.loginSessionId);
+        credential = await protectedAccounts.logins.consume(owner.ownerId, provider, login.loginSessionId);
         await assertOwner();
         if (controller.signal.aborted) throw new Error('Provider login cancelled');
-        return publicLocalModelAccountReference(protectedAccounts.vault.enroll(owner.ownerId, 'codex', credential));
+        return publicLocalModelAccountReference(protectedAccounts.vault.enroll(owner.ownerId, provider, credential));
       } catch {
         throw new Error('Provider login unavailable or cancelled');
       } finally {

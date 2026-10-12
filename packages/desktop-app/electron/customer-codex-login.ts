@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { spawn } from 'node:child_process';
 
 export type CustomerCodexCommand = { command: string; args: readonly string[] };
@@ -14,8 +15,8 @@ function assertChatGPTCredential(credential: Buffer): void {
 }
 
 /** Only called after native user consent. Fixed path; no renderer paths or keychain enumeration. */
-export async function importExistingCustomerCodex(options: {
-  home: string; assertOwner: () => Promise<unknown>; signal: AbortSignal;
+async function importExistingProviderFile(options: {
+  home: string; provider: 'codex' | 'claude'; assertOwner: () => Promise<unknown>; signal: AbortSignal;
 }): Promise<Buffer> {
   let credential: Buffer | undefined;
   let handle: number | undefined;
@@ -24,16 +25,16 @@ export async function importExistingCustomerCodex(options: {
     if (process.platform !== 'darwin' || options.signal.aborted || !path.isAbsolute(options.home))
       throw new Error('Provider login unavailable');
     const home = fs.realpathSync(options.home);
-    const directory = path.join(home, '.codex');
+    const directory = path.join(home, options.provider === 'codex' ? '.codex' : '.claude');
     const directoryStat = fs.lstatSync(directory);
     if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink() ||
         directoryStat.uid !== process.getuid?.() || (directoryStat.mode & 0o022) !== 0 ||
         fs.realpathSync(directory) !== directory)
       throw new Error('Provider login unavailable');
-    handle = fs.openSync(path.join(directory, 'auth.json'), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    handle = fs.openSync(path.join(directory, options.provider === 'codex' ? 'auth.json' : '.credentials.json'), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     const stat = fs.fstatSync(handle);
     if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.nlink !== 1 ||
-        (stat.mode & 0o077) !== 0 || stat.size < 1 || stat.size > 1024 * 1024)
+        (stat.mode & 0o077) !== 0 || stat.size < 1 || stat.size > (options.provider === 'claude' ? 65536 : 1024 * 1024))
       throw new Error('Provider login unavailable');
     credential = Buffer.alloc(stat.size);
     let offset = 0;
@@ -46,14 +47,107 @@ export async function importExistingCustomerCodex(options: {
     if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs ||
         fs.realpathSync(directory) !== directory)
       throw new Error('Provider login unavailable');
-    assertChatGPTCredential(credential);
+    if (options.provider === 'codex') assertChatGPTCredential(credential);
+    else assertClaudeCredential(credential);
     await options.assertOwner();
     if (options.signal.aborted) throw new Error('Provider login cancelled');
     return credential;
   } catch {
     credential?.fill(0);
-    throw new Error('Existing Codex login unavailable; use a new sign-in');
+    throw new Error('Existing provider login unavailable');
   } finally { if (handle !== undefined) fs.closeSync(handle); }
+}
+
+
+function assertClaudeCredential(credential: Buffer): void {
+  if (credential.length > 65536) throw new Error('Provider login unavailable');
+  const parsed = JSON.parse(credential.toString('utf8'));
+  const oauth = parsed?.claudeAiOauth;
+  if (!oauth || typeof oauth.accessToken !== 'string' || !oauth.accessToken ||
+      typeof oauth.refreshToken !== 'string' || !oauth.refreshToken ||
+      !Number.isFinite(oauth.expiresAt) || !Array.isArray(oauth.scopes) ||
+      oauth.scopes.length > 32 || !oauth.scopes.every((scope: unknown) => typeof scope === 'string' && scope.length < 256) ||
+      parsed.apiKey || parsed.primaryApiKey || parsed.ANTHROPIC_API_KEY)
+    throw new Error('Provider login unavailable');
+}
+
+export const importExistingCustomerCodex = (options: {
+  home: string; assertOwner: () => Promise<unknown>; signal: AbortSignal;
+}) => importExistingProviderFile({ ...options, provider: 'codex' });
+
+/** Exact default Claude Code item only. No enumeration, shell or diagnostic output. */
+async function readDefaultClaudeKeychain(options: {
+  home: string; assertOwner: () => Promise<unknown>; signal: AbortSignal;
+}): Promise<Buffer | null> {
+  await options.assertOwner();
+  if (process.platform !== 'darwin' || !path.isAbsolute(options.home) || options.signal.aborted)
+    throw new Error('Provider login unavailable');
+  const lifetime = new AbortController();
+  const abort = () => lifetime.abort();
+  options.signal.addEventListener('abort', abort, { once: true });
+  if (options.signal.aborted) abort();
+  let checking = false;
+  const ownerTimer = setInterval(() => {
+    if (checking) return;
+    checking = true;
+    void options.assertOwner().catch(abort).finally(() => { checking = false; });
+  }, 1000);
+  const timeout = setTimeout(abort, 60000);
+  const chunks: Buffer[] = [];
+  try {
+    const credential = await new Promise<Buffer | null>((resolve, reject) => {
+      const child = spawn('/usr/bin/security', ['find-generic-password', '-s', 'Claude Code-credentials',
+        '-a', os.userInfo().username, '-w'], {
+        shell: false, stdio: ['ignore', 'pipe', 'ignore'], signal: lifetime.signal,
+        env: { HOME: options.home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8' },
+      });
+      let size = 0; let failed = false;
+      let kill: ReturnType<typeof setTimeout> | undefined;
+      const stop = () => { kill = setTimeout(() => child.kill('SIGKILL'), 2000); };
+      lifetime.signal.addEventListener('abort', stop, { once: true });
+      child.stdout.on('data', bytes => {
+        size += bytes.length;
+        if (size > 65536) { bytes.fill(0); failed = true; lifetime.abort(); }
+        else chunks.push(bytes);
+      });
+      child.on('error', () => { failed = true; });
+      child.once('close', code => {
+        lifetime.signal.removeEventListener('abort', stop);
+        if (kill) clearTimeout(kill);
+        if (failed || lifetime.signal.aborted) reject(new Error('Provider login unavailable'));
+        else if (code === 44) resolve(null); // Exact item absent; file fallback is permitted.
+        else if (code !== 0 || !size) reject(new Error('Provider login unavailable'));
+        else resolve(Buffer.concat(chunks));
+      });
+    });
+    try {
+      await options.assertOwner();
+      if (lifetime.signal.aborted) throw new Error('Provider login cancelled');
+      if (credential) assertClaudeCredential(credential);
+      return credential;
+    } catch { credential?.fill(0); throw new Error('Provider login unavailable'); }
+  } finally {
+    clearTimeout(timeout); clearInterval(ownerTimer);
+    options.signal.removeEventListener('abort', abort);
+    for (const chunk of chunks) chunk.fill(0);
+  }
+}
+
+export async function importExistingCustomerClaude(options: {
+  home: string; assertOwner: () => Promise<unknown>; signal: AbortSignal;
+}): Promise<Buffer> {
+  const original = await readDefaultClaudeKeychain(options) ??
+    await importExistingProviderFile({ ...options, provider: 'claude' });
+  try {
+    const oauth = JSON.parse(original.toString('utf8')).claudeAiOauth;
+    // Copy only the Claude Code OAuth record, excluding other saved account data.
+    return Buffer.from(JSON.stringify({ claudeAiOauth: {
+      accessToken: oauth.accessToken, refreshToken: oauth.refreshToken,
+      expiresAt: oauth.expiresAt, scopes: oauth.scopes,
+      ...(typeof oauth.subscriptionType === 'string' ? { subscriptionType: oauth.subscriptionType } : {}),
+      ...(typeof oauth.rateLimitTier === 'string' ? { rateLimitTier: oauth.rateLimitTier } : {}),
+    } }));
+  } finally { original.fill(0); }
 }
 
 /** Trusted native driver only. No CLI output, credential paths or tokens cross IPC. */

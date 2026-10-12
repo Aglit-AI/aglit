@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync, closeSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
-export type LocalAccountProvider = 'codex' | 'grok';
+export type LocalAccountProvider = 'codex' | 'grok' | 'claude';
 
 export type LocalAccountReference = {
   id: string;
@@ -21,7 +21,7 @@ type SealedAccount = LocalAccountReference & {
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
 
 const isProvider = (value: unknown): value is LocalAccountProvider =>
-  value === 'codex' || value === 'grok';
+  value === 'codex' || value === 'grok' || value === 'claude';
 
 export class LocalAccountVault {
   constructor(

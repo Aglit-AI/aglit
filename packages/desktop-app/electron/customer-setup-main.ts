@@ -11,6 +11,7 @@ import { isCustomerHostRuntime } from './customer-host-session';
 import { CustomerMacGuestCustody } from './customer-mac-guest-custody';
 import { NativeCustomerMacGuestAuthority } from './customer-mac-guest-authority';
 import type { LocalMacGuestOptions, LocalMacGuestStatus } from './local-mac-guest';
+import { startCustomerGuestClaude } from './customer-guest-claude';
 import { startCustomerGuestModelTransport } from './customer-guest-model-transport';
 import { readCustomerFleetPublicKeys } from './customer-fleet-public-keys';
 
@@ -19,7 +20,7 @@ import { readCustomerFleetPublicKeys } from './customer-fleet-public-keys';
 export const customerSetupRequestSchema = {
   actions: ['state', 'save', 'connect-provider', 'create-vm', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices'] as const,
   fields: ['action', 'input'] as const,
-  provider: 'codex' as const,
+  providers: ['codex', 'claude'] as const,
   connectionSources: ['new-login', 'existing-login'] as const,
 };
 
@@ -63,8 +64,17 @@ export function mountCustomerSetup(deps: {
       if (current.ownerId !== enrollment.owner.ownerId || current.oauthSessionId !== enrollment.owner.oauthSessionId)
         throw new Error('Customer VM owner changed');
       const setup = await readLocalGuestSetup(deps.storage, current.ownerId);
-      if (!setup || setup.provider !== 'codex' || setup.providerAccountIds.length !== 1)
-        throw new Error('Select one connected Codex account for this VM');
+      if (!setup || !['codex', 'claude'].includes(setup.provider) || setup.providerAccountIds.length !== 1)
+        throw new Error('Select one connected account for this VM');
+      if (setup.provider === 'claude') return startCustomerGuestClaude({
+        sshArgs, destination, enrollmentVMId: enrollment.options.vmId, signal,
+        assertLive: () => custody.assertLive(enrollment),
+        assertOwner: () => readCustomerHostOwner(deps.storage, current),
+        ownerId: current.ownerId, ownerEmail: current.ownerEmail,
+        employeeName: setup.employeeName, systemPrompt: setup.systemPrompt, model: setup.model,
+        selectedAccountId: setup.providerAccountIds[0],
+        credential: () => deps.accounts.credential(current.ownerId, setup.providerAccountIds[0], 'claude'),
+      });
       const node = path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node');
       const launcher = path.join(process.resourcesPath, 'app.asar', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
       const command = resolveCodexNativeCommand(node, [launcher], { PATH: '/usr/bin:/bin' });
@@ -137,44 +147,49 @@ export function mountCustomerSetup(deps: {
           (Array.isArray(input.skillIds) && input.skillIds.length) ||
           (Array.isArray(input.requestedSharedFolders) && input.requestedSharedFolders.length))
         throw new Error('Choose a virtual machine; skill imports and shared folders are not available yet');
-      if (input.provider !== 'codex' || !Array.isArray(input.providerAccountIds) ||
+      if (!['codex', 'claude'].includes(input.provider as string) || !Array.isArray(input.providerAccountIds) ||
           input.providerAccountIds.length !== 1)
-        throw new Error('Choose Codex and exactly one connected account for this VM');
+        throw new Error('Choose a provider and exactly one connected account for this VM');
       return saveLocalGuestSetup(deps.storage, scope.ownerId, scope.ownerEmail, input, {
         accounts: id => deps.accounts.list(id), assertOwner,
       });
     }
     if (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
         Object.keys(fields.input).some(key => !['provider', 'source'].includes(key)) ||
-        (fields.input as Record<string, unknown>).provider !== customerSetupRequestSchema.provider ||
+        !customerSetupRequestSchema.providers.includes((fields.input as { provider: 'codex' | 'claude' }).provider) ||
         !customerSetupRequestSchema.connectionSources.includes(
           ((fields.input as Record<string, unknown>).source === undefined ? 'new-login' : (fields.input as Record<string, unknown>).source) as 'new-login' | 'existing-login'))
       throw new Error('Unsupported provider connection');
     const source = (fields.input as { source?: 'new-login' | 'existing-login' }).source ?? 'new-login';
+    const provider = (fields.input as { provider: 'codex' | 'claude' }).provider;
+    if (provider === 'claude' && source !== 'existing-login') throw new Error('Import an existing Claude Code login');
     if (source === 'existing-login') {
       const approval = await dialog.showMessageBox(window, {
-        type: 'question', title: 'Use your existing Codex login?',
-        message: 'Allow Aglit to reuse the Codex login saved on this Mac?',
-        detail: 'Aglit will read only ~/.codex/auth.json and store an encrypted copy for your signed-in Aglit account. Your VM will use this account for model requests. The original file will not be changed. If Codex stores your login in Keychain or a custom folder, use a new sign-in instead.',
+        type: 'question', title: provider === 'claude' ? 'Use your existing Claude Code login?' : 'Use your existing Codex login?',
+        message: `Allow Aglit to reuse the ${provider === 'claude' ? 'Claude Code' : 'Codex'} login saved on this Mac?`,
+        detail: provider === 'claude' ? 'Aglit will read only the standard Claude Code login from your Keychain (macOS may ask you to approve access), or ~/.claude/.credentials.json if that item is absent, store an encrypted OAuth copy for your signed-in account, and send it over the enrolled private connection to Claude Code inside your VM after its owner signs in. The original file is not changed. Custom-folder logins are not supported yet. Independent login refresh may require signing in again.' : 'Aglit will read only ~/.codex/auth.json and store an encrypted copy for your signed-in Aglit account. Your VM will use this account for model requests. The original file will not be changed. If Codex stores your login in Keychain or a custom folder, use a new sign-in instead.',
         buttons: ['Cancel', 'Use existing login'], defaultId: 0, cancelId: 0, noLink: true,
       });
       await assertOwner();
       if (approval.response !== 1) throw new Error('Provider connection cancelled');
     }
-    const resources = process.resourcesPath;
-    const command = resolveCodexNativeCommand(
-      path.join(resources, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node'),
-      [path.join(resources, 'app.asar', 'node_modules', '@openai', 'codex', 'bin', 'codex.js')],
-      { PATH: '/usr/bin:/bin' },
-    );
-    if (command.command === path.join(resources, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node') || command.args.length)
-      throw new Error('Reviewed native Codex executable unavailable');
+    let command: { command: string; args: readonly string[] } = { command: '', args: [] };
+    if (provider === 'codex') {
+      const resources = process.resourcesPath;
+      command = resolveCodexNativeCommand(
+        path.join(resources, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node'),
+        [path.join(resources, 'app.asar', 'node_modules', '@openai', 'codex', 'bin', 'codex.js')],
+        { PATH: '/usr/bin:/bin' },
+      );
+      if (command.command === path.join(resources, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node') || command.args.length)
+        throw new Error('Reviewed native Codex executable unavailable');
+    }
     const controller = new AbortController();
     active.add(controller);
     const abort = () => controller.abort();
     window.webContents.once('destroyed', abort);
     try {
-      const account = await deps.accounts.enrollCodex(scope, { command: command.command, args: command.args }, controller.signal, source);
+      const account = await deps.accounts.enrollProvider(scope, { command: command.command, args: command.args }, controller.signal, assertOwner, source, provider);
       await assertOwner();
       return account;
     } finally {

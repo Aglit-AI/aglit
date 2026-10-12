@@ -657,3 +657,29 @@ Targeted compilation passed all four changed TypeScript modules. YAML parsing co
 PathManager had treated customer physical hosts as ordinary user runtimes, allowing provider directory resolution and the legacy fixed-file account seeder outside the explicit native consent flow. Customer VM-only host mode now forces runtime-only provider homes alongside managed/guest isolation, and the legacy seeder independently returns before any filesystem access in that mode. Owner-authorized native Codex enrollment remains separate. Legacy seed buffers are cleared in finally on both successful and failed imports. Both changed TypeScript modules passed targeted compilation. This guard must be included in the next signed artifact and exercised in fresh-launch acceptance before account-reuse readiness.
 
 A bounded metadata-only check on Miki inspected only claude/.credentials.json, .gemini/oauth_creds.json and grok-home/auth.json beneath the owned Aglit Customer Host validation profile. All three were absent. No contents or employee profile were opened. This establishes that these imports did not leave credential files in the checked profile; it does not establish that no read was ever attempted. Earlier broad statements that no employee credential was read should be interpreted as no explicit credential inspection/borrowing performed by the validation operator, not a proven runtime-wide nonaccess claim.
+
+
+### Claude Code customer enrollment and activation implementation
+
+Customer setup now offers Use existing Claude Code login and a Claude Code model choice. The canonical setup/account schemas admit Claude; owner-bound sealed login custody, encrypted vault storage, native public account references and shared UI support the same provider. The native account driver reads only the exact standard Claude Code Keychain service for the current OS user, asynchronously with a 60-second bound and owner/cancellation checks, or the private standard .claude/.credentials.json file when that exact Keychain item is absent. A denied/cancelled Keychain read does not fall back to a file. It validates subscription OAuth and copies only the claudeAiOauth record; no histories, settings or API keys are copied, and no raw credentials return through IPC or diagnostic output. Custom directories are not implemented. The original login remains unchanged, so concurrent refresh custody still requires acceptance.
+
+Claude activation bypasses the host inference proxy. Both harnesses share the same private guest SDK owner-login proof and one-use configuration grant. Only after the guest proves the original customer owner does native Claude activation send the selected encrypted-vault credential over pinned SSH stdin into the private guest profile. The guest checks private ownership, canonical root, unlinked files and an account/owner/VM receipt. A bounded seeding receipt supports retry after an interrupted first seed; unknown existing credentials and different account associations fail closed. Ready credentials for the same association are preserved so the CLI can retain its guest-side refresh. The guest configuration selects the existing Claude Code adapter. Credentials persist inside the owner VM for its CLI; closing native setup revokes setup operations and stops exact owned SSH children, not the customer's guest credential file.
+
+```mermaid
+sequenceDiagram
+  actor Owner
+  participant Setup as Native customer setup
+  participant Vault as Encrypted owner vault
+  participant Guest as Enrolled VM
+  participant CLI as Claude Code in VM
+  Owner->>Setup: Approve existing Claude login import
+  Setup->>Vault: Seal validated OAuth only
+  Owner->>Setup: Activate assigned local VM
+  Setup->>Guest: Verify publisher, SSH trust and enrollment
+  Guest->>Setup: SDK-authorized real owner and one-use grant
+  Setup->>Guest: Selected OAuth over private SSH stdin
+  Setup->>Guest: Configure Claude provider/model
+  Guest->>CLI: Run approved agent tasks with its own harness
+```
+
+All changed TypeScript/TSX modules and schemas passed targeted compilation/parsing; the embedded guest bootstrap also passed JavaScript syntax compilation. No real Keychain, provider credential or model request was accessed for these checks. Native consent UI, standard Keychain naming against the bundled CLI, subscription refresh, guest credentials, real Claude model/tool execution, full production compilation, signed packaging and device acceptance remain unverified. The shared guest-owner routine was extracted from the existing Codex transport; its runtime regression must be checked along with Claude. Official credential-storage context: https://code.claude.com/docs/en/authentication .
