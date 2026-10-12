@@ -29,6 +29,10 @@ function browser() {
     if(selectedSha&&source?.commits.some(c=>c.sha===selectedSha))select.value=selectedSha;
     append(sourceRoot,element('p',source?.headSha?'Latest on master · '+source.headSha.slice(0,12):'GitHub is not connected. No revision or deployment status is assumed.'),select);
     const releases=data.jobs.filter(j=>j.action==='build'&&j.state==='succeeded');
+    const canaryVerified=(releaseId:string)=>{const release=releases.find(r=>r.id===releaseId);return !!release&&data.teams.find(t=>t.channel==='canary')!.devices.every(d=>{
+      const job=data.jobs.find(j=>j.action==='canary'&&j.deviceIds.includes(d.deviceId)),result=job?.results?.[d.deviceId];
+      return job?.releaseId===releaseId&&job.state==='succeeded'&&!!result&&result.generations.some(g=>g.id===result.activeGenerationId&&g.live&&g.gitCommit===release.sha)&&!data.jobs.some(r=>r.action==='permission-reset'&&r.createdAt>=job.createdAt&&r.deviceIds.includes(d.deviceId)&&r.state!=='cancelled')&&data.jobs.some(j=>j.action==='sanity'&&j.channel==='canary'&&j.state==='succeeded'&&j.createdAt>=job.updatedAt&&j.results?.[d.deviceId]?.activeGenerationId===result.activeGenerationId&&j.results[d.deviceId].generations.some(g=>g.id===result.activeGenerationId&&g.live&&g.gitCommit===release.sha));
+    });};
     const selected=location.hash.slice(1);(document.querySelector('#history') as HTMLElement).hidden=!selected;const flows=data.flows||[];
     document.querySelector('h1')!.textContent=flows.find(f=>f.id===selected)?.name||'Pipelines';
     if(!flows.some(f=>f.id===selected)){
@@ -65,7 +69,7 @@ function browser() {
             for(const release of releases){const option=element('option',release.sha?.slice(0,12)||release.id) as HTMLOptionElement;option.value=release.id;append(candidate,option);}
             restoreSelection(candidate);
             const deploy=button(channel==='canary'?'Deploy':'Promote',async()=>{if(channel==='canary'||confirm('Promote this exact candidate to Demo Team?'))await command({action:channel==='canary'?'canary':'promote',releaseId:candidate.value,...(target.value?{deviceId:target.value}:{})});});
-            const updateDeploy=()=>{deploy.disabled=!candidate.value||!policy.deployEnabled||channel==='production'&&!data.jobs.some(j=>j.action==='canary'&&j.releaseId===candidate.value&&j.state==='succeeded'&&!data.jobs.some(r=>r.action==='permission-reset'&&r.createdAt>=j.createdAt&&r.deviceIds.some(id=>data.teams.find(t=>t.channel==='canary')!.devices.some(d=>d.deviceId===id)))&&data.jobs.some(s=>s.action==='sanity'&&s.channel==='canary'&&s.state==='succeeded'&&s.createdAt>=j.updatedAt));};candidate.addEventListener('change',updateDeploy);updateDeploy();const controls=element('div',undefined,'deploy-controls');append(controls,candidate,deploy);append(teamBody,controls);
+            const updateDeploy=()=>{deploy.disabled=!candidate.value||!policy.deployEnabled||channel==='production'&&!canaryVerified(candidate.value);};candidate.addEventListener('change',updateDeploy);updateDeploy();const controls=element('div',undefined,'deploy-controls');append(controls,candidate,deploy);append(teamBody,controls);
             for(const device of team.devices){const inv=data.inventory.find(i=>i.deviceId===device.deviceId);const observation=data.observations?.find(o=>o.deviceId===device.deviceId);const hasInventory=inv&&inv.observedAt!==null;const known=hasInventory&&Date.now()-inv.observedAt<120000&&(!observation||observation.status==='available');const d=element('div',undefined,'device');const title=element('div');const status=known?inv.liveRuntimeCount+(inv.liveRuntimeCount===1?' runtime':' runtimes'):observation?.status==='not-configured'?'Collector not configured':observation?.status==='unavailable'?'Inventory unavailable':hasInventory?'Inventory stale':'Not observed';append(title,element('strong',device.name),element('span',status,'status'));append(d,title,element('small',(device.platform==='mac'?'macOS':'Windows')+' · '+device.host));append(teamBody,d);
               const healthSamples=[inv&&'health' in inv?inv.health:undefined,observation?.health].filter((h):h is NonNullable<typeof h>=>!!h).sort((a,b)=>b.checkedAt-a.checkedAt);
               const health=healthSamples[0];const healthFresh=health&&Date.now()-health.checkedAt<=120000;
@@ -125,7 +129,12 @@ function browser() {
         const deployment=data.jobs.find(j=>j.action===(channel==='canary'?'canary':'promote'));
         const children=deployment?data.jobs.filter(j=>j.workflowForDeploy===deployment.id):[];
         if(flow.id==='desktop')append(workflowHeading,element('small',deployment?.state==='queued'?'Automatic · Deployment waits for every workflow':'Run automatically before deployment'));
-        const showGate=(description:HTMLElement,action:string)=>{for(const job of children.filter(j=>j.action===action)){
+        const showGate=(description:HTMLElement,action:string)=>{
+          const group=children.filter(j=>j.action===action);const bypassed=(j:Job)=>deployment?.workflowBypasses?.some(b=>b.workflowId===j.id);
+          const failed=group.some(j=>!bypassed(j)&&(j.state==='failed'||Object.values(j.maintenanceCompletion??{}).some(c=>c.state==='failed')));
+          const passed=group.length>0&&group.every(j=>bypassed(j)||j.state==='succeeded'&&(j.action!=='maintenance'||j.deviceIds.every(id=>j.maintenanceCompletion?.[id]?.state==='succeeded')));
+          if(group.length){const summary=description.parentElement?.querySelector('summary');if(summary)append(summary,element('span',failed?'Failed':passed?(group.some(bypassed)?'Bypassed':'Success'):'Pending','status '+(failed?'failed':passed?'good':'')));}
+          for(const job of group){
           const name=data.teams.flatMap(t=>t.devices).find(d=>d.deviceId===job.deviceIds[0])?.name||job.deviceIds[0];const completion=job.maintenanceCompletion?.[job.deviceIds[0]];
           const bypass=deployment?.workflowBypasses?.find(b=>b.workflowId===job.id);const failed=job.state==='failed'||completion?.state==='failed';
           const state=bypass?'Bypassed':completion?completion.state+' · '+completion.reason:job.action==='maintenance'&&job.state==='succeeded'?'Task requested':job.state;

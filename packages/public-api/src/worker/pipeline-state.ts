@@ -137,13 +137,14 @@ export class PipelineState {
         if (!release || release.action !== 'build' || release.state !== 'succeeded' || !release.build?.receiptDigest) throw new Conflict('A successful candidate build is required');
         sha = release.sha;
         if (command.action === 'promote') {
-          const canary = [...this.ctx.storage.sql.exec<{ data: string }>("SELECT data FROM jobs WHERE state='succeeded' ORDER BY created_at DESC LIMIT 100")]
-            .map(row => JSON.parse(row.data) as PipelineJob).find(job => job.action === 'canary' && job.releaseId === release.id);
-          const resetAfterCanary=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state IN ('queued','running','succeeded','failed','uncertain') ORDER BY created_at DESC LIMIT 100")].map(r=>JSON.parse(r.data) as PipelineJob).some(j=>j.action==='permission-reset'&&j.createdAt>=(canary?.createdAt??0)&&j.deviceIds.some(id=>ids('canary').includes(id)));
-          const checked=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state='succeeded' ORDER BY created_at DESC LIMIT 100")].map(r=>JSON.parse(r.data) as PipelineJob).some(j=>j.action==='sanity'&&j.channel==='canary'&&j.createdAt>=(canary?.updatedAt??Infinity)&&ids('canary').every(id=>j.results?.[id]?.generations.some(g=>g.id===j.results![id].activeGenerationId&&g.live&&g.gitCommit===sha)));
-          if(!checked) throw new Conflict('Post-deploy Squad sanity checks must pass before promotion');
-          if(resetAfterCanary) throw new Conflict('Rerun Squad canary after OS permissions are reapproved');
-          if (!canary || !ids('canary').every(id => canary.results?.[id]?.generations.some(g => g.id === canary.results![id].activeGenerationId && g.gitCommit === sha))) throw new Conflict('Verified Squad canary required before Demo promotion');
+          const history=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs ORDER BY created_at DESC LIMIT 100')].map(r=>JSON.parse(r.data) as PipelineJob);
+          for(const id of ids('canary')){
+            const canary=history.find(j=>j.action==='canary'&&j.deviceIds.includes(id));
+            const result=canary?.results?.[id];
+            if(!canary||canary.releaseId!==release.id||canary.state!=='succeeded'||!result||!result.generations.some(g=>g.id===result.activeGenerationId&&g.live&&g.gitCommit===sha))throw new Conflict('Verified Squad canary required for every device before Demo promotion');
+            if(history.some(j=>j.action==='permission-reset'&&j.createdAt>=canary.createdAt&&j.deviceIds.includes(id)&&j.state!=='cancelled'))throw new Conflict('Rerun Squad canary after OS permissions are reapproved');
+            if(!history.some(j=>j.action==='sanity'&&j.channel==='canary'&&j.state==='succeeded'&&j.createdAt>=canary.updatedAt&&j.results?.[id]?.activeGenerationId===result.activeGenerationId&&j.results[id].generations.some(g=>g.id===result.activeGenerationId&&g.live&&g.gitCommit===sha)))throw new Conflict('Post-deploy Squad sanity checks must pass for every device before promotion');
+          }
         }
       }
       if (command.action === 'permission-reset') {
@@ -251,7 +252,7 @@ export class PipelineState {
       }
       if(operation==='runner'&&(body as {action?:string}).action==='maintenance-pending'){
         strictObject(body,['action']);
-        // Seed existing launch receipts once; new waiters stay discoverable beyond history limits.
+        // Retain existing launch receipts; new waiters stay discoverable beyond history limits.
         const legacy=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state='succeeded' AND json_extract(data, '$.action')='maintenance' ORDER BY created_at DESC LIMIT 100")].map(r=>JSON.parse(r.data) as PipelineJob);
         for(const job of legacy)if(job.maintenance&&job.deviceIds.some(id=>!job.maintenanceCompletion?.[id]||job.maintenanceCompletion[id].state==='pending'))this.ctx.storage.sql.exec('INSERT OR IGNORE INTO maintenance_waiters VALUES (?)',job.id);
         const jobs=[...this.ctx.storage.sql.exec<{data:string}>('SELECT jobs.data FROM maintenance_waiters JOIN jobs ON jobs.id=maintenance_waiters.job_id ORDER BY jobs.created_at LIMIT 20')].map(r=>JSON.parse(r.data) as PipelineJob).map(j=>({id:j.id,deviceIds:j.deviceIds,maintenance:j.maintenance}));return Response.json({jobs});
