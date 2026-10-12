@@ -365,7 +365,7 @@ export class CloudflareRealtimeViewer {
   }
 
   get canParkForEmployeeSwitch(): boolean {
-    return this.isReusable && this.peer?.connectionState === 'connected' &&
+    return this.isReusable && this.peer?.connectionState === 'connected' && this.inputDeliveryReady &&
       this.remoteStream?.getVideoTracks().some(track => track.readyState === 'live') === true;
   }
 
