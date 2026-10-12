@@ -48,6 +48,14 @@ const normalizeRedirectUrl = (
   const normalizedAllowedLocalDevHostnames = new Set(
     allowedLocalDevHostnames.map(normalizeHostname).filter(Boolean)
   );
+  // Pipeline has its own operator session bridge. Keep this one fixed return
+  // destination rather than treating it as a workspace vanity hostname.
+  if (normalized === 'pipeline.aglit.ai') {
+    return parsed.protocol === 'https:' && parsed.port === '' &&
+      parsed.pathname === '/pipeline' && parsed.search === ''
+      ? 'https://pipeline.aglit.ai/pipeline'
+      : null;
+  }
   if (
     LOCAL_DEV_HOSTNAMES.has(normalized) ||
     normalized.endsWith('.localhost') ||
