@@ -3568,6 +3568,27 @@ components:
             requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
             deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
             expectedActiveGenerationId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        - type: object
+          additionalProperties: false
+          required: [action, requestId, channel, deviceId]
+          properties:
+            action: { type: string, const: maintenance }
+            requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+            channel: { type: string, enum: [canary, production] }
+            deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
+    PipelineMaintenanceRequest:
+      type: object
+      additionalProperties: false
+      required: [deviceId, taskId, runId, requestedAt, state, diskFreeBytesBefore, minimumFreeBytes]
+      properties:
+        deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
+        taskId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        runId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        sessionId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        requestedAt: { type: integer }
+        state: { type: string, const: requested }
+        diskFreeBytesBefore: { type: [integer, 'null'], minimum: 0 }
+        minimumFreeBytes: { type: integer, const: 50000000000 }
     PipelineSource:
       type: object
       additionalProperties: false
@@ -3721,6 +3742,10 @@ components:
                       - fast-patch
                       - full
             reconciliation: { $ref: '#/components/schemas/PipelineReconciliation' }
+            maintenance:
+              type: array
+              maxItems: 20
+              items: { $ref: '#/components/schemas/PipelineMaintenanceRequest' }
             results:
               type: array
               maxItems: 20
@@ -3829,6 +3854,9 @@ components:
         - state
         - actor
       properties:
+        maintenance:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/PipelineMaintenanceRequest' }
         reconciledDeviceIds:
           type: array
           readOnly: true
@@ -3854,6 +3882,7 @@ components:
             - sanity
             - permission-reset
             - reconcile
+            - maintenance
         channel:
           type: string
           enum: [canary, production]

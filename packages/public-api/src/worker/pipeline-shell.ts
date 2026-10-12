@@ -116,6 +116,15 @@ function browser() {
         const run=button('Run',async()=>command({action:'sanity',channel}));run.disabled=flow.id!=='desktop';
         addRow('Runtime sanity check',flow.id==='desktop'?'Identity, serving revision & runtime health · '+(latest?latest.state+' · '+new Date(latest.updatedAt).toLocaleString():'Not run'):'Resource health check · Adapter not connected',run);
 
+        if(flow.id==='desktop'){
+          const devices=data.teams.find(t=>t.channel===channel)!.devices;
+          const cleanupTarget=document.createElement('select');cleanupTarget.setAttribute('aria-label',stageLabel+' cleanup device');
+          for(const device of devices){const option=element('option',device.name) as HTMLOptionElement;option.value=device.deviceId;append(cleanupTarget,option);}
+          const cleanupRun=button('Run',async()=>command({action:'maintenance',channel,deviceId:cleanupTarget.value}));
+          const cleanup=addRow('Device cleanup','Reclaim verified obsolete installs and worktrees · Keep active work and rollback revisions · Target 50 GB free',cleanupRun);append(cleanup,cleanupTarget);
+          const updateCleanup=()=>{cleanup.querySelectorAll('.cleanup-request').forEach(n=>n.remove());const job=data.jobs.find(j=>j.action==='maintenance'&&j.deviceIds.includes(cleanupTarget.value));if(!job)return;const receipt=job.maintenance?.[cleanupTarget.value];append(cleanup,element('p',receipt?'Task requested · '+new Date(receipt.requestedAt).toLocaleString()+' · Completion and reclaimed space require device readback.':'Request '+job.state+(job.error?' · '+job.error:''),'cleanup-request'));if(receipt)append(cleanup,element('p','Task '+receipt.taskId+' · Run '+receipt.runId,'cleanup-request mono'));};cleanupTarget.addEventListener('change',updateCleanup);updateCleanup();
+        }
+
         const releaseSelect=document.createElement('select');releaseSelect.className='workflow-release';releaseSelect.setAttribute('aria-label',stageLabel+' workflow release');for(const release of releases){const option=document.createElement('option');option.value=release.id;option.textContent=release.sha?.slice(0,12)||release.id;append(releaseSelect,option);}
         if(policy.steps.some(step=>step.type==='manual-qa')){const releaseRow=element('div',undefined,'workflow-row');append(releaseRow,element('strong','Release for QA'),releaseSelect);append(workflows,releaseRow);}
         for(const step of policy.steps){
@@ -127,7 +136,7 @@ function browser() {
     }
     const history=document.querySelector<HTMLDetailsElement>('#history')!;const historyWasOpen=history.open;const openJobs=new Set(Array.from(history.querySelectorAll<HTMLDetailsElement>('details[open]')).map(d=>d.dataset.jobId));history.replaceChildren(element('summary','Recent desktop executions'));history.open=historyWasOpen;
     for(const job of data.jobs){
-      const execution=element('details',undefined,'resource');execution.dataset.jobId=job.id;(execution as HTMLDetailsElement).open=openJobs.has(job.id);append(execution,element('summary',job.action+' · '+job.state+' · '+new Date(job.createdAt).toLocaleString()));
+      const execution=element('details',undefined,'resource');execution.dataset.jobId=job.id;(execution as HTMLDetailsElement).open=openJobs.has(job.id);append(execution,element('summary',job.action+' · '+(job.action==='maintenance'&&job.state==='succeeded'?'Task requested':job.state)+' · '+new Date(job.createdAt).toLocaleString()));
       append(execution,element('p','Requested revision: '+(job.sha||'Not applicable')+' · Operator: '+job.actor,'mono'),element('p','Job: '+job.id,'mono'));
       if(job.state==='uncertain'&&['build','canary','promote','rollback','permission-reset'].includes(job.action)){
         const reconcile=button('Reconcile device outcomes',async()=>{await command({action:'reconcile',targetJobId:job.id,expectedUpdatedAt:job.updatedAt});});

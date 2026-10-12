@@ -75,7 +75,7 @@ import {
 } from './task-email-relay-service';
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
-import { ensureDefaultDeviceTasks, isDeviceMaintenanceTask } from './default-device-tasks';
+import { isDeviceMaintenanceTask } from './default-device-tasks';
 import { resolveDeviceMaintenanceOwner } from './device-maintenance-owner';
 import { assertMaintenanceChatArguments } from './device-maintenance-chat-policy';
 import {
@@ -1721,7 +1721,6 @@ export class TaskSchedulerService {
   private liveTaskProcessScanInFlight: Promise<void> | null = null;
   private scheduledTaskSnapshot: Task[] = [];
   private scheduledTaskSnapshotAt = 0;
-  private defaultDeviceTasksSeededFor: string | null = null;
   private taskTruthMaintenanceInFlight: Promise<void> | null = null;
   private taskProgressInFlight: Promise<void> | null = null;
   private readonly compactedLegacyTodoScaffoldSessions = new Set<string>();
@@ -1882,35 +1881,9 @@ export class TaskSchedulerService {
       this.leaseStaleMs
     );
     if (acquired && options.runRecovery !== false) {
-      // Register code-owned defaults only in the elected production desktop runtime.
-      // Native tool approval remains authoritative; development checkouts do not seed
-      // competing maintenance tasks against the same hardware identity.
-      if (process.env.NODE_ENV === 'production') {
-        try {
-          const deviceId =
-            resolveNotificationRemoteDeviceId() ??
-            coerceOptionalString(
-              await container
-                .resolve(SystemSettingsService)
-                .getSetting<string>('remoteAccessDeviceId')
-            );
-          if (deviceId && this.defaultDeviceTasksSeededFor !== deviceId) {
-            const owner = await resolveDeviceMaintenanceOwner(
-              container.resolve(FileStorageManager),
-              deviceId
-            );
-            await ensureDefaultDeviceTasks(
-              this.taskService,
-              owner,
-              Intl.DateTimeFormat().resolvedOptions().timeZone
-            );
-            this.defaultDeviceTasksSeededFor = deviceId;
-            this.scheduledTaskSnapshotAt = 0;
-          }
-        } catch (error) {
-          console.warn('[TaskScheduler] Default device task registration deferred:', error);
-        }
-      }
+      // Device maintenance is requested by Pipeline workflows. Do not recreate
+      // deleted daily tasks when a runtime acquires the scheduler lease.
+      // Existing schedules and paused maintenance tasks retain their saved policy.
       // Persisted provider activity is intentionally allowed to go quiet while Codex waits on a
       // long-running tool, approval, or model response. Refresh the exact session-scoped process
       // snapshot before lease renewal so a healthy provider is not mistaken for an expired one

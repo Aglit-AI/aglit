@@ -1,8 +1,8 @@
 'use strict';
 // Executed on the registered guest over existing SSH. Credentials never leave it.
 async function control(input) {
-  if(!input||typeof input!=='object'||Array.isArray(input)||!['inventory','metrics','sanity','rollback','permission-reset','verify-legacy-controller'].includes(input.action)||!/^([a-f0-9]{16})$/.test(input.deviceId)||!/^([a-f0-9]{64})$/.test(input.fingerprint))throw Error('Invalid guest control input');
-  const keys=['action','deviceId','fingerprint',...(input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:[])];
+  if(!input||typeof input!=='object'||Array.isArray(input)||!['inventory','metrics','sanity','rollback','permission-reset','verify-legacy-controller','maintenance'].includes(input.action)||!/^([a-f0-9]{16})$/.test(input.deviceId)||!/^([a-f0-9]{64})$/.test(input.fingerprint))throw Error('Invalid guest control input');
+  const keys=['action','deviceId','fingerprint',...(input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:input.action==='maintenance'?['jobId']:[])];
   if(Object.keys(input).some(key=>!keys.includes(key)))throw Error('Unknown guest control input');
   const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
   const userData=process.platform==='win32'?path.join(process.env.APPDATA,'Aglit AI'):path.join(os.homedir(),'Library','Application Support','Aglit AI');
@@ -38,6 +38,47 @@ async function control(input) {
     const response=await fetch(new URL('/__aglit/deploy/'+action,origin),{method:body?'POST':'GET',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(body?180000:15000)});
     if(!response.ok)throw Error('Supervisor '+action+' failed: '+response.status);return response.json();
   };
+  if(input.action==='maintenance'){
+    if(typeof input.jobId!=='string'||! /^[A-Za-z0-9._-]{1,128}$/.test(input.jobId))throw Error('Invalid maintenance request identity');
+    const root=path.join(userData,'pipeline-maintenance');fs.mkdirSync(root,{recursive:true,mode:0o700});
+    if(fs.lstatSync(root).isSymbolicLink())throw Error('Maintenance journal must not be a symlink');
+    const journal=path.join(root,input.jobId+'.json');
+    if(fs.existsSync(journal)){
+      const prior=JSON.parse(fs.readFileSync(journal,'utf8'));
+      if(prior.deviceId!==input.deviceId||prior.jobId!==input.jobId)throw Error('Maintenance journal binding mismatch');
+      if(prior.receipt)return prior.receipt;
+      throw Error('Maintenance launch is unconfirmed; inspect the recorded task before retrying');
+    }
+    const lock=path.join(root,'request.lock');const lockFd=fs.openSync(lock,'wx',0o600);fs.writeSync(lockFd,JSON.stringify({pid:process.pid,jobId:input.jobId}));
+    try{
+      const writeJournal=value=>{const temp=journal+'.'+process.pid+'.tmp';const fd=fs.openSync(temp,'wx',0o600);try{fs.writeSync(fd,JSON.stringify(value));fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temp,journal);};
+      const tool=async args=>{
+        const response=await fetch(new URL('/agents/root-agent/tools/execute',origin),{method:'POST',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:JSON.stringify({params:{name:'p1_task',arguments:{...args,x_aglit_ai_tool_reason:'Run the operator-requested Pipeline cleanup workflow on this verified device'}}}),signal:AbortSignal.timeout(30000)});
+        const output=await response.json();const value=output.result?._meta?.result;
+        if(!response.ok||output.result?.isError||value?.success!==true)throw Error('Device cleanup task request failed');
+        return value;
+      };
+      const key='pipeline-device-maintenance:'+input.deviceId;
+      const listed=await tool({action:'list',search:'Pipeline Device Cleanup',limit:20,summary_only:true});
+      const matches=(listed.tasks||[]).filter(task=>task.isSystemTask===true&&task.systemTaskKey===key);
+      if(matches.length>1)throw Error('Multiple Pipeline cleanup tasks require inspection');
+      let task=matches[0];
+      if(!task){
+        const objective='Run guarded maintenance on this original device only. Target at least 50 GB free disk (50,000,000,000 bytes). Use the aglit-computer-cleanup skill and existing supported worktree, committed-source and installed-generation collectors. Preserve serving and rollback installs, active providers, sessions, worktrees with dirty or unmerged work, recent checkouts, pinned generations, unknown owners and active build/deploy locks. Never access or relocate the physical host, reset OS permissions, purge user data, kill unrelated processes, or create recurring schedules. Measure guest disk, RAM, CPU/load and TCP sockets before and after. Record each removed and protected resource with its reason, observed free-space delta and remaining shortfall. A requested cleanup is not a completed cleanup; finish only after fresh capacity readback, or report the exact protected blockers.';
+        const created=await tool({action:'create',name:'Pipeline Device Cleanup',description:'Manual Pipeline maintenance for device '+input.deviceId,source:'system',isSystemTask:true,systemTaskKey:key,complexity:'low',priority:'p2',trigger:[],sequence:{tool:{id:'pipeline-device-cleanup',type:'call-tool',label:'Clean this device',config:{toolId:'p1_chat',agentId:'root-agent',arguments:{action:'send_message',message:objective,create_session_id:'{{workflow.sessionId}}'}}}}});
+        task=created.task;
+      }
+      if(!task?.id||! /^[A-Za-z0-9._-]{1,128}$/.test(task.id)||task.status!=='active'||task.systemTaskKey!==key||task.trigger?.length)throw Error('Pipeline cleanup task is paused, changed or unavailable');
+      if(['pending','queued','running','starting','waiting','paused'].includes(task.latestRunStatus)||task.latestRunId&&!task.latestRunStatus)throw Error('Existing cleanup run is busy, paused or unconfirmed');
+      const metrics=await computerMetrics();
+      writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,phase:'requesting',requestedAt:Date.now()});
+      const launched=await tool({action:'run',taskId:task.id,triggerSource:'manual'});
+      if(launched.taskId!==task.id||typeof launched.runId!=='string'||! /^[A-Za-z0-9._-]{1,128}$/.test(launched.runId)||launched.status!=='started')throw Error('Device cleanup task launch was not confirmed');
+      const receipt={deviceId:input.deviceId,taskId:task.id,runId:launched.runId,...(launched.sessionId?{sessionId:launched.sessionId}:{}),requestedAt:Date.now(),state:'requested',diskFreeBytesBefore:metrics.diskFreeBytes,minimumFreeBytes:50e9};
+      writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,receipt});
+      return receipt;
+    }finally{fs.closeSync(lockFd);fs.unlinkSync(lock);}
+  }
   const before=await call('inventory');if(before.deviceId!==input.deviceId)throw Error('Guest device binding mismatch');
   if(input.action==='permission-reset'){
     if(process.platform!=='darwin'||before.activeGenerationId!==input.expectedActiveGenerationId)throw Error('Permission reset target changed or unsupported');
