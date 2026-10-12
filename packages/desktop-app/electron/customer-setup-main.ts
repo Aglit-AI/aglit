@@ -37,7 +37,7 @@ export function mountCustomerSetup(deps: {
   const active = new Set<AbortController>();
   const principal = async (): Promise<Readonly<CustomerHostPrincipal>> => {
     if (closed || !isCustomerHostRuntime()) throw new Error('Customer setup unavailable');
-    if (!owner) {
+    {
       const store = await deps.storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY, 'sessions');
       const candidates = Object.values(store?.userSessions ?? {}).filter(session =>
         session.session.isActive && store?.activeSessionIndex[session.user.email] === session.sessionId);
@@ -46,6 +46,8 @@ export function mountCustomerSetup(deps: {
       const candidate = Object.freeze({ ownerId: session.user.id,
         ownerEmail: session.user.email.toLowerCase(), oauthSessionId: session.sessionId });
       await readCustomerHostOwner(deps.storage, candidate);
+      if (owner && (owner.ownerId !== candidate.ownerId || owner.ownerEmail !== candidate.ownerEmail))
+        throw new Error('Restart the app after switching Aglit accounts');
       owner = candidate;
     }
     await readCustomerHostOwner(deps.storage, owner);
