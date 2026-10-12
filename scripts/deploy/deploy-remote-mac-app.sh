@@ -7416,7 +7416,16 @@ done''',
                 )
                 if observed_controller_fingerprint != expected_promoted_supervisor_fingerprint:
                     raise RuntimeError('controller identity changed during generation promotion')
-                if handoff.get('updateRequired'):
+                if (handoff.get('updateRequired') and not allow_active_webrtc_promotion
+                        and not supervisor_lacks_safe_promotion and not supervisor_bundle_mismatch
+                        and not publisher_fingerprint_changed
+                        and (handoff.get('currentBuild') or {}).get('publisherFingerprint')
+                        and (handoff.get('currentBuild') or {}).get('publisherFingerprint')
+                        == (handoff.get('candidateBuild') or {}).get('publisherFingerprint')):
+                    if not supervisor_supports_safe_promotion(vm_name, supervisor_port):
+                        raise RuntimeError('compatible controller lost its safe-promotion contract')
+                    print('application generation is serving; compatible controller update remains deferred')
+                elif handoff.get('updateRequired'):
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
                     print(f'supervisor code changed; activating controller {candidate_fingerprint}')
@@ -12566,7 +12575,16 @@ done''',
                 )
                 if observed_controller_fingerprint != expected_promoted_supervisor_fingerprint:
                     raise RuntimeError('controller identity changed during generation promotion')
-                if handoff.get('updateRequired'):
+                if (handoff.get('updateRequired') and not allow_active_webrtc_promotion
+                        and not supervisor_lacks_safe_promotion and not supervisor_bundle_mismatch
+                        and not publisher_fingerprint_changed
+                        and (handoff.get('currentBuild') or {}).get('publisherFingerprint')
+                        and (handoff.get('currentBuild') or {}).get('publisherFingerprint')
+                        == (handoff.get('candidateBuild') or {}).get('publisherFingerprint')):
+                    if not supervisor_supports_safe_promotion(vm_name, supervisor_port):
+                        raise RuntimeError('compatible controller lost its safe-promotion contract')
+                    print('application generation is serving; compatible controller update remains deferred')
+                elif handoff.get('updateRequired'):
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
                     print(f'supervisor code changed; activating controller {candidate_fingerprint}')
