@@ -3477,6 +3477,7 @@ components:
             action:
               type: string
               const: canary
+            deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
             resetPermissions: { type: boolean, default: false }
             requestId:
               type: string
@@ -3494,6 +3495,7 @@ components:
             action:
               type: string
               const: promote
+            deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
             resetPermissions: { type: boolean, default: false }
             requestId:
               type: string
@@ -3546,6 +3548,7 @@ components:
           required: [action, requestId, channel]
           properties:
             action: { type: string, const: sanity }
+            deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
             requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
             channel: { type: string, enum: [canary, production] }
         - type: object

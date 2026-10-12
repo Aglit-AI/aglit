@@ -56,6 +56,10 @@ export class PipelineState {
       const ids = (channel: string) => teams.find(team => team.channel === channel)!.devices.map(device => device.deviceId);
       let deviceIds = command.action === 'canary' ? ids('canary') : command.action === 'promote' ? ids('production') : teams.flatMap(team => team.devices.map(device => device.deviceId));
       if (command.action === 'sanity' || command.action==='inventory'&&command.channel) deviceIds = ids(command.channel!);
+      if (['canary','promote','sanity'].includes(command.action) && 'deviceId' in command && command.deviceId !== undefined) {
+        if (!deviceIds.includes(command.deviceId)) throw new Conflict('Device is outside the selected pipeline stage');
+        deviceIds = [command.deviceId];
+      }
       let sha: string | undefined;
       if (command.action === 'build') sha = command.sha;
       if (command.action === 'canary' || command.action === 'promote') {
@@ -218,7 +222,7 @@ export class PipelineState {
         const macs=pipelineTargets().flatMap(t=>t.devices).filter(d=>d.platform==='mac'&&job.deviceIds.includes(d.deviceId));
         for(const device of macs){const current=job.results?.[device.deviceId];if(current?.activeGenerationId)this.command({action:'permission-reset',requestId:job.id+'-reset-'+device.deviceId,deviceId:device.deviceId,expectedActiveGenerationId:current.activeGenerationId},job.actor,true);}
       }
-      if(body.success && ['canary','promote'].includes(job.action) && !job.resetPermissions)this.command({action:'sanity',requestId:job.id+'-sanity',channel:job.action==='canary'?'canary':'production'},job.actor,true);
+      if(body.success && ['canary','promote'].includes(job.action) && !job.resetPermissions)this.command({action:'sanity',requestId:job.id+'-sanity',channel:job.action==='canary'?'canary':'production',...(job.deviceIds.length===1?{deviceId:job.deviceIds[0]}:{})},job.actor,true);
       return Response.json({ job });
       });
     } catch (error) { return Response.json({ error: error instanceof Error ? error.message : 'Pipeline unavailable' }, { status: error instanceof Conflict || error instanceof PipelinePolicyConflict ? 409 : 400 }); }
