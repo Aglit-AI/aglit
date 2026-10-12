@@ -114,12 +114,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       loader: async () => require('./first-party-providers/codex-computer/codex-computer-provider').CodexComputerProvider,
     },
     {
-      key: 'browser',
-      matchPaths: ['browser'],
-      loader: async () =>
-        require('./first-party-providers/browser/browser-provider').BrowserProvider,
-    },
-    {
       key: 'apple',
       matchPaths: ['app/apple'],
       // Apple tools (Calendar, Reminders, Notes, etc.) are macOS-only; skip on other platforms
@@ -128,12 +122,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         process.platform === 'darwin'
           ? async () => require('./first-party-providers/app/apple/apple-provider').AppleProvider
           : async () => null as any,
-    },
-    {
-      key: 'desktop',
-      matchPaths: ['desktop'],
-      loader: async () =>
-        require('./first-party-providers/desktop/desktop-provider').DesktopProvider,
     },
     {
       key: 'iphone',
@@ -314,7 +302,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       if (this.tools.has(id)) return false;
       // Skip remote-MCP-only tools - they're handled by the remote MCP router, not first-party providers
       const schema = getToolSchema(id);
-      if (schema?.isRemoteMCPOnly) return false;
+      if (schema?.isRemoteMCPOnly || schema?.isRetired) return false;
       return true;
     });
 
@@ -406,7 +394,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         throw new Error(`First-party tool ids must start with 'p1_': ${toolId}`);
       }
 
-      if (FirstPartyToolsProviderService.DISABLED_FIRST_PARTY_TOOL_IDS.has(toolId)) {
+      if (FirstPartyToolsProviderService.DISABLED_FIRST_PARTY_TOOL_IDS.has(toolId) || getToolSchema(toolId)?.isRetired) {
         console.log(`🚫 [FirstPartyTools] Skipping disabled tool ${toolId}`);
         continue;
       }
@@ -653,8 +641,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       throw new Error(`Unsupported first-party tool id: ${toolName}`);
     }
 
-    if (FirstPartyToolsProviderService.DISABLED_FIRST_PARTY_TOOL_IDS.has(toolName)) {
-      throw new Error(`Tool ${toolName} is disabled`);
+    if (FirstPartyToolsProviderService.DISABLED_FIRST_PARTY_TOOL_IDS.has(toolName) || getToolSchema(toolName)?.isRetired) {
+      throw new Error(`Tool ${toolName} is retired. Use p1_codex_browser for Chrome or p1_codex_computer for native apps.`);
     }
 
     const tool = this.tools.get(toolName);

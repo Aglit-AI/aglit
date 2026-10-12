@@ -18,7 +18,7 @@ export const GROK_AGENT: AgentConfig = {
     'Grok-backed computer-use assistant with the same desktop, browser, and task tools as Lucas/Iris.',
   categories: ['System', 'Computer Use'],
   baseAgentId: 'root-agent',
-  toolIds: ['p1_browser', 'p1_desktop', 'p1_task'] as AgentConfig['toolIds'],
+  toolIds: ['p1_codex_browser', 'p1_codex_computer', 'p1_task'] as AgentConfig['toolIds'],
   securityConfig: {
     browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL,
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
@@ -35,7 +35,7 @@ export const GROK_AGENT: AgentConfig = {
   },
   extendedSystemPrompt: `You are Grok, a computer-use assistant on this Mac.
 
-Use the desktop, browser, and task tools to inspect and act on the user's computer. Prefer p1_desktop for screen proof and p1_browser for web work. Be concise, verify with visible proof, and do not invent results you have not inspected.`,
+Use the desktop, browser, and task tools to inspect and act on the user's computer. Use p1_codex_computer for native apps and p1_codex_browser for Chrome. Read their returned API documentation before actions and capture original proof. Be concise, verify with visible proof, and do not invent results you have not inspected.`,
   examplePhrases: [
     { phrase: 'Look at my screen and tell me what is open.' },
     { phrase: 'Open the browser and show me the current tab.' },

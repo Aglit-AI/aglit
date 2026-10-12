@@ -899,7 +899,8 @@ function startToolsPrefetch() {
   const config = cachedAgentConfig;
   if (!config?.toolIds?.length) return; // No config yet
 
-  const toolIds = resolveMcpCatalogToolIds(config.toolIds, ALWAYS_ENABLED_TOOL_IDS, deployCanary);
+  const toolIds = resolveMcpCatalogToolIds(config.toolIds, ALWAYS_ENABLED_TOOL_IDS, deployCanary)
+    .filter(id => !getToolSchema(id)?.isRetired);
   process.stderr.write(`🚀 [MCP Stdio] Pre-fetching ${toolIds.length} tools...\n`);
   const startTime = Date.now();
 
@@ -1107,6 +1108,7 @@ function setupMCPHandlers(server: Server) {
       // Always include core tools (respond_to_user, todo tools) that cannot be disabled
       const toolIdSet = new Set<string>(
         resolveMcpCatalogToolIds(agentToolIds, ALWAYS_ENABLED_TOOL_IDS, deployCanary)
+          .filter(id => !getToolSchema(id)?.isRetired)
       );
       // Type the tool contexts map properly for access to AgentToolContext properties
       const toolContexts: Partial<Record<string, Partial<AgentToolContext>>> =
@@ -1122,7 +1124,7 @@ function setupMCPHandlers(server: Server) {
       }).length;
       const toolIds = allToolIds.filter(id => {
         const ctx = toolContexts[id];
-        return ctx?.remote_mcp_only !== true;
+        return ctx?.remote_mcp_only !== true && !getToolSchema(id)?.isRetired;
       });
       if (remoteMcpOnlyCount > 0) {
         process.stderr.write(

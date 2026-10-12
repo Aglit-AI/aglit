@@ -1,4 +1,6 @@
 p1_browser:
+  x_aglit_ai_retired: true
+  x_aglit_ai_replacement_tool: p1_codex_browser
   displayName: Browser
   description: Automate browser sessions. Read get_state for visible controls and reusable element IDs. Element actions return updated state; use that state before the next action. Use discover_capabilities for read-only site capability discovery before automation; candidates never grant execution authority. Use run_sequence to batch proven fill/click/assert/screenshot steps with persistent named tabs and per-step timings; never use it for credentials. If page HTML is captured (index.html), use core file reader tools to inspect layout.
   x_aglit_ai_autoexecute:

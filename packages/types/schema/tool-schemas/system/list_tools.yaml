@@ -11,7 +11,7 @@ $defs:
         description: Action to perform.
       provider:
         type: string
-        description: Optional provider filter (for example p1_browser, p1_system, local, mcp).
+        description: Optional provider filter (for example p1_codex_browser, p1_codex_computer, p1_system, local, mcp).
       category:
         type: string
         description: Optional category filter.

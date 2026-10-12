@@ -48,6 +48,7 @@ const extractToolIdsFromSchemas = () => {
 
   const schemaFiles = collectYamlFiles(toolSchemasDir);
   const toolIds = new Set();
+  const retiredToolIds = new Set();
 
   for (const filePath of schemaFiles) {
     const relativePath = path.relative(toolSchemasDir, filePath).replace(/\\/g, '/');
@@ -64,6 +65,7 @@ const extractToolIdsFromSchemas = () => {
         // Only include p1_* tool IDs
         if (key.startsWith('p1_')) {
           toolIds.add(key);
+          if (parsed[key]?.x_aglit_ai_retired === true) retiredToolIds.add(key);
         }
       }
     } catch (error) {
@@ -71,7 +73,7 @@ const extractToolIdsFromSchemas = () => {
     }
   }
 
-  return Array.from(toolIds).sort();
+  return { toolIds: Array.from(toolIds).sort(), retiredToolIds };
 };
 
 /**
@@ -84,11 +86,12 @@ const toolIdToConstName = id => {
   return id.replace(/^p1_/, '').toUpperCase();
 };
 
-const generateToolIdTypes = toolIds => {
+const generateToolIdTypes = (toolIds, retiredToolIds) => {
   const header =
     '// Auto-generated from packages/types/schema/tool-schemas/*.yaml. Do not edit manually.\n';
   const firstPartyTypeLines = toolIds.map(id => `  | '${id}'`).join('\n');
   const firstPartyListEntries = toolIds.map(id => `    '${id}',`).join('\n');
+  const activeListEntries = toolIds.filter(id => !retiredToolIds.has(id)).map(id => `    '${id}',`).join('\n');
   const toolIdConstEntries = toolIds.map(id => `  ${toolIdToConstName(id)}: '${id}',`).join('\n');
   const typeDefinition = `${header}
 /**
@@ -137,11 +140,11 @@ ${firstPartyListEntries}
 }
 
 /**
- * Get all valid tool IDs
+ * Get active tool IDs. Historical IDs remain typed for saved records.
  */
 export function getAllToolIds(): ToolId[] {
   return [
-${firstPartyListEntries}
+${activeListEntries}
   ];
 }
 `;
@@ -153,9 +156,9 @@ ${firstPartyListEntries}
 
 const writeModule = () => {
   // Generate tool IDs from YAML schemas (source of truth)
-  const toolIds = extractToolIdsFromSchemas();
+  const { toolIds, retiredToolIds } = extractToolIdsFromSchemas();
   if (toolIds.length > 0) {
-    generateToolIdTypes(toolIds);
+    generateToolIdTypes(toolIds, retiredToolIds);
   } else {
     console.warn('[tool-ids-sync] No tool IDs found in schemas.');
   }

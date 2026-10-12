@@ -32,7 +32,6 @@ import { SystemSettingsService } from './services/system-settings-service';
 import { DesktopService } from './services/core/desktop-automation-service';
 import { BrowserService } from './services/core/browser/browser-automation-service';
 import { ChromeExtensionService } from './services/core/browser/chrome-extension-service';
-import { BrowserProvider } from './services/tool/first-party-providers/browser/browser-provider';
 import { WindowRecordingService } from './services/core/window';
 import { TerminalService } from './services/core/terminal/terminal-automation-service';
 import { ContainerBackendManager } from './services/core/container-service';
@@ -286,10 +285,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
 
   // Stamp install date on first ever launch
   await systemSettingsService.ensureInstalledAt();
-
-  // Initialize browser provider
-  const browserProvider = container.resolve<BrowserProvider>(BrowserProvider);
-  container.registerInstance('BrowserProvider', browserProvider);
 
   // Initialize tool approval service
   const toolApprovalService = new PausedToolService(
@@ -576,17 +571,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     }
   }
 
-  // Install Chrome native messaging host manifest (always install, idempotent)
-  try {
-    const result = await chromeExtensionService.installNativeMessagingHost();
-    if (result.success) {
-      console.log('[Bootstrap] Chrome native messaging host manifest installed');
-    } else if (result.error && !result.error.includes('only supported on macOS')) {
-      console.warn('[Bootstrap] Failed to install native messaging host:', result.error);
-    }
-  } catch (error) {
-    console.warn('[Bootstrap] Failed to install native messaging host:', error);
-  }
+  // Browser control uses the preinstalled Codex extension; do not reinstall the retired Aglit host.
 
   const elapsed = Date.now() - startTime;
   console.log(`[Bootstrap] Services initialized in ${elapsed}ms`);

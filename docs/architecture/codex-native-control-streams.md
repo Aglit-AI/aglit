@@ -119,7 +119,7 @@ Legacy fast proof paths had advancing capture timestamps. The later native input
 calls took 4,205–4,691 ms and proof calls 1,129–1,495 ms. Earlier native input-plus-proof
 was much quicker; the slowdown is observed, not attributed to a proven root cause.
 Do not present default-view ratios as a universal native speedup. Native state refresh
-and input latency require further diagnosis before a performance-driven sunset.
+and input latency remain an observed performance limitation.
 
 After explicit approval, the isolated dev runtime temporarily authenticated to the
 existing installed Aglit extension host (pinned extension
@@ -157,9 +157,26 @@ One cold browser create exceeded the registry's 10-second soft timeout; its defe
 receipt remained pending although subsequent native capture succeeded. Warm failures
 were excluded from timings.
 
-## Remaining migration gates
+## Complete legacy tool retirement
 
-Keep the old tools until these pass; this change is not a production release:
+The requested sunset removes both legacy provider implementations, bootstrap registration,
+exports and automatic legacy Chrome native-host installation. Authoritative schemas mark
+`p1_browser` and `p1_desktop` retired and identify the native replacements. Generated active
+catalogs, registry discovery and standalone MCP catalogs exclude them. Registry execution
+rejects the old IDs before stream interception or provider side effects; there is no legacy
+execution fallback. Existing agent tool IDs map to native replacements while retaining
+security profiles and restriction contexts. Historical schemas/types remain for saved audit
+records. Shared streaming, OS focus and remote-input services remain infrastructure.
+
+Agle local dev verified that neither old ID is discoverable or executable and both native
+replacements still capture original proof. This is source retirement, not a production release.
+Custom tools that call the retired APIs require an explicit native rewrite; their old calls
+now fail rather than execute. Native batching is the native `execute` contract, without a new
+compatibility `run_sequence` API.
+
+## Remaining native limitations
+
+The following remain unverified or unresolved despite retiring the old registry tools:
 
 - Authenticated canonical web/mobile viewer rendering, focus-button interaction and
   capture-to-viewer latency against the modified source. The canonical console navigation returned `net::ERR_CONNECTION_CLOSED` on Agle.

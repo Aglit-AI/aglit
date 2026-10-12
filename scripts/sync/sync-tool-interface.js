@@ -781,6 +781,8 @@ const generateToolSchemas = () => {
         provider: providerName,
         isReadOnly: toolDef.x_aglit_ai_autoexecute ?? undefined,
         isRemoteMCPOnly: toolDef.isRemoteMCPOnly || false,
+        isRetired: toolDef.x_aglit_ai_retired === true,
+        replacementToolId: toolDef.x_aglit_ai_replacement_tool || undefined,
       };
 
       runtimeTools[toolId] = {
@@ -794,6 +796,8 @@ const generateToolSchemas = () => {
         provider: providerName,
         isReadOnly: toolDef.x_aglit_ai_autoexecute ?? undefined,
         isRemoteMCPOnly: toolDef.isRemoteMCPOnly || false,
+        isRetired: toolDef.x_aglit_ai_retired === true,
+        replacementToolId: toolDef.x_aglit_ai_replacement_tool || undefined,
       };
 
       if (!providerSchemas[providerName]) {
@@ -980,6 +984,9 @@ const generateToolSchemas = () => {
     '  provider: string;',
     '  /** If true, this tool is only available via remote MCP and should not be included in local agent toolIds */',
     '  isRemoteMCPOnly: boolean;',
+    '  /** Retired tool contract retained for historical records; never executable or discoverable. */',
+    '  isRetired: boolean;',
+    '  replacementToolId?: string;',
     '}',
     '',
     '/**',

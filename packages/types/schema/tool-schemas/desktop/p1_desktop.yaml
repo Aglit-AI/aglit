@@ -1,4 +1,6 @@
 p1_desktop:
+  x_aglit_ai_retired: true
+  x_aglit_ai_replacement_tool: p1_codex_computer
   displayName: Desktop
   description: Desktop automation for window management and native app control. Specify appName when known, view the intended window before controlling it, and reuse its windowId when an app has multiple windows. The desktop app is a control bridge; validate user-facing chat and stream behavior in the authenticated web app (console.aglit.ai, or console.aglit.app in local dev). For browser interactions, prefer p1_browser execute_javascript instead (faster and more reliable).
   x_aglit_ai_autoexecute:

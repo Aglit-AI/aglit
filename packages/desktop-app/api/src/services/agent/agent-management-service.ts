@@ -3382,10 +3382,10 @@ export class AgentManagementService {
 
   private ensureAlwaysEnabledTools(agent: AgentConfig): AgentConfig {
     const sourceToolIds = Array.isArray(agent.toolIds) ? [...agent.toolIds] : [];
-    const toolIds = sourceToolIds.filter(toolId => !DISABLED_AGENT_TOOL_IDS.has(toolId as ToolId));
+    const toolIds = this.ensureAlwaysEnabledToolIds(sourceToolIds);
     const canonicalAgentName = resolveCanonicalAgentName(agent.id, agent.name);
     let changed = false;
-    if (toolIds.length !== sourceToolIds.length) {
+    if (toolIds.length !== sourceToolIds.length || toolIds.some((id, index) => id !== sourceToolIds[index])) {
       changed = true;
     }
     if (canonicalAgentName && canonicalAgentName !== agent.name) {
@@ -3412,7 +3412,8 @@ export class AgentManagementService {
 
   private ensureAlwaysEnabledToolIds(toolIds?: ToolId[] | null): ToolId[] {
     const normalized = Array.isArray(toolIds)
-      ? toolIds.filter(toolId => !DISABLED_AGENT_TOOL_IDS.has(toolId as ToolId))
+      ? [...new Set(toolIds.map(toolId => (getToolSchema(toolId)?.replacementToolId ?? toolId) as ToolId))]
+          .filter(toolId => !DISABLED_AGENT_TOOL_IDS.has(toolId) && !getToolSchema(toolId)?.isRetired)
       : [];
     for (const toolId of ALWAYS_ENABLED_TOOL_IDS) {
       if (!normalized.includes(toolId as ToolId)) {
