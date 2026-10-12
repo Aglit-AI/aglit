@@ -121,7 +121,7 @@ function browser() {
   type Policy=components['schemas']['PipelinePolicy'];
   type Job=components['schemas']['PipelineJob'];
   async function control(body:Record<string,unknown>){await api('control',{...body,requestId:crypto.randomUUID()});await refresh();}
-  function deviceSelector(devices:Array<{deviceId:string;name:string}>,label:string){const select=document.createElement('select');select.setAttribute('aria-label',label);const all=document.createElement('option');all.value='';all.textContent='Entire team';select.append(all);for(const device of devices){const option=document.createElement('option');option.value=device.deviceId;option.textContent=device.name;select.append(option);}return select;}
+  function deviceSelector(devices:Array<{deviceId:string;name:string}>,label:string){const select=document.createElement('select');select.setAttribute('aria-label',label);const all=document.createElement('option');all.value='';all.textContent='Entire team';append(select,all);for(const device of devices){const option=document.createElement('option');option.value=device.deviceId;option.textContent=device.name;append(select,option);}return select;}
   async function editTransition(policy:Policy,releases:Job[],devices:Array<{deviceId:string;name:string}>){
     document.querySelector('dialog')?.remove();const dialog=document.createElement('dialog');const content=element('div',undefined,'dialog-content');append(dialog,content);append(document.body,dialog);
     append(content,element('p',undefined,'dialog-error'));

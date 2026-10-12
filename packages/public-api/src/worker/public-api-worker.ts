@@ -1,4 +1,3 @@
-import { isPipelineOperator } from './pipeline-access';
 import { pipelineApp, isPipelineIngress, isPipelineRequest, isPipelineRunner, authorizePipelineActor } from './pipeline-worker';
 import type { PipelineEnv } from './pipeline-state';
 import {
