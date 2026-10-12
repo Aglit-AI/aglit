@@ -1500,7 +1500,9 @@ export class PathManager {
       providerName: 'Claude',
       packageSegments: ['@anthropic-ai', 'claude-code'],
       legacyRelatives: [['cli.js'], ['bin', 'claude']],
-      packageRelatives: [['cli.js']],
+      // Current Claude releases ship a native binary and fallback JS wrapper.
+      // Older releases retain cli.js. Resolve only the sealed runtime package.
+      packageRelatives: [['bin', 'claude.exe'], ['cli-wrapper.cjs'], ['cli.js']],
     });
     cache.claudeCliPath = result;
     return result;
