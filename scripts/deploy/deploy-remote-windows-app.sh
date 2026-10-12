@@ -638,8 +638,13 @@ CODEX_SIGNED_PROXY_JS_BASE64="$(base64 < "$ROOT_DIR/scripts/tools/aglit-codex-si
 
 CHROME_EXTENSION_STAGE="$(mktemp -d)"
 trap 'rm -rf "$CHROME_EXTENSION_STAGE"' EXIT
-node "$ROOT_DIR/scripts/deploy/managed-chrome-extension-version.cjs" "$ROOT_DIR" "$CHROME_EXTENSION_STAGE/chrome-extension"
-CHROME_EXTENSION_SOURCE="$CHROME_EXTENSION_STAGE/chrome-extension"
+if [[ -n "$SHARED_INSTALLER_SHA256" ]]; then
+  # Preserve the released bytes/version; the checkout may be newer than the app.
+  CHROME_EXTENSION_SOURCE="$SOURCE_APP/resources/chrome-extension"
+else
+  node "$ROOT_DIR/scripts/deploy/managed-chrome-extension-version.cjs" "$ROOT_DIR" "$CHROME_EXTENSION_STAGE/chrome-extension"
+  CHROME_EXTENSION_SOURCE="$CHROME_EXTENSION_STAGE/chrome-extension"
+fi
 CHROME_EXTENSION_MANIFEST="$CHROME_EXTENSION_SOURCE/manifest.json"
 if [[ ! -f "$CHROME_EXTENSION_MANIFEST" ]]; then
   echo "Canonical Chrome extension manifest is missing: $CHROME_EXTENSION_MANIFEST" >&2
