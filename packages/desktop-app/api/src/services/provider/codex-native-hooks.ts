@@ -40,13 +40,6 @@ export function codexNativeGuardManifest(guard: CodexNativeGuard): string {
     JSON.stringify(
       {
         hooks: {
-          ...(guard.stopGuard
-            ? {
-                Stop: [
-                  { hooks: [{ type: 'command', command: guard.stopGuard.command, timeout: 5 }] },
-                ],
-              }
-            : {}),
           PreToolUse: [
             {
               matcher: guard.matcher,
