@@ -115,7 +115,7 @@ async function candidate(job){
   git(['merge-base','--is-ancestor',job.sha,'origin/master']);
   const helper=path.join(config.repo,'scripts/dev/create-task-worktree.py');
   fs.mkdirSync(dir,{recursive:true});
-  await run('python3',[helper,source,'--branch','codex/pipeline-candidate-'+releaseId,'--base',job.sha,'--include','packages','--include','scripts']);
+  await run('python3',[helper,source,'--branch','codex/pipeline-candidate-'+releaseId,'--base',job.sha,'--include','packages','--include','scripts','--include','patches']);
  }
  if(!fs.existsSync(path.join(source,'scripts/deploy/pipeline-artifacts.cjs')))throw Error('Candidate predates pipeline artifact support');
  const receipt=path.join(payload,'receipt.json');
@@ -134,6 +134,7 @@ async function execute(job){
    const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-unpacked-runtime-only','--no-pull','--no-bump','--skip-checks','--skip-startup-cleanup','--skip-public-api-remote-access-deploy'];
    const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload};
    if(job.action==='build'){
+    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-dependencies-'+job.id,'--wait-ms','7200000','--','pnpm','install','--filter','@aglit-ai/desktop-app...','--frozen-lockfile','--ignore-scripts'],{cwd:c.source,env});
     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-build-'+job.id,'--wait-ms','7200000','--',process.execPath,...args,'--build-only',...job.deviceIds.flatMap(id=>['--managed-device',id])],{cwd:c.source,env});
     if(!fs.existsSync(c.receipt))throw Error('Build did not seal a candidate receipt');
     const baselinePath=path.join(config.stateDirectory,'last-build-sha');const baseline=fs.existsSync(baselinePath)?fs.readFileSync(baselinePath,'utf8').trim():null;
