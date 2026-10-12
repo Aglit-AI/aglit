@@ -4,11 +4,24 @@ param(
   [string]$PipelineControlBase64,
   [string]$VmName = 'Aglit-Windows-VM',
   [string]$GuestUser = 'aglit',
-  [Parameter(Mandatory = $true)]
-  [string]$GuestPassword
+  [string]$GuestPassword = '',
+  [string]$ManagedInstallConfigPath = '',
+  [string]$ExpectedDeviceId = ''
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Reuse the original host's protected installation configuration. Secret fields
+# stay on that host and never enter the SSH command or returned metrics.
+if ($ManagedInstallConfigPath) {
+  if ($ExpectedDeviceId -notmatch '^[a-f0-9]{16}$' -or $GuestPassword) { throw 'Invalid protected guest credential scope' }
+  $configFile = Get-Item -LiteralPath $ManagedInstallConfigPath -ErrorAction Stop
+  if ($configFile.PSIsContainer -or ($configFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Protected guest configuration must be a regular file' }
+  $managedConfig = Get-Content -LiteralPath $configFile.FullName -Raw | ConvertFrom-Json
+  if ([string]$managedConfig.vmName -cne $VmName -or [string]$managedConfig.managedDeviceId -cne $ExpectedDeviceId -or [string]$managedConfig.guestUser -cne $GuestUser) { throw 'Protected guest configuration binding mismatch' }
+  $GuestPassword = [string]$managedConfig.guestPassword
+}
+if ([string]::IsNullOrWhiteSpace($GuestPassword)) { throw 'Protected guest credential unavailable' }
 
 function New-GuestCredential {
   param(
@@ -73,8 +86,11 @@ if ($PipelineControlBase64) {
       $sdk = Get-Content -LiteralPath (Join-Path $env:APPDATA 'Aglit AI\ipc\sdk-ipc.json') -Raw | ConvertFrom-Json
       $sdkOrigin = [Uri]$sdk.httpBaseUrl
       if ($sdkOrigin.Scheme -ne 'http' -or $sdkOrigin.Host -notin @('127.0.0.1','localhost','[::1]','::1') -or $sdkOrigin.UserInfo) { throw 'SDK control must remain loopback' }
-      $status = Invoke-RestMethod -Uri ($sdkOrigin.GetLeftPart([UriPartial]::Authority) + '/__aglit/deploy/inventory') -Headers @{'x-aglit-sdk-authorization'=$sdk.token} -TimeoutSec 10
-      $owner = Get-Process -Id $status.supervisorPid -ErrorAction Stop
+      $status = Invoke-RestMethod -Uri ($sdkOrigin.GetLeftPart([UriPartial]::Authority) + '/__aglit/deploy/status') -Headers @{'x-aglit-sdk-authorization'=$sdk.token} -TimeoutSec 10
+      $ownerValue = if ($status.supervisor.process.pid) { $status.supervisor.process.pid } else { $status.supervisorPid }
+      $ownerProcessId = 0
+      if (-not [int]::TryParse([string]$ownerValue, [ref]$ownerProcessId) -or $ownerProcessId -le 0) { throw 'Guest supervisor process binding unavailable' }
+      $owner = Get-Process -Id $ownerProcessId -ErrorAction Stop
       if ($owner.ProcessName -eq 'node') { $owner.Path } else {
         Join-Path (Split-Path $owner.Path -Parent) 'resources\app.asar.unpacked\dist-electron\runtime\node.exe'
       }
