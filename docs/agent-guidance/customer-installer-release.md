@@ -386,3 +386,20 @@ existing routes. Installer packaging is separate from device installation.
 The final Miki rollout began as `deploy-20261011-181909`; Joe's rollout is queued
 behind the same deploy lock. These are in-progress attempts, not acceptance proof.
 No public download or fleet-wide publication has occurred.
+
+The final 662f1bac Miki attempt passed staged signing but failed promotion at the
+extension gate: the sparse build checkout omitted packages/chrome-extension, and
+electron-builder silently omitted its resource. The old generation remained healthy.
+The 662f1bac packages are superseded and must not be accepted as finished installers.
+The packaging hook now requires that resource and versions it consistently.
+A subsequent pre-shipping comparison found that filtered shared extension bytes
+differed from Miki's existing v1.2.66.143 bundle; the owned packaging job was stopped
+and the canonical extension version advanced to 1.2.67 instead of weakening the
+content/version gate. Both platform builds materialize the extension source.
+
+Joe's first app attempt stopped before installation because the isolated deployment
+checkout lacked his existing local identity. The identity exists in the protected
+operator checkout. Set AGLIT_MANAGED_DEVICE_IDENTITY_ROOT to that existing store;
+do not generate or commit a replacement identity. Protected guest autologon also
+passed an actual VM reboot on October 12 at 01:25 UTC, with interactive aglit login
+and no plaintext Winlogon password value.
