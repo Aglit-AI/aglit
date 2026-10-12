@@ -23,6 +23,8 @@ const execute = promisify(execFile);
 const namespace = 'customer-native-guest-enrollments';
 const team = '8DVJD3J343';
 const name = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const sameIdentity = (a: CustomerHostPrincipal, b: CustomerHostPrincipal) =>
+  a.ownerId === b.ownerId && a.ownerEmail === b.ownerEmail;
 const sameOwner = (a: CustomerHostPrincipal, b: CustomerHostPrincipal) =>
   a.ownerId === b.ownerId && a.ownerEmail === b.ownerEmail && a.oauthSessionId === b.oauthSessionId;
 interface StoredEnrollment extends NativeCustomerGuestEnrollment {
@@ -235,20 +237,23 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     if (!name.test(vmId)) throw new Error('Invalid VM name');
     const owner = await this.owner(); const host = await readNativePhysicalHostBinding(this.deps.profile);
     const saved = await this.deps.storage.get<{ restoreId: string; owner: CustomerHostPrincipal; host: string }>(namespace, `restore:${vmId}`);
-    if (!saved || !sameOwner(saved.owner, owner) || saved.host !== host) throw new Error('Fresh owner-bound restore receipt required');
-    const journal = new CustomerGuestRestoreJournal(this.deps.storage, owner, host, () => this.scope(owner, host));
+    if (!saved || !sameIdentity(saved.owner, owner) || saved.host !== host) throw new Error('Fresh owner-bound restore receipt required');
+    const journal = new CustomerGuestRestoreJournal(this.deps.storage, saved.owner, host, () => this.scope(owner, host));
     const receipt = await journal.read(saved.restoreId);
     if (!receipt || receipt.state !== 'created' || receipt.vmId !== vmId) throw new Error('Completed fresh restore required');
     return { owner, host, receipt };
   }
   async setupInstructions(): Promise<{ publicKey: string; command: string; instructions: string }> {
     const vmId = await this.currentVm();
+    await this.ensureCurrentSession(vmId);
     const { owner, host } = await this.restore(vmId);
     const directory = path.join(this.root, vmId); await this.privateDirectory(directory);
     const identity = path.join(directory, 'identity');
     try { await fs.promises.lstat(identity); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (await this.deps.storage.get<unknown>(namespace, vmId))
+        throw new Error('Enrolled SSH identity is missing; regeneration is refused');
       await this.scope(owner, host);
       await this.command('/usr/bin/ssh-keygen', ['-t', 'ed25519', '-N', '', '-C', `Aglit fresh VM ${vmId}`, '-f', identity]);
     }
@@ -261,6 +266,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   }
   async enroll(sshUser: string): Promise<{ vmId: string; enrolled: true }> {
     const vmId = await this.currentVm();
+    await this.ensureCurrentSession(vmId);
     if (!name.test(sshUser) || this.busy) throw new Error('Valid VM account username and idle setup required');
     this.busy = true;
     try {
@@ -298,25 +304,99 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       return { vmId, enrolled: true };
     } finally { this.busy = false; }
   }
+  /** Immutable restore receipt stays bound to its original OAuth session; new capability
+   * requires the same authenticated owner, original physical host, and native consent. */
+  private async ensureCurrentSession(vmId: string) {
+    const { owner, host } = await this.restore(vmId);
+    const saved = await this.deps.storage.get<{ vmId: string; owner: CustomerHostPrincipal; host: string }>(namespace, 'current');
+    if (!saved || saved.vmId !== vmId || saved.host !== host || !sameIdentity(saved.owner, owner))
+      throw new Error('Original customer VM owner required');
+    if (sameOwner(saved.owner, owner)) return;
+    const decision = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Continue VM Setup'], defaultId: 0, cancelId: 0,
+      message: 'Continue your existing VM with this login?', detail: `Authorize your new login to continue ${vmId} on its original Mac. The original restore receipt, VM, private SSH identity and host-key trust are preserved. Previous login activations remain revoked.` });
+    if (decision.response !== 1) throw new Error('VM login renewal cancelled');
+    await this.scope(owner, host);
+    const after = await this.deps.storage.get<unknown>(namespace, 'current');
+    if (JSON.stringify(after) !== JSON.stringify(saved)) throw new Error('VM ownership changed during confirmation');
+    await this.restore(vmId);
+    await this.deps.storage.put(namespace, 'current', { ...saved, owner });
+    await this.scope(owner, host);
+  }
+  private async verifyEnrollmentProvenance(saved: StoredEnrollment) {
+    if (saved.kind !== 'customer-native-guest-v1' || saved.publisherTeamId !== team ||
+        !Number.isSafeInteger(saved.expiresAt) || saved.expiresAt <= 0 ||
+        typeof saved.revision !== 'string' || !/^[a-f0-9-]{36}$/.test(saved.revision))
+      throw new Error('Original customer enrollment required');
+    const { receipt } = await this.restore(saved.options.vmId);
+    if (receipt.restoreId !== saved.restoreId || receipt.ipswSha256 !== saved.restoreSha256)
+      throw new Error('Customer VM restore provenance changed');
+    const options = validateLocalMacGuestOptions(saved.options);
+    const directory = path.join(this.root, options.vmId);
+    if (options.sshIdentityFile !== path.join(directory, 'identity') || options.sshKnownHostsFile !== path.join(directory, 'known_hosts') ||
+        await this.digest(options.sshIdentityFile, true) !== saved.identitySha256 ||
+        await this.digest(options.sshKnownHostsFile, true) !== saved.knownHostsSha256)
+      throw new Error('Customer VM SSH enrollment changed');
+    await this.verifyPublisher();
+    await this.tartExecutable();
+    if (saved.installedAsarSha256 !== this.installedDigest) throw new Error('VM publisher build differs from the installed app');
+    if (path.resolve(saved.artifact.file) !== saved.artifact.file || !saved.artifact.file.startsWith(this.root + path.sep) || await this.digest(saved.artifact.file, true) !== saved.artifact.sha256)
+      throw new Error('Customer VM publisher artifact changed');
+  }
+  /** Called only by the explicit activation action, never background polling or metadata. */
+  async renew(): Promise<void> {
+    const vmId = await this.currentVm();
+    const { owner, host } = await this.restore(vmId);
+    const saved = await this.deps.storage.get<StoredEnrollment>(namespace, vmId);
+    if (!saved || !sameIdentity(saved.owner, owner) || saved.hostEnrollmentId !== host)
+      throw new Error('Complete your original VM enrollment before activation');
+    if (sameOwner(saved.owner, owner) && Date.now() < saved.expiresAt) return;
+    if (this.busy) throw new Error('VM setup is busy');
+    const current = await this.deps.storage.get<unknown>(namespace, 'current');
+    this.busy = true;
+    try {
+      await this.verifyEnrollmentProvenance(saved);
+      await this.verifyPublisher(true);
+      const decision = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Renew VM Access'], defaultId: 0, cancelId: 0,
+        message: 'Renew access to your existing VM?', detail: `Grant this authenticated login a fresh 24-hour activation for ${vmId} on its original Mac. Keep the same restore receipt, private SSH identity, pinned host key and verified app. Previous activations remain revoked. No new VM or credential transfer is performed.` });
+      if (decision.response !== 1) throw new Error('VM activation renewal cancelled');
+      await this.scope(owner, host);
+      const after = await this.deps.storage.get<unknown>(namespace, vmId);
+      if (JSON.stringify(after) !== JSON.stringify(saved) ||
+          JSON.stringify(await this.deps.storage.get<unknown>(namespace, 'current')) !== JSON.stringify(current))
+        throw new Error('VM enrollment changed during renewal');
+      await this.verifyEnrollmentProvenance(saved);
+      await this.verifyPublisher(true);
+      await this.scope(owner, host);
+      const renewed = { ...saved, owner, revision: randomUUID(), expiresAt: Date.now() + 24 * 60 * 60 * 1000 };
+      await this.deps.storage.put(namespace, vmId, renewed);
+      for (const subscription of this.subscriptions) {
+        if (subscription.enrollment.options.vmId === vmId) { this.subscriptions.delete(subscription); subscription.revoke(); }
+      }
+      await this.deps.storage.put(namespace, 'current', { vmId, owner, host });
+      await this.scope(owner, host);
+    } finally { this.busy = false; }
+  }
   private async currentVm(): Promise<string> {
     const owner = await this.owner();
     const host = await readNativePhysicalHostBinding(this.deps.profile);
     const saved = await this.deps.storage.get<{ vmId: string; owner: CustomerHostPrincipal; host: string }>(namespace, 'current');
-    if (!saved || !name.test(saved.vmId) || !sameOwner(saved.owner, owner) || saved.host !== host)
+    if (!saved || !name.test(saved.vmId) || !sameIdentity(saved.owner, owner) || saved.host !== host)
       throw new Error('Create a new VM in this setup first');
     this.pendingVm = saved.vmId; return saved.vmId;
   }
-  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; phase?: string; downloadedBytes?: number }> {
-    await this.owner();
+  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean }> {
+    const owner = await this.owner();
     if (this.busy && this.progress) return { state: 'creating', ...this.progress };
     const saved = await this.deps.storage.get<unknown>(namespace, 'current');
     if (!saved) return { state: 'new' };
     const vmId = await this.currentVm();
     await this.restore(vmId);
     const enrollment = await this.deps.storage.get<StoredEnrollment>(namespace, vmId);
-    return { state: enrollment ? 'enrolled' : 'setup', vmId };
+    const current = await this.deps.storage.get<{ owner: CustomerHostPrincipal }>(namespace, 'current');
+    return { state: enrollment ? 'enrolled' : 'setup', vmId, renewalRequired:
+      !current || !sameOwner(current.owner, owner) || Boolean(enrollment && (!sameOwner(enrollment.owner, owner) || Date.now() >= enrollment.expiresAt)) };
   }
-  async options() { return (await this.resolve(await this.currentVm())).options; }
+  async options() { await this.renew(); return (await this.resolve(await this.currentVm())).options; }
   async resolve(vmId: string): Promise<NativeCustomerGuestEnrollment> {
     if (vmId !== await this.currentVm()) throw new Error('Only the native current VM can be activated');
     const stored = await this.deps.storage.get<StoredEnrollment>(namespace, vmId);
@@ -332,21 +412,9 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
         saved.restoreId !== enrollment.restoreId || saved.restoreSha256 !== enrollment.restoreSha256 ||
         saved.publisherTeamId !== team || enrollment.publisherTeamId !== team || Date.now() >= saved.expiresAt ||
         !sameOwner(saved.owner, enrollment.owner)) throw new Error('Customer VM enrollment changed or expired');
-    const { receipt } = await this.restore(enrollment.options.vmId);
-    if (receipt.restoreId !== enrollment.restoreId || receipt.ipswSha256 !== enrollment.restoreSha256)
-      throw new Error('Customer VM restore provenance changed');
-    const options = validateLocalMacGuestOptions(saved.options);
-    const directory = path.join(this.root, options.vmId);
-    if (options.sshIdentityFile !== path.join(directory, 'identity') || options.sshKnownHostsFile !== path.join(directory, 'known_hosts') ||
-        await this.digest(options.sshIdentityFile, true) !== saved.identitySha256 ||
-        await this.digest(options.sshKnownHostsFile, true) !== saved.knownHostsSha256)
-      throw new Error('Customer VM SSH enrollment changed');
-    await this.verifyPublisher();
-    await this.tartExecutable();
-    if (saved.installedAsarSha256 !== this.installedDigest) throw new Error('VM publisher build differs from the installed app');
-    if (saved.artifact.file !== enrollment.artifact.file || saved.artifact.sha256 !== enrollment.artifact.sha256 ||
-        !saved.artifact.file.startsWith(this.root + path.sep) || await this.digest(saved.artifact.file, true) !== saved.artifact.sha256)
+    if (saved.artifact.file !== enrollment.artifact.file || saved.artifact.sha256 !== enrollment.artifact.sha256)
       throw new Error('Customer VM publisher artifact changed');
+    await this.verifyEnrollmentProvenance(saved);
     await this.scope(enrollment.owner, enrollment.hostEnrollmentId);
   }
   async confirmActivation(enrollment: NativeCustomerGuestEnrollment) {
