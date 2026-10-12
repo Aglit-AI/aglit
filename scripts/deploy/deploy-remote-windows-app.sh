@@ -741,8 +741,9 @@ if [[ -n "$PASSWORD" ]]; then
   if [[ "$PASSWORD_SOURCE" == "guest-password-fallback" ]]; then
     echo "Windows deploy SSH note: using guest password fallback for host SSH; set AGLIT_MANAGED_WINDOWS_HOST_PASSWORD if the host password differs" >&2
   fi
-  SSH_CMD=(sshpass -p "$PASSWORD" ssh "${SSH_ARGS[@]}" "$SSH_HOST")
-  SCP_CMD=(sshpass -p "$PASSWORD" scp "${SCP_ARGS[@]}")
+  export SSHPASS="$PASSWORD"
+  SSH_CMD=(sshpass -e ssh "${SSH_ARGS[@]}" "$SSH_HOST")
+  SCP_CMD=(sshpass -e scp "${SCP_ARGS[@]}")
 else
   echo "Windows deploy SSH target: ${SSH_HOST} (vm=${VM_NAME}, device=${MANAGED_DEVICE_ID:-unknown})"
   echo "Windows deploy SSH auth: publickey"
