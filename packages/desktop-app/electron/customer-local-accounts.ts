@@ -56,6 +56,10 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
   return {
     router,
     list: (ownerId: string) => ensure().vault.list(ownerId).map(publicLocalModelAccountReference),
+    // Native inference composition only. Never mount these adapters on IPC or HTTP.
+    credential: (ownerId: string, accountId: string) => ensure().vault.credential(ownerId, accountId, 'codex'),
+    rotateCredential: (ownerId: string, accountId: string, credential: Buffer) =>
+      ensure().vault.rotate(ownerId, accountId, 'codex', credential),
     // Main-process caller must authenticate its owned first-party setup window and
     // resolve this principal from OAuth storage; renderer-supplied principals are forbidden.
     enrollCodex: async (principal: CustomerHostPrincipal, command: CustomerCodexCommand, signal: AbortSignal) => {
