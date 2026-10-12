@@ -60,6 +60,8 @@ export async function startCustomerGuestModelTransport(deps: {
   });
   const token = randomBytes(32); const delegation = Buffer.from(token.toString('hex'), 'ascii'); const connectionId = randomUUID();
   const bridge = http.createServer((req, res) => {
+    const requestLife = new AbortController();
+    res.once('close', () => requestLife.abort());
     void (async () => {
       await deps.assertLive(); await deps.assertOwner();
       const provided = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
@@ -77,7 +79,7 @@ export async function startCustomerGuestModelTransport(deps: {
       if (req.method !== 'POST' || !requestPath || count('x-aglit-session-id') !== 1 || typeof req.headers['x-aglit-session-id'] !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(req.headers['x-aglit-session-id'])) { res.writeHead(403); res.end(); return; }
       const chunks: Buffer[] = []; let size = 0;
       for await (const chunk of req) { size += chunk.length; if (size > 1024 * 1024) { res.writeHead(413); res.end(); return; } chunks.push(chunk); }
-      const dispatched = await inference.dispatch(req.headers['x-aglit-session-id'], requestPath, Buffer.concat(chunks));
+      const dispatched = await inference.dispatch(req.headers['x-aglit-session-id'], requestPath, Buffer.concat(chunks), requestLife.signal);
       try {
         const headers: Record<string, string> = {};
         for (const name of ['content-type', 'cache-control']) { const value = dispatched.response.headers.get(name); if (value) headers[name] = value; }

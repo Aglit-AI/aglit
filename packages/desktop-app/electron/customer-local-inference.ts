@@ -84,8 +84,8 @@ export async function createCustomerLocalInference(deps: {
     }, 1000);
     return {
       // Mount only behind an authenticated, enrolled guest transport. Never raw HTTP/IPC.
-      dispatch: async (sessionId: string, requestPath: '/v1/responses' | '/v1/chat/completions', body: Buffer) => {
-        if (!Buffer.isBuffer(body) || body.length > 1024 * 1024) throw new Error('Customer inference denied');
+      dispatch: async (sessionId: string, requestPath: '/v1/responses' | '/v1/chat/completions', body: Buffer, signal?: AbortSignal) => {
+        if (signal?.aborted || !Buffer.isBuffer(body) || body.length > 1024 * 1024) throw new Error('Customer inference denied');
         body = Buffer.from(body);
         await deps.assertOwner();
         const principal = await deps.authorizeGuestSession(sessionId);
@@ -123,7 +123,7 @@ export async function createCustomerLocalInference(deps: {
           if (!address || typeof address === 'string') throw new Error('Customer inference unavailable');
           const response = await fetch(`http://127.0.0.1:${address.port}${requestPath}`, {
             method: 'POST', headers: { ...prepared.headers, 'content-type': 'application/json' },
-            body: new Uint8Array(prepared.body), signal: prepared.signal,
+            body: new Uint8Array(prepared.body), signal: signal ? AbortSignal.any([prepared.signal, signal]) : prepared.signal,
           });
           // Transport must call release in finally after consuming the stream.
           return { response, release };
