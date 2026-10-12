@@ -501,6 +501,14 @@ const isAllowedCorsOrigin = (origin: string | undefined): origin is string => {
   }
 };
 
+// Gate every pipeline method, including preflight, before any public fallback.
+app.use('*',async(c,next)=>{
+  if(isPipelineRequest(new URL(c.req.url))&&!await isPipelineIngress(c.req.raw,c.env)){
+    c.header('Cache-Control','private, no-store');return c.json({error:'Not found'},404);
+  }
+  return next();
+});
+
 // Custom CORS middleware
 app.use('*', async (c, next) => {
   const origin = c.req.header('Origin');
@@ -563,7 +571,6 @@ app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
   if (isPipelineRequest(url)) {
     c.header('Cache-Control', 'private, no-store');
-    if (!await isPipelineIngress(c.req.raw,c.env)) return c.json({error:'Not found'},404);
     if (url.hostname === 'pipeline.aglit.ai' && url.pathname === '/') return c.redirect('/pipeline', 302);
     if (url.pathname === '/pipeline/login' && c.req.method === 'GET') return next();
     if (url.hostname === 'pipeline.aglit.ai' && ['/auth/email/request-code','/auth/email/verify-code'].includes(url.pathname) && c.req.method === 'POST') {
