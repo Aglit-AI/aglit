@@ -143,7 +143,7 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
           if (!profileId) {
             return this.createErrorResult('profileId is required for get_sessions action');
           }
-          return await this.listSessions(profileId, context);
+          return await this.listSessions(profileId, context, 'get_sessions');
 
         case 'get_resources':
           if (!profileId) {
@@ -297,12 +297,12 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
         browserProfileId: profileId, ...value }, navigation: value } };
   }
 
-  private async listSessions(profileId?: string, context?: ToolExecutionContext): Promise<CallToolResult> {
+  private async listSessions(profileId?: string, context?: ToolExecutionContext, action = 'list_sessions'): Promise<CallToolResult> {
     const scoped = await this.nativeContext(profileId, context);
     const tabs = await container.resolve(CodexBrowserRegistryService).listTabs(scoped);
     const sessions = tabs.map(tab => ({ ...tab, tabId: tab.id, windowId: tab.id,
       sessionId: scoped.sessionId, agentId: scoped.agentId, browserProfileId: profileId }));
-    return this.createSuccessResult({ success: true, action: 'list_sessions', sessions, total: sessions.length });
+    return this.createSuccessResult({ success: true, action, sessions, total: sessions.length });
   }
 
   private async getResources(profileId: string, sessionId?: string, context?: ToolExecutionContext): Promise<CallToolResult> {
