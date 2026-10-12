@@ -364,6 +364,11 @@ export class CloudflareRealtimeViewer {
     return this.remoteStream?.getVideoTracks().some(track => track.readyState === 'live') ? 2 : 1;
   }
 
+  get canParkForEmployeeSwitch(): boolean {
+    return this.isReusable && this.peer?.connectionState === 'connected' &&
+      this.remoteStream?.getVideoTracks().some(track => track.readyState === 'live') === true;
+  }
+
   replaceEventHandlers(handlers: CloudflareRealtimeViewerEventHandlers): void {
     this.options.onCursor = handlers.onCursor;
     this.options.onDisconnectDiagnostic = handlers.onDisconnectDiagnostic;

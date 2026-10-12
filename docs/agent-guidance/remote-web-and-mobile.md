@@ -198,3 +198,7 @@ The shared remote chat route can use an exact device/session dock owner as a rou
 An early failed read stays loading while authentication bootstrap is pending. Authentication completion retries that failed read, but retains an already freshly authorized chat instead of unmounting it and issuing a duplicate read. Authentication loss, account/device changes, explicit retry, and failed foreground recovery still invalidate the authorized generation.
 
 Fresh chat permission reads must pass the target chat's runtime-session ID to the scoped transport, just like ordinary chat reads. The supervisor can retain a running chat on an older runtime; its handshake and protected GET must resolve to that same generation, with separate connection-cache entries.
+
+## Recent desktop connection reuse
+
+When a visible authenticated user switches employees, a healthy stream-only desktop viewer without microphone or speaker audio can be parked for 30 seconds. The cache holds at most two viewers and keeps account, agent, device and display scope separate. Returning to that scope attaches the existing media and input handlers; an unhealthy or expired entry is closed and a fresh session is created. Hidden pages, page exit, public authentication repair and cross-tab principal changes release parked viewers. Concrete chat sessions and audio capture do not enter this longer cache.
