@@ -200,10 +200,19 @@ const pruneSchemaPropertiesForAllowedActions = (
     return;
   }
 
+  const actionSchema = getActionPropertySchema(schema);
+  const rawAliases = actionSchema?.x_aglit_ai_action_aliases;
+  const aliases = rawAliases && typeof rawAliases === 'object' && !Array.isArray(rawAliases)
+    ? Object.fromEntries(Object.entries(rawAliases as Record<string, unknown>)
+        .filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+        .map(([alias, canonical]) => [alias.trim().toLowerCase(), canonical.trim().toLowerCase()]))
+    : {};
   const relevantProperties = new Set<string>(['action']);
   let sawMappedAction = false;
   for (const action of allowedSet) {
-    const mappedProperties = propertiesByAction[action];
+    // Resolve declared aliases for schema presentation only. This never expands
+    // the allowed action set or grants permission to execute a canonical action.
+    const mappedProperties = propertiesByAction[action] ?? propertiesByAction[aliases[action]];
     if (!mappedProperties) {
       continue;
     }

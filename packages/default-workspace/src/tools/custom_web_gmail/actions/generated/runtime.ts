@@ -643,15 +643,15 @@ export const captureRenderedResult = async (
       throw new Error('Browser result capture failed.');
     }
     const frame = view.result ?? view;
-    const capturedTab = view.target?.tabId ?? view.target?.targetTabId;
+    const capturedTab = view.tabId ?? view.target?.tabId ?? view.target?.targetTabId;
     if (capturedTab !== undefined && String(capturedTab) !== String(target.tabId)) {
       throw new Error('Browser capture returned a different tab.');
     }
-    const capturedUrl = toNonEmptyString(frame.currentUrl) ?? toNonEmptyString(frame.url);
+    const capturedUrl = toNonEmptyString(view.url) ?? toNonEmptyString(frame.currentUrl) ?? toNonEmptyString(frame.url);
     if (!capturedUrl || (result.url && capturedUrl !== result.url)) {
       throw new Error('Browser capture does not match the result URL.');
     }
-    const screenshotPath = toNonEmptyString(frame.localScreenshotPath);
+    const screenshotPath = toNonEmptyString(view.screenshotPath) ?? toNonEmptyString(frame.localScreenshotPath);
     const assetUri = toNonEmptyString(frame.imageAssetUri) ?? toNonEmptyString(view.imageAssetUri);
     if (!screenshotPath || !assetUri)
       throw new Error('Browser capture returned no original image.');
