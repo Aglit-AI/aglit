@@ -15,6 +15,9 @@ export const mapUnmanagedDraftToLocalGuestInput = (
   draft: UnmanagedEmployeeSetupDraft,
   options: { vmId?: string } = {}
 ): LocalGuestSetupInput => {
+  if (draft.skillFiles.length) {
+    throw new Error('Skill import is unavailable during local configuration.');
+  }
   const executionTarget = draft.executionTarget;
   if (draft.provider !== 'codex' && draft.provider !== 'grok') {
     throw new Error('Unsupported local provider');
