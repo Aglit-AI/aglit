@@ -332,3 +332,12 @@ Keep signing credentials and device keys in their existing trusted stores or
 process memory. Operational output must redact credentials before writing logs;
 never commit answer-file credentials, tokens, private configuration, or key material.
 Screenshots and reports must contain only the relevant product evidence.
+
+Shared ZIP admission now also rejects runtime credential files, SSH state,
+signing credential stores, browser credential databases, and PEM private-key
+material without printing contents. A first overly broad cookie-directory rule
+matched Undici source; it was narrowed to actual browser-state filenames. The
+existing Windows ZIP passed the corrected inspection. Final packaging also
+verifies every explicit CommonJS sibling required by the standalone SQLite worker,
+including its capacity reader, before signing. These checks are packaging evidence,
+not successful device acceptance.
