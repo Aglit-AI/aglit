@@ -18,7 +18,7 @@ function browser() {
   async function refresh(){
     const expanded=new Set(Array.from(document.querySelectorAll<HTMLDetailsElement>('details[data-panel][open]')).map(d=>d.dataset.panel));
     const selectedSha=(sourceRoot.querySelector('select') as HTMLSelectElement|null)?.value;
-    const selections=new Map(Array.from(document.querySelectorAll<HTMLSelectElement>('#flows select[aria-label]')).map(s=>[s.getAttribute('aria-label')!,s.value]));
+    const selections=new Map((Array.from(document.querySelectorAll('#flows select[aria-label]')) as unknown as HTMLSelectElement[]).map(s=>[s.getAttribute('aria-label')!,s.value]));
     const restoreSelection=(s:HTMLSelectElement)=>{const value=selections.get(s.getAttribute('aria-label')!);if(value!==undefined&&Array.from(s.options).some(o=>o.value===value))s.value=value;};
     const data=await api('snapshot') as Snapshot;
     const source=await api('commits').catch(()=>null) as {headSha:string;commits:{sha:string;message:string;url?:string}[]}|null;
