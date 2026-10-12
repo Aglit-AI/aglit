@@ -484,7 +484,7 @@ const toWindowBounds = (value: unknown): WindowBounds | undefined => {
 
 const listMeridianRunningApps = async (): Promise<Array<{ appId?: string; appName?: string }>> => {
   const listAppsResponse = await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: {
       action: 'list_apps',
       live_stream: false,
@@ -514,7 +514,7 @@ const resolveMeridianAppId = async (windowId?: string): Promise<string> => {
 
   try {
     const resolveResponse = await runTool({
-      toolName: 'p1_desktop',
+      toolName: 'p1_codex_computer',
       args: {
         action: 'resolve_app',
         appName: MERIDIAN_APP_NAME,
@@ -696,7 +696,7 @@ const focusMeridianWindow = async (windowId?: string): Promise<void> => {
   const resolvedWindowId = parseString(windowId);
   const appId = await resolveMeridianAppId(resolvedWindowId);
   await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: {
       action: 'focus',
       appId,
@@ -821,7 +821,7 @@ const listRankedMeridianWindows = async (
 }> => {
   const appId = await resolveMeridianAppId(preferredWindowId);
   const listResponse = await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: {
       action: 'list',
       appId,
@@ -835,7 +835,7 @@ const listRankedMeridianWindows = async (
   let resolvedWindows: AppWindowEntry[] = [];
   try {
     const resolveResponse = await runTool({
-      toolName: 'p1_desktop',
+      toolName: 'p1_codex_computer',
       args: {
         action: 'resolve_app',
         appName: MERIDIAN_APP_NAME,
@@ -981,7 +981,7 @@ const captureMeridianDesktopView = async (
   const windowId = resolvedWindowId || input.windowId || openResult.windowId || undefined;
   const appId = await resolveMeridianAppId(windowId);
   const viewResponse = await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: {
       action: 'view',
       appId,
@@ -1030,7 +1030,7 @@ const captureMeridianDesktopViewWithOcr = async (
   const windowId = resolvedWindowId || input.windowId || openResult.windowId || undefined;
   const appId = await resolveMeridianAppId(windowId);
   const viewResponse = await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: {
       action: 'view',
       appId,
@@ -1147,7 +1147,7 @@ const resolveMeridianDesktopComposerTarget = async (
 
   try {
     const viewResponse = await runTool({
-      toolName: 'p1_desktop',
+      toolName: 'p1_codex_computer',
       args: {
         action: 'view',
         appId,
@@ -1239,7 +1239,7 @@ const sendMessageViaDesktopFallback = async (
   await sleep(200);
 
   await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: {
       action: 'click',
       appId,
@@ -1253,7 +1253,7 @@ const sendMessageViaDesktopFallback = async (
   await sleep(150);
 
   await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: {
       action: 'key',
       appId,
@@ -1268,7 +1268,7 @@ const sendMessageViaDesktopFallback = async (
   await sleep(80);
 
   await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: {
       action: 'key',
       appId,
@@ -1282,7 +1282,7 @@ const sendMessageViaDesktopFallback = async (
   await sleep(120);
 
   await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: {
       action: 'type',
       appId,
@@ -1415,7 +1415,7 @@ const openNewWindow = async (
   ): Promise<{ windowId?: string; previousWindowId?: string } | undefined> => {
     const appId = await resolveMeridianAppId(previousWindowId);
     await runTool({
-      toolName: 'p1_desktop',
+      toolName: 'p1_codex_computer',
       args: {
         action: 'select_menu',
         appId,
@@ -1453,7 +1453,7 @@ const openNewWindow = async (
   try {
     const appId = await resolveMeridianAppId(previousWindowId);
     await runTool({
-      toolName: 'p1_desktop',
+      toolName: 'p1_codex_computer',
       args: {
         action: 'key',
         event: 'press',
@@ -1640,7 +1640,7 @@ const runBrowserTool = async (
     }
   }
   const response = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: userInitiated ? { ...browserArgs, __userInitiated: true } : browserArgs,
     reason,
   });
@@ -3080,9 +3080,9 @@ const viewApp = async (input: MeridianAppInput): Promise<ViewResult> => {
  */
 const extractChatHistory = async (input: MeridianAppInput): Promise<ChatMessage[]> => {
   const appId = await resolveMeridianAppId(input.windowId);
-  // Use p1_desktop with OCR to read the chat content
+  // Use p1_codex_computer with OCR to read the chat content
   const ocrResponse = await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: {
       action: 'view',
       appId,
@@ -3459,7 +3459,7 @@ const exportCsv = async (
   // Try keyboard shortcut for export (Cmd+Shift+E is common)
   // Or navigate via menu: File > Export > CSV
   await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: {
       action: 'key',
       event: 'press',
@@ -3477,7 +3477,7 @@ const exportCsv = async (
 
   // Check if an export dialog appeared by looking for save dialog elements
   const viewResponse = await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: {
       action: 'view',
       appId,
@@ -3504,7 +3504,7 @@ const exportCsv = async (
     const bounds = csvOption.b;
     if (bounds) {
       await runTool({
-        toolName: 'p1_desktop',
+        toolName: 'p1_codex_computer',
         args: {
           action: 'click',
           x: bounds[0] + bounds[2] / 2,
@@ -3526,7 +3526,7 @@ const exportCsv = async (
 
     if (formulaOption?.b) {
       await runTool({
-        toolName: 'p1_desktop',
+        toolName: 'p1_codex_computer',
         args: {
           action: 'click',
           x: formulaOption.b[0] + formulaOption.b[2] / 2,
@@ -3541,7 +3541,7 @@ const exportCsv = async (
 
   // Press Enter to confirm export
   await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: {
       action: 'type',
       text: '',
@@ -3598,7 +3598,7 @@ const clickElement = async (
   } catch (error) {
     const appId = await resolveMeridianAppId(input.windowId);
     await runTool({
-      toolName: 'p1_desktop',
+      toolName: 'p1_codex_computer',
       args: {
         action: 'click',
         x: input.x,
@@ -3641,7 +3641,7 @@ const typeText = async (input: MeridianAppInput): Promise<{ typed?: string; erro
   } catch {
     const appId = await resolveMeridianAppId(input.windowId);
     await runTool({
-      toolName: 'p1_desktop',
+      toolName: 'p1_codex_computer',
       args: {
         action: 'type',
         text: input.text,

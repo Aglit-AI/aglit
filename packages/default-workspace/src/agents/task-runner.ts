@@ -18,7 +18,7 @@ import {
 export const TASK_RUNNER_AGENT_ID = 'task-runner-agent';
 
 const TASK_RUNNER_TOOLS: ToolId[] = [
-  'p1_browser',
+  'p1_codex_browser',
   'p1_chat',
   'p1_file',
   'p1_system',

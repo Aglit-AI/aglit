@@ -6,7 +6,7 @@ type TiktokAction = 'open' | 'check_login' | 'list_posts' | 'create_post';
 const TIKTOK_BASE_URL = 'https://www.tiktok.com';
 const TIKTOK_LOGIN_URL = 'https://www.tiktok.com/login';
 const OAUTH_BROWSER_TOOL_HINT =
-  'Sign-in is required. Use p1_browser on this tab to complete login/consent, then retry the original action.';
+  'Sign-in is required. Use p1_codex_browser on this tab to complete login/consent, then retry the original action.';
 
 const toNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -42,7 +42,7 @@ const browserCall = async (
   timeoutMs = 40_000
 ): Promise<any> => {
   const response = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: { action, ...args },
     reason,
     timeoutMs,

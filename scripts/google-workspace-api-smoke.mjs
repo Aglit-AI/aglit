@@ -197,25 +197,13 @@ function cleanupSdkConnections() {
 
 async function executeLocalTool(toolName, args) {
   const sdk = loadSdkModule();
-  if (typeof sdk?.executeTool !== 'function') {
-    throw new Error('SDK executeTool is unavailable for p1_browser navigation.');
+  if (typeof sdk?.executeNativeControl !== 'function') {
+    throw new Error('SDK executeTool is unavailable for p1_codex_browser navigation.');
   }
-  const sdkResponse = await sdk.executeTool({
-    agentId: 'root-agent',
-    request: {
-      params: {
-        name: toolName,
-        arguments: {
-          ...args,
-          x_aglit_ai_tool_reason:
-            typeof args?.x_aglit_ai_tool_reason === 'string' && args.x_aglit_ai_tool_reason
-              ? args.x_aglit_ai_tool_reason
-              : 'Open Google Workspace resource in browser for visible live edits',
-        },
-      },
-      _meta: { sessionId: 'hidden' },
-    },
-    timeoutMs: BROWSER_TIMEOUT_MS,
+  const sdkResponse = await sdk.executeNativeControl({
+    toolName, args, agentId:'root-agent',sessionId:'hidden',timeoutMs:BROWSER_TIMEOUT_MS,
+    reason: typeof args?.x_aglit_ai_tool_reason === 'string' && args.x_aglit_ai_tool_reason
+      ? args.x_aglit_ai_tool_reason : 'Open Google Workspace resource for visible native proof',
   });
   const toolResult = sdkResponse?.data?.result ?? sdkResponse?.data ?? null;
   const fallback = toolResult ? JSON.stringify(toolResult) : '';
@@ -245,7 +233,7 @@ async function executeLocalTool(toolName, args) {
 }
 
 async function navigateWithP1Browser(url) {
-  const result = await executeLocalTool('p1_browser', {
+  const result = await executeLocalTool('p1_codex_browser', {
     action: 'navigate',
     url,
     openInBackground: false,
@@ -257,7 +245,7 @@ async function navigateWithP1Browser(url) {
   if (!result?.success) {
     return {
       opened: false,
-      error: result?.error || result?.response || 'p1_browser navigate failed',
+      error: result?.error || result?.response || 'p1_codex_browser navigate failed',
       tabId: '',
       windowId: '',
     };
@@ -321,7 +309,7 @@ async function closeResourceTab(tabId, windowId) {
       error: 'missing_tab_id',
     };
   }
-  const result = await executeLocalTool('p1_browser', {
+  const result = await executeLocalTool('p1_codex_browser', {
     action: 'close_tab',
     tabId: normalizedTabId,
     ...(windowId ? { windowId: String(windowId) } : {}),

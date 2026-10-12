@@ -57,7 +57,7 @@ const browserCall = async (
   timeoutMs = 30_000
 ): Promise<any> => {
   const response = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: { action, ...args },
     reason,
     timeoutMs,
@@ -261,7 +261,7 @@ export const runToolAction = async (
 
   if (context.input.returnView === true) {
     const viewResponse = await runTool({
-      toolName: 'p1_desktop',
+      toolName: 'p1_codex_computer',
       args: { action: 'view', appId: resolvedTarget.appId },
       reason: `${context.toolId}:${action}: capture desktop view`,
       timeoutMs: 20_000,

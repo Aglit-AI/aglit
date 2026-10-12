@@ -23,7 +23,7 @@ export const isBrowserToolEvent = (eventData: any): boolean => {
     return false;
   }
   // Check provider name first (most reliable)
-  if (identifier.startsWith('p1_browser_')) {
+  if (identifier === 'p1_codex_browser' || identifier.startsWith('p1_browser_')) {
     return true;
   }
   // Fallback to legacy pattern matching
@@ -73,7 +73,7 @@ export const isDesktopToolEvent = (eventData: any): boolean => {
     return false;
   }
 
-  if (identifier.startsWith('p1_desktop_')) {
+  if (identifier === 'p1_codex_computer' || identifier.startsWith('p1_desktop_')) {
     return true;
   }
 

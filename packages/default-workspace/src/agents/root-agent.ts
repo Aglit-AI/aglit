@@ -158,7 +158,7 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase:
-      'Generate browser automation code using @aglit-ai/sdk examples: p1_browser with action "navigate", then p1_browser with native click and type_text actions and a reason.',
+      'Generate browser automation code using @aglit-ai/sdk examples: p1_codex_browser action "execute" with documented cua APIs, then action "capture" for original proof; include a reason.',
     tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
   },
   {

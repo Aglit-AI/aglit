@@ -125,7 +125,7 @@ export const runToolAction = async (
       ...(oauthNeedsManualLogin
         ? {
             debugHint:
-              'Opened Google OAuth in browser and ran p1_browser view on that tab for live context. Use p1_passwords for the configured Google credentials. Click through Google unverified-app and signing-back-in Continue screens, select requested permission checkboxes if present, complete the login in-browser, then retry.',
+              'Opened Google OAuth in browser and captured native browser proof on that tab for live context. Use p1_passwords for the configured Google credentials. Click through Google unverified-app and signing-back-in Continue screens, select requested permission checkboxes if present, complete the login in-browser, then retry.',
           }
         : {}),
     });

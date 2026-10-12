@@ -126,7 +126,7 @@ export async function runWebsiteTool(config: WebsiteToolConfig): Promise<void> {
   if (input.displayNumber !== undefined) navArgs.displayNumber = input.displayNumber;
 
   const navResponse = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: navArgs,
     reason: `Open ${config.siteName}`,
   });
@@ -146,7 +146,7 @@ export async function runWebsiteTool(config: WebsiteToolConfig): Promise<void> {
   let pageInfo: Record<string, unknown> | null = null;
   if (!input.skipInspect) {
     const inspectResponse = await runTool({
-      toolName: 'p1_browser',
+      toolName: 'p1_codex_browser',
       args: {
         action: 'execute_javascript',
         ...(windowId ? { windowId } : {}),

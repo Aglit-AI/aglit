@@ -168,7 +168,7 @@ const resolveWebsiteFaviconUrl = (website?: string | null): string | null => {
 
 const buildMcpBrowserFallbackHint = (authUrl?: string): string => {
   const target = authUrl ? `at ${authUrl}` : 'in the same browser tab';
-  return `LLM fallback: use p1_browser to continue OAuth recovery ${target} instead of restarting this MCP integration.`;
+  return `LLM fallback: use p1_codex_browser to continue OAuth recovery ${target} instead of restarting this MCP integration.`;
 };
 
 export interface MCPServerConfig {

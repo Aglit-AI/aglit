@@ -2339,9 +2339,9 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
     // Any bundle ID (including browsers like com.google.Chrome) is controlled through desktop.
     if (normalizedAppId && normalizedAppId !== WELL_KNOWN_APP_IDS.DESKTOP) {
-      return 'p1_desktop';
+      return hints.streamType === 'browser' ? 'p1_codex_browser' : 'p1_codex_computer';
     }
-    return 'p1_desktop';
+    return hints.streamType === 'browser' ? 'p1_codex_browser' : 'p1_codex_computer';
   }
 
   private extractLatestVisualFrame(stream: LiveStream | null | undefined): VisualFrame | null {

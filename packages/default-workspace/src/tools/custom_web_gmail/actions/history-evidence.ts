@@ -48,7 +48,7 @@ export function gmailOpenUniqueThreadScript(subject: string): string {
     const rows = Array.from(document.querySelector('[role="main"]')?.querySelectorAll('tr.zA') || []);
     const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
     if (rows.length !== 1 || normalize(rows[0].querySelector('.bog, .y6 span[id]')?.textContent) !== ${JSON.stringify(subject)}) return { clicked: false };
-    rows[0].click();
+    aglitNativeClick(rows[0]);
     return { clicked: true };
   })()`;
 }

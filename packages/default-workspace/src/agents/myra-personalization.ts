@@ -39,7 +39,7 @@ export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
     browserProfileId: 'browser-profile-myra-personalization-restricted',
   },
   toolIds: [
-    'p1_browser',
+    'p1_codex_browser',
     'p1_file',
     'p1_photos',
     'p1_memory',
@@ -134,7 +134,7 @@ Keep the final response short and concrete with proof counts and publish follow-
         'transcribe_audio',
       ],
     },
-    p1_browser: {
+    p1_codex_browser: {
       customDescription:
         'Inspect and recover provider tabs with UI-first browser actions only, then close provider tabs that are no longer needed. This browser access is sandboxed to Myra-approved provider and social publishing login sites. Never use execute_javascript.',
       allowedActions: [

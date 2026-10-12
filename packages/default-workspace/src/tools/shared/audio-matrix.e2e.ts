@@ -89,7 +89,7 @@ async function main(): Promise<void> {
     name: 'Audio Matrix E2E',
     toolIds: [
       'p1_custom',
-      'p1_browser',
+      'p1_codex_browser',
       'p1_system',
       'custom_web_gemini',
       'custom_web_grok',

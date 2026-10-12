@@ -71,3 +71,13 @@ p1_codex_computer:
     properties:
       success:
         type: boolean
+      streamId:
+        type: string
+      windowId:
+        type: string
+      tabId:
+        type: string
+      imageAssetUri:
+        type: string
+      screenshotPath:
+        type: string

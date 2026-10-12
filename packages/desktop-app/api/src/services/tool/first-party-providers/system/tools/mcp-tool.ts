@@ -64,7 +64,7 @@ export class McpTool extends BaseAgentBuilderTool {
     const target = oauthUrl
       ? `to continue login at ${oauthUrl}`
       : 'to continue login in the same provider tab';
-    return `LLM fallback: use p1_browser ${target} instead of restarting p1_mcp integration.`;
+    return `LLM fallback: use p1_codex_browser ${target} instead of restarting p1_mcp integration.`;
   }
 
   private buildOAuthUserActionPayload(

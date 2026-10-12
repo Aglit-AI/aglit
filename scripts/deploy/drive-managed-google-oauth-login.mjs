@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import crypto from 'node:crypto';
+import {createRequire} from 'node:module';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -166,7 +167,7 @@ const toolText = response =>
     ? response.result.content.map(chunk => chunk.text || '').join('\n')
     : '';
 
-const toolMeta = response => response?.result?._meta?.result || response?.result?._meta || {};
+const toolMeta = response => ({...response?.result?._meta,...response?.result?.structuredContent});
 
 const parseCredentialText = text => {
   const firstLine = String(text || '').split('\n')[0]?.trim() || '';
@@ -225,7 +226,8 @@ const rememberBrowserTarget = response => {
   }
 };
 
-const makeToolCaller = client => async (name, toolArgs, reason, timeoutMs = 120_000) => {
+const makeToolCaller = client => {
+ const raw = async (name, toolArgs, reason, timeoutMs = 120_000) => {
   const body = {
     jsonrpc: '2.0',
     id: `tool-${Date.now()}-${Math.random().toString(16).slice(2)}`,
@@ -254,10 +256,21 @@ const makeToolCaller = client => async (name, toolArgs, reason, timeoutMs = 120_
   if (response?.result?.isError) {
     throw new Error(`Tool ${name} failed: ${toolText(response).slice(0, 800)}`);
   }
-  if (name === 'p1_browser') {
+  if (name === 'p1_codex_browser') {
     rememberBrowserTarget(response);
   }
   return response;
+ };
+ return async (name, args, reason, timeoutMs = 120_000) => {
+  if (name !== 'p1_codex_browser') return raw(name,args,reason,timeoutMs);
+  const sdk = createRequire(import.meta.url)('../../packages/sdk/dist');
+  const adapted = await sdk.adaptNativeControl({toolName:name,args,reason,agentId,sessionId,timeoutMs},
+    request => raw(request.toolName,request.args,request.reason,timeoutMs), sdk.unwrapNativeControlResult);
+  const result = sdk.unwrapNativeControlResult(adapted);
+  const response = {result};
+  rememberBrowserTarget(response);
+  return response;
+ };
 };
 
 const inspectPage = async tool => {
@@ -291,7 +304,7 @@ const inspectPage = async tool => {
     };
   })()`;
   const response = await tool(
-    'p1_browser',
+    'p1_codex_browser',
     { action: 'execute_javascript', windowId, tabId, code: script },
     'Inspect Google OAuth page for Miki login'
   );
@@ -317,7 +330,7 @@ const clickVisibleText = async (tool, labels) => {
     };
   }
   const clickedByDom = await tool(
-    'p1_browser',
+    'p1_codex_browser',
     {
       action: 'execute_javascript',
       windowId,
@@ -348,7 +361,7 @@ const clickVisibleText = async (tool, labels) => {
   const clickY = Math.max(1, Math.min(target.y, Math.max(1, target.viewportHeight - 1)));
   const clickX = Math.max(1, Math.min(target.x, Math.max(1, target.viewportWidth - 1)));
   await tool(
-    'p1_browser',
+    'p1_codex_browser',
     {
       action: 'click',
       windowId,
@@ -383,7 +396,7 @@ const waitFor = async (tool, predicate, label, timeoutMs = 45_000) => {
 
 const typeText = async (tool, selector, text, submit, reason) => {
   await tool(
-    'p1_browser',
+    'p1_codex_browser',
     {
       action: 'type_text',
       windowId,
@@ -421,7 +434,7 @@ const main = async () => {
 
   if (logoutGoogle) {
     await tool(
-      'p1_browser',
+      'p1_codex_browser',
       {
         action: 'navigate',
         url: 'https://accounts.google.com/Logout?continue=https%3A%2F%2Faccounts.google.com%2F',
@@ -446,7 +459,7 @@ const main = async () => {
     throw new Error('Desktop runtime did not return a Google OAuth URL.');
   }
   await tool(
-    'p1_browser',
+    'p1_codex_browser',
     {
       action: 'navigate',
       url: auth.authUrl,
@@ -552,7 +565,7 @@ const main = async () => {
     );
     if (hasCheckboxes) {
       await tool(
-        'p1_browser',
+        'p1_codex_browser',
         {
           action: 'execute_javascript',
           windowId,

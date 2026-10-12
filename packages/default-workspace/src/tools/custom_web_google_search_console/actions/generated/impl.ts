@@ -53,7 +53,7 @@ const browserCall = async (
   timeoutMs = 40_000
 ): Promise<any> => {
   const response = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: { action, ...args },
     reason,
     timeoutMs,
@@ -245,7 +245,7 @@ const runSubmitAttempt = async (
 
         if (!inputEl) return output;
         output.inputSelector = 'input[type="text"], input[type="url"], input[aria-label*="sitemap" i], input[placeholder*="sitemap" i], textarea[aria-label*="sitemap" i]';
-        inputEl.focus();
+        aglitNativeClick(inputEl);
 
         const successNode = document.querySelector('[role="status"], [aria-live="polite"], .goog-inline-block');
         const statusText = normalize(successNode?.textContent || '');
@@ -294,7 +294,7 @@ const runSubmitAttempt = async (
             return label === 'submit' || label.includes('submit sitemap') || label.includes('add sitemap');
           });
           if (!(button instanceof HTMLElement)) return { clicked: false };
-          button.click();
+          aglitNativeClick(button);
           return { clicked: true };
         })()`,
         timeout: 8_000,
@@ -339,7 +339,7 @@ const runInspectAttempt = async (
           inputSelector: '',
         };
         if (!inputEl) return output;
-        inputEl.focus();
+        aglitNativeClick(inputEl);
         output.inputSelector = 'input[type="url"], input[aria-label*="Inspect" i], input[placeholder*="Inspect" i], input[placeholder*="URL" i]';
         return output;
       })()`,

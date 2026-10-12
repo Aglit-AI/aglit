@@ -280,7 +280,7 @@ export const runToolAction = async (
       ...(oauthNeedsManualLogin
         ? {
             debugHint:
-              'Opened Google OAuth in browser and ran p1_browser view on that tab for live context. Use p1_passwords for the configured Google credentials. Click through Google unverified-app and signing-back-in Continue screens, select requested permission checkboxes if present, complete the login in-browser, then retry.',
+              'Opened Google OAuth in browser and captured native browser proof on that tab for live context. Use p1_passwords for the configured Google credentials. Click through Google unverified-app and signing-back-in Continue screens, select requested permission checkboxes if present, complete the login in-browser, then retry.',
           }
         : {}),
     });
@@ -374,7 +374,7 @@ export const runToolAction = async (
     target = step.target;
 
     // Navigate may return no frame or an early loading frame. Capture the final
-    // sheet through the same audited p1_browser surface, scoped to this exact tab.
+    // sheet through the same audited p1_codex_browser surface, scoped to this exact tab.
     let proof: ReturnType<typeof readGoogleBrowserProof> = {};
     if (target.tabId !== undefined) {
       try {

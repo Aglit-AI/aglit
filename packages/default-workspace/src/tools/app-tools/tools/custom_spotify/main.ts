@@ -323,7 +323,7 @@ const searchAndPlay = async (
 
   try {
     const navResponse = await runTool({
-      toolName: 'p1_browser',
+      toolName: 'p1_codex_browser',
       args: {
         action: 'navigate',
         url: `https://open.spotify.com/search/${encodeURIComponent(query)}`,
@@ -336,7 +336,7 @@ const searchAndPlay = async (
     if (windowId) {
       await sleep(2500);
       const execResponse = await runTool({
-        toolName: 'p1_browser',
+        toolName: 'p1_codex_browser',
         args: {
           action: 'execute_javascript',
           windowId,
@@ -421,7 +421,7 @@ const navigateSpotifyWeb = async (
   url: string
 ): Promise<{ windowId?: string; tabId?: string | number }> => {
   const response = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: {
       action: 'navigate',
       url,
@@ -447,7 +447,7 @@ const executeSpotifyPageScript = async (
   tabId?: string | number
 ): Promise<unknown> => {
   const response = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: {
       action: 'execute_javascript',
       windowId,
@@ -1730,7 +1730,7 @@ const captureView = async (
 ): Promise<{ indexPath?: string; indexUri?: string; windowId?: string }> => {
   try {
     const response = await runTool({
-      toolName: 'p1_desktop',
+      toolName: 'p1_codex_computer',
       args: { action: 'view', appId: 'com.spotify.client' },
       reason,
     });

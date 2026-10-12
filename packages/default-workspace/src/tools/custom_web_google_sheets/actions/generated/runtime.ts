@@ -250,7 +250,7 @@ export const browserCall = async (
   timeoutMs = 30_000
 ): Promise<any> => {
   const response = await runtime.runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: { action, ...args },
     reason,
     timeoutMs,
@@ -514,7 +514,6 @@ export const focusFirstSelector = async (
       const node = document.querySelector(selector);
       if (!(node instanceof HTMLElement) || !isVisible(node)) continue;
       try { node.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
-      try { node.focus(); } catch {}
       const rect = node.getBoundingClientRect();
       return {
         found: true,

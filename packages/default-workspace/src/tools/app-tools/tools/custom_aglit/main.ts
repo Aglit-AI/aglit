@@ -153,7 +153,7 @@ const openApp = async (input: AglitInput): Promise<{ windowId?: string }> => {
   const appId = getAppId();
 
   const response = await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: { action: 'open', appId },
     reason: 'Open Aglit app',
   });
@@ -177,7 +177,7 @@ const viewApp = async (input: AglitInput): Promise<ViewResult> => {
 
   // First ensure app is open
   await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: { action: 'open', appId },
     reason: 'Ensure Aglit app is open',
   });
@@ -186,7 +186,7 @@ const viewApp = async (input: AglitInput): Promise<ViewResult> => {
 
   // Get the view with element detection
   const viewResponse = await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: {
       action: 'view',
       appId,
@@ -289,7 +289,7 @@ const launchAgent = async (
     }
 
     await runTool({
-      toolName: 'p1_desktop',
+      toolName: 'p1_codex_computer',
       args: {
         action: 'click',
         x: targetElement.center.x,
@@ -394,7 +394,7 @@ const clickElement = async (
   // If coordinates provided, use them directly
   if (input.x !== undefined && input.y !== undefined) {
     await runTool({
-      toolName: 'p1_desktop',
+      toolName: 'p1_codex_computer',
       args: {
         action: 'click',
         x: input.x,
@@ -430,7 +430,7 @@ const clickElement = async (
   }
 
   await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: {
       action: 'click',
       x: targetElement.center.x,
@@ -456,7 +456,7 @@ const typeText = async (input: AglitInput): Promise<{ typed?: string; error?: st
   }
 
   await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: {
       action: 'type',
       text: input.text,

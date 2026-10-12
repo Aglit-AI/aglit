@@ -13,7 +13,7 @@ const GITHUB_CLI_DOWNLOAD_URL = 'https://cli.github.com';
 
 const openAssistTab = async (url: string): Promise<{ windowId?: string; tabId?: string }> => {
   const navResponse = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: {
       action: 'navigate',
       openInNewTab: true,

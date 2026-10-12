@@ -67,7 +67,7 @@ const browserCall = async (
   timeoutMs = 25_000
 ): Promise<any> => {
   const response = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: { action, ...args },
     reason,
     timeoutMs,
@@ -257,7 +257,7 @@ const maybeAddView = async (
 ): Promise<void> => {
   if (context.input.returnView !== true) return;
   const viewResponse = await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: { action: 'view', appId },
     reason: `${context.toolId}:${context.action}:capture_view`,
     timeoutMs: 15_000,
@@ -279,7 +279,7 @@ const buildOAuthRecoveryHints = (
   nextStepHint: string;
   steps: string[];
 } => {
-  const browserFallbackHint = `OAuth missing/stuck. Continue in tabId=${tabId} with p1_browser actions (click/type/execute_javascript) until Confluence login completes.`;
+  const browserFallbackHint = `OAuth missing/stuck. Continue in tabId=${tabId} with p1_codex_browser actions (click/type/execute_javascript) until Confluence login completes.`;
   const nextStepHint = `Keep using tabId=${tabId}, finish Atlassian sign-in at ${loginUrl}, then rerun custom_web_confluence with the same tabId. If you are logged in in another browser/profile, repeat login in this automation tab because sessions are isolated.`;
   return {
     browserFallbackHint,

@@ -7913,16 +7913,18 @@ export class ChatOrchestratorService {
   ): boolean {
     const contexts = agentConfig?.toolIdToAgentSpecificToolContext as
       Record<string, unknown> | undefined;
-    return ['p1_browser', 'p1_desktop'].every(toolId => {
+    return [['p1_codex_browser', 'p1_browser'], ['p1_codex_computer', 'p1_desktop']].every(([toolId, legacyId]) => {
       if (!this.hasToolAccess(agentConfig, toolId, disableTools)) return false;
-      const context = contexts?.[toolId];
-      if (context == null) return true;
-      if (typeof context !== 'object' || Array.isArray(context)) return false;
-      // Native execution cannot carry domain, app, action or other tool-specific limits.
-      // Only an empty context or explicit unrestricted action set is equivalent.
-      const entries = Object.entries(context as Record<string, unknown>);
-      return entries.every(([key, value]) => key === 'allowedActions' &&
-        Array.isArray(value) && value.length === 1 && value[0] === '*');
+      return [toolId, legacyId].every(id => {
+        const context = contexts?.[id];
+        if (context == null) return true;
+        if (typeof context !== 'object' || Array.isArray(context)) return false;
+        // Native execution cannot carry domain, app, action or other tool-specific limits.
+        // Only an empty context or explicit unrestricted action set is equivalent.
+        const entries = Object.entries(context as Record<string, unknown>);
+        return entries.every(([key, value]) => key === 'allowedActions' &&
+          Array.isArray(value) && value.length === 1 && value[0] === '*');
+      });
     });
   }
 

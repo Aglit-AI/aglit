@@ -192,3 +192,38 @@ The managed readiness/controller repair belongs to the other active owners. Pres
 those services, signed bundles and retained work. The previously observed missing
 `sqlite-storage-request-scope.cjs` controller sibling is a historical blocker, not proof
 that all current readiness issues have the same cause.
+
+## Caller abstraction and source migration
+
+The SDK owns `native-control-adapter.ts`. `executeNativeControl` runs its generated native
+requests through the authenticated HTTP registry; custom-tool packagers emit that same
+adapter into their dependency-free local runtimes. Per-tool TypeScript re-exports keep one
+authored implementation. Public native tool inputs remain execute/capture/stream/focus;
+structured legacy-shaped actions are a client abstraction, not revived registry tools.
+
+Source migration covers bundled custom-tool calls and shared runtime helpers, default and
+enterprise agent/task guidance, new custom-tool scaffolds, OAuth/Google Workspace operational
+callers, native capability detection and live-stream focus. Restriction contexts remain
+authoritative. Stored task sequence nodes adapt retired browser/desktop IDs at their caller boundary,
+using the existing node authorization and cancellation context; the registry still rejects
+retired IDs. Persisted custom-tool files and agent records are not backfilled by this source
+change, and production has not been deployed. The stored-node integration needs a product
+execution check before rollout.
+
+On Agle, both the adapter and compiled public SDK passed owned-fixture navigation, type,
+click, read-only inspection, DOM-plan click/fill with actual changed-state assertions,
+browser/Finder original proof saved into the session, and pre-dispatch unsupported-action
+rejection. Contracts and SDK compile; one selected custom-tool package generates its local
+native helper. The installed macOS CUA does not accept getApp({windowId}); app binding plus
+a private capture match now verifies exact window requests before input.
+
+Upload code reached native file selection but native permission was declined. The file
+was an owned loopback fixture; no workaround or retry was attempted. Native downloads,
+menus, rendered viewer focus and every provider-specific business action are not acceptance
+tested. Encoded-video recording, legacy download progress IDs, arbitrary browser mutation
+and restricted control profiles remain unsupported; do not report universal parity.
+
+The actual generated custom-tool runtime also passed the owned browser/Finder fixture.
+That check exposed endpoint guessing: the runtime ignored the published SDK httpBaseUrl
+and called an installed API instead. It now selects one authoritative SDK endpoint, with
+no guessed-port fallback or mutation replay after HTTP failure.

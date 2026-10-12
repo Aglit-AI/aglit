@@ -525,7 +525,7 @@ const setComposeBodyHtml = async (
         const nodes = Array.from(document.querySelectorAll(selector));
         const node = nodes[nodes.length - 1];
         if (!(node instanceof HTMLElement) || !isVisible(node)) continue;
-        try { node.focus(); } catch {}
+        try { aglitNativeClick(node); } catch {}
         return { applied: false, selector };
       }
       return { applied: false };

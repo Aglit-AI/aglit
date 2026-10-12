@@ -560,7 +560,7 @@ const openApp = async (input: NormalizedInput): Promise<{ appId: string; windowI
   const { executablePath } = ensureBlenderExecutable();
   const appId = input.appId || (process.platform === 'win32' ? executablePath : DEFAULT_APP_ID);
   const response = await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: { action: 'open', appId },
     reason: 'Open Blender app',
   });
@@ -577,7 +577,7 @@ const viewApp = async (
   const { executablePath } = ensureBlenderExecutable();
   const appId = input.appId || (process.platform === 'win32' ? executablePath : DEFAULT_APP_ID);
   const response = await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: { action: 'view', appId },
     reason: 'View Blender app',
   });
@@ -605,7 +605,7 @@ const openFileInApp = async (
   ensureFileExists(input.filePath);
 
   await runTool({
-    toolName: 'p1_desktop',
+    toolName: 'p1_codex_computer',
     args: { action: 'open', appId },
     reason: 'Open Blender app',
   });

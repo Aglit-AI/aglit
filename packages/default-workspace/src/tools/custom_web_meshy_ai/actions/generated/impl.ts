@@ -544,7 +544,7 @@ const browserCall = async (
   timeoutMs = 40_000
 ): Promise<any> => {
   const response = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: { action, ...args },
     reason,
     timeoutMs,
@@ -770,7 +770,7 @@ const attemptPromptDraft = async (
         }
         if (!field) return { promptSet: false };
 
-        field.focus();
+        aglitNativeClick(field);
         const selector =
           field instanceof HTMLTextAreaElement
             ? 'textarea'

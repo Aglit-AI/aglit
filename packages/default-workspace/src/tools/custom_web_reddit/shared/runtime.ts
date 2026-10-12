@@ -1,3 +1,4 @@
+import { adaptNativeControl } from './native-controls.js';
 import type { P1SystemViewToolResultInput } from '@aglit-ai/types';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
@@ -17,6 +18,7 @@ type LocalSdkIpcConfig = {
   endpoint: string;
   token: string;
   transport?: string;
+  httpBaseUrl?: string;
 };
 
 type IpcEnvelope = {
@@ -85,7 +87,7 @@ const loadIpcConfig = (configPath: string): LocalSdkIpcConfig => {
   if (!endpoint || !token) {
     throw new Error('Local SDK IPC config is missing endpoint or token.');
   }
-  return { endpoint, token, transport: parsed.transport };
+  return { endpoint, token, transport: parsed.transport, httpBaseUrl: parsed.httpBaseUrl };
 };
 
 const useHttpTransport = (): boolean => {
@@ -119,35 +121,21 @@ const normalizeHttpBaseUrl = (raw: string): string | null => {
   }
 };
 
-const resolveHttpBaseUrls = (): string[] => {
-  const urls: string[] = [];
-  const add = (raw: string | undefined) => {
-    if (!raw) {
-      return;
-    }
-    const normalized = normalizeHttpBaseUrl(raw);
-    if (normalized && !urls.includes(normalized)) {
-      urls.push(normalized);
-    }
-  };
-
-  add(process.env.AGLIT_SDK_HTTP_BASE_URL);
+const resolveHttpBaseUrls = (configPath: string): string[] => {
+  const config = loadIpcConfig(configPath);
   const supervisorPort = process.env.AGLIT_RUNTIME_SUPERVISOR_PORT?.trim();
-  if (supervisorPort && /^\d+$/.test(supervisorPort)) {
-    add(`http://127.0.0.1:${supervisorPort}`);
-  }
   const remoteAccessPort = process.env.REMOTE_ACCESS_SERVER_PORT?.trim();
-  if (remoteAccessPort && /^\d+$/.test(remoteAccessPort)) {
-    add(`http://127.0.0.1:${remoteAccessPort}`);
-  }
   const explicitPort = (process.env.SERVER_PORT || process.env.PORT || '').trim();
-  if (explicitPort && /^\d+$/.test(explicitPort)) {
-    add(`http://127.0.0.1:${explicitPort}`);
-  }
-  for (const port of ['49118', '49117', '49218', '49217']) {
-    add(`http://127.0.0.1:${port}`);
-  }
-  return urls;
+  const configured = process.env.AGLIT_SDK_HTTP_BASE_URL ||
+    (supervisorPort && /^\d+$/.test(supervisorPort) ? `http://127.0.0.1:${supervisorPort}` : undefined) ||
+    config.httpBaseUrl ||
+    (remoteAccessPort && /^\d+$/.test(remoteAccessPort) ? `http://127.0.0.1:${remoteAccessPort}` : undefined) ||
+    (explicitPort && /^\d+$/.test(explicitPort) ? `http://127.0.0.1:${explicitPort}` : undefined) ||
+    'http://127.0.0.1:49118';
+  const normalized = normalizeHttpBaseUrl(configured);
+  if (!normalized) throw new Error('Local SDK HTTP endpoint is invalid or non-local.');
+  // Never guess another runtime or replay a mutation after an HTTP failure.
+  return [normalized];
 };
 
 const resolveHttpAuthToken = (configPath: string): string | null => {
@@ -163,7 +151,7 @@ const callLocalHttp = async (
   timeoutMs: number,
   configPath: string
 ): Promise<unknown> => {
-  const baseUrls = resolveHttpBaseUrls();
+  const baseUrls = resolveHttpBaseUrls(configPath);
   if (baseUrls.length === 0) {
     throw new Error('Local SDK HTTP transport has no candidate base URLs.');
   }
@@ -710,14 +698,10 @@ const applyBrowserToolLaneCooldown = (
 };
 
 const shouldRetryBrowserLaneAction = (
-  request: { toolName: string },
-  action: string | undefined,
-  errorMessage: string
-): boolean => {
-  if (request.toolName !== 'p1_browser') return false;
-  if (!action || !BROWSER_LANE_RETRYABLE_ACTIONS.has(action)) return false;
-  return BROWSER_LANE_CONTENTION_PATTERN.test(errorMessage);
-};
+  _request: { toolName: string },
+  _action: string | undefined,
+  _errorMessage: string
+): boolean => false; // Native mutations must never be replayed after uncertain completion.
 
 const deriveCustomToolIdFromCwd = (): string | undefined => {
   try {
@@ -805,7 +789,7 @@ const resolveBrowserSelectFilePath = (filePath: string): string => {
 };
 
 const normalizeBrowserSelectFileArgs = (toolName: string, args: Record<string, unknown>): void => {
-  if (toolName !== 'p1_browser') return;
+  if (toolName !== 'p1_codex_browser') return;
   if (toNonEmptyString(args.action) !== 'select_file') return;
   const filePath = toNonEmptyString(args.filePath);
   if (!filePath) return;
@@ -1176,7 +1160,7 @@ const resolveAuthProfileForTool = (toolId: string): WebToolAuthProfile => {
 
 const buildAuthBrowserFallbackHint = (tabId?: string): string => {
   const target = tabId ? `tabId="${tabId}"` : 'the current provider tab';
-  return `LLM fallback: use p1_browser on ${target} to continue login/recovery in-place instead of restarting the flow.`;
+  return `LLM fallback: use p1_codex_browser on ${target} to continue login/recovery in-place instead of restarting the flow.`;
 };
 
 const applyAuthFailureHints = (
@@ -1206,7 +1190,7 @@ const applyAuthFailureHints = (
   const profile = resolveAuthProfileForTool(toolId);
   const browserFallbackHint = tabId
     ? buildAuthBrowserFallbackHint(tabId)
-    : 'Use p1_browser to open the returned authorization URL; no provider tab has been identified.';
+    : 'Use p1_codex_browser to open the returned authorization URL; no provider tab has been identified.';
   const actionHint = adminRequired
     ? profile.adminHint
     : tabId
@@ -1922,6 +1906,10 @@ const waitForDeferredToolResult = async (params: {
 };
 
 export async function runTool(request: ToolRunRequest): Promise<unknown> {
+  return adaptNativeControl({ ...request, agentId: request.agentId || resolveAgentId(), sessionId: request.sessionId || resolveSessionId('web-app-tool') }, runRegistryTool, unwrapToolResult);
+}
+
+async function runRegistryTool(request: ToolRunRequest): Promise<unknown> {
   const internalCustomToolId =
     deriveCustomToolIdFromCwd() ||
     toNonEmptyString(process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID) ||
@@ -1937,7 +1925,7 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
 
   // Web/action tools should avoid stealing user focus by default.
   // Callers can override by explicitly setting openInBackground/background/active.
-  if (request.toolName === 'p1_browser') {
+  if (request.toolName === 'p1_codex_browser') {
     const action = typeof requestArgs.action === 'string' ? requestArgs.action : undefined;
     const inheritedBrowserProfileId = resolveBrowserProfileId();
     if (
@@ -1992,7 +1980,7 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     if (action && action !== 'navigate') {
       if (!includeAllWindows && browserActionRequiresTabId(action) && !explicitTabId) {
         throw new Error(
-          `tabId is required for p1_browser action "${action}". Provide tabId explicitly.`
+          `tabId is required for p1_codex_browser action "${action}". Provide tabId explicitly.`
         );
       }
     }
@@ -2051,7 +2039,7 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   const tabIdFromArgs = toNonEmptyIdentifier(requestArgs.tabId);
   const argumentSummary = buildTraceArgumentSummary(requestArgs);
   const browserLaneKey =
-    request.toolName === 'p1_browser' ? buildBrowserToolLaneKey(sessionId, requestArgs) : undefined;
+    request.toolName === 'p1_codex_browser' ? buildBrowserToolLaneKey(sessionId, requestArgs) : undefined;
   let acquiredBrowserLane: BrowserToolLaneState | undefined;
   let releaseBrowserLane: (() => void) | undefined;
   let retriedBrowserLaneAction = false;
@@ -2156,7 +2144,7 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     appendChildToolError(request.toolName, requestArgs, error);
     const finishedAtMs = Date.now();
     const errorMessage = error instanceof Error ? error.message : String(error);
-    if (acquiredBrowserLane && request.toolName === 'p1_browser') {
+    if (acquiredBrowserLane && request.toolName === 'p1_codex_browser') {
       const cooldownMs = applyBrowserToolLaneCooldown(acquiredBrowserLane, errorMessage);
       if (cooldownMs && browserLaneKey) {
         console.warn(

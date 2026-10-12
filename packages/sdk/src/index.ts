@@ -22,3 +22,6 @@ export { createChat, type CreateChatInput, type CreateChatAttachment } from './c
 export { DESKTOP_API_OPENAPI_PATH, TOOLS_API_OPENAPI_PATH } from './openapi-paths';
 
 export { LOCAL_SDK_HTTP_PINNED_CONFIG_VERSION } from './local-http-client';
+
+export { executeNativeControl, unwrapNativeControlResult, type NativeControlRequest } from './native-controls';
+export { adaptNativeControl } from './native-control-adapter';

@@ -117,7 +117,7 @@ const browserCall = async (
   timeoutMs = 30_000
 ): Promise<Record<string, unknown>> => {
   const response = await runTool({
-    toolName: 'p1_browser',
+    toolName: 'p1_codex_browser',
     args: { action, ...args },
     reason,
     timeoutMs,
@@ -408,7 +408,7 @@ const openUploadSurface = async (target: Target, reasonPrefix: string): Promise<
         const clickFirst = (nodes) => {
           for (const node of nodes) {
             if (!(node instanceof HTMLElement) || !visible(node) || !enabled(node)) continue;
-            node.click();
+            aglitNativeClick(node);
             return true;
           }
           return false;
@@ -1309,7 +1309,7 @@ const clickDownloadControl = async (target: Target, reasonPrefix: string): Promi
           return /\b(download|save image|save video|export)\b/.test(label);
         });
         if (preferred instanceof HTMLElement) {
-          preferred.click();
+          aglitNativeClick(preferred);
           return { clicked: true };
         }
         return { clicked: false };
