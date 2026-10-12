@@ -12,6 +12,7 @@ export async function createCustomerLocalInference(deps: {
   ownerId: string;
   accountId: string;
   model: string;
+  provider: 'codex' | 'grok';
   codexCliPath: string;
   assertOwner: () => Promise<unknown>;
   isManagedHost: () => boolean;
@@ -24,7 +25,7 @@ export async function createCustomerLocalInference(deps: {
 }) {
   await deps.assertOwner();
   if (process.platform !== 'darwin' || !app.isReady() || !deps.ownerId || !deps.accountId ||
-      !deps.model || !path.isAbsolute(deps.codexCliPath) || !deps.authorizeGuestSession)
+      !deps.model || !['codex', 'grok'].includes(deps.provider) || !path.isAbsolute(deps.codexCliPath) || !deps.authorizeGuestSession)
     throw new Error('Customer inference unavailable');
   const signerRoot = path.join(app.getPath('userData'), 'protected-local-inference');
   const keyStore = new LocalInferenceKeyStore(signerRoot, safeStorage, deps);
@@ -43,8 +44,13 @@ export async function createCustomerLocalInference(deps: {
     host: '127.0.0.1', port: 0, backend: 'codex', upstreamBaseUrl: null,
     upstreamAuthorization: null, codexCliPath: deps.codexCliPath,
     localSignerPublicKey: signer.publicKey, resolveLocalSessionGrant: resolveGrant,
-    localAccountOwners: { [deps.ownerId]: { codex: { [deps.accountId]: home }, grok: {} } },
-    localCodexModels: [deps.model], allowUnsignedRequests: false,
+    localAccountOwners: { [deps.ownerId]: {
+      codex: deps.provider === 'codex' ? { [deps.accountId]: home } : {},
+      grok: deps.provider === 'grok' ? { [deps.accountId]: home } : {},
+    } },
+    // Prevent any default HOME credential discovery, including status/catalog paths.
+    localAccountScoped: true, codexHomes: [], grokHomes: [],
+    grokApiKey: null, localCodexModels: deps.provider === 'codex' ? [deps.model] : [], allowUnsignedRequests: false,
     requestLogPath: null, responsesTransportCacheDir: null,
   });
   let closed = false;
@@ -97,7 +103,7 @@ export async function createCustomerLocalInference(deps: {
         await deps.assertOwner();
         const id = randomUUID();
         grants.set(id, { ownerId: deps.ownerId, sessionId, accountId: deps.accountId,
-          provider: 'codex', model: deps.model, expiresAt: Date.now() + 240_000 });
+          provider: deps.provider, model: deps.model, expiresAt: Date.now() + 240_000 });
         let prepared: Awaited<ReturnType<LocalInferenceDispatch['prepare']>> | undefined;
         let released = false;
         const release = async () => {

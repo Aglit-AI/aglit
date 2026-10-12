@@ -36,7 +36,7 @@ export class CustomerGuestConfigurationService {
     this.grants.set(grantId, { owner, expiresAt: Date.now() + 60000 });
     return { ownerId: owner.ownerId, ownerEmail: owner.ownerEmail, grantId };
   }
-  async configure(input: { grantId: string; employeeName: string; systemPrompt: string; provider: 'codex' | 'claude'; model: string }) {
+  async configure(input: { grantId: string; employeeName: string; systemPrompt: string; provider: 'codex' | 'grok' | 'claude'; model: string }) {
     const grant = this.grants.get(input.grantId);
     this.grants.delete(input.grantId); // One use, including all failed attempts.
     if (!grant || grant.expiresAt <= Date.now()) throw new LocalHostTargetError(403, 'guest_configuration_grant_unavailable');
@@ -50,7 +50,7 @@ export class CustomerGuestConfigurationService {
           throw new LocalHostTargetError(403, 'guest_configuration_owner_changed');
       };
       await live();
-      if (!['codex', 'claude'].includes(input.provider) || !PROVIDER_MODELS[input.provider].some(model => model.id === input.model))
+      if (!['codex', 'grok', 'claude'].includes(input.provider) || !PROVIDER_MODELS[input.provider].some(model => model.id === input.model))
         throw new LocalHostTargetError(400, 'invalid_guest_configuration');
       let receipt = await this.storage.get<Receipt>(database, 'agent');
       if (receipt && (receipt.version !== 1 || receipt.ownerId !== grant.owner.ownerId ||
@@ -65,7 +65,7 @@ export class CustomerGuestConfigurationService {
       const existing = await this.agents.getAgent(receipt.agentId, { skipProviderHydration: true });
       await live();
       const configuration = { name: input.employeeName, systemPrompt: input.systemPrompt,
-        providerSettings: { chatProvider: input.provider, chatModel: input.model },
+        providerSettings: { chatProvider: input.provider === 'grok' ? 'codex' : input.provider, chatModel: input.model },
         remoteMcpEnabled: false, remotePublicChatEnabled: false, enableAutopilotByDefault: false };
       if (existing) await this.agents.updateAgent(receipt.agentId, configuration);
       else await this.agents.createAgent({ ...configuration, id: receipt.agentId, toolIds: [...root.toolIds] });

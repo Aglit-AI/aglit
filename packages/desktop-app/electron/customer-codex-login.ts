@@ -16,7 +16,7 @@ function assertChatGPTCredential(credential: Buffer): void {
 
 /** Only called after native user consent. Fixed path; no renderer paths or keychain enumeration. */
 async function importExistingProviderFile(options: {
-  home: string; provider: 'codex' | 'claude'; assertOwner: () => Promise<unknown>; signal: AbortSignal;
+  home: string; provider: 'codex' | 'grok' | 'claude'; assertOwner: () => Promise<unknown>; signal: AbortSignal;
 }): Promise<Buffer> {
   let credential: Buffer | undefined;
   let handle: number | undefined;
@@ -25,13 +25,13 @@ async function importExistingProviderFile(options: {
     if (process.platform !== 'darwin' || options.signal.aborted || !path.isAbsolute(options.home))
       throw new Error('Provider login unavailable');
     const home = fs.realpathSync(options.home);
-    const directory = path.join(home, options.provider === 'codex' ? '.codex' : '.claude');
+    const directory = path.join(home, { codex: '.codex', grok: '.grok', claude: '.claude' }[options.provider]);
     const directoryStat = fs.lstatSync(directory);
     if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink() ||
         directoryStat.uid !== process.getuid?.() || (directoryStat.mode & 0o022) !== 0 ||
         fs.realpathSync(directory) !== directory)
       throw new Error('Provider login unavailable');
-    handle = fs.openSync(path.join(directory, options.provider === 'codex' ? 'auth.json' : '.credentials.json'), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    handle = fs.openSync(path.join(directory, options.provider === 'claude' ? '.credentials.json' : 'auth.json'), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     const stat = fs.fstatSync(handle);
     if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.nlink !== 1 ||
         (stat.mode & 0o077) !== 0 || stat.size < 1 || stat.size > (options.provider === 'claude' ? 65536 : 1024 * 1024))
@@ -48,7 +48,8 @@ async function importExistingProviderFile(options: {
         fs.realpathSync(directory) !== directory)
       throw new Error('Provider login unavailable');
     if (options.provider === 'codex') assertChatGPTCredential(credential);
-    else assertClaudeCredential(credential);
+    else if (options.provider === 'claude') assertClaudeCredential(credential);
+    else normalizeGrokCredential(credential);
     await options.assertOwner();
     if (options.signal.aborted) throw new Error('Provider login cancelled');
     return credential;
@@ -74,6 +75,44 @@ function assertClaudeCredential(credential: Buffer): void {
 export const importExistingCustomerCodex = (options: {
   home: string; assertOwner: () => Promise<unknown>; signal: AbortSignal;
 }) => importExistingProviderFile({ ...options, provider: 'codex' });
+
+/** Only the default xAI OAuth issuer is supported; no API keys or MCP records. */
+function normalizeGrokCredential(credential: Buffer) {
+  const parsed = JSON.parse(credential.toString('utf8'));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Provider login unavailable');
+  const records = ['https://auth.x.ai', 'https://auth.x.ai/'].filter(key => Object.hasOwn(parsed, key));
+  if (records.length > 1) throw new Error('Provider login unavailable');
+  const record = records.length ? parsed[records[0]] : parsed;
+  if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error('Provider login unavailable');
+  // Top-level credentials are admitted only when they identify the default issuer
+  // or have no issuer field, matching the existing official default-file layout.
+  if (!records.length && (Object.keys(parsed).some(key => key.startsWith('http')) ||
+      (record.issuer !== undefined && !['https://auth.x.ai', 'https://auth.x.ai/'].includes(record.issuer))))
+    throw new Error('Provider login unavailable');
+  const tokens = record.tokens ?? record;
+  if (!tokens || typeof tokens !== 'object' || Array.isArray(tokens)) throw new Error('Provider login unavailable');
+  const key = tokens.key ?? tokens.access_token;
+  const refresh = tokens.refresh_token ?? record.refresh_token;
+  const expires = tokens.expires_at ?? record.expires_at;
+  const client = record.oidc_client_id ?? record.client_id;
+  if (typeof key !== 'string' || !key.trim() || key.length > 65536 || /^xai[-_]/i.test(key) ||
+      typeof refresh !== 'string' || !refresh.trim() || refresh.length > 65536 ||
+      (expires !== undefined && (typeof expires !== 'string' || !Number.isFinite(Date.parse(expires)))) ||
+      (client !== undefined && (typeof client !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(client))))
+    throw new Error('Provider login unavailable');
+  return { 'https://auth.x.ai': { key, refresh_token: refresh,
+    ...(expires !== undefined ? { expires_at: expires } : {}),
+    ...(client !== undefined ? { oidc_client_id: client } : {}),
+  } };
+}
+
+export async function importExistingCustomerGrok(options: {
+  home: string; assertOwner: () => Promise<unknown>; signal: AbortSignal;
+}): Promise<Buffer> {
+  const original = await importExistingProviderFile({ ...options, provider: 'grok' });
+  try { return Buffer.from(JSON.stringify(normalizeGrokCredential(original))); }
+  finally { original.fill(0); }
+}
 
 /** Exact default Claude Code item only. No enumeration, shell or diagnostic output. */
 async function readDefaultClaudeKeychain(options: {

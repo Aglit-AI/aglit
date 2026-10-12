@@ -12,9 +12,10 @@ export async function startCustomerGuestModelTransport(deps: {
   sshArgs: readonly string[]; destination: string; enrollmentVMId: string;
   signal: AbortSignal; assertLive: () => Promise<void>;
   ownerId: string; ownerEmail: string; employeeName: string; systemPrompt: string; selectedAccountId: string; model: string; codexCliPath: string;
+  provider: 'codex' | 'grok';
   assertOwner: () => Promise<unknown>; isManagedHost: () => boolean; fleetPublicKeys: readonly string[];
-  accounts: { credential: (ownerId: string, accountId: string) => Buffer;
-    rotateCredential: (ownerId: string, accountId: string, credential: Buffer) => void };
+  accounts: { credential: (ownerId: string, accountId: string, provider: 'codex' | 'grok') => Buffer;
+    rotateCredential: (ownerId: string, accountId: string, credential: Buffer, provider: 'codex' | 'grok') => void };
 }) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(deps.enrollmentVMId) ||
       !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(deps.destination))
@@ -48,11 +49,11 @@ export async function startCustomerGuestModelTransport(deps: {
     return result as { ownerId: string; sessionId: string };
   };
   const inference = await createCustomerLocalInference({
-    ownerId: deps.ownerId, accountId: deps.selectedAccountId, model: deps.model,
+    ownerId: deps.ownerId, accountId: deps.selectedAccountId, model: deps.model, provider: deps.provider,
     codexCliPath: deps.codexCliPath, assertOwner: deps.assertOwner, isManagedHost: deps.isManagedHost,
     fleetPublicKeys: deps.fleetPublicKeys,
-    credential: () => deps.accounts.credential(deps.ownerId, deps.selectedAccountId),
-    rotateCredential: bytes => deps.accounts.rotateCredential(deps.ownerId, deps.selectedAccountId, bytes),
+    credential: () => deps.accounts.credential(deps.ownerId, deps.selectedAccountId, deps.provider),
+    rotateCredential: bytes => deps.accounts.rotateCredential(deps.ownerId, deps.selectedAccountId, bytes, deps.provider),
     authorizeGuestSession: authorize,
   }).catch(() => { deps.signal.removeEventListener('abort', abort); throw new Error('Customer model transport unavailable'); });
   const token = randomBytes(32); const delegation = Buffer.from(token.toString('hex'), 'ascii'); const connectionId = randomUUID();
@@ -116,7 +117,7 @@ export async function startCustomerGuestModelTransport(deps: {
     await deps.assertLive();
     // A real human guest login must complete. Poll in background so the VM window opens.
     const configuration = configureCustomerGuest({ ...deps, rpc, signal: lifetime.signal,
-      isClosed: () => closed, provider: 'codex' });
+      isClosed: () => closed, provider: deps.provider });
     // Attach a failure handler even if native composition has not yet subscribed.
     void configuration.catch(() => close().catch(() => undefined));
     return { close, configuration };

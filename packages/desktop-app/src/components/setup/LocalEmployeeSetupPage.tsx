@@ -52,6 +52,7 @@ export function LocalEmployeeSetupPage({ ownerEmail }: { ownerEmail: string }) {
       <div className="mx-auto max-w-3xl px-4 pt-8 text-sm">
         {([{ provider: 'codex', source: 'existing-login', label: 'Use existing Codex login' },
           { provider: 'codex', source: 'new-login', label: 'Sign in to Codex' },
+          { provider: 'grok', source: 'existing-login', label: 'Use existing Grok login' },
           { provider: 'claude', source: 'existing-login', label: 'Use existing Claude Code login' }] as const).map(({ provider, source, label }) => (
         <button key={provider + source} type="button" disabled={busy || !authorized || !bridge}
           className="mr-3 rounded-lg border border-neutral-300 px-4 py-2 disabled:opacity-50"
@@ -100,6 +101,7 @@ export function LocalEmployeeSetupPage({ ownerEmail }: { ownerEmail: string }) {
         ownerEmail={ownerEmail}
         providerOptions={[
           { value: 'codex', label: 'Codex', models: PROVIDER_MODELS.codex.map(model => model.id) },
+          { value: 'grok', label: 'Grok through Codex', models: PROVIDER_MODELS.grok.map(model => model.id) },
           { value: 'claude', label: 'Claude Code', models: PROVIDER_MODELS.claude.map(model => model.id) },
         ]}
         configurationAvailable={authorized && Boolean(state?.configurationAvailable) && !busy}
@@ -111,7 +113,7 @@ export function LocalEmployeeSetupPage({ ownerEmail }: { ownerEmail: string }) {
         submitting={busy}
         onSubmit={async draft => {
           if (!bridge || !authorized || !state?.configurationAvailable || busy) throw new Error('Local configuration is unavailable.');
-          if (!['codex', 'claude'].includes(draft.provider) || draft.providerAccountIds.length !== 1) throw new Error('Choose one connected account for this VM.');
+          if (!['codex', 'grok', 'claude'].includes(draft.provider) || draft.providerAccountIds.length !== 1) throw new Error('Choose one connected account for this VM.');
           if (draft.executionTarget !== 'vm') throw new Error('This setup supports a virtual machine only.');
           const input = mapUnmanagedDraftToLocalGuestInput(draft);
           const current = generation.current;
