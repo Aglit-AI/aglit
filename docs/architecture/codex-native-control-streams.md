@@ -92,12 +92,43 @@ Five successful warm captures per tool, including SDK/registry delivery:
 
 Observed browser focus was 598–1,464 ms; owned Finder focus was 920 ms. These are
 small device samples, not a representative benchmark or capture-to-viewer latency.
-Earlier historical legacy browser view was 26,954 ms and legacy frame publication
-was 25,190 ms (browser) / 4,383 ms (CUA). These different runs/operations cannot
-establish an apples-to-apples speed ratio. The current isolated registry lacks
-`p1_desktop`, and its Aglit Chrome native host is unavailable. One cold browser create
-exceeded the registry's 10-second soft timeout; its deferred receipt remained pending
-although subsequent native capture succeeded. Warm failures were excluded from timings.
+A later matched local-dev comparison restored `p1_desktop` by replacing the isolated
+launcher's retired helper-generation path with the currently installed signed helper.
+Both tools ran through the same authenticated registry, session and Finder window
+11837. Three alternating successful repetitions gave:
+
+| Task | Legacy median | Codex median | Ratio |
+| --- | ---: | ---: | ---: |
+| Screenshot proof | 5,060 ms | 757 ms | Codex 6.7× faster |
+| Escape then screenshot proof | 5,745 ms | 1,530 ms | Codex 3.8× faster |
+
+Legacy view used `visionMode: skip` with normal enrichment. Native input included a
+fresh AX read because legacy input invalidates the native observation; an initial
+attempt without that refresh was rejected and excluded. Both proof images were
+visually inspected and show the same Finder window. These are small warm task
+samples, not encoded-video or capture-to-viewer measurements.
+
+A separate alternating three-sample comparison of legacy `fast: true` gave:
+
+| Task | Legacy fast median | Codex median | Ratio |
+| --- | ---: | ---: | ---: |
+| Fresh screenshot proof | 802 ms | 715 ms | Codex 1.12× faster |
+| Escape then fresh screenshot proof | 1,696 ms | 5,632 ms | Codex 3.32× slower |
+
+Legacy fast proof paths had advancing capture timestamps. The later native input
+calls took 4,205–4,691 ms and proof calls 1,129–1,495 ms. Earlier native input-plus-proof
+was much quicker; the slowdown is observed, not attributed to a proven root cause.
+Do not present default-view ratios as a universal native speedup. Native state refresh
+and input latency require further diagnosis before a performance-driven sunset.
+
+Legacy browser diagnostics still reported native-host unavailable in the isolated
+dev namespace. Automatic approval review rejected temporary access to the installed
+extension secret across that boundary; browser comparisons await explicit approval.
+No installed extension profile or native-host manifest was changed.
+
+One cold browser create exceeded the registry's 10-second soft timeout; its deferred
+receipt remained pending although subsequent native capture succeeded. Warm failures
+were excluded from timings.
 
 ## Remaining migration gates
 
