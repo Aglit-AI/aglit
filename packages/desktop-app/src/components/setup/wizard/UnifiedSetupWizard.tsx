@@ -20,14 +20,12 @@ import {
   resolveProviderQuickStartLaunchMode,
 } from './providerAuthLaunchPolicy';
 import { AnywhereAccessMobileStep } from './steps/AnywhereAccessMobileStep';
-import { ChromeExtensionStep } from './steps/ChromeExtensionStep';
 import { ChromeJsFallbackStep } from './steps/ChromeJsFallbackStep';
 import {
   type DesktopPermissionCard,
   type DesktopPermissionStatus,
   DesktopPermissionsStep,
 } from './steps/DesktopPermissionsStep';
-import { EnterpriseExtensionMaintenanceStep } from './steps/EnterpriseExtensionMaintenanceStep';
 import { GeminiQuickStartStep } from './steps/GeminiQuickStartStep';
 import { ProviderSelectionStep } from './steps/ProviderSelectionStep';
 import { SmartSummonsStep } from './steps/SmartSummonsStep';
@@ -77,9 +75,6 @@ type SetupPermissionKind =
   | 'network-volumes'
   | 'removable-volumes';
 
-const CHROME_EXTENSION_STORE_URL =
-  'https://chromewebstore.google.com/detail/aglit-ai/bbobmchijgohbkajmidhccpdgmdfinno';
-const CHROME_EXTENSION_STORE_ID = 'bbobmchijgohbkajmidhccpdgmdfinno';
 const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
 const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
 const SETUP_PROVIDER_ORDER: Provider[] = [
@@ -143,7 +138,7 @@ export function UnifiedSetupWizard({
 
   const [chromeExtensionStatus, setChromeExtensionStatus] = useState<any | null>(null);
 
-  const [showChromeJsFallbackStep, setShowChromeJsFallbackStep] = useState(false);
+  const showChromeJsFallbackStep = false;
   const [chromeJsStatus, setChromeJsStatus] = useState<ChromeJsAccessStatus>({
     chromeInstalled: false,
     jsAccessEnabled: true,
@@ -176,12 +171,9 @@ export function UnifiedSetupWizard({
   const [nextPending, setNextPending] = useState(false);
   const [nextValidationMessage, setNextValidationMessage] = useState<string | null>(null);
 
-  const [chromeExtensionDownloadBusy, setChromeExtensionDownloadBusy] = useState(false);
 
   const chromeJsPollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const chromeExtensionStatusInFlightRef = useRef(false);
   const chromeExtensionStatusRef = useRef<any | null>(null);
-  const chromeExtensionStatusPromiseRef = useRef<Promise<any | null> | null>(null);
   const autoOpenCheckedRef = useRef(false);
   const deferredOpenOptionsRef = useRef<OpenSetupWizardOptions | undefined>(undefined);
   const geminiAutoLaunchAttemptedRef = useRef(false);
@@ -192,9 +184,7 @@ export function UnifiedSetupWizard({
   const setToolApprovalMode = providerSettingsStore(state => state.setToolApprovalMode);
   const agentLearningEnabled = providerSettingsStore(state => state.agentLearningEnabled);
   const setAgentLearningEnabled = providerSettingsStore(state => state.setAgentLearningEnabled);
-  const showEnterpriseExtensionSetup = providerSettingsStore(
-    state => state.showEnterpriseExtensionSetup
-  );
+  const showEnterpriseExtensionSetup = false;
   const providerOptions = useMemo<ProviderSelectorOption[]>(
     () =>
       SETUP_PROVIDER_ORDER.map(provider => ({
@@ -326,44 +316,9 @@ export function UnifiedSetupWizard({
   });
   const providerQuickStartLaunching = geminiLaunching || providerAuthStatus === 'launching';
 
-  const getChromeExtensionSetupBlocker = useCallback((status?: any): string | null => {
-    if (!status?.chromeInstalled) {
-      return null;
-    }
-    if (!status?.extensionInstalled) {
-      return 'Detected: extension is not installed in Chrome yet.';
-    }
-    if (!status?.connected) {
-      if (status?.nativeHostManifestExists === false) {
-        return 'Detected: the desktop bridge is not installed yet. Click Verify setup, then reopen Chrome.';
-      }
-      return 'Detected: extension is not connected to the desktop app yet. Keep Chrome open, then click Verify setup.';
-    }
-
-    const lastError =
-      typeof status?.userScriptsLastError === 'string' ? status.userScriptsLastError.trim() : '';
-
-    if (status?.userScriptsSupported === false) {
-      return lastError
-        ? `Detected: user scripts are disabled in Chrome. ${lastError}`
-        : 'Detected: user scripts are disabled in Chrome.';
-    }
-
-    if (status?.userScriptsConfigured === true) {
-      if (status?.userScriptsEnabled === false && lastError) {
-        return `Detected: user scripts are enabled in Chrome, but registration failed. ${lastError}`;
-      }
-      return null;
-    }
-
-    if (status?.userScriptsEnabled === false || status?.userScriptsConfigured === false) {
-      return lastError
-        ? `Detected: user scripts are not enabled yet. ${lastError}`
-        : 'Detected: user scripts are supported, but not enabled yet.';
-    }
-
-    return null;
-  }, []);
+  // Native browser permission and connection checks run in the current chat.
+  // The retired Aglit extension is no longer an onboarding gate.
+  const getChromeExtensionSetupBlocker = useCallback((_status?: any): string | null => null, []);
 
   const shouldShowChromeExtensionSetup = useCallback(
     (status?: any) => {
@@ -373,40 +328,9 @@ export function UnifiedSetupWizard({
   );
 
   const refreshChromeExtensionStatus = useCallback(async () => {
-    if (chromeExtensionStatusPromiseRef.current) {
-      return chromeExtensionStatusPromiseRef.current;
-    }
-
-    const request = (async () => {
-      chromeExtensionStatusInFlightRef.current = true;
-      try {
-        await typedApi.post('/system/chrome-extension-ensure', undefined as never);
-        let response = (await typedApi.get('/system/chrome-extension-status')) as any;
-
-        if (response?.extensionInstalled && response?.connected === false) {
-          try {
-            await (typedApi as any).post('/system/chrome-extension-install-native-host', undefined);
-            await new Promise(resolve => setTimeout(resolve, 350));
-            response = (await typedApi.get('/system/chrome-extension-status')) as any;
-          } catch (error) {
-            console.warn('⚠️ [UnifiedSetupWizard] Failed to install native host:', error);
-          }
-        }
-
-        chromeExtensionStatusRef.current = response;
-        setChromeExtensionStatus(response);
-        return response;
-      } catch (error) {
-        console.warn('⚠️ [UnifiedSetupWizard] Chrome extension status check failed:', error);
-        return chromeExtensionStatusRef.current;
-      } finally {
-        chromeExtensionStatusInFlightRef.current = false;
-        chromeExtensionStatusPromiseRef.current = null;
-      }
-    })();
-
-    chromeExtensionStatusPromiseRef.current = request;
-    return request;
+    const status = { nativeControl: true };
+    setChromeExtensionStatus(status);
+    return status;
   }, []);
 
   useEffect(() => {
@@ -667,8 +591,8 @@ export function UnifiedSetupWizard({
       },
       {
         key: 'chrome-extension',
-        label: 'Browser extension',
-        description: 'Install and enable user scripts.',
+        label: 'Browser control',
+        description: 'Use the preinstalled Codex extension and optional saved userscripts.',
       },
     ];
 
@@ -1059,95 +983,6 @@ export function UnifiedSetupWizard({
     void handleStartGeminiQuickStart();
   }, [currentStepKey, geminiReady, handleStartGeminiQuickStart, isOpen, providerAuthStatus]);
 
-  const handleOpenChromeWebStore = useCallback(async () => {
-    try {
-      await window.electronAPI?.openExternal?.(CHROME_EXTENSION_STORE_URL);
-    } catch (error) {
-      console.warn('[UnifiedSetupWizard] Failed to open Chrome Web Store:', error);
-    }
-  }, []);
-
-  const handleCopyChromeWebStoreUrl = useCallback(async () => {
-    try {
-      await copyToClipboard(CHROME_EXTENSION_STORE_URL);
-    } catch (error) {
-      console.warn('[UnifiedSetupWizard] Failed to copy Chrome Web Store URL:', error);
-    }
-  }, []);
-
-  const getChromeExtensionDetailsUrl = useCallback(() => {
-    const extensionId = chromeExtensionStatus?.extensionId || CHROME_EXTENSION_STORE_ID;
-    return `chrome://extensions/?id=${extensionId}`;
-  }, [chromeExtensionStatus?.extensionId]);
-
-  const handleOpenChromeExtensionDetails = useCallback(async () => {
-    const detailsUrl = getChromeExtensionDetailsUrl();
-    try {
-      if (isWindows) {
-        await window.electronAPI?.openExternal?.(detailsUrl);
-      } else {
-        await typedApi.post('/system/chrome-extension-open-page', {
-          extensionId: chromeExtensionStatus?.extensionId || CHROME_EXTENSION_STORE_ID,
-        } as never);
-      }
-    } catch {
-      await window.electronAPI?.openExternal?.(detailsUrl);
-    }
-    setTimeout(() => {
-      void refreshChromeExtensionStatus();
-    }, 900);
-    setTimeout(() => {
-      void refreshChromeExtensionStatus();
-    }, 2500);
-  }, [
-    chromeExtensionStatus?.extensionId,
-    getChromeExtensionDetailsUrl,
-    isWindows,
-    refreshChromeExtensionStatus,
-  ]);
-
-  const handleCopyChromeExtensionDetailsUrl = useCallback(async () => {
-    try {
-      await copyToClipboard(getChromeExtensionDetailsUrl());
-    } catch (error) {
-      console.warn('[UnifiedSetupWizard] Failed to copy extension details URL:', error);
-    }
-  }, [getChromeExtensionDetailsUrl]);
-
-  const handleCopyChromeExtensionsUrl = useCallback(async () => {
-    try {
-      await copyToClipboard('chrome://extensions/');
-    } catch (error) {
-      console.warn('[UnifiedSetupWizard] Failed to copy chrome://extensions URL:', error);
-    }
-  }, []);
-
-  const handleOpenChromeExtensionsPage = useCallback(async () => {
-    if (isWindows) {
-      return;
-    }
-    try {
-      await typedApi.post('/system/chrome-extension-open-page', undefined as never);
-    } catch {
-      await window.electronAPI?.openExternal?.('chrome://extensions/');
-    }
-  }, [isWindows]);
-
-  const handleDownloadEnterpriseBundle = useCallback(async () => {
-    if (chromeExtensionDownloadBusy) {
-      return;
-    }
-    setChromeExtensionDownloadBusy(true);
-    try {
-      await typedApi.post('/system/chrome-extension-download', undefined as never);
-      setEnterpriseMaintenanceSkipped(true);
-    } catch (error) {
-      console.warn('[UnifiedSetupWizard] Chrome extension download failed:', error);
-    } finally {
-      setChromeExtensionDownloadBusy(false);
-    }
-  }, [chromeExtensionDownloadBusy]);
-
   const handleStartChromeJsSetup = useCallback(async () => {
     try {
       await typedApi.post('/system/chrome-js-access-setup', undefined as never);
@@ -1366,33 +1201,10 @@ export function UnifiedSetupWizard({
           />
         );
       case 'chrome-extension':
-        return (
-          <ChromeExtensionStep
-            isWindows={isWindows}
-            isReady={isChromeExtensionReady}
-            statusNote={chromeExtensionStatusNote}
-            onOpenWebStore={() => {
-              void handleOpenChromeWebStore();
-            }}
-            onCopyWebStore={() => {
-              void handleCopyChromeWebStoreUrl();
-            }}
-            onOpenDetails={() => {
-              void handleOpenChromeExtensionDetails();
-            }}
-            onCopyDetails={() => {
-              void handleCopyChromeExtensionDetailsUrl();
-            }}
-            onRefreshStatus={() => {
-              void refreshChromeExtensionStatus();
-            }}
-            onEnableFallback={() => {
-              setShowChromeJsFallbackStep(true);
-              setCurrentStepKey('chrome-js-fallback');
-              void checkChromeJsStatus();
-            }}
-          />
-        );
+        return <div className="space-y-3 text-sm">
+          <p>Browser control uses the preinstalled Codex extension. Its connection and permissions are checked when you use browser tools in a chat.</p>
+          <p>Managed Chrome installations include Tampermonkey for saved site customizations. Enable Allow User Scripts in its extension settings before using a userscript.</p>
+        </div>;
       case 'chrome-js-fallback':
         return (
           <ChromeJsFallbackStep
@@ -1435,40 +1247,13 @@ export function UnifiedSetupWizard({
             }}
           />
         );
-      case 'enterprise-extension':
-        return (
-          <EnterpriseExtensionMaintenanceStep
-            isWindows={isWindows}
-            isDownloading={chromeExtensionDownloadBusy}
-            statusNote={chromeExtensionStatusNote}
-            onDownloadExtension={() => {
-              void handleDownloadEnterpriseBundle();
-            }}
-            onOpenExtensionsPage={() => {
-              void handleOpenChromeExtensionsPage();
-            }}
-            onCopyExtensionsUrl={() => {
-              void handleCopyChromeExtensionsUrl();
-            }}
-            onOpenDetails={() => {
-              void handleOpenChromeExtensionDetails();
-            }}
-            onCopyDetails={() => {
-              void handleCopyChromeExtensionDetailsUrl();
-            }}
-            onRefreshStatus={() => {
-              setEnterpriseMaintenanceSkipped(true);
-              void refreshChromeExtensionStatus();
-            }}
-          />
-        );
+      case 'enterprise-extension': return null;
       default:
         return null;
     }
   }, [
     anywhereAccessMobileSkipped,
     checkChromeJsStatus,
-    chromeExtensionDownloadBusy,
     chromeExtensionStatusNote,
     chromeJsPolling,
     chromeJsStatus.chromeInstalled,
@@ -1479,17 +1264,10 @@ export function UnifiedSetupWizard({
     geminiErrorMessage,
     geminiLaunching,
     geminiReady,
-    handleCopyChromeExtensionDetailsUrl,
-    handleCopyChromeExtensionsUrl,
-    handleCopyChromeWebStoreUrl,
-    handleDownloadEnterpriseBundle,
     handleSetSmartSummonsApprovalMode,
     handleSetAgentLearningEnabled,
     handleSetSmartSummonsEnabled,
     handleOpenAndroidStore,
-    handleOpenChromeExtensionDetails,
-    handleOpenChromeExtensionsPage,
-    handleOpenChromeWebStore,
     handleOpenIosStore,
     handleStartChromeJsSetup,
     handleStartGeminiQuickStart,

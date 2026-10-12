@@ -153,20 +153,6 @@ const fetchRunningApplications = async (
   return typedApi.get('/desktop-sessions/running-applications');
 };
 
-const fetchBrowserTabs = async (
-  sessionId?: string | null,
-  deviceId?: string | null
-): Promise<{ tabs?: unknown }> => {
-  if (shouldUseRemoteRuntimeForPicker()) {
-    return fetchRemotePickerJson<{ tabs?: unknown }>(
-      '/desktop-sessions/browser-tabs',
-      sessionId,
-      deviceId
-    );
-  }
-  return typedApi.get('/desktop-sessions/browser-tabs' as any) as Promise<{ tabs?: unknown }>;
-};
-
 const sleep = (ms: number) => new Promise(resolve => window.setTimeout(resolve, ms));
 
 const BROWSER_APP_IDS = new Set([
@@ -520,25 +506,9 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
         browserToolError,
         'Failed to list browser tabs.'
       );
-      console.warn(
-        '[AppControlPickerDialog] Browser tool tab list failed, using endpoint fallback:',
-        loadFailureDetail
-      );
-      try {
-        const tabsResponse = await withTimeout(
-          fetchBrowserTabs(sessionId, deviceId),
-          5000,
-          'Timed out loading browser tabs.'
-        );
-        return { browserTabs: normalizeBrowserTabs(tabsResponse.tabs), error: loadFailureDetail };
-      } catch (browserError) {
-        return {
-          browserTabs: [],
-          error: getReadablePickerError(browserError, loadFailureDetail),
-        };
-      }
+      return { browserTabs: [], error: loadFailureDetail };
     }
-  }, [deviceId, fetchBrowserTabsViaBrowserTool, sessionId,]);
+  }, [fetchBrowserTabsViaBrowserTool]);
 
   const fetchApplications = useCallback(async () => {
     setLoading(true);
