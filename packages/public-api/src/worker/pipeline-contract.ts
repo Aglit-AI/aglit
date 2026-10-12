@@ -1,6 +1,9 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 export type PipelineCommand = components['schemas']['PipelineCommand'];
 export type PipelineJob = components['schemas']['PipelineJob'] & { lease?:string; leaseExpiresAt?:number };
+export function pipelineOwnedDeviceIds(job: PipelineJob): string[] {
+  return job.state==='uncertain'?job.deviceIds.filter(id=>!job.reconciledDeviceIds?.includes(id)):job.deviceIds;
+}
 export type PipelineInventory = components['schemas']['PipelineInventory'];
 export type PipelineObservation = components['schemas']['PipelineObservation'];
 export function parseObservation(value: unknown): PipelineObservation {

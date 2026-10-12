@@ -181,8 +181,9 @@ async function execute(job){
     const probe=probes[i],deviceId=job.deviceIds[i];
     const inventory=probe.status==='fulfilled'?probe.value:null;
     if(inventory)results.push(inventory);
-    const operationState=inventory?.operationState==='idle'||inventory?.operationState==='active'?inventory.operationState:'unknown';
-    devices.push({deviceId,operationState,reason:operationState==='idle'?'verified':operationState==='active'?'active-operation':inventory?'operation-telemetry-missing':'inventory-unavailable'});
+    const stale=inventory&&Date.now()-inventory.observedAt>25000;
+    const operationState=!stale&&(inventory?.operationState==='idle'||inventory?.operationState==='active')?inventory.operationState:'unknown';
+    devices.push({deviceId,operationState,reason:operationState==='idle'?'verified':operationState==='active'?'active-operation':inventory?(stale?'inventory-stale':'operation-telemetry-missing'):'inventory-unavailable'});
    }
    // No mutation or process termination: an expired lease alone is never proof of completion.
    const reconciliation={targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState:runnerOperationState(job.targetJobId,job.reconciliationTargetAction),devices};
