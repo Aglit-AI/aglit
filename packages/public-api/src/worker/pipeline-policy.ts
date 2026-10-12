@@ -7,12 +7,13 @@ export type Policy = components['schemas']['PipelinePolicy'];
 export type Control = components['schemas']['PipelineControlRequest'];
 export class PipelinePolicyConflict extends Error {}
 export function parseControl(value:unknown):Control {
-  strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','steps','releaseId','stepId']);
-  if(!['configure','complete-step'].includes(String(value.action))||!pipelineFlows.some(f=>f.id===value.flowId)||!['canary','production'].includes(String(value.channel))||
+  strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','autoRollbackEnabled','steps','releaseId','stepId','deploymentId','workflowId','reason']);
+  if(!['configure','complete-step','bypass-workflow','retry-workflow'].includes(String(value.action))||!pipelineFlows.some(f=>f.id===value.flowId)||!['canary','production'].includes(String(value.channel))||
     typeof value.requestId!=='string'||!idPattern.test(value.requestId)||!Number.isSafeInteger(value.expectedRevision)||Number(value.expectedRevision)<0)throw Error('Invalid policy request');
   if(value.action==='configure'){
-    strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','steps']);
+    strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','autoRollbackEnabled','steps']);
     if(typeof value.deployEnabled!=='boolean'||typeof value.rollbackEnabled!=='boolean'||!Array.isArray(value.steps)||value.steps.length>10)throw Error('Invalid transition policy');
+    if(value.autoRollbackEnabled!==undefined&&typeof value.autoRollbackEnabled!=='boolean'||value.autoRollbackEnabled===true&&(value.flowId!=='desktop'||value.rollbackEnabled!==true))throw Error('Automatic rollback requires Desktop rollbacks to be enabled');
     const ids=new Set<string>();
     for(const step of value.steps){
       strictObject(step,['id','type','label','notBefore']);
@@ -21,6 +22,9 @@ export function parseControl(value:unknown):Control {
       else if(step.type==='manual-qa'){strictObject(step,['id','type','label']);}
       else throw Error('Unknown workflow step type');
     }
+  }else if(['bypass-workflow','retry-workflow'].includes(String(value.action))){
+    strictObject(value,['action','requestId','flowId','channel','expectedRevision','deploymentId','workflowId','reason']);
+    if(value.flowId!=='desktop'||[value.deploymentId,value.workflowId].some(v=>typeof v!=='string'||!idPattern.test(v))||typeof value.reason!=='string'||!value.reason.trim()||value.reason.length>500)throw Error('Invalid workflow bypass');
   }else{
     strictObject(value,['action','requestId','flowId','channel','expectedRevision','releaseId','stepId']);
     if(typeof value.releaseId!=='string'||!idPattern.test(value.releaseId)||typeof value.stepId!=='string'||!idPattern.test(value.stepId))throw Error('Invalid workflow completion');
@@ -31,18 +35,19 @@ export class PipelinePolicies {
   constructor(private ctx:DurableObjectState){ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS policies (policy_key TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS policy_events (request_id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, inputs TEXT NOT NULL, result TEXT NOT NULL, actor TEXT NOT NULL);');}
   read(flowId:Policy['flowId'],channel:Policy['channel']):Policy {
     const row=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM policies WHERE policy_key = ?',flowId+':'+channel)][0];
-    return row?JSON.parse(row.data):{flowId,channel,revision:0,deployEnabled:false,rollbackEnabled:false,steps:[],approvals:[]};
+    return row?{autoRollbackEnabled:false,...JSON.parse(row.data)}:{flowId,channel,revision:0,deployEnabled:false,rollbackEnabled:false,autoRollbackEnabled:false,steps:[],approvals:[]};
   }
   all(){return pipelineFlows.flatMap(f=>(['canary','production'] as const).map(c=>this.read(f.id,c)));}
   update(control:Control,release:PipelineJob|undefined,actor:string):Policy {
+    if(control.action==='bypass-workflow'||control.action==='retry-workflow')throw new PipelinePolicyConflict('Workflow bypass belongs to its exact deployment');
     return this.ctx.storage.transactionSync(()=>{
       const old=[...this.ctx.storage.sql.exec<{inputs:string;result:string;actor:string}>('SELECT inputs,result,actor FROM policy_events WHERE request_id = ?',control.requestId)][0];
       if(old){if(old.actor!==actor)throw new PipelinePolicyConflict('Idempotency key belongs to another operator');if(old.inputs!==JSON.stringify(control))throw new PipelinePolicyConflict('Idempotency key belongs to another policy request');return JSON.parse(old.result);}
       const policy=this.read(control.flowId,control.channel);
       if(policy.revision!==control.expectedRevision)throw new PipelinePolicyConflict('Policy changed; refresh before editing');
       if(control.action==='configure'){
-        policy.revision++;policy.deployEnabled=control.deployEnabled;policy.rollbackEnabled=control.rollbackEnabled;policy.steps=control.steps;policy.approvals=[];
-      }else{
+        policy.revision++;policy.deployEnabled=control.deployEnabled;policy.rollbackEnabled=control.rollbackEnabled;policy.autoRollbackEnabled=control.autoRollbackEnabled??false;policy.steps=control.steps;policy.approvals=[];
+      }else if(control.action==='complete-step'){
         if(!release||release.action!=='build'||release.state!=='succeeded'||!release.build?.receiptDigest)throw new PipelinePolicyConflict('Select an immutable successful release');
         if(control.flowId!=='desktop')throw new PipelinePolicyConflict('This release belongs to Desktop; other release adapters are not connected');
         const index=policy.steps.findIndex(s=>s.id===control.stepId&&s.type==='manual-qa');
