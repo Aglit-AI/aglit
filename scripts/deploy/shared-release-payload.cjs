@@ -6,6 +6,33 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { createRequire } = require('node:module');
+
+function assertNoPrivateAsarState(filename) {
+  const asar = createRequire(path.resolve(__dirname, '../../packages/desktop-app/package.json'))('@electron/asar');
+  const entries = asar.listPackage(filename);
+  if (entries.length > 200000) throw new Error('Shared release ASAR inventory limit exceeded');
+  const forbidden = new Set(['.git', '.codex', '.ssh', 'codex-home', 'codex-proxy-home',
+    'auth.json', 'sdk-ipc.json', 'credentials.json', 'app-rsa-key.pem']);
+  for (const entry of entries) {
+    const parts = entry.split('/').filter(Boolean).map(part => part.toLowerCase());
+    const leaf = parts.at(-1) || '';
+    if (parts.some(part => forbidden.has(part) || part === '.env' || part.startsWith('.env.')) ||
+        /\.(pfx|p12|keychain|keychain-db)$/.test(leaf)) {
+      throw new Error('Private credential state in shared release ASAR; contents withheld');
+    }
+    if (/\.(pem|key)$/.test(leaf)) {
+      const relative = entry.replace(/^\/+/, '');
+      const metadata = asar.statFile(filename, relative);
+      if (metadata.link || !Number.isInteger(metadata.size) || metadata.size > 1024 * 1024) {
+        throw new Error('Invalid or unbounded key resource in shared release ASAR');
+      }
+      if (/-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/.test(asar.extractFile(filename, relative).toString('utf8'))) {
+        throw new Error('Private key in shared release ASAR; contents withheld');
+      }
+    }
+  }
+}
 
 function command(program, args, options = {}) {
   const result = spawnSync(program, args, {
@@ -73,6 +100,7 @@ function prepareSharedReleasePayload(options) {
       throw new Error('Shared release extraction requires macOS or Windows');
     }
     if (options.platform === 'win') {
+      assertNoPrivateAsarState(path.join(extracted, 'resources/app.asar'));
       const payload = require('./managed-windows-full-bundle.cjs').prepareManagedWindowsFullBundle(extracted, options.source,
         { sharedInstallerSha256: options.sha256, allowUnsignedWindows: options.allowUnsignedWindows === true });
       if (process.platform === 'win32') {
@@ -83,6 +111,7 @@ function prepareSharedReleasePayload(options) {
       return { payload, dispose };
     }
     const app = path.join(extracted, 'Aglit AI.app');
+    assertNoPrivateAsarState(path.join(app, 'Contents/Resources/app.asar'));
     command('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
     command('/usr/sbin/spctl', ['--assess', '--type', 'execute', app]);
     const plist = path.join(app, 'Contents', 'Info.plist');
