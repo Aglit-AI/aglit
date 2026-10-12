@@ -34,10 +34,10 @@ export class PipelinePolicies {
     return row?JSON.parse(row.data):{flowId,channel,revision:0,deployEnabled:false,rollbackEnabled:false,steps:[],approvals:[]};
   }
   all(){return pipelineFlows.flatMap(f=>(['canary','production'] as const).map(c=>this.read(f.id,c)));}
-  update(control:Control,release?:PipelineJob):Policy {
+  update(control:Control,release:PipelineJob|undefined,actor:string):Policy {
     return this.ctx.storage.transactionSync(()=>{
-      const old=[...this.ctx.storage.sql.exec<{inputs:string;result:string}>('SELECT inputs,result FROM policy_events WHERE request_id = ?',control.requestId)][0];
-      if(old){if(old.inputs!==JSON.stringify(control))throw new PipelinePolicyConflict('Idempotency key belongs to another policy request');return JSON.parse(old.result);}
+      const old=[...this.ctx.storage.sql.exec<{inputs:string;result:string;actor:string}>('SELECT inputs,result,actor FROM policy_events WHERE request_id = ?',control.requestId)][0];
+      if(old){if(old.actor!==actor)throw new PipelinePolicyConflict('Idempotency key belongs to another operator');if(old.inputs!==JSON.stringify(control))throw new PipelinePolicyConflict('Idempotency key belongs to another policy request');return JSON.parse(old.result);}
       const policy=this.read(control.flowId,control.channel);
       if(policy.revision!==control.expectedRevision)throw new PipelinePolicyConflict('Policy changed; refresh before editing');
       if(control.action==='configure'){
@@ -48,11 +48,11 @@ export class PipelinePolicies {
         const index=policy.steps.findIndex(s=>s.id===control.stepId&&s.type==='manual-qa');
         if(index<0)throw new PipelinePolicyConflict('Manual workflow step not found');
         if(policy.steps.slice(0,index).some(s=>s.type==='not-before'?Date.now()<s.notBefore:!policy.approvals.some(a=>a.releaseId===control.releaseId&&a.stepId===s.id)))throw new PipelinePolicyConflict('Complete earlier workflow steps first');
-        if(!policy.approvals.some(a=>a.releaseId===control.releaseId&&a.stepId===control.stepId))policy.approvals.push({releaseId:control.releaseId,stepId:control.stepId,approvedAt:Date.now(),actor:'allen@aglit.ai'});
+        if(!policy.approvals.some(a=>a.releaseId===control.releaseId&&a.stepId===control.stepId))policy.approvals.push({releaseId:control.releaseId,stepId:control.stepId,approvedAt:Date.now(),actor});
         if(policy.approvals.length>200)throw new PipelinePolicyConflict('Workflow approval history is full; create a new policy revision');
       }
       this.ctx.storage.sql.exec('INSERT INTO policies VALUES (?,?) ON CONFLICT(policy_key) DO UPDATE SET data=excluded.data',policy.flowId+':'+policy.channel,JSON.stringify(policy));
-      this.ctx.storage.sql.exec('INSERT INTO policy_events VALUES (?,?,?,?,?)',control.requestId,Date.now(),JSON.stringify(control),JSON.stringify(policy),'allen@aglit.ai');
+      this.ctx.storage.sql.exec('INSERT INTO policy_events VALUES (?,?,?,?,?)',control.requestId,Date.now(),JSON.stringify(control),JSON.stringify(policy),actor);
       return policy;
     });
   }

@@ -1,3 +1,4 @@
+import { isPipelineOperator } from './pipeline-access';
 import { PipelinePolicies, parseControl, PipelinePolicyConflict } from './pipeline-policy';
 import { pipelineFlows } from './pipeline-catalog';
 import type { DurableObjectState } from '@cloudflare/workers-types';
@@ -42,11 +43,12 @@ export class PipelineState {
     const row = [...this.ctx.storage.sql.exec<{ data: string }>('SELECT data FROM inventory WHERE device_id = ?', id)][0];
     return row ? JSON.parse(row.data) : undefined;
   }
-  private command(command: PipelineCommand, inTransaction = false): { job: PipelineJob; created: boolean } {
+  private command(command: PipelineCommand, actor: string, inTransaction = false): { job: PipelineJob; created: boolean } {
     const apply = () => {
       const existing = [...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs WHERE request_id = ?', command.requestId)][0];
       if (existing) {
         const job = JSON.parse(existing.data) as PipelineJob;
+        if (job.actor !== actor) throw new Conflict('Idempotency key belongs to another operator');
         if (JSON.stringify((job as PipelineJob & { command: PipelineCommand }).command) !== JSON.stringify(command)) throw new Conflict('Idempotency key belongs to different inputs');
         return { job, created:false };
       }
@@ -95,7 +97,7 @@ export class PipelineState {
         if (command.action !== 'build' && other.action !== 'build') throw new Conflict('A command already owns these devices; reconcile it before rollback or promotion');
       }
       if (active.length >= 20) throw new Conflict('Pipeline queue is full');
-      const job: PipelineJob & { command: PipelineCommand } = { ...command, command, id: crypto.randomUUID(), actor: 'allen@aglit.ai',
+      const job: PipelineJob & { command: PipelineCommand } = { ...command, command, id: crypto.randomUUID(), actor,
         deviceIds, sha, receiptDigest: 'releaseId' in command ? this.read(command.releaseId)?.build?.receiptDigest : undefined, createdAt: Date.now(), updatedAt: Date.now(), state: command.action === 'build' && this.env.PIPELINE_GITHUB_TOKEN ? 'dispatching' : 'queued' };
       this.save(job);
       return { job, created:true };
@@ -116,7 +118,8 @@ export class PipelineState {
   }
   async fetch(request: Request): Promise<Response> {
     try {
-      const { operation, body } = await request.json() as { operation: string; body: unknown };
+      const { operation, body, actor } = await request.json() as { operation: string; body: unknown; actor?: string };
+      if (['command','control'].includes(operation) && !isPipelineOperator(actor)) throw new Error('Verified pipeline operator required');
       if (operation === 'snapshot') {
         const jobs = [...this.ctx.storage.sql.exec<{ data: string }>('SELECT data FROM jobs ORDER BY created_at DESC LIMIT 50')].map(row => {const {lease,leaseExpiresAt,command,...job}=JSON.parse(row.data);return {...job,...(['queued','running'].includes(job.state)?{blockingReason:this.policies.blocking(job)??undefined}:{})};});
         return Response.json({ flows: pipelineFlows, policies:this.policies.all(), teams: pipelineTargets(), jobs, inventory: pipelineTargets().flatMap(t => t.devices.map(d => this.inventory(d.deviceId) ?? { deviceId: d.deviceId, observedAt: null, liveRuntimeCount: null })), localCanaryUrl: 'https://console.aglit.app' });
@@ -126,7 +129,7 @@ export class PipelineState {
         if(!source||Date.now()-source.checkedAt>180000)return Response.json({error:'GitHub source observation is unavailable or stale'}, {status:503});
         return Response.json(source);
       }
-      if(operation==='control'){const control=parseControl(body);return Response.json(this.policies.update(control,control.action==='complete-step'?this.read(control.releaseId):undefined));}
+      if(operation==='control'){const control=parseControl(body);return Response.json(this.policies.update(control,control.action==='complete-step'?this.read(control.releaseId):undefined,actor!));}
       if (operation === 'command') {
         const command = body as PipelineCommand;
         if (command.action !== 'build' && !this.env.PIPELINE_RUNNER_TOKEN) throw new Conflict('Device runner credential is not configured');
@@ -140,7 +143,7 @@ export class PipelineState {
             if(!source||Date.now()-source.checkedAt>180000||!source.commits.some(c=>c.sha===command.sha))throw new Conflict('Select a fresh observed GitHub master revision');
           }
         }
-        const { job, created } = this.command(command);
+        const { job, created } = this.command(command,actor!);
         if (created && job.action === 'build' && job.state === 'dispatching') this.ctx.waitUntil(this.dispatchBuild(job));
         return Response.json({ job });
       }
@@ -213,9 +216,9 @@ export class PipelineState {
       job.error = typeof body.error === 'string' ? body.error : undefined; this.save(job);
       if(body.success && ['canary','promote'].includes(job.action) && job.resetPermissions){
         const macs=pipelineTargets().flatMap(t=>t.devices).filter(d=>d.platform==='mac'&&job.deviceIds.includes(d.deviceId));
-        for(const device of macs){const current=job.results?.[device.deviceId];if(current?.activeGenerationId)this.command({action:'permission-reset',requestId:job.id+'-reset-'+device.deviceId,deviceId:device.deviceId,expectedActiveGenerationId:current.activeGenerationId},true);}
+        for(const device of macs){const current=job.results?.[device.deviceId];if(current?.activeGenerationId)this.command({action:'permission-reset',requestId:job.id+'-reset-'+device.deviceId,deviceId:device.deviceId,expectedActiveGenerationId:current.activeGenerationId},job.actor,true);}
       }
-      if(body.success && ['canary','promote'].includes(job.action) && !job.resetPermissions)this.command({action:'sanity',requestId:job.id+'-sanity',channel:job.action==='canary'?'canary':'production'},true);
+      if(body.success && ['canary','promote'].includes(job.action) && !job.resetPermissions)this.command({action:'sanity',requestId:job.id+'-sanity',channel:job.action==='canary'?'canary':'production'},job.actor,true);
       return Response.json({ job });
       });
     } catch (error) { return Response.json({ error: error instanceof Error ? error.message : 'Pipeline unavailable' }, { status: error instanceof Conflict || error instanceof PipelinePolicyConflict ? 409 : 400 }); }

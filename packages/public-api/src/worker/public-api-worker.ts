@@ -1,3 +1,4 @@
+import { isPipelineOperator } from './pipeline-access';
 import { pipelineApp, isPipelineIngress, isPipelineRequest, isPipelineRunner, authorizePipelineActor } from './pipeline-worker';
 import type { PipelineEnv } from './pipeline-state';
 import {
@@ -575,7 +576,7 @@ app.use('*', async (c, next) => {
     if (url.pathname === '/pipeline/login' && c.req.method === 'GET') return next();
     if (url.hostname === 'pipeline.aglit.ai' && ['/auth/email/request-code','/auth/email/verify-code'].includes(url.pathname) && c.req.method === 'POST') {
       const input = await c.req.raw.clone().json().catch(() => null) as {email?:string} | null;
-      if (input?.email?.trim().toLowerCase() !== 'allen@aglit.ai') return c.json({error:'Pipeline access denied'},403);
+      if (!isPipelineOperator(input?.email)) return c.json({error:'Pipeline access denied'},403);
       return next(); // Existing rate-limited login establishes the verified session.
     }
     if (url.pathname === '/api/pipeline/runner') {
