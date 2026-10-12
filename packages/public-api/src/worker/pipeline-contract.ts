@@ -17,27 +17,28 @@ export function strictObject(value: unknown, keys: string[]): asserts value is R
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw new Error('Invalid or unknown inputs');
 }
 export function parsePipelineCommand(value: unknown): PipelineCommand {
-  strictObject(value, ['action', 'requestId', 'sha', 'releaseId', 'deviceId', 'generationId', 'expectedActiveGenerationId', 'force', 'channel', 'resetPermissions', 'targetJobId', 'expectedUpdatedAt']);
+  strictObject(value, ['action', 'requestId', 'sha', 'releaseId', 'deviceId', 'generationId', 'expectedActiveGenerationId', 'force', 'channel', 'resetPermissions', 'targetJobId', 'expectedUpdatedAt', 'verifyLegacyController']);
   const fields: Record<string, string[]> = {
-    reconcile: ['targetJobId','expectedUpdatedAt'], build: ['sha'], canary: ['releaseId','resetPermissions','deviceId'], promote: ['releaseId','resetPermissions','deviceId'], inventory: ['channel'], sanity: ['channel','deviceId'],
+    reconcile: ['targetJobId','expectedUpdatedAt','verifyLegacyController'], build: ['sha'], canary: ['releaseId','resetPermissions','deviceId'], promote: ['releaseId','resetPermissions','deviceId'], inventory: ['channel'], sanity: ['channel','deviceId'],
     'permission-reset': ['deviceId','expectedActiveGenerationId'],
     rollback: ['deviceId', 'generationId', 'expectedActiveGenerationId', 'force'],
   };
   if (typeof value.action !== 'string' || !Object.hasOwn(fields, value.action) || typeof value.requestId !== 'string' || !idPattern.test(value.requestId)) throw new Error('Invalid command');
   const allowed = ['action', 'requestId', ...fields[value.action]];
   if (Object.keys(value).some(key => !allowed.includes(key))) throw new Error('Unknown action inputs');
-  for (const key of fields[value.action].filter(key => !['force','resetPermissions','expectedUpdatedAt'].includes(key)&&!(key==='deviceId'&&['canary','promote','sanity'].includes(String(value.action))&&value.deviceId===undefined)&&!(value.action==='inventory'&&key==='channel'&&value.channel===undefined))) {
+  for (const key of fields[value.action].filter(key => !['force','resetPermissions','expectedUpdatedAt','verifyLegacyController'].includes(key)&&!(key==='deviceId'&&['canary','promote','sanity'].includes(String(value.action))&&value.deviceId===undefined)&&!(value.action==='inventory'&&key==='channel'&&value.channel===undefined))) {
     if (typeof value[key] !== 'string' || !(key === 'sha' ? /^[a-f0-9]{40}$/ : idPattern).test(value[key] as string)) throw new Error('Invalid ' + key);
   }
   if ((value.action === 'sanity' || value.action==='inventory'&&value.channel!==undefined) && !['canary','production'].includes(String(value.channel))) throw new Error('Invalid channel');
   if(value.action==='reconcile'&&(!Number.isSafeInteger(value.expectedUpdatedAt)||Number(value.expectedUpdatedAt)<1))throw Error('Invalid reconciliation revision');
   if (value.deviceId !== undefined && (typeof value.deviceId !== 'string' || !/^[a-f0-9]{16}$/.test(value.deviceId))) throw new Error('Invalid deviceId');
   if (value.resetPermissions !== undefined && typeof value.resetPermissions !== 'boolean') throw new Error('Invalid resetPermissions');
+  if(value.verifyLegacyController!==undefined&&typeof value.verifyLegacyController!=='boolean')throw Error('Invalid controller verification mode');
   if (value.force !== undefined && typeof value.force !== 'boolean') throw new Error('Invalid force');
   return value as PipelineCommand;
 }
 export function parseInventory(value: unknown): PipelineInventory {
-  strictObject(value, ['deviceId', 'observedAt', 'supervisorPid', 'activeGenerationId', 'liveRuntimeCount', 'untrackedRuntimeCount', 'generations', 'operationState']);
+  strictObject(value, ['deviceId', 'observedAt', 'supervisorPid', 'activeGenerationId', 'liveRuntimeCount', 'untrackedRuntimeCount', 'generations', 'operationState', 'operationEvidence', 'legacyControllerVerification']);
   if (typeof value.deviceId !== 'string' || !/^[a-f0-9]{16}$/.test(value.deviceId) ||
       !Number.isSafeInteger(value.observedAt) || Math.abs(Date.now() - Number(value.observedAt)) > 120_000 ||
       !Number.isSafeInteger(value.supervisorPid) || Number(value.supervisorPid) < 1 ||
@@ -52,6 +53,9 @@ export function parseInventory(value: unknown): PipelineInventory {
         !(generation.pid === null || Number.isSafeInteger(generation.pid) && Number(generation.pid) > 0) ||
         !(generation.gitCommit === null || typeof generation.gitCommit === 'string' && /^[a-f0-9]{40}$/.test(generation.gitCommit))) throw new Error('Invalid generation');
   }
+  if(value.legacyControllerVerification!==undefined&&!['accepted','rejected','ineligible'].includes(String(value.legacyControllerVerification)))throw Error('Invalid legacy controller verification');
+  if(value.operationEvidence==='guarded-controller-adoption'&&value.legacyControllerVerification!=='accepted')throw Error('Guarded adoption receipt is not accepted');
+  if(value.operationEvidence!==undefined&&(!['supervisor-counter','guarded-controller-adoption'].includes(String(value.operationEvidence))||value.operationState===undefined))throw Error('Invalid operation evidence');
   if(value.operationState!==undefined&&!['idle','active'].includes(String(value.operationState)))throw Error('Invalid operation state');
   const generations = value.generations as Array<{ id: string; live: boolean; pid: number | null }>;
   if (new Set(generations.map(g => g.id)).size !== generations.length ||

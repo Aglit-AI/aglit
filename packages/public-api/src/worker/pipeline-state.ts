@@ -59,7 +59,12 @@ export class PipelineState {
         const target=this.read(command.targetJobId);
         if(!target||target.state!=='uncertain'||target.updatedAt!==command.expectedUpdatedAt||(target.leaseExpiresAt??0)>=Date.now()||!['build','canary','promote','rollback','permission-reset'].includes(target.action))throw new Conflict('Refresh the exact expired device command before reconciling');
         if(this.active().some(j=>j.action==='reconcile'&&j.targetJobId===target.id))throw new Conflict('Reconciliation already owns this command');
-        const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:target.action==='build'?[]:pipelineOwnedDeviceIds(target),reconciliationTargetAction:target.action as NonNullable<PipelineJob['reconciliationTargetAction']>,sha:target.sha,createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
+        const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:target.action==='build'?[]:pipelineOwnedDeviceIds(target),releaseId:target.releaseId,reconciliationTargetAction:target.action as NonNullable<PipelineJob['reconciliationTargetAction']>,sha:target.sha,createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
+        if(command.verifyLegacyController){
+          const squad=pipelineTargets().find(t=>t.channel==='canary')!.devices.map(d=>d.deviceId);
+          if(target.action==='build'||!job.deviceIds.length||job.deviceIds.some(id=>!squad.includes(id)))throw new Conflict('Legacy controller verification is restricted to quarantined Squad devices');
+          const blocked=this.policies.blocking(job);if(blocked)throw new Conflict(blocked);
+        }
         this.save(job);return {job,created:true};
       }
       const teams = pipelineTargets();
@@ -103,7 +108,7 @@ export class PipelineState {
       if(blocked && !inTransaction && (blocked.includes('disabled')||blocked==='Unknown transition target'))throw new Conflict(blocked);
       const active = this.active();
       for (const other of active) {
-        if (['inventory','sanity','reconcile'].includes(other.action)) continue;
+        if (['inventory','sanity'].includes(other.action)||other.action==='reconcile'&&!other.verifyLegacyController) continue;
         if (!pipelineOwnedDeviceIds(other).some(id => deviceIds.includes(id))) continue;
         if (['inventory','sanity'].includes(command.action)) continue;
         if (command.action === 'rollback' && other.state === 'queued') { other.state = 'cancelled'; this.save(other); continue; }
@@ -218,7 +223,7 @@ export class PipelineState {
           if(!originalTarget||originalTarget.state!=='uncertain'||originalTarget.updatedAt!==job.expectedUpdatedAt||(originalTarget.leaseExpiresAt??0)>=Date.now())throw new Conflict('Stale command ownership changed; evidence was not applied');
           let target:PipelineJob=originalTarget;
           if(target.action!=='build'&&this.active().some(j=>j.id!==job.id&&j.id!==target.id&&!['build','inventory','sanity','reconcile'].includes(j.action)&&pipelineOwnedDeviceIds(j).some(id=>pipelineOwnedDeviceIds(target).includes(id))))throw new Conflict('Another command owns these devices');
-          const parsedReceipt=parseReconciliation(body.reconciliation,target,results);const receipt={...parsedReceipt,outcome:reconciliationOutcome(target,parsedReceipt,results)};
+          const parsedReceipt=parseReconciliation(body.reconciliation,target,results,job.verifyLegacyController===true);const receipt={...parsedReceipt,outcome:reconciliationOutcome(target,parsedReceipt,results)};
           job.reconciliation=receipt;job.results=Object.fromEntries(results.map(r=>[r.deviceId,r]));job.state='succeeded';
           for(const r of results){if((this.inventory(r.deviceId)?.observedAt??0)<=r.observedAt)this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data',r.deviceId,JSON.stringify(r));}
           if(target.action==='build' && receipt.outcome==='failed'){

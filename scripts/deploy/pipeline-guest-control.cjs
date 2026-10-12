@@ -10,7 +10,7 @@ async function control(input) {
   const origin=new URL(sdk.httpBaseUrl||'http://127.0.0.1:49118');
   if(!['127.0.0.1','localhost','[::1]'].includes(origin.hostname)||origin.protocol!=='http:')throw Error('SDK control must remain loopback');
   const call=async(action,body)=>{
-    const response=await fetch(new URL('/__aglit/deploy/'+action,origin),{method:body?'POST':'GET',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(body?180000:15000)});
+    const response=await fetch(new URL('/__aglit/deploy/'+action,origin),{method:body?'POST':'GET',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(body?180000:15000)});
     if(!response.ok)throw Error('Supervisor '+action+' failed: '+response.status);return response.json();
   };
   const before=await call('inventory');if(before.deviceId!==input.deviceId)throw Error('Guest device binding mismatch');
@@ -25,18 +25,47 @@ async function control(input) {
     if(health.success!==true||health.generationId!==before.activeGenerationId||health.activeGenerationId!==before.activeGenerationId)throw Error('Serving runtime sanity check failed');
   }
   if(input.action==='rollback')await call('rollback',{generationId:input.generationId,expectedActiveGenerationId:input.expectedActiveGenerationId,force:input.force===true});
-  const result=input.action==='rollback'?await call('inventory'):before;
+  let result=input.action==='rollback'?await call('inventory'):before;
   if(result.deviceId!==input.deviceId)throw Error('Guest device binding changed');
-  // Cross-check guest deployment processes as well as the supervisor's in-flight operations.
-  // Legacy supervisors provide no quiescence receipt; do not manufacture an idle result.
-  if(result.operationState==='idle'){
+  const localOperationState=()=>{
     try{
       const {execFileSync}=require('node:child_process');
       const commands=process.platform==='win32'
         ?execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command','Get-CimInstance Win32_Process | Select-Object -ExpandProperty CommandLine'],{encoding:'utf8',timeout:10000,maxBuffer:2000000})
         :execFileSync('/bin/ps',['-axo','args='],{encoding:'utf8',timeout:5000,maxBuffer:2000000});
-      if(commands.split('\n').some(line=>/deploy(?:-remote|-managed)-(?:mac|windows)|packages[\\/]desktop-app[\\/]scripts[\\/]deploy\.js/.test(line)&&!line.includes('--build-only')))result.operationState='active';
-    }catch{delete result.operationState;}
+      return commands.split('\n').some(line=>/deploy(?:-remote|-managed)-(?:mac|windows)|packages[\\/]desktop-app[\\/]scripts[\\/]deploy\.js/.test(line)&&!line.includes('--build-only'))?'active':'idle';
+    }catch{return 'unknown';}
+  };
+  if(result.operationState)result.operationEvidence='supervisor-counter';
+  if(input.action==='verify-legacy-controller'&&result.operationState===undefined){
+    result.legacyControllerVerification='ineligible';
+    const quiet=()=>result.activeGenerationId&&result.untrackedRuntimeCount===0&&!result.generations.some(g=>['starting','draining'].includes(g.status));
+    if(quiet()&&localOperationState()==='idle'){
+      result.legacyControllerVerification='rejected';
+      try{
+        // Existing adoption verifies manifests, standby health, state version/layout
+        // and idle ownership inside the controller. No force, rebind or generation promotion.
+        const health=await call('canary/'+encodeURIComponent(before.activeGenerationId)+'/health');
+        if(health.success!==true||health.activeGenerationId!==before.activeGenerationId)throw Error('Legacy serving health is unavailable');
+        const status=await call('status');
+        if(status.supervisor?.capabilities?.controllerServiceAdoptionVersion!==1||status.supervisor?.activeGenerationId!==before.activeGenerationId)throw Error('Preserving controller adoption is unavailable');
+        const verified=await call('restart-supervisor',{});
+        const after=await call('inventory');
+        const fingerprint=r=>JSON.stringify(r.generations.map(g=>({id:g.id,pid:g.pid,live:g.live,status:g.status,gitCommit:g.gitCommit})).sort((a,b)=>a.id.localeCompare(b.id)));
+        if(verified.success===true&&verified.supervisor?.activeGenerationId===before.activeGenerationId&&
+           after.deviceId===input.deviceId&&after.supervisorPid===before.supervisorPid&&after.activeGenerationId===before.activeGenerationId&&
+           after.untrackedRuntimeCount===0&&fingerprint(after)===fingerprint(before)&&localOperationState()==='idle'){
+          result={...after,operationState:'idle',operationEvidence:'guarded-controller-adoption',legacyControllerVerification:'accepted'};
+        }
+      }catch{
+        // A rejected/unfinished adoption leaves the original ownership quarantine intact.
+      }
+    }
+  }
+  if(result.operationState==='idle'){
+    const local=localOperationState();
+    if(local==='active')result.operationState='active';
+    if(local==='unknown'){delete result.operationState;delete result.operationEvidence;}
   }
   // Emit only the schema-backed inventory, never SDK config or local paths.
   return result;

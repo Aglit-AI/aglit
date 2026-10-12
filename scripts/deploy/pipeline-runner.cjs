@@ -52,7 +52,7 @@ function trustedDevices(){
 }
 async function deviceInventory(id,job){
  const device=trustedDevices()[id];if(!device?.connection)throw Error('Guest control is not configured for '+id);
- const input={action:job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
+ const input={action:job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
   ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
   ...(job?.action==='rollback'?{generationId:job.generationId,expectedActiveGenerationId:job.expectedActiveGenerationId,force:job.force===true}:{})};
  const script='('+control.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
@@ -76,7 +76,9 @@ async function deviceInventory(id,job){
   const probe=fs.readFileSync(path.join(config.repo,'scripts/deploy/probe-managed-windows-guest.ps1'),'utf8').split('if ($CandidateReadiness)')[0];
   if(!probe.includes('$PipelineControlBase64'))throw Error('Hyper-V pipeline transport unavailable');
   if(!/^[A-Za-z0-9._-]+$/.test(device.connection.vmName))throw Error('Invalid registered VM name');
-  const hostScript='& { '+probe+' } -VmName '+"'"+device.connection.vmName+"' -GuestUser 'User' -PipelineControlBase64 '"+encoded+"'";
+  const innerCompressed=require('node:zlib').gzipSync(Buffer.from(script,'utf8')).toString('base64');
+  const transportEncoded=Buffer.from("eval(require('node:zlib').gunzipSync(Buffer.from('"+innerCompressed+"','base64')).toString())").toString('base64');
+  const hostScript='& { '+probe+' } -VmName '+"'"+device.connection.vmName+"' -GuestUser 'User' -PipelineControlBase64 '"+transportEncoded+"'";
   const compressed=require('node:zlib').gzipSync(Buffer.from(hostScript,'utf8')).toString('base64');
   const unpack="$m=New-Object IO.MemoryStream(,[Convert]::FromBase64String('"+compressed+"'));$g=New-Object IO.Compression.GZipStream($m,[IO.Compression.CompressionMode]::Decompress);$r=New-Object IO.StreamReader($g);Invoke-Expression $r.ReadToEnd()";
   command='powershell.exe -NoProfile -NonInteractive -Command '+String.fromCharCode(34)+unpack+String.fromCharCode(34);
@@ -175,7 +177,9 @@ async function execute(job){
   let build;
   if(job.action==='reconcile'){
    await authorize();
-   const probes=await Promise.allSettled(job.deviceIds.map(id=>deviceInventory(id)));
+   const initialRunnerState=runnerOperationState(job.targetJobId,job.reconciliationTargetAction);
+   const probeJob=initialRunnerState==='idle'?job:{...job,verifyLegacyController:false};
+   const probes=await Promise.allSettled(job.deviceIds.map(id=>deviceInventory(id,probeJob)));
    const devices=[];
    for(let i=0;i<probes.length;i++){
     const probe=probes[i],deviceId=job.deviceIds[i];
@@ -183,10 +187,10 @@ async function execute(job){
     if(inventory)results.push(inventory);
     const stale=inventory&&Date.now()-inventory.observedAt>25000;
     const operationState=!stale&&(inventory?.operationState==='idle'||inventory?.operationState==='active')?inventory.operationState:'unknown';
-    devices.push({deviceId,operationState,reason:operationState==='idle'?'verified':operationState==='active'?'active-operation':inventory?(stale?'inventory-stale':'operation-telemetry-missing'):'inventory-unavailable'});
+    devices.push({deviceId,operationState,reason:operationState==='idle'?'verified':operationState==='active'?'active-operation':inventory?(stale?'inventory-stale':inventory.legacyControllerVerification==='rejected'?'controller-guard-rejected':'operation-telemetry-missing'):'inventory-unavailable'});
    }
-   // No mutation or process termination: an expired lease alone is never proof of completion.
-   const reconciliation={targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState:runnerOperationState(job.targetJobId,job.reconciliationTargetAction),devices};
+   // Default probes are read-only. Explicit legacy verification uses preserving controller guards; no process is terminated.
+   const reconciliation={targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState:initialRunnerState==='idle'?runnerOperationState(job.targetJobId,job.reconciliationTargetAction):initialRunnerState,devices};
    await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results,reconciliation});
    return;
   }
