@@ -3455,7 +3455,7 @@ components:
           additionalProperties: false
           required: [action, requestId, flowId, channel, expectedRevision, deploymentId, workflowId, reason]
           properties:
-            action: { type: string, const: bypass-workflow }
+            action: { type: string, enum: [bypass-workflow, retry-workflow] }
             requestId: { type: string }
             flowId: { type: string, const: desktop }
             channel: { type: string, enum: [canary, production] }
@@ -3916,6 +3916,7 @@ components:
       properties:
         workflowForDeploy: { type: string, readOnly: true }
         workflowPolicyRevision: { type: integer, readOnly: true }
+        workflowAttempt: { type: integer, minimum: 1, maximum: 10, readOnly: true }
         workflowBypasses:
           type: array
           readOnly: true
