@@ -1,3 +1,4 @@
+export { GENERATED_PUBLIC_API_ROUTE_SPECS } from './generated-routes';
 /**
  * AUTO-GENERATION NOTICE
  *

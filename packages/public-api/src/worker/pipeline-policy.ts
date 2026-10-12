@@ -1,0 +1,73 @@
+import type { DurableObjectState } from '@cloudflare/workers-types';
+import type { components } from '@aglit-ai/types/generated/public-api-types';
+import { strictObject, idPattern, type PipelineJob } from './pipeline-contract';
+import { pipelineFlows } from './pipeline-catalog';
+import { pipelineTargets } from './pipeline-targets';
+export type Policy = components['schemas']['PipelinePolicy'];
+export type Control = components['schemas']['PipelineControlRequest'];
+export class PipelinePolicyConflict extends Error {}
+export function parseControl(value:unknown):Control {
+  strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','steps','releaseId','stepId']);
+  if(!['configure','complete-step'].includes(String(value.action))||!pipelineFlows.some(f=>f.id===value.flowId)||!['canary','production'].includes(String(value.channel))||
+    typeof value.requestId!=='string'||!idPattern.test(value.requestId)||!Number.isSafeInteger(value.expectedRevision)||Number(value.expectedRevision)<0)throw Error('Invalid policy request');
+  if(value.action==='configure'){
+    strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','steps']);
+    if(typeof value.deployEnabled!=='boolean'||typeof value.rollbackEnabled!=='boolean'||!Array.isArray(value.steps)||value.steps.length>10)throw Error('Invalid transition policy');
+    const ids=new Set<string>();
+    for(const step of value.steps){
+      strictObject(step,['id','type','label','notBefore']);
+      if(typeof step.id!=='string'||!idPattern.test(step.id)||ids.has(step.id)||typeof step.label!=='string'||!step.label.trim()||step.label.length>100)throw Error('Invalid workflow step');ids.add(step.id);
+      if(step.type==='not-before'){if(!Number.isSafeInteger(step.notBefore)||Number(step.notBefore)<0||Number(step.notBefore)>8640000000000000)throw Error('Invalid workflow time');}
+      else if(step.type==='manual-qa'){strictObject(step,['id','type','label']);}
+      else throw Error('Unknown workflow step type');
+    }
+  }else{
+    strictObject(value,['action','requestId','flowId','channel','expectedRevision','releaseId','stepId']);
+    if(typeof value.releaseId!=='string'||!idPattern.test(value.releaseId)||typeof value.stepId!=='string'||!idPattern.test(value.stepId))throw Error('Invalid workflow completion');
+  }
+  return value as Control;
+}
+export class PipelinePolicies {
+  constructor(private ctx:DurableObjectState){ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS policies (policy_key TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS policy_events (request_id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, inputs TEXT NOT NULL, result TEXT NOT NULL, actor TEXT NOT NULL);');}
+  read(flowId:Policy['flowId'],channel:Policy['channel']):Policy {
+    const row=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM policies WHERE policy_key = ?',flowId+':'+channel)][0];
+    return row?JSON.parse(row.data):{flowId,channel,revision:0,deployEnabled:false,rollbackEnabled:false,steps:[],approvals:[]};
+  }
+  all(){return pipelineFlows.flatMap(f=>(['canary','production'] as const).map(c=>this.read(f.id,c)));}
+  update(control:Control,release?:PipelineJob):Policy {
+    return this.ctx.storage.transactionSync(()=>{
+      const old=[...this.ctx.storage.sql.exec<{inputs:string;result:string}>('SELECT inputs,result FROM policy_events WHERE request_id = ?',control.requestId)][0];
+      if(old){if(old.inputs!==JSON.stringify(control))throw new PipelinePolicyConflict('Idempotency key belongs to another policy request');return JSON.parse(old.result);}
+      const policy=this.read(control.flowId,control.channel);
+      if(policy.revision!==control.expectedRevision)throw new PipelinePolicyConflict('Policy changed; refresh before editing');
+      if(control.action==='configure'){
+        policy.revision++;policy.deployEnabled=control.deployEnabled;policy.rollbackEnabled=control.rollbackEnabled;policy.steps=control.steps;policy.approvals=[];
+      }else{
+        if(!release||release.action!=='build'||release.state!=='succeeded'||!release.build?.receiptDigest)throw new PipelinePolicyConflict('Select an immutable successful release');
+        if(control.flowId!=='desktop')throw new PipelinePolicyConflict('This release belongs to Desktop; other release adapters are not connected');
+        const index=policy.steps.findIndex(s=>s.id===control.stepId&&s.type==='manual-qa');
+        if(index<0)throw new PipelinePolicyConflict('Manual workflow step not found');
+        if(policy.steps.slice(0,index).some(s=>s.type==='not-before'?Date.now()<s.notBefore:!policy.approvals.some(a=>a.releaseId===control.releaseId&&a.stepId===s.id)))throw new PipelinePolicyConflict('Complete earlier workflow steps first');
+        if(!policy.approvals.some(a=>a.releaseId===control.releaseId&&a.stepId===control.stepId))policy.approvals.push({releaseId:control.releaseId,stepId:control.stepId,approvedAt:Date.now(),actor:'allen@aglit.ai'});
+        if(policy.approvals.length>200)throw new PipelinePolicyConflict('Workflow approval history is full; create a new policy revision');
+      }
+      this.ctx.storage.sql.exec('INSERT INTO policies VALUES (?,?) ON CONFLICT(policy_key) DO UPDATE SET data=excluded.data',policy.flowId+':'+policy.channel,JSON.stringify(policy));
+      this.ctx.storage.sql.exec('INSERT INTO policy_events VALUES (?,?,?,?,?)',control.requestId,Date.now(),JSON.stringify(control),JSON.stringify(policy),'allen@aglit.ai');
+      return policy;
+    });
+  }
+  blocking(job:Pick<PipelineJob,'action'|'deviceIds'|'releaseId'>):string|null {
+    if(['build','inventory','sanity'].includes(job.action))return null;
+    const channel=job.action==='canary'?'canary':job.action==='promote'?'production':pipelineTargets().find(t=>t.devices.some(d=>job.deviceIds.includes(d.deviceId)))?.channel;
+    if(channel!=='canary'&&channel!=='production')return 'Unknown transition target';
+    const policy=this.read('desktop',channel);
+    if(job.action==='rollback')return policy.rollbackEnabled?null:'Rollbacks disabled for this transition';
+    if(!policy.deployEnabled)return 'Deploys disabled for this transition';
+    if(job.action==='permission-reset')return null; // Follow-up belongs to an already verified deployment; still honors its deploy kill switch.
+    for(const step of policy.steps){
+      if(step.type==='not-before'&&Date.now()<step.notBefore)return 'Waiting until '+new Date(step.notBefore).toISOString();
+      if(step.type==='manual-qa'&&!policy.approvals.some(a=>a.stepId===step.id&&a.releaseId===job.releaseId))return 'QA required: '+step.label;
+    }
+    return null;
+  }
+}

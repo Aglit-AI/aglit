@@ -1,0 +1,223 @@
+import { PipelinePolicies, parseControl, PipelinePolicyConflict } from './pipeline-policy';
+import { pipelineFlows } from './pipeline-catalog';
+import type { DurableObjectState } from '@cloudflare/workers-types';
+import { pipelineTargets } from './pipeline-targets';
+import { parseInventory, strictObject, idPattern, type PipelineCommand, type PipelineInventory, type PipelineJob } from './pipeline-contract';
+export type PipelineEnv = {
+  PIPELINE_STATE?: import('@cloudflare/workers-types').DurableObjectNamespace;
+  PIPELINE_INGRESS_TOKEN?: string; PIPELINE_GITHUB_TOKEN?: string; PIPELINE_RUNNER_TOKEN?: string; PIPELINE_BUILD_TOKEN?: string;
+};
+const repo = 'Aglit-AI/monorepo';
+export async function github(env: PipelineEnv, path: string, init: RequestInit = {}) {
+  if (!env.PIPELINE_GITHUB_TOKEN) throw new Error('GitHub credential is not configured');
+  const response = await fetch('https://api.github.com/repos/' + repo + path, { ...init,
+    headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + env.PIPELINE_GITHUB_TOKEN,
+      'User-Agent': 'aglit-pipeline', 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) throw new Error('GitHub request failed (' + response.status + ')');
+  return response;
+}
+class Conflict extends Error {}
+export class PipelineState {
+  private policies:PipelinePolicies;
+  constructor(private ctx: DurableObjectState, private env: PipelineEnv) {
+    this.policies=new PipelinePolicies(ctx);
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS jobs_state_created ON jobs(state, created_at);
+      CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created_at DESC);
+      CREATE TABLE IF NOT EXISTS inventory (device_id TEXT PRIMARY KEY, data TEXT NOT NULL);`);
+  }
+  private read(id: string): PipelineJob | undefined {
+    const row = [...this.ctx.storage.sql.exec<{ data: string }>('SELECT data FROM jobs WHERE id = ?', id)][0];
+    return row ? JSON.parse(row.data) : undefined;
+  }
+  private save(job: PipelineJob) {
+    job.updatedAt = Date.now();
+    this.ctx.storage.sql.exec('INSERT INTO jobs VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET state=excluded.state, data=excluded.data',
+      job.id, job.requestId, job.createdAt, job.state, JSON.stringify(job));
+  }
+  private active(): PipelineJob[] {
+    return [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state IN ('queued','running','dispatching','uncertain') ORDER BY created_at LIMIT 100")].map(row => JSON.parse(row.data));
+  }
+  private inventory(id: string): PipelineInventory | undefined {
+    const row = [...this.ctx.storage.sql.exec<{ data: string }>('SELECT data FROM inventory WHERE device_id = ?', id)][0];
+    return row ? JSON.parse(row.data) : undefined;
+  }
+  private command(command: PipelineCommand, inTransaction = false): { job: PipelineJob; created: boolean } {
+    const apply = () => {
+      const existing = [...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs WHERE request_id = ?', command.requestId)][0];
+      if (existing) {
+        const job = JSON.parse(existing.data) as PipelineJob;
+        if (JSON.stringify((job as PipelineJob & { command: PipelineCommand }).command) !== JSON.stringify(command)) throw new Conflict('Idempotency key belongs to different inputs');
+        return { job, created:false };
+      }
+      const teams = pipelineTargets();
+      const ids = (channel: string) => teams.find(team => team.channel === channel)!.devices.map(device => device.deviceId);
+      let deviceIds = command.action === 'canary' ? ids('canary') : command.action === 'promote' ? ids('production') : teams.flatMap(team => team.devices.map(device => device.deviceId));
+      if (command.action === 'sanity' || command.action==='inventory'&&command.channel) deviceIds = ids(command.channel!);
+      let sha: string | undefined;
+      if (command.action === 'build') sha = command.sha;
+      if (command.action === 'canary' || command.action === 'promote') {
+        const release = this.read(command.releaseId);
+        if (!release || release.action !== 'build' || release.state !== 'succeeded' || !release.build?.receiptDigest) throw new Conflict('A successful candidate build is required');
+        sha = release.sha;
+        if (command.action === 'promote') {
+          const canary = [...this.ctx.storage.sql.exec<{ data: string }>("SELECT data FROM jobs WHERE state='succeeded' ORDER BY created_at DESC LIMIT 100")]
+            .map(row => JSON.parse(row.data) as PipelineJob).find(job => job.action === 'canary' && job.releaseId === release.id);
+          const resetAfterCanary=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state IN ('queued','running','succeeded','failed','uncertain') ORDER BY created_at DESC LIMIT 100")].map(r=>JSON.parse(r.data) as PipelineJob).some(j=>j.action==='permission-reset'&&j.createdAt>=(canary?.createdAt??0)&&j.deviceIds.some(id=>ids('canary').includes(id)));
+          const checked=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state='succeeded' ORDER BY created_at DESC LIMIT 100")].map(r=>JSON.parse(r.data) as PipelineJob).some(j=>j.action==='sanity'&&j.channel==='canary'&&j.createdAt>=(canary?.updatedAt??Infinity)&&ids('canary').every(id=>j.results?.[id]?.generations.some(g=>g.id===j.results![id].activeGenerationId&&g.live&&g.gitCommit===sha)));
+          if(!checked) throw new Conflict('Post-deploy Squad sanity checks must pass before promotion');
+          if(resetAfterCanary) throw new Conflict('Rerun Squad canary after OS permissions are reapproved');
+          if (!canary || !ids('canary').every(id => canary.results?.[id]?.generations.some(g => g.id === canary.results![id].activeGenerationId && g.gitCommit === sha))) throw new Conflict('Verified Squad canary required before Demo promotion');
+        }
+      }
+      if (command.action === 'permission-reset') {
+        const device=teams.flatMap(t=>t.devices).find(d=>d.deviceId===command.deviceId);
+        const current=this.inventory(command.deviceId);
+        if(!device||device.platform!=='mac'||!current||Date.now()-current.observedAt>120000||current.activeGenerationId!==command.expectedActiveGenerationId) throw new Conflict('Permission reset requires fresh managed Mac inventory');
+        deviceIds=[command.deviceId];
+      }
+      if (command.action === 'rollback') {
+        if (!deviceIds.includes(command.deviceId)) throw new Conflict('Device is outside configured pipeline teams');
+        deviceIds = [command.deviceId];
+        const current = this.inventory(command.deviceId);
+        if (!current || Date.now() - current.observedAt > 120_000 || current.activeGenerationId !== command.expectedActiveGenerationId ||
+            !current.generations.some(g => g.id === command.generationId && g.rollbackAvailable && g.id !== current.activeGenerationId)) throw new Conflict('Refresh inventory and select an available prior generation');
+      }
+      const blocked=this.policies.blocking({action:command.action,deviceIds,releaseId:'releaseId' in command?command.releaseId:undefined});
+      if(blocked && !inTransaction && (blocked.includes('disabled')||blocked==='Unknown transition target'))throw new Conflict(blocked);
+      const active = this.active();
+      for (const other of active) {
+        if (['inventory','sanity'].includes(other.action)) continue;
+        if (!other.deviceIds.some(id => deviceIds.includes(id))) continue;
+        if (['inventory','sanity'].includes(command.action)) continue;
+        if (command.action === 'rollback' && other.state === 'queued') { other.state = 'cancelled'; this.save(other); continue; }
+        if (command.action === 'build' && other.action === 'build' && other.state === 'uncertain') throw new Conflict('Reconcile the unconfirmed GitHub build before requesting another');
+        if (command.action !== 'build' && other.action !== 'build') throw new Conflict('A command already owns these devices; reconcile it before rollback or promotion');
+      }
+      if (active.length >= 20) throw new Conflict('Pipeline queue is full');
+      const job: PipelineJob & { command: PipelineCommand } = { ...command, command, id: crypto.randomUUID(), actor: 'allen@aglit.ai',
+        deviceIds, sha, receiptDigest: 'releaseId' in command ? this.read(command.releaseId)?.build?.receiptDigest : undefined, createdAt: Date.now(), updatedAt: Date.now(), state: command.action === 'build' && this.env.PIPELINE_GITHUB_TOKEN ? 'dispatching' : 'queued' };
+      this.save(job);
+      return { job, created:true };
+    };
+    return inTransaction ? apply() : this.ctx.storage.transactionSync(apply);
+  }
+  private async dispatchBuild(job: PipelineJob) {
+    try {
+      // Pin workflow logic to master; selected source is an independently validated SHA input.
+      await github(this.env, '/actions/workflows/pipeline-build.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'master', inputs: { sha: job.sha, job_id: job.id } }) });
+      // A workflow callback may arrive before the dispatch response; never overwrite it.
+      const current = this.read(job.id)!;
+      if (current.state === 'dispatching') { current.state = 'queued'; this.save(current); }
+    } catch {
+      const current = this.read(job.id)!;
+      if (current.state === 'dispatching') { current.state = 'uncertain'; current.error = 'GitHub dispatch was not confirmed; reconcile workflow runs before creating another build'; this.save(current); }
+    }
+  }
+  async fetch(request: Request): Promise<Response> {
+    try {
+      const { operation, body } = await request.json() as { operation: string; body: unknown };
+      if (operation === 'snapshot') {
+        const jobs = [...this.ctx.storage.sql.exec<{ data: string }>('SELECT data FROM jobs ORDER BY created_at DESC LIMIT 50')].map(row => {const {lease,leaseExpiresAt,command,...job}=JSON.parse(row.data);return {...job,...(['queued','running'].includes(job.state)?{blockingReason:this.policies.blocking(job)??undefined}:{})};});
+        return Response.json({ flows: pipelineFlows, policies:this.policies.all(), teams: pipelineTargets(), jobs, inventory: pipelineTargets().flatMap(t => t.devices.map(d => this.inventory(d.deviceId) ?? { deviceId: d.deviceId, observedAt: null, liveRuntimeCount: null })), localCanaryUrl: 'https://console.aglit.app' });
+      }
+      if(operation==='source') {
+        const source=await this.ctx.storage.get<{checkedAt:number}>('github-source');
+        if(!source||Date.now()-source.checkedAt>180000)return Response.json({error:'GitHub source observation is unavailable or stale'}, {status:503});
+        return Response.json(source);
+      }
+      if(operation==='control'){const control=parseControl(body);return Response.json(this.policies.update(control,control.action==='complete-step'?this.read(control.releaseId):undefined));}
+      if (operation === 'command') {
+        const command = body as PipelineCommand;
+        if (command.action !== 'build' && !this.env.PIPELINE_RUNNER_TOKEN) throw new Conflict('Device runner credential is not configured');
+        if (command.action === 'build') {
+          if (!this.env.PIPELINE_BUILD_TOKEN) throw new Conflict('Runner credential is not configured');
+          if(this.env.PIPELINE_GITHUB_TOKEN){
+            const commit = await (await github(this.env, '/commits/' + command.sha)).json() as { sha: string };
+            if (commit.sha !== command.sha) throw new Conflict('GitHub revision mismatch');
+          }else{
+            const source=await this.ctx.storage.get<{checkedAt:number;commits:{sha:string}[]}>('github-source');
+            if(!source||Date.now()-source.checkedAt>180000||!source.commits.some(c=>c.sha===command.sha))throw new Conflict('Select a fresh observed GitHub master revision');
+          }
+        }
+        const { job, created } = this.command(command);
+        if (created && job.action === 'build' && job.state === 'dispatching') this.ctx.waitUntil(this.dispatchBuild(job));
+        return Response.json({ job });
+      }
+      if(operation==='build-runner' && (body as {action?:string}).action==='source') {
+        strictObject(body,['action','source']);const value=(body as {source:unknown}).source;
+        strictObject(value,['branch','headSha','checkedAt','commits']);const source=value as {branch:string;headSha:string;checkedAt:number;commits:{sha:string;message:string;committedAt:string;url:string}[]};
+        if(source.branch!=='master'||!Array.isArray(source.commits)||!source.commits.length||source.commits.length>20||!Number.isFinite(source.checkedAt)||Math.abs(Date.now()-source.checkedAt)>60000)throw Error('Invalid source observation');
+        for(const c of source.commits){strictObject(c,['sha','message','committedAt','url']);if(!/^[a-f0-9]{40}$/.test(c.sha)||typeof c.message!=='string'||c.message.length>500||!Number.isFinite(Date.parse(c.committedAt))||c.url!=='https://github.com/Aglit-AI/monorepo/commit/'+c.sha)throw Error('Invalid GitHub commit');}
+        if(source.headSha!==source.commits[0].sha)throw Error('Source head mismatch');await this.ctx.storage.put('github-source',source);return Response.json({observed:true});
+      }
+      if(operation==='runner'&&(body as {action?:string}).action==='observe'){
+        strictObject(body,['action','results']);const values=(body as {results:unknown[]}).results;
+        if(!Array.isArray(values)||values.length>20)throw Error('Invalid observations');const parsed=values.map(parseInventory),ids=pipelineTargets().flatMap(t=>t.devices.map(d=>d.deviceId));
+        if(new Set(parsed.map(r=>r.deviceId)).size!==parsed.length||parsed.some(r=>!ids.includes(r.deviceId)))throw Error('Observation device mismatch');
+        this.ctx.storage.transactionSync(()=>{for(const r of parsed)this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data',r.deviceId,JSON.stringify(r));});return Response.json({observed:true});
+      }
+      strictObject(body, ['action', 'jobId', 'lease', 'success', 'error', 'results', 'build']);
+      if (operation === 'build-runner' && body.action === 'claim') throw new Conflict('Build credential cannot claim device commands');
+      if (operation === 'runner' && body.action === 'claim-build') throw new Conflict('Use the separate build credential');
+      if (body.action === 'claim' || body.action === 'claim-build') {
+        strictObject(body, body.action === 'claim' ? ['action'] : ['action', 'jobId']);
+        // Lease expiry requires reconciliation; never automatically replay ambiguous deployment.
+        for (const active of this.active()) if (active.state === 'running' && (active.leaseExpiresAt ?? 0) < Date.now()) { active.state = 'uncertain'; active.error = 'Runner lease expired; inspect actual device state'; this.save(active); }
+        let job: PipelineJob | undefined;
+        if (body.action === 'claim-build') {
+          if(body.jobId!==undefined){
+            if (typeof body.jobId !== 'string' || !idPattern.test(body.jobId)) throw new Error('Invalid build job');
+            job = this.read(body.jobId);
+            if (!job || job.action !== 'build' || !['queued','dispatching'].includes(job.state)) throw new Conflict('Build job is not claimable');
+          }else if(!this.env.PIPELINE_GITHUB_TOKEN)job=this.active().find(j=>j.action==='build'&&j.state==='queued');
+          else throw new Conflict('GitHub workflow builds require an exact job ID');
+        } else job = this.active().filter(j => j.state === 'queued' && j.action !== 'build' && !this.policies.blocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];
+        if (!job) return Response.json({ job: null });
+        job.state = 'running'; job.lease = crypto.randomUUID(); job.leaseExpiresAt = Date.now() + 90_000; this.save(job);
+        return Response.json({ job });
+      }
+      strictObject(body, body.action === 'complete' ? ['action','jobId','lease','success','error','results','build'] : ['action','jobId','lease']);
+      if (!['heartbeat','authorize','complete'].includes(String(body.action)) || typeof body.jobId !== 'string') throw new Error('Invalid runner operation');
+      const job = this.read(body.jobId);
+      if (operation === 'build-runner' && job?.action !== 'build') throw new Conflict('Build credential is scoped to candidate builds');
+      if (operation === 'runner' && job?.action === 'build') throw new Conflict('Device credential cannot complete builds');
+      if (!job || job.state !== 'running' || job.lease !== body.lease || (job.leaseExpiresAt ?? 0) < Date.now()) throw new Conflict('Stale runner lease');
+      if(body.action==='authorize'){const blocked=this.policies.blocking(job);if(blocked)throw new Conflict(blocked);}
+      if (body.action !== 'complete') { job.leaseExpiresAt = Date.now() + 90_000; this.save(job); return Response.json({ authorized: true }); }
+      if (typeof body.success !== 'boolean' || body.error !== undefined && (typeof body.error !== 'string' || body.error.length > 500)) throw new Error('Invalid completion');
+      if (body.build !== undefined) {
+        if (job.action !== 'build') throw new Error('Only builds report artifacts');
+        strictObject(body.build, ['receiptDigest','packages','modes']);
+        if (typeof body.build.receiptDigest !== 'string' || !/^[a-f0-9]{64}$/.test(body.build.receiptDigest) ||
+            !Array.isArray(body.build.packages) || body.build.packages.length > 100) throw new Error('Invalid build receipt');
+        for (const entry of body.build.packages) {
+          strictObject(entry, ['name','sourceDigest']);
+          if (typeof entry.name !== 'string' || !/^[a-z0-9-]+$/.test(entry.name) || typeof entry.sourceDigest !== 'string' || !/^[a-f0-9]{40}$/.test(entry.sourceDigest)) throw new Error('Invalid package digest');
+        }
+        strictObject(body.build.modes,['mac','win','linux']);
+        if (!Object.values(body.build.modes).every(mode => ['fast-patch','full'].includes(String(mode)))) throw new Error('Invalid payload modes');
+        job.build = body.build as PipelineJob['build'];
+      }
+      if (body.success && job.action === 'build' && !job.build?.receiptDigest) throw new Conflict('A sealed candidate receipt is required');
+      const results = body.results === undefined ? [] : body.results;
+      if (!Array.isArray(results) || results.length > 20) throw new Error('Invalid result count');
+      const parsed = results.map(parseInventory);
+      if (new Set(parsed.map(r => r.deviceId)).size !== parsed.length || parsed.some(r => !job.deviceIds.includes(r.deviceId))) throw new Error('Unexpected result device');
+      if (body.success && ['canary','promote','inventory','rollback','sanity','permission-reset'].includes(job.action) && !job.deviceIds.every(id => parsed.some(r => r.deviceId === id))) throw new Conflict('All target results are required');
+      if (body.success && ['canary','promote'].includes(job.action) && parsed.some(r => !r.generations.some(g => g.id === r.activeGenerationId && g.live && g.gitCommit === job.sha))) throw new Conflict('Serving revision does not match candidate');
+      if (body.success && job.action === 'rollback' && parsed.some(r => r.activeGenerationId !== job.generationId || !r.generations.some(g => g.id === job.generationId && g.live) || job.force && r.generations.some(g => g.id === job.expectedActiveGenerationId && g.live))) throw new Conflict('Rollback outcome is not verified');
+      return this.ctx.storage.transactionSync(()=>{
+      for (const inventory of parsed) this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data', inventory.deviceId, JSON.stringify(inventory));
+      job.results = Object.fromEntries(parsed.map(r => [r.deviceId,r])); job.state = body.success ? 'succeeded' : 'failed';
+      job.error = typeof body.error === 'string' ? body.error : undefined; this.save(job);
+      if(body.success && ['canary','promote'].includes(job.action) && job.resetPermissions){
+        const macs=pipelineTargets().flatMap(t=>t.devices).filter(d=>d.platform==='mac'&&job.deviceIds.includes(d.deviceId));
+        for(const device of macs){const current=job.results?.[device.deviceId];if(current?.activeGenerationId)this.command({action:'permission-reset',requestId:job.id+'-reset-'+device.deviceId,deviceId:device.deviceId,expectedActiveGenerationId:current.activeGenerationId},true);}
+      }
+      if(body.success && ['canary','promote'].includes(job.action) && !job.resetPermissions)this.command({action:'sanity',requestId:job.id+'-sanity',channel:job.action==='canary'?'canary':'production'},true);
+      return Response.json({ job });
+      });
+    } catch (error) { return Response.json({ error: error instanceof Error ? error.message : 'Pipeline unavailable' }, { status: error instanceof Conflict || error instanceof PipelinePolicyConflict ? 409 : 400 }); }
+  }
+}

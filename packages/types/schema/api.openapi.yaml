@@ -6295,6 +6295,13 @@ components:
         chatTarget:
           readOnly: true
           $ref: '#/components/schemas/TaskChatTarget'
+        participantEmails:
+          type: array
+          readOnly: true
+          description: Effective human participants inherited from the parent task or Project and its persisted chat membership. Presentation scope only; does not grant authorization.
+          items:
+            type: string
+            format: email
         requestedByEmail:
           type: string
           format: email

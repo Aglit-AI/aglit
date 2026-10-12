@@ -1,0 +1,49 @@
+import type { components } from '@aglit-ai/types/generated/public-api-types';
+export type PipelineCommand = components['schemas']['PipelineCommand'];
+export type PipelineJob = components['schemas']['PipelineJob'] & { lease?:string; leaseExpiresAt?:number };
+export type PipelineInventory = components['schemas']['PipelineInventory'];
+export const idPattern = /^[A-Za-z0-9._-]{1,128}$/;
+export function strictObject(value: unknown, keys: string[]): asserts value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw new Error('Invalid or unknown inputs');
+}
+export function parsePipelineCommand(value: unknown): PipelineCommand {
+  strictObject(value, ['action', 'requestId', 'sha', 'releaseId', 'deviceId', 'generationId', 'expectedActiveGenerationId', 'force', 'channel', 'resetPermissions']);
+  const fields: Record<string, string[]> = {
+    build: ['sha'], canary: ['releaseId','resetPermissions'], promote: ['releaseId','resetPermissions'], inventory: ['channel'], sanity: ['channel'],
+    'permission-reset': ['deviceId','expectedActiveGenerationId'],
+    rollback: ['deviceId', 'generationId', 'expectedActiveGenerationId', 'force'],
+  };
+  if (typeof value.action !== 'string' || !Object.hasOwn(fields, value.action) || typeof value.requestId !== 'string' || !idPattern.test(value.requestId)) throw new Error('Invalid command');
+  const allowed = ['action', 'requestId', ...fields[value.action]];
+  if (Object.keys(value).some(key => !allowed.includes(key))) throw new Error('Unknown action inputs');
+  for (const key of fields[value.action].filter(key => !['force','resetPermissions'].includes(key)&&!(value.action==='inventory'&&key==='channel'&&value.channel===undefined))) {
+    if (typeof value[key] !== 'string' || !(key === 'sha' ? /^[a-f0-9]{40}$/ : idPattern).test(value[key] as string)) throw new Error('Invalid ' + key);
+  }
+  if ((value.action === 'sanity' || value.action==='inventory'&&value.channel!==undefined) && !['canary','production'].includes(String(value.channel))) throw new Error('Invalid channel');
+  if (value.resetPermissions !== undefined && typeof value.resetPermissions !== 'boolean') throw new Error('Invalid resetPermissions');
+  if (value.force !== undefined && typeof value.force !== 'boolean') throw new Error('Invalid force');
+  return value as PipelineCommand;
+}
+export function parseInventory(value: unknown): PipelineInventory {
+  strictObject(value, ['deviceId', 'observedAt', 'supervisorPid', 'activeGenerationId', 'liveRuntimeCount', 'untrackedRuntimeCount', 'generations']);
+  if (typeof value.deviceId !== 'string' || !/^[a-f0-9]{16}$/.test(value.deviceId) ||
+      !Number.isSafeInteger(value.observedAt) || Math.abs(Date.now() - Number(value.observedAt)) > 120_000 ||
+      !Number.isSafeInteger(value.supervisorPid) || Number(value.supervisorPid) < 1 ||
+      !Number.isSafeInteger(value.liveRuntimeCount) || Number(value.liveRuntimeCount) < 0 ||
+      !Number.isSafeInteger(value.untrackedRuntimeCount) || Number(value.untrackedRuntimeCount) < 0 ||
+      !(value.activeGenerationId === null || typeof value.activeGenerationId === 'string' && idPattern.test(value.activeGenerationId)) ||
+      !Array.isArray(value.generations) || value.generations.length > 100) throw new Error('Invalid inventory');
+  for (const generation of value.generations) {
+    strictObject(generation, ['id', 'pid', 'live', 'status', 'gitCommit', 'rollbackAvailable']);
+    if (typeof generation.id !== 'string' || !idPattern.test(generation.id) || typeof generation.live !== 'boolean' ||
+        typeof generation.rollbackAvailable !== 'boolean' || typeof generation.status !== 'string' || generation.status.length > 32 ||
+        !(generation.pid === null || Number.isSafeInteger(generation.pid) && Number(generation.pid) > 0) ||
+        !(generation.gitCommit === null || typeof generation.gitCommit === 'string' && /^[a-f0-9]{40}$/.test(generation.gitCommit))) throw new Error('Invalid generation');
+  }
+  const generations = value.generations as Array<{ id: string; live: boolean; pid: number | null }>;
+  if (new Set(generations.map(g => g.id)).size !== generations.length ||
+      generations.filter(g => g.live).length !== value.liveRuntimeCount ||
+      generations.some(g => g.live && g.pid === null) ||
+      (value.activeGenerationId !== null && !generations.some(g => g.id === value.activeGenerationId && g.live))) throw new Error('Inconsistent inventory');
+  return value as PipelineInventory;
+}

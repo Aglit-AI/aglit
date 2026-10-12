@@ -28,9 +28,10 @@ export function useRestoredDockChatState(
   });
   const [restoredAccount, setRestoredAccount] = useState<string | null>(null);
   const [refreshEpoch, setRefreshEpoch] = useState(0);
-  const [queue] = useState(() => new IdentityBoundedQueue(2));
+  const [deviceQueues] = useState(() => new Map<string, IdentityBoundedQueue>());
   const deviceRequests = useRef(new Map<string, Promise<void>>());
   const generation = useRef(0);
+  const restorationInFlight = useRef(false);
   const checked = useRef({ account: accountScopeKey, epoch: 0, keys: new Set<string>() });
   const accountRef = useRef(accountScopeKey);
   const chatsRef = useRef(chats);
@@ -47,6 +48,9 @@ export function useRestoredDockChatState(
     const refresh = () => {
       // Focus is not a principal change. Keep already verified surfaces mounted while the
       // server rechecks them; a rejected read removes that identity as soon as it answers.
+      // Let the current batch finish: repeatedly changing foreground must not abort and
+      // restart otherwise healthy employee reads before they can authorize their chats.
+      if (restorationInFlight.current) return;
       setRefreshEpoch(epoch => epoch + 1);
     };
     const resetCredentials = (event: Event) => {
@@ -66,7 +70,8 @@ export function useRestoredDockChatState(
       verifiedRef.current = empty;
       setVerified(empty);
       setRestoredAccount(null);
-      refresh();
+      // Principal changes must interrupt the old batch even when focus refreshes coalesce.
+      setRefreshEpoch(epoch => epoch + 1);
     };
     const onVisible = () => {
       if (document.visibilityState === 'visible') refresh();
@@ -89,11 +94,14 @@ export function useRestoredDockChatState(
       setVerified(empty);
       setRestoredAccount(null);
     }
-    // An optimistic account shell is not a completed remote auth bootstrap.
-    // Do not mark saved identities failed before request credentials are available.
-    if (!accountScopeKey || !scopesRef.current?.length) return;
+    // A selected employee's runtime is not the account's authorization boundary.
+    // Even with no ready page scope, independently authenticate each saved chat.
+    // Descriptors remain hidden until that exact read succeeds.
+    if (!accountScopeKey || !scopesRef.current) return;
     let cancelled = false;
+    const controller = new AbortController();
     const requestGeneration = ++generation.current;
+    restorationInFlight.current = true;
     const current = verifiedRef.current;
     const identities = new Set(chatsRef.current.map(miniChatIdentityKey));
     const keys = new Set(
@@ -137,15 +145,21 @@ export function useRestoredDockChatState(
     };
     void (async () => {
       await Promise.all(missing.map(chat => {
-        // Wait outside the global queue so one device's saved windows cannot
-        // occupy both lanes. Keep tails across effects while old reads finish.
+        // Each employee has an independent lane. Keep tails across effects while
+        // cancelled reads finish; an offline employee cannot delay another one's restore.
         const deviceKey = chat.deviceId!;
+        let queue = deviceQueues.get(deviceKey);
+        if (!queue) {
+          queue = new IdentityBoundedQueue(1);
+          deviceQueues.set(deviceKey, queue);
+        }
+        const deviceQueue = queue;
         const previous = deviceRequests.current.get(deviceKey) ?? Promise.resolve();
         const request = previous.then(async () => {
           if (cancelled || accountRef.current !== accountScopeKey) return;
           const key = miniChatIdentityKey(chat);
           try {
-            const result = await queue.run(
+            const result = await deviceQueue.run(
               JSON.stringify([accountScopeKey, key, requestGeneration]),
               () =>
                 cancelled || accountRef.current !== accountScopeKey
@@ -155,7 +169,7 @@ export function useRestoredDockChatState(
                       chat.agentId,
                       { includeMessages: false, includeToolExecutions: false },
                       chat.deviceId,
-                      { revalidateAuthorization: true, timeoutMs: 15_000 }
+                      { revalidateAuthorization: true, timeoutMs: 8_000, signal: controller.signal }
                     )
             );
             if (cancelled || accountRef.current !== accountScopeKey) return;
@@ -192,6 +206,7 @@ export function useRestoredDockChatState(
         }).finally(() => {
           if (deviceRequests.current.get(deviceKey) === request) {
             deviceRequests.current.delete(deviceKey);
+            deviceQueues.delete(deviceKey);
           }
         });
         deviceRequests.current.set(deviceKey, request);
@@ -203,11 +218,15 @@ export function useRestoredDockChatState(
         publish();
         setRestoredAccount(accountScopeKey);
       }
-    })();
+    })().finally(() => {
+      if (generation.current === requestGeneration) restorationInFlight.current = false;
+    });
     return () => {
       cancelled = true;
+      if (generation.current === requestGeneration) restorationInFlight.current = false;
+      controller.abort();
     };
-  }, [accountScopeKey, identityKey, scopeKey, refreshEpoch, queue, layoutRestoring]);
+  }, [accountScopeKey, identityKey, scopeKey, refreshEpoch, deviceQueues, layoutRestoring]);
 
   return {
     authorizedChatKeys: verified.account === accountScopeKey ? verified.keys : [],

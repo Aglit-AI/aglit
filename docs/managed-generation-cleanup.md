@@ -66,3 +66,14 @@ Do not infer correctness solely from `df`: concurrent build caches, APFS clones,
 and delayed block reclamation can hide or offset the free-space gain. A directory that remains
 is a cleanup failure even if unrelated deletions reduce overall disk use. This coding task
 does not authorize deployment or deletion of live production generations.
+## Pipeline rollback retention
+
+Pipeline-capable supervisors retain the selected previous immutable bundle while still
+retiring its processes and disposable profile. `rollbackGenerationId` identifies that
+bundle; the generation reports `rollbackBundleRetained`, and the active cleanup receipt
+lists `retainedGenerationIds`. A complete runtime retirement receipt must not be reported
+as deletion or reclaimed disk space for these deliberately retained bundles. The next
+promotion releases the older rollback bundle to ordinary verified cleanup. macOS app-path
+markers and Windows supervisor-aware collection protect the selected rollback payload.
+See [pipeline control](architecture/pipeline-control.md) for authentication, inventory,
+source/artifact provenance and force rollback behavior.

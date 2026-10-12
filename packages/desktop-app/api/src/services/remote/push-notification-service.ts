@@ -1,3 +1,4 @@
+import { resolveNotificationSessionScope } from './notification-session-scope';
 import type {
   DeviceRegistrationRequest,
   PushNotificationDeliveryResult,
@@ -1352,9 +1353,23 @@ export class PushNotificationService {
         ? (payload.data as { allowedNotificationRecipientEmails?: string[] })
             .allowedNotificationRecipientEmails
         : undefined;
+    const attentionIdentity = { ...payload.data, ...sensitivePayload } as Record<string, unknown>;
+    const sessionAudience = typeof attentionIdentity.agentId === 'string' &&
+      typeof attentionIdentity.sessionId === 'string'
+      ? resolveNotificationSessionScope(this.storageManager, attentionIdentity.agentId, attentionIdentity.sessionId)
+          .allowedNotificationRecipientEmails
+      : undefined;
     const recipientEmails = normalizeNotificationRecipientEmails(
-      options?.recipientEmails ?? sensitiveRecipientEmails ?? payloadRecipientEmails
+      sessionAudience ?? options?.recipientEmails ?? sensitiveRecipientEmails ?? payloadRecipientEmails
     );
+    if (sessionAudience && recipientEmails.length === 0) {
+      console.warn('[PushNotifications] Suppressed attention with unresolved task participants');
+      return [];
+    }
+    if (sessionAudience) {
+      payload = { ...payload, data: { ...payload.data, allowedNotificationRecipientEmails: recipientEmails } };
+      if (sensitivePayload) sensitivePayload = { ...sensitivePayload, allowedNotificationRecipientEmails: recipientEmails };
+    }
     // In-app attention is independent of OS push subscription/preferences. Keep
     // those policies in the unchanged relay path below, not on the chat stream.
     const attention = await publishChatAttention(

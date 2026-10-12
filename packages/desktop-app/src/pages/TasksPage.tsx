@@ -102,6 +102,7 @@ import {
   formatTaskConversationTitle,
   isGenericConversationTitle,
 } from '../utils/conversationDisplayTitle';
+import { openWindowedChat } from '../components/employeeChatLinkNavigation';
 import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
 import {
@@ -2899,7 +2900,7 @@ export const TasksPage = React.memo(function TasksPage() {
       // Opening an existing task must not start a run.
       if (typeof window !== 'undefined') {
         const nextTitle = resolveMiniChatTitle(summary.title, summary.sessionContext, { taskId });
-        openMiniChat({
+        openWindowedChat({
           sessionId,
           agentId: resolvedAgentId,
           title: nextTitle.title,
@@ -2922,7 +2923,6 @@ export const TasksPage = React.memo(function TasksPage() {
       employeeDirectory.employees,
       employeeDirectory.ready,
       employeeDirectory.owner,
-      openMiniChat,
       teamConfigurationId,
       sessionSummaryByTaskId,
       setCurrentView,
@@ -3622,14 +3622,14 @@ export const TasksPage = React.memo(function TasksPage() {
                   </select>
                 </label>
                 <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
-                  Created by
+                  Participants
                   <select
-                    aria-label="Filter tasks by creator"
+                    aria-label="Filter tasks by participant"
                     value={creatorScope}
                     onChange={event => setCreatorScope(event.target.value as 'mine' | 'all')}
                     className="h-9 rounded-lg border border-neutral-200 bg-white px-2 text-sm text-neutral-900"
                   >
-                    <option value="mine">Me</option>
+                    <option value="mine">My tasks</option>
                     <option value="all">All</option>
                   </select>
                 </label>

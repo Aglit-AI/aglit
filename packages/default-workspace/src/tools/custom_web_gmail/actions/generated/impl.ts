@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { XMLParser } from 'fast-xml-parser';
 
 import { maybeResolveGoogleAuthUx } from '../../../shared/google-auth-ux';
 import { resolveGoogleAccessTokenWithRecovery } from '../../../shared/google-workspace-oauth-recovery';
@@ -36,6 +37,7 @@ import {
   runSimpleNavigation,
   toNonEmptyString,
   typeIntoSelectors,
+  typeText,
 } from './runtime';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
@@ -502,77 +504,89 @@ const setComposeBodyHtml = async (
   plainText: string,
   reasonPrefix: string
 ): Promise<{ applied: boolean; selector?: string; mode?: 'html' | 'text' }> => {
-  const payload = await executeScript(
+  if (html) {
+    const bodyNodes = new XMLParser({
+      preserveOrder: true, ignoreAttributes: false, attributeNamePrefix: '',
+      parseTagValue: false, trimValues: false, htmlEntities: true,
+      ignoreDeclaration: true, ignorePiTags: true,
+      unpairedTags: ['br', 'hr', 'img', 'input', 'meta', 'link', 'wbr'],
+    }).parse(html);
+    const payload = await executeScript(
+      runtime,
+      target,
+      `(() => {
+        const bodyNodes = ${JSON.stringify(bodyNodes)};
+        const selectors = [
+          'div[aria-label="Message Body"][contenteditable="true"]',
+          'div[aria-label*="message body" i][contenteditable="true"]',
+        ];
+        const visible = node => {
+          const rect = node.getBoundingClientRect();
+          const style = window.getComputedStyle(node);
+          return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+        };
+        for (const selector of selectors) {
+          const nodes = Array.from(document.querySelectorAll(selector)).filter(visible);
+          if (nodes.length !== 1) continue;
+          const node = nodes[0];
+          if (!(node instanceof HTMLElement)) continue;
+          const content = document.createDocumentFragment();
+          const allowedTags = new Set(['div','p','span','b','strong','i','em','u','s','a','br','hr','ul','ol','li','table','tbody','thead','tr','td','th','h1','h2','h3','h4','blockquote','pre','code','img']);
+          const append = (parent, entries) => {
+            for (const entry of entries) {
+              if (entry['#text'] !== undefined) { parent.appendChild(document.createTextNode(String(entry['#text']))); continue; }
+              const tag = Object.keys(entry).find(key => key !== ':@');
+              if (!tag) continue;
+              if (['head','script','style','iframe','object','embed'].includes(tag.toLowerCase())) continue;
+              if (!allowedTags.has(tag.toLowerCase())) { append(parent, entry[tag] || []); continue; }
+              const element = document.createElement(tag);
+              for (const [name, value] of Object.entries(entry[':@'] || {})) {
+                const key = name.toLowerCase();
+                const text = String(value);
+                if (key === 'href' && /^(https?:|mailto:|#)/i.test(text.trim())) element.setAttribute('href', text);
+                else if (key === 'src' && tag.toLowerCase() === 'img' && /^https?:/i.test(text.trim())) element.setAttribute('src', text);
+                else if (['title','alt','width','height','colspan','rowspan','align'].includes(key)) element.setAttribute(key, text);
+                else if (key === 'style' && !/url\\s*\\(|expression\\s*\\(|@import|behavior\\s*:/i.test(text)) element.setAttribute('style', text);
+              }
+              append(element, entry[tag] || []);
+              parent.appendChild(element);
+            }
+          };
+          append(content, bodyNodes);
+          const expectedLinks = Array.from(content.querySelectorAll('a[href]')).map(a => a.getAttribute('href'));
+          const expectedText = String(content.textContent || '').replace(/\\s+/g, ' ').trim();
+          node.focus();
+          const selection = window.getSelection();
+          if (!selection) return { applied: false, selector };
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          selection.removeAllRanges();
+          selection.addRange(range);
+          node.replaceChildren(content);
+          const inserted = true;
+          node.dispatchEvent(new Event('input', { bubbles: true }));
+          const actualLinks = Array.from(node.querySelectorAll('a[href]')).map(a => a.getAttribute('href'));
+          const actualText = String(node.textContent || '').replace(/\\s+/g, ' ').trim();
+          return { applied: inserted && actualText === expectedText && expectedLinks.every(href => actualLinks.includes(href)), selector, mode: 'html' };
+        }
+        return { applied: false };
+      })()`,
+      `${reasonPrefix}: apply and verify rich body`,
+      12_000
+    ).catch(() => ({ applied: false }));
+    return { applied: payload?.applied === true, selector: payload?.selector, mode: 'html' };
+  }
+  const typed = await typeIntoSelectors(
     runtime,
     target,
-    `(() => {
-      const selectors = [
-        'div[aria-label="Message Body"][contenteditable="true"]',
-        'div[aria-label*="message body" i][contenteditable="true"]',
-        'div[role="textbox"][contenteditable="true"]',
-        'div[contenteditable="true"]',
-      ];
-      const isVisible = (el) => {
-        try {
-          const rect = el.getBoundingClientRect();
-          const style = window.getComputedStyle(el);
-          return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
-        } catch {
-          return true;
-        }
-      };
-      for (const selector of selectors) {
-        const nodes = Array.from(document.querySelectorAll(selector));
-        const node = nodes[nodes.length - 1];
-        if (!(node instanceof HTMLElement) || !isVisible(node)) continue;
-        try { aglitNativeClick(node); } catch {}
-        return { applied: false, selector };
-      }
-      return { applied: false };
-    })()`,
-    `${reasonPrefix}: set rich body`,
-    12_000
-  ).catch(() => ({}));
+    ['div[aria-label="Message Body"][contenteditable="true"]', 'div[aria-label*="message body" i][contenteditable="true"]'],
+    plainText,
+    `${reasonPrefix}: type body`,
+    false,
+    true
+  );
+  return { applied: typed.typed, selector: typed.selector, mode: 'text' };
 
-  const selector = typeof payload?.selector === 'string' ? payload.selector : undefined;
-  if (!selector) {
-    return {
-      applied: false,
-    };
-  }
-  const textToType =
-    String(plainText || '').trim() ||
-    String(html || '')
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<[^>]+>/g, '');
-  try {
-    await browserCall(
-      runtime,
-      'type_text',
-      {
-        ...(target.appId ? { appId: target.appId } : {}),
-        ...(target.tabId !== undefined ? { tabId: target.tabId } : {}),
-        selector,
-        visibleOnly: true,
-        clear: true,
-        text: textToType,
-        submit: false,
-      },
-      `${reasonPrefix}: type body`,
-      15_000
-    );
-    return {
-      applied: true,
-      selector,
-      mode: 'text',
-    };
-  } catch {
-    return {
-      applied: false,
-      selector,
-      mode: 'text',
-    };
-  }
 };
 
 export function buildGmailTemplateBodies(
@@ -1053,9 +1067,13 @@ const runToolActionWithoutProof = async (
         reasonPrefix
       );
       if (applied.applied) {
-        richBodyApplied = true;
+        richBodyApplied = applied.mode === 'html';
         bodySelector = applied.selector;
         bodyMode = applied.mode;
+      } else if (composeBodyHtml) {
+        return buildFailureResult(context, APP_ID, target,
+          'Gmail draft formatting and resource links could not be verified; the draft remains unsent.',
+          { reason: 'gmail_rich_body_not_applied', needsUserAction: true });
       } else {
         const typed = await typeIntoSelectors(
           runtime,
@@ -1071,7 +1089,7 @@ const runToolActionWithoutProof = async (
           false,
           false
         );
-        richBodyApplied = typed.typed;
+        richBodyApplied = false;
         bodySelector = typed.selector;
         bodyMode = typed.typed ? 'typed' : undefined;
       }

@@ -296,9 +296,9 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 
 // Configuration
 const DEFAULT_RELEASE_REPOS = {
-  darwin: 'Aglit-AI/desktop-app-release-mac',
-  win32: 'Aglit-AI/desktop-app-release-win',
-  linux: 'Aglit-AI/desktop-app-release-linux',
+  darwin: 'Aglit-AI/desktop-app-release',
+  win32: 'Aglit-AI/desktop-app-release',
+  linux: 'Aglit-AI/desktop-app-release',
 };
 const DEFAULT_RUNTIME_ASSET_REPOS = {
   darwin: 'Aglit-AI/desktop-app-release-mac-models',
@@ -1948,9 +1948,7 @@ function buildDesktopUpdateRepoDescription(repo) {
 
 function collectDesktopUpdateRepos(version) {
   const repos = new Set([
-    ...Object.values(DEFAULT_RELEASE_REPOS),
     ...Object.values(DEFAULT_RUNTIME_ASSET_REPOS),
-    RELEASE_REPO,
   ]);
   const runtimeAssetTarget = resolveRuntimeAssetReleaseTarget(version);
   if (runtimeAssetTarget.repo) {
@@ -1961,6 +1959,7 @@ function collectDesktopUpdateRepos(version) {
 
 function ensureGithubRepoPrivate(repo) {
   const slug = normalizeOptionalString(repo);
+  if (slug === RELEASE_REPO || slug === 'Aglit-AI/desktop-app-release') throw new Error('Public installer repository cannot be used as a private runtime artifact repository');
   if (!slug) {
     return;
   }
@@ -1988,6 +1987,8 @@ function ensureGithubRepoPrivate(repo) {
 }
 
 function ensureDesktopUpdateReposPrivate(version) {
+  const visibility = execFileSync('gh', ['repo','view',RELEASE_REPO,'--json','visibility','--jq','.visibility'], {encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+  if (visibility !== 'PUBLIC') throw new Error('Customer installers require an existing public GitHub release repository');
   const repos = collectDesktopUpdateRepos(version);
   for (const repo of repos) {
     ensureGithubRepoPrivate(repo);
@@ -6076,6 +6077,7 @@ function sealManagedMacRuntimeDeltaOnDeployer(unpackedDeltaAppPath) {
   // Older controllers attest helpers at this root. Include it before signing;
   // adding it only in the guest invalidates the deployer-sealed resource closure.
   synchronizeManagedMacCompatibilityBin(sealedApp);
+  assertManagedMacBundleStorageWorkerStarts(sealedApp);
   if (!signManagedMacBundleForTcc(sealedApp, { preferOuterOnly: true })) {
     fs.rmSync(sealedApp, { recursive: true, force: true });
     return null;
@@ -6130,10 +6132,13 @@ async function prepareManagedMacFastPayload({
     );
     const sqliteRuntimeFiles = [
       'sqlite-storage-worker.cjs',
+      'sqlite-storage-request-scope.cjs',
       'sqlite-task-list-index.cjs',
       'sqlite-task-discovery-index.cjs',
       'sqlite-storage-revisions.cjs',
       'sqlite-email-routing-index.cjs',
+      'sqlite-task-capacity-reader.cjs',
+      'sqlite-storage-diagnostics.cjs',
     ];
     const hasSqliteRuntime = () =>
       sqliteRuntimeFiles.every(filename =>
@@ -9189,7 +9194,7 @@ for generation in candidates:
     try:
         result = post_json(
             f"http://127.0.0.1:{remote_port}/__aglit/deploy/rollback",
-            {"generationId": generation["id"]},
+            {"generationId": generation["id"], "expectedActiveGenerationId": active_id},
         )
         print(json.dumps({"rolledBackTo": generation["id"], "result": result}))
         raise SystemExit(0)
@@ -11460,6 +11465,9 @@ async function main() {
   const securityScanOnly = args.includes('--security-scan');
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
   const buildOnly = args.includes('--build-only') || args.includes('--local-only');
+  const pipelineReusePayload = args.includes('--pipeline-reuse-payload');
+  const pipelineCandidateDir = normalizeOptionalString(process.env.AGLIT_PIPELINE_CANDIDATE_DIR);
+  if (pipelineReusePayload && (!args.includes('--managed-rollout') || buildOnly || !pipelineCandidateDir)) throw new Error('Pipeline reuse requires managed rollout and a sealed candidate directory');
   const runtimeAssetsOnly =
     args.includes('--runtime-assets-only') || args.includes('--models-only');
   const runtimeToolsOnly = args.includes('--runtime-tools-only');
@@ -11841,9 +11849,9 @@ async function main() {
                 ? ['--device-id', host.targetDeviceId]
                 : ['--host-id', host.hostId || host.dns]),
               '--no-install',
-              ...(verifiedReusedFastPayloads ? ['--sealed-payload-only'] : ['--require-signing']),
+              ...((verifiedReusedFastPayloads || pipelineReusePayload) ? ['--sealed-payload-only'] : ['--require-signing']),
               ...(managedUnpackedRuntimeOnly &&
-              (reuseManagedFastPayload ||
+              (reuseManagedFastPayload || pipelineReusePayload ||
                 (Array.isArray(managedRolloutChangedFiles) &&
                   isManagedUnpackedRuntimeOnlyEligible(managedRolloutChangedFiles)))
                 ? ['--runtime-delta']
@@ -11924,7 +11932,11 @@ async function main() {
       }
 
       let payloadsByPlatform;
-      if (useManagedFastPath) {
+      if (pipelineReusePayload) {
+        payloadsByPlatform = require('../../../scripts/deploy/pipeline-artifacts.cjs').readCandidate(
+          pipelineCandidateDir, normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION) || getCurrentCommitSha(),
+          [...new Set(rolloutHosts.map(host => host.platform))]);
+      } else if (useManagedFastPath) {
         if (rolloutHosts.some(host => host.platform === 'mac')) {
           success(
             'Using managed fast-path rollout (deployer-signed runtime delta; guests do not need the Developer ID key)'
@@ -12030,6 +12042,8 @@ async function main() {
       }
 
       if (buildOnly) {
+        if (pipelineCandidateDir) require('../../../scripts/deploy/pipeline-artifacts.cjs').writeCandidate(
+          pipelineCandidateDir, normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION) || getCurrentCommitSha(), payloadsByPlatform);
         const buildPaths = Object.entries(payloadsByPlatform)
           .map(([platform, payload]) => `${platform}: ${payload.sourceApp}`)
           .join(', ');
@@ -12078,9 +12092,9 @@ async function main() {
         managedRolloutChangedFiles.includes(
           'packages/public-api/src/worker/generated-enterprise-workspaces.json'
         );
-      const shouldSyncManagedRegistry = !skipChecks || managedRegistryChanged;
+      const shouldSyncManagedRegistry = !pipelineReusePayload && (!skipChecks || managedRegistryChanged);
       const shouldSyncModelAllowlist =
-        !skipChecks || managedRegistryChanged || generatedWorkspacesChanged;
+        !pipelineReusePayload && (!skipChecks || managedRegistryChanged || generatedWorkspacesChanged);
       if (shouldSyncManagedRegistry) {
         if (skipChecks && managedRegistryChanged) {
           log(

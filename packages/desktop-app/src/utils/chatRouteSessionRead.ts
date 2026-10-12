@@ -19,6 +19,7 @@ export async function readChatRouteSession(
   scope: ChatRouteScope,
   history?: {
     account: string | null;
+    retryTransient?: boolean;
     cachedConversation?: SessionConversation | null;
     onAuthorized: (snapshot: AuthorizedChatHistorySnapshot) => void;
   }
@@ -84,6 +85,7 @@ export async function readChatRouteSession(
       } else {
         // A transient device/proxy failure must not strand navigation. Retry one fresh
         // authorized read; permission denials and missing conversations stay terminal.
+        if (history?.retryTransient === false) throw error;
         const failure = error as { status?: number; name?: string };
         if (
           ![500, 502, 503, 504].includes(failure.status ?? 0) &&

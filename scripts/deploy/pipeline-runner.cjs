@@ -1,0 +1,185 @@
+#!/usr/bin/env node
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {spawn,execFileSync}=require('node:child_process');
+const {control}=require('./pipeline-guest-control.cjs');
+const {digestPath}=require('./pipeline-artifacts.cjs');
+const configPath=process.env.AGLIT_PIPELINE_RUNNER_CONFIG;
+if(!configPath)throw Error('Set AGLIT_PIPELINE_RUNNER_CONFIG to the operator-owned runner config');
+const config=JSON.parse(fs.readFileSync(configPath,'utf8'));
+if(!path.isAbsolute(config.repo)||!path.isAbsolute(config.stateDirectory)||!config.devices||typeof config.devices!=='object')throw Error('Invalid runner config');
+const buildMode=['build','listen-builds'].includes(process.argv[2]);
+const listeningBuilds=process.argv[2]==='listen-builds';
+const watching=process.argv[2]==='watch';
+const inspecting=process.argv[2]==='inspect';
+const credentialPath=buildMode?config.buildCredentialPath:config.commandCredentialPath;
+const token=inspecting?'':(buildMode?process.env.PIPELINE_BUILD_TOKEN:process.env.PIPELINE_RUNNER_TOKEN)||(credentialPath&&fs.readFileSync(credentialPath,'utf8').trim());
+if(!token&&!inspecting)throw Error('Pipeline credential is unavailable');
+const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
+const ingress=inspecting?'':config.ingressCredentialPath&&fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
+if(!inspecting&&!ingress)throw Error('Private pipeline ingress credential unavailable');
+let stopping=false,ownedChild;
+process.on('SIGINT',stop);process.on('SIGTERM',stop);
+function stop(){stopping=true;if(ownedChild)ownedChild.kill('SIGTERM');}
+async function api(body){
+ const response=await fetch(endpoint,{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
+ const data=await response.json();if(!response.ok)throw Error(data.error||'Pipeline request failed');return data;
+}
+function run(exe,args,options={}){
+ return new Promise((resolve,reject)=>{
+  if(stopping)return reject(Error('Runner stopped'));
+  const env={...process.env,...options.env};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
+  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:options.capture?['ignore','pipe','pipe']:'inherit',shell:false});ownedChild=child;
+  let output='',diagnostic='',size=0,timedOut=false,killTimer;
+  if(options.capture)child.stderr.on('data',data=>{if(diagnostic.length<8000)diagnostic+=data.toString().replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));});const timer=setTimeout(()=>{timedOut=true;child.kill('SIGTERM');killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);},options.timeout||7200000);
+  if(options.capture)child.stdout.on('data',data=>{size+=data.length;if(size>256000){child.kill();return;}output+=data;});
+  child.on('error',error=>{clearTimeout(timer);clearTimeout(killTimer);ownedChild=null;reject(error);});
+  child.on('exit',code=>{clearTimeout(timer);clearTimeout(killTimer);ownedChild=null;diagnostic+=(output||'').replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));code===0&&!timedOut&&size<=256000?resolve(output):reject(Error('Runner command failed ('+code+')'+(/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/.test(diagnostic)?' — registered host key verification failed':/Permission denied/.test(diagnostic)?' — SSH authentication failed':/Could not resolve hostname/.test(diagnostic)?' — registered guest address unavailable':/Argument list too long|File name too long/.test(diagnostic)?' — transport command exceeded size limit':/Supervisor inventory failed: 404/.test(diagnostic)?' — supervisor inventory endpoint unavailable':/Device identity mismatch/.test(diagnostic)?' — device identity mismatch':/Get-Command|node.exe.*not recognized|Packaged guest Node runtime unavailable/.test(diagnostic)?' — guest Node executable unavailable':/Guest device binding mismatch/.test(diagnostic)?' — supervisor device binding mismatch':/Guest pipeline control failed/.test(diagnostic)?' — guest control execution failed':/Supervisor [a-z/0-9._-]+ failed: [0-9]{3}/.test(diagnostic)?' — supervisor request failed':/ParserError|Unexpected token/.test(diagnostic)?' — guest transport syntax failed':/NativeCommandError/.test(diagnostic)?' — guest runtime command failed':/Cannot bind|Cannot convert/.test(diagnostic)?' — guest transport argument failed':'')));});
+ });
+}
+function trustedDevices(){
+ const registry=JSON.parse(fs.readFileSync(path.join(config.repo,'packages/public-api/src/worker/managed-device-registry.json'),'utf8'));
+ const workspaces=JSON.parse(fs.readFileSync(path.join(config.repo,'packages/public-api/src/worker/generated-enterprise-workspaces.json'),'utf8'));
+ const teams=workspaces.workspaces.filter(w=>w.companyId==='aglit.ai').flatMap(w=>w.employeeTeams||[]).filter(t=>['aglit-squad','demo-team'].includes(t.id));
+ if(teams.length!==2||new Set(teams.map(t=>t.id)).size!==2)throw Error('Team catalog mismatch');
+ const result={};for(const id of teams.flatMap(t=>[t.managerDeviceId,...t.icDeviceIds])){
+  const matches=registry.filter(d=>d.deviceId===id&&d.rolloutEnabled===true&&d.runtimeTarget!=='host');
+  if(matches.length!==1||!matches[0].dns||!matches[0].deviceIdentity?.publicKeyFingerprint)throw Error('Managed device binding missing');
+  const registered=matches[0],connection=config.devices[id];
+  if(connection&&(connection.physicalHost!==(registered.rolloutHostDns||registered.dns)||!connection.nodeExecutable||['tart','hyper-v'].includes(connection.transport)&&((connection.transport==='tart'?registered.platform!=='mac':registered.platform!=='win')||connection.vmName!==registered.vmName)||!['tart','hyper-v'].includes(connection.transport)&&(!connection.guestDns||connection.guestDns===(registered.rolloutHostDns||registered.dns))))throw Error('Runner connection does not match original registered host for '+id);
+  result[id]={...registered,connection};
+ }return result;
+}
+async function deviceInventory(id,job){
+ const device=trustedDevices()[id];if(!device?.connection)throw Error('Guest control is not configured for '+id);
+ const input={action:job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
+  ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
+  ...(job?.action==='rollback'?{generationId:job.generationId,expectedActiveGenerationId:job.expectedActiveGenerationId,force:job.force===true}:{})};
+ const script='('+control.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
+ const encoded=Buffer.from(script).toString('base64');
+ const evalScript='eval(Buffer.from("'+encoded+'","base64").toString())';
+ const exe=device.connection.nodeExecutable;
+ let command;
+ if(device.platform==='win'){
+  if(!/^[A-Za-z]:\\[^\r\n]*\.exe$/.test(exe))throw Error('Invalid Windows node executable');
+  const ps='& '+"'"+exe.replace(/'/g,"''")+"' -e '"+evalScript.replace(/'/g,"''")+"'";
+  command='powershell.exe -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(ps,'utf16le').toString('base64');
+ }else{
+  if(!/^\/[A-Za-z0-9/._ -]+$/.test(exe))throw Error('Invalid guest node executable');
+  const quote=s=>"'"+s.replace(/'/g,"'\\''")+"'";command=quote(exe)+' -e '+quote(evalScript);
+ }
+ if(device.connection.transport==='local'){
+  if(id!=='6274c588cc041450'||device.platform!=='mac'||device.connection.guestDns!=='agle.tailnet.ts.net')throw Error('Local control is restricted to the registered Agle guest');
+  const result=await control(input);if(result.deviceId!==id)throw Error('Device result mismatch');return result;
+ }
+ if(device.connection.transport==='hyper-v'){
+  const probe=fs.readFileSync(path.join(config.repo,'scripts/deploy/probe-managed-windows-guest.ps1'),'utf8').split('if ($CandidateReadiness)')[0];
+  if(!probe.includes('$PipelineControlBase64'))throw Error('Hyper-V pipeline transport unavailable');
+  if(!/^[A-Za-z0-9._-]+$/.test(device.connection.vmName))throw Error('Invalid registered VM name');
+  const hostScript='& { '+probe+' } -VmName '+"'"+device.connection.vmName+"' -GuestUser 'User' -PipelineControlBase64 '"+encoded+"'";
+  const compressed=require('node:zlib').gzipSync(Buffer.from(hostScript,'utf8')).toString('base64');
+  const unpack="$m=New-Object IO.MemoryStream(,[Convert]::FromBase64String('"+compressed+"'));$g=New-Object IO.Compression.GZipStream($m,[IO.Compression.CompressionMode]::Decompress);$r=New-Object IO.StreamReader($g);Invoke-Expression $r.ReadToEnd()";
+  command='powershell.exe -NoProfile -NonInteractive -Command '+String.fromCharCode(34)+unpack+String.fromCharCode(34);
+  if(command.length>7500)throw Error('Hyper-V guest control command exceeds transport limit');
+ }
+ if(device.connection.transport==='tart'){
+  const quote=s=>"'"+s.replace(/'/g,"'\\''")+"'";
+  const guestCommand='env ELECTRON_RUN_AS_NODE=1 '+command;
+  // Use the canonical vmnet SSH path: Tart's vsock can fail while the guest
+  // and its supervisor remain healthy. Resolve only the registered VM on its
+  // original host, retain SSH host-key checks and the guest device-key gate.
+  const hostControl=`import ipaddress, shutil, subprocess, sys
+tart = shutil.which('tart')
+if not tart:
+    raise SystemExit('Registered Tart executable unavailable')
+result = subprocess.run([tart, 'ip', sys.argv[1]], capture_output=True, text=True, timeout=8, check=True)
+address = ipaddress.ip_address(result.stdout.strip())
+if address.version != 4 or not address.is_private:
+    raise SystemExit('Registered guest address unavailable')
+raise SystemExit(subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', 'admin@'+str(address), '/bin/sh -lc '+sys.argv[2]]).returncode)
+`;
+  command='PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" "$HOME/.local/bin/python3" -c '+quote(hostControl)+' '+quote(device.connection.vmName)+' '+quote(quote(guestCommand));
+ }
+ const destination=(device.connection.sshUser?device.connection.sshUser+'@':'')+(['tart','hyper-v'].includes(device.connection.transport)?device.connection.physicalHost:device.connection.guestDns);
+ if(!/^[A-Za-z0-9@._-]+$/.test(destination)||destination.startsWith('-'))throw Error('Invalid SSH destination');
+ const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,timeout:input.action==='rollback'?240000:45000});
+ const result=JSON.parse(text);if(result.deviceId!==id)throw Error('Device result mismatch');return result;
+}
+function git(args){return execFileSync('git',args,{cwd:config.repo,encoding:'utf8',maxBuffer:2000000}).trim();}
+async function candidate(job){
+ const releaseId=job.action==='build'?job.id:job.releaseId;
+ if(!/^[A-Za-z0-9._-]+$/.test(releaseId)||! /^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid candidate');
+ const dir=path.join(config.stateDirectory,'candidates',releaseId),source=path.join(dir,'source'),payload=path.join(dir,'payload');
+ if(job.action==='build'){
+  await run('git',['fetch','origin','master']);
+  git(['merge-base','--is-ancestor',job.sha,'origin/master']);
+  const helper=path.join(config.repo,'scripts/dev/create-task-worktree.py');
+  fs.mkdirSync(dir,{recursive:true});
+  await run('python3',[helper,source,'--branch','codex/pipeline-candidate-'+releaseId,'--base',job.sha,'--include','packages','--include','scripts']);
+ }
+ if(!fs.existsSync(path.join(source,'scripts/deploy/pipeline-artifacts.cjs')))throw Error('Candidate predates pipeline artifact support');
+ const receipt=path.join(payload,'receipt.json');
+ if(job.action!=='build'&&(!fs.existsSync(receipt)||crypto.createHash('sha256').update(fs.readFileSync(receipt)).digest('hex')!==job.receiptDigest))throw Error('Candidate receipt mismatch');
+ return {source,payload,receipt};
+}
+async function execute(job){
+ let lostLease=false;const heartbeat=setInterval(()=>{api({action:'heartbeat',jobId:job.id,lease:job.lease}).catch(()=>{lostLease=true;stop();});},25000);
+ const results=[];
+ const authorize=async()=>{if(lostLease||stopping)throw Error('Runner lease lost');await api({action:'authorize',jobId:job.id,lease:job.lease});};
+ try{
+  const registered=trustedDevices();if(job.deviceIds.some(id=>!registered[id]))throw Error('Job targets differ from trusted registry');
+  let build;
+  if(['build','canary','promote'].includes(job.action)){
+   const c=await candidate(job);await authorize();
+   const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-unpacked-runtime-only','--no-pull','--no-bump','--skip-checks','--skip-startup-cleanup','--skip-public-api-remote-access-deploy'];
+   const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload};
+   if(job.action==='build'){
+    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-build-'+job.id,'--wait-ms','7200000','--',process.execPath,...args,'--build-only',...job.deviceIds.flatMap(id=>['--managed-device',id])],{cwd:c.source,env});
+    if(!fs.existsSync(c.receipt))throw Error('Build did not seal a candidate receipt');
+    const baselinePath=path.join(config.stateDirectory,'last-build-sha');const baseline=fs.existsSync(baselinePath)?fs.readFileSync(baselinePath,'utf8').trim():null;
+    const files=baseline&&/^[a-f0-9]{40}$/.test(baseline)?git(['diff','--name-only',baseline,job.sha,'--','packages']):git(['ls-tree','--name-only',job.sha+':packages']);
+    const packages=[...new Set(files.split('\n').filter(Boolean).map(file=>file.startsWith('packages/')?file.split('/')[1]:file))].filter(name=>{try{git(['rev-parse',job.sha+':packages/'+name]);return true;}catch{return false;}});
+    build={receiptDigest:crypto.createHash('sha256').update(fs.readFileSync(c.receipt)).digest('hex'),packages:packages.map(name=>({name,sourceDigest:git(['rev-parse',job.sha+':packages/'+name])})),modes:Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(c.receipt,'utf8')).payloads).map(([platform,p])=>[platform,p.mode]))};
+    fs.writeFileSync(baselinePath,job.sha);
+   }else{
+    for(const id of job.deviceIds){await authorize();await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-deploy-'+job.id,'--wait-ms','7200000','--',process.execPath,...args,'--pipeline-reuse-payload','--managed-device',id],{cwd:c.source,env});results.push(await deviceInventory(id));}
+   }
+  }else for(const id of job.deviceIds){await authorize();results.push(await deviceInventory(id,job));}
+  if (results.length) {
+   for (let i=0;i<results.length;i++) results[i]=await deviceInventory(results[i].deviceId);
+  }
+  await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results,...(build?{build}: {})});
+ }catch(error){
+  // A command may have changed serving state before failing. Preserve observed partial results.
+  if(!lostLease)await api({action:'complete',jobId:job.id,lease:job.lease,success:false,results,error:String(error.message||'Runner command failed').slice(0,500)}).catch(()=>{});
+  throw error;
+ }finally{clearInterval(heartbeat);}
+}
+(async()=>{
+ if(inspecting){console.log(JSON.stringify(await deviceInventory(process.argv[3])));return;}
+ fs.mkdirSync(config.stateDirectory,{recursive:true});
+ const lock=path.join(config.stateDirectory,buildMode?'build-runner.lock':watching?'inventory-runner.lock':'command-runner.lock');
+ const fd=fs.openSync(lock,'wx');fs.writeSync(fd,String(process.pid));
+ try{
+  if(buildMode&&!listeningBuilds){const {job}=await api({action:'claim-build',jobId:process.env.PIPELINE_JOB_ID});if(job.sha!==process.env.PIPELINE_SOURCE_SHA)throw Error('Workflow source does not match queued build');await execute(job);return;}
+  let nextObservation=0,sourceTimer;
+  const reportSource=async()=>{
+   const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/commits?sha=master&per_page=20'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000});
+   const commits=JSON.parse(raw).map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
+   await api({action:'source',source:{branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits}});
+  };
+  if(listeningBuilds){await reportSource();sourceTimer=setInterval(()=>reportSource().catch(()=>console.error('GitHub source observation unavailable')),60000);}
+  try{
+  while(!stopping){
+   try{
+    if(watching&&Date.now()>=nextObservation){
+      for(const id of Object.keys(config.devices)){try{await api({action:'observe',results:[await deviceInventory(id)]});}catch(error){console.error('Inventory unavailable for '+id);}}
+      nextObservation=Date.now()+60000;
+    }
+    if(!watching){const {job}=await api({action:listeningBuilds?'claim-build':'claim'});if(job)await execute(job).catch(error=>console.error(error.message));}
+   }catch(error){console.error(String(error.message).slice(0,500));}
+   if(process.argv.includes('--once'))break;await new Promise(resolve=>setTimeout(resolve,5000));
+  }
+  }finally{clearInterval(sourceTimer);}
+ }finally{fs.closeSync(fd);fs.unlinkSync(lock);}
+})().catch(error=>{console.error(error.message);process.exitCode=1;});

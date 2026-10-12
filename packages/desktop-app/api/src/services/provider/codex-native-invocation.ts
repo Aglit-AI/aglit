@@ -340,15 +340,6 @@ export class CodexNativeConversation {
         command: guard.command,
         matcher: guard.matcher,
       },
-      ...(guard.stopGuard
-        ? [
-            {
-              eventName: 'stop',
-              command: guard.stopGuard.command,
-              matcher: null,
-            },
-          ]
-        : []),
     ];
     const inspect = async () => {
       const inventory = await this.request('hooks/list', {

@@ -134,9 +134,9 @@ export async function handleTaskApprovalAction(
   return executeTaskApprovalAction(args, {
     authorize,
     sessions,
-    pending: async (id) => {
+    pending: async (id, scope) => {
       await paused.ensureStorageLoaded();
-      return paused.rehydratePendingApprovalsForSession(id);
+      return paused.rehydratePendingApprovalsForSession(id, scope.agentId);
     },
     sanitize: sanitizeToolResponseForStorage,
     approve: (entry, decisionActor, validate) =>

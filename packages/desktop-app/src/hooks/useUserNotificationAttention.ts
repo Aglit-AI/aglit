@@ -8,15 +8,17 @@ const MAX_EVENT_AGE_MS = 10 * 60 * 1_000;
 const publicApiClient = createDesktopPublicApiClient();
 
 /** User-global attention over authenticated SSE, including cross-device events. */
-export function useUserNotificationAttention(enabled: boolean): void {
+export function useUserNotificationAttention(enabled: boolean, accountScopeKey: string | null): void {
   useEffect(() => {
-    if (!enabled || typeof window === 'undefined') return;
+    if (!enabled || !accountScopeKey || typeof window === 'undefined') return;
     let cancelled = false;
     let lastEventId: string | undefined;
     let connection: AbortController | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let retryDelay = 3_000;
     const seenIds = new Set<string>();
+    // Initial SSE history is for reconciliation, not a new request to open windows.
+    const listeningSince = Date.now();
 
     const receive = (record: PushNotificationAuditRecord) => {
       if (cancelled) return;
@@ -27,6 +29,7 @@ export function useUserNotificationAttention(enabled: boolean): void {
       const createdAt = Date.parse(record.createdAt);
       if (
         !Number.isFinite(createdAt) ||
+        createdAt < listeningSince ||
         createdAt < Date.now() - MAX_EVENT_AGE_MS ||
         !record.attention
       )
@@ -108,5 +111,5 @@ export function useUserNotificationAttention(enabled: boolean): void {
       window.removeEventListener('focus', resume);
       window.removeEventListener('online', resume);
     };
-  }, [enabled]);
+  }, [enabled, accountScopeKey]);
 }

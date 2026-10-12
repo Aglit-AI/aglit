@@ -1,6 +1,7 @@
 param(
   [switch]$CandidateReadiness,
   [switch]$ResolveCredentialOnly,
+  [string]$PipelineControlBase64,
   [string]$VmName = 'Aglit-Windows-VM',
   [string]$GuestUser = 'aglit',
   [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD'
@@ -58,6 +59,32 @@ $cred = $resolved.Credential
 if ($ResolveCredentialOnly) {
   Write-Output ([string]$resolved.User)
   exit 0
+}
+
+if ($PipelineControlBase64) {
+  if ($PipelineControlBase64.Length -gt 64000 -or $PipelineControlBase64 -notmatch '^[A-Za-z0-9+/=]+$') {
+    throw 'Invalid pipeline guest control payload'
+  }
+  Invoke-Command -VMName $VmName -Credential $cred -ArgumentList $PipelineControlBase64 -ScriptBlock {
+    param($EncodedControl)
+    $node = Get-Command node.exe -ErrorAction SilentlyContinue
+    $nodePath = if ($node) { $node.Source } else {
+      $sdk = Get-Content -LiteralPath (Join-Path $env:APPDATA 'Aglit AI\ipc\sdk-ipc.json') -Raw | ConvertFrom-Json
+      $status = Invoke-RestMethod -Uri ($sdk.httpBaseUrl.TrimEnd('/') + '/__aglit/deploy/status') -Headers @{'x-aglit-sdk-authorization'=$sdk.token} -TimeoutSec 10
+      $owner = Get-Process -Id $status.supervisor.process.pid -ErrorAction Stop
+      if ($owner.ProcessName -eq 'node') { $owner.Path } else {
+        Join-Path (Split-Path $owner.Path -Parent) 'resources\app.asar.unpacked\dist-electron\runtime\node.exe'
+      }
+    }
+    if (-not (Test-Path -LiteralPath $nodePath)) { throw 'Packaged guest Node runtime unavailable' }
+    # Windows PowerShell native argument passing removes embedded quotes.
+    # Encode the trusted script without quotes so Node receives it unchanged.
+    $controlCodes = ([char[]]$EncodedControl | ForEach-Object { [int]$_ }) -join ','
+    $evalControl = 'eval(Buffer.from(String.fromCharCode(' + $controlCodes + '),String.fromCharCode(98,97,115,101,54,52)).toString())'
+    & $nodePath -e $evalControl
+    if ($LASTEXITCODE -ne 0) { throw 'Guest pipeline control failed' }
+  }
+  return
 }
 
 if ($CandidateReadiness) {
