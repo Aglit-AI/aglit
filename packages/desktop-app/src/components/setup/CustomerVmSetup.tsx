@@ -22,7 +22,8 @@ export function CustomerVmSetup({ state, bridge, ownerEmail, onState, busy, onBu
   const methodsAvailable = ['createVm', 'getVmInstructions', 'enrollVm', 'activateVm', 'stopVm']
     .every(method => typeof bridge[method as keyof CustomerSetupBridge] === 'function');
   const progressing = Boolean(pending || state.vm.state === 'creating' ||
-    state.vm.runtime?.state === 'starting' || state.vm.runtime?.state === 'recovering');
+    state.vm.runtime?.state === 'starting' || state.vm.runtime?.state === 'recovering' ||
+    state.vm.configuration?.state === 'waiting-for-login');
 
   useEffect(() => {
     active.current = true;
@@ -113,7 +114,16 @@ export function CustomerVmSetup({ state, bridge, ownerEmail, onState, busy, onBu
         {state.vm.runtime && state.vm.runtime.state !== 'stopped' && <button className={`${button} ml-3`} disabled={disabled}
           onClick={() => void run('Stopping VM runtime…', () => bridge.stopVm())}>Stop VM runtime</button>}
       </>}
-      {state.vm.runtime?.state === 'ready' && <p role="status">Aglit is open inside your VM. Complete any remaining guest sign-in, then verify a model response and computer action there.</p>}
+      {state.vm.runtime?.state === 'ready' && state.vm.configuration?.state !== 'ready' &&
+        state.vm.configuration?.state !== 'error' && <p role="status">
+          Aglit is open inside your VM. Sign in there with the same Aglit account used for this setup to apply your saved employee configuration. Setup is waiting for guest sign-in.
+        </p>}
+      {state.vm.configuration?.state === 'ready' && <p role="status">
+        Your saved employee configuration has been applied inside the VM. Verify a model response and computer action there to complete validation.
+      </p>}
+      {state.vm.configuration?.state === 'error' && <p role="alert">
+        Your employee configuration could not be applied inside the VM. Stop the VM runtime, then activate it again and sign in with the same Aglit account.
+      </p>}
       {state.vm.runtime?.state === 'error' && <p role="alert">VM activation failed. Check the native setup window and try again.</p>}
       {pending && <p role="status">{pending}</p>}
       {error && <p role="alert" className="text-red-700">{error}</p>}

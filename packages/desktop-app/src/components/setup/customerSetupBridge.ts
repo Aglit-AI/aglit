@@ -12,6 +12,7 @@ export type CustomerSetupState = {
     phase?: string;
     downloadedBytes?: number;
     runtime?: { state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; error?: string };
+    configuration?: { state: 'waiting-for-login' | 'ready' | 'error'; agentId?: string };
   };
 };
 
