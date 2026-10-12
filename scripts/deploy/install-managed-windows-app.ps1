@@ -2221,8 +2221,8 @@ requires_openai_auth = false
         throw 'Managed Windows input helper did not exit after stdin closed.'
       }
       $ready = Get-Content -LiteralPath $outputPath -First 1 -ErrorAction SilentlyContinue | ConvertFrom-Json
-      if ($ready.type -ne 'ready') {
-        throw 'Managed Windows input helper did not report ready.'
+      if ($ready.type -ne 'ready' -or $ready.coordinateSystem -ne 'physical') {
+        throw 'Managed Windows input helper did not report physical-coordinate readiness.'
       }
     } finally {
       if ($process) { $process.Dispose() }
@@ -3800,7 +3800,9 @@ const path = require('path');
   $installedElectronRuntimeNodeModules = Join-Path $destUnpackedDistElectron 'runtime\node_modules'
   $installedRootNodeModules = Join-Path $appRuntimeRoot 'node_modules'
   $installedRuntimePackageJson = Join-Path $appRuntimeRoot 'package.json'
-  if (-not (Test-Path -LiteralPath $installedRuntimePackageJson -PathType Leaf)) {
+  # Standard Electron bundles keep the application manifest inside app.asar.
+  # Only the legacy unpacked/delta layout requires an additional root manifest.
+  if (-not $fullAppBundle -and -not (Test-Path -LiteralPath $installedRuntimePackageJson -PathType Leaf)) {
     throw "Managed Windows app.asar.unpacked root package.json is missing in the installed app: $installedRuntimePackageJson"
   }
   if (
