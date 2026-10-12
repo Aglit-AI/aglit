@@ -12,6 +12,7 @@ import type { CustomerHostPrincipal } from '../api/src/services/user/customer-ho
 import { readCustomerHostOwner } from '../api/src/services/user/customer-host-owner';
 import { readNativePhysicalHostBinding } from '../api/src/services/user/local-host-hardware';
 import { CustomerGuestRestoreJournal } from './customer-guest-restore-journal';
+import { installCustomerTartRuntime } from './customer-tart-runtime';
 import type { NativeCustomerGuestCustody, NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { validateLocalMacGuestOptions } from './local-mac-guest';
 import {
@@ -158,23 +159,36 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     }
     throw new Error('Install the officially signed Tart application on this Mac before creating a VM.');
   }
-  /** Explicit native prerequisite guidance. Never installs or accepts a third-party
-   * license silently; selection paths originate exclusively from the native picker. */
-  private async ensureTartRuntime() {
+  /** Native consent for a pinned official download or native selection of an installed app. */
+  private async ensureTartRuntime(vmId: string, assertLive: () => Promise<void>) {
+    await assertLive();
     try { return await this.tartExecutable(); }
     catch {
-      await this.owner();
+      await assertLive();
       const decision = await dialog.showMessageBox({ type: 'info',
-        buttons: ['Cancel', 'View License', 'Open Official Download', 'Choose Installed Tart'], defaultId: 0, cancelId: 0,
+        buttons: ['Cancel', 'View License', 'Download and Install Tart', 'Choose Installed Tart'], defaultId: 0, cancelId: 0,
         message: 'Install the VM runtime before creating your VM',
-        detail: 'Aglit needs the separately installed, officially signed Tart 2.32.1 runtime. Review its license and usage limits, download the official release archive, extract it, and keep the complete tart.app in your Applications folder. Then choose that installed app here. Aglit does not accept Tart’s terms for you, run an installation script, or copy an employee VM.' });
+        detail: 'Aglit uses Tart 2.32.1 to create your VM. View its Fair Source license before continuing. It permits up to 100 CPU cores per entity; that limit does not apply to devices used by one individual. Download and Install verifies the official release checksum, publisher signature and macOS admission, and keeps the runtime with its license in your private Aglit profile. It requires no administrator password and does not copy an employee VM. Continuing confirms you can use Tart under its license.' });
+      await assertLive();
       if (decision.response === 1) {
         await shell.openExternal('https://raw.githubusercontent.com/cirruslabs/tart/2.32.1/LICENSE');
         throw new Error('Review the Tart license, install its official application, then create your VM again.');
       }
       if (decision.response === 2) {
-        await shell.openExternal('https://github.com/cirruslabs/tart/releases/tag/2.32.1');
-        throw new Error('Extract the official release, keep the complete tart.app, then create your VM again.');
+        await this.privateDirectory(this.root);
+        try {
+          await installCustomerTartRuntime({ root: this.root, signal: this.cancellation.signal, assertLive,
+            progress: downloadedBytes => this.report({ vmId, phase: 'Installing VM runtime', downloadedBytes }),
+            verifyAndSave: async appBundle => {
+              await assertLive();
+              await this.verifyTart(path.join(appBundle, 'Contents/MacOS/tart'), appBundle);
+              await assertLive();
+              await this.deps.storage.put(namespace, 'tart-runtime', { appBundle });
+            },
+          });
+          await assertLive();
+          return await this.tartExecutable();
+        } catch (error) { this.tart = undefined; this.tartSha256 = undefined; throw error; }
       }
       if (decision.response !== 3) throw new Error('VM runtime setup cancelled');
       const owner = await this.owner();
@@ -241,7 +255,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       const live = () => this.scope(owner, host);
       this.activeScope = live;
       await this.verifyPublisher(true);
-      await this.command(await this.ensureTartRuntime(), ['--version']);
+      await this.command(await this.ensureTartRuntime(vmId, live), ['--version']);
       const decision = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Create VM'], defaultId: 0, cancelId: 0,
         message: 'Create a fresh macOS virtual machine?', detail: `Download Apple's latest supported macOS restore image and create ${vmId} on this Mac. Existing VMs and employee profiles will not be copied or replaced. macOS setup and Remote Login must then be completed inside the new VM.` });
       if (decision.response !== 1) throw new Error('VM creation cancelled');
