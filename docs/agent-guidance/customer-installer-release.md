@@ -16,6 +16,33 @@ Authentication failures offer the existing sign-in flow with a return to downloa
 
 ## Production app handoff
 
+### Fresh-owner release gate — October 12, 2026
+
+Shared archive acceptance on Joe and Miki is complete, but it does not establish
+fresh-owner onboarding. At reviewed integration revision
+`54da8a7cc1741f67312c686659fb22603f61c250`, the setup page still passes
+`configurationAvailable={false}` and its submit handler throws. The existing
+owner-authorized `/user/settings/local-guest` save route is not connected to that
+screen. The protected provider-login custody object also has no mounted native
+login driver; listing account references does not prove first-run enrollment.
+
+The main-process `LocalMacGuestController` is constructed without a
+`CustomerGuestAuthority`. Its activation guard therefore correctly refuses guest
+startup. `NativeCustomerMacGuestAuthority` and the fresh-IPSW restore journal are
+building blocks, not a mounted native enrollment implementation. Complete owner
+OAuth, native host/restore binding, pinned guest SSH trust, live publisher checks,
+explicit activation consent and revocation cleanup before enabling activation.
+Renderer-supplied paths or a successful configuration save cannot supply those
+capabilities. Keep physical-host execution disabled for this VM-only delivery.
+
+The live `/download` page currently reports that the customer installer is not
+available. Do not publish the privately accepted 5.0.83 artifact as a completed
+fresh-owner product until a new isolated owner profile can enroll its provider,
+create and activate its own VM, and demonstrate a real model/tool action. Existing
+managed identity and provider credentials must not be copied into that acceptance
+profile. After that gate, publish the complete immutable customer artifact set and
+verify the public download bytes and visible journey separately.
+
 Host composition must provide a production, signed and notarized Apple silicon
 `.app` with the shared bundle ID `ai.aglit.desktop`. Its version must match the release.
 The signed bundle must contain `Contents/Resources/customer-host-entry.json`,
