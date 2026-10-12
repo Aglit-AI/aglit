@@ -10299,9 +10299,9 @@ Version Types:
 		  --force-rebuild-managed
 		                  - Ignore any reusable managed bundle for the current commit and rebuild locally
 		  --managed-unpacked-runtime-only
-		                  - Fast managed rollout: Windows/Linux ship unpacked dist-electron only; macOS stages a coherent full bundle
+		                  - Legacy source-build option; Mac/Windows device installation now requires --managed-release-archive
 		  --managed-full-bundle
-		                  - Managed rollout: force full bundle staging instead of the managed fast-path
+		                  - Legacy build option; shared release archives always stage a coherent full bundle
 		  --managed-release-archive <absolute.zip>
 		                  - Consume the standard release ZIP without a managed-only build or re-signing
 		  --managed-release-sha256 <sha256> --managed-release-source <commit>
