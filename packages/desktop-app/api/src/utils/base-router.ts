@@ -1,4 +1,5 @@
 import { Request, Response, Router } from 'express';
+import { canUseCustomerVmHostRoute } from '../middleware/customer-vm-host-boundary';
 
 // Import ipcMain dynamically to support both Electron and standalone modes
 let ipcMain: typeof import('electron').ipcMain | null = null;
@@ -359,6 +360,8 @@ export class BaseRouter {
     },
     options?: { isIpc?: boolean; allowError?: boolean }
   ): Promise<any> {
+    if (!canUseCustomerVmHostRoute(request.method, request.path))
+      throw Object.assign(new Error('Run employee chats and computer tools inside your VM.'), { status: 403, code: 'customer_host_vm_only' });
     const registry = RouteRegistry.getInstance();
 
     // Parse query parameters from path

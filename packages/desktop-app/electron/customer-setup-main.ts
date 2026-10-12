@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { app, ipcMain, type BrowserWindow } from 'electron';
+import { app, ipcMain, BrowserWindow } from 'electron';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../api/src/services/core/oauth-storage-schema';
 import { readCustomerHostOwner } from '../api/src/services/user/customer-host-owner';
@@ -104,8 +104,16 @@ export function mountCustomerSetup(deps: {
     }
     if (fields.action === 'open-devices') {
       await assertOwner();
-      await window.loadURL(new URL('/', deps.origin).href);
-      window.show();
+      const devices = new BrowserWindow({ title: 'Aglit AI — My devices', width: 1100, height: 800,
+        webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } });
+      const consoleOrigin = 'https://console.aglit.ai';
+      devices.webContents.on('will-navigate', (navigation, target) => {
+        try { if (new URL(target).origin !== consoleOrigin) navigation.preventDefault(); }
+        catch { navigation.preventDefault(); }
+      });
+      devices.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      try { await devices.loadURL(consoleOrigin + '/'); devices.show(); }
+      catch { devices.destroy(); throw new Error('My devices unavailable'); }
       return { success: true };
     }
     if (fields.action === 'create-vm') {

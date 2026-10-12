@@ -1,4 +1,5 @@
 import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './listener-ports';
+import { customerVmHostHttpBoundary, isCustomerVmOnlyHost } from '../api/src/middleware/customer-vm-host-boundary';
 import { readCustomerGuestModelEnvironment } from './customer-guest-model-config';
 import { protectConsoleOutput } from '../shared/console-output';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
@@ -8105,9 +8106,10 @@ async function initializeServices() {
       const helmet = require('helmet');
 
       expressApp = express();
+      expressApp.use(customerVmHostHttpBoundary);
 
       // Debug flag for verbose logging (set DEBUG_LOGS=true to enable full request/response logging)
-      const DEBUG_LOGS = process.env.DEBUG_LOGS === 'true';
+      const DEBUG_LOGS = process.env.DEBUG_LOGS === 'true' && !isCustomerVmOnlyHost();
 
       // Add comprehensive request/response logging middleware FIRST
       if (DEBUG_LOGS) {
@@ -10479,7 +10481,7 @@ function getWindowsIconPath(): string | undefined {
 
 async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: string }) {
   const mode = options?.mode ?? 'local';
-  const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, 'preload.js');
+  const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, isCustomerVmOnlyHost() ? 'customer-setup-preload.js' : 'preload.js');
   const windowTitle = isDev ? 'Aglit AI (Dev)' : 'Aglit AI';
   const disableBackgroundThrottling =
     parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false) ||
@@ -10768,7 +10770,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   Menu.setApplicationMenu(menu);
 
   // Register global shortcut to open root agent chat (Cmd+Shift+L on macOS, Ctrl+Shift+L on Windows/Linux)
-  if (globalShortcut) {
+  if (globalShortcut && !isCustomerVmOnlyHost()) {
     const shortcutKey = process.platform === 'darwin' ? 'Command+Shift+L' : 'Control+Shift+L';
     const registered = globalShortcut.register(shortcutKey, async () => {
       if (isMacDemoModeHidden()) {
@@ -10807,10 +10809,12 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   }
 
   // Initialize Avatar Overlay mode handlers before the renderer loads (so invoke calls don't race)
-  setupSessionOverlayHandlers(mainWindow);
-  setupScreenOverlayHandlers();
-  setupInteractiveLearningHandlers();
-  setupProactiveLearningHandlers();
+  if (!isCustomerVmOnlyHost()) {
+    setupSessionOverlayHandlers(mainWindow);
+    setupScreenOverlayHandlers();
+    setupInteractiveLearningHandlers();
+    setupProactiveLearningHandlers();
+  }
   if (powerMonitor && !systemSuspendListenerRegistered) {
     systemSuspendListenerRegistered = true;
     powerMonitor.on('suspend', () => {
@@ -11205,7 +11209,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     console.log('✅ Auto-updater enabled for main window');
   }
 
-  if (mode !== 'remote' && !managedHostOnlyWindow) {
+  if (mode !== 'remote' && !managedHostOnlyWindow && !isCustomerVmOnlyHost()) {
     try {
       const loadedOrigin = new URL(mainWindow.webContents.getURL()).origin;
       await ensureRemoteDesktopHostWindow(loadedOrigin);

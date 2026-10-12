@@ -121,6 +121,7 @@ export function configureCustomerHostProfile(app: {
     process.env.AGLIT_SDK_IPC_DIR = path.join(profile, 'ipc');
     process.env.AGLIT_SDK_IPC_CONFIG_PATH = path.join(profile, 'ipc', 'sdk-ipc.json');
     process.env.AGLIT_API_SDK_IPC_CONFIG_PATH = process.env.AGLIT_SDK_IPC_CONFIG_PATH;
+    process.env.AGLIT_CUSTOMER_VM_ONLY_HOST = '1';
     configuredProfile = profile;
     return true;
   } catch (cause) {
