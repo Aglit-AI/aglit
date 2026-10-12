@@ -1463,6 +1463,7 @@ const toCompactToolOutput = (
   const keepKeys = [
     'success',
     'action',
+    'status',
     'response',
     'attachments',
     'error',
@@ -1527,8 +1528,30 @@ const toCompactToolOutput = (
       compact.data = dataRecord;
     } else {
       const compactedNewsData = compactNewsData(dataRecord);
+      const resultSummary = Object.fromEntries(
+        ['documentId', 'presentationId', 'spreadsheetId', 'liveViewUrl', 'proofCapture', 'count']
+          .filter(key => dataRecord[key] !== undefined)
+          .map(key => [key, dataRecord[key]])
+      );
       if (compactedNewsData) {
         compact.data = compactedNewsData;
+      } else if (dataRecord.api && typeof dataRecord.api === 'object') {
+        // Preserve API verification separately from browser proof. Large readbacks
+        // remain in outputFile, while bounded responses are available inline.
+        const api = dataRecord.api as Record<string, unknown>;
+        const response = api.response;
+        compact.data = {
+          ...resultSummary,
+          api: {
+            ...(api.meta ? { meta: api.meta } : {}),
+            ...(estimateJsonSize(response) <= 3000
+              ? { response }
+              : { responseTruncated: true, responseFile: outputFile?.sessionPath }),
+          },
+        };
+      } else if (Object.keys(resultSummary).length > 0) {
+        compact.data = { ...resultSummary, responseTruncated: true,
+          responseFile: outputFile?.sessionPath };
       }
     }
   }

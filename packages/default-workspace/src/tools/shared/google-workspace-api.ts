@@ -97,6 +97,7 @@ const createGoogleDocViaDrive = async (params: {
       'https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,webViewLink',
       {
         method: 'POST',
+        signal: AbortSignal.timeout(30_000),
         headers: {
           Authorization: `Bearer ${params.accessToken}`,
           Accept: 'application/json',
@@ -866,6 +867,7 @@ export const executeGoogleWorkspaceApiAction = async (params: {
 
   const init: RequestInit = {
     method: toNonEmptyString(methodSpec.httpMethod) || 'GET',
+    signal: AbortSignal.timeout(30_000),
     headers: {
       Authorization: `Bearer ${token.accessToken}`,
       Accept: 'application/json',
