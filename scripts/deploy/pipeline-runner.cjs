@@ -18,9 +18,9 @@ if(!token&&!inspecting)throw Error('Pipeline credential is unavailable');
 const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
 const ingress=inspecting?'':config.ingressCredentialPath&&fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
 if(!inspecting&&!ingress)throw Error('Private pipeline ingress credential unavailable');
-let stopping=false,ownedChild;
+let stopping=false;const ownedChildren=new Set();
 process.on('SIGINT',stop);process.on('SIGTERM',stop);
-function stop(){stopping=true;if(ownedChild)ownedChild.kill('SIGTERM');}
+function stop(){stopping=true;for(const child of ownedChildren)child.kill('SIGTERM');}
 async function api(body){
  const response=await fetch(endpoint,{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
  const data=await response.json();if(!response.ok)throw Error(data.error||'Pipeline request failed');return data;
@@ -29,12 +29,12 @@ function run(exe,args,options={}){
  return new Promise((resolve,reject)=>{
   if(stopping)return reject(Error('Runner stopped'));
   const env={...process.env,...options.env};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
-  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:options.capture?['ignore','pipe','pipe']:'inherit',shell:false});ownedChild=child;
+  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:options.capture?['ignore','pipe','pipe']:'inherit',shell:false});ownedChildren.add(child);
   let output='',diagnostic='',size=0,timedOut=false,killTimer;
   if(options.capture)child.stderr.on('data',data=>{if(diagnostic.length<8000)diagnostic+=data.toString().replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));});const timer=setTimeout(()=>{timedOut=true;child.kill('SIGTERM');killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);},options.timeout||7200000);
   if(options.capture)child.stdout.on('data',data=>{size+=data.length;if(size>256000){child.kill();return;}output+=data;});
-  child.on('error',error=>{clearTimeout(timer);clearTimeout(killTimer);ownedChild=null;reject(error);});
-  child.on('exit',code=>{clearTimeout(timer);clearTimeout(killTimer);ownedChild=null;diagnostic+=(output||'').replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));code===0&&!timedOut&&size<=256000?resolve(output):reject(Error('Runner command failed ('+code+')'+(/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/.test(diagnostic)?' — registered host key verification failed':/Permission denied/.test(diagnostic)?' — SSH authentication failed':/Could not resolve hostname/.test(diagnostic)?' — registered guest address unavailable':/Argument list too long|File name too long/.test(diagnostic)?' — transport command exceeded size limit':/Supervisor inventory failed: 404/.test(diagnostic)?' — supervisor inventory endpoint unavailable':/Device identity mismatch/.test(diagnostic)?' — device identity mismatch':/Get-Command|node.exe.*not recognized|Packaged guest Node runtime unavailable/.test(diagnostic)?' — guest Node executable unavailable':/Guest device binding mismatch/.test(diagnostic)?' — supervisor device binding mismatch':/Guest pipeline control failed/.test(diagnostic)?' — guest control execution failed':/Supervisor [a-z/0-9._-]+ failed: [0-9]{3}/.test(diagnostic)?' — supervisor request failed':/ParserError|Unexpected token/.test(diagnostic)?' — guest transport syntax failed':/NativeCommandError/.test(diagnostic)?' — guest runtime command failed':/Cannot bind|Cannot convert/.test(diagnostic)?' — guest transport argument failed':'')));});
+  child.on('error',error=>{clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);reject(error);});
+  child.on('exit',code=>{clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);diagnostic+=(output||'').replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));code===0&&!timedOut&&size<=256000?resolve(output):reject(Error('Runner command failed ('+code+')'+(/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/.test(diagnostic)?' — registered host key verification failed':/Permission denied/.test(diagnostic)?' — SSH authentication failed':/Could not resolve hostname/.test(diagnostic)?' — registered guest address unavailable':/Argument list too long|File name too long/.test(diagnostic)?' — transport command exceeded size limit':/Supervisor inventory failed: 404/.test(diagnostic)?' — supervisor inventory endpoint unavailable':/Device identity mismatch/.test(diagnostic)?' — device identity mismatch':/Get-Command|node.exe.*not recognized|Packaged guest Node runtime unavailable/.test(diagnostic)?' — guest Node executable unavailable':/Guest device binding mismatch/.test(diagnostic)?' — supervisor device binding mismatch':/Guest pipeline control failed/.test(diagnostic)?' — guest control execution failed':/Supervisor [a-z/0-9._-]+ failed: [0-9]{3}/.test(diagnostic)?' — supervisor request failed':/ParserError|Unexpected token/.test(diagnostic)?' — guest transport syntax failed':/NativeCommandError/.test(diagnostic)?' — guest runtime command failed':/Cannot bind|Cannot convert/.test(diagnostic)?' — guest transport argument failed':'')));});
  });
 }
 function trustedDevices(){
@@ -45,7 +45,7 @@ function trustedDevices(){
  const result={};for(const id of teams.flatMap(t=>[t.managerDeviceId,...t.icDeviceIds])){
   const matches=registry.filter(d=>d.deviceId===id&&d.rolloutEnabled===true&&d.runtimeTarget!=='host');
   if(matches.length!==1||!matches[0].dns||!matches[0].deviceIdentity?.publicKeyFingerprint)throw Error('Managed device binding missing');
-  const registered=matches[0],connection=config.devices[id];
+  const registered=matches[0],connection=(watching||inspecting?config.inventoryDevices?.[id]:undefined)||config.devices[id];
   if(connection&&(connection.physicalHost!==(registered.rolloutHostDns||registered.dns)||!connection.nodeExecutable||['tart','hyper-v'].includes(connection.transport)&&((connection.transport==='tart'?registered.platform!=='mac':registered.platform!=='win')||connection.vmName!==registered.vmName)||!['tart','hyper-v'].includes(connection.transport)&&(!connection.guestDns||connection.guestDns===(registered.rolloutHostDns||registered.dns))))throw Error('Runner connection does not match original registered host for '+id);
   result[id]={...registered,connection};
  }return result;
@@ -104,6 +104,24 @@ raise SystemExit(subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHost
  if(!/^[A-Za-z0-9@._-]+$/.test(destination)||destination.startsWith('-'))throw Error('Invalid SSH destination');
  const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,timeout:input.action==='rollback'?240000:45000});
  const result=JSON.parse(text);if(result.deviceId!==id)throw Error('Device result mismatch');return result;
+}
+function observationReason(error){
+ const message=String(error.message||'');
+ if(message.includes('not configured'))return 'collector-not-configured';
+ if(message.includes('inventory endpoint unavailable'))return 'inventory-endpoint-missing';
+ if(message.includes('host key verification'))return 'host-key-rejected';
+ if(message.includes('SSH authentication'))return 'ssh-authentication-failed';
+ if(message.includes('identity mismatch')||message.includes('binding mismatch'))return 'device-identity-mismatch';
+ if(message.includes('timed out')||message.includes('timeout')||message.includes('Runner command failed (null)'))return 'transport-timeout';
+ return 'guest-control-failed';
+}
+async function observeDevice(id){
+ let inventory,reason='none';
+ try{inventory=await deviceInventory(id);}catch(error){reason=observationReason(error);}
+ const observation={deviceId:id,checkedAt:Date.now(),status:inventory?'available':reason==='collector-not-configured'?'not-configured':'unavailable',reason};
+ await api({action:'observe',results:inventory?[inventory]:[],observations:[observation]});
+ if(!inventory)console.error('Inventory '+observation.status+' for '+id+' — '+reason);
+ return inventory;
 }
 function git(args){return execFileSync('git',args,{cwd:config.repo,encoding:'utf8',maxBuffer:2000000}).trim();}
 async function candidate(job){
@@ -174,8 +192,10 @@ async function execute(job){
   while(!stopping){
    try{
     if(watching&&Date.now()>=nextObservation){
-      for(const id of Object.keys(config.devices)){try{await api({action:'observe',results:[await deviceInventory(id)]});}catch(error){console.error('Inventory unavailable for '+id);}}
-      nextObservation=Date.now()+60000;
+      // Independent bounded probes prevent a slow device from aging every other card.
+      const outcomes=await Promise.allSettled(Object.keys(trustedDevices()).map(observeDevice));
+      for(const outcome of outcomes)if(outcome.status==='rejected')console.error('Inventory publication unavailable');
+      nextObservation=Date.now()+30000;
     }
     if(!watching){const {job}=await api({action:listeningBuilds?'claim-build':'claim'});if(job)await execute(job).catch(error=>console.error(error.message));}
    }catch(error){console.error(String(error.message).slice(0,500));}

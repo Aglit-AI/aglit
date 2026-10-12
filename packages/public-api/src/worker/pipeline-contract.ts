@@ -2,6 +2,13 @@ import type { components } from '@aglit-ai/types/generated/public-api-types';
 export type PipelineCommand = components['schemas']['PipelineCommand'];
 export type PipelineJob = components['schemas']['PipelineJob'] & { lease?:string; leaseExpiresAt?:number };
 export type PipelineInventory = components['schemas']['PipelineInventory'];
+export type PipelineObservation = components['schemas']['PipelineObservation'];
+export function parseObservation(value: unknown): PipelineObservation {
+  strictObject(value,['deviceId','checkedAt','status','reason']);
+  if(typeof value.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(value.deviceId)||!Number.isSafeInteger(value.checkedAt)||Math.abs(Date.now()-Number(value.checkedAt))>120000||!['available','unavailable','not-configured'].includes(String(value.status))||!['none','inventory-endpoint-missing','host-key-rejected','ssh-authentication-failed','device-identity-mismatch','transport-timeout','guest-control-failed','collector-not-configured'].includes(String(value.reason))||
+    (value.status==='available'?value.reason!=='none':value.status==='not-configured'?value.reason!=='collector-not-configured':['none','collector-not-configured'].includes(String(value.reason))))throw Error('Invalid observation');
+  return value as PipelineObservation;
+}
 export const idPattern = /^[A-Za-z0-9._-]{1,128}$/;
 export function strictObject(value: unknown, keys: string[]): asserts value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw new Error('Invalid or unknown inputs');

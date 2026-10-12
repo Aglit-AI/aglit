@@ -3,7 +3,7 @@ import { parseControl } from './pipeline-policy';
 import { Hono, type Context } from 'hono';
 import { parsePipelineCommand, strictObject } from './pipeline-contract';
 import { github, type PipelineEnv } from './pipeline-state';
-import { pipelineShell, pipelineLogin } from './pipeline-shell';
+import { pipelineShell } from './pipeline-shell';
 export function isPipelineRequest(url: URL, routedPath: string) { return url.hostname === 'pipeline.aglit.ai' || routedPath === '/pipeline' || routedPath.startsWith('/pipeline/') || routedPath.startsWith('/api/pipeline'); }
 /** Private Agle bridge only. Forwarded IPs and claimed Tailscale identities never grant access. */
 export async function isPipelineIngress(request: Request, env: PipelineEnv): Promise<boolean> {
@@ -40,10 +40,7 @@ async function state(c: Context, operation:string, body:unknown = {}) {
 }
 export const pipelineApp = new Hono<{Bindings:PipelineEnv}>();
 pipelineApp.use('*',async(c,next)=>{c.header('Cache-Control','private, no-store');await next();});
-pipelineApp.get('/pipeline/login', c => {
-  const nonce=crypto.randomUUID();c.header('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
-  return c.html(pipelineLogin(nonce));
-});
+pipelineApp.get('/pipeline/login', c => c.redirect('https://aglit.ai/?login=1&redirectTo='+encodeURIComponent('https://pipeline.aglit.ai/pipeline'),302));
 pipelineApp.get('/pipeline', c => {
   const nonce=crypto.randomUUID();c.header('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
   return c.html(pipelineShell(nonce));
@@ -69,6 +66,6 @@ pipelineApp.post('/api/pipeline/controls',async c=>{
 pipelineApp.post('/api/pipeline/runner',async c=>{
   const scope=await pipelineRunnerScope(c.req.raw,c.env);
   if(!scope)return c.json({error:'Runner authentication required'},401);
-  try { const text=await c.req.text();if(text.length>128000)throw Error('Runner payload too large');const body=JSON.parse(text);strictObject(body,['action','jobId','lease','success','error','results','build','source']);return state(c,scope,body); }
+  try { const text=await c.req.text();if(text.length>128000)throw Error('Runner payload too large');const body=JSON.parse(text);strictObject(body,['action','jobId','lease','success','error','results','build','source','observations']);return state(c,scope,body); }
   catch{return c.json({error:'Invalid runner payload'},400);}
 });

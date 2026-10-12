@@ -3580,6 +3580,17 @@ components:
               message: { type: string, maxLength: 500 }
               committedAt: { type: string }
               url: { type: string }
+    PipelineObservation:
+      type: object
+      additionalProperties: false
+      required: [deviceId, checkedAt, status, reason]
+      properties:
+        deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
+        checkedAt: { type: integer }
+        status: { type: string, enum: [available, unavailable, not-configured] }
+        reason:
+          type: string
+          enum: [none, inventory-endpoint-missing, host-key-rejected, ssh-authentication-failed, device-identity-mismatch, transport-timeout, guest-control-failed, collector-not-configured]
     PipelineRunnerRequest:
       oneOf:
         - type: object
@@ -3593,6 +3604,10 @@ components:
           required: [action, results]
           properties:
             action: { type: string, const: observe }
+            observations:
+              type: array
+              maxItems: 20
+              items: { $ref: '#/components/schemas/PipelineObservation' }
             results:
               type: array
               maxItems: 20
@@ -3875,6 +3890,10 @@ components:
           maxItems: 50
           items:
             $ref: "#/components/schemas/PipelineJob"
+        observations:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/PipelineObservation' }
         inventory:
           type: array
           items:

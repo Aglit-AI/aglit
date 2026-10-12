@@ -1,3 +1,14 @@
+/**
+ * AUTO-GENERATION NOTICE
+ *
+ * The public API route surface in this package is derived from
+ * packages/types/schema/public-api.openapi.yaml via:
+ *   node scripts/sync/sync-public-api-types.js
+ *
+ * Do not hand-edit route names, exported route contracts, or path mappings here.
+ * Update the OpenAPI spec first, then regenerate the client/types.
+ */
+
 export { GENERATED_PUBLIC_API_ROUTE_SPECS } from './generated-routes';
 /**
  * AUTO-GENERATION NOTICE

@@ -574,11 +574,9 @@ app.use('*', async (c, next) => {
     c.header('Cache-Control', 'private, no-store');
     if (url.hostname === 'pipeline.aglit.ai' && url.pathname === '/') return c.redirect('/pipeline', 302);
     if (url.pathname === '/pipeline/login' && c.req.method === 'GET') return next();
-    if (url.hostname === 'pipeline.aglit.ai' && ['/auth/email/request-code','/auth/email/verify-code'].includes(url.pathname) && c.req.method === 'POST') {
-      const input = await c.req.raw.clone().json().catch(() => null) as {email?:string} | null;
-      if (!isPipelineOperator(input?.email)) return c.json({error:'Pipeline access denied'},403);
-      return next(); // Existing rate-limited login establishes the verified session.
-    }
+    // Reuse the existing homepage session handoff; it validates source origin,
+    // persisted session and CSRF before setting host-only cookies. Data stays operator-only.
+    if (url.hostname === 'pipeline.aglit.ai' && c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST') return next();
     if (url.pathname === '/api/pipeline/runner') {
       if (!await isPipelineRunner(c.req.raw,c.env)) return c.json({error:'Runner authentication required'},401);
       return next();
@@ -828,7 +826,7 @@ app.route('/api/subdomains', publicSubdomainManagementApp);
 app.route('/api/users', musicApp);
 app.route('/', pipelineApp);
 app.use('*', async (c,next) => {
-  if (new URL(c.req.url).hostname === 'pipeline.aglit.ai' && !['/auth/email/request-code','/auth/email/verify-code'].includes(c.req.path)) return c.json({error:'Not found'},404);
+  if (new URL(c.req.url).hostname === 'pipeline.aglit.ai' && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
   return next();
 });
 app.route('/', userManagementApp);

@@ -817,7 +817,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","source","results","jobId","lease","success","error","build"],
+    requestBodyKeys: ["action","source","observations","results","jobId","lease","success","error","build"],
   },
   '/subdomains/register-device': {
     pathTemplate: '/subdomains/register-device',

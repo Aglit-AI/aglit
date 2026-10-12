@@ -63,6 +63,14 @@ const normalizeRedirectUrl = (
     return parsed.toString();
   }
 
+  if (normalized === 'pipeline.aglit.ai') {
+    if (parsed.pathname !== '/pipeline') return null;
+    const canonical = new URL(parsed.toString());
+    canonical.protocol = 'https:';
+    canonical.port = '';
+    return canonical.toString();
+  }
+
   if (
     normalized === 'aglit.ai' ||
     normalized === 'console.aglit.ai' ||
