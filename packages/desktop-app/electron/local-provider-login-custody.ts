@@ -43,7 +43,7 @@ export class LocalProviderLoginCustody implements LocalProviderLoginSessions {
       this.closed ||
       !ownerId ||
       ownerId !== ownerId.trim() ||
-      (provider !== 'codex' && provider !== 'grok' && provider !== 'claude')
+      (provider !== 'codex' && provider !== 'grok' && provider !== 'gemini' && provider !== 'claude')
     )
       throw new this.ownershipError();
     this.prune();

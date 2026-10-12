@@ -4,6 +4,9 @@ import http from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createCustomerLocalInference } from './customer-local-inference';
+import { createCustomerGeminiInference } from './customer-gemini-inference';
+import path from 'node:path';
+import { app } from 'electron';
 
 import { configureCustomerGuest, guestProgram, guestPrelude, guestEnd } from './customer-guest-configuration';
 
@@ -12,10 +15,10 @@ export async function startCustomerGuestModelTransport(deps: {
   sshArgs: readonly string[]; destination: string; enrollmentVMId: string;
   signal: AbortSignal; assertLive: () => Promise<void>;
   ownerId: string; ownerEmail: string; employeeName: string; systemPrompt: string; selectedAccountId: string; model: string; codexCliPath: string;
-  provider: 'codex' | 'grok';
+  provider: 'codex' | 'grok' | 'gemini';
   assertOwner: () => Promise<unknown>; isManagedHost: () => boolean; fleetPublicKeys: readonly string[];
-  accounts: { credential: (ownerId: string, accountId: string, provider: 'codex' | 'grok') => Buffer;
-    rotateCredential: (ownerId: string, accountId: string, credential: Buffer, provider: 'codex' | 'grok') => void };
+  accounts: { credential: (ownerId: string, accountId: string, provider: 'codex' | 'grok' | 'gemini') => Buffer;
+    rotateCredential: (ownerId: string, accountId: string, credential: Buffer, provider: 'codex' | 'grok' | 'gemini') => void };
 }) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(deps.enrollmentVMId) ||
       !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(deps.destination))
@@ -48,14 +51,22 @@ export async function startCustomerGuestModelTransport(deps: {
     if (result.ownerId !== deps.ownerId || result.sessionId !== sessionId) throw new Error('Customer session denied');
     return result as { ownerId: string; sessionId: string };
   };
-  const inference = await createCustomerLocalInference({
-    ownerId: deps.ownerId, accountId: deps.selectedAccountId, model: deps.model, provider: deps.provider,
+  const proxyProvider = deps.provider === 'grok' ? 'grok' : 'codex';
+  const inference = await (async () => deps.provider === 'gemini' ? createCustomerGeminiInference({
+    root: path.join(app.getPath('userData'), 'protected-gemini-inference'),
+    node: path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node'),
+    workerPath: path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'electron', 'customer-gemini-worker.js'),
+    ownerId: deps.ownerId, model: deps.model, assertOwner: deps.assertOwner, authorizeGuestSession: authorize,
+    credential: () => deps.accounts.credential(deps.ownerId, deps.selectedAccountId, 'gemini'),
+    rotateCredential: bytes => deps.accounts.rotateCredential(deps.ownerId, deps.selectedAccountId, bytes, 'gemini'),
+  }) : await createCustomerLocalInference({
+    ownerId: deps.ownerId, accountId: deps.selectedAccountId, model: deps.model, provider: proxyProvider,
     codexCliPath: deps.codexCliPath, assertOwner: deps.assertOwner, isManagedHost: deps.isManagedHost,
     fleetPublicKeys: deps.fleetPublicKeys,
-    credential: () => deps.accounts.credential(deps.ownerId, deps.selectedAccountId, deps.provider),
-    rotateCredential: bytes => deps.accounts.rotateCredential(deps.ownerId, deps.selectedAccountId, bytes, deps.provider),
+    credential: () => deps.accounts.credential(deps.ownerId, deps.selectedAccountId, proxyProvider),
+    rotateCredential: bytes => deps.accounts.rotateCredential(deps.ownerId, deps.selectedAccountId, bytes, proxyProvider),
     authorizeGuestSession: authorize,
-  }).catch(() => { deps.signal.removeEventListener('abort', abort); throw new Error('Customer model transport unavailable'); });
+  }))().catch(() => { deps.signal.removeEventListener('abort', abort); throw new Error('Customer model transport unavailable'); });
   const token = randomBytes(32); const delegation = Buffer.from(token.toString('hex'), 'ascii'); const connectionId = randomUUID();
   const bridge = http.createServer((req, res) => {
     const requestLife = new AbortController();

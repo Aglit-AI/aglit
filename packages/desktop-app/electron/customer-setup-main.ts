@@ -20,7 +20,7 @@ import { readCustomerFleetPublicKeys } from './customer-fleet-public-keys';
 export const customerSetupRequestSchema = {
   actions: ['state', 'save', 'connect-provider', 'create-vm', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices'] as const,
   fields: ['action', 'input'] as const,
-  providers: ['codex', 'grok', 'claude'] as const,
+  providers: ['codex', 'grok', 'gemini', 'claude'] as const,
   connectionSources: ['new-login', 'existing-login'] as const,
 };
 
@@ -64,7 +64,7 @@ export function mountCustomerSetup(deps: {
       if (current.ownerId !== enrollment.owner.ownerId || current.oauthSessionId !== enrollment.owner.oauthSessionId)
         throw new Error('Customer VM owner changed');
       const setup = await readLocalGuestSetup(deps.storage, current.ownerId);
-      if (!setup || !['codex', 'grok', 'claude'].includes(setup.provider) || setup.providerAccountIds.length !== 1)
+      if (!setup || !['codex', 'grok', 'gemini', 'claude'].includes(setup.provider) || setup.providerAccountIds.length !== 1)
         throw new Error('Select one connected account for this VM');
       if (setup.provider === 'claude') return startCustomerGuestClaude({
         sshArgs, destination, enrollmentVMId: enrollment.options.vmId, signal,
@@ -147,7 +147,7 @@ export function mountCustomerSetup(deps: {
           (Array.isArray(input.skillIds) && input.skillIds.length) ||
           (Array.isArray(input.requestedSharedFolders) && input.requestedSharedFolders.length))
         throw new Error('Choose a virtual machine; skill imports and shared folders are not available yet');
-      if (!['codex', 'grok', 'claude'].includes(input.provider as string) || !Array.isArray(input.providerAccountIds) ||
+      if (!['codex', 'grok', 'gemini', 'claude'].includes(input.provider as string) || !Array.isArray(input.providerAccountIds) ||
           input.providerAccountIds.length !== 1)
         throw new Error('Choose a provider and exactly one connected account for this VM');
       return saveLocalGuestSetup(deps.storage, scope.ownerId, scope.ownerEmail, input, {
@@ -156,18 +156,18 @@ export function mountCustomerSetup(deps: {
     }
     if (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
         Object.keys(fields.input).some(key => !['provider', 'source'].includes(key)) ||
-        !customerSetupRequestSchema.providers.includes((fields.input as { provider: 'codex' | 'grok' | 'claude' }).provider) ||
+        !customerSetupRequestSchema.providers.includes((fields.input as { provider: 'codex' | 'grok' | 'gemini' | 'claude' }).provider) ||
         !customerSetupRequestSchema.connectionSources.includes(
           ((fields.input as Record<string, unknown>).source === undefined ? 'new-login' : (fields.input as Record<string, unknown>).source) as 'new-login' | 'existing-login'))
       throw new Error('Unsupported provider connection');
     const source = (fields.input as { source?: 'new-login' | 'existing-login' }).source ?? 'new-login';
-    const provider = (fields.input as { provider: 'codex' | 'grok' | 'claude' }).provider;
+    const provider = (fields.input as { provider: 'codex' | 'grok' | 'gemini' | 'claude' }).provider;
     if (provider !== 'codex' && source !== 'existing-login') throw new Error('Import an existing provider login');
     if (source === 'existing-login') {
       const approval = await dialog.showMessageBox(window, {
         type: 'question', title: 'Use your existing model login?',
-        message: `Allow Aglit to reuse the ${provider === 'claude' ? 'Claude Code' : provider === 'grok' ? 'Grok' : 'Codex'} login saved on this Mac?`,
-        detail: provider === 'claude' ? 'Aglit will read only the standard Claude Code login from your Keychain (macOS may ask you to approve access), or ~/.claude/.credentials.json if that item is absent, store an encrypted OAuth copy for your signed-in account, and send it over the enrolled private connection to Claude Code inside your VM after its owner signs in. The original file is not changed. Custom-folder logins are not supported yet. Independent login refresh may require signing in again.' : provider === 'grok' ? 'Aglit will read only ~/.grok/auth.json and store an encrypted copy of its default xAI OAuth login for your signed-in Aglit account. Codex inside your VM will use it through a private, owner-authorized model connection. The original file will not change. Custom folders, enterprise issuers and API keys are not imported. Independent login refresh may require signing in again.' : 'Aglit will read only ~/.codex/auth.json and store an encrypted copy for your signed-in Aglit account. Your VM will use this account for model requests. The original file will not be changed. If Codex stores your login in Keychain or a custom folder, use a new sign-in instead.',
+        message: `Allow Aglit to reuse the ${provider === 'claude' ? 'Claude Code' : provider === 'grok' ? 'Grok' : provider === 'gemini' ? 'Gemini CLI' : 'Codex'} login saved on this Mac?`,
+        detail: provider === 'claude' ? 'Aglit will read only the standard Claude Code login from your Keychain (macOS may ask you to approve access), or ~/.claude/.credentials.json if that item is absent, store an encrypted OAuth copy for your signed-in account, and send it over the enrolled private connection to Claude Code inside your VM after its owner signs in. The original file is not changed. Custom-folder logins are not supported yet. Independent login refresh may require signing in again.' : provider === 'grok' ? 'Aglit will read only ~/.grok/auth.json and store an encrypted copy of its default xAI OAuth login for your signed-in Aglit account. Codex inside your VM will use it through a private, owner-authorized model connection. The original file will not change. Custom folders, enterprise issuers and API keys are not imported. Independent login refresh may require signing in again.' : provider === 'gemini' ? 'Aglit will read only ~/.gemini/oauth_creds.json and store an encrypted Google OAuth copy for your signed-in Aglit account. Codex inside your VM will use your already configured Gemini CLI account through a private connection. The isolated model worker cannot run tools, read your settings, use API keys or open a sign-in browser. Custom folders, Keychain storage and Cloud project setup are not supported yet. The original login is unchanged; independent refresh may require signing in again.' : 'Aglit will read only ~/.codex/auth.json and store an encrypted copy for your signed-in Aglit account. Your VM will use this account for model requests. The original file will not be changed. If Codex stores your login in Keychain or a custom folder, use a new sign-in instead.',
         buttons: ['Cancel', 'Use existing login'], defaultId: 0, cancelId: 0, noLink: true,
       });
       await assertOwner();

@@ -3957,7 +3957,7 @@ components:
             format: email
         provider:
           type: string
-          enum: [codex, grok, claude]
+          enum: [codex, grok, gemini, claude]
         providerAccountIds:
           type: array
           minItems: 1

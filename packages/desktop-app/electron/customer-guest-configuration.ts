@@ -8,7 +8,7 @@ export async function configureCustomerGuest(deps: {
   rpc: CustomerGuestRpc; signal: AbortSignal; isClosed: () => boolean;
   assertLive: () => Promise<void>; assertOwner: () => Promise<unknown>;
   ownerId: string; ownerEmail: string; employeeName: string; systemPrompt: string;
-  provider: 'codex' | 'grok' | 'claude'; model: string; beforeConfigure?: () => Promise<void>;
+  provider: 'codex' | 'grok' | 'gemini' | 'claude'; model: string; beforeConfigure?: () => Promise<void>;
 }): Promise<{ agentId: string }> {
   const rpc = deps.rpc;
   const deadline = Date.now() + 4 * 60 * 1000;

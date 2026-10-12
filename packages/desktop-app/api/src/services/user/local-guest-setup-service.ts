@@ -92,7 +92,7 @@ export const parseLocalGuestSetup = (
   if (vmId && !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(vmId)) {
     throw new LocalGuestSetupError('Invalid VM name', 400);
   }
-  if (value.provider !== 'codex' && value.provider !== 'grok' && value.provider !== 'claude') {
+  if (value.provider !== 'codex' && value.provider !== 'grok' && value.provider !== 'gemini' && value.provider !== 'claude') {
     throw new LocalGuestSetupError('Unsupported local provider', 400);
   }
   const ids = value.providerAccountIds;

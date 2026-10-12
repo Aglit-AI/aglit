@@ -6,7 +6,7 @@ import type { FileStorageManager } from '../services/core/file-storage-manager';
 import { customerHostPrincipal } from '../services/user/customer-host-owner';
 import { LocalHostTargetError } from '../standalone/local-host-shell-target';
 
-export type LocalModelProvider = 'codex' | 'grok' | 'claude';
+export type LocalModelProvider = 'codex' | 'grok' | 'gemini' | 'claude';
 
 export interface LocalModelAccountReference {
   id: string;
@@ -37,14 +37,14 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 export const publicLocalModelAccountReference = (account: LocalModelAccountReference): LocalModelAccountView => {
   if (
     !account || !uuidPattern.test(account.id) ||
-    (account.provider !== 'codex' && account.provider !== 'grok' && account.provider !== 'claude') ||
+    (account.provider !== 'codex' && account.provider !== 'grok' && account.provider !== 'gemini' && account.provider !== 'claude') ||
     !Array.isArray(account.models) ||
     !account.models.every(model => typeof model === 'string' && model.length > 0)
   ) {
     throw new Error('Invalid protected account reference');
   }
   return { id: account.id, provider: account.provider, models: [...account.models],
-    label: account.provider === 'codex' ? 'Codex account' : account.provider === 'claude' ? 'Claude Code account' : 'Grok account' };
+    label: account.provider === 'codex' ? 'Codex account' : account.provider === 'claude' ? 'Claude Code account' : account.provider === 'gemini' ? 'Gemini account' : 'Grok account' };
 };
 
 export function createLocalModelAccountsRouter({
@@ -90,7 +90,7 @@ export function createLocalModelAccountsRouter({
     const fields = body as Record<string, unknown>;
     if (
       Object.keys(fields).length !== 2 ||
-      (fields.provider !== 'codex' && fields.provider !== 'grok' && fields.provider !== 'claude') ||
+      (fields.provider !== 'codex' && fields.provider !== 'grok' && fields.provider !== 'gemini' && fields.provider !== 'claude') ||
       typeof fields.loginSessionId !== 'string' ||
       !uuidPattern.test(fields.loginSessionId)
     ) {

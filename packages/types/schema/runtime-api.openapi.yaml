@@ -107,8 +107,8 @@ components:
             systemPrompt: { type: string, maxLength: 16000 }
             provider:
               type: string
-              enum: [codex, grok, claude]
-              description: Account provider. Grok uses the guest Codex harness; Claude uses Claude Code.
+              enum: [codex, grok, gemini, claude]
+              description: Account provider. Grok and Gemini use the guest Codex harness; Claude uses Claude Code.
             model: { type: string, minLength: 1, maxLength: 128 }
     CustomerGuestConfigurationResult:
       oneOf:
@@ -389,7 +389,7 @@ components:
           format: uuid
         provider:
           type: string
-          enum: [codex, grok, claude]
+          enum: [codex, grok, gemini, claude]
         models:
           type: array
           items:
@@ -421,7 +421,7 @@ components:
       properties:
         provider:
           type: string
-          enum: [codex, grok, claude]
+          enum: [codex, grok, gemini, claude]
         loginSessionId:
           type: string
           format: uuid

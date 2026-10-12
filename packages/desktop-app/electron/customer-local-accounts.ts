@@ -7,7 +7,7 @@ import type { FileStorageManager } from '../api/src/services/core/file-storage-m
 import { createLocalModelAccountsRouter, LocalProviderLoginOwnershipError, publicLocalModelAccountReference } from '../api/src/routers/local-model-accounts-router';
 import { LocalAccountKeyStore } from './local-account-key-store';
 import { LocalProviderLoginCustody } from './local-provider-login-custody';
-import { loginCustomerCodex, importExistingCustomerCodex, importExistingCustomerGrok, importExistingCustomerClaude, type CustomerCodexCommand } from './customer-codex-login';
+import { loginCustomerCodex, importExistingCustomerCodex, importExistingCustomerGrok, importExistingCustomerGemini, importExistingCustomerClaude, normalizeCustomerGeminiCredential, type CustomerCodexCommand } from './customer-codex-login';
 import { readCustomerHostOwner } from '../api/src/services/user/customer-host-owner';
 import type { CustomerHostPrincipal } from '../api/src/services/user/customer-host-session-service';
 
@@ -34,6 +34,7 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
       const nextVault = new LocalAccountVault(path.join(root, 'accounts'), key, {
         codex: PROVIDER_MODELS.codex.map(model => model.id),
         grok: PROVIDER_MODELS.grok.map(model => model.id),
+        gemini: PROVIDER_MODELS.gemini.map(model => model.id),
         claude: PROVIDER_MODELS.claude.map(model => model.id),
       });
       const nextLogins = new LocalProviderLoginCustody(keyStore, LocalProviderLoginOwnershipError);
@@ -58,13 +59,17 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
     router,
     list: (ownerId: string) => ensure().vault.list(ownerId).map(publicLocalModelAccountReference),
     // Native inference composition only. Never mount these adapters on IPC or HTTP.
-    credential: (ownerId: string, accountId: string, provider: 'codex' | 'grok' | 'claude' = 'codex') => ensure().vault.credential(ownerId, accountId, provider),
-    rotateCredential: (ownerId: string, accountId: string, credential: Buffer, provider: 'codex' | 'grok' = 'codex') =>
-      ensure().vault.rotate(ownerId, accountId, provider, credential),
+    credential: (ownerId: string, accountId: string, provider: 'codex' | 'grok' | 'gemini' | 'claude' = 'codex') => ensure().vault.credential(ownerId, accountId, provider),
+    rotateCredential: (ownerId: string, accountId: string, credential: Buffer, provider: 'codex' | 'grok' | 'gemini' = 'codex') => {
+      if (provider !== 'gemini') return ensure().vault.rotate(ownerId, accountId, provider, credential);
+      const normalized = normalizeCustomerGeminiCredential(credential);
+      try { ensure().vault.rotate(ownerId, accountId, provider, normalized); }
+      finally { normalized.fill(0); }
+    },
     // Main-process caller must authenticate its owned first-party setup window and
     // resolve this principal from OAuth storage; renderer-supplied principals are forbidden.
     enrollProvider: async (principal: CustomerHostPrincipal, command: CustomerCodexCommand, signal: AbortSignal, assertSetupWindow: () => Promise<void>,
-      source: 'new-login' | 'existing-login' = 'new-login', provider: 'codex' | 'grok' | 'claude' = 'codex') => {
+      source: 'new-login' | 'existing-login' = 'new-login', provider: 'codex' | 'grok' | 'gemini' | 'claude' = 'codex') => {
       if (provider !== 'codex' && source !== 'existing-login') throw new Error('Import your existing provider login');
       const owner = Object.freeze({ ...principal });
       const assertOwner = async () => {
@@ -87,6 +92,8 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
         credential = provider === 'claude' ? await importExistingCustomerClaude({
           home: app.getPath('home'), assertOwner, signal: controller.signal,
         }) : provider === 'grok' ? await importExistingCustomerGrok({
+          home: app.getPath('home'), assertOwner, signal: controller.signal,
+        }) : provider === 'gemini' ? await importExistingCustomerGemini({
           home: app.getPath('home'), assertOwner, signal: controller.signal,
         }) : source === 'existing-login' ? await importExistingCustomerCodex({
           home: app.getPath('home'), assertOwner, signal: controller.signal,

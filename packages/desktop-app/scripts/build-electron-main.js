@@ -177,6 +177,36 @@ async function build() {
       logLevel: 'info',
       external: externalModules,
     });
+    if (!controlPlaneOnly) {
+      // A plain Node worker cannot resolve pure-JS dependencies from app.asar.
+      // Bundle this content/auth-only SDK boundary separately from Electron main.
+      await esbuild.build({
+        entryPoints: { 'customer-gemini-worker': path.join(electronDir, 'customer-gemini-worker-entry.ts') },
+        bundle: true, platform: 'node', target: 'node20', format: 'cjs', outdir: tempOutDir,
+        minify: isProd, treeShaking: true, sourcemap: enableSourceMaps, logLevel: 'info',
+        loader: { '.wasm': 'binary' },
+        // googleapis-common references the legacy internal gaxios entry. Its
+        // GaxiosError export is available through the installed public entry.
+        alias: { 'gaxios/build/src/common': 'gaxios' },
+        plugins: [{
+          name: 'proper-lockfile-signal-exit-compat',
+          setup(build) {
+            // proper-lockfile calls the v3 export directly; the installed v4
+            // exposes onExit. Scope the bridge to that dependency only.
+            build.onResolve({ filter: /^signal-exit$/ }, args =>
+              /[\\/]proper-lockfile[\\/]lib[\\/]lockfile\.js$/.test(args.importer)
+                ? { path: 'signal-exit-compat', namespace: 'aglit-compat' } : undefined);
+            build.onLoad({ filter: /^signal-exit-compat$/, namespace: 'aglit-compat' }, () => ({
+              contents: "const signalExit = require('signal-exit'); module.exports = typeof signalExit === 'function' ? signalExit : signalExit.onExit;",
+              loader: 'js', resolveDir: packageDir,
+            }));
+          },
+        }],
+        define: { 'import.meta.url': '__aglitWorkerImportMetaUrl' },
+        banner: { js: "var __aglitWorkerImportMetaUrl = require('node:url').pathToFileURL(__filename).href;" },
+        external: ['keytar', '@napi-rs/keyring', '@lydell/node-pty', 'node-pty'],
+      });
+    }
     if (controlPlaneOnly) {
       // The supervisor pair is bundled together. Publish only their own files;
       // keep main, preload, renderer and API outputs intact. This compiles artifacts
