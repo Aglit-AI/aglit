@@ -1,3 +1,4 @@
+import { isPipelineOperator } from './pipeline-access';
 import { parseControl } from './pipeline-policy';
 import { Hono, type Context } from 'hono';
 import { parsePipelineCommand, strictObject } from './pipeline-contract';
@@ -29,12 +30,12 @@ export async function isPipelineRunner(request:Request,env:PipelineEnv) { return
 export function authorizePipelineActor(c: Context): Response | undefined {
   const auth = c.get('authContext') as { actor?:{email?:string}; isImpersonating?:boolean; source?:string } | undefined;
   if (!auth) return c.json({error:'Human authentication required'},401);
-  if (auth.isImpersonating || !['session','oauth-token'].includes(auth.source||'') || auth.actor?.email?.trim().toLowerCase() !== 'allen@aglit.ai') return c.json({error:'Pipeline access denied'},403);
+  if (auth.isImpersonating || !['session','oauth-token'].includes(auth.source||'') || !isPipelineOperator(auth.actor?.email)) return c.json({error:'Pipeline access denied'},403);
 }
 async function state(c: Context, operation:string, body:unknown = {}) {
   const env = c.env as PipelineEnv;
   if (!env.PIPELINE_STATE) return c.json({error:'Pipeline storage is not configured'},503);
-  const result = await env.PIPELINE_STATE.get(env.PIPELINE_STATE.idFromName('pipeline-v1')).fetch('https://pipeline.internal/',{method:'POST',body:JSON.stringify({operation,body})});
+  const result = await env.PIPELINE_STATE.get(env.PIPELINE_STATE.idFromName('pipeline-v1')).fetch('https://pipeline.internal/',{method:'POST',body:JSON.stringify({operation,body,actor: (c.get('authContext') as {actor?:{email?:string}} | undefined)?.actor?.email?.trim().toLowerCase()})});
   return new Response(result.body as unknown as BodyInit,{status:result.status,headers:{'content-type':'application/json','cache-control':'private, no-store'}});
 }
 export const pipelineApp = new Hono<{Bindings:PipelineEnv}>();
