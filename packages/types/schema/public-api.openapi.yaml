@@ -3453,6 +3453,14 @@ components:
       oneOf:
         - type: object
           additionalProperties: false
+          required: [action, requestId, targetJobId, expectedUpdatedAt]
+          properties:
+            action: { type: string, const: reconcile }
+            requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+            targetJobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+            expectedUpdatedAt: { type: integer, minimum: 1 }
+        - type: object
+          additionalProperties: false
           required:
             - action
             - requestId
@@ -3591,6 +3599,27 @@ components:
         reason:
           type: string
           enum: [none, inventory-endpoint-missing, host-key-rejected, ssh-authentication-failed, device-identity-mismatch, transport-timeout, guest-control-failed, collector-not-configured]
+    PipelineReconciliation:
+      type: object
+      additionalProperties: false
+      required: [targetJobId, expectedUpdatedAt, checkedAt, runnerState, devices]
+      properties:
+        targetJobId: { type: string }
+        expectedUpdatedAt: { type: integer }
+        checkedAt: { type: integer }
+        runnerState: { type: string, enum: [idle, active, unknown] }
+        devices:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [deviceId, operationState, reason]
+            properties:
+              deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
+              operationState: { type: string, enum: [idle, active, unknown] }
+              reason: { type: string, enum: [verified, active-operation, operation-telemetry-missing, inventory-unavailable] }
+        outcome: { type: string, readOnly: true, enum: [succeeded, failed, partial, unknown, active] }
     PipelineRunnerRequest:
       oneOf:
         - type: object
@@ -3689,6 +3718,7 @@ components:
                     enum:
                       - fast-patch
                       - full
+            reconciliation: { $ref: '#/components/schemas/PipelineReconciliation' }
             results:
               type: array
               maxItems: 20
@@ -3716,6 +3746,7 @@ components:
         - untrackedRuntimeCount
         - generations
       properties:
+        operationState: { type: string, enum: [idle, active] }
         deviceId:
           type: string
           pattern: ^[a-f0-9]{16}$
@@ -3777,6 +3808,10 @@ components:
         - state
         - actor
       properties:
+        reconciliationTargetAction: { type: string, enum: [build, canary, promote, rollback, permission-reset] }
+        targetJobId: { type: string }
+        expectedUpdatedAt: { type: integer }
+        reconciliation: { $ref: '#/components/schemas/PipelineReconciliation' }
         id:
           type: string
         requestId:
@@ -3791,6 +3826,7 @@ components:
             - inventory
             - sanity
             - permission-reset
+            - reconcile
         channel:
           type: string
           enum: [canary, production]

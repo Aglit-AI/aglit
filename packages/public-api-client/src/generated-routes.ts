@@ -793,7 +793,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","requestId","sha","resetPermissions","releaseId","deviceId","generationId","expectedActiveGenerationId","force","channel"],
+    requestBodyKeys: ["action","requestId","targetJobId","expectedUpdatedAt","sha","deviceId","resetPermissions","releaseId","generationId","expectedActiveGenerationId","force","channel"],
   },
   '/pipeline/commits': {
     pathTemplate: '/pipeline/commits',
@@ -817,7 +817,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","source","observations","results","jobId","lease","success","error","build"],
+    requestBodyKeys: ["action","source","observations","results","jobId","lease","success","error","build","reconciliation"],
   },
   '/subdomains/register-device': {
     pathTemplate: '/subdomains/register-device',

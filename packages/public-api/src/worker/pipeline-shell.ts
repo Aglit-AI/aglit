@@ -112,6 +112,11 @@ function browser() {
     for(const job of data.jobs){
       const execution=element('details',undefined,'resource');append(execution,element('summary',job.action+' · '+job.state+' · '+new Date(job.createdAt).toLocaleString()));
       append(execution,element('p','Requested revision: '+(job.sha||'Not applicable')+' · Operator: '+job.actor,'mono'),element('p','Job: '+job.id,'mono'));
+      if(job.state==='uncertain'&&['build','canary','promote','rollback','permission-reset'].includes(job.action)){
+        const reconcile=button('Reconcile device outcomes',async()=>{await command({action:'reconcile',targetJobId:job.id,expectedUpdatedAt:job.updatedAt});});
+        reconcile.disabled=data.jobs.some(j=>j.action==='reconcile'&&j.targetJobId===job.id&&['queued','running'].includes(j.state));append(execution,reconcile,element('p','Read-only checks. Ownership stays quarantined while any operation or device outcome is unknown.'));
+      }
+      if(job.reconciliation){append(execution,element('p','Reconciliation: '+job.reconciliation.outcome+' · Runner '+job.reconciliation.runnerState+' · '+new Date(job.reconciliation.checkedAt).toLocaleString(),'gates'));for(const r of job.reconciliation.devices)append(execution,element('p',r.deviceId+' · '+r.operationState+' · '+r.reason,'mono'));}
       if(job.error||job.blockingReason)append(execution,element('p',job.error||job.blockingReason,'gates'));
       if(job.build){append(execution,element('p','Payloads: '+Object.entries(job.build.modes).map(([platform,mode])=>platform+' '+mode).join(', '),'mono'),element('p','Changed packages: '+(job.build.packages.map(p=>p.name).join(', ')||'None'),'mono'),element('p','Sealed receipt: '+job.build.receiptDigest,'mono'));}
       for(const id of job.action==='build'?[]:job.deviceIds){const result=job.results?.[id];const device=data.teams.flatMap(t=>t.devices).find(d=>d.deviceId===id);const active=result?.generations.find(g=>g.id===result.activeGenerationId);append(execution,element('p',(device?.name||id)+' · '+(result?result.liveRuntimeCount+(result.liveRuntimeCount===1?' runtime · Serving ':' runtimes · Serving ')+(active?.gitCommit||'Unknown')+' · Generation '+(result.activeGenerationId||'Unknown'):'No device result recorded'),'mono'));}

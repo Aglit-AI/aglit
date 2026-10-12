@@ -23,7 +23,7 @@ process.on('SIGINT',stop);process.on('SIGTERM',stop);
 function stop(){stopping=true;for(const child of ownedChildren)child.kill('SIGTERM');}
 async function api(body){
  const response=await fetch(endpoint,{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
- const data=await response.json();if(!response.ok)throw Error(data.error||'Pipeline request failed');return data;
+ const data=await response.json();if(!response.ok){const error=Error(data.error||'Pipeline request failed');error.status=response.status;throw error;}return data;
 }
 function run(exe,args,options={}){
  return new Promise((resolve,reject)=>{
@@ -140,13 +140,55 @@ async function candidate(job){
  if(job.action!=='build'&&(!fs.existsSync(receipt)||crypto.createHash('sha256').update(fs.readFileSync(receipt)).digest('hex')!==job.receiptDigest))throw Error('Candidate receipt mismatch');
  return {source,payload,receipt};
 }
+function runnerOperationState(targetJobId,targetAction){
+ try{
+  const processes=execFileSync('/bin/ps',['-axo','pid=,args='],{encoding:'utf8',timeout:5000,maxBuffer:4000000});
+  const orphanCwd=targetAction==='build'?execFileSync('/usr/sbin/lsof',['-a','-d','cwd','-Fpn'],{encoding:'utf8',timeout:10000,maxBuffer:4000000}).split('\n').some(line=>line.startsWith('n'+path.join(config.stateDirectory,'candidates',targetJobId)+path.sep)):false;
+  return orphanCwd||processes.split('\n').some(line=>{
+   const match=line.match(/^\s*(\d+)\s+(.*)$/);if(!match||Number(match[1])===process.pid)return false;
+   const command=match[2];
+   if(targetAction==='build')return command.includes('pipeline-build-'+targetJobId)||command.includes('pipeline-dependencies-'+targetJobId)||command.includes('/candidates/'+targetJobId+'/')||command.includes('packages/desktop-app/scripts/deploy.js')&&command.includes('--build-only');
+   return command.includes('pipeline-deploy-'+targetJobId) ||
+    (/\b(?:deploy-remote-(?:mac|windows)|deploy-managed-(?:mac|windows))\b/.test(command)) ||
+    (command.includes('packages/desktop-app/scripts/deploy.js')&&!command.includes('--build-only')&&!command.includes('--managed-public-api-only'));
+  })?'active':'idle';
+ }catch{return 'unknown';}
+}
 async function execute(job){
- let lostLease=false;const heartbeat=setInterval(()=>{api({action:'heartbeat',jobId:job.id,lease:job.lease}).catch(()=>{lostLease=true;stop();});},25000);
+ let lostLease=false,heartbeatPending=false,executionFinished=false,lastConfirmedLease=Date.now();
+ const heartbeat=setInterval(async()=>{
+  if(heartbeatPending)return;heartbeatPending=true;
+  const sentAt=Date.now();
+  try{await api({action:'heartbeat',jobId:job.id,lease:job.lease});lastConfirmedLease=sentAt;}
+  catch(error){
+   if(executionFinished)return;
+   // Retry transient transport errors within the confirmed lease; never run beyond it.
+   if([401,403,409].includes(error.status)||Date.now()-lastConfirmedLease>=65000){lostLease=true;stop();}
+   else console.error('Heartbeat temporarily unavailable; retrying within the runner lease');
+  }finally{heartbeatPending=false;}
+ },15000);
+ const leaseDeadline=setInterval(()=>{if(Date.now()-lastConfirmedLease>=60000){lostLease=true;stop();}},5000);
  const results=[];
  const authorize=async()=>{if(lostLease||stopping)throw Error('Runner lease lost');await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
   const registered=trustedDevices();if(job.deviceIds.some(id=>!registered[id]))throw Error('Job targets differ from trusted registry');
   let build;
+  if(job.action==='reconcile'){
+   await authorize();
+   const probes=await Promise.allSettled(job.deviceIds.map(id=>deviceInventory(id)));
+   const devices=[];
+   for(let i=0;i<probes.length;i++){
+    const probe=probes[i],deviceId=job.deviceIds[i];
+    const inventory=probe.status==='fulfilled'?probe.value:null;
+    if(inventory)results.push(inventory);
+    const operationState=inventory?.operationState==='idle'||inventory?.operationState==='active'?inventory.operationState:'unknown';
+    devices.push({deviceId,operationState,reason:operationState==='idle'?'verified':operationState==='active'?'active-operation':inventory?'operation-telemetry-missing':'inventory-unavailable'});
+   }
+   // No mutation or process termination: an expired lease alone is never proof of completion.
+   const reconciliation={targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState:runnerOperationState(job.targetJobId,job.reconciliationTargetAction),devices};
+   await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results,reconciliation});
+   return;
+  }
   if(['build','canary','promote'].includes(job.action)){
    const c=await candidate(job);await authorize();
    const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-unpacked-runtime-only','--no-pull','--no-bump','--skip-checks','--skip-startup-cleanup','--skip-public-api-remote-access-deploy'];
@@ -172,7 +214,7 @@ async function execute(job){
   // A command may have changed serving state before failing. Preserve observed partial results.
   if(!lostLease)await api({action:'complete',jobId:job.id,lease:job.lease,success:false,results,error:String(error.message||'Runner command failed').slice(0,500)}).catch(()=>{});
   throw error;
- }finally{clearInterval(heartbeat);}
+ }finally{executionFinished=true;clearInterval(heartbeat);clearInterval(leaseDeadline);}
 }
 (async()=>{
  if(inspecting){console.log(JSON.stringify(await deviceInventory(process.argv[3])));return;}
