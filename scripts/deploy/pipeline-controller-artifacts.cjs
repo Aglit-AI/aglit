@@ -43,7 +43,7 @@ function assembleControllerRevision(options){
  if(fs.existsSync(options.outputDirectory))throw Error('Controller revision already exists; never overwrite sealed artifacts');
  fs.mkdirSync(options.outputDirectory,{recursive:false,mode:0o700});
  const app=path.join(options.outputDirectory,'Aglit AI.app');
- fs.cpSync(baseline.sourceApp,app,{recursive:true,dereference:false,verbatimSymlinks:true,errorOnExist:true,force:false});
+ fs.cpSync(baseline.sourceApp,app,{recursive:true,dereference:false,verbatimSymlinks:true,errorOnExist:true,force:false,mode:fs.constants.COPYFILE_FICLONE});
  const assembled=runtimeRecord(app);
  const baselineManifest=path.join(options.outputDirectory,'baseline-build-info.json');
  fs.writeFileSync(baselineManifest,JSON.stringify(before.info),{flag:'wx',mode:0o600});
