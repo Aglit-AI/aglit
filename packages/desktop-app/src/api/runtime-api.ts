@@ -77,6 +77,7 @@ import {
 } from '@aglit-ai/types';
 import * as publicApiClient from '@aglit-ai/public-api-client';
 import type { ApiAgent } from '../types/api';
+import { remoteRequestPriority } from './remote-request-scheduling';
 import { isElectronDesktopContext } from '../config/app-execution-context';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import {
@@ -2222,6 +2223,7 @@ const makeRequest = async <T>(
   try {
     response = await fetch(url, {
       method,
+      ...remoteRequestPriority(path),
       headers,
       body: payload !== undefined ? JSON.stringify(payload) : undefined,
       credentials: 'include',
@@ -2741,6 +2743,7 @@ const makeRawRequest = async (
 
   const response = await fetch(buildUrlForContext(context, path, options), {
     method,
+    ...remoteRequestPriority(path),
     headers,
     body: payload !== undefined ? JSON.stringify(payload) : undefined,
     credentials: 'include',
@@ -3209,7 +3212,7 @@ export class RuntimeAPI {
     agentId?: string | null,
     options?: GetChatOptions,
     deviceId?: string | null,
-    readPolicy?: { revalidateAuthorization?: boolean; timeoutMs?: number }
+    readPolicy?: { revalidateAuthorization?: boolean; timeoutMs?: number; signal?: AbortSignal }
   ): Promise<GetChatResponse> {
     const targetSessionId = sessionId ?? this.sessionId;
     if (!targetSessionId) {
@@ -3265,8 +3268,13 @@ export class RuntimeAPI {
       });
     }
 
+    // Bound the entire read, including shared authentication repair. Otherwise
+    // one stalled read retains its coalescing entry and every later opener joins it.
+    const timeoutMs = readPolicy?.timeoutMs ?? 30_000;
     const request = () => {
-      const signal = readPolicy?.timeoutMs ? AbortSignal.timeout(readPolicy.timeoutMs) : undefined;
+      const timeout = AbortSignal.timeout(timeoutMs);
+      const signal = readPolicy?.signal ? AbortSignal.any([readPolicy.signal, timeout]) : timeout;
+      throwIfRequestAborted(signal);
       const pending = makeRequest<GetChatResponse>(this.context, 'GET', scopedPath, undefined, {
         sessionId: targetSessionId,
         // A route refresh must rehydrate from the persisted runtime timeline. Browser HTTP
@@ -3309,14 +3317,14 @@ export class RuntimeAPI {
           scopedPath,
           'GET',
           undefined,
-          { sessionId: targetSessionId, cache: 'no-store', timeoutMs: readPolicy.timeoutMs }
+          { sessionId: targetSessionId, cache: 'no-store', timeoutMs, signal: readPolicy.signal }
         );
       }
       return request();
     }
     // A bounded reader cannot join an older request with an unlimited lifetime.
     return coalesceChatRead(
-      `${this.context}:${scopedPath}:${readPolicy?.timeoutMs ?? 'default'}`,
+      `${this.context}:${scopedPath}:${timeoutMs}`,
       request
     );
   }

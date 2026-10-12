@@ -18,6 +18,12 @@ $defs:
       action:
         const: run_sequence
         type: string
+        x_aglit_ai_action_presentation:
+          run_sequence:
+            displayName: Browser
+            actionLabel: Control browser
+            resolvedToolId: p1_browser
+            previewKind: live_stream
       sequence_id:
         type: string
         pattern: ^[a-zA-Z0-9_-]{1,80}$
@@ -400,6 +406,17 @@ $defs:
       localScreenshotPath:
         type: string
         description: Exact path of the final screenshot for the native image reader.
+      target:
+        type: object
+        description: Exact browser target of the latest attempted step; reused by the live preview.
+        properties:
+          tabId:
+            type: integer
+          windowId:
+            type: string
+          streamId:
+            type: string
+        additionalProperties: true
       state:
         type: object
     required:

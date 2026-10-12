@@ -25,9 +25,27 @@ export function isCustomerHostPackage(runtime: {
   if (!runtime.packaged || runtime.platform !== 'darwin' || !runtime.resourcesPath) return false;
   try {
     const plist = fs.readFileSync(path.join(runtime.resourcesPath, '..', 'Info.plist'), 'utf8');
-    return /<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.customer-host<\/string>/.test(
-      plist
-    );
+    // Preserve the isolated legacy customer bundle. New customer releases retain
+    // the standard app identity, so the same signed app can run managed or personal.
+    if (/<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.customer-host<\/string>/.test(plist)) return true;
+    if (!/<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.desktop<\/string>/.test(plist) ||
+        hasManagedCustomerEnvironment() || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID) return false;
+    const entryPath = path.join(runtime.resourcesPath, 'customer-host-entry.json');
+    const stat = fs.lstatSync(entryPath);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 16384) return false;
+    const entry = JSON.parse(fs.readFileSync(entryPath, 'utf8'));
+    // This signed package marker selects a private profile only. It grants no
+    // owner, device, guest, inference or publishing authority.
+    const expected: Record<string, unknown> = {
+      kind: 'aglit-customer-host-entry', runtimeMode: 'production', managedIdentity: false,
+      anywhereAccessDefault: false, guestActivationDefault: false, hostLeaseMounted: true,
+      sessionRevocationMounted: true, protectedAccountsMounted: true,
+    };
+    return Boolean(entry && typeof entry === 'object' && !Array.isArray(entry) &&
+      Object.keys(entry).length === Object.keys(expected).length + 2 &&
+      Object.entries(expected).every(([key, value]) => entry[key] === value) &&
+      typeof entry.sourceCommit === 'string' && /^[a-f0-9]{40}$/.test(entry.sourceCommit) &&
+      typeof entry.version === 'string' && /^\d+\.\d+\.\d+$/.test(entry.version));
   } catch {
     return false;
   }

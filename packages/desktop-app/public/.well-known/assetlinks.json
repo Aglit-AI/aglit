@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "ai.aglit.mobile",
+      "sha256_cert_fingerprints": [
+        "0A:F3:47:4F:E2:3B:70:9C:5F:AA:5F:9D:2E:6B:21:F6:06:B8:E8:68:09:B9:A8:8B:C0:B5:04:6D:FC:2F:72:5A"
+      ]
+    }
+  }
+]

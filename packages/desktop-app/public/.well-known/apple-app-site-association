@@ -1,0 +1,22 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": [
+          "8DVJD3J343.ai.aglit.mobile"
+        ],
+        "components": [
+          {
+            "/": "/invitations/*"
+          },
+          {
+            "/": "/",
+            "?": {
+              "team_invite": "*"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -150,6 +150,7 @@ import {
   markNewChatLaunchMessageSent,
 } from '../utils/newChatLaunchMessage';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
+import { openWindowedChat } from '../components/employeeChatLinkNavigation';
 import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 import {
   isRemoteScopedLocation,
@@ -4102,13 +4103,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
         deviceId: recentDeviceId,
         returnView: 'new-chat',
       };
-      openMiniChat(nextChat);
+      openWindowedChat(nextChat);
     },
     [
       agentId,
       effectiveRemoteDeviceId,
       effectiveRemoteWorkspaceTaskScopeId,
-      openMiniChat,
       setCurrentView,
     ]
   );

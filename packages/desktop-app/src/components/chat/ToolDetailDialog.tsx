@@ -132,7 +132,6 @@ function ToolDetailDialogComponent({
   approvalRequest,
   streamPreview,
   onApprove,
-  onApproveAll,
   onReject,
   isApproving = false,
   isRejecting = false,
@@ -775,17 +774,6 @@ function ToolDetailDialogComponent({
             footer={
               isApprovalMode && onApprove && onReject ? (
                 <div className="flex items-center justify-end gap-2">
-                  {onApproveAll ? (
-                    <button
-                      type="button"
-                      className={`${approvalButtonBase} ${primaryFooterButtonClass}`}
-                      data-testid="tool-approval-approve-all-button"
-                      onClick={onApproveAll}
-                      disabled={isApproving || isRejecting}
-                    >
-                      {t('common.sessionSettings.approveAll')}
-                    </button>
-                  ) : null}
                   <button
                     type="button"
                     className={`${approvalButtonBase} ${secondaryFooterButtonClass}`}

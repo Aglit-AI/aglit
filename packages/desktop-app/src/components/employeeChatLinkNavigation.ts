@@ -27,7 +27,7 @@ const openFullSizeEmployeeChat = (
   return true;
 };
 
-const openWindowedChat = (chat: MiniChatDescriptor): void => {
+export const openWindowedChat = (chat: MiniChatDescriptor): void => {
   const current = useRemoteRouteStore.getState();
   if (typeof window !== 'undefined' && !isFloatingChatViewport(window)) {
     current.pushRoute({

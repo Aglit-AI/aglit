@@ -2143,7 +2143,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         // Device aliases can need a minute to recover after a runtime handoff. Keep a
         // bounded recovery attempt after the quick retries instead of leaving recent
         // chat thumbnails blank until their menu is closed and reopened.
-        const fetchRetryDelays = [1000, 2000, 60000];
+        const fetchRetryDelays = [2000, 10_000, 60_000];
         if (
           mountedRef.current &&
           currentUrlRef.current === resolvedSrc &&

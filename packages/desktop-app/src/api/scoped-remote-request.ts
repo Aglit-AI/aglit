@@ -18,6 +18,9 @@ import {
   type ScopedConnection,
 } from './scoped-remote-connection-cache';
 
+import { remoteRequestPriority, scheduleRemoteAssetRead } from './remote-request-scheduling';
+import { withRemoteReadBackoff } from './remote-read-backoff';
+
 type Scope = { deviceId: string };
 type Session = ScopedConnection;
 
@@ -63,6 +66,7 @@ async function authenticate(scope: Scope, runtimeSessionId?: string): Promise<Se
   url.searchParams.set('deviceId', scope.deviceId);
   const response = await fetch(url, {
     method: 'POST',
+    ...remoteRequestPriority(url.pathname),
     credentials: 'include',
     signal: AbortSignal.timeout(30_000),
     headers: {
@@ -108,7 +112,7 @@ async function authenticate(scope: Scope, runtimeSessionId?: string): Promise<Se
   };
 }
 
-async function waitForSession(pending: Promise<Session>, signal?: AbortSignal): Promise<Session> {
+async function waitForSession<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return pending;
   if (signal.aborted) throw signal.reason ?? new DOMException('Request cancelled', 'AbortError');
   let abort!: () => void;
@@ -214,6 +218,7 @@ async function requestScopedRemote<T>(
   });
   const response = await fetch(path, {
     method,
+    ...remoteRequestPriority(path),
     headers,
     credentials: 'include',
     signal: options?.signal,
@@ -327,7 +332,25 @@ export const requestScopedRemoteJson = <T>(
   method: string,
   body: unknown,
   options?: ScopedRequestOptions
-): Promise<T> => requestScopedRemote<T>(scope, path, method, body, options);
+): Promise<T> => {
+  ({ method, path, body } = privateAssetRequest(method, path, body));
+  const finiteRead = (!options?.rawResponse && (method === 'GET' || method === 'HEAD')) ||
+    path.split('?')[0].endsWith('/assets/read');
+  const timeoutMs = options?.timeoutMs ?? (finiteRead ? 12_000 : undefined);
+  const timeout = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
+  const signal = options?.signal && timeout
+    ? AbortSignal.any([options.signal, timeout])
+    : options?.signal ?? timeout;
+  const deviceKey = JSON.stringify([getRemoteUserEmail(), scope.deviceId]);
+  const readKey = JSON.stringify([deviceKey, options?.sessionId ?? null]);
+  const operation = () => requestScopedRemote<T>(scope, path, method, body, { ...options, signal });
+  return waitForSession(scheduleRemoteAssetRead(
+    path,
+    () => finiteRead ? withRemoteReadBackoff(readKey, operation) : operation(),
+    signal,
+    deviceKey
+  ), signal);
+};
 
 /** Authenticate and decrypt media with the target device's credentials, never the open page's. */
 export const requestScopedRemoteRaw = (
@@ -336,7 +359,7 @@ export const requestScopedRemoteRaw = (
   options?: ScopedRequestOptions & { method?: string; body?: unknown }
 ): Promise<Response> => {
   const { method = 'GET', body, ...requestOptions } = options ?? {};
-  return requestScopedRemote<Response>(scope, path, method, body, {
+  return requestScopedRemoteJson<Response>(scope, path, method, body, {
     ...requestOptions,
     rawResponse: true,
   });

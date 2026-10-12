@@ -811,6 +811,15 @@ export const useWebRtcLiveStreamViewer = ({
       const isCloudflareRealtimeViewer = Boolean(cloudflareRealtimeViewer);
       const stopReason = options?.reason ?? 'unspecified';
       const handoffKey = cloudflareRealtimeViewerHandoffKeyRef.current;
+      const shouldParkForEmployeeSwitch =
+        (stopReason === 'viewer-unmount' || stopReason === 'viewer-target-cleared') &&
+        options?.terminateRemoteSession !== true &&
+        webRtcResolvedChatSessionIdRef.current?.startsWith('stream-only-') === true &&
+        viewerMicrophoneStreamRef.current === null && !speakerAudioEnabled &&
+        Boolean(getRemoteUserEmail()) &&
+        handoffKey?.startsWith(`${getRemoteUserEmail()}:`) === true &&
+        typeof document !== 'undefined' && document.visibilityState === 'visible' &&
+        cloudflareRealtimeViewer?.canParkForEmployeeSwitch === true;
       const shouldHandoffCloudflareRealtimeViewer =
         stopReason === 'viewer-unmount' &&
         cloudflareRealtimeViewer !== null &&
@@ -887,11 +896,11 @@ export const useWebRtcLiveStreamViewer = ({
         webRtcStartupRetryTimerRef.current = null;
       }
       if (cloudflareRealtimeViewer) {
-        if (shouldHandoffCloudflareRealtimeViewer && handoffKey) {
+        if ((shouldHandoffCloudflareRealtimeViewer || shouldParkForEmployeeSwitch) && handoffKey) {
           recordViewerDebugStep('cloudflare-realtime-viewer-handoff-parked', {
             realtimeSessionId: nextSessionId,
           });
-          parkCloudflareRealtimeViewer(handoffKey, cloudflareRealtimeViewer);
+          parkCloudflareRealtimeViewer(handoffKey, cloudflareRealtimeViewer, shouldParkForEmployeeSwitch);
         } else {
           viewerReleaseRef.current.add(() => cloudflareRealtimeViewer.close(true));
         }
@@ -976,6 +985,7 @@ export const useWebRtcLiveStreamViewer = ({
     },
     [
       setDesktopInputControl,
+      speakerAudioEnabled,
       setWebRtcBootstrapping,
       setWebRtcConnected,
       setWebRtcRemoteStream,

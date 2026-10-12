@@ -813,7 +813,7 @@ export class PausedToolService {
       return null;
     }
     try {
-      const resolvedPath = resolveSessionPath(this.storageManager, { sessionId: entry.sessionId });
+      const resolvedPath = resolveSessionPath(this.storageManager, { sessionId: entry.sessionId, agentId: entry.agentId });
       return typeof resolvedPath === 'string' && resolvedPath.trim().length > 0
         ? resolvedPath
         : null;
@@ -834,9 +834,10 @@ export class PausedToolService {
 
   private findExactIdToolUseResolution(
     toolExecutionId: string,
-    sessionId?: string
+    sessionId?: string,
+    agentId?: string
   ): ExactIdToolUseResolution | null {
-    const filePaths = this.findToolUseFilesForExactExecutionId(toolExecutionId, sessionId);
+    const filePaths = this.findToolUseFilesForExactExecutionId(toolExecutionId, sessionId, agentId);
     if (filePaths.length === 0 || filePaths.length > 32) {
       return null;
     }
@@ -847,6 +848,7 @@ export class PausedToolService {
         if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 2 * 1024 * 1024) return null;
         const record = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, any>;
         if (!record || typeof record !== 'object' || Array.isArray(record)) return null;
+        if (agentId && record.metadata?.agentId !== agentId) return null;
         records.push({ filePath, record });
       } catch {
         // Never silently drop unreadable exact-ID evidence from cleanup coverage.
@@ -1248,14 +1250,15 @@ export class PausedToolService {
 
   async rehydratePendingApproval(
     toolExecutionId: string,
-    options?: { sessionId?: string }
+    options?: { sessionId?: string; agentId?: string }
   ): Promise<PendingApprovalEntry | null> {
     if (this.hasRecentResolvedApprovalTombstone(toolExecutionId)) {
       return null;
     }
     const exactIdResolution = this.findExactIdToolUseResolution(
       toolExecutionId,
-      options?.sessionId
+      options?.sessionId,
+      options?.agentId
     );
     if (exactIdResolution?.terminal) {
       const resolvedSessionId =
@@ -1270,8 +1273,9 @@ export class PausedToolService {
       return current?.status === 'pending' ? current : null;
     }
     const existing = this.pendingApprovals.get(toolExecutionId);
+    if (existing && options?.agentId && existing.agentId !== options.agentId) return null;
     if (existing?.status === 'pending' && !this.isPendingApprovalExpired(existing)) {
-      return existing;
+      return !options?.agentId || existing.agentId === options.agentId ? existing : null;
     }
 
     if (existing?.status === 'pending' && this.isPendingApprovalExpired(existing)) {
@@ -1279,7 +1283,8 @@ export class PausedToolService {
     }
     const toolUseFilePath = this.findPendingApprovalToolUseFile(
       toolExecutionId,
-      options?.sessionId
+      options?.sessionId,
+      options?.agentId
     );
     if (!toolUseFilePath) {
       return null;
@@ -1321,6 +1326,7 @@ export class PausedToolService {
         typeof metadata?.agentId === 'string' && metadata.agentId.trim().length > 0
           ? metadata.agentId.trim()
           : null;
+      if (options?.agentId && agentId !== options.agentId) return null;
       const toolName =
         typeof request?.toolName === 'string' && request.toolName.trim().length > 0
           ? request.toolName.trim()
@@ -1402,13 +1408,14 @@ export class PausedToolService {
   }
 
   async rehydratePendingApprovalsForSession(
-    sessionId: string | undefined
+    sessionId: string | undefined,
+    agentId?: string
   ): Promise<PendingApprovalEntry[]> {
     if (!sessionId) {
       return [];
     }
 
-    const existing = this.listPendingApprovalsForSession(sessionId);
+    const existing = this.listPendingApprovalsForSession(sessionId).filter(entry => !agentId || entry.agentId === agentId);
     if (existing.length > 0) {
       return existing;
     }
@@ -1424,6 +1431,7 @@ export class PausedToolService {
         if (
           entry.status === 'pending' &&
           entry.sessionId === sessionId &&
+          (!agentId || entry.agentId === agentId) &&
           this.shouldRestorePendingApproval(entry)
         ) {
           this.pendingApprovals.set(entry.id, entry);
@@ -1441,13 +1449,13 @@ export class PausedToolService {
       );
     }
 
-    const restoredFromStorage = this.listPendingApprovalsForSession(sessionId);
+    const restoredFromStorage = this.listPendingApprovalsForSession(sessionId).filter(entry => !agentId || entry.agentId === agentId);
     if (restoredFromStorage.length > 0) {
       return restoredFromStorage;
     }
 
     const restoredFromToolUse =
-      await this.rehydratePendingApprovalsFromToolUseForSession(sessionId);
+      await this.rehydratePendingApprovalsFromToolUseForSession(sessionId, agentId);
     if (restoredFromToolUse.length > 0) {
       console.log('🔄 [PausedToolService] Rehydrated pending approvals from tool-use files', {
         sessionId,
@@ -1458,7 +1466,8 @@ export class PausedToolService {
   }
 
   private async rehydratePendingApprovalsFromToolUseForSession(
-    sessionId: string
+    sessionId: string,
+    agentId?: string
   ): Promise<PendingApprovalEntry[]> {
     const userDataPath = this.normalizeNonEmptyString(
       (this.storageManager as unknown as { userDataPath?: unknown }).userDataPath
@@ -1467,7 +1476,7 @@ export class PausedToolService {
       return [];
     }
     const toolUseDirs = [
-      path.join(resolveSessionPath(this.storageManager, { sessionId }), 'tool-use'),
+      path.join(resolveSessionPath(this.storageManager, { sessionId, agentId }), 'tool-use'),
     ];
     const restored: PendingApprovalEntry[] = [];
     try {
@@ -1508,7 +1517,7 @@ export class PausedToolService {
           if (!toolExecutionId || this.pendingApprovals.has(toolExecutionId)) {
             continue;
           }
-          const entry = await this.rehydratePendingApproval(toolExecutionId, { sessionId });
+          const entry = await this.rehydratePendingApproval(toolExecutionId, { sessionId, agentId });
           if (entry) {
             restored.push(entry);
           }
@@ -1870,9 +1879,10 @@ export class PausedToolService {
 
   private findPendingApprovalToolUseFile(
     toolExecutionId: string,
-    sessionId?: string
+    sessionId?: string,
+    agentId?: string
   ): string | null {
-    const resolution = this.findExactIdToolUseResolution(toolExecutionId, sessionId);
+    const resolution = this.findExactIdToolUseResolution(toolExecutionId, sessionId, agentId);
     if (!resolution || resolution.terminal) {
       return null;
     }
@@ -1881,7 +1891,8 @@ export class PausedToolService {
 
   private findToolUseFilesForExactExecutionId(
     toolExecutionId: string,
-    sessionId?: string
+    sessionId?: string,
+    agentId?: string
   ): string[] {
     const userDataPath = this.normalizeNonEmptyString(
       (this.storageManager as unknown as { userDataPath?: unknown }).userDataPath
@@ -1893,7 +1904,7 @@ export class PausedToolService {
     try {
       const matches: string[] = [];
       const toolUseDirs = sessionId
-        ? [path.join(resolveSessionPath(this.storageManager, { sessionId }), 'tool-use')]
+        ? [path.join(resolveSessionPath(this.storageManager, { sessionId, agentId }), 'tool-use')]
         : [];
       for (const toolUseDir of toolUseDirs) {
         if (!fs.existsSync(toolUseDir)) {

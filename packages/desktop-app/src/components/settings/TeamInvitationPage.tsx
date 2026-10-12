@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
-import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
+import { buildNativeTeamInvitationUrl, buildRemoteBrowserRoutePath } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
@@ -51,7 +51,12 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
     try {
       setInvitation(await client.invoke('/companies/teams/:teamId/accept', { teamId }));
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Unable to accept invitation');
+      if (failure instanceof PublicApiClientError && failure.status === 401) {
+        setInvitation(null);
+        setLogin(true);
+      } else {
+        setError('Unable to accept your invitation. Please try accepting again.');
+      }
     } finally {
       setBusy(false);
     }
@@ -63,6 +68,9 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
       ) : (
         <section className="w-full max-w-md rounded-3xl bg-white p-7 shadow-lg">
           <img src="/logo-icon.png" alt="Aglit" className="mb-5 h-11 w-11" />
+          <a className="mb-5 block text-sm underline" href={buildNativeTeamInvitationUrl(teamId)}>
+            Open in Aglit app
+          </a>
           {invitation ? (
             <>
               <h1 className="text-2xl font-semibold">Meet {invitation.managerName}</h1>
@@ -111,11 +119,6 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
             <p role="alert" className="mt-4 text-sm text-red-700">
               {error}
             </p>
-          )}
-          {error && (
-            <button type="button" className="mt-4 underline" onClick={() => void load()}>
-              Retry
-            </button>
           )}
         </section>
       )}

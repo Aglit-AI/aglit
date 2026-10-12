@@ -86,12 +86,15 @@ type RuntimeGeneration = {
   /** Keep ownership through failed deletion, including supervisor restart. */
   retirementPending?: boolean;
   retirementVerifiedAt?: number;
+  rollbackBundleRetained?: boolean;
+  rollbackBuildIdentity?: { fingerprint: string; gitCommit: string };
   /** Serving proof is independent of the retirement receipt and never certifies deletion. */
   deployServing?: DeploymentControlComponents['schemas']['DeploymentServingProof'];
   deployCleanup?: {
     status: 'pending' | 'complete';
     generationIds: string[];
     verifiedGenerationIds: string[];
+    retainedGenerationIds?: string[];
     completedAt?: number;
     error?: string;
   };
@@ -175,6 +178,7 @@ const isRemoteDesktopInputRequest = (req: http.IncomingMessage): boolean => {
 };
 
 type SupervisorState = {
+  rollbackGenerationId?: string;
   activeGenerationId: string | null;
   generations: Record<string, RuntimeGeneration>;
   /** Independent of process-row retirement, so missing-active recovery cannot change releases. */
@@ -1885,6 +1889,7 @@ export const shouldInstallManagedAppViaCanonicalPath = (
 };
 
 const clonePublicState = (state: SupervisorState): SupervisorState => ({
+  rollbackGenerationId: state.rollbackGenerationId,
   revision: state.revision,
   activeGenerationId: state.activeGenerationId,
   lastPromotedGeneration: state.lastPromotedGeneration
@@ -3012,6 +3017,7 @@ export class RuntimeGenerationSupervisor {
       }
       if (stored) {
         this.state = {
+          rollbackGenerationId: stored.rollbackGenerationId,
           activeGenerationId:
             typeof stored.activeGenerationId === 'string' ? stored.activeGenerationId : null,
           generations:
@@ -3065,6 +3071,7 @@ export class RuntimeGenerationSupervisor {
       if (!fallback) return;
       const parsed = fallback;
       this.state = {
+        rollbackGenerationId: parsed.rollbackGenerationId,
         activeGenerationId:
           typeof parsed.activeGenerationId === 'string' ? parsed.activeGenerationId : null,
         generations:
@@ -3265,6 +3272,7 @@ export class RuntimeGenerationSupervisor {
       // ownership record until the reaper confirms exit; dropping it here strands local dev
       // processes because the production orphan sweep deliberately excludes dev applications.
       if (
+        generation.id === this.state.rollbackGenerationId ||
         generation.retirementPending ||
         isPidAlive(generation.pid) ||
         isPidAlive(this.children.get(generation.id)?.pid)
@@ -4677,6 +4685,29 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       throw new Error(`Generation ${id} is already being retired and cannot be promoted`);
     }
     const previous = this.getActiveGeneration();
+    if (previous && previous.id !== id && !previous.developmentEntryPath) {
+      const build = readBuildInfoForAppPath(previous.appPath);
+      if (build?.fingerprint && build.gitCommit && /^[a-f0-9]{40}$/.test(build.gitCommit)) {
+        const obsolete = this.state.rollbackGenerationId && this.state.generations[this.state.rollbackGenerationId];
+        if (obsolete && obsolete.id !== previous.id && obsolete.rollbackBundleRetained) {
+          obsolete.rollbackBundleRetained = false;
+          obsolete.retirementVerifiedAt = undefined;
+          obsolete.retirementPending = true;
+        }
+        previous.rollbackBuildIdentity = { fingerprint: build.fingerprint, gitCommit: build.gitCommit };
+        this.state.rollbackGenerationId = previous.id;
+        if (process.platform === 'darwin') {
+          const root = resolveDeployRootForAppPath(previous.appPath);
+          const markerDirectory = path.join(root, 'rollback');
+          if (fs.existsSync(markerDirectory) && fs.lstatSync(markerDirectory).isSymbolicLink()) throw new Error('Unsafe rollback marker directory');
+          fs.mkdirSync(markerDirectory, { recursive:true });
+          const marker = path.join(markerDirectory, 'pipeline-retained.app-path');
+          const temporary = marker + '.' + process.pid + '.tmp';
+          fs.writeFileSync(temporary, previous.appPath + '\n', {mode:0o600});
+          fs.renameSync(temporary, marker);
+        }
+      }
+    }
     if (previous && previous.id !== id && previous.status !== 'stopped') {
       previous.status = 'draining';
       previous.drainingSince = now();
@@ -6144,6 +6175,23 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       });
       return;
     }
+    if (method === 'GET' && url.pathname === `${CONTROL_PREFIX}/inventory`) {
+      const roots = await listAglitAppRootPids();
+      const tracked = new Set(Object.values(this.state.generations).map(g => g.pid).filter(Boolean));
+      jsonResponse(res, 200, {
+        deviceId: (process.env.AGLIT_MANAGED_DEVICE_ID || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim(),
+        observedAt: now(), supervisorPid: process.pid, activeGenerationId: this.state.activeGenerationId,
+        liveRuntimeCount: this.liveRuntimeGenerationCount(),
+        untrackedRuntimeCount: roots.filter(pid => !tracked.has(pid) && pid !== process.pid && pid !== this.options.persistentPublisherLifecycle?.getStatus()?.pid).length,
+        generations: Object.values(this.state.generations).map(g => ({
+          id: g.id, pid: isPidAlive(g.pid) ? g.pid : null, live: isPidAlive(g.pid), status: g.status,
+          gitCommit: readBuildInfoForAppPath(g.appPath)?.gitCommit || null,
+          rollbackAvailable: g.id !== this.state.activeGenerationId &&
+            ((g.status !== 'failed' && isPidAlive(g.pid)) || g.id === this.state.rollbackGenerationId && g.rollbackBundleRetained === true),
+        })),
+      });
+      return;
+    }
     if (method === 'GET' && url.pathname === `${CONTROL_PREFIX}/status`) {
       if (!this.isStandby && !this.getActiveGeneration()) {
         this.maybeRecoverMissingActiveGeneration('status probe');
@@ -6170,6 +6218,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             immutableBundleRecoveryVersion: 2,
             preparedCandidateLifecycleVersion: 1,
             servingDeploymentCompletionVersion: 1,
+            pipelineRollbackVersion: 1,
+            runtimeInventoryVersion: 1,
             controllerServiceAdoptionVersion: 1,
             preservesPublisherOnPromotion: true,
           },
@@ -6713,36 +6763,75 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/rollback`) {
       const body = await readRequestBody(req);
-      const generationId =
-        typeof body.generationId === 'string' && body.generationId.trim()
-          ? body.generationId.trim()
-          : '';
-      const generation = generationId ? this.state.generations[generationId] : null;
-      if (!generation || generation.status === 'stopped' || generation.status === 'failed') {
-        jsonResponse(res, 404, {
-          success: false,
-          error: 'Generation is not available for rollback',
-        });
-        return;
+      if (Object.keys(body).some(key => !['generationId','expectedActiveGenerationId','force'].includes(key)) ||
+          typeof body.generationId !== 'string' || !body.generationId.trim() ||
+          typeof body.expectedActiveGenerationId !== 'string' || !body.expectedActiveGenerationId.trim() ||
+          body.force !== undefined && typeof body.force !== 'boolean') {
+        jsonResponse(res, 400, { success:false, error:'invalid_rollback_input' }); return;
       }
-      const health = await this.checkGenerationHealth(generation);
-      if (!health.ok) {
-        jsonResponse(res, 409, {
-          success: false,
-          error: 'Rollback generation is not healthy',
-          health,
-        });
-        return;
+      if (this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.reapPromise ||
+          this.state.activeGenerationId !== body.expectedActiveGenerationId || body.generationId === this.state.activeGenerationId) {
+        jsonResponse(res, 409, { success:false, error:'stale_or_busy_generation' }); return;
       }
-      await this.verifyDesktopCaptureReadyBeforePromotion(
-        generation.id,
-        this.state.activeGenerationId
-      );
-      await this.promoteGeneration(generation.id);
-      jsonResponse(res, 200, {
-        success: true,
-        generation: this.state.generations[generation.id],
-      });
+      let generation = this.state.generations[body.generationId];
+      const displaced = this.getActiveGeneration();
+      if (!generation || this.retiringGenerationIds.has(generation.id)) {
+        jsonResponse(res, 409, { success:false, error:'rollback_generation_unavailable' }); return;
+      }
+      this.promotionInFlightGenerationId = generation.id;
+      try {
+        if (!isPidAlive(generation.pid)) {
+          const expected = generation.rollbackBuildIdentity;
+          const build = readBuildInfoForAppPath(generation.appPath);
+          if (generation.id !== this.state.rollbackGenerationId || !generation.rollbackBundleRetained ||
+              !expected || build?.fingerprint !== expected.fingerprint || build?.gitCommit !== expected.gitCommit) {
+            jsonResponse(res, 409, { success:false, error:'retained_rollback_build_unverified' }); return;
+          }
+          generation = await this.spawnGeneration({ id:generation.id, appPath:generation.appPath });
+          await this.waitForGenerationReady(generation.id, MCP_CANARY_VERIFY_TIMEOUT_MS);
+        }
+        const health = await this.checkGenerationHealth(generation);
+        if (!health.ok || this.state.activeGenerationId !== body.expectedActiveGenerationId) {
+          jsonResponse(res, 409, { success:false, error:'rollback_health_or_revision_changed' }); return;
+        }
+        await this.verifyDesktopCaptureReadyBeforePromotion(generation.id, this.state.activeGenerationId);
+        await this.promoteGeneration(generation.id);
+        await this.verifyActiveGenerationRouting(generation.id, ROUTED_VERIFY_TIMEOUT_MS);
+        await this.verifyDesktopCaptureReadyAfterPromotion(generation.id);
+        if (body.force === true && displaced && displaced.id !== generation.id) {
+          // Exact root only, after the replacement is verified. Never force-reap other generations.
+          this.clearRoutingPinsForGeneration(displaced.id);
+          if (this.state.activeGenerationId !== generation.id || this.state.generations[displaced.id] !== displaced) throw new Error('rollback_ownership_changed');
+          const protectedPids = new Set<number>([process.pid, generation.pid!]);
+          const publisherPid = this.options.persistentPublisherLifecycle?.getStatus()?.pid;
+          if (publisherPid) for (const pid of await listProcessTreePids(publisherPid)) protectedPids.add(pid);
+          const owned = (await listProcessTreePids(displaced.pid!)).filter(pid => !protectedPids.has(pid)).reverse();
+          for (const pid of owned) { try { process.kill(pid, 'SIGTERM'); } catch {} }
+          await waitForPidsToExit(owned, 1500);
+          for (const pid of owned.filter(isPidAlive)) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+          await waitForPidsToExit(owned, 1500);
+          const exited = owned.every(pid => !isPidAlive(pid));
+          if (!exited) throw new Error('displaced_runtime_exit_unverified');
+          if (!displaced.developmentEntryPath) await reapRetiredGenerationElectronHelpers(displaced.id);
+          await this.verifyAndDeleteRetiredGeneration(displaced);
+          this.children.delete(displaced.id);
+          displaced.status = 'stopped'; displaced.stoppedAt = now();
+          displaced.retirementPending = false; displaced.retirementVerifiedAt = now();
+        }
+        await this.persistStateDurably();
+        jsonResponse(res, 200, { success:true, activeGenerationId:generation.id,
+          displacedGenerationId:displaced?.id, forced:body.force === true,
+          displacedRuntimeStopped:!isPidAlive(displaced?.pid), liveRuntimeCount:this.liveRuntimeGenerationCount() });
+      } catch (error) {
+        // A failed replacement check must preserve a still-healthy serving owner.
+        if (this.state.activeGenerationId === generation.id && displaced && isPidAlive(displaced.pid)) {
+          const health = await this.checkGenerationHealth(displaced, {recoveryMode:'none'});
+          if (health.ok) await this.promoteGeneration(displaced.id);
+        } else if (this.state.activeGenerationId !== generation.id && generation.status === 'starting') {
+          this.failGeneration(generation.id,error);
+        }
+        throw error;
+      } finally { this.promotionInFlightGenerationId = null; }
       return;
     }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/reap`) {
@@ -7531,6 +7620,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       throw new Error('Retirement target became active');
     await removePathRecursive(profile);
     await assertGenerationPathDeleted(profile);
+    if (generation.id === this.state.rollbackGenerationId && generation.rollbackBuildIdentity) {
+      generation.rollbackBundleRetained = true;
+      const cleanup = this.getActiveGeneration()?.deployCleanup;
+      if (cleanup) cleanup.retainedGenerationIds = [...new Set([...(cleanup.retainedGenerationIds || []), generation.id])];
+      return; // Process/profile retirement is verified; last-known-good immutable bytes remain.
+    }
+    generation.rollbackBundleRetained = false;
     if (ownsBundle) {
       await removePathRecursive(generationRoot);
       await assertGenerationPathDeleted(generationRoot);

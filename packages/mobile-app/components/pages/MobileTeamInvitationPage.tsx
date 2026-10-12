@@ -1,0 +1,90 @@
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity } from 'react-native';
+import type { PublicApiSchema } from '@aglit-ai/types';
+import { PublicApiClientError } from '@aglit-ai/public-api-client';
+import type { createMobilePublicApiClient } from '../../lib/publicApiClient';
+
+type Invitation = PublicApiSchema.components['schemas']['PublicApiTeamInvitation'];
+type Props = {
+  teamId: string;
+  email: string | null;
+  client: ReturnType<typeof createMobilePublicApiClient>;
+  onSignIn: () => void;
+  onContinue: (invitation: Invitation) => Promise<void>;
+};
+
+/** User-global API only: invitees need no employee/device session to join. */
+export function MobileTeamInvitationPage({ teamId, email, client, onSignIn, onContinue }: Props) {
+  const [invitation, setInvitation] = useState<Invitation | null>(null);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    setBusy(true);
+    setInvitation(null);
+    setError(null);
+    void client.invoke('/companies/me/team-invitations', {}, { signal: controller.signal })
+      .then(result => {
+        if (controller.signal.aborted) return;
+        const match = result.invitations.find(entry => entry.teamId === teamId);
+        setInvitation(match ?? null);
+        if (!match) setError('Sign in with the email that received this invitation.');
+      })
+      .catch(failure => {
+        if (controller.signal.aborted) return;
+        if (failure instanceof PublicApiClientError && failure.status === 401) onSignIn();
+        else setError('Unable to load your invitation. Please open the invitation again.');
+      })
+      .finally(() => { if (!controller.signal.aborted) setBusy(false); });
+    return () => controller.abort();
+  }, [client, email, onSignIn, teamId]);
+  const accept = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setInvitation(await client.invoke('/companies/teams/:teamId/accept', { teamId }));
+    } catch (failure) {
+      if (failure instanceof PublicApiClientError && failure.status === 401) onSignIn();
+      else setError('Unable to accept your invitation. Please try accepting again.');
+    } finally { setBusy(false); }
+  };
+  const continueWithTeam = async () => {
+    if (!invitation) return;
+    setBusy(true);
+    setError(null);
+    try { await onContinue(invitation); }
+    catch { setError('You have joined the team. Please try opening it again.'); }
+    finally { setBusy(false); }
+  };
+  return (
+    <SafeAreaView style={styles.page}>
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text style={styles.brand}>Aglit</Text>
+        {email ? <Text style={styles.secondary}>Signed in as {email}</Text> : null}
+        {invitation ? <>
+          <Text accessibilityRole="header" style={styles.title}>Meet {invitation.managerName}</Text>
+          <Text style={styles.description}>Your manager and {invitation.teamName} can help with projects, sprints and recurring work.</Text>
+          {invitation.status === 'accepted' ? <Text style={styles.description}>You’re part of the team.</Text> : null}
+          <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.button}
+            onPress={() => void (invitation.status === 'accepted' ? continueWithTeam() : accept())}>
+            <Text style={styles.buttonText}>{busy ? 'Please wait…' : invitation.status === 'accepted' ? `Continue with ${invitation.managerName}` : 'Accept invitation'}</Text>
+          </TouchableOpacity>
+        </> : busy ? <ActivityIndicator accessibilityLabel="Loading invitation" /> : null}
+        {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+        {!busy && !invitation ? <TouchableOpacity accessibilityRole="button" onPress={onSignIn}><Text style={styles.link}>Sign in with another email</Text></TouchableOpacity> : null}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: '#f8f8f5' },
+  content: { flexGrow: 1, justifyContent: 'center', padding: 28, gap: 20 },
+  brand: { fontSize: 20, fontWeight: '700', color: '#171717' },
+  title: { fontSize: 28, fontWeight: '600', color: '#171717' },
+  description: { fontSize: 16, lineHeight: 24, color: '#525252' },
+  secondary: { fontSize: 14, color: '#737373' },
+  button: { backgroundColor: '#171717', padding: 16, borderRadius: 12 },
+  buttonText: { color: '#ffffff', textAlign: 'center', fontSize: 16 },
+  error: { color: '#b91c1c', fontSize: 14 },
+  link: { textDecorationLine: 'underline', color: '#171717' },
+});

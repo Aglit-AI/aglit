@@ -1,3 +1,5 @@
+import { PROVIDER_MODELS } from '@aglit-ai/types';
+import type { LocalModelAccountReference } from '../../routers/local-model-accounts-router';
 import type { components } from '@aglit-ai/types';
 import type { FileStorageManager } from '../core/file-storage-manager';
 
@@ -19,7 +21,7 @@ let pendingWrite: Promise<unknown> = Promise.resolve();
 export class LocalGuestSetupError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 401 | 403
+    readonly status: 400 | 401 | 403 | 503
   ) {
     super(message);
   }
@@ -70,6 +72,7 @@ export const parseLocalGuestSetup = (
     'ownerEmail',
     'invitedEmails',
     'provider',
+    'providerAccountIds',
     'model',
     'systemPrompt',
     'skillIds',
@@ -92,6 +95,15 @@ export const parseLocalGuestSetup = (
   if (value.executionTarget === 'host' && vmId !== undefined) {
     throw new LocalGuestSetupError('On-device setup cannot select a VM', 400);
   }
+  if (value.provider !== 'codex' && value.provider !== 'grok') {
+    throw new LocalGuestSetupError('Unsupported local provider', 400);
+  }
+  const ids = value.providerAccountIds;
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 20 ||
+      !ids.every(id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) ||
+      new Set(ids).size !== ids.length) {
+    throw new LocalGuestSetupError('Invalid provider account selection', 400);
+  }
   const invitedEmails = strings(value.invitedEmails, 'invited emails', 20, 254).map(email);
   return {
     executionTarget: value.executionTarget,
@@ -99,7 +111,8 @@ export const parseLocalGuestSetup = (
     employeeName: text(value.employeeName, 'employee name', 100),
     ownerEmail,
     invitedEmails: invitedEmails.filter(invited => invited !== ownerEmail),
-    provider: text(value.provider, 'provider', 100),
+    provider: value.provider,
+    providerAccountIds: [...ids],
     model: text(value.model, 'model', 100),
     systemPrompt: text(value.systemPrompt, 'system prompt', 16000, true),
     skillIds: strings(value.skillIds, 'skill IDs', 50, 128),
@@ -119,15 +132,35 @@ export const readLocalGuestSetup = async (
   return stored.setup;
 };
 
+export interface LocalGuestSetupAuthority {
+  // Resolve from native protected storage for this owner, never from request metadata.
+  accounts(ownerId: string): readonly LocalModelAccountReference[];
+  assertOwner(): Promise<void>;
+}
+
 export const saveLocalGuestSetup = async (
   storage: FileStorageManager,
   ownerUserId: string,
   ownerEmail: string,
-  input: unknown
+  input: unknown,
+  authority?: LocalGuestSetupAuthority
 ): Promise<LocalGuestSetup> => {
   const setup = parseLocalGuestSetup(input, ownerEmail);
   const save = async (): Promise<LocalGuestSetup> => {
+    if (!authority) throw new LocalGuestSetupError('Protected accounts unavailable', 503);
+    await authority.assertOwner();
     await readLocalGuestSetup(storage, ownerUserId);
+    const available = authority.accounts(ownerUserId);
+    const selected = setup.providerAccountIds.map(id => available.find(account => account.id === id));
+    if (selected.some(account => !account)) {
+      throw new LocalGuestSetupError('Selected account is unavailable for this owner', 403);
+    }
+    const providerAccounts = selected.filter(account => account?.provider === setup.provider);
+    if (!PROVIDER_MODELS[setup.provider].some(model => model.id === setup.model) ||
+        !providerAccounts.length || providerAccounts.some(account => !account!.models.includes(setup.model))) {
+      throw new LocalGuestSetupError('Model is unavailable for the selected accounts', 400);
+    }
+    await authority.assertOwner();
     await storage.put<StoredSetup>(database, key, { ownerUserId, setup });
     return setup;
   };

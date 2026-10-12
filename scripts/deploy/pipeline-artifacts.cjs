@@ -1,0 +1,52 @@
+'use strict';
+// Candidate payloads are frozen once; adapter deployments never rebuild them.
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+function digestPath(root) {
+  const hash = crypto.createHash('sha256');
+  const base = path.resolve(root);
+  function visit(target, relative) {
+    const stat = fs.lstatSync(target);
+    hash.update(JSON.stringify([relative, stat.mode & 0o777]));
+    if (stat.isSymbolicLink()) {
+      const link = fs.readlinkSync(target);
+      const resolved = path.resolve(path.dirname(target), link);
+      if (path.isAbsolute(link) || resolved !== base && !resolved.startsWith(base + path.sep)) throw Error('Artifact symlink escapes sealed payload');
+      hash.update('link:' + link);
+    } else if (stat.isDirectory()) {
+      hash.update('directory');
+      for (const name of fs.readdirSync(target).sort()) visit(path.join(target,name), relative + '/' + name);
+    } else if (stat.isFile()) { hash.update('file'); hash.update(fs.readFileSync(target)); }
+    else throw Error('Unsupported artifact entry');
+  }
+  visit(base,''); return hash.digest('hex');
+}
+function writeCandidate(directory, sha, payloads) {
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Candidate requires exact source SHA');
+  fs.mkdirSync(directory,{recursive:true});
+  const receiptPath=path.join(directory,'receipt.json');
+  if(fs.existsSync(receiptPath))throw Error('Candidate already sealed; never overwrite it');
+  const sealed={};
+  for(const [platform,payload] of Object.entries(payloads)) {
+    const target=path.join(directory,platform,path.basename(payload.sourceApp));fs.mkdirSync(path.dirname(target),{recursive:true});
+    fs.cpSync(payload.sourceApp,target,{recursive:true,dereference:false,verbatimSymlinks:true,errorOnExist:true,force:false});
+    sealed[platform]={...payload,sourceApp:target,digest:digestPath(target)};
+  }
+  fs.writeFileSync(receiptPath,JSON.stringify({version:1,sha,payloads:sealed},null,2),{flag:'wx',mode:0o600});
+}
+function readCandidate(directory, sha, platforms) {
+  const receipt=JSON.parse(fs.readFileSync(path.join(directory,'receipt.json'),'utf8'));
+  if(receipt.version!==1||receipt.sha!==sha)throw Error('Candidate source mismatch');
+  const result={};
+  for(const platform of platforms) {
+    const payload=receipt.payloads[platform];
+    if(!payload||!['fast-patch','full'].includes(payload.mode)||
+       !path.resolve(payload.sourceApp).startsWith(path.resolve(directory)+path.sep)||
+       !Array.isArray(payload.extraArgs)||payload.extraArgs.some(arg=>!['--no-sign'].includes(arg))||
+       digestPath(payload.sourceApp)!==payload.digest)throw Error('Candidate artifact mismatch: '+platform);
+    result[platform]={sourceApp:payload.sourceApp,mode:payload.mode,extraArgs:payload.extraArgs};
+  }
+  return result;
+}
+module.exports={digestPath,writeCandidate,readCandidate};

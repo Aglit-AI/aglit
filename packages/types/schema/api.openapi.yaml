@@ -3938,7 +3938,7 @@ components:
     LocalGuestSetupInput:
       type: object
       additionalProperties: false
-      required: [executionTarget, employeeName, provider, model, systemPrompt]
+      required: [executionTarget, employeeName, provider, providerAccountIds, model, systemPrompt]
       properties:
         executionTarget:
           type: string
@@ -3957,6 +3957,15 @@ components:
             format: email
         provider:
           type: string
+          enum: [codex, grok]
+        providerAccountIds:
+          type: array
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
         model:
           type: string
         systemPrompt:
@@ -6282,6 +6291,13 @@ components:
         chatTarget:
           readOnly: true
           $ref: '#/components/schemas/TaskChatTarget'
+        participantEmails:
+          type: array
+          readOnly: true
+          description: Effective human participants inherited from the parent task or Project and its persisted chat membership. Presentation scope only; does not grant authorization.
+          items:
+            type: string
+            format: email
         requestedByEmail:
           type: string
           format: email

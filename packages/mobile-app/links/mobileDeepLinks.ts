@@ -1,4 +1,4 @@
-import { type ChatModeParam, isValidChatModeParam } from '@aglit-ai/types';
+import { type ChatModeParam, isValidChatModeParam, parseTeamInvitationUrl } from '@aglit-ai/types';
 
 const AGLIT_DEEP_LINK_PREFIXES = ['aglit-ai://'];
 const PRIMARY_DEEP_LINK_SCHEME = 'aglit-ai';
@@ -42,6 +42,7 @@ const parseNativeAglitUrl = (
 };
 
 export type DeepLinkTarget =
+  | { type: 'invitation'; teamId: string }
   | {
       type: 'session';
       agentId: string;
@@ -81,6 +82,8 @@ export const buildQuickLaunchUrl = (agentId: string, mode: ChatModeParam): strin
 };
 
 export function parseDeepLink(url: string): DeepLinkTarget {
+  const teamId = parseTeamInvitationUrl(url);
+  if (teamId) return { type: 'invitation', teamId };
   try {
     if (!AGLIT_DEEP_LINK_PREFIXES.some(prefix => url.startsWith(prefix))) {
       return null;

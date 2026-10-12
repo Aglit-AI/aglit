@@ -669,20 +669,23 @@ const findStreamByExecutionId = (
   if (!normalizedExecutionId) {
     return null;
   }
+  let latest: LiveStream | null = null;
+  let latestTimestamp = -Infinity;
   for (const stream of streams) {
     const annotations = Array.isArray(stream.annotations) ? stream.annotations : [];
-    if (
-      annotations.some(annotation => {
-        const annotationExecutionId = toIdentifierString(
-          (annotation as (ToolAnnotation & { executionId?: unknown }) | undefined)?.executionId
-        );
-        return annotationExecutionId === normalizedExecutionId;
-      })
-    ) {
-      return stream;
+    for (const annotation of annotations) {
+      const annotationExecutionId = toIdentifierString(
+        (annotation as (ToolAnnotation & { executionId?: unknown }) | undefined)?.executionId
+      );
+      if (annotationExecutionId !== normalizedExecutionId) continue;
+      const timestamp = Number.isFinite(annotation.timestamp) ? annotation.timestamp : 0;
+      if (!latest || timestamp > latestTimestamp) {
+        latest = stream;
+        latestTimestamp = timestamp;
+      }
     }
   }
-  return null;
+  return latest;
 };
 
 const getLatestVisualFrameEntry = (stream?: LiveStream | null): VisualFrame | null => {

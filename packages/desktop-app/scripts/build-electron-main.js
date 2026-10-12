@@ -231,23 +231,21 @@ async function build() {
       'sqlite-storage-worker.cjs'
     );
     fs.mkdirSync(path.dirname(sqliteStorageWorkerOut), { recursive: true });
-    fs.copyFileSync(sqliteStorageWorkerEntry, sqliteStorageWorkerOut);
-    fs.copyFileSync(
-      path.join(path.dirname(sqliteStorageWorkerEntry), 'sqlite-storage-revisions.cjs'),
-      path.join(path.dirname(sqliteStorageWorkerOut), 'sqlite-storage-revisions.cjs')
-    );
-    fs.copyFileSync(
-      path.join(path.dirname(sqliteStorageWorkerEntry), 'sqlite-task-list-index.cjs'),
-      path.join(path.dirname(sqliteStorageWorkerOut), 'sqlite-task-list-index.cjs')
-    );
-    fs.copyFileSync(
-      path.join(path.dirname(sqliteStorageWorkerEntry), 'sqlite-task-discovery-index.cjs'),
-      path.join(path.dirname(sqliteStorageWorkerOut), 'sqlite-task-discovery-index.cjs')
-    );
-    fs.copyFileSync(
-      path.join(path.dirname(sqliteStorageWorkerEntry), 'sqlite-email-routing-index.cjs'),
-      path.join(path.dirname(sqliteStorageWorkerOut), 'sqlite-email-routing-index.cjs')
-    );
+    for (const filename of [
+      'sqlite-storage-worker.cjs',
+      'sqlite-storage-request-scope.cjs',
+      'sqlite-storage-revisions.cjs',
+      'sqlite-task-list-index.cjs',
+      'sqlite-task-discovery-index.cjs',
+      'sqlite-task-capacity-reader.cjs',
+      'sqlite-email-routing-index.cjs',
+      'sqlite-storage-diagnostics.cjs',
+    ]) {
+      fs.copyFileSync(
+        path.join(path.dirname(sqliteStorageWorkerEntry), filename),
+        path.join(path.dirname(sqliteStorageWorkerOut), filename)
+      );
+    }
 
     console.log(`[build-electron-main] Wrote bundled Electron files to ${outDir}`);
   } catch (error) {

@@ -9,7 +9,9 @@ type UnionValue<T, K extends PropertyKey> = T extends unknown
     ? T[K]
     : never
   : never;
-type StepView = { [K in UnionKeys<SequenceStep>]?: UnionValue<SequenceStep, K> } & {
+type StepView = {
+  [K in UnionKeys<SequenceStep>]?: UnionValue<SequenceStep, K>;
+} & {
   action: SequenceStep['action'];
 };
 export type SequenceInput = Omit<P1BrowserRunSequenceInput, 'action'>;
@@ -37,11 +39,43 @@ function object(value: unknown): RecordValue {
 }
 function stateOf(result: CallToolResult): RecordValue {
   return object(
-    object(result.structuredContent).result ??
+    object(result.structuredContent).state ??
+      object(result._meta).browserStateAfter ??
+      object(result.structuredContent).result ??
       object(result._meta).browserState ??
       object(result._meta).result
   );
 }
+/** Establish the existing browser proof stream once per tab, never per intermediate action. */
+export function createBrowserSequenceInvoker(invoke: Invoke, signal?: AbortSignal): Invoke {
+  const streamedTabs = new Set<number>();
+  const checkCancelled = () => {
+    if (signal?.aborted) throw new Error('Browser sequence cancelled');
+  };
+  return async step => {
+    checkCancelled();
+    const tabId = typeof step.tabId === 'number' ? step.tabId : undefined;
+    if (tabId !== undefined && !streamedTabs.has(tabId)) {
+      const initialState = await invoke({
+        action: 'get_state',
+        tabId,
+        captureFrame: true,
+      });
+      if (initialState.isError) return initialState;
+      streamedTabs.add(tabId);
+      if (step.action === 'get_state') return initialState;
+      checkCancelled();
+    }
+    const result = await invoke(step);
+    const openedTab =
+      object(object(result.structuredContent).target).tabId ?? object(result._meta).tabId;
+    if (!result.isError && step.action === 'open_tab' && typeof openedTab === 'number') {
+      streamedTabs.add(openedTab);
+    }
+    return result;
+  };
+}
+
 function fail(message: string): never {
   throw new Error(message);
 }
@@ -128,7 +162,11 @@ export async function runBrowserSequence(
   const now = Date.now();
   for (const [key, scope] of scopes) if (now - scope.touched > 60 * 60_000) scopes.delete(key);
   if (!scopes.has(scopeKey) && scopes.size >= 64) fail('Too many active browser workflow sessions');
-  const scope = scopes.get(scopeKey) ?? { touched: now, tabs: new Map(), runs: new Map() };
+  const scope = scopes.get(scopeKey) ?? {
+    touched: now,
+    tabs: new Map(),
+    runs: new Map(),
+  };
   scopes.set(scopeKey, scope);
   scope.touched = now;
   const hash = createHash('sha256').update(JSON.stringify(input.steps)).digest('hex');
@@ -152,8 +190,37 @@ async function execute(
   let finalState: RecordValue = {};
   let lastResult: CallToolResult | undefined;
   let stateTab: number | undefined;
+  let previewTarget: RecordValue = {};
+  const observeTarget = (result: CallToolResult, tabId: number | undefined): void => {
+    const source = {
+      ...object(result._meta),
+      ...object(object(result.structuredContent).target),
+    };
+    // Never retain another tab's proof or identity after a target switch.
+    if (tabId !== previewTarget.tabId) {
+      previewTarget = tabId ? { tabId } : {};
+      if (stateTab !== tabId) finalState = {};
+    }
+    for (const key of [
+      'windowId',
+      'streamId',
+      'appId',
+      'appIcon',
+      'displayName',
+      'tabName',
+      'url',
+      'title',
+    ]) {
+      if (source[key] !== undefined) previewTarget[key] = source[key];
+    }
+  };
   const read = async (tabId: number): Promise<RecordValue> => {
-    const result = await invoke({ action: 'get_state', tabId, captureFrame: false });
+    const result = await invoke({
+      action: 'get_state',
+      tabId,
+      captureFrame: false,
+    });
+    observeTarget(result, tabId);
     if (result.isError) fail(JSON.stringify(result.content).slice(0, 800));
     stateTab = tabId;
     return stateOf(result);
@@ -184,28 +251,42 @@ async function execute(
       if (Date.now() - started > 90_000)
         fail('Sequence time budget reached; inspect completed steps before continuing');
       if (step.action !== 'open_tab' && !tabId) fail(`Unknown tab_name: ${step.tab_name}`);
+      observeTarget({ content: [] }, tabId);
       let target: RecordValue = {};
       if (step.role && step.name && step.action !== 'wait_for_value') {
         const deadline = Math.min(started + 90_000, Date.now() + (step.timeout_ms ?? 5000));
         for (;;) {
-          finalState = await read(tabId!);
+          if (stateTab !== tabId) finalState = await read(tabId!);
           const element = match(finalState, step, true);
           if (element) {
             target = { elementId: element.id };
             break;
           }
           if (Date.now() >= deadline) fail('Target did not become ready; no action was performed');
+          stateTab = undefined;
           await new Promise(resolve => setTimeout(resolve, 200));
         }
       } else if (step.selector) target = { selector: step.selector };
-      const args: RecordValue = { tabId, ...target, skipPostActionPreview: true };
+      const args: RecordValue = {
+        tabId,
+        ...target,
+        skipPostActionPreview: true,
+      };
       switch (step.action) {
         case 'open_tab':
-          Object.assign(args, { action: 'open_tab', url: step.url, openInBackground: true });
+          Object.assign(args, {
+            action: 'open_tab',
+            url: step.url,
+            openInBackground: true,
+          });
           delete args.tabId;
           break;
         case 'fill':
-          Object.assign(args, { action: 'type_text', text: step.text, clear_before_type: true });
+          Object.assign(args, {
+            action: 'type_text',
+            text: step.text,
+            clear_before_type: true,
+          });
           break;
         case 'select':
           Object.assign(args, { action: 'select_option', value: step.value });
@@ -224,8 +305,10 @@ async function execute(
         default:
           Object.assign(args, { action: 'get_state', captureFrame: false });
       }
-      if (['open_tab', 'fill', 'select', 'click', 'press_key'].includes(step.action)) stateTab = undefined;
+      if (['open_tab', 'fill', 'select', 'click', 'press_key'].includes(step.action))
+        stateTab = undefined;
       lastResult = await invoke(args);
+      observeTarget(lastResult, tabId);
       if (lastResult.isError) fail(JSON.stringify(lastResult.content).slice(0, 800));
       const data = object(lastResult.structuredContent);
       const meta = object(lastResult._meta);
@@ -234,8 +317,14 @@ async function execute(
         tabId = Number(candidate);
         if (!Number.isSafeInteger(tabId) || tabId! <= 0)
           fail('Open succeeded but no tab handle returned; inspect list_tabs before opening again');
+        observeTarget(lastResult, tabId);
         if (step.save_tab_as) scope.tabs.set(step.save_tab_as, tabId!);
       } else if (step.save_tab_as) scope.tabs.set(step.save_tab_as, tabId!);
+      const returnedState = stateOf(lastResult);
+      if (Array.isArray(returnedState.elements)) {
+        finalState = returnedState;
+        stateTab = tabId;
+      }
       const expectedText = step.action === 'wait_for_text' ? step.text : step.expect_text;
       const expectedValue =
         step.action === 'wait_for_value'
@@ -244,7 +333,7 @@ async function execute(
       if (expectedText !== undefined || expectedValue !== undefined) {
         const deadline = Math.min(started + 90_000, Date.now() + (step.timeout_ms ?? 5000));
         for (;;) {
-          finalState = await read(tabId!);
+          if (stateTab !== tabId) finalState = await read(tabId!);
           const textOK =
             expectedText === undefined ||
             String(finalState.visibleText ?? '').includes(expectedText);
@@ -257,6 +346,7 @@ async function execute(
                 ? `Expected field value ${JSON.stringify(expectedValue)}, observed ${JSON.stringify(match(finalState, step, true)?.value)}. No submission followed. If the page applies a known input mask, provide its observed formatted value as expect_value; the action was not repeated.`
                 : `Timed out waiting for visible text ${JSON.stringify(expectedText)}; latest state returned. No action was repeated.`
             );
+          stateTab = undefined;
           await new Promise(resolve => setTimeout(resolve, 200));
         }
       } else if (step.action === 'get_state') {
@@ -264,23 +354,42 @@ async function execute(
         stateTab = tabId;
       }
       const screenshotData = object(data.result);
-      const screenshotPath = screenshotData.localScreenshotPath ?? data.localScreenshotPath ?? meta.localScreenshotPath;
-      const screenshotUri = data.imageAssetUri ?? screenshotData.imageAssetUri ?? meta.imageAssetUri;
-      if (step.action === 'screenshot' && (typeof screenshotPath !== 'string' || typeof screenshotUri !== 'string'))
-        fail('Screenshot completed without a local proof path and asset URI; inspect this step before continuing');
+      const screenshotPath =
+        screenshotData.localScreenshotPath ?? data.localScreenshotPath ?? meta.localScreenshotPath;
+      const screenshotUri =
+        data.imageAssetUri ?? screenshotData.imageAssetUri ?? meta.imageAssetUri;
+      if (
+        step.action === 'screenshot' &&
+        (typeof screenshotPath !== 'string' || typeof screenshotUri !== 'string')
+      )
+        fail(
+          'Screenshot completed without a local proof path and asset URI; inspect this step before continuing'
+        );
       outcomes.push({
         index,
         action: step.action,
         tab_id: tabId,
         duration_ms: Date.now() - stepStarted,
         ...(step.action === 'screenshot'
-          ? { proof: { assetUri: screenshotUri }, localScreenshotPath: screenshotPath,
+          ? {
+              proof: { assetUri: screenshotUri },
+              localScreenshotPath: screenshotPath,
               observedState: {
-                url: finalState.url ?? '', title: finalState.title ?? '',
+                url: finalState.url ?? '',
+                title: finalState.title ?? '',
                 visibleText: String(finalState.visibleText ?? '').slice(0, 6000),
-                fields: (finalState.elements ?? []).filter((element: RecordValue) => typeof element.value === 'string' && !element.sensitive)
-                  .map((element: RecordValue) => ({ role: element.role, name: element.name, value: element.value })),
-              } }
+                fields: (finalState.elements ?? [])
+                  .filter(
+                    (element: RecordValue) =>
+                      typeof element.value === 'string' && !element.sensitive
+                  )
+                  .map((element: RecordValue) => ({
+                    role: element.role,
+                    name: element.name,
+                    value: element.value,
+                  })),
+              },
+            }
           : {}),
       });
     } catch (error) {
@@ -291,20 +400,28 @@ async function execute(
         duration_ms: Date.now() - stepStarted,
         error: error instanceof Error ? error.message : String(error),
       });
-      return result(false, outcomes, finalState, Date.now() - started, input.sequence_id);
+      return result(
+        false,
+        outcomes,
+        finalState,
+        Date.now() - started,
+        input.sequence_id,
+        previewTarget
+      );
     }
   }
-  return result(true, outcomes, finalState, Date.now() - started, input.sequence_id);
+  return result(true, outcomes, finalState, Date.now() - started, input.sequence_id, previewTarget);
 }
 function result(
   success: boolean,
   steps: RecordValue[],
   state: RecordValue,
   duration: number,
-  id: string
+  id: string,
+  target: RecordValue
 ): CallToolResult {
-  const finalScreenshot: RecordValue = success && steps[steps.length - 1]?.action === 'screenshot'
-    ? steps[steps.length - 1] : {};
+  const finalScreenshot: RecordValue =
+    success && steps[steps.length - 1]?.action === 'screenshot' ? steps[steps.length - 1] : {};
   const assetUri = object(finalScreenshot.proof).assetUri;
   const localScreenshotPath = finalScreenshot.localScreenshotPath;
   const data = {
@@ -315,6 +432,7 @@ function result(
     sequence_id: id,
     duration_ms: duration,
     steps,
+    target,
     state,
     ...(!success
       ? {
@@ -327,6 +445,11 @@ function result(
     content: [{ type: 'text', text: JSON.stringify(data) }],
     isError: !success,
     structuredContent: data,
-    _meta: { action: 'run_sequence', result: data },
+    _meta: {
+      ...target,
+      action: 'run_sequence',
+      previewKind: 'live_stream',
+      result: data,
+    },
   };
 }

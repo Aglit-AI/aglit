@@ -10,7 +10,7 @@ import {
   type CustomerHostPrincipal,
 } from '../api/src/services/user/customer-host-session-service';
 import { readCustomerHostOwner } from '../api/src/services/user/customer-host-owner';
-import { readNativePhysicalHost } from '../api/src/services/user/local-host-hardware';
+import { readNativePhysicalHost, readNativePhysicalHostBinding } from '../api/src/services/user/local-host-hardware';
 import { LocalHostTargetError } from '../api/src/standalone/local-host-shell-target';
 import { createLocalHostWindowControl } from '../api/src/standalone/local-host-shell-window-control';
 import {
@@ -19,6 +19,7 @@ import {
 } from '../api/src/services/chat/session-lifecycle-state-service';
 import { wasSessionUserCancelled } from '../api/src/services/chat/chat-orchestrator-service';
 import { createCustomerHostSessionRouter } from '../api/src/routers/customer-host-session-router';
+import type { LocalModelAccountView } from '../api/src/routers/local-model-accounts-router';
 import {
   CUSTOMER_HOST_PROFILE_NAME,
   assertFreshCustomerProfileEnvironment,
@@ -63,6 +64,7 @@ export function mountCustomerHostSession(deps: {
   chats: ChatHistoryService;
   tasks: TaskService;
   origin: string;
+  accounts?: (ownerId: string) => LocalModelAccountView[];
 }) {
   assertCustomerRuntime();
   const originUrl = new URL(deps.origin);
@@ -92,6 +94,7 @@ export function mountCustomerHostSession(deps: {
     .digest('hex');
   let archive: { signature: string; hash: Promise<string> } | undefined;
   let physicalHost: ReturnType<typeof readNativePhysicalHost> | undefined;
+  let physicalBinding: ReturnType<typeof readNativePhysicalHostBinding> | undefined;
   const readHost = () => (physicalHost ??= readNativePhysicalHost());
   const windows = new Map<
     number,
@@ -99,6 +102,7 @@ export function mountCustomerHostSession(deps: {
   >();
   const metadataRoute =
     RUNTIME_API_ROUTE_DEFS[RuntimeApiEndpoint.GET_LOCAL_HOST_SHELL_METADATA].openApiPath;
+  const accountsRoute = RUNTIME_API_ROUTE_DEFS[RuntimeApiEndpoint.LIST_LOCAL_MODEL_ACCOUNTS].openApiPath;
   ipcMain.handle('customer-local-host-api', async (event, request: unknown) => {
     const owned = windows.get(event.sender.id);
     if (
@@ -115,11 +119,16 @@ export function mountCustomerHostSession(deps: {
     if (
       Object.keys(fields).sort().join(',') !== 'method,path' ||
       fields.method !== 'GET' ||
-      ![metadataRoute, '/oauth/user'].includes(fields.path as string)
+      ![metadataRoute, '/oauth/user', ...(deps.accounts ? [accountsRoute] : [])].includes(fields.path as string)
     )
       throw new Error('Read-only customer setup request required');
     await owned.authorize();
     const owner = await readCustomerHostOwner(deps.storage, owned.principal);
+    if (fields.path === accountsRoute && deps.accounts) {
+      const accounts = deps.accounts(owner.user.id);
+      await owned.authorize();
+      return { owner: { id: owner.user.id, email: owner.user.email.toLowerCase() }, accounts };
+    }
     const metadata: RuntimeApi.LocalHostShellMetadata = {
       surface: 'isolated-local-host',
       host: await readHost(),
@@ -138,7 +147,7 @@ export function mountCustomerHostSession(deps: {
   const service = new CustomerHostSessionService({
     binding: async () => {
       assertCustomerRuntime();
-      const host = await readHost();
+      await readHost();
       const archivePath = path.join(process.resourcesPath, 'app.asar');
       const stat = await nativeFs.promises.stat(archivePath);
       const signature = [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
@@ -162,11 +171,7 @@ export function mountCustomerHostSession(deps: {
       if ([after.dev, after.ino, after.size, after.mtimeMs, after.ctimeMs].join(':') !== signature)
         throw new LocalHostTargetError(403, 'installed_archive_changed_restart_required');
       return {
-        hostBinding:
-          'customer-mac:' +
-          createHash('sha256')
-            .update(app.getPath('userData') + ':' + host.hardwareModel)
-            .digest('hex'),
+        hostBinding: await (physicalBinding ??= readNativePhysicalHostBinding(app.getPath('userData'))),
         buildSha256,
         configSha256,
       };

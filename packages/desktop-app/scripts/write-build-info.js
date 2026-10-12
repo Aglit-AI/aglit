@@ -25,9 +25,13 @@ const supervisorRuntimeFiles = [
   'electron/skills/employee-email-setup/SKILL.md',
   // FileStorageManager starts this worker separately from the bundled controller.
   'api/src/services/core/sqlite-storage-worker.cjs',
+  'api/src/services/core/sqlite-storage-request-scope.cjs',
   'api/src/services/core/sqlite-task-list-index.cjs',
   'api/src/services/core/sqlite-task-discovery-index.cjs',
   'api/src/services/core/sqlite-storage-revisions.cjs',
+  'api/src/services/core/sqlite-task-capacity-reader.cjs',
+  'api/src/services/core/sqlite-email-routing-index.cjs',
+  'api/src/services/core/sqlite-storage-diagnostics.cjs',
 ];
 const publisherRuntimeFiles = [
   'electron/persistent-desktop-publisher.html',
