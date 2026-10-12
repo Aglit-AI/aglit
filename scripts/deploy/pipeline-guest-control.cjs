@@ -116,7 +116,28 @@ async function control(input) {
       if(!task||task.status!=='active'||task.isSystemTask!==true||task.systemTaskKey!==key||!Array.isArray(task.trigger)||task.trigger.length||task.chatTarget?.deviceId!==input.deviceId)throw Error('Pipeline cleanup task is paused, changed or outside this device');
       const graph=task.sequence,node=graph?.tool,cfg=node?.config,args=cfg?.arguments;
       if(!graph||Object.keys(graph).some(k=>k!=='tool')||node?.id!=='pipeline-device-cleanup'||node.type!=='call-tool'||cfg?.toolId!=='p1_chat'||cfg.agentId!=='root-agent'||Object.keys(cfg).some(k=>!['toolId','agentId','arguments','metadata'].includes(k))||!args||Object.keys(args).some(k=>!['action','message','create_session_id'].includes(k))||args.action!=='send_message'||args.message!==objective||args.create_session_id!=='{{workflow.sessionId}}'||cfg.metadata?.taskExecution?.autoApproveTools!==false||Object.keys(cfg.metadata).some(k=>k!=='taskExecution')||Object.keys(cfg.metadata.taskExecution).some(k=>k!=='autoApproveTools'))throw Error('Pipeline cleanup task no longer matches the guarded workflow');
-      if(['pending','queued','running','starting','waiting','paused'].includes(task.latestRunStatus)||task.latestRunId&&!task.latestRunStatus)throw Error('Existing cleanup run is busy, paused or unconfirmed');
+      if(task.latestRunStatus==='paused')throw Error('Existing cleanup run is paused; preserve it');
+      // Reuse a verified Pipeline-owned in-flight run instead of launching a duplicate.
+      const entries=fs.readdirSync(root);if(entries.length>100)throw Error('Maintenance receipt lookup is incomplete');
+      const priorRuns=[];
+      for(const name of entries.filter(n=>/^[A-Za-z0-9._-]{1,128}\.json$/.test(n)&&n!==input.jobId+'.json')){
+        const filename=path.join(root,name),stat=fs.lstatSync(filename);if(!stat.isFile()||stat.isSymbolicLink()||stat.size>65536)continue;
+        const prior=JSON.parse(fs.readFileSync(filename,'utf8')),receipt=prior.receipt;
+        if(prior.deviceId===input.deviceId&&name===prior.jobId+'.json'&&receipt?.deviceId===input.deviceId&&receipt.state==='requested'&&receipt.minimumFreeBytes===50e9&&receipt.taskId===task.id&&/^[A-Za-z0-9._-]{1,128}$/.test(receipt.runId)&&Number.isSafeInteger(receipt.requestedAt))priorRuns.push({jobId:prior.jobId,receipt});
+      }
+      priorRuns.sort((a,b)=>b.receipt.requestedAt-a.receipt.requestedAt);
+      for(const prior of priorRuns.slice(0,3)){
+        if(task.latestRunId&&task.latestRunId!==prior.receipt.runId)continue;
+        const value=await tool({action:'get_run',taskId:task.id,runId:prior.receipt.runId});
+        if(value.taskId!==task.id||value.run?.id!==prior.receipt.runId||value.run.taskId!==task.id)throw Error('Existing cleanup run binding changed');
+        if(value.run.status==='paused')throw Error('Existing cleanup run is paused; preserve it');
+        if(value.run.status==='running'&&value.durable_state?.status==='running'&&value.activity?.provider_owner_present===true){
+          const metrics=await computerMetrics();const receipt={...prior.receipt,requestedAt:Date.now(),diskFreeBytesBefore:metrics.diskFreeBytes};
+          writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,reusedFromJobId:prior.jobId,receipt});return receipt;
+        }
+        if(!['completed','succeeded','failed','cancelled','canceled'].includes(value.run.status))throw Error('Existing cleanup owner is unconfirmed; preserve it');
+      }
+      if(['pending','queued','running','starting','waiting'].includes(task.latestRunStatus)||task.latestRunId&&!task.latestRunStatus)throw Error('Existing cleanup run is busy or unconfirmed');
       const metrics=await computerMetrics();
       writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,phase:'requesting',requestedAt:Date.now()});
       const launched=await tool({action:'run',taskId:task.id,triggerSource:'manual'});
