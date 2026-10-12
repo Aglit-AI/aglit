@@ -18,6 +18,8 @@ function browser() {
   async function refresh(){
     const expanded=new Set(Array.from(document.querySelectorAll<HTMLDetailsElement>('details[data-panel][open]')).map(d=>d.dataset.panel));
     const selectedSha=(sourceRoot.querySelector('select') as HTMLSelectElement|null)?.value;
+    const selections=new Map(Array.from(document.querySelectorAll<HTMLSelectElement>('#flows select[aria-label]')).map(s=>[s.getAttribute('aria-label')!,s.value]));
+    const restoreSelection=(s:HTMLSelectElement)=>{const value=selections.get(s.getAttribute('aria-label')!);if(value!==undefined&&Array.from(s.options).some(o=>o.value===value))s.value=value;};
     const data=await api('snapshot') as Snapshot;
     const source=await api('commits').catch(()=>null) as {headSha:string;commits:{sha:string;message:string;url?:string}[]}|null;
     const root=document.querySelector('#flows')!;root.replaceChildren();sourceRoot.replaceChildren();
@@ -55,9 +57,10 @@ function browser() {
             if(channel==='canary'){const build=button('Build selected revision',async()=>command({action:'build',sha:select.value}));build.disabled=!source?.commits.length;build.className='primary';append(sourceRoot,build);}
 
             const teamPanel=element('details',undefined,'team-panel') as HTMLDetailsElement;teamPanel.dataset.panel=flow.id+'-'+channel+'-team';teamPanel.open=expanded.has(teamPanel.dataset.panel);const teamSummary=element('summary');append(teamSummary,element('strong',team.name),element('span',team.devices.length+' devices','status'));append(teamPanel,teamSummary);append(card,teamPanel);const teamBody=element('div',undefined,'team-body');append(teamPanel,teamBody);
-            const target=deviceSelector(team.devices,channel+' deployment target');append(teamBody,target);
+            const target=deviceSelector(team.devices,channel+' deployment target');restoreSelection(target);append(teamBody,target);
             const candidate=document.createElement('select');candidate.setAttribute('aria-label',channel+' release candidate');
             for(const release of releases){const option=element('option',release.sha?.slice(0,12)||release.id) as HTMLOptionElement;option.value=release.id;append(candidate,option);}
+            restoreSelection(candidate);
             const deploy=button(channel==='canary'?'Deploy':'Promote',async()=>{if(channel==='canary'||confirm('Promote this exact candidate to Demo Team?'))await command({action:channel==='canary'?'canary':'promote',releaseId:candidate.value,...(target.value?{deviceId:target.value}:{})});});
             const updateDeploy=()=>{deploy.disabled=!candidate.value||!policy.deployEnabled||channel==='production'&&!data.jobs.some(j=>j.action==='canary'&&j.releaseId===candidate.value&&j.state==='succeeded'&&!data.jobs.some(r=>r.action==='permission-reset'&&r.createdAt>=j.createdAt&&r.deviceIds.some(id=>data.teams.find(t=>t.channel==='canary')!.devices.some(d=>d.deviceId===id)))&&data.jobs.some(s=>s.action==='sanity'&&s.channel==='canary'&&s.state==='succeeded'&&s.createdAt>=j.updatedAt));};candidate.addEventListener('change',updateDeploy);updateDeploy();const controls=element('div',undefined,'deploy-controls');append(controls,candidate,deploy);append(teamBody,controls);
             for(const device of team.devices){const inv=data.inventory.find(i=>i.deviceId===device.deviceId);const observation=data.observations?.find(o=>o.deviceId===device.deviceId);const hasInventory=inv&&inv.observedAt!==null;const known=hasInventory&&Date.now()-inv.observedAt<120000&&(!observation||observation.status==='available');const d=element('div',undefined,'device');const title=element('div');const status=known?inv.liveRuntimeCount+(inv.liveRuntimeCount===1?' runtime':' runtimes'):observation?.status==='not-configured'?'Collector not configured':observation?.status==='unavailable'?'Inventory unavailable':hasInventory?'Inventory stale':'Not observed';append(title,element('strong',device.name),element('span',status,'status'));append(d,title,element('small',(device.platform==='mac'?'macOS':'Windows')+' · '+device.host));append(teamBody,d);
@@ -120,12 +123,14 @@ function browser() {
           const devices=data.teams.find(t=>t.channel===channel)!.devices;
           const cleanupTarget=document.createElement('select');cleanupTarget.setAttribute('aria-label',stageLabel+' cleanup device');
           for(const device of devices){const option=element('option',device.name) as HTMLOptionElement;option.value=device.deviceId;append(cleanupTarget,option);}
+          restoreSelection(cleanupTarget);
           const cleanupRun=button('Run',async()=>command({action:'maintenance',channel,deviceId:cleanupTarget.value}));
           const cleanup=addRow('Device cleanup','Reclaim verified obsolete installs and worktrees · Keep active work and rollback revisions · Target 50 GB free',cleanupRun);append(cleanup,cleanupTarget);
           const updateCleanup=()=>{cleanup.querySelectorAll('.cleanup-request').forEach(n=>n.remove());const job=data.jobs.find(j=>j.action==='maintenance'&&j.deviceIds.includes(cleanupTarget.value));if(!job)return;const receipt=job.maintenance?.[cleanupTarget.value];append(cleanup,element('p',receipt?'Task requested · '+new Date(receipt.requestedAt).toLocaleString()+' · Completion and reclaimed space require device readback.':'Request '+job.state+(job.error?' · '+job.error:''),'cleanup-request'));if(receipt)append(cleanup,element('p','Task '+receipt.taskId+' · Run '+receipt.runId,'cleanup-request mono'));};cleanupTarget.addEventListener('change',updateCleanup);updateCleanup();
         }
 
         const releaseSelect=document.createElement('select');releaseSelect.className='workflow-release';releaseSelect.setAttribute('aria-label',stageLabel+' workflow release');for(const release of releases){const option=document.createElement('option');option.value=release.id;option.textContent=release.sha?.slice(0,12)||release.id;append(releaseSelect,option);}
+        restoreSelection(releaseSelect);
         if(policy.steps.some(step=>step.type==='manual-qa')){const releaseRow=element('div',undefined,'workflow-row');append(releaseRow,element('strong','Release for QA'),releaseSelect);append(workflows,releaseRow);}
         for(const step of policy.steps){
           if(step.type==='not-before'){const check=button('Run',async()=>{await refresh();message.textContent=Date.now()<step.notBefore?'Waiting until '+new Date(step.notBefore).toLocaleString():'Release window is open';});addRow(step.label,(Date.now()<step.notBefore?'Waiting until ':'Satisfied · ')+new Date(step.notBefore).toLocaleString(),check);}
