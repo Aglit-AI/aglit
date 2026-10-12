@@ -7,12 +7,14 @@ Managed rollout consumes the same standard release archive used for customer dis
 
 Both VMs passed installed identity/source/native readiness, connected Chrome 1.2.67.144 with User Scripts, real model response and local OS command, advancing Console video and visibly effective clicks/typing after viewer reconnect. Joe also passed a guest reboot with automatic login and Limited interactive app/signer startup. Historical failed attempts below remain failed; their in-place recovery and subsequent acceptance are recorded separately.
 
-The public web entry is `/download`. It reads authenticated customer-release
-metadata and `customer-installer.json` through `/api/users/me/desktop/customer-releases/mac`.
-The download button appears only when the customer manifest matches the release
-version, exact DMG name, byte size and content type. Old desktop installers and
-managed runtime payloads without this manifest remain unavailable on this page.
-Authentication failures offer the existing sign-in flow with a return to download.
+The public web entry is `/download`. The deployed reviewed base still reads the
+owner-authenticated customer-release route and may require sign-in. The current
+candidate replaces that boundary with explicit metadata-free public GET routes:
+`/api/downloads/customer/mac` and its admitted version/asset subroute. Only the
+validated current customer manifest and matching DMG are exposed; managed archives,
+ZIPs and arbitrary storage keys remain excluded. The download page no longer asks
+for login. Homepage actions are exactly **Download** and **Console**. These source
+changes are not evidence of public deployment or available installer bytes.
 
 ## Customer VM implementation candidate — October 12, 2026
 
@@ -22,6 +24,14 @@ and a revocable private model transport. The guest checks canonical owner/task a
 provider credentials remain in the host vault. The installed host app offers **Open my
 devices**, opening its normal signed-in device selector. Screen Sharing is never an
 installer prerequisite or side effect. Physical-host execution remains disabled.
+
+Apple signing recovery on Agle used the existing dedicated signing keychain and
+its private key label `Aglit AI`, as documented in the managed macOS signing-keychain
+utility. Unlock both the login and dedicated keychains and authorize Apple's signing
+tools for that specific private key. A forced Developer ID helper signature with
+hardened runtime and timestamp passed. Passwords stayed in memory and were supplied
+to `security` through stdin; no credential was exported or added to release inputs.
+This probe does not establish complete app signing or notarization.
 
 This candidate has not passed fresh-owner download/install/model/computer-action
 acceptance or produced the requested end-to-end video. Native macOS setup, guest account
