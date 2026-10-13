@@ -403,6 +403,19 @@ function Install-ManagedChromeFileUrlPolicy {
       $settings[$id] = $record
     }
 
+    # Exact native transport policy must override an existing wildcard block.
+    $codexId = 'hehggadaopoacecdllhhajmbjkdcmajg'
+    $codexRecord = @{}
+    if ($settings.ContainsKey($codexId) -and $null -ne $settings[$codexId]) {
+      if ($settings[$codexId] -is [System.Collections.IDictionary]) {
+        foreach ($key in $settings[$codexId].Keys) { $codexRecord[$key] = $settings[$codexId][$key] }
+      } else {
+        foreach ($property in $settings[$codexId].PSObject.Properties) { $codexRecord[$property.Name] = $property.Value }
+      }
+    }
+    $codexRecord['installation_mode'] = 'force_installed'
+    $codexRecord['update_url'] = 'https://clients2.google.com/service/update2/crx'
+    $settings[$codexId] = $codexRecord
     Set-ItemProperty -Path $policyPath -Name ExtensionSettings -Type String -Value ($settings | ConvertTo-Json -Depth 20 -Compress)
     Write-Output ("Installed Chrome file URL policy for extension ids: {0}" -f (($ids.GetEnumerator() | Sort-Object) -join ', '))
   } -MaxAttempts 3 | Out-Null
