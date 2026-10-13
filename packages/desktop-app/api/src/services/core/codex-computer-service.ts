@@ -7,6 +7,7 @@ import { PathManager } from '../../utils/path-manager';
 import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import type { NativeRecord } from './browser/codex-browser-extension-service';
 import { prepareCodexBrowserAuthRelay } from './browser/codex-browser-auth-relay';
+import { prepareCodexSkyDiagnostics } from './desktop/codex-sky-diagnostics';
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type Runtime = {
@@ -247,7 +248,8 @@ export class CodexComputerService {
         throw new Error('Native browser device authentication is unavailable; verify the managed signed proxy.');
       }
     }
-    if (relayBaseUrl) {
+    const skyDiagnostics = !this.browserOnly && process.env.AGLIT_NATIVE_CONTROL_DIAGNOSTICS === '1';
+    if (relayBaseUrl || skyDiagnostics) {
       const plugins = path.join(home, '.tmp/plugins');
       try {
         if (fs.lstatSync(plugins).isSymbolicLink()) {
@@ -263,7 +265,7 @@ export class CodexComputerService {
     }
     for (const relative of ['.tmp/plugins', '.tmp/bundled-marketplaces/openai-bundled',
       'plugins/cache/openai-bundled/computer-use', 'plugins/cache/openai-bundled/unified-computer-use']) {
-      if (relayBaseUrl && relative === '.tmp/plugins') continue;
+      if ((relayBaseUrl || skyDiagnostics) && relative === '.tmp/plugins') continue;
       const from = path.join(source, relative), to = path.join(home, relative);
       if (!fs.existsSync(from)) continue;
       fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
@@ -273,7 +275,8 @@ export class CodexComputerService {
     const browserRelay = relayBaseUrl
       ? prepareCodexBrowserAuthRelay({ source, home, affinityId: `nb1_${Date.now()}_${randomUUID()}`, proxyBaseUrl: relayBaseUrl })
       : undefined;
-    const pluginConfig = browserRelay?.config ?? '[plugins."unified-computer-use@openai-bundled"]\nenabled=true\n';
+    const preparedPlugin = browserRelay ?? (skyDiagnostics ? prepareCodexSkyDiagnostics(source, home) : undefined);
+    const pluginConfig = preparedPlugin?.config ?? '[plugins."unified-computer-use@openai-bundled"]\nenabled=true\n';
     fs.writeFileSync(path.join(home, 'config.toml'),
       `approval_policy="on-request"\nsandbox_mode="read-only"\n[marketplaces.openai-bundled]\nsource_type="local"\nsource=${quoted}\n${pluginConfig}`, { mode: 0o600 });
     const cli = PathManager.getCodexCliPath();
@@ -290,6 +293,16 @@ export class CodexComputerService {
       // Never emit native configuration, page content, paths, request IDs or credentials.
       if (process.env.AGLIT_NATIVE_CONTROL_DIAGNOSTICS !== '1') return;
       const text = data.toString();
+      for (const match of text.matchAll(/\[NativeSkyStartupDiagnostic\]\s*(\{[^\r\n]*\})/g)) {
+        try {
+          const fields = JSON.parse(match[1]);
+          const keys = ['senderUnauthenticated', 'versionMismatch', 'pipeMissing', 'permissionDenied',
+            'pipeClosed', 'timedOut', 'bootstrapPortFailure', 'homeMatchesOsUser', 'nestedCausePresent'];
+          if (Object.keys(fields).length === keys.length && keys.every(key => typeof fields[key] === 'boolean')) {
+            this.diagnostic(runtime, 'native-sky-startup', fields);
+          }
+        } catch { /* Never forward unvalidated native stderr. */ }
+      }
       const indicators = { sqliteError: /sqlite.*(?:error|failed)|(?:error|failed).*sqlite/i.test(text),
         unauthorized: /401 Unauthorized/.test(text),
         pluginStartupFailure: /(?:plugin|mcp).*(?:error|failed)/i.test(text) };
@@ -311,12 +324,12 @@ export class CodexComputerService {
       await this.request(runtime, 'initialize', { clientInfo: { name: 'aglit_codex_computer', version: '1' },
         capabilities: { experimentalApi: true, mcpServerOpenaiFormElicitation: true } });
       this.send(runtime, { method: 'initialized', params: {} });
-      if (browserRelay) {
-        runtime.browserAuthDeadline = Date.now() + 24 * 60 * 60_000 - 60_000;
+      if (preparedPlugin) {
+        if (browserRelay) runtime.browserAuthDeadline = Date.now() + 24 * 60 * 60_000 - 60_000;
         // Native installation materializes this owned plugin into this isolated
         // CODEX_HOME. Marketplace configuration alone does not load MCP tools.
         const installed = await this.request(runtime, 'plugin/install', {
-          marketplacePath: browserRelay.marketplacePath, pluginName: 'unified-computer-use' });
+          marketplacePath: preparedPlugin.marketplacePath, pluginName: 'unified-computer-use' });
         if (!Array.isArray(installed.appsNeedingAuth) || installed.appsNeedingAuth.length !== 0) {
           throw new Error('Native browser adapter unexpectedly requires additional app authentication.');
         }
