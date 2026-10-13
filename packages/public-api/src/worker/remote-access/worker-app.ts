@@ -1467,46 +1467,6 @@ const mergeUniqueDevicesById = <T extends DeviceRegistration>(devices: readonly 
   return orderDevicesByHealthAndRecency(Array.from(byDeviceId.values()));
 };
 
-const listAvailablePublishedWorkspaceDevices = async (
-  env: RemoteChatEnv,
-  workspaceId: string | null | undefined,
-  authorizedDeviceIds?: readonly string[]
-): Promise<DeviceRegistration[]> => {
-  const devices: DeviceRegistration[] = [];
-  const reference = await loadPublishedWorkspaceReferenceById(env, workspaceId);
-  if (reference?.scopeType && reference.scopeId) {
-    const indexedDevices = await loadIndexedScopeDevices(
-      env,
-      reference.scopeType,
-      reference.scopeId
-    );
-    if (indexedDevices) {
-      devices.push(
-        ...indexedDevices
-          .map(device => scopedRemoteDeviceToDeviceRegistration(device))
-          .filter((device): device is DeviceRegistration => Boolean(device))
-      );
-    }
-  }
-
-  // Always merge global shared devices as a fallback pool for published workspaces.
-  // This keeps stable demo hardware available even when a workspace also has scoped
-  // devices such as VMs, while deduping by deviceId below prevents duplicate rows.
-  const indexedGlobals = await loadIndexedGlobalDevices(env);
-  if (indexedGlobals) {
-    devices.push(
-      ...indexedGlobals
-        .map(device => scopedRemoteDeviceToDeviceRegistration(device))
-        .filter((device): device is DeviceRegistration => Boolean(device))
-    );
-  }
-
-  const merged = mergeUniqueDevicesById(devices);
-  return authorizedDeviceIds === undefined ? merged : merged.filter(device =>
-    authorizedDeviceIds.some(id => remoteDeviceIdsMatch(id, device.deviceId))
-  );
-};
-
 // Cloudflare returns 530 when the stable device alias temporarily resolves to an
 // unavailable quick-tunnel origin. Treat it like the other transport failures:
 // retry once through freshly resolved device registration before reporting the
@@ -3069,13 +3029,26 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       if (!workspaceId && deviceId) workspaceId = MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId.toLowerCase())?.workspaces?.[0]?.workspaceId ||
         records.get(deviceId)?.managedWorkspaces?.[0]?.workspaceId || null;
       if (workspaceIds.some(id => id !== workspaceId)) return c.json({ error: 'invalid_workspace_scope' }, 400);
+      // Only bootstrap/auth responses consume the full picker. Device-scoped
+      // data requests still authorize their live target, but must not hydrate
+      // and reauthorize every other device on each poll or stream connection.
+      const needsDeviceCatalog = inputs.isDocument || inputs.isAuth || !deviceId;
       let visible: DeviceRegistration[] = [];
       if (workspaceId) {
         const reference = await loadPublishedWorkspaceReferenceById(env, workspaceId);
         if (!reference) return c.json({ error: 'device_forbidden' }, 403);
         const scoped = reference.scopeType && reference.scopeId ? await loadIndexedScopeDevices(env, reference.scopeType, reference.scopeId) : [];
-        const candidates = await listAvailablePublishedWorkspaceDevices(env, workspaceId);
-        for (const candidate of candidates) if (await authorizeDevice(candidate.deviceId)) visible.push(devices.get(candidate.deviceId)!);
+        if (needsDeviceCatalog) {
+          const indexedGlobals = await loadIndexedGlobalDevices(env);
+          // Reuse the scoped snapshot already read for the membership check.
+          const candidates = mergeUniqueDevicesById([...(scoped ?? []), ...(indexedGlobals ?? [])]
+            .map(scopedRemoteDeviceToDeviceRegistration)
+            .filter((device): device is DeviceRegistration => Boolean(device)));
+          for (const candidate of candidates) if (await authorizeDevice(candidate.deviceId)) visible.push(devices.get(candidate.deviceId)!);
+        } else {
+          const target = devices.get(deviceId!);
+          if (target) visible.push(target);
+        }
         const belongs = (id: string) => MANAGED_DEVICE_REGISTRY_BY_ID.get(id.toLowerCase())?.workspaces?.some(w => w.workspaceId === workspaceId) ||
           records.get(id)?.managedWorkspaces?.some(w => w.workspaceId === workspaceId) || scoped?.some(device => remoteDeviceIdsMatch(device.deviceId, id));
         const memberships = await listCompanyMembershipsForUser(env, userId);
@@ -3083,7 +3056,9 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         visible = visible.filter(device => belongs(device.deviceId));
         if ((deviceId && !belongs(deviceId)) || (!member && !visible.length)) return c.json({ error: 'device_forbidden' }, 403);
       } else {
-        for (const candidate of owned?.devices ?? []) if (await authorizeDevice(candidate.deviceId)) visible.push(devices.get(candidate.deviceId)!);
+        if (needsDeviceCatalog) {
+          for (const candidate of owned?.devices ?? []) if (await authorizeDevice(candidate.deviceId)) visible.push(devices.get(candidate.deviceId)!);
+        }
       }
       if (deviceId && !visible.some(device => remoteDeviceIdsMatch(device.deviceId, deviceId))) visible.unshift(devices.get(deviceId)!);
       visible = orderDevicesByHealthAndRecency(visible);
