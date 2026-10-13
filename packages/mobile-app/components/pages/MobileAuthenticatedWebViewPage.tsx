@@ -1,7 +1,6 @@
 import { type RefObject, useEffect, useRef, useState } from 'react';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 import {
-  ActivityIndicator,
   AppState,
   Keyboard,
   KeyboardAvoidingView,
@@ -46,7 +45,6 @@ type MobileAuthenticatedWebViewPageProps = {
   webViewRef: RefObject<WebView | null>;
   bridgeScript: string;
   reloadKey: number;
-  loadingLabel: string;
   loadingError?: string | null;
   noEmployees?: boolean;
   onRetry: () => void;
@@ -67,7 +65,6 @@ export function MobileAuthenticatedWebViewPage({
   webViewRef,
   bridgeScript,
   reloadKey,
-  loadingLabel,
   loadingError,
   noEmployees = false,
   onRetry,
@@ -184,7 +181,7 @@ export function MobileAuthenticatedWebViewPage({
     (webViewFailed || loadTimedOut
       ? 'Unable to open Aglit. Please retry, or return to sign in.'
       : null);
-  const loadingContent = noEmployees ? (
+  const recoveryContent = noEmployees ? (
     <View
       style={{
         width: '100%',
@@ -245,15 +242,7 @@ export function MobileAuthenticatedWebViewPage({
         <Text style={{ color: '#0369a1' }}>Return to sign in</Text>
       </Pressable>
     </>
-  ) : (
-    <>
-      <ActivityIndicator color="#111827" />
-      <Text style={styles.mobileWebShellLoadingText}>{loadingLabel}</Text>
-      <Pressable accessibilityRole="button" onPress={onReturnToSignIn} style={{ padding: 16 }}>
-        <Text style={{ color: '#0369a1' }}>Return to sign in</Text>
-      </Pressable>
-    </>
-  );
+  ) : null;
   const [nativeKeyboardVisible, setNativeKeyboardVisible] = useState(Keyboard.isVisible());
   const handleMessage = (event: WebViewMessageEvent) => {
     if (!isTrustedMobileWebUrl(event.nativeEvent.url, TRUSTED_MOBILE_WEB_ORIGIN)) return;
@@ -394,7 +383,7 @@ export function MobileAuthenticatedWebViewPage({
   }, [safeAreaScript, webViewRef]);
 
   if (!source || !('uri' in source) || !isTrustedMobileWebUrl(source.uri, TRUSTED_MOBILE_WEB_ORIGIN)) {
-    return <View style={styles.mobileWebShellLoading}>{loadingContent}</View>;
+    return <View style={styles.mobileWebShellLoading}>{recoveryContent}</View>;
   }
 
   return (
@@ -513,9 +502,11 @@ export function MobileAuthenticatedWebViewPage({
           onHttpError?.(event);
         }}
       />
-      {(!ready && !shellVisible) || webViewFailed ? (
+      {/* The loaded document owns loading presentation. Native controls are only
+          a fallback when the document fails or never presents its shared shell. */}
+      {failureMessage && (!shellVisible || webViewFailed) ? (
         <View pointerEvents="auto" style={styles.mobileWebShellLoadingOverlay}>
-          {loadingContent}
+          {recoveryContent}
         </View>
       ) : null}
       {debugLabel ? (

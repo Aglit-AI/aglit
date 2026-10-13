@@ -2474,7 +2474,6 @@ function AppContent(): React.JSX.Element {
         webViewRef={chatWebViewRef}
         bridgeScript={mobileWebBridgeScript}
         reloadKey={webViewReloadKey}
-        loadingLabel="Opening chat"
         loadingError={!mobileWebChatSource ? remoteDevicesError : null}
         noEmployees={!mobileWebChatSource && hasNoAccessibleEmployees}
         onRetry={() => {

@@ -9,6 +9,14 @@ unavailable employee's runtime content. A selector-only navigation bar loses the
 shared layout and recovery controls. Navigation targets remain subject to the
 existing authenticated bootstrap and chat reads.
 
+Normal mobile startup presents the WebView document's loading UI directly.
+`MobileAuthenticatedWebViewPage` must not cover it with a native spinner,
+"Opening chat" label, or sign-in shortcut while waiting for chat readiness.
+Before a document source is available, keep the native background neutral. Native
+recovery controls remain for missing employees, bootstrap errors, document load
+failures, and the bounded timeout before the shared shell appears. Rendering the
+WebView does not grant chat, voice, or employee-runtime authorization.
+
 ## Remote request authorization
 
 `resolveRemoteRouteInputs` owns path/query/header/cookie precedence. Parent and
