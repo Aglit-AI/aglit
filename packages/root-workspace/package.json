@@ -41,6 +41,8 @@
     "skills/completion-proof/references/proof-review-loop-v9.md",
     "skills/completion-proof/references/proof-guidance-v10-actual-result.md",
     "music-creation.cjs",
-    "skills/music-creation/SKILL.md"
+    "skills/music-creation/SKILL.md",
+    "task-experiments.cjs",
+    "skills/task-experiments/SKILL.md"
   ]
 }
