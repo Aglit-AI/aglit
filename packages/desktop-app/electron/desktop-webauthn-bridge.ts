@@ -65,6 +65,8 @@ export class DesktopWebAuthnBridge {
   private socket: net.Socket | null = null;
   private sockets = new Set<net.Socket>();
   private init: Promise<void> | null = null;
+  private closing: Promise<void> | null = null;
+  private cleaning: Promise<void> | null = null;
   private operations: Promise<unknown> = Promise.resolve();
   private queuedOperations = 0;
   private disposed = false;
@@ -94,6 +96,7 @@ export class DesktopWebAuthnBridge {
     if (this.queuedOperations >= 32) return Promise.resolve({ success: false, error: 'FIDO2 bridge is busy.' });
     this.queuedOperations += 1;
     const next = this.operations.then(async (): Promise<Result> => {
+      if (this.closing) await this.closing;
       if (this.disposed) return { success: false, error: 'FIDO2 bridge is closed.' };
       try { return await this.run(command); }
       catch (error) {
@@ -248,7 +251,14 @@ export class DesktopWebAuthnBridge {
     await fs.writeFile(this.configPath,
       JSON.stringify({ version: 1, pid: process.pid, address, secret: this.secret }), { mode: 0o600, flag: 'wx' });
     if (this.disposed) { await this.cleanup(); throw new Error('FIDO2 bridge is closed.'); }
-    this.watchdog = setInterval(() => this.expireLease(), 1000);
+    this.watchdog = setInterval(() => {
+      this.expireLease();
+      // Retained chat runtimes must not pin the global browser transport after
+      // the viewer disables authentication. Never interrupt a lease or command.
+      if (!this.lease && this.queuedOperations === 0 && this.commands.size === 0 && !this.closing) {
+        this.closing = this.closeIdleTransport().finally(() => { this.closing = null; });
+      }
+    }, 1000);
     this.watchdog.unref();
   }
 
@@ -405,6 +415,18 @@ export class DesktopWebAuthnBridge {
     }
   }
 
+  private async closeIdleTransport(): Promise<void> {
+    if (this.watchdog) clearInterval(this.watchdog);
+    this.watchdog = null;
+    this.init = null;
+    this.socket = null;
+    for (const socket of this.sockets) socket.destroy();
+    this.server?.close();
+    this.server = null;
+    await this.cleanup();
+    this.socketDirectory = null;
+  }
+
   dispose(): void {
     this.disposed = true;
     this.releaseLease();
@@ -414,7 +436,17 @@ export class DesktopWebAuthnBridge {
     void this.cleanup();
   }
 
-  private async cleanup(): Promise<void> {
+  private cleanup(): Promise<void> {
+    // Startup failure, idle shutdown and app disposal can converge here. One
+    // cleanup at a time prevents an old overlapping cleanup from unlinking a
+    // descriptor published after the first cleanup released this runtime's file.
+    if (!this.cleaning) {
+      this.cleaning = this.performCleanup().finally(() => { this.cleaning = null; });
+    }
+    return this.cleaning;
+  }
+
+  private async performCleanup(): Promise<void> {
     try {
       const config = JSON.parse(await fs.readFile(this.configPath, 'utf8'));
       if (config.secret === this.secret) await fs.rm(this.configPath, { force: true });

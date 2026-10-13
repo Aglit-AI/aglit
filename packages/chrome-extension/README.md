@@ -136,8 +136,13 @@ secret; keep userData protected by the current user's normal profile ACL. The
 helper validates the exact calling extension origin and config ownership/mode on
 Unix. No secrets or credential payloads are logged or persisted.
 
-A live previous runtime generation retains its bridge descriptor; a new generation
-fails rather than taking over that connection. A stale descriptor is removed only
+A previous runtime generation retains its bridge descriptor while a lease or
+command is active; a new generation fails rather than taking over that connection.
+After authentication is disabled or expires and commands drain, the watchdog
+closes the idle transport and removes only its own secret-matching descriptor.
+The next authorized attach starts a fresh transport and reloads prepared extension
+identity/version metadata. Cleanup calls are serialized so overlapping idle and
+app shutdown cleanup cannot unlink a replacement descriptor. A stale descriptor is removed only
 after its recorded process is confirmed dead. The short initialization lock is
 never automatically stolen. If startup crashes while creating the bridge, verify
 all runtimes for this userData are stopped before removing only
