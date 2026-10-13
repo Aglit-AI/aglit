@@ -150,19 +150,18 @@ components:
             sessionId: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._-]+$' }
         - type: object
           additionalProperties: false
-          required: [action, sessionId]
+          required: [action]
           properties:
             action: { type: string, enum: [start, status] }
-            sessionId: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._-]+$' }
     CustomerGuestNativeReadinessResult:
       description: Native-owned bounded challenge status; never accepts caller proof or grants remote account authority.
       type: object
       additionalProperties: false
-      required: [state, sessionId, reason]
+      required: [state, reason]
       properties:
         state: { type: string, enum: [waiting-for-native-onboarding, validating, ready, revoked] }
         sessionId: { type: string, minLength: 1 }
-        reason: { type: string, enum: [start-chat, browser-action-pending, browser-action-rejected, browser-frame-pending, verified, owner-or-invocation-changed, expired] }
+        reason: { type: string, enum: [start-chat, browser-action-pending, browser-action-rejected, browser-frame-pending, verified, owner-or-invocation-changed, expired, choose-one-chat] }
         validatedAt: { type: integer, minimum: 0 }
         imageAssetUri: { type: string, minLength: 1 }
     CustomerGuestSessionAuthorityResult:
@@ -1600,7 +1599,8 @@ paths:
         canonical conversation/task requester; held, terminal and foreign sessions are denied.
         IDs locate records and never grant access. Returns no token or credential. The native
         host compares the resulting owner with its independently authenticated enrollment owner.
-        Optional start/status actions use that same ownership boundary to queue a fixed disposable
+        Optional start/status actions accept no session or agent input and resolve the configured
+        owner-bound agent's unique actual live conversation before queuing a fixed disposable
         browser challenge into the existing live conversation without resuming an inactive session.
         Readiness requires original native target URL plus accepted nonblank frame evidence from
         that exact invocation. Caller proof, target URLs, credentials and role claims are rejected.

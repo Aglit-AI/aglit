@@ -18,13 +18,13 @@ export function createCustomerGuestSessionRouter(deps: Parameters<typeof authori
             !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? ''))
           throw new LocalHostTargetError(403, 'local_customer_guest_required');
         const input = req.body;
-        if (Object.keys(req.query).length || !input || typeof input !== 'object' || Array.isArray(input) ||
-            !(['sessionId', 'action,sessionId'].includes(Object.keys(input).sort().join(','))) ||
-            ('action' in input && !['start', 'status'].includes(input.action)) || typeof input.sessionId !== 'string' ||
-            !/^[A-Za-z0-9._-]{1,128}$/.test(input.sessionId))
+        if (Object.keys(req.query).length || !input || typeof input !== 'object' || Array.isArray(input))
           throw new LocalHostTargetError(400, 'invalid_customer_guest_session_input');
-        if (input.action === 'start') return res.json(await readiness.start(input.sessionId));
-        if (input.action === 'status') return res.json(await readiness.status(input.sessionId));
+        const keys = Object.keys(input).sort().join(',');
+        if (keys === 'action' && input.action === 'start') return res.json(await readiness.start());
+        if (keys === 'action' && input.action === 'status') return res.json(await readiness.status());
+        if (keys !== 'sessionId' || typeof input.sessionId !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(input.sessionId))
+          throw new LocalHostTargetError(400, 'invalid_customer_guest_session_input');
         return res.json(await authorizeCustomerGuestSession(deps, input.sessionId));
       } catch (error) {
         if (error instanceof LocalHostTargetError)

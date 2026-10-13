@@ -2,13 +2,16 @@
 
 The installed state is separate from readiness. In the enrolled guest, private SDK
 `POST /customer-guest/session-authority` accepts the existing `{sessionId}` authority
-request or a closed `{action: "start" | "status", sessionId}` readiness request.
+request or a closed `{action: "start" | "status"}` readiness request. The configured owner-bound
+agent must have exactly one actual live chat; no caller agent/session selects a challenge.
 No owner, agent, target, nonce, credential, executable path or proof input is accepted.
 The same backend local OS receipt or persisted authenticated owner authorizes every
 operation. Local OS ownership never creates an OAuth identity or remote-access grant.
 
 Start requires exactly one live Codex or Claude CLI conversation in the current API
-generation, matching the canonical configured guest agent. It queues an ordinary
+generation, matching the canonical configured guest agent. Its held CLI process handle and PID bind
+the challenge, rather than a per-turn stream ID or start timestamp. A next turn on that
+process retains the lease; a new CLI process cannot inherit it. It queues an ordinary
 `p1_chat queue_message` with `resume_inactive_session:false`; it never launches a
 replacement provider or bypasses an approval. A challenge is in memory, expires after
 15 minutes, and becomes invalid on owner, invocation, generation or cancellation change.
@@ -27,14 +30,14 @@ sequenceDiagram
   participant SDK as Guest private SDK router
   participant Chat as Existing Codex/Claude conversation
   participant Native as Native browser runtime
-  Host->>SDK: start(sessionId)
+  Host->>SDK: start()
   SDK->>SDK: Verify owner, configured agent and exact live invocation
   SDK->>Chat: Ordinary queue_message, no inactive resume
   Chat->>Native: Exact disposable nonce URL code, normal approvals
   Chat->>Native: Exact native screenshot code
   Native->>SDK: Original post-projection result observer
   SDK->>SDK: Verify code hash, URL/tab identity, accepted nonblank scoped frame
-  Host->>SDK: status(sessionId)
+  Host->>SDK: status()
   SDK->>SDK: Revalidate owner and original invocation
   SDK-->>Host: validating / ready / revoked / waiting
 ```

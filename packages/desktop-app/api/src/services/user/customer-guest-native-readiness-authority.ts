@@ -5,9 +5,9 @@ import type { authorizeCustomerGuestSession } from './customer-guest-session-aut
 type Dependencies = Parameters<typeof authorizeCustomerGuestSession>[0];
 export type CustomerGuestNativeReadinessStatus = {
   state: 'waiting-for-native-onboarding' | 'validating' | 'ready' | 'revoked';
-  sessionId: string;
+  sessionId?: string;
   reason: 'start-chat' | 'browser-action-pending' | 'browser-action-rejected' | 'browser-frame-pending' |
-    'verified' | 'owner-or-invocation-changed' | 'expired';
+    'verified' | 'owner-or-invocation-changed' | 'expired' | 'choose-one-chat';
   validatedAt?: number; imageAssetUri?: string;
 };
 type Challenge = {
@@ -27,25 +27,61 @@ export async function observeCustomerGuestNativeReadiness(context: NativeControl
 /** One authority per guest API generation. Challenges die with the generation/owner/CLI. */
 export class CustomerGuestNativeReadinessAuthority {
   private readonly challenges = new Map<string, Challenge>();
+  private readonly processLeases = new WeakMap<object, string>();
   constructor(private readonly deps: Dependencies) { held = this; }
   private async authorize(sessionId: string) {
     const { authorizeCustomerGuestSession: authorize } = await import('./customer-guest-session-authority');
     return authorize(this.deps, sessionId);
+  }
+  private async configuredAgent(): Promise<string> {
+    const { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } = await import('./customer-guest-local-owner');
+    const local = readCustomerGuestLocalOwner();
+    if (local) {
+      const receipt = await this.deps.storage.get<Record<string, unknown>>('customer-local-guest-configuration-v1', 'agent');
+      if (!matchesCustomerGuestLocalConfigurationReceipt(receipt, local)) throw new Error('Configured native guest owner required');
+      return receipt.agentId;
+    }
+    const [{ OAuthStorageHelper }, { readCustomerHostOwner }] = await Promise.all([import('../core/oauth-storage-schema'), import('./customer-host-owner')]);
+    const sessions = await this.deps.storage.get<import('../core/oauth-storage-schema').UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY, 'sessions');
+    const active = Object.values(sessions?.userSessions ?? {}).filter(item => item.session.isActive);
+    if (active.length !== 1) throw new Error('Configured guest owner required');
+    const principal = { ownerId: active[0].user.id, ownerEmail: active[0].user.email.toLowerCase(), oauthSessionId: active[0].sessionId };
+    await readCustomerHostOwner(this.deps.storage, principal);
+    const receipt = await this.deps.storage.get<Record<string, unknown>>('customer-guest-configuration', 'agent');
+    if (!receipt || receipt.version !== 1 || receipt.ownerId !== principal.ownerId || receipt.ownerEmail !== principal.ownerEmail ||
+      typeof receipt.agentId !== 'string' || !/^[a-f0-9-]{36}$/.test(receipt.agentId)) throw new Error('Configured guest owner required');
+    return receipt.agentId;
+  }
+  private async resolveSession(): Promise<string | undefined | null> {
+    const agentId = await this.configuredAgent();
+    const { getActiveProviderInvocations } = await import('../chat/chat-orchestrator-service');
+    const sessions = [...new Set(getActiveProviderInvocations(true, 'runtime').filter(entry =>
+      entry.agentId === agentId && entry.status === 'active' && entry.providerProcessAlive === true &&
+      ['codex', 'claude'].includes(String(entry.provider))).map(entry => entry.sessionId).filter((id): id is string => typeof id === 'string'))];
+    if (sessions.length !== 1) return sessions.length > 1 ? null : undefined;
+    await this.authorize(sessions[0]); return sessions[0];
   }
   private async scope(sessionId: string) {
     const owner = await this.authorize(sessionId);
     const conversation = await this.deps.chats.getConversationById(sessionId, null, {
       includeMessages: false, includeToolExecutions: false, includeFullToolData: false,
     });
-    const { getActiveProviderInvocations } = await import('../chat/chat-orchestrator-service');
+    const { getActiveProviderInvocations, getProviderInvocationEntry } = await import('../chat/chat-orchestrator-service');
     // Runtime scope excludes durable/synthetic records from another process generation.
     const live = getActiveProviderInvocations(true, 'runtime').filter(entry =>
       entry.sessionId === sessionId && entry.agentId === conversation?.agentId &&
       entry.status === 'active' && entry.providerProcessAlive === true &&
       ['codex', 'claude'].includes(String(entry.provider)));
-    if (!conversation?.agentId || live.length !== 1) return;
+    if (!conversation?.agentId || conversation.agentId !== await this.configuredAgent() || live.length !== 1) return;
+    const entry = getProviderInvocationEntry(live[0].streamId);
+    // Bind the held CLI process handle, not a turn/stream timestamp. A next turn
+    // on this process retains its lease; a replacement CLI cannot inherit it.
+    const handle = entry?.process?.kill;
+    if (!handle || !entry?.pid || entry.syntheticPendingApproval) return;
+    let lease = this.processLeases.get(handle);
+    if (!lease) { lease = randomUUID(); this.processLeases.set(handle, lease); }
     return { owner: JSON.stringify(owner), agentId: conversation.agentId,
-      invocation: JSON.stringify([live[0].streamId, live[0].startTime, live[0].provider]) };
+      invocation: JSON.stringify([lease, entry.pid, live[0].provider]), pendingApproval: live[0].hasPendingApproval, paused: live[0].pausedByUser };
   }
   private async assertCurrent(challenge: Challenge): Promise<boolean> {
     if (held !== this || this.challenges.get(challenge.sessionId) !== challenge || Date.now() >= challenge.expiresAt) {
@@ -58,25 +94,36 @@ export class CustomerGuestNativeReadinessAuthority {
     }
     return challenge.status.state !== 'revoked';
   }
-  async status(sessionId: string): Promise<CustomerGuestNativeReadinessStatus> {
+  async status(): Promise<CustomerGuestNativeReadinessStatus> {
+    const sessionId = await this.resolveSession();
+    if (!sessionId) {
+      if (sessionId === null) return { state: 'waiting-for-native-onboarding', reason: 'choose-one-chat' };
+      const agentId = await this.configuredAgent();
+      const existing = [...this.challenges.values()].filter(challenge => challenge.agentId === agentId);
+      if (existing.length === 1) { await this.assertCurrent(existing[0]); return { ...existing[0].status }; }
+      return { state: 'waiting-for-native-onboarding', reason: 'start-chat' };
+    }
     await this.authorize(sessionId);
     const challenge = this.challenges.get(sessionId);
     if (!challenge) return { state: 'waiting-for-native-onboarding', sessionId, reason: 'start-chat' };
     await this.assertCurrent(challenge);
     return { ...challenge.status };
   }
-  async start(sessionId: string): Promise<CustomerGuestNativeReadinessStatus> {
+  async start(): Promise<CustomerGuestNativeReadinessStatus> {
+    const sessionId = await this.resolveSession();
+    if (!sessionId) return { state: 'waiting-for-native-onboarding', reason: sessionId === null ? 'choose-one-chat' : 'start-chat' };
     const current = await this.scope(sessionId);
     if (!current) return { state: 'waiting-for-native-onboarding', sessionId, reason: 'start-chat' };
     const existing = this.challenges.get(sessionId);
     if (existing && await this.assertCurrent(existing) && ['validating', 'ready'].includes(existing.status.state)) return { ...existing.status };
     for (const [id, entry] of this.challenges) if (Date.now() >= entry.expiresAt) this.challenges.delete(id);
     if (this.challenges.size >= 8 && !this.challenges.has(sessionId)) throw new Error('Native validation capacity reached');
+    if (current.pendingApproval || current.paused) return { state: 'waiting-for-native-onboarding', sessionId, reason: 'start-chat' };
     const nonce = randomUUID(), variable = 'aglitSetupProof_' + nonce.replaceAll('-', '');
     // Public disposable page; the nonce is random proof correlation, never a credential.
     const url = 'https://example.com/?aglit-native-proof=' + nonce;
     const createCode = `var ${variable} = await cua.createBrowserTab("chrome", ${JSON.stringify(url)}, { sessionName: "🧪 Aglit setup validation" });`;
-    const captureCode = `await nodeRepl.emitImage(await ${variable}.screenshot());`;
+    const captureCode = `await ${variable}.getScreenshot();`;
     const challenge: Challenge = { ...current, sessionId, expiresAt: Date.now() + 15 * 60_000,
       createHash: digest(createCode), captureHash: digest(captureCode), url, sawCreate: false,
       status: { state: 'validating', sessionId, reason: 'browser-action-pending' } };
