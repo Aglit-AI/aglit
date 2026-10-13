@@ -7,9 +7,40 @@ import { readCustomerGuestLocalOwner } from '../../user/customer-guest-local-own
 type PrivateConnection = { version: 1; baseUrl: string; token: string; connectionId: string };
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const session = /^[A-Za-z0-9._-]{1,128}$/;
+export interface CustomerNativeBrowserClient {
+  readonly proxyBaseUrl: string;
+  assertLive(): Promise<void>;
+  headers(affinityId: string): Readonly<{ authorization: string; 'x-aglit-session-id': string; 'x-aglit-guest-session-id': string }>;
+}
+export interface CustomerWindowsNativeBrowserRequest {
+  profile: string; sessionId: string; signal: AbortSignal;
+  assertGuestSession(): Promise<void>;
+}
+export interface CustomerWindowsNativeBrowserRegistration {
+  /** Native Windows worker custody validates its SID/hardware/enrollment and real SDK session. */
+  assertGuestSession(request: Omit<CustomerWindowsNativeBrowserRequest, 'assertGuestSession'>): Promise<void>;
+  resolveBrowserClient(request: CustomerWindowsNativeBrowserRequest): Promise<CustomerNativeBrowserClient>;
+}
+let windowsBrowserRegistration: CustomerWindowsNativeBrowserRegistration | undefined;
+/** Native main composition only. Never mount registration as IPC, HTTP, env or JSON config. */
+export function registerCustomerWindowsNativeBrowserResolver(registration: CustomerWindowsNativeBrowserRegistration): () => void {
+  if (process.platform !== 'win32' || windowsBrowserRegistration || !registration ||
+      typeof registration.assertGuestSession !== 'function' || typeof registration.resolveBrowserClient !== 'function')
+    throw new Error('Native Windows browser resolver registration unavailable');
+  windowsBrowserRegistration = registration;
+  return () => { if (windowsBrowserRegistration === registration) windowsBrowserRegistration = undefined; };
+}
 
 /** Invoke the existing private SDK authorization route; identifiers are lookup only. */
 export async function assertCustomerNativeBrowserSession(profile: string, sessionId: string, signal: AbortSignal) {
+  if (process.platform === 'win32') {
+    const registration = windowsBrowserRegistration;
+    if (process.env.AGLIT_LOCAL_GUEST !== '1' || !registration || !session.test(sessionId) || signal.aborted)
+      throw new Error('Held Windows guest browser session authority required');
+    await registration.assertGuestSession({ profile, sessionId, signal });
+    if (windowsBrowserRegistration !== registration || signal.aborted) throw new Error('Windows browser session authority revoked');
+    return;
+  }
   const owner = readCustomerGuestLocalOwner();
   if (!owner || owner.kind !== 'customer-local-guest-owner-v1' || !session.test(sessionId))
     throw new Error('Native local guest session required');
@@ -47,7 +78,37 @@ export async function resolveCustomerNativeBrowserClient(deps: {
   profile: string; sessionId: string; signal: AbortSignal;
   /** Existing consolidated guest SDK/registry authorization for this actual session. */
   assertGuestSession(): Promise<void>;
-}) {
+}): Promise<CustomerNativeBrowserClient> {
+  if (process.platform === 'win32') {
+    const registration = windowsBrowserRegistration;
+    if (process.env.AGLIT_LOCAL_GUEST !== '1' || !registration || !session.test(deps.sessionId) || deps.signal.aborted)
+      throw new Error('Held Windows guest browser connection required');
+    await deps.assertGuestSession();
+    const client = await registration.resolveBrowserClient(deps);
+    const url = new URL(client.proxyBaseUrl);
+    if (url.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(url.hostname) || !url.port ||
+        url.username || url.password || url.search || url.hash ||
+        !['/', '/v1', '/v1/', '/backend-api/codex', '/backend-api/codex/'].includes(url.pathname))
+      throw new Error('Windows browser worker must use its private loopback connection');
+    const assertLive = async () => {
+      if (windowsBrowserRegistration !== registration || deps.signal.aborted) throw new Error('Windows browser resolver revoked');
+      await deps.assertGuestSession(); await client.assertLive();
+      if (windowsBrowserRegistration !== registration || deps.signal.aborted) throw new Error('Windows browser resolver revoked');
+    };
+    await assertLive();
+    return Object.freeze({ proxyBaseUrl: url.href, assertLive,
+      headers(affinityId: string) {
+        if (windowsBrowserRegistration !== registration || deps.signal.aborted || !session.test(affinityId))
+          throw new Error('Windows browser resolver revoked');
+        const headers = client.headers(affinityId);
+        if (Object.keys(headers).sort().join(',') !== 'authorization,x-aglit-guest-session-id,x-aglit-session-id' ||
+            !/^Bearer [a-f0-9]{64}$/.test(headers.authorization) || headers['x-aglit-session-id'] !== affinityId ||
+            headers['x-aglit-guest-session-id'] !== deps.sessionId)
+          throw new Error('Invalid Windows browser worker delegation');
+        return Object.freeze({ ...headers });
+      },
+    });
+  }
   const expected = path.join(os.homedir(), 'Library/Application Support/Aglit Customer Guest/profile');
   if (process.platform !== 'darwin' || process.env.AGLIT_LOCAL_GUEST !== '1' ||
       ['AGLIT_MANAGED_DEVICE', 'AGLIT_MANAGED_RUNTIME'].some(key => process.env[key] === '1') ||

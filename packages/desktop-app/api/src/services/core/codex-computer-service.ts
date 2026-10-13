@@ -222,8 +222,7 @@ export class CodexComputerService {
     let customerCancellation: AbortController | undefined;
     if (this.browserOnly) {
       if (process.env.AGLIT_LOCAL_GUEST === '1') {
-        // Windows uses its dedicated native worker path, not macOS UID/filesystem claims.
-        if (process.platform !== 'darwin') throw new Error('Customer Windows native browser connection is not available yet');
+        // Windows resolution is a held native worker capability; no macOS UID claims.
         customerCancellation = new AbortController();
         customerBrowser = await resolveCustomerNativeBrowserClient({
           profile: PathManager.getUserDataPath(), sessionId, signal: customerCancellation.signal,
