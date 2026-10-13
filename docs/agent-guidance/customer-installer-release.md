@@ -45,6 +45,17 @@ unlock helper passed an independent static review for FIFO input, bounded
 supervision, fixed-path custody, closed output and mutable-buffer cleanup. It
 has never been executed or given a credential.
 
+A later read-only check also ruled out an already-unlocked local signer. On the
+original authorized `Allens-MacBook-Air` (`Mac15,13`, native UID 501), the existing
+login keychain is unlocked, but the successful public codesigning-identity listing
+contains no valid Aglit Developer ID Application identity for team `8DVJD3J343`.
+No certificate/key was imported, exported or generated. Agle's two existing
+signing keychains remain locked. The older notarization wait handles are still
+live and were preserved, but their artifact source cannot satisfy the frozen
+current release and fresh VM acceptance. Resuming current Mac signing needs the
+pending human keychain permission clarification; another status poll cannot
+replace it.
+
 Joe's updated sourceea55 per-user NSIS installation retained its actual zero
 exit code. The registry-derived installed target has the matching customer
 entry, executable SHA-256
