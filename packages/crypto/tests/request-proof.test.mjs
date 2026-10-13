@@ -5,7 +5,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { remoteRequestProofData, verifyRemoteRequestProof } from '../src/request-proof.ts';
-import { RemoteRequestReplayGuard } from '../../desktop-app/api/src/services/remote/remote-request-replay-guard.ts';
+import { readFile } from 'node:fs/promises';
+import { stripTypeScriptTypes } from 'node:module';
+// Load the exact source independently of the desktop package's CommonJS boundary.
+const guardSource = await readFile(new URL('../../desktop-app/api/src/services/remote/remote-request-replay-guard.ts', import.meta.url), 'utf8');
+const { RemoteRequestReplayGuard } = await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(guardSource)).toString('base64'));
 
 test('v2 real signatures bind body, route, query, method, session, timestamp and survive verifier restart', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'aglit-proof-test-'));
