@@ -13,7 +13,7 @@ import {CustomerWindowsInferenceCustody} from './customer-windows-inference-cust
 import {readCustomerWindowsGuestLocalOwner} from '../api/src/services/user/customer-windows-guest-local-owner';
 import type {CustomerWindowsProtectedStorage} from './customer-windows-guest-runtime';
 
-export type CustomerWindowsModelSelection={kind:'customer-windows-model-selection-v1';installationId:string;vmId:string;guestSid:string;enrollmentRevision:string;provider:'codex'|'grok'|'gemini';accountId:string;model:string;browserAccountId?:string};
+export type CustomerWindowsModelSelection={kind:'customer-windows-model-selection-v1';installationId:string;vmId:string;guestSid:string;enrollmentRevision:string;provider:'codex'|'grok'|'gemini'|'claude';accountId:string;model:string;browserAccountId?:string};
 /** Called by guest main before API launch. All addresses remain inside that guest. */
 export async function startCustomerWindowsGuestModels(deps:{profile:string;storage:CustomerWindowsProtectedStorage;fleetPublicKeys:readonly string[];codexCliPath:string;nodePath:string;geminiWorkerPath:string}){
  const owner=readCustomerWindowsGuestLocalOwner();if(!owner)throw new Error('Native Windows guest model enrollment required');
@@ -22,7 +22,7 @@ export async function startCustomerWindowsGuestModels(deps:{profile:string;stora
  if(!fs.existsSync(selectionFile))return null;
  const bytes=custody.read(selectionFile,4096);let selection:CustomerWindowsModelSelection;
  try{selection=JSON.parse(bytes.toString('utf8'));}finally{bytes.fill(0);}
- if(!selection||Object.keys(selection).sort().join(',')!==(selection.browserAccountId?'accountId,browserAccountId,enrollmentRevision,guestSid,installationId,kind,model,provider,vmId':'accountId,enrollmentRevision,guestSid,installationId,kind,model,provider,vmId')||selection.kind!=='customer-windows-model-selection-v1'||selection.installationId!==owner.installationId||selection.vmId!==owner.vmId||selection.guestSid!==owner.guestSid||selection.enrollmentRevision!==owner.enrollmentRevision||!['codex','grok','gemini'].includes(selection.provider)||! /^[a-f0-9-]{36}$/.test(selection.accountId)||typeof selection.model!=='string'||! /^[A-Za-z0-9._:/-]{1,128}$/.test(selection.model)||!path.win32.isAbsolute(deps.codexCliPath)||path.win32.basename(deps.codexCliPath).toLowerCase()!=='codex.exe')throw new Error('Closed native Windows model selection required');
+ if(!selection||Object.keys(selection).sort().join(',')!==(selection.browserAccountId?'accountId,browserAccountId,enrollmentRevision,guestSid,installationId,kind,model,provider,vmId':'accountId,enrollmentRevision,guestSid,installationId,kind,model,provider,vmId')||selection.kind!=='customer-windows-model-selection-v1'||selection.installationId!==owner.installationId||selection.vmId!==owner.vmId||selection.guestSid!==owner.guestSid||selection.enrollmentRevision!==owner.enrollmentRevision||!['codex','grok','gemini','claude'].includes(selection.provider)||! /^[a-f0-9-]{36}$/.test(selection.accountId)||typeof selection.model!=='string'||! /^[A-Za-z0-9._:/-]{1,128}$/.test(selection.model)||!path.win32.isAbsolute(deps.codexCliPath)||path.win32.basename(deps.codexCliPath).toLowerCase()!=='codex.exe')throw new Error('Closed native Windows model selection required');
  for(const file of [deps.codexCliPath,deps.nodePath,deps.geminiWorkerPath]){const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||fs.realpathSync(file).toLowerCase()!==file.toLowerCase())throw new Error('Canonical bundled Windows model worker required');}
  if(path.win32.basename(deps.nodePath).toLowerCase()!=='node.exe'||path.win32.basename(deps.geminiWorkerPath)!=='customer-gemini-worker.js')throw new Error('Bundled Windows model worker required');
  const receiptFile=path.win32.join(deps.profile,'provider-account-copies',selection.provider+'.json');
@@ -31,10 +31,10 @@ export async function startCustomerWindowsGuestModels(deps:{profile:string;stora
  if(!receipt||Object.keys(receipt).sort().join(',')!=='accountId,guestSid,installationId,kind,provider,sha256,vmId'||receipt.kind!=='customer-windows-provider-copy-v1'||receipt.installationId!==owner.installationId||receipt.vmId!==owner.vmId||receipt.guestSid!==owner.guestSid||receipt.accountId!==selection.accountId||receipt.provider!==selection.provider)throw new Error('Selected guest account receipt required');
  // Resolve the genuine default native user home, not an operator-supplied HOME.
  const home=custody.nativeUserHome();
- const accountFile=path.win32.join(home,'.'+selection.provider,selection.provider==='gemini'?'oauth_creds.json':'auth.json');
+ const accountFile=path.win32.join(home,'.'+selection.provider,selection.provider==='gemini'?'oauth_creds.json':selection.provider==='claude'?'.credentials.json':'auth.json');
  const browserAccountId=selection.browserAccountId;if(browserAccountId&&! /^[a-f0-9-]{36}$/.test(browserAccountId))throw new Error('Selected native browser account required');
  const credential=custody.read(accountFile,65536);let accountHome:string|undefined;
- try{if(typeof receipt.sha256!=='string'||createHash('sha256').update(credential).digest('hex')!==receipt.sha256)throw new Error('Selected guest account changed');if(selection.provider!=='gemini')accountHome=custody.createAccountLease(credential);}finally{credential.fill(0);}
+ try{if(typeof receipt.sha256!=='string'||createHash('sha256').update(credential).digest('hex')!==receipt.sha256)throw new Error('Selected guest account changed');if(selection.provider==='codex'||selection.provider==='grok')accountHome=custody.createAccountLease(credential);}finally{credential.fill(0);}
  let signer:ReturnType<CustomerWindowsInferenceCustody['signer']>|undefined;
  let dispatch:LocalInferenceDispatch|undefined;
  let inference:ReturnType<typeof createModelProxyServer>|undefined;
@@ -54,9 +54,9 @@ export async function startCustomerWindowsGuestModels(deps:{profile:string;stora
   }
  };
  try{
- if(selection.provider!=='gemini')signer=custody.signer(deps.storage,deps.fleetPublicKeys);
+ if(selection.provider==='codex'||selection.provider==='grok')signer=custody.signer(deps.storage,deps.fleetPublicKeys);
  dispatch=new LocalInferenceDispatch({sign:signer?.sign,resolveGrant:id=>{const grant=grants.get(id);return grant&&grant.expiresAt>Date.now()?{...grant}:null;}});
- inference=selection.provider!=='gemini'?createModelProxyServer({host:'127.0.0.1',port:0,backend:'codex',upstreamBaseUrl:null,upstreamAuthorization:null,codexCliPath:deps.codexCliPath,
+ inference=(selection.provider==='codex'||selection.provider==='grok')?createModelProxyServer({host:'127.0.0.1',port:0,backend:'codex',upstreamBaseUrl:null,upstreamAuthorization:null,codexCliPath:deps.codexCliPath,
   localSignerPublicKey:signer!.publicKey,resolveLocalSessionGrant:id=>grants.get(id)??null,
   localAccountOwners:{[owner.installationId]:{codex:selection.provider==='codex'?{[selection.accountId]:accountHome!}:{},grok:selection.provider==='grok'?{[selection.accountId]:accountHome!}:{}}},
   ...{verifyProtectedLocalAccountHome:custody.verifyProtectedLocalAccountHome},
@@ -93,6 +93,9 @@ export async function startCustomerWindowsGuestModels(deps:{profile:string;stora
    if(!browser||count('x-aglit-guest-session-id')!==1||count('x-aglit-session-id')!==1||typeof req.headers['x-aglit-guest-session-id']!=='string'||typeof req.headers['x-aglit-session-id']!=='string'){res.writeHead(403);res.end();return;}
    const response=await browser.dispatch(req.url!,req.headers['x-aglit-guest-session-id'],req.headers['x-aglit-session-id'],life.signal);res.writeHead(response.status,Object.fromEntries(response.headers));if(response.body)await pipeline(Readable.fromWeb(response.body as any),res);else res.end();return;
   }
+  // Claude keeps its genuine CLI harness. This worker only provides native
+  // browser authorization; it must not advertise or accept model traffic.
+  if(selection.provider==='claude'){res.writeHead(403);res.end();return;}
   if(req.method==='GET'&&['/v1/models','/backend-api/codex/models'].includes(req.url??'')){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({object:'list',data:[{id:selection.model,object:'model'}]}));return;}
   if(req.method==='POST'&&req.url==='/backend-api/codex/preflight'){res.writeHead(204);res.end();return;}
   const requestPath=['/v1/responses','/backend-api/codex/responses'].includes(req.url??'')?'/v1/responses':req.url==='/v1/chat/completions'?'/v1/chat/completions':null;
@@ -108,6 +111,6 @@ export async function startCustomerWindowsGuestModels(deps:{profile:string;stora
   }finally{prepared?.release();dispatch!.revoke(id);grants.delete(id);if(accountHome){const updated=custody.read(path.win32.join(accountHome,'auth.json'),65536);try{rotate(updated);}finally{updated.fill(0);}}body.fill(0);}
  })().catch(()=>{if(!res.headersSent)res.writeHead(503);res.end();});});
  let checking=false;recheck=setInterval(()=>{if(checking||closed||!grants.size)return;checking=true;void(async()=>{custody.assertOwner();for(const [id,grant]of grants){try{if(grant.expiresAt<=Date.now())throw Error();await authorize(grant.sessionId);}catch{dispatch!.revoke(id);grants.delete(id);}}})().catch(()=>close()).finally(()=>{checking=false;});},1000);recheck.unref();
- for(const server of (inference?[inference,bridge!]:[bridge!]))await new Promise<void>((resolve,reject)=>{server.once('error',()=>reject(new Error('Windows guest model transport unavailable')));server.listen(0,'127.0.0.1',resolve);});const address=bridge!.address();if(!address||typeof address==='string')throw Error();return{environment:{AGLIT_LOCAL_MODEL_PROXY_BASE_URL:'http://127.0.0.1:'+address.port,AGLIT_PROXY_DUMMY_TOKEN:token},close,assertBrowserGuestSession,resolveBrowserClient};
+ for(const server of (inference?[inference,bridge!]:[bridge!]))await new Promise<void>((resolve,reject)=>{server.once('error',()=>reject(new Error('Windows guest model transport unavailable')));server.listen(0,'127.0.0.1',resolve);});const address=bridge!.address();if(!address||typeof address==='string')throw Error();const environment:Record<string,string>=selection.provider==='claude'?{}:{AGLIT_LOCAL_MODEL_PROXY_BASE_URL:'http://127.0.0.1:'+address.port,AGLIT_PROXY_DUMMY_TOKEN:token};return{environment,close,assertBrowserGuestSession,resolveBrowserClient};
  }catch{await close();throw new Error('Windows guest model transport unavailable');}
 }

@@ -36,7 +36,7 @@ export async function requestCustomerWindowsGuestPassword(deps:{vmId:string;pare
  const bytes=await new Promise<Buffer>((resolve,reject)=>{
   const child=spawn(path.win32.join(root,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(prompt,'utf16le').toString('base64')],{windowsHide:true,stdio:['pipe','pipe','ignore'],signal:deps.signal});
   const chunks:Buffer[]=[];let length=0;let failed=false;const timer=setTimeout(()=>{failed=true;child.kill();},10*60*1000);
-  child.stdout.on('data',chunk=>{length+=chunk.length;if(length>2048){failed=true;child.kill();}else chunks.push(chunk);});child.on('error',()=>{failed=true;});child.stdin.on('error',()=>{failed=true;});
+  child.stdout.on('data',chunk=>{length+=chunk.length;if(length>2048){chunk.fill(0);failed=true;child.kill();}else chunks.push(chunk);});child.on('error',()=>{failed=true;});child.stdin.on('error',()=>{failed=true;});
   child.once('close',code=>{clearTimeout(timer);const output=Buffer.concat(chunks);for(const chunk of chunks)chunk.fill(0);if(failed||code!==0||deps.signal.aborted){output.fill(0);reject(new Error('Native password choice cancelled'));}else resolve(output);});
   child.stdin.end(JSON.stringify({vmId:deps.vmId,sid:original.sid,parentHandle}));
  });
