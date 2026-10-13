@@ -28,6 +28,7 @@ import {
 
 import generatedEnterpriseWorkspaces from '../../../public-api/src/worker/generated-enterprise-workspaces.json';
 import { Footer } from '../components/Footer';
+import { CustomerDownloadButton } from '../components/CustomerDownloadButton';
 import {
   APP_CHAT_BASE_URL,
   LOCAL_DEV_APP_HOSTNAME,
@@ -45,6 +46,7 @@ import {
   useAuth,
 } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
+import { customerDownloadCaption, useCustomerDownload } from '../hooks/useCustomerDownload';
 import { useWebPushNotifications } from '../hooks/useWebPushNotifications';
 import { useTypedTranslation } from '../i18n';
 import { webPublicApiClient } from '../lib/publicApiClient';
@@ -1141,6 +1143,7 @@ function CapabilityMachine({ visual }: { visual: ProductScene['visual'] }) {
 
 function MarketingHomePage() {
   const { t } = useTypedTranslation();
+  const customerDownload = useCustomerDownload();
   const {
     user,
     isAuthenticated,
@@ -2652,9 +2655,7 @@ function MarketingHomePage() {
               work happen live—then review the proof.
             </p>
             <div className="home-reference-cta">
-              <a href="/download" className="home-reference-button home-reference-button-primary">
-                Download
-              </a>
+              <CustomerDownloadButton state={customerDownload} className="home-reference-button home-reference-button-primary" />
               <button
                 type="button"
                 onClick={() => {
@@ -2666,6 +2667,11 @@ function MarketingHomePage() {
                 Console
               </button>
             </div>
+            {customerDownloadCaption(customerDownload) && (
+              <div className="mt-3 text-xs text-black/55" role="status">
+                {customerDownloadCaption(customerDownload)}
+              </div>
+            )}
           </div>
 
           <div className="hero-scene-wrap aglit-entry-wrap w-full">
