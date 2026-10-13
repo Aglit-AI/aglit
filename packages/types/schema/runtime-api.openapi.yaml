@@ -154,14 +154,15 @@ components:
           properties:
             action: { type: string, enum: [start, status] }
     CustomerGuestNativeReadinessResult:
-      description: Native-owned bounded challenge status; never accepts caller proof or grants remote account authority.
+      description: Native-owned bounded challenge status. Validated is historical accepted setup proof, never an execution, browser, session or remote account grant.
       type: object
       additionalProperties: false
       required: [state, reason]
       properties:
-        state: { type: string, enum: [waiting-for-native-onboarding, validating, ready, revoked] }
+        state: { type: string, enum: [waiting-for-native-onboarding, validating, validated, revoked] }
         sessionId: { type: string, minLength: 1 }
         reason: { type: string, enum: [start-chat, browser-action-pending, browser-action-rejected, browser-frame-pending, verified, owner-or-invocation-changed, expired, choose-one-chat] }
+        local_installation_id: { type: string, format: uuid }
         validatedAt: { type: integer, minimum: 0 }
         imageAssetUri: { type: string, minLength: 1 }
     CustomerGuestSessionAuthorityResult:
@@ -1604,6 +1605,10 @@ paths:
         browser challenge into the existing live conversation without resuming an inactive session.
         Readiness requires original native target URL plus accepted nonblank frame evidence from
         that exact invocation. Caller proof, target URLs, credentials and role claims are rejected.
+        Validated evidence remains readable after normal CLI completion for the same owner and
+        exact configured receipt for at most fifteen minutes. Stop, cancellation, replacement CLI,
+        owner/configuration change or generation change revokes it. Execution still requires the
+        original native approval/session guards; validated status grants no action capability.
       security:
         - localSdk: []
       requestBody:
