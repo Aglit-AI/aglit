@@ -1,5 +1,40 @@
 # Shared customer installers and managed VM rollout
 
+### End-to-end acceptance held — October 13, 2026
+
+The user requires an actual Download-button installation recording, native account
+reuse, and an AI browser action inside the fresh VM before merge. PR754 remains
+draft and unmerged. The current physical Mac is authorized for the Mac journey;
+Windows validation remains assigned to Joe's original Windows host. No employee
+VM, profile, or credential is substituted for a fresh customer installation.
+
+The Windows Home backend is now the free VirtualBox base package using Windows
+Hypervisor Platform, superseding the earlier QEMU plan below. Its unattended
+installation uses explicit Windows licensing consent, real TPM/Secure Boot checks,
+one-time guest sign-in and answer-media cleanup. These are source corrections,
+not accepted installation behavior. Native Windows account import and private SDK
+configuration have been connected; the guest-owned Grok/Gemini model worker and
+official native browser onboarding remain integration and device gates.
+
+The Mac host now passes only a selected, explicitly imported ChatGPT/Codex account
+to the customer browser authority. Other model accounts do not implicitly authorize
+browser access. The shared provider step discloses this requirement. Native gateway
+integration and post-onboarding browser admission remain open; a vendor installation
+receipt deliberately does not mark browser control ready.
+
+The live `https://aglit.ai/download` page was inspected again and still has no
+Download button, only an unavailable notice. The Windows public download candidate
+adds a closed NSIS-only manifest and asset allowlist; ZIP/fleet archives remain
+private. No public feed or traffic promotion has occurred. Apple's history still
+reports the source9e app submission as In Progress (`ef27444e-d04f-4b95-ab81-a240f46f4ab3`)
+and the earlier sourced9 submission as In Progress (`ccc5357e-74b1-43a2-af8d-a28ae367a113`).
+These pending submissions are preserved. There is no successful E2E recording.
+
+Bounded in-memory TypeScript/TSX syntax checks passed for the changed installer
+entrypoints, setup UI and download worker/client/page. Full latest-source compilation,
+signed artifact admission, fresh VM bootstrap, OAuth reuse and real browser execution
+remain required before acceptance. No automated tests or formatting runners were used.
+
 ### Local-first setup revision — October 12, 2026
 
 The user superseded OAuth-first setup: the desktop must create and bootstrap its

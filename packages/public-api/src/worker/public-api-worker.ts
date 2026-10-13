@@ -229,6 +229,8 @@ const PARENT_PUBLIC_API_ROUTES = [
   // Publisher-admitted installer bytes and public release information only.
   buildRouteMatcher('GET', /^\/api\/downloads\/customer\/mac$/),
   buildRouteMatcher('GET', /^\/api\/downloads\/customer\/mac\/versions\/v[0-9]+\.[0-9]+\.[0-9]+\/assets\/(?:customer-installer\.json|Aglit\.Customer-[0-9]+\.[0-9]+\.[0-9]+-mac-arm64\.dmg)$/),
+  buildRouteMatcher('GET', /^\/api\/downloads\/customer\/windows$/),
+  buildRouteMatcher('GET', /^\/api\/downloads\/customer\/windows\/versions\/v[0-9]+\.[0-9]+\.[0-9]+\/assets\/(?:customer-installer-windows\.json|Aglit\.Customer-[0-9]+\.[0-9]+\.[0-9]+-windows-x64\.exe)$/),
   // Session sync is a bootstrap endpoint: the handler validates the submitted
   // session ID and CSRF token before setting host-scoped cookies. Keep the
   // canonical mounted path explicit so exact route matching does not force a

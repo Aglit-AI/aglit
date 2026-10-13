@@ -18,7 +18,9 @@ export function DownloadPage() {
   const [platform, setPlatform] = useState<CustomerDownloadPlatform | null>(null);
   useEffect(() => setPlatform(detectCustomerDownloadPlatform()), []);
   useEffect(() => {
-    if (platform !== 'mac-arm64') return;
+    if (platform !== 'mac-arm64' && platform !== 'windows') return;
+    const target = platform === 'windows' ? 'windows' : 'mac';
+    const manifestName = target === 'windows' ? 'customer-installer-windows.json' : 'customer-installer.json';
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 15000);
     let active = true;
@@ -32,7 +34,7 @@ export function DownloadPage() {
         });
       try {
         const metadataResponse = await request(
-          customerReleaseUrl(API_BASE_URL),
+          customerReleaseUrl(API_BASE_URL, undefined, undefined, target),
         );
         if (
           metadataResponse.status === 401 ||
@@ -51,14 +53,14 @@ export function DownloadPage() {
           !Array.isArray(metadata.assets) ||
           !metadata.assets.some(
             (asset: { name?: string }) =>
-              asset?.name === "customer-installer.json",
+              asset?.name === manifestName,
           )
         ) {
           if (active) setState({ kind: "unavailable" });
           return;
         }
         const manifestResponse = await request(
-          customerReleaseUrl(API_BASE_URL, "customer-installer.json", metadata.tagName),
+          customerReleaseUrl(API_BASE_URL, manifestName, metadata.tagName, target),
         );
         if (
           manifestResponse.status === 401 ||
@@ -75,6 +77,7 @@ export function DownloadPage() {
         const installer = readCustomerInstaller(
           await manifestResponse.json(),
           metadata,
+          target,
         );
         if (active)
           setState(
@@ -118,17 +121,13 @@ export function DownloadPage() {
           <button className="mt-5 rounded bg-black px-5 py-3 text-white" onClick={() => setPlatform('mac-arm64')}>My Mac has Apple silicon</button>
           <button className="ml-4 mt-5 underline" onClick={() => setPlatform('unsupported')}>My Mac has an Intel chip</button>
         </section>}
-        {platform === 'windows' && <section className="mt-10 rounded-xl border border-slate-200 p-6">
-          <h2 className="text-xl font-semibold">Windows</h2>
-          <p className="mt-3">The Windows installer is not available yet. Support for Windows Home is being developed; no Pro upgrade is planned for that setup.</p>
-        </section>}
-        {platform === 'mac-arm64' && <>
+        {(platform === 'mac-arm64' || platform === 'windows') && <>
         <section
           className="mt-10 rounded-xl border border-slate-200 p-6"
           aria-labelledby="mac-download"
         >
           <h2 id="mac-download" className="text-xl font-semibold">
-            macOS · Apple silicon
+            {platform === 'windows' ? 'Windows 11 · Intel / AMD' : 'macOS · Apple silicon'}
           </h2>
           <div aria-live="polite">
             {state.kind === "loading" && (
@@ -156,17 +155,19 @@ export function DownloadPage() {
                     API_BASE_URL,
                     state.installer.fileName,
                     "v" + state.installer.version,
+                    platform === 'windows' ? 'windows' : 'mac',
                   )}
                   className="mt-5 inline-block rounded bg-black px-5 py-3 text-white"
                 >
-                  Download for Mac
+                  Download for {platform === 'windows' ? 'Windows' : 'Mac'}
                 </a>
                 <ol className="mt-5 list-decimal space-y-2 pl-5">
-                  <li>Open the download and drag Aglit AI to Applications.</li>
+                  <li>{platform === 'windows' ? 'Open the download and follow the installer.' : 'Open the download and drag Aglit AI to Applications.'}</li>
                   <li>Open Aglit AI and follow the setup steps. No sign-in is required.</li>
-                  <li>Create your macOS VM with Tart, then set up apps and model accounts inside it.</li>
+                  <li>Set up your mini computer, then choose your AI accounts.</li>
                   <li>Optionally sign in afterward for remote access and your other devices.</li>
                 </ol>
+                {platform === 'windows' && <p className="mt-4 text-sm">Supports Windows 11 Home and Pro on Intel or AMD computers with virtualization enabled. Windows Hypervisor Platform and the free VirtualBox base package are required. Your mini computer needs its own Windows license. This installer is unsigned.</p>}
                 <details className="mt-5">
                   <summary>Verify your download</summary>
                   <p className="mt-2 text-sm">SHA-256</p>
@@ -187,7 +188,7 @@ export function DownloadPage() {
             </button>
           )}
         </section>
-        <p className="mt-6 text-sm text-slate-600">Mac setup requires Apple silicon. Linux and Intel Macs are unsupported. Windows setup is still being developed.</p>
+        <p className="mt-6 text-sm text-slate-600">Mac setup requires Apple silicon. Windows setup requires Windows 11 on Intel or AMD. Linux and Intel Macs are unsupported.</p>
         </>}
       </div>
     </main>

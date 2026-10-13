@@ -1,26 +1,29 @@
 import manifestSchema from "../../../../scripts/deploy/customer-installer-manifest.schema.json";
+import windowsManifestSchema from "../../../../scripts/deploy/customer-installer-windows-manifest.schema.json";
 
 export type CustomerInstaller = {
   kind: "aglit-customer-installer";
   version: string;
-  platform: "mac";
-  arch: "arm64";
+  platform: "mac" | "windows";
+  arch: "arm64" | "x64";
   sourceCommit: string;
   fileName: string;
   sha256: string;
   size: number;
-  signed: true;
-  notarized: true;
+  signed: boolean;
+  notarized: boolean;
 };
 
 /** Release files are untrusted input. Never accept a URL or runtime authority from them. */
 export function readCustomerInstaller(
   value: unknown,
   release: unknown,
+  platform: "mac" | "windows" = "mac",
 ): CustomerInstaller | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const fields = value as Record<string, unknown>;
-  const schema = manifestSchema as {
+  const windows = platform === "windows";
+  const schema = (windows ? windowsManifestSchema : manifestSchema) as {
     required: string[];
     properties: Record<
       string,
@@ -46,7 +49,7 @@ export function readCustomerInstaller(
       return null;
   }
   const manifest = fields as CustomerInstaller;
-  if (manifest.fileName !== `Aglit.Customer-${manifest.version}-mac-arm64.dmg`)
+  if (manifest.fileName !== `Aglit.Customer-${manifest.version}-${windows ? 'windows-x64.exe' : 'mac-arm64.dmg'}`)
     return null;
   if (!release || typeof release !== "object" || Array.isArray(release))
     return null;
@@ -58,7 +61,7 @@ export function readCustomerInstaller(
   };
   if (
     metadata.success !== true ||
-    metadata.platform !== "mac" ||
+    metadata.platform !== (windows ? "win" : "mac") ||
     metadata.tagName !== `v${manifest.version}` ||
     !Array.isArray(metadata.assets)
   )
@@ -70,7 +73,7 @@ export function readCustomerInstaller(
   if (
     matching.length !== 1 ||
     matching[0].size !== manifest.size ||
-    matching[0].contentType !== "application/x-apple-diskimage"
+    matching[0].contentType !== (windows ? "application/vnd.microsoft.portable-executable" : "application/x-apple-diskimage")
   )
     return null;
   return manifest;
@@ -80,8 +83,9 @@ export function customerReleaseUrl(
   apiBase: string,
   assetName?: string,
   tagName?: string,
+  platform: "mac" | "windows" = "mac",
 ): string {
-  const base = apiBase.replace(/\/+$/, "") + "/downloads/customer/mac";
+  const base = apiBase.replace(/\/+$/, "") + "/downloads/customer/" + platform;
   if (!assetName) return base;
   if (!tagName || !/^v\d+\.\d+\.\d+$/.test(tagName))
     throw new Error("A frozen customer release version is required");

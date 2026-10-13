@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import type { R2Bucket, R2ObjectBody } from '@cloudflare/workers-types';
 import customerInstallerSchema from '../../../../scripts/deploy/customer-installer-manifest.schema.json';
+import customerWindowsInstallerSchema from '../../../../scripts/deploy/customer-installer-windows-manifest.schema.json';
 import {
   verifyThirdPartyDeviceRequest,
   type ThirdPartyDeviceAuthEnv,
@@ -497,19 +498,22 @@ const hasValidCustomerInstaller = async (
   env: DesktopReleaseWorkerEnv,
   metadata: DesktopReleaseMetadata
 ): Promise<boolean> => {
-  if (metadata.platform !== 'mac' || !metadata.tagName ||
+  if (!['mac', 'win'].includes(metadata.platform) || !metadata.tagName ||
       !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(metadata.tagName)) return false;
-  const manifestAssets = metadata.assets.filter(asset => asset.name === 'customer-installer.json');
+  const windows = metadata.platform === 'win';
+  const schema = windows ? customerWindowsInstallerSchema : customerInstallerSchema;
+  const manifestName = windows ? 'customer-installer-windows.json' : 'customer-installer.json';
+  const manifestAssets = metadata.assets.filter(asset => asset.name === manifestName);
   if (manifestAssets.length !== 1) return false;
   const prefix = getR2ReleasePrefix(env, metadata.platform);
   const manifestObject = await fetchR2Object(env,
-    buildR2Key(prefix, 'versions', metadata.tagName, 'assets', 'customer-installer.json'));
+    buildR2Key(prefix, 'versions', metadata.tagName, 'assets', manifestName));
   if (!manifestObject) return false;
   const value = await readR2Json<Record<string, unknown>>(manifestObject);
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  if (Object.keys(value).some(name => !Object.hasOwn(customerInstallerSchema.properties, name)) ||
-      customerInstallerSchema.required.some(name => !Object.hasOwn(value, name))) return false;
-  for (const [name, rule] of Object.entries(customerInstallerSchema.properties)) {
+  if (Object.keys(value).some(name => !Object.hasOwn(schema.properties, name)) ||
+      schema.required.some(name => !Object.hasOwn(value, name))) return false;
+  for (const [name, rule] of Object.entries(schema.properties)) {
     const actual = value[name];
     if ('const' in rule && actual !== rule.const) return false;
     if ('type' in rule && rule.type === 'string' &&
@@ -519,11 +523,11 @@ const hasValidCustomerInstaller = async (
           ('minimum' in rule && actual < rule.minimum))) return false;
   }
   if (metadata.tagName !== `v${value.version}` ||
-      value.fileName !== `Aglit.Customer-${value.version}-mac-arm64.dmg` ||
+      value.fileName !== `Aglit.Customer-${value.version}-${windows ? 'windows-x64.exe' : 'mac-arm64.dmg'}` ||
       metadata.assetName !== value.fileName) return false;
   const installers = metadata.assets.filter(asset => asset.name === value.fileName);
   return installers.length === 1 && installers[0].size === value.size &&
-    installers[0].contentType === 'application/x-apple-diskimage';
+    installers[0].contentType === (windows ? 'application/vnd.microsoft.portable-executable' : 'application/x-apple-diskimage');
 };
 
 const fetchR2ReleaseMetadata = async (
@@ -1006,30 +1010,37 @@ export const createDesktopReleaseWorker = (
 /** Public exception exposes only publisher-admitted customer downloads, never fleet/user data. */
 export const createPublicCustomerDownloadWorker = (): Hono<{ Bindings: DesktopReleaseWorkerEnv }> => {
   const app = new Hono<{ Bindings: DesktopReleaseWorkerEnv }>();
-  const base = '/api/downloads/customer/mac';
+  for (const target of ['mac', 'win'] as const) {
+  const windows = target === 'win';
+  const base = '/api/downloads/customer/' + (windows ? 'windows' : 'mac');
+  const releasePrefix = 'desktop/customer-releases/' + target;
+  const manifestName = windows ? 'customer-installer-windows.json' : 'customer-installer.json';
+  const schema = windows ? customerWindowsInstallerSchema : customerInstallerSchema;
+  const contentType = windows ? 'application/vnd.microsoft.portable-executable' : 'application/x-apple-diskimage';
   const envForCustomer = (env: DesktopReleaseWorkerEnv): DesktopReleaseWorkerEnv => ({
     ...env,
     PUBLIC_API_DESKTOP_RELEASE_STORAGE: 'r2',
     PUBLIC_API_DESKTOP_RELEASE_ALLOW_GITHUB_FALLBACK: '0',
     PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_MAC: 'desktop/customer-releases/mac',
+    PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_WIN: 'desktop/customer-releases/win',
   });
   const admitted = async (c: DesktopReleaseContext) => {
     const env = envForCustomer(c.env);
-    const metadata = await fetchR2ReleaseMetadata(env, 'mac', c.req.url);
+    const metadata = await fetchR2ReleaseMetadata(env, target, c.req.url);
     if (!metadata || !(await hasValidCustomerInstaller(env, metadata))) return null;
-    const prefix = buildR2Key('desktop/customer-releases/mac', 'versions', metadata.tagName!, 'assets');
-    const object = await fetchR2Object(env, buildR2Key(prefix, 'customer-installer.json'));
+    const prefix = buildR2Key(releasePrefix, 'versions', metadata.tagName!, 'assets');
+    const object = await fetchR2Object(env, buildR2Key(prefix, manifestName));
     if (!object) return null;
     const manifest = await readR2Json<Record<string, unknown>>(object);
     // Recheck the snapshot rather than accepting a replaced manifest after admission.
     if (!manifest || manifest.version !== metadata.tagName!.slice(1) ||
         manifest.fileName !== metadata.assetName || manifest.size !== metadata.assetSizeBytes ||
         typeof manifest.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(manifest.sha256) ||
-        manifest.kind !== 'aglit-customer-installer' || manifest.platform !== 'mac' ||
-        manifest.arch !== 'arm64' || manifest.signed !== true || manifest.notarized !== true ||
-        Object.keys(manifest).length !== customerInstallerSchema.required.length ||
-        Object.keys(manifest).some(key => !Object.hasOwn(customerInstallerSchema.properties, key))) return null;
-    for (const [name, rule] of Object.entries(customerInstallerSchema.properties)) {
+        manifest.kind !== 'aglit-customer-installer' || manifest.platform !== (windows ? 'windows' : 'mac') ||
+        manifest.arch !== (windows ? 'x64' : 'arm64') || manifest.signed !== !windows || manifest.notarized !== !windows ||
+        Object.keys(manifest).length !== schema.required.length ||
+        Object.keys(manifest).some(key => !Object.hasOwn(schema.properties, key))) return null;
+    for (const [name, rule] of Object.entries(schema.properties)) {
       const value = manifest[name];
       if ('const' in rule && value !== rule.const) return null;
       if ('type' in rule && rule.type === 'string' &&
@@ -1045,31 +1056,33 @@ export const createPublicCustomerDownloadWorker = (): Hono<{ Bindings: DesktopRe
     if (!release) return c.json({ error: 'Not Found' }, 404);
     const { metadata } = release;
     const assets = metadata.assets.filter(asset =>
-      asset.name === metadata.assetName || asset.name === 'customer-installer.json');
+      asset.name === metadata.assetName || asset.name === manifestName);
     if (assets.length !== 2 || assets.some(asset => !Number.isSafeInteger(asset.size) || (asset.size ?? 0) <= 0 || typeof asset.contentType !== 'string')) {
       return c.json({ error: 'Not Found' }, 404);
     }
     c.header('Cache-Control', 'no-store');
-    return c.json({ success: true, platform: 'mac', tagName: metadata.tagName,
+    return c.json({ success: true, platform: target, tagName: metadata.tagName,
       assets: assets.map(({ name, size, contentType }) => ({ name, size, contentType })) });
   });
   app.get(`${base}/versions/:version/assets/:assetName`, async c => {
     const version = c.req.param('version');
     const name = c.req.param('assetName');
     if (new URL(c.req.url).search || !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(version) ||
-        !/^(customer-installer\.json|Aglit\.Customer-[0-9]+\.[0-9]+\.[0-9]+-mac-arm64\.dmg)$/.test(name)) {
+        !(windows
+          ? /^(customer-installer-windows\.json|Aglit\.Customer-[0-9]+\.[0-9]+\.[0-9]+-windows-x64\.exe)$/
+          : /^(customer-installer\.json|Aglit\.Customer-[0-9]+\.[0-9]+\.[0-9]+-mac-arm64\.dmg)$/).test(name)) {
       return c.json({ error: 'Bad Request' }, 400);
     }
     const release = await admitted(c);
     if (!release || release.metadata.tagName !== version ||
-        (name !== 'customer-installer.json' && name !== release.manifest.fileName)) {
+        (name !== manifestName && name !== release.manifest.fileName)) {
       return c.json({ error: 'Not Found' }, 404);
     }
-    if (name === 'customer-installer.json') {
+    if (name === manifestName) {
       c.header('Cache-Control', 'no-store');
       return c.json(release.manifest);
     }
-    const prefix = buildR2Key('desktop/customer-releases/mac', 'versions', version);
+    const prefix = buildR2Key(releasePrefix, 'versions', version);
     const object = await fetchR2Object(release.env, buildR2Key(prefix, 'assets', name));
     const expectedSize = release.manifest.size as number;
     let response: Response | null;
@@ -1105,12 +1118,13 @@ export const createPublicCustomerDownloadWorker = (): Hono<{ Bindings: DesktopRe
       },
     }));
     return new Response(verified, { headers: {
-      'Content-Type': 'application/x-apple-diskimage',
+      'Content-Type': contentType,
       'Content-Length': String(expectedSize),
       'Content-Disposition': `attachment; filename="${name}"`,
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
     } });
   });
+  }
   return app;
 };
