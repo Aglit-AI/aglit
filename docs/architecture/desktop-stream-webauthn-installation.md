@@ -169,14 +169,14 @@ Agle activation, extension acceptance, Tampermonkey retirement, or ChatGPT
 hardware-key ceremony has been verified. A signed prepared app is not delivery.
 
 The physical-phone discovery blocker was corrected after the user explicitly
-authorized diagnosis on Allen's MacBook Pro, Agle's original physical host
-`allens-macbook-pro.tailnet.ts.net`. Tart's guest USB inventories are not the
-authoritative iPhone transport: Agle uses its registered bridge at
-`http://192.168.64.1:51873` for the exact assigned UDID
-`00000000-0000000000000000`. No host or identity reassignment was made.
+authorized diagnosis on Agle's original physical host. Tart's guest USB
+inventories are not the authoritative iPhone transport: Agle uses its registered
+host-only bridge for its exact assigned phone. Resolve the endpoint and device
+identity from the authoritative registry; do not copy physical identifiers into
+release summaries. No host or identity reassignment was made.
 
 The original host's USB inventory and the VM-side bridge both identify that
-iPhone (`iPhone15,2`, iOS `26.5.2`). Bridge health and exact device inventory passed
+iPhone. Bridge health and exact device inventory passed
 from inside Agle. The existing Aglit app was verified installed, launched through
 the bridge, and its physical login screen was captured and inspected. A scoped
 Close-control tap succeeded through the same native bridge. These observations
