@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 import { isAbsolute } from 'node:path';
-import type { CustomerHostPrincipal } from '../api/src/services/user/customer-host-session-service';
+import { parseCustomerLocalOsPrincipal, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
 import { validateLocalMacGuestOptions, type LocalMacGuestOptions } from './local-mac-guest';
 import {
   customerGuestSshOptions,
@@ -13,7 +13,7 @@ import {
  * No renderer request, setup inspection lease, or claimed role can supply these bindings.
  */
 export interface NativeCustomerGuestEnrollment {
-  readonly owner: Readonly<CustomerHostPrincipal>;
+  readonly owner: Readonly<CustomerLocalOsPrincipal>;
   readonly hostEnrollmentId: string;
   readonly restoreId: string;
   readonly restoreSha256: string;
@@ -26,7 +26,7 @@ export interface NativeCustomerGuestEnrollment {
 export interface NativeCustomerGuestCustody {
   /** Reads canonical native enrollment and verifies its provenance and signed publisher artifact. */
   resolve(vmId: string): Promise<NativeCustomerGuestEnrollment>;
-  /** Revalidates exact OAuth session, physical host, restore, SSH trust, revision and publisher. */
+  /** Revalidates exact local OS session, physical host, restore, SSH trust, revision and publisher. */
   assertLive(enrollment: Readonly<NativeCustomerGuestEnrollment>): Promise<void>;
   /** Separate native activation dialog; a setup-window inspection lease is insufficient. */
   confirmActivation(enrollment: Readonly<NativeCustomerGuestEnrollment>): Promise<boolean>;
@@ -45,12 +45,13 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
     const resolved = await this.custody.resolve(options.vmId);
     const canonical = validateLocalMacGuestOptions(resolved.options);
     const enrollment: Readonly<NativeCustomerGuestEnrollment> = Object.freeze({
-      ...resolved, owner: Object.freeze({ ...resolved.owner }), options: Object.freeze(canonical),
+      ...resolved, owner: parseCustomerLocalOsPrincipal(resolved.owner), options: Object.freeze(canonical),
       artifact: Object.freeze({ ...resolved.artifact }),
     });
     const present = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0 && !value.includes('\0');
-    if (![enrollment.owner.ownerId, enrollment.owner.ownerEmail, enrollment.owner.oauthSessionId,
+    if (![enrollment.owner.installationId, enrollment.owner.nativeSessionId,
           enrollment.hostEnrollmentId, enrollment.restoreId, enrollment.revision].every(present) ||
+        enrollment.owner.hostBinding !== enrollment.hostEnrollmentId ||
         !present(enrollment.artifact.file) || !isAbsolute(enrollment.artifact.file) ||
         !/^[a-f0-9]{64}$/.test(enrollment.restoreSha256) ||
         !/^[a-f0-9]{64}$/.test(enrollment.artifact.sha256) ||

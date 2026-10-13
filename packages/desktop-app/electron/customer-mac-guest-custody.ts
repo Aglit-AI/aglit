@@ -9,8 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { Transform, Readable } from 'node:stream';
 import { dialog, shell } from 'electron';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
-import type { CustomerHostPrincipal } from '../api/src/services/user/customer-host-session-service';
-import { readCustomerHostOwner } from '../api/src/services/user/customer-host-owner';
+import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
 import { readNativePhysicalHostBinding } from '../api/src/services/user/local-host-hardware';
 import { CustomerGuestRestoreJournal } from './customer-guest-restore-journal';
 import { installCustomerTartRuntime } from './customer-tart-runtime';
@@ -22,15 +21,13 @@ import {
 } from './customer-mac-guest-provisioning';
 
 const execute = promisify(execFile);
-const namespace = 'customer-native-guest-enrollments';
+const namespace = 'customer-local-native-guest-enrollments-v2';
 const team = '8DVJD3J343';
 const name = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const sameIdentity = (a: CustomerHostPrincipal, b: CustomerHostPrincipal) =>
-  a.ownerId === b.ownerId && a.ownerEmail === b.ownerEmail;
-const sameOwner = (a: CustomerHostPrincipal, b: CustomerHostPrincipal) =>
-  a.ownerId === b.ownerId && a.ownerEmail === b.ownerEmail && a.oauthSessionId === b.oauthSessionId;
+const sameIdentity = sameLocalOsIdentity;
+const sameOwner = sameLocalOsSession;
 interface StoredEnrollment extends NativeCustomerGuestEnrollment {
-  kind: 'customer-native-guest-v1';
+  kind: 'customer-local-native-guest-v2';
   identitySha256: string;
   knownHostsSha256: string;
   installedAsarSha256: string;
@@ -40,10 +37,12 @@ export interface CustomerMacGuestCustodyDependencies {
   profile: string;
   /** Native app.getAppPath()/process.resourcesPath resolution, never a request field. */
   appBundle: string;
-  /** Resolves an actual persisted customer OAuth login in native main-process composition. */
-  principal(): Promise<CustomerHostPrincipal>;
+  /** Resolves actual local OS ownership in native main-process composition. */
+  localPrincipal(): Promise<CustomerLocalOsPrincipal>;
   assertRuntime(): void;
   onProgress?(status: { vmId: string; phase: string; downloadedBytes?: number }): void;
+  startLocalBootstrap?(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string,
+    signal: AbortSignal): Promise<{ close(): Promise<void>; configuration: Promise<{ agentId: string }> }>;
   startModelTransport?(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string,
     signal: AbortSignal): Promise<{ close(): Promise<void>; configuration: Promise<{ agentId: string }> }>;
 }
@@ -56,7 +55,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   private cancellation = new AbortController();
   private readonly setupProcesses = new Map<string, ChildProcess>();
   private readonly modelTransports = new Map<string, { close(): Promise<void> }>();
-  private readonly configurationStates = new Map<string, { state: 'waiting-for-login' | 'ready' | 'error'; agentId?: string }>();
+  private readonly configurationStates = new Map<string, { state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error'; agentId?: string }>();
   private pendingVm?: string;
   private tart?: string;
   private tartSha256?: string;
@@ -72,7 +71,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   private installedDigest?: string;
   private readonly poll: ReturnType<typeof setInterval>;
   constructor(private readonly deps: CustomerMacGuestCustodyDependencies) {
-    this.root = path.join(deps.profile, 'customer-native-guests');
+    this.root = path.join(deps.profile, 'customer-local-native-guests-v2');
     this.poll = setInterval(() => {
       if (this.polling) return;
       this.polling = true;
@@ -95,13 +94,14 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   private async owner() {
     this.deps.assertRuntime();
     if (this.closed || this.cancellation.signal.aborted) throw new Error('Customer VM setup closed or revoked; restart the app');
-    const principal = await this.deps.principal();
-    await readCustomerHostOwner(this.deps.storage, principal);
+    const principal = parseCustomerLocalOsPrincipal(await this.deps.localPrincipal());
+    if (principal.uid !== process.getuid?.() || principal.hostBinding !== await readNativePhysicalHostBinding(this.deps.profile))
+      throw new Error('Native local OS owner changed');
     return Object.freeze({ ...principal });
   }
-  private async scope(owner: CustomerHostPrincipal, host: string) {
+  private async scope(owner: CustomerLocalOsPrincipal, host: string) {
     if (!sameOwner(await this.owner(), owner) || await readNativePhysicalHostBinding(this.deps.profile) !== host)
-      throw new Error('Customer login or physical host changed');
+      throw new Error('Local OS owner or physical host changed');
   }
   private async privateDirectory(directory: string) {
     await fs.promises.mkdir(directory, { recursive: true, mode: 0o700 });
@@ -256,6 +256,8 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     const vmId = 'aglit-' + randomUUID();
     await this.owner();
     const existing = await this.deps.storage.get<unknown>(namespace, 'current');
+    if (await this.deps.storage.get<unknown>('customer-native-guest-enrollments', 'current'))
+      throw new Error('An existing account-bound VM setup must be explicitly migrated before creating a local VM; its VM and receipts have been preserved');
     if (existing || this.pendingVm || this.busy) throw new Error('Finish the existing VM setup before creating another VM');
     this.busy = true;
     try {
@@ -346,7 +348,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   private async restore(vmId: string) {
     if (!name.test(vmId)) throw new Error('Invalid VM name');
     const owner = await this.owner(); const host = await readNativePhysicalHostBinding(this.deps.profile);
-    const saved = await this.deps.storage.get<{ restoreId: string; owner: CustomerHostPrincipal; host: string }>(namespace, `restore:${vmId}`);
+    const saved = await this.deps.storage.get<{ restoreId: string; owner: CustomerLocalOsPrincipal; host: string }>(namespace, `restore:${vmId}`);
     if (!saved || !sameIdentity(saved.owner, owner) || saved.host !== host) throw new Error('Fresh owner-bound restore receipt required');
     const journal = new CustomerGuestRestoreJournal(this.deps.storage, saved.owner, host, () => this.scope(owner, host));
     const receipt = await journal.read(saved.restoreId);
@@ -447,7 +449,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       }
       const options = validateLocalMacGuestOptions({ vmId, sshUser, sshIdentityFile: path.join(directory, 'identity'), sshKnownHostsFile: knownHostsFile });
       await this.command('/usr/bin/ssh', [...customerGuestSshOptions(options), `${sshUser}@${ip}`, 'test "$(sysctl -n hw.model)" = "VirtualMac2,1" || case "$(sysctl -n hw.model)" in VirtualMac*) exit 0;; *) exit 1;; esac']);
-      const enrollment: StoredEnrollment = { kind: 'customer-native-guest-v1', owner, hostEnrollmentId: host,
+      const enrollment: StoredEnrollment = { kind: 'customer-local-native-guest-v2', owner, hostEnrollmentId: host,
         restoreId: receipt.restoreId, restoreSha256: receipt.ipswSha256, revision: randomUUID(), options,
         artifact: await this.appArtifact(), publisherTeamId: team, expiresAt: Date.now() + 24 * 60 * 60 * 1000,
         identitySha256: await this.digest(options.sshIdentityFile, true), knownHostsSha256: await this.digest(knownHostsFile, true), installedAsarSha256: this.installedDigest! };
@@ -455,17 +457,17 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       return { vmId, enrolled: true };
     } finally { this.busy = false; }
   }
-  /** Immutable restore receipt stays bound to its original OAuth session; new capability
-   * requires the same authenticated owner, original physical host, and native consent. */
+  /** Immutable restore receipt stays bound to its original native OS session; new capability
+   * requires the same local OS owner, original physical host, and native consent. */
   private async ensureCurrentSession(vmId: string) {
     const { owner, host } = await this.restore(vmId);
-    const saved = await this.deps.storage.get<{ vmId: string; owner: CustomerHostPrincipal; host: string }>(namespace, 'current');
+    const saved = await this.deps.storage.get<{ vmId: string; owner: CustomerLocalOsPrincipal; host: string }>(namespace, 'current');
     if (!saved || saved.vmId !== vmId || saved.host !== host || !sameIdentity(saved.owner, owner))
       throw new Error('Original customer VM owner required');
     if (sameOwner(saved.owner, owner)) return;
     const decision = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Continue VM Setup'], defaultId: 0, cancelId: 0,
-      message: 'Continue your existing VM with this login?', detail: `Authorize your new login to continue ${vmId} on its original Mac. The original restore receipt, VM, private SSH identity and host-key trust are preserved. Previous login activations remain revoked.` });
-    if (decision.response !== 1) throw new Error('VM login renewal cancelled');
+      message: 'Continue your existing VM in this app session?', detail: `Authorize this app session to continue ${vmId} on its original Mac. The original restore receipt, VM, private SSH identity and host-key trust are preserved. Previous app-session activations remain revoked.` });
+    if (decision.response !== 1) throw new Error('VM session renewal cancelled');
     await this.scope(owner, host);
     const after = await this.deps.storage.get<unknown>(namespace, 'current');
     if (JSON.stringify(after) !== JSON.stringify(saved)) throw new Error('VM ownership changed during confirmation');
@@ -474,7 +476,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     await this.scope(owner, host);
   }
   private async verifyEnrollmentProvenance(saved: StoredEnrollment) {
-    if (saved.kind !== 'customer-native-guest-v1' || saved.publisherTeamId !== team ||
+    if (saved.kind !== 'customer-local-native-guest-v2' || saved.publisherTeamId !== team ||
         !Number.isSafeInteger(saved.expiresAt) || saved.expiresAt <= 0 ||
         typeof saved.revision !== 'string' || !/^[a-f0-9-]{36}$/.test(saved.revision))
       throw new Error('Original customer enrollment required');
@@ -530,12 +532,12 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   private async currentVm(): Promise<string> {
     const owner = await this.owner();
     const host = await readNativePhysicalHostBinding(this.deps.profile);
-    const saved = await this.deps.storage.get<{ vmId: string; owner: CustomerHostPrincipal; host: string }>(namespace, 'current');
+    const saved = await this.deps.storage.get<{ vmId: string; owner: CustomerLocalOsPrincipal; host: string }>(namespace, 'current');
     if (!saved || !name.test(saved.vmId) || !sameIdentity(saved.owner, owner) || saved.host !== host)
       throw new Error('Create a new VM in this setup first');
     this.pendingVm = saved.vmId; return saved.vmId;
   }
-  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean; configuration?: { state: 'waiting-for-login' | 'ready' | 'error'; agentId?: string } }> {
+  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean; configuration?: { state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error'; agentId?: string } }> {
     const owner = await this.owner();
     if (this.busy && this.activeScope && this.progress) return { state: 'creating', ...this.progress };
     const saved = await this.deps.storage.get<unknown>(namespace, 'current');
@@ -543,7 +545,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     const vmId = await this.currentVm();
     await this.restore(vmId);
     const enrollment = await this.deps.storage.get<StoredEnrollment>(namespace, vmId);
-    const current = await this.deps.storage.get<{ owner: CustomerHostPrincipal }>(namespace, 'current');
+    const current = await this.deps.storage.get<{ owner: CustomerLocalOsPrincipal }>(namespace, 'current');
     return { state: enrollment ? 'enrolled' : 'setup', vmId,
       ...(enrollment ? { configuration: this.configurationStates.get(enrollment.revision) } : {}), renewalRequired:
       !current || !sameOwner(current.owner, owner) || Boolean(enrollment && (!sameOwner(enrollment.owner, owner) || Date.now() >= enrollment.expiresAt)) };
@@ -552,14 +554,14 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   async resolve(vmId: string): Promise<NativeCustomerGuestEnrollment> {
     if (vmId !== await this.currentVm()) throw new Error('Only the native current VM can be activated');
     const stored = await this.deps.storage.get<StoredEnrollment>(namespace, vmId);
-    if (!stored || stored.kind !== 'customer-native-guest-v1') throw new Error('Complete fresh VM enrollment first');
+    if (!stored || stored.kind !== 'customer-local-native-guest-v2') throw new Error('Complete fresh VM enrollment first');
     await this.assertLive(stored);
     return Object.freeze({ ...stored, owner: Object.freeze({ ...stored.owner }), options: Object.freeze({ ...stored.options }), artifact: Object.freeze({ ...stored.artifact }) });
   }
   async assertLive(enrollment: NativeCustomerGuestEnrollment): Promise<void> {
     await this.scope(enrollment.owner, enrollment.hostEnrollmentId);
     const saved = await this.deps.storage.get<StoredEnrollment>(namespace, enrollment.options.vmId);
-    if (!saved || saved.kind !== 'customer-native-guest-v1' || saved.revision !== enrollment.revision ||
+    if (!saved || saved.kind !== 'customer-local-native-guest-v2' || saved.revision !== enrollment.revision ||
         JSON.stringify(saved.options) !== JSON.stringify(enrollment.options) || saved.expiresAt !== enrollment.expiresAt ||
         saved.restoreId !== enrollment.restoreId || saved.restoreSha256 !== enrollment.restoreSha256 ||
         saved.publisherTeamId !== team || enrollment.publisherTeamId !== team || Date.now() >= saved.expiresAt ||
@@ -586,14 +588,19 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     await this.verifyPublisher(true);
     await installCustomerGuestApp(enrollment.options.vmId, enrollment.artifact, enrollment.publisherTeamId, ssh, destination,
       () => this.assertLive(enrollment), signal, enrollment.options.guestApiPort);
-    if (!this.deps.startModelTransport) throw new Error('Customer model transport unavailable');
-    const transport = await this.deps.startModelTransport(enrollment, ssh, destination, signal);
+    const bootstrap = this.deps.startLocalBootstrap ?? this.deps.startModelTransport;
+    if (!bootstrap) {
+      await this.assertLive(enrollment);
+      this.configurationStates.set(enrollment.revision, { state: 'installed' });
+      return; // Local installation is valid without an account-backed model transport.
+    }
+    const transport = await bootstrap(enrollment, ssh, destination, signal);
     try {
       await this.assertLive(enrollment);
       if (signal.aborted) throw new Error('Customer activation cancelled');
       await this.modelTransports.get(enrollment.revision)?.close();
       this.modelTransports.set(enrollment.revision, transport);
-      this.configurationStates.set(enrollment.revision, { state: 'waiting-for-login' });
+      this.configurationStates.set(enrollment.revision, { state: this.deps.startLocalBootstrap ? 'bootstrapping' : 'waiting-for-login' });
       void transport.configuration.then(async result => {
         await this.assertLive(enrollment);
         if (this.modelTransports.get(enrollment.revision) === transport)
