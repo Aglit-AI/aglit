@@ -2,6 +2,47 @@
 
 ### Current build and SSH validation checkpoint — October 13, 2026
 
+Joe's original Windows host has now installed the pinned source8a customer
+installer at its actual per-user registered Aglit program path. The installed
+executable SHA-256 is
+`32cf549455bca17d04acb82c6426fbbc40c50b19c8f139209fb3787b4bbb3a60`, identical
+to the trusted win-unpacked executable; the customer entry source is exactly
+`8a69939e05674ab9a206b7be0c130490ac385a3e`. Installed files total 3,484,602,850
+bytes. The validation script initially assumed the wrong default installation
+path and did not retain NSIS's exit code; no exit-zero claim is made. An exact
+disposable Limited InteractiveToken task launched the installed candidate in
+the matching native console SID's Session 1, then was removed. Process startup
+is verified; rendered UI is not. The original production executable hash and
+original running Joe VM are preserved. No RDP, host feature or security setting
+was changed.
+
+The new isolated Agle checkout `customer-final-e2e-20261013` passed common
+dependency, workspace, API runtime, UI, Electron and standard runtime
+preparation at source528. API's optional declaration emission failed TS6059
+on cross-package rootDir imports. Its supported runtime SWC compilation passed
+with `AGLIT_SKIP_API_DECLARATIONS=1`; declarations remain unverified. Electron
+used `AGLIT_SKIP_ELECTRON_TYPE_CHECK=1`. No automated tests, formatting or broad
+automatic typecheck gate was run. Newer native proof source requires final
+schema regeneration and incremental compilation before signing/package admission.
+
+The new guest check sends a closed start/status request over its private SDK.
+It derives the actual configured agent and live conversation, then queues a
+fixed public disposable browser page and original frame through that same AI
+chat. Accepted evidence has a fifteen-minute lifetime and is explicitly
+historical setup proof, not execution authority. Stop, replacement, owner or
+configuration changes revoke it. First-party setup displays only state, reason
+and validation time; IDs, credentials and frame paths stay out of the setup UI.
+This implementation has not yet passed the fresh VM product check. Claude's
+noninteractive CLI can consume queued validation only through a later tool
+response while its original process remains active; a short completed chat is
+not automatically resumed or adopted as proof.
+
+An old SSH helper's credential was included in tool output during interface
+inspection. Source/default-value dumps were stopped; no credential value is
+included here or committed in the installer changes. Rotation remains pending
+until recovery access is preserved. This is a recorded handling failure, not a
+successful secrets-hygiene acceptance claim.
+
 The frozen source-be45 Mac package is not eligible for fresh VM acceptance:
 its signed restore helper lacked Apple's required virtualization entitlement.
 The correction scopes that entitlement to the restore helper while retaining the
