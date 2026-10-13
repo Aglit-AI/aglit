@@ -3599,7 +3599,7 @@ const applyManagedRuntimeEnvFromSystemSettings = (): void => {
 };
 
 applyManagedRuntimeEnvFromSystemSettings();
-if (process.env.AGLIT_LOCAL_GUEST === '1') {
+if (process.env.AGLIT_LOCAL_GUEST === '1' && process.platform === 'darwin') {
   const customerModelEnvironment = readCustomerGuestModelEnvironment(getUserDataPathEarly());
   if (customerModelEnvironment) Object.assign(process.env, customerModelEnvironment);
 }
@@ -7727,6 +7727,23 @@ async function initializeServices() {
       // Register same instance as FileStorageManager for services that specifically need it
       container.registerInstance('FileStorageManager', storageManager);
       console.log('✅ StorageManager, StorageInterface, and FileStorageManager registered');
+
+      if (process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1') {
+        const { startCustomerWindowsGuestModels } = await import('./customer-windows-guest-models');
+        const { readCustomerFleetPublicKeys } = await import('./customer-fleet-public-keys');
+        const { resolveCodexNativeCommand } = await import('../api/src/services/provider/codex-native-command');
+        const nodePath = path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node.exe');
+        const command = resolveCodexNativeCommand(nodePath,
+          [path.join(process.resourcesPath, 'app.asar', 'node_modules', '@openai', 'codex', 'bin', 'codex.js')], process.env);
+        if (command.command === nodePath || command.args.length) throw new Error('Reviewed native Windows Codex executable unavailable');
+        const models = await startCustomerWindowsGuestModels({ profile: app.getPath('userData'), storage: require('electron').safeStorage,
+          fleetPublicKeys: readCustomerFleetPublicKeys(), codexCliPath: command.command, nodePath,
+          geminiWorkerPath: path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'electron', 'customer-gemini-worker.js') });
+        if (models) {
+          Object.assign(process.env, models.environment);
+          app.once('will-quit', () => { void models.close(); });
+        }
+      }
 
       registerSessionAssetProtocol(storageManager);
 

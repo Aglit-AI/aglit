@@ -41,14 +41,26 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   });
   setup = createCustomerWindowsSetup({
     profile: app.getPath('userData'), assertRuntime, protectedStorage: safeStorage, accounts,
+    prepareGuest: async (connection, signal) => {
+      const draft = await choices.read();
+      assertWindow();
+      if (!draft?.primaryProvider || !draft.model) return;
+      const vmId = connection.enrollment.guestHardwareId;
+      await setup.assertEnrolledVm(vmId);
+      const references = await accounts.importSelected(draft.providers, vmId, signal);
+      await connection.copyProviderAccounts(references, reference => accounts.credential(reference), signal);
+      if (draft.primaryProvider !== 'claude') {
+        const selected = references.find(reference => reference.provider === draft.primaryProvider);
+        if (!selected) throw new Error('Selected AI account unavailable');
+        await connection.configureModelWorker({ provider: draft.primaryProvider, accountId: selected.accountId, model: draft.model }, signal);
+      }
+    },
     configureGuest: async (connection, signal) => {
       const draft = await choices.read();
       assertWindow();
       if (!draft?.primaryProvider || !draft.model) return {};
       const vmId = connection.enrollment.guestHardwareId;
       await setup.assertEnrolledVm(vmId);
-      const references = await accounts.importSelected(draft.providers, vmId, signal);
-      await connection.copyProviderAccounts(references, reference => accounts.credential(reference), signal);
       if (signal.aborted) throw new Error('Setup cancelled');
       const grant = await connection.invokeLocalSdk('/customer-guest/configuration', { action: 'authorize' }, signal);
       if (Object.keys(grant).sort().join(',') !== 'grantId,local_installation_id' ||
