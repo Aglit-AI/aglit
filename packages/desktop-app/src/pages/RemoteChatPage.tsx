@@ -4111,7 +4111,9 @@ function ResolvedRemoteChatPage({
         }
       } catch (validationError) {
         console.error('Failed to validate remote chat session:', validationError);
-        const isTimeout = validationError instanceof Error && validationError.name === 'AbortError';
+        const isTimeout =
+          validationError instanceof Error &&
+          (validationError.name === 'AbortError' || validationError.name === 'TimeoutError');
         const isNetworkError =
           isTimeout ||
           (validationError instanceof TypeError && /fetch|network/i.test(validationError.message));
