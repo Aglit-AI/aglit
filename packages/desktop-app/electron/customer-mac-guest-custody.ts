@@ -291,8 +291,21 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
           // for the fresh guest and workspace; this is installer policy, not an OS minimum.
           const required = 2 * imageBytes + 64 * 1024 ** 3;
           for (const location of [directory, os.tmpdir(), os.homedir()]) {
-            const space = await fs.promises.statfs(location);
-            if (space.bavail * space.bsize < required) {
+            let available: number;
+            try {
+              await live();
+              const capacity = await this.command(helper, ['--important-capacity', location], 10000);
+              if (!/^(0|[1-9][0-9]{0,15})$/.test(capacity)) throw new Error('Invalid native capacity');
+              available = Number(capacity);
+              if (!Number.isSafeInteger(available)) throw new Error('Invalid native capacity');
+            } catch {
+              // Older helper/unsupported filesystem: retain conservative immediate free space.
+              const space = await fs.promises.statfs(location);
+              available = space.bavail * space.bsize;
+              if (!Number.isSafeInteger(available) || available < 0) throw new Error('Available storage could not be determined');
+            }
+            await live();
+            if (available < required) {
               await live();
               await dialog.showMessageBox({ type: 'warning', buttons: ['OK'],
                 message: 'More free space is needed to create your VM',

@@ -140,6 +140,7 @@ module.exports = {
     ...(base.extraResources || []),
     { from: entryPath, to: "customer-host-entry.json" },
     { from: restoreHelper, to: "customer-restore-image" },
+    { from: path.join(__dirname, 'resources/PrivacyInfo.xcprivacy'), to: "PrivacyInfo.xcprivacy" },
     { from: exclusionsPath, to: "customer-fleet-public-keys.json" },
   ],
 };
