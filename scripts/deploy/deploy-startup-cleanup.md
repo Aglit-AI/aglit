@@ -58,7 +58,13 @@ launchd does not load shell profiles and HTTPS Git credentials depend on `gh`.
 Use standard launchd I/O scheduling with CPU nice level 15. Whole-job background
 I/O throttling can starve Git and native-reference inventory until their bounded
 safety deadlines expire, preserving every tree even while direct collection works.
-Keep the existing fetch, native-check, age, and removal limits unchanged.
+The observed complete launchd `lsof` inventory took 13.3 seconds and exceeded its
+former 10-second deadline, even with standard scheduling. Its deadline is now 20
+seconds; `ps` remains bounded to three seconds and fetch to 15 seconds. Complete
+native inventory and fresh removal-time rechecks remain mandatory. The 30-second
+inspection budget, 120-second outer launcher timeout, 48-hour cutoff, and two-tree
+batch size remain unchanged. Fetch/native deferrals report a known stage, error
+category and configured timeout without exposing process or credential output.
 Inspect the latest ledger for actual deletions or deferred reasons; a zero process
 exit code alone does not establish that any space was reclaimed. Do not add a new
 maintenance schedule alongside the device-bound daily task.

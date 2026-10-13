@@ -82,11 +82,35 @@ def disposable_ignored(path):
     return False
 
 
+def deferred_detail(stage, error, timeout):
+    # Emit only known stage/category/bound values, never process arguments,
+    # native inventory contents, credential-helper output or exception text.
+    category = ("timeout" if isinstance(error, subprocess.TimeoutExpired)
+                else "os-error" if isinstance(error, OSError) else "command-failed")
+    return {"stage": stage, "category": category, "timeoutSeconds": timeout}
+
+
+class ReferenceInventoryUnavailable(RuntimeError):
+    def __init__(self, detail):
+        self.detail = detail
+        super().__init__(detail["stage"] + ":" + detail["category"])
+
+
+def native_inventory(argv, stage, timeout):
+    try:
+        return run(argv, timeout=timeout)
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+        raise ReferenceInventoryUnavailable(deferred_detail(stage, error, timeout)) from None
+
+
 def runtime_references():
-    ps = run(["/bin/ps", "-axo", "args="], timeout=3)
-    lsof = run(["/usr/sbin/lsof", "-nP", "-Fpn"], timeout=10)
+    ps = native_inventory(["/bin/ps", "-axo", "args="], "native-ps", 3)
+    # A complete real launchd inventory took 13.3s on Agle. Give it a bounded
+    # 20s window; partial/error inventories still defer every deletion.
+    lsof = native_inventory(["/usr/sbin/lsof", "-nP", "-Fpn"], "native-lsof", 20)
     if lsof.stderr.strip():
-        raise RuntimeError("Incomplete open-file inventory; cleanup deferred")
+        raise ReferenceInventoryUnavailable({"stage": "native-lsof",
+            "category": "incomplete-output", "timeoutSeconds": 20})
     return ps.stdout + "\n" + lsof.stdout
 
 
@@ -230,16 +254,20 @@ def main():
     entries = list(worktrees(repo))
     deadline = time.monotonic() + args.budget_seconds
     blocker = None
+    blocker_detail = None
     if args.fetch:
         try:
             git(repo, "fetch", "--quiet", "origin", "refs/heads/master:refs/remotes/origin/master", timeout=15)
-        except (RuntimeError, subprocess.TimeoutExpired):
+        except (RuntimeError, subprocess.TimeoutExpired) as error:
             blocker = "master-fetch-failed"
+            blocker_detail = deferred_detail("git-fetch", error, 15)
     try:
         refs = "" if blocker else runtime_references()
-    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         refs = ""
         blocker = "native-reference-inventory-unavailable"
+        blocker_detail = (error.detail if isinstance(error, ReferenceInventoryUnavailable)
+                          else {"stage": "native-inventory", "category": "unavailable"})
     records = []
     removed_count = 0
     for entry in entries:
@@ -251,6 +279,8 @@ def main():
             reason = reason or "per-run-removal-limit"
         if reason:
             record = {"path": str(path), "action": "keep", "reason": reason}
+            if blocker_detail:
+                record["deferredDetail"] = blocker_detail
         else:
             record = inspect(repo, path, entry, allowed_roots=allowed_roots,
                              min_age_seconds=args.min_age_hours * 3600, refs=refs)
@@ -279,6 +309,8 @@ def main():
                         record.update(action="keep", reason="head-changed")
             except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 record.update(action="keep", reason="removal-deferred", detail=str(error)[:240])
+                if isinstance(error, ReferenceInventoryUnavailable):
+                    record["deferredDetail"] = error.detail
         records.append(record)
         print(json.dumps(record, sort_keys=True), flush=True)
     # Never prune unrelated missing registrations or delete recovery branch refs.
