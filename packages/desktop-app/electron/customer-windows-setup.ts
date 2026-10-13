@@ -84,7 +84,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       const guestState=saved.state==='setup' ? await runtime.state() : 'unprepared';
       const vm:CustomerWindowsSetupState['vm']={state:guestState==='enrolled'?'enrolled':saved.state,vmId:saved.vmId,
         ...(guestState==='installing-windows'?{phase:'installing-windows' as const}:{}),
-        ...('runtime' in saved?{guestPower:saved.runtime,runtime:{state:configuration?.state==='ready'?'ready' as const:saved.runtime==='running'?'starting' as const:'stopped' as const}}:{}),...(configuration?{configuration}: {})};
+        ...('runtime' in saved&&(saved.runtime==='running'||saved.runtime==='stopped')?{guestPower:saved.runtime,runtime:{state:configuration?.state==='ready'?'ready' as const:saved.runtime==='running'?'starting' as const:'stopped' as const}}:{}),...(configuration?{configuration}: {})};
       return {platform,engine,vm,configurationAvailable:typeof deps.configureGuest==='function'};
     },
     detectAccounts:async () => {
