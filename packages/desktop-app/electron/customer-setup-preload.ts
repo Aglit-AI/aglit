@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
     openWindowsDownload: () => request('open-windows-download'), enrollWindowsVm: () => request('enroll-windows-vm'),
     createVm: () => request('create-vm'), getVmInstructions: () => request('vm-instructions'),
     openVmSetup: () => request('open-vm-setup'),
+    checkNativeSetup: () => request('check-native-setup'),
     enrollVm: (input: { sshUser: string }) => request('enroll-vm', input),
     activateVm: () => request('activate-vm'), stopVm: () => request('stop-vm'),
   }),

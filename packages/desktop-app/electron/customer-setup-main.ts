@@ -19,11 +19,13 @@ import { bootstrapCustomerGuestNative } from './customer-guest-native-bootstrap'
 import { inspectCustomerHostPlatform } from './customer-host-platform';
 import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
 import { openCustomerDeviceConsole } from './customer-device-console';
+import { requestCustomerGuestNativeValidation } from './customer-guest-native-validation';
+import type { CustomerLocalNativeValidation } from '../shared/customer-local-setup-contract';
 
 // Internal first-party IPC contract. The read-only task inspection preload does
 // not expose this channel. No principals, file paths or launch commands are inputs.
 export const customerSetupRequestSchema = {
-  actions: ['state', 'save', 'detect-accounts', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices'] as const,
+  actions: ['state', 'save', 'detect-accounts', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
   fields: ['action', 'input'] as const,
   providers: ['codex', 'grok', 'gemini', 'claude'] as const,
   connectionSources: ['new-login', 'existing-login'] as const,
@@ -47,6 +49,10 @@ export function mountCustomerSetup(deps: {
   let detectedAccounts: CustomerAccountDetection[] = [];
   const active = new Set<AbortController>();
   const nativeGuidance = new Map<string, readonly string[]>();
+  const nativeValidation = new Map<string, {
+    request(action: 'start' | 'status'): Promise<CustomerLocalNativeValidation>;
+    status?: CustomerLocalNativeValidation;
+  }>();
   const assertRuntime = () => {
     if (closed || !isCustomerHostRuntime()) throw new Error('Packaged customer setup required');
   };
@@ -119,9 +125,20 @@ export function mountCustomerSetup(deps: {
             codexCliPath: command.command, isManagedHost: () => !isCustomerHostRuntime(),
             fleetPublicKeys: readCustomerFleetPublicKeys(), accounts: deps.accounts });
         })();
-      // Vendor installation/configuration is not native computer/browser admission.
-      return { close: transport.close, configuration: transport.configuration.then(result =>
-        ({ ...result, readiness: native.runtimeHandoff === 'unverified' ? 'installed' as const : 'ready' as const })) };
+      const validation = { request: (action: 'start' | 'status') => requestCustomerGuestNativeValidation({
+        sshArgs, destination, installationId: owner.installationId, signal, assertLive,
+      }, action) };
+      // A vendor installation never stands in for accepted native browser proof.
+      return { close: async () => {
+        if (nativeValidation.get(enrollment.options.vmId) === validation)
+          nativeValidation.delete(enrollment.options.vmId);
+        await transport.close();
+      }, configuration: transport.configuration.then(async result => {
+        await assertLive();
+        if (signal.aborted) throw new Error('Native setup cancelled');
+        nativeValidation.set(enrollment.options.vmId, validation);
+        return { ...result, readiness: 'installed' as const };
+      }) };
     },
   });
   const authority = new NativeCustomerMacGuestAuthority(custody);
@@ -151,8 +168,14 @@ export function mountCustomerSetup(deps: {
     if (fields.action === 'state') {
       const draft = await configuration.read();
       const current = await custody.current();
+      const validation = current.vmId ? nativeValidation.get(current.vmId) : undefined;
+      if (validation) {
+        try { validation.status = await validation.request('status'); }
+        catch { validation.status = { state: 'revoked', reason: 'owner-or-invocation-changed' }; }
+      }
       const vm = { ...current, runtime: deps.status(),
-        ...(current.vmId && nativeGuidance.has(current.vmId) ? { guidedSteps: nativeGuidance.get(current.vmId) } : {}) };
+        ...(current.vmId && nativeGuidance.has(current.vmId) ? { guidedSteps: nativeGuidance.get(current.vmId) } : {}),
+        ...(validation?.status ? { nativeValidation: validation.status } : {}) };
       const platform = await inspectCustomerHostPlatform();
       await assertOwner();
       return { localSetupAvailable: true, configurationAvailable: true, detectedAccounts, draft, vm, platform };
@@ -167,6 +190,17 @@ export function mountCustomerSetup(deps: {
     }
     if (fields.action === 'open-devices') {
       return openCustomerDeviceConsole(assertOwner);
+    }
+    if (fields.action === 'check-native-setup') {
+      if (configurationSaving || vmOperationPending) throw new Error('Finish the current setup step first');
+      const current = await custody.current();
+      const validation = current.vmId ? nativeValidation.get(current.vmId) : undefined;
+      await assertOwner();
+      if (current.state !== 'enrolled' || !current.configuration?.agentId || !validation)
+        throw new Error('Start your AI inside the connected mini computer first');
+      validation.status = await validation.request('start');
+      await assertOwner();
+      return { success: true };
     }
     if (fields.action === 'create-vm') {
       if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
@@ -230,6 +264,7 @@ export function mountCustomerSetup(deps: {
     for (const controller of active) controller.abort();
     active.clear();
     nativeGuidance.clear();
+    nativeValidation.clear();
     custody.dispose();
     ipcMain.removeHandler('customer-first-party-setup');
   };

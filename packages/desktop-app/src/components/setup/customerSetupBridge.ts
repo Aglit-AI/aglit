@@ -57,11 +57,12 @@ export type CustomerLocalSetupBridge = {
   activateVm(): Promise<unknown>;
   stopVm(): Promise<unknown>;
   openDevices(): Promise<unknown>;
+  checkNativeSetup(): Promise<unknown>;
 };
 
 export function getCustomerLocalSetupBridge(): CustomerLocalSetupBridge | null {
   const bridge = (window as unknown as { electronAPI?: { customerSetup?: CustomerLocalSetupBridge } }).electronAPI?.customerSetup;
   return bridge && ['getState', 'detectAccounts', 'saveConfiguration', 'createVm', 'openVmSetup',
-    'getVmInstructions', 'enrollVm', 'activateVm', 'stopVm', 'openDevices']
+    'getVmInstructions', 'enrollVm', 'activateVm', 'stopVm', 'openDevices', 'checkNativeSetup']
     .every(method => typeof bridge[method as keyof CustomerLocalSetupBridge] === 'function') ? bridge : null;
 }

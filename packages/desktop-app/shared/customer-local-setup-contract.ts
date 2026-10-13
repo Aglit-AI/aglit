@@ -26,6 +26,13 @@ export interface CustomerLocalDetection {
   status: 'available' | 'missing' | 'unavailable';
   source?: 'default-file' | 'default-keychain';
 }
+/** Historical setup evidence. This never authorizes a computer action. */
+export interface CustomerLocalNativeValidation {
+  state: 'waiting-for-native-onboarding' | 'validating' | 'validated' | 'revoked';
+  reason: 'start-chat' | 'choose-one-chat' | 'browser-action-pending' | 'browser-action-rejected' |
+    'browser-frame-pending' | 'verified' | 'owner-or-invocation-changed' | 'expired';
+  validatedAt?: number;
+}
 export interface CustomerLocalSetupState {
   localSetupAvailable: true;
   configurationAvailable: boolean;
@@ -43,10 +50,40 @@ export interface CustomerLocalSetupState {
     downloadedBytes?: number;
     renewalRequired?: boolean;
     guidedSteps?: readonly string[];
+    nativeValidation?: CustomerLocalNativeValidation;
     runtime?: { state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; error?: string };
     configuration?: {
       state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error';
       agentId?: string;
     };
   };
+}
+
+
+/** Parse only the closed private SDK result and compare its native scope with
+ * independently enrolled host custody. Return no IDs, tokens or file paths to UI. */
+export function parseCustomerNativeValidation(value: unknown, installationId: string): CustomerLocalNativeValidation {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Native setup result unavailable');
+  const result = value as Record<string, unknown>;
+  const allowed = ['state', 'reason', 'sessionId', 'local_installation_id', 'validatedAt', 'imageAssetUri'];
+  if (Object.keys(result).some(key => !allowed.includes(key)) ||
+      result.local_installation_id !== installationId ||
+      !['waiting-for-native-onboarding', 'validating', 'validated', 'revoked'].includes(String(result.state)) ||
+      !['start-chat', 'choose-one-chat', 'browser-action-pending', 'browser-action-rejected', 'browser-frame-pending',
+        'verified', 'owner-or-invocation-changed', 'expired'].includes(String(result.reason)) ||
+      (result.sessionId !== undefined && (typeof result.sessionId !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(result.sessionId))))
+    throw new Error('Native setup result is outside this mini computer');
+  if (result.state === 'validated') {
+    const asset = typeof result.imageAssetUri === 'string' ?
+      /^\/session-assets\/[A-Za-z0-9_-]+\/([A-Za-z0-9._-]+)\/native-control\/browser\/([1-9][0-9]{0,15})\/[a-f0-9]{64}\.(png|jpg)$/.exec(result.imageAssetUri) : null;
+    if (result.reason !== 'verified' || typeof result.sessionId !== 'string' ||
+        !Number.isSafeInteger(result.validatedAt) || (result.validatedAt as number) < 0 ||
+        !asset || asset[1] !== result.sessionId || !Number.isSafeInteger(Number(asset[2])))
+      throw new Error('Accepted native browser evidence unavailable');
+  } else if (result.validatedAt !== undefined || result.imageAssetUri !== undefined || result.reason === 'verified') {
+    throw new Error('Unexpected native browser evidence');
+  }
+  return { state: result.state as CustomerLocalNativeValidation['state'],
+    reason: result.reason as CustomerLocalNativeValidation['reason'],
+    ...(result.state === 'validated' ? { validatedAt: result.validatedAt as number } : {}) };
 }

@@ -184,7 +184,13 @@ export function CustomerLocalSetupPage() {
           {state.vm.guidedSteps?.length ? <ol className="list-decimal space-y-2 pl-5 text-sm text-neutral-600">
             {state.vm.guidedSteps.map((instruction, index) => <li key={index}>{instruction}</li>)}
           </ol> : <p className="text-sm text-neutral-600">Open your mini computer to review the native app’s remaining setup steps. Permissions apply inside the mini computer.</p>}
-          <button className={button} disabled={busy} onClick={() => bridge && void run('Checking setup status…', () => bridge.getState())}>Check again</button>
+          {state.vm.nativeValidation?.state === 'validated' ? <p role="status">Browser access checked. Your AI opened a page inside your mini computer.</p>
+            : state.vm.nativeValidation?.state === 'validating' ? <p role="status">Your AI is checking browser access. Follow any approval prompts inside your mini computer.</p>
+            : state.vm.nativeValidation?.reason === 'choose-one-chat' ? <p role="status">Keep one AI chat open for this check, then try again.</p>
+            : state.vm.nativeValidation?.reason === 'browser-action-rejected' ? <p role="status">Browser access could not be checked. Finish its setup inside your mini computer, then try again.</p>
+            : <p className="text-sm text-neutral-600">Start a chat with your AI inside your mini computer, then check browser access here.</p>}
+          <button className={button} disabled={busy || state.vm.nativeValidation?.state === 'validating' || !state.vm.configuration?.agentId}
+            onClick={() => bridge && void run('Checking browser access…', () => bridge.checkNativeSetup())}>Check again</button>
           <p className="text-sm text-neutral-600">{state.platform.os === 'windows' ? 'Install or open Codex from the Microsoft Store inside your mini computer' : 'Open Codex inside your mini computer'}, turn on Computer Use, and follow its Chrome setup. Approve the access it requests inside the mini computer.</p>
           <button className={button} disabled={busy} onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>
         </div>}
