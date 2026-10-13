@@ -172,9 +172,9 @@ remote origin for explicit viewer approval.
 ## Validation status
 
 Source syntax/compilation checks do not establish native messaging installation,
-Chrome policy acceptance, real authenticator prompts or end-to-end login. No host
-was installed, no browser was activated and no credential ceremony was performed
-as part of implementation. Validate registration, sign-in, user cancellation,
+Chrome policy acceptance, real authenticator prompts or end-to-end login. Earlier
+prototype setup is not acceptance of the restored managed extension. Validate
+registration, sign-in, user cancellation,
 stream disconnect and an unconfigured viewer browser on the authorized product
 surface before rollout.
 
