@@ -813,6 +813,8 @@ export const createModelsWorker = (deps: ModelsWorkerDependencies) => {
   const app = new Hono<ModelsWorkerContext>();
 
   app.post('/voice/realtime', deps.requireAuth, proxyModelRequest);
+  app.get('/backend-api/aura/identity', deps.requireAuth, proxyModelRequest);
+  app.get('/backend-api/aura/site_status', deps.requireAuth, proxyModelRequest);
   app.get('/*', deps.requireAuth, proxyModelRequest);
   app.post('/*', deps.requireAuth, proxyModelRequest);
   app.put('/*', deps.requireAuth, proxyModelRequest);
