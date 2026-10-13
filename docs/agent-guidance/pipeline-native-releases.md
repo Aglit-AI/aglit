@@ -37,3 +37,9 @@ directory for that commit. Artifact-only devices read that shipped code directly
 they need no repository clone or preinstalled development skill catalog. Continue
 cleanup reuses the exact original task/run/chat and preserves paused runs and
 pending native approvals. New requests record their original workflow job IDs.
+
+A standalone operator Continue cleanup may reopen the original active cleanup
+task after its provider turn paused with no wait reason, condition or pending
+input/approval. It uses the normal task continuation API and exact run/chat.
+Automatic deployment workflows and explicitly paused task records retain their
+pause; conditional, blocked and unknown durable states are not resumed.

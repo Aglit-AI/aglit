@@ -166,7 +166,12 @@ async function control(input) {
         const value=await tool({action:'get_run',taskId:task.id,runId:prior.receipt.runId});
         if(value.taskId!==task.id||value.run?.id!==prior.receipt.runId||value.run.taskId!==task.id)throw Error('Existing cleanup run binding changed');
         if(value.run.status==='paused')throw Error('Existing cleanup run is paused; preserve it');
-        if(value.run.status==='running'&&value.durable_state?.status==='running'&&value.activity?.status==='available'&&value.activity?.blocker?.kind!=='input'){
+        const durable=value.durable_state;
+        // Only a new standalone operator cleanup request may continue a completed
+        // provider turn whose task remains active. Conditional/user waits and
+        // automatic deployment workflows retain their pause.
+        const manualPaused=input.buildsOnly===true&&durable?.status==='paused'&&durable.wait_reason===null&&durable.wait_condition===null&&value.task?.status==='active'&&value.activity?.provider_owner_present===false&&!value.activity?.blocker;
+        if(value.run.status==='running'&&(durable?.status==='running'||manualPaused)&&value.activity?.status==='available'&&value.activity?.blocker?.kind!=='input'){
           {
             const sessionId=prior.receipt.sessionId;
             if(!sessionId)throw Error('Existing cleanup session is unavailable; preserve the run');
