@@ -216,7 +216,7 @@ function browser() {
       append(alert,element('h2',attention.length||!flowReports.length||!source||!latestBuildAttempt||latestBuildAttempt.state!=='succeeded'?'Release workflows need attention':'All connected release workflows verified'),element('p',unverifiedDevices.length?unverifiedDevices.length+' of '+devices.length+' managed devices are not verified for their environment’s latest deployment. See the blocking reasons below.':devices.length?'Managed device deployments are verified. Review any resource adapters that still need connection.':'No managed device deployment evidence is available.'));
       if(!source)append(alert,element('p','GitHub source is unavailable. Refresh before selecting a new build.'));
       append(alert,element('p',latestBuildAttempt?'Latest build · '+latestBuildAttempt.state+' · '+(latestBuildAttempt.sha?.slice(0,12)||'Revision unknown')+(latestBuildAttempt.error?' · '+latestBuildAttempt.error:latestBuildAttempt.blockingReason?' · '+latestBuildAttempt.blockingReason:''):'No build history is available.'));
-      append(alert,element('p','Build receipts confirm a build. Signed installer archive admission is checked by deployment preflight and is not reported in this snapshot.'));
+      append(alert,element('p','Installer readiness is checked before deployment. A successful build alone does not confirm that the signed installer is ready.'));
       if(source?.headSha)append(alert,element('p','GitHub master · '+source.headSha.slice(0,12),'mono'));
       append(root,alert);
       const releasesSection=element('section',undefined,'home-section'),releaseHeading=element('div',undefined,'home-section-heading');
