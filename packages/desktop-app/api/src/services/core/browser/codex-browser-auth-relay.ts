@@ -90,7 +90,8 @@ async function aglitNativeAuraFetch(input, init = {}) {
     };
     const request = aglitNativeRelayRequest(new URL(url.pathname + url.search, aglitNativeRelayOrigin), {
       method: 'GET', headers: { 'x-aglit-session-id': aglitNativeRelaySession,
-        'accept': 'application/json', 'accept-encoding': 'identity' },
+        'accept': 'application/json', 'accept-encoding': 'identity',
+        'user-agent': 'Aglit-Native-Browser/1.0' },
     }, response => {
       response.on('data', chunk => {
         size += chunk.length;
