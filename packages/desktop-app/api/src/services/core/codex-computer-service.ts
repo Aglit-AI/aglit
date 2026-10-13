@@ -427,7 +427,9 @@ export class CodexComputerService {
         else {
           runtime.idle = setTimeout(() => {
             if (this.runtimes.get(key) === entry) void this.close(agentId, sessionId).catch(() => this.terminate(runtime));
-          }, 120_000);
+          // Allow normal reasoning/approval gaps without discarding documented
+          // persistent variables and forcing another expensive native startup.
+          }, 15 * 60_000);
           runtime.idle.unref();
         }
       }
