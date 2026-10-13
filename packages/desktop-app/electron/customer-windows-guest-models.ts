@@ -31,7 +31,7 @@ export async function startCustomerWindowsGuestModels(deps:{profile:string;stora
  if(!receipt||Object.keys(receipt).sort().join(',')!=='accountId,guestSid,installationId,kind,provider,sha256,vmId'||receipt.kind!=='customer-windows-provider-copy-v1'||receipt.installationId!==owner.installationId||receipt.vmId!==owner.vmId||receipt.guestSid!==owner.guestSid||receipt.accountId!==selection.accountId||receipt.provider!==selection.provider)throw new Error('Selected guest account receipt required');
  // Resolve the genuine default native user home, not an operator-supplied HOME.
  const home=custody.nativeUserHome();
- const accountFile=path.win32.join(home,'.'+selection.provider,selection.provider==='gemini'?'oauth_creds.json':selection.provider==='claude'?'.credentials.json':'auth.json');
+ const accountFile=selection.provider==='claude'?path.win32.join(deps.profile,'claude','.credentials.json'):path.win32.join(home,'.'+selection.provider,selection.provider==='gemini'?'oauth_creds.json':'auth.json');
  const browserAccountId=selection.browserAccountId;if(browserAccountId&&! /^[a-f0-9-]{36}$/.test(browserAccountId))throw new Error('Selected native browser account required');
  const credential=custody.read(accountFile,65536);let accountHome:string|undefined;
  try{if(typeof receipt.sha256!=='string'||createHash('sha256').update(credential).digest('hex')!==receipt.sha256)throw new Error('Selected guest account changed');if(selection.provider==='codex'||selection.provider==='grok')accountHome=custody.createAccountLease(credential);}finally{credential.fill(0);}
