@@ -36,6 +36,7 @@ export interface CustomerLocalNativeValidation {
 export interface CustomerLocalSetupState {
   localSetupAvailable: true;
   configurationAvailable: boolean;
+  providerChoicesEditable?: boolean;
   platform: { supported: true; os: 'mac'; vmEngine: 'tart' } |
     { supported: true; os: 'windows'; vmEngine: 'virtualbox-whp'; preparation: 'ready' | 'enable-virtualization' | 'enable-windows-feature' | 'restart-windows' } |
     { supported: false; os: 'mac' | 'windows' | 'other'; reason: string };
@@ -50,6 +51,7 @@ export interface CustomerLocalSetupState {
     downloadedBytes?: number;
     renewalRequired?: boolean;
     guidedSteps?: readonly string[];
+    selectionLocked?: boolean;
     nativeValidation?: CustomerLocalNativeValidation;
     runtime?: { state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; error?: string };
     configuration?: {

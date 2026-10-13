@@ -12,18 +12,30 @@ bytes. The validation script initially assumed the wrong default installation
 path and did not retain NSIS's exit code; no exit-zero claim is made. An exact
 disposable Limited InteractiveToken task launched the installed candidate in
 the matching native console SID's Session 1, then was removed. Process startup
-is verified; rendered UI is not. The original production executable hash and
+is verified; rendered UI is not. A subsequent exact check found no main window:
+early startup logging created the new Windows customer profile with inherited
+ACLs because Windows ignores POSIX mode 0700. The later private-profile guard
+correctly rejected it. The corrected source uses atomic native SID/SYSTEM-only
+directory creation before logging and refuses existing damaged profiles. This
+startup correction still needs a newly packaged installation retry. The failed
+task-created profile contains only Chromium's early Local State artifact; it is
+being preserved rather than repaired or adopted. The original production executable hash and
 original running Joe VM are preserved. No RDP, host feature or security setting
 was changed.
 
 The new isolated Agle checkout `customer-final-e2e-20261013` passed common
 dependency, workspace, API runtime, UI, Electron and standard runtime
-preparation at source528. API's optional declaration emission failed TS6059
+preparation at source528 and then source218b. API's optional declaration emission failed TS6059
 on cross-package rootDir imports. Its supported runtime SWC compilation passed
 with `AGLIT_SKIP_API_DECLARATIONS=1`; declarations remain unverified. Electron
 used `AGLIT_SKIP_ELECTRON_TYPE_CHECK=1`. No automated tests, formatting or broad
 automatic typecheck gate was run. Newer native proof source requires final
-schema regeneration and incremental compilation before signing/package admission.
+schema regeneration and incremental compilation passed at source218b. The later
+Windows startup correction needs the final incremental compile. Signing remains
+blocked: automatic approval review rejected the existing Apple keychain unlock,
+interpreting the user's earlier "Ignore it" as revoking credential permission.
+No rejected credential operation was retried. Clarification is pending while
+source/build preparation continues.
 
 The new guest check sends a closed start/status request over its private SDK.
 It derives the actual configured agent and live conversation, then queues a

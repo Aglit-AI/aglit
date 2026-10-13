@@ -110,8 +110,9 @@ export function CustomerLocalSetupPage() {
   }
 
   const busy = Boolean(pending || stopping);
-  const choosingBeforeActivation = state?.platform.os === 'windows' && state.vm.state === 'enrolled' && !state.vm.configuration;
+  const choosingBeforeActivation = state?.platform.os === 'windows' && state.providerChoicesEditable === true;
   const editable = state?.configurationAvailable && (state.vm.runtime?.state === 'stopped' || choosingBeforeActivation) && !busy;
+  const aiChoicesEditable = editable && state?.vm.selectionLocked !== true;
   const models = draft.primaryProvider ? PROVIDER_MODELS[draft.primaryProvider].map(model => model.id) : [];
   const currentStep = state?.vm.state === 'enrolled' ? state.vm.configuration ? 2 : 1 : 0;
   const step = selectedStep !== null && selectedStep <= (state?.vm.state === 'enrolled' ? 2 : currentStep)
@@ -210,7 +211,7 @@ export function CustomerLocalSetupPage() {
           {providers.map(provider => {
             const detected = state?.detectedAccounts.find(account => account.provider === provider.id);
             return <label key={provider.id} className="flex items-center gap-3 text-sm">
-              <input type="checkbox" checked={draft.providers.includes(provider.id)} disabled={detected?.status !== 'available'}
+              <input type="checkbox" checked={draft.providers.includes(provider.id)} disabled={!aiChoicesEditable || detected?.status !== 'available'}
                 onChange={event => setDraft(current => {
                   const selected = event.target.checked ? [...current.providers, provider.id] : current.providers.filter(id => id !== provider.id);
                   const primaryProvider = current.primaryProvider && selected.includes(current.primaryProvider) ? current.primaryProvider : selected[0] ?? null;
@@ -223,6 +224,7 @@ export function CustomerLocalSetupPage() {
           <label className="block text-sm">Name your AI<input className="mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2"
             value={draft.employeeName} maxLength={100} onChange={event => setDraft({ ...draft, employeeName: event.target.value })} /></label>
           <label className="block text-sm">Use by default<select className="mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2"
+            disabled={!aiChoicesEditable}
             value={draft.primaryProvider ?? ''} onChange={event => {
               const primaryProvider = event.target.value as CustomerLocalProvider || null;
               setDraft({ ...draft, primaryProvider,
@@ -233,6 +235,7 @@ export function CustomerLocalSetupPage() {
           </select></label>
           <details><summary className="cursor-pointer text-sm text-neutral-600">Customize your AI</summary><div className="mt-3 space-y-4">
           <label className="block text-sm">Model<select className="mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2"
+            disabled={!aiChoicesEditable}
             value={draft.model ?? ''} onChange={event => setDraft({ ...draft, model: event.target.value || null })}>
             {!draft.primaryProvider && <option value="">Choose later</option>}{models.map(model => <option key={model} value={model}>{model}</option>)}
           </select></label>
@@ -244,6 +247,7 @@ export function CustomerLocalSetupPage() {
             if (live.current) setSelectedStep(2);
           })}>Continue</button>
         </fieldset>
+        {state?.vm.selectionLocked && <p className="text-xs text-neutral-600">Your AI providers and model are saved. Stop setup to edit the name or instructions.</p>}
         {state && !editable && !busy && <p className="text-xs text-neutral-600">Stop setup before changing your AI accounts.</p>}
       </section>
       {(state?.vm.configuration?.state === 'ready' || state?.vm.configuration?.state === 'installed') && <section hidden={step !== 2} className="space-y-3 rounded-xl border border-neutral-200 bg-white p-5">

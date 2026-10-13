@@ -10,6 +10,7 @@ import {
   configureCustomerHostProfile,
   isCustomerHostPackage,
   isPrivateCustomerProfile,
+  prepareWindowsCustomerHostProfile,
 } from './customer-host-package';
 import {
   LocalMacGuestController,
@@ -558,7 +559,8 @@ function prepareStartupProfile(): void {
     // Recursive creation of logs would otherwise create the profile as 0755,
     // before configureCustomerHostProfile can establish its private directory.
     const profile = path.dirname(path.dirname(STARTUP_PROFILE_PATH));
-    fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
+    if (process.platform === 'win32') prepareWindowsCustomerHostProfile(profile);
+    else fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
     if (!isPrivateCustomerProfile(profile)) return;
   }
   fs.mkdirSync(path.dirname(STARTUP_PROFILE_PATH), { recursive: true });
