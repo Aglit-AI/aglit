@@ -4,10 +4,12 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {spawn,execFileSync}=require('node:child_process');
 const {control}=require('./pipeline-guest-control.cjs');
 const {digestPath}=require('./pipeline-artifacts.cjs');
+const {readAdmittedRelease}=require('./pipeline-release-admission.cjs');
 const configPath=process.env.AGLIT_PIPELINE_RUNNER_CONFIG;
 if(!configPath)throw Error('Set AGLIT_PIPELINE_RUNNER_CONFIG to the operator-owned runner config');
 const config=JSON.parse(fs.readFileSync(configPath,'utf8'));
 if(!path.isAbsolute(config.repo)||!path.isAbsolute(config.stateDirectory)||!config.devices||typeof config.devices!=='object')throw Error('Invalid runner config');
+if(config.allowUnsignedWindows!==undefined&&typeof config.allowUnsignedWindows!=='boolean')throw Error('Invalid Windows installer signing policy');
 const buildMode=['build','listen-builds'].includes(process.argv[2]);
 const listeningBuilds=process.argv[2]==='listen-builds';
 const watching=process.argv[2]==='watch';
@@ -202,17 +204,8 @@ async function candidate(job){
  if(job.action!=='build'&&(!fs.existsSync(receipt)||crypto.createHash('sha256').update(fs.readFileSync(receipt)).digest('hex')!==job.receiptDigest))throw Error('Candidate receipt mismatch');
  return {source,payload,receipt};
 }
-async function admittedArchive(job,platform){
- const directory=path.join(config.stateDirectory,'admitted-releases',job.releaseId,platform);
- const filename=path.join(directory,'receipt.json');
- if(!fs.existsSync(filename))throw Error('Standard '+platform+' release archive is not admitted; prepare it before deploying');
- const r=JSON.parse(fs.readFileSync(filename,'utf8'));
- const keys=['version','platform','source','parentReceiptDigest','archive','sha256','admission','createdAt'];
- if(!r||typeof r!=='object'||Object.keys(r).length!==keys.length||Object.keys(r).some(k=>!keys.includes(k))||r.version!==1||r.platform!==platform||r.source!==job.sha||r.parentReceiptDigest!==job.receiptDigest||r.archive!==path.join(directory,'release.zip')||! /^[a-f0-9]{64}$/.test(r.sha256)||r.admission!==(platform==='mac'?'notarized':'authenticode')||!Number.isSafeInteger(r.createdAt))throw Error('Admitted release receipt mismatch');
- const stat=fs.lstatSync(r.archive);if(!stat.isFile()||stat.isSymbolicLink()||stat.size<1||stat.size>8*1024**3)throw Error('Invalid admitted archive');
- const hash=crypto.createHash('sha256');for await(const bytes of fs.createReadStream(r.archive))hash.update(bytes);
- if(hash.digest('hex')!==r.sha256)throw Error('Admitted archive checksum mismatch');
- return r;
+function admittedArchive(job,platform){
+ return readAdmittedRelease({stateDirectory:config.stateDirectory,releaseId:job.releaseId,platform,source:job.sha,parentReceiptDigest:job.receiptDigest,allowUnsignedWindows:platform==='win'&&config.allowUnsignedWindows===true});
 }
 function runnerOperationState(targetJobId,targetAction){
  try{
@@ -305,6 +298,7 @@ async function execute(job){
     for(const id of job.deviceIds){
      await authorize();const platform=registered[id].platform,archive=archives[platform];
      const releaseArgs=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--no-pull','--managed-release-archive',archive.archive,'--managed-release-sha256',archive.sha256,'--managed-release-source',job.sha,'--os',platform,'--managed-device',id];
+     if(archive.admission==='unsigned-explicit'){console.log('Using explicitly admitted unsigned Windows installer '+archive.sha256);releaseArgs.push('--managed-release-allow-unsigned-windows');}
      await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-deploy-'+job.id,'--wait-ms','240000','--',process.execPath,...releaseArgs],{cwd:c.source,env});results.push(await deviceInventory(id));
     }
    }

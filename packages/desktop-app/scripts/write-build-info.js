@@ -7,6 +7,7 @@ const path = require('path');
 
 const packageDir = path.resolve(__dirname, '..');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
+const { computeBuildIdentity } = require('./utils/build-info-fingerprint');
 const distDesktopDir = path.join(resolveElectronDistDir({ packageDir }), 'desktop-app');
 const distUiDir = path.join(packageDir, 'dist');
 const outputPath = path.join(distDesktopDir, 'build-info.json');
@@ -251,17 +252,19 @@ const uiBuild = revisionBaseline
       }
     : null;
 
-const fingerprintPayload = JSON.stringify({
+const { fingerprint, buildId } = computeBuildIdentity({
   supervisorFingerprint,
   publisherFingerprint,
-  files: buildFiles.map(file => [file.path, file.sha256, file.bytes]),
+  files: buildFiles,
   uiBuild,
 });
+// Canonical committed-source and controller-revision callers validate this binding
+// before invoking the writer. Ordinary worktrees must account for untracked inputs;
+// a failed Git query cannot certify a clean build.
 const sourceCommit = String(process.env.AGLIT_DEPLOY_SOURCE_COMMIT || '').trim() || null;
 const gitCommit = sourceCommit || tryExec('git rev-parse HEAD');
-const dirty = sourceCommit ? false : Boolean(tryExec('git status --porcelain'));
-const fingerprint = sha256(fingerprintPayload);
-const buildId = fingerprint.slice(0, 12);
+const gitStatus = sourceCommit ? null : tryExec('git status --porcelain');
+const dirty = sourceCommit ? false : !gitCommit || gitStatus !== '';
 
 const info = {
   buildId,
