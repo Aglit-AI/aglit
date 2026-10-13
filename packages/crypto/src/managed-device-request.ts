@@ -1,3 +1,6 @@
+import { sealManagedDeviceEnvelope } from './sealed-managed-device';
+export { sealManagedDeviceEnvelope, openManagedDeviceEnvelope, parseManagedDeviceEnvelope, managedDeviceEncryptedByteCount } from './sealed-managed-device';
+export type { ManagedDeviceEnvelope } from './sealed-managed-device';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -82,6 +85,8 @@ export const createManagedDeviceRequestHeaders = (options: {
 
 export const signedManagedDeviceRequest = async (options: {
   baseUrl: string;
+  targetPublicKey?: string;
+  targetDeviceId?: string;
   body?: Record<string, unknown>;
   deviceId: string;
   fetchImpl?: typeof fetch;
@@ -90,9 +95,16 @@ export const signedManagedDeviceRequest = async (options: {
   path: string;
   privateKey: string;
 }): Promise<Record<string, unknown>> => {
-  const bodyText = options.method === 'GET' ? '' : JSON.stringify(options.body ?? {});
   const targetUrl = new URL(options.path, `${options.baseUrl.replace(/\/+$/, '')}/`);
   const signedPath = targetUrl.pathname;
+  const employeeRoute = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/.exec(signedPath);
+  if (employeeRoute && (options.method !== 'POST' || !options.targetPublicKey || !options.targetDeviceId || targetUrl.search))
+    throw new Error('Employee requests require an enrolled destination encryption key');
+  const sealed = employeeRoute ? sealManagedDeviceEnvelope(options.body ?? {}, options.targetPublicKey!, {
+    sourceDeviceId: options.deviceId, targetDeviceId: options.targetDeviceId!,
+    agentId: decodeURIComponent(employeeRoute[1]), method: 'POST', path: signedPath,
+  }) : null;
+  const bodyText = options.method === 'GET' ? '' : JSON.stringify(sealed?.envelope ?? options.body ?? {});
   const signatureHeaders = createManagedDeviceRequestHeaders({
     method: options.method,
     signedPath,
@@ -111,6 +123,7 @@ export const signedManagedDeviceRequest = async (options: {
   try {
     const response = await (options.fetchImpl ?? fetch)(targetUrl, {
       method: options.method,
+      redirect: 'error',
       headers: {
         ...(bodyText ? { 'content-type': 'application/json' } : {}),
         ...signatureHeaders,
@@ -118,10 +131,16 @@ export const signedManagedDeviceRequest = async (options: {
       ...(bodyText ? { body: bodyText } : {}),
       signal: controller.signal,
     });
-    const parsed: unknown = await response.json().catch(error => {
+    let parsed: unknown = await response.json().catch(error => {
       if (controller.signal.aborted) throw controller.signal.reason ?? error;
       return {};
     });
+    if (sealed) {
+      // Only generic pre-authentication failures may be plaintext. Never expose their content.
+      if (!response.ok && (parsed as { kind?: string })?.kind !== 'aglit-device-e2ee-response')
+        throw new Error(`Managed-device transport rejected encrypted request (${response.status})`);
+      parsed = sealed.openResponse(parsed, response.status);
+    }
     const payload: Record<string, unknown> =
       parsed && typeof parsed === 'object' && !Array.isArray(parsed)
         ? (parsed as Record<string, unknown>)

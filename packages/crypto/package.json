@@ -30,6 +30,9 @@
       ],
       "managed-device-request": [
         "dist/managed-device-request.d.ts"
+      ],
+      "sealed-managed-device": [
+        "dist/sealed-managed-device.d.ts"
       ]
     }
   },
@@ -93,6 +96,12 @@
       "import": "./dist/esm/managed-device-request.js",
       "require": "./dist/managed-device-request.js",
       "default": "./dist/managed-device-request.js"
+    },
+    "./sealed-managed-device": {
+      "types": "./dist/sealed-managed-device.d.ts",
+      "import": "./dist/esm/sealed-managed-device.js",
+      "require": "./dist/sealed-managed-device.js",
+      "default": "./dist/sealed-managed-device.js"
     }
   },
   "scripts": {
