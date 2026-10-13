@@ -14,14 +14,17 @@ export function CustomerVmSetup({ state, bridge, ownerEmail, onState, busy, onBu
   const [instructions, setInstructions] = useState<VmInstructions | null>(null);
   const [sshUser, setSshUser] = useState('');
   const [pending, setPending] = useState<string | null>(null);
+  const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const active = useRef(true);
   const actionInFlight = useRef(false);
+  const stopInFlight = useRef(false);
+  const actionCancelled = useRef(false);
   const owner = useRef(ownerEmail);
   owner.current = ownerEmail;
   const methodsAvailable = ['createVm', 'getVmInstructions', 'enrollVm', 'activateVm', 'stopVm']
     .every(method => typeof bridge[method as keyof CustomerSetupBridge] === 'function');
-  const progressing = Boolean(pending || state.vm.state === 'creating' ||
+  const progressing = Boolean(pending || stopping || state.vm.state === 'creating' ||
     state.vm.runtime?.state === 'starting' || state.vm.runtime?.state === 'recovering' ||
     state.vm.configuration?.state === 'waiting-for-login');
 
@@ -48,8 +51,9 @@ export function CustomerVmSetup({ state, bridge, ownerEmail, onState, busy, onBu
   }, [progressing, bridge, onState]);
 
   async function run(label: string, action: () => Promise<unknown>) {
-    if (busy || actionInFlight.current || !methodsAvailable) return;
+    if (busy || actionInFlight.current || stopInFlight.current || !methodsAvailable) return;
     actionInFlight.current = true;
+    actionCancelled.current = false;
     const expectedOwner = ownerEmail;
     setPending(label);
     setError(null);
@@ -59,7 +63,7 @@ export function CustomerVmSetup({ state, bridge, ownerEmail, onState, busy, onBu
       await action();
     } catch {
       actionFailed = true;
-      if (active.current && owner.current === expectedOwner) setError('The VM step could not be completed. Check the native setup window and try again.');
+      if (!actionCancelled.current && active.current && owner.current === expectedOwner) setError('The VM step could not be completed. Check the native setup window and try again.');
     } finally {
       // Native work can complete partially before reporting failure. Refresh the
       // authoritative step before retrying, without replacing the original error.
@@ -78,7 +82,46 @@ export function CustomerVmSetup({ state, bridge, ownerEmail, onState, busy, onBu
       actionInFlight.current = false;
       if (active.current && owner.current === expectedOwner) {
         setPending(null);
-        onBusy(false);
+        onBusy(stopInFlight.current);
+      }
+    }
+  }
+
+  async function stopRuntime() {
+    // The native stop action cancels the guest login wait. Other lifecycle and
+    // account operations stay serialized; cancellation never edits configuration.
+    const waitingForLogin = state.vm.configuration?.state === 'waiting-for-login';
+    if (!methodsAvailable || stopInFlight.current || (busy && (!waitingForLogin || !actionInFlight.current))) return;
+    const expectedOwner = ownerEmail;
+    stopInFlight.current = true;
+    if (actionInFlight.current) actionCancelled.current = true;
+    setStopping(true);
+    setError(null);
+    onBusy(true);
+    let stopFailed = false;
+    try {
+      await bridge.stopVm();
+    } catch {
+      stopFailed = true;
+      if (active.current && owner.current === expectedOwner)
+        setError('The VM runtime could not be stopped. Reopen setup to reconnect and try again.');
+    } finally {
+      if (active.current && owner.current === expectedOwner) {
+        try {
+          const result = await bridge.getState();
+          if (active.current && owner.current === expectedOwner) {
+            if (result.ownerEmail.toLowerCase() !== expectedOwner.toLowerCase()) throw new Error('Owner changed');
+            onState(result);
+          }
+        } catch {
+          if (!stopFailed && active.current && owner.current === expectedOwner)
+            setError('VM progress could not be refreshed. Reopen setup to reconnect.');
+        }
+      }
+      stopInFlight.current = false;
+      if (active.current && owner.current === expectedOwner) {
+        setStopping(false);
+        onBusy(actionInFlight.current);
       }
     }
   }
@@ -128,21 +171,26 @@ export function CustomerVmSetup({ state, bridge, ownerEmail, onState, busy, onBu
         <p>Your VM is enrolled. Activation asks for permission to install and open Aglit inside this VM.</p>
         <button className={button} disabled={disabled || !state.setup || state.vm.runtime?.state === 'ready'}
           onClick={() => void run('Activating VM…', () => bridge.activateVm())}>Activate VM</button>
-        {state.vm.runtime && state.vm.runtime.state !== 'stopped' && <button className={`${button} ml-3`} disabled={disabled}
-          onClick={() => void run('Stopping VM runtime…', () => bridge.stopVm())}>Stop VM runtime</button>}
+        {state.vm.runtime && state.vm.runtime.state !== 'stopped' && <button className={`${button} ml-3`}
+          disabled={!methodsAvailable || stopping || (busy && (state.vm.configuration?.state !== 'waiting-for-login' || !actionInFlight.current))}
+          onClick={() => void stopRuntime()}>
+          {stopping ? 'Stopping…' : state.vm.configuration?.state === 'error' ? 'Stop to retry setup' : 'Stop VM runtime'}
+        </button>}
       </>}
       {state.vm.runtime?.state === 'ready' && state.vm.configuration?.state !== 'ready' &&
         state.vm.configuration?.state !== 'error' && <p role="status">
-          Aglit is open inside your VM. Sign in there with the same Aglit account used for this setup to apply your saved employee configuration. Setup is waiting for guest sign-in.
+          Aglit is open inside your VM. Sign in there with the same Aglit account used for this setup to apply your saved employee configuration. Setup is waiting for guest sign-in. You can stop the VM runtime to cancel this wait and activate it again when ready.
         </p>}
       {state.vm.configuration?.state === 'ready' && <p role="status">
         Your saved employee configuration has been applied inside the VM. Verify a model response and computer action there to complete validation.
       </p>}
       {state.vm.configuration?.state === 'error' && <p role="alert">
-        Your employee configuration could not be applied inside the VM. Stop the VM runtime, then activate it again and sign in with the same Aglit account.
+        {state.vm.runtime?.state === 'stopped'
+          ? 'Your employee configuration could not be applied inside the VM. Choose Activate VM to retry and sign in with the same Aglit account.'
+          : 'Your employee configuration could not be applied inside the VM. Choose Stop to retry setup, wait for the runtime to stop, then choose Activate VM and sign in with the same Aglit account.'}
       </p>}
       {state.vm.runtime?.state === 'error' && <p role="alert">VM activation failed. Check the native setup window and try again.</p>}
-      {pending && <p role="status">{pending}</p>}
+      {stopping ? <p role="status">Stopping VM runtime and cancelling guest sign-in…</p> : pending && <p role="status">{pending}</p>}
       {error && <p role="alert" className="text-red-700">{error}</p>}
     </section>
   );
