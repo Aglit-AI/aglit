@@ -15,7 +15,11 @@ Agle's actual integrated API runtime, UI, Electron, production Download page and
 build-info steps passed; build ID `fd421d5564c1` records sourceea55 and
 `dirty: false`. Source and public entry/inventory inputs are clean and verified.
 Windows has admitted the new source graph, including the Chrome assets and all
-parent Git ignore objects; its integrated compilation/package is running. Later
+parent Git ignore objects; its integrated compilation/package passed from a
+genuinely clean checkout. Build ID `40f69c44ad52` in the actual ASAR records the
+same source and `dirty: false`. The unsigned NSIS installer is 920,422,871 bytes,
+SHA-256 `dfb60e33353a99181d2bc2212ea780e6876f7293b81678a365a39a88ee1498d9`.
+Later
 guidance-only commits do not change this runtime artifact source. No publication
 or preview server has started.
 
@@ -36,6 +40,20 @@ customer packaging now require a Keychain profile and reject password-based
 command/environment fallback. No new unlock or profile operation has run;
 the existing keychain permission question remains pending.
 
+Joe's updated sourceea55 per-user NSIS installation retained its actual zero
+exit code. The registry-derived installed target has the matching customer
+entry, executable SHA-256
+`7a15b24917aaa46cf0a95e04eb884da97ef486cd1af1b418560e10e12912a1da` and
+ASAR SHA-256
+`1abefe0683635fbcba80656bc808c4452b31bd56bc14f922c8d72f5dc2780761`.
+An exact disposable native-console task launched that candidate and was removed.
+Its newly created owner/SYSTEM-only customer profile verifies correctly, fixing
+the earlier inherited-ACL failure. A bounded thirty-second check still found no
+main window, so startup and rendered setup remain unaccepted. Only fixed-path,
+secret-safe diagnosis of this owned candidate is continuing. The original
+production executable hash and original Joe VM identity/running state remain
+unchanged; no remote-access, hypervisor or VM setup operation was performed.
+
 Joe's original Windows host has now installed the pinned source8a customer
 installer at its actual per-user registered Aglit program path. The installed
 executable SHA-256 is
@@ -51,7 +69,8 @@ early startup logging created the new Windows customer profile with inherited
 ACLs because Windows ignores POSIX mode 0700. The later private-profile guard
 correctly rejected it. The corrected source uses atomic native SID/SYSTEM-only
 directory creation before logging and refuses existing damaged profiles. This
-startup correction still needs a newly packaged installation retry. The failed
+startup correction passed the sourceea55 profile retry described above; its
+later window-startup boundary is still under diagnosis. The failed
 task-created profile contains only Chromium's early Local State artifact. Its
 identity and closed handles were checked before the whole directory was renamed
 into the owned private validation stage; it was preserved without reading its
