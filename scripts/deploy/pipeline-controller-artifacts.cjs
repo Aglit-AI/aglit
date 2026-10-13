@@ -62,7 +62,7 @@ function assembleControllerRevision(options){
  if(before.info.gitCommit!==options.baselineSha||replacement.info.gitCommit!==options.controllerSha)throw Error('Controller source manifest revision mismatch');
  const sourceSha=execFileSync('git',['rev-parse','HEAD'],{cwd:options.baselineSource,encoding:'utf8'}).trim();
  if(sourceSha!==options.baselineSha)throw Error('Controller baseline build source changed');
- execFileSync('git',['diff','--quiet','HEAD','--','packages/desktop-app/scripts/write-build-info.js','packages/desktop-app/scripts/utils/electron-dist-paths.js','packages/desktop-app/electron-bootstrap.js'],{cwd:options.baselineSource,stdio:'pipe'});
+ execFileSync('git',['diff','--quiet','HEAD','--','packages/desktop-app/scripts/write-build-info.js','packages/desktop-app/scripts/utils/electron-dist-paths.js','packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/desktop-app/electron-bootstrap.js'],{cwd:options.baselineSource,stdio:'pipe'});
  const serviceRecords=replacement.info.files.filter(f=>f.path===service);
  if(serviceRecords.length!==1)throw Error('Controller service identity is ambiguous');
  const bytes=fs.readFileSync(path.join(replacement.root,service));

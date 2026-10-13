@@ -1,3 +1,4 @@
+import { DIRECT_WEBRTC_REQUIRED, isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-policy';
 import { normalizePrimaryDesktopStreamId } from '../shared/remote-desktop-stream-identity';
 
 export type PersistentDesktopPublisherRelease = {
@@ -175,6 +176,7 @@ export class PersistentDesktopPublisherLifecycle {
   }
 
   recoverExitedProcess(process: PersistentDesktopPublisherProcess): Promise<void> {
+    if (!isProviderMediaFanoutEnabled()) return Promise.resolve();
     const operation = this.operationTail.then(async () => {
       const current = this.current;
       if (
@@ -200,6 +202,7 @@ export class PersistentDesktopPublisherLifecycle {
   reconcile(
     release: PersistentDesktopPublisherRelease
   ): Promise<PersistentDesktopPublisherProcess> {
+    if (!isProviderMediaFanoutEnabled()) return Promise.reject(new Error(DIRECT_WEBRTC_REQUIRED));
     const operation = this.operationTail.then(async () => {
       if (this.closing) {
         throw new Error('Persistent desktop publisher lifecycle is closing');
@@ -239,6 +242,7 @@ export class PersistentDesktopPublisherLifecycle {
   }
 
   orchestrate(request: PersistentDesktopPublisherOrchestration): Promise<void> {
+    if (!isProviderMediaFanoutEnabled()) return Promise.reject(new Error(DIRECT_WEBRTC_REQUIRED));
     // The managed supervisor dispatches directly to this lifecycle. Canonicalize here too,
     // so legacy primary-display aliases cannot tear down a shared live source.
     const streamId = normalizePrimaryDesktopStreamId(

@@ -160,6 +160,7 @@ export async function resolveEmployeeTransferSource(
     storage,
     sourcePath,
     displayName: recipient.employeeId,
+    targetPublicKey: recipient.primaryLaptopPublicKey,
     manifestScope: {
       version: 1 as const,
       delegation,

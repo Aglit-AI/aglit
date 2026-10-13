@@ -9,7 +9,12 @@ export type EmployeeAuthenticatedRequest = Request & {
   employeeTaskDiscovery?: EmployeeTaskDiscoveryRequest;
   employeeCapacity?: EmployeeCapacityScope;
   employeeTaskDelegation?: EmployeeTaskDelegation;
-  employeeFileTransfer?: { manifest: EmployeeFileTransferManifest; claimPath: string };
+  employeeFileTransfer?: {
+    manifest: EmployeeFileTransferManifest;
+    claimPath: string;
+    routeAssetPath: string;
+    bodyStream: AsyncIterable<Uint8Array>;
+  };
 };
 // A retained HTTP handler and a reloaded tool dispatcher can coexist during HMR.
 // They must consult the same object-identity proof installed by consolidated auth.

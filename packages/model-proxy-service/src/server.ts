@@ -23,6 +23,17 @@ import http2 from 'node:http2';
 import https from 'node:https';
 import { delimiter as pathDelimiter, dirname, join } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
+import { homedir } from 'node:os';
+import {
+  buildNativeBrowserDispatch, isNativeBrowserNamespace, NATIVE_BROWSER_IDENTITY_PATH,
+  NATIVE_BROWSER_SIGNATURE_VERSION, NATIVE_BROWSER_SITE_STATUS_PATH,
+  validNativeBrowserScope, validateNativeBrowserRequest, nativeBrowserContextDeadline,
+  type NativeBrowserScope,
+} from './native-browser-relay-contract.js';
+import {
+  claimNativeBrowserNonce, nativeBrowserStateKey, pinNativeBrowserAccount,
+  type NativeBrowserAccountPin,
+} from './native-browser-relay-state.js';
 import {
   addGlmFallbackSpendUsd,
   estimateGlmFallbackCostUsd,
@@ -105,6 +116,7 @@ type ServiceConfig = GlmFallbackConfig & {
   weeklyTokenLimit?: number | null;
   allowUnsignedRequests?: boolean;
   trustedWorkerPublicKey?: string;
+  nativeBrowserStateDir?: string;
 };
 
 type CodexHomeFailureKind = 'auth_unusable' | 'quota_exhausted';
@@ -5196,6 +5208,186 @@ const handleCodexModelsRequest = (res: ServerResponse, config?: ServiceConfig) =
   });
 };
 
+const nativeBrowserAuthIdentity = (token: string | null): string | null => {
+  const payload = token ? decodeJwtPayload(token) : null;
+  const claims = recordValue(payload?.['https://api.openai.com/auth']);
+  const subject = stringField(claims?.chatgpt_user_id) || stringField(payload?.sub);
+  if (!subject) return null;
+  return nativeBrowserStateKey([subject, resolveChatGptAccountId(token) || '']);
+};
+
+const handleNativeBrowserRelay = async (
+  req: IncomingMessage, res: ServerResponse, config: ServiceConfig
+) => {
+  const startedAt = Date.now();
+  const url = new URL(req.url || '/', 'https://model-proxy.invalid');
+  // Never log the page URL, policy body, identity body, or credential material.
+  res.once('finish', () => console.log(JSON.stringify({
+    event: 'native_browser_policy_relay',
+    endpoint: [NATIVE_BROWSER_IDENTITY_PATH, NATIVE_BROWSER_SITE_STATUS_PATH].includes(url.pathname)
+      ? url.pathname : 'unsupported',
+    statusCode: res.statusCode, durationMs: Date.now() - startedAt,
+  })));
+  if (!validateNativeBrowserRequest(req.method || '', url) ||
+      (req.headers['content-length'] && req.headers['content-length'] !== '0') || req.headers['transfer-encoding']) {
+    json(res, 400, { error: 'Unsupported native browser input.' });
+    return;
+  }
+  const scope: NativeBrowserScope = {
+    deviceId: singleHeader(req.headers, 'x-aglit-device-id') || '',
+    ownerId: singleHeader(req.headers, 'x-aglit-authenticated-user-id') || '',
+    poolId: singleHeader(req.headers, 'x-aglit-model-account-pool-id') || '',
+    sessionId: singleHeader(req.headers, 'x-aglit-session-id') || '',
+  };
+  const timestamp = singleHeader(req.headers, 'x-aglit-request-timestamp') || '';
+  const nonce = singleHeader(req.headers, 'x-aglit-request-nonce') || '';
+  const workerId = singleHeader(req.headers, 'x-aglit-worker-id') || '';
+  const signature = singleHeader(req.headers, 'x-aglit-request-signature') || '';
+  const bodySha256 = bodySha256Hex(Buffer.alloc(0));
+  const canonical = buildNativeBrowserDispatch({
+    ...scope, method: req.method!, path: req.url!, timestamp, nonce, workerId, bodySha256,
+  });
+  // Exact purpose version only: ordinary inference signatures do not bind scope.
+  if (!validNativeBrowserScope(scope) ||
+      singleHeader(req.headers, 'x-aglit-signature-version') !== NATIVE_BROWSER_SIGNATURE_VERSION ||
+      singleHeader(req.headers, 'x-aglit-signature-algorithm') !== 'RSA-SHA256' ||
+      singleHeader(req.headers, 'x-aglit-signed-path') !== req.url ||
+      singleHeader(req.headers, 'x-aglit-body-sha256') !== bodySha256 ||
+      !Number.isFinite(Date.parse(timestamp)) || Math.abs(Date.now() - Date.parse(timestamp)) > 300_000 ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(nonce) ||
+      !/^[a-zA-Z0-9_-]{1,128}$/.test(workerId) ||
+      !verifyRsaSha256(trustedWorkerPublicKey(config), canonical, normalizeDispatchSignature(signature))) {
+    json(res, 401, { error: 'Verified native browser dispatch required.' });
+    return;
+  }
+  const stateDir = config.nativeBrowserStateDir || join(homedir(), '.aglit-model-proxy', 'native-browser');
+  try {
+    if (!claimNativeBrowserNonce(stateDir, workerId, nonce)) {
+      json(res, 409, { error: 'Native browser dispatch was already consumed.' });
+      return;
+    }
+  } catch {
+    json(res, 503, { error: 'Native browser replay protection is unavailable.' });
+    return;
+  }
+  if (config.backend !== 'codex') {
+    json(res, 503, { error: 'Native browser account service is unavailable.' });
+    return;
+  }
+  // Customer-local accounts require their independent signer and revocable grant.
+  const scopedConfig = config;
+  if (!scopedConfig) {
+    json(res, 403, { error: 'Native browser owner account scope is unavailable.' });
+    return;
+  }
+  // Inference's fallback-to-default behavior must never broaden browser scope.
+  const poolId = scope.poolId;
+  const accountHomes = resolveConfiguredCodexAccountHomes(scopedConfig);
+  const configuredMembers = scopedConfig.codexAccountPools?.[poolId];
+  const accountIds = configuredMembers === undefined && poolId === 'default'
+    ? resolveConfiguredCodexHomes(scopedConfig).map(home => resolveCodexHomeAccountId(scopedConfig, home))
+    : Array.isArray(configuredMembers) ? configuredMembers.map(normalizeAccountId) : [];
+  const homes = [...new Set(accountIds.map(id => accountHomes[id]).filter((home): home is string => Boolean(home)))];
+  if (!homes.length) {
+    json(res, 403, { error: 'Native browser account pool is unavailable.' });
+    return;
+  }
+  const key = nativeBrowserStateKey([scope.deviceId, scope.ownerId, scope.poolId, scope.sessionId]);
+  let pin: NativeBrowserAccountPin;
+  try {
+    pin = pinNativeBrowserAccount(stateDir, key, nativeBrowserContextDeadline(scope.sessionId)!, () => {
+      // Deterministic initial selection ignores inference quota/cooldown state.
+      const choices = homes.map(codexHome => ({
+        codexHome, accountId: resolveCodexHomeAccountId(scopedConfig, codexHome),
+      })).sort((a, b) => nativeBrowserStateKey([key, a.accountId]).localeCompare(nativeBrowserStateKey([key, b.accountId])));
+      const selected = choices[0];
+      const authIdentity = nativeBrowserAuthIdentity(resolveCodexAccessToken(scopedConfig, selected.codexHome));
+      if (!authIdentity) throw new Error('Native browser account requires ChatGPT authentication.');
+      return { ...selected, authIdentity };
+    });
+  } catch {
+    json(res, 503, { error: 'Native browser account binding is unavailable.' });
+    return;
+  }
+  if (!homes.includes(pin.codexHome) ||
+      resolveCodexHomeAccountId(scopedConfig, pin.codexHome) !== pin.accountId) {
+    json(res, 403, { error: 'The bound native browser account is no longer available.' });
+    return;
+  }
+  let token = resolveCodexAccessToken(scopedConfig, pin.codexHome);
+  if (nativeBrowserAuthIdentity(token) !== pin.authIdentity) {
+    json(res, 403, { error: 'The bound native browser identity is no longer available.' });
+    return;
+  }
+  if (codexAccessTokenExpiresSoon(token)) {
+    await refreshCodexAuthToken({
+      ...scopedConfig, codexRefreshProbeEnabled: false,
+      codexRefreshTimeoutMs: Math.min(scopedConfig.codexRefreshTimeoutMs ?? 5000, 5000),
+    }, pin.codexHome);
+    token = resolveCodexAccessToken(scopedConfig, pin.codexHome);
+  }
+  if (!token || resolveCodexHomeAccountId(scopedConfig, pin.codexHome) !== pin.accountId ||
+      nativeBrowserAuthIdentity(token) !== pin.authIdentity) {
+    json(res, 503, { error: 'The bound native browser account needs authentication.' });
+    return;
+  }
+  const controller = new AbortController();
+  const onClose = () => controller.abort();
+  res.once('close', onClose);
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const headers = new Headers({ Accept: 'application/json', 'Accept-Encoding': 'identity' });
+    applyManagedCodexAuthHeaders(headers, token);
+    const upstream = await fetch(new URL(`${url.pathname}${url.search}`, CODEX_CHATGPT_BASE_URL), {
+      method: 'GET', headers, redirect: 'manual', signal: controller.signal,
+    });
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    if (upstream.body) {
+      const reader = upstream.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+          if (size > 1_048_576) throw new Error('Native browser response is too large.');
+          chunks.push(value);
+        }
+      } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+    }
+    const responseBody = Buffer.concat(chunks);
+    if (upstream.ok && url.pathname === NATIVE_BROWSER_IDENTITY_PATH) {
+      const claims = recordValue(decodeJwtPayload(token)?.['https://api.openai.com/auth']);
+      const expectedId = stringField(claims?.chatgpt_user_id);
+      if (expectedId) {
+        let identity: { object?: unknown; id?: unknown } | null = null;
+        try { identity = JSON.parse(responseBody.toString('utf8')); } catch {}
+        if (identity?.object !== 'user' || identity.id !== expectedId) {
+          json(res, 502, { error: 'Native browser identity did not match the bound account.' });
+          return;
+        }
+      }
+    }
+    // Preserve upstream policy/status, including 401/403/429. Never retry another account.
+    copyHeaders(upstream.headers, res);
+    res.removeHeader('set-cookie');
+    res.removeHeader('authorization');
+    res.removeHeader('proxy-authorization');
+    res.setHeader('Cache-Control', 'no-store');
+    res.statusCode = upstream.status;
+    res.removeHeader('content-length');
+    res.removeHeader('content-encoding');
+    if (!res.destroyed) res.end([204, 205, 304].includes(upstream.status) ? undefined : responseBody);
+  } catch {
+    if (!res.headersSent && !res.destroyed) json(res, 502, { error: 'Native browser policy service is unavailable.' });
+    else if (!res.destroyed) res.destroy();
+  } finally {
+    clearTimeout(timer);
+    res.off('close', onClose);
+    controller.abort();
+  }
+};
+
 const handleProxyRequest = async (
   req: IncomingMessage,
   res: ServerResponse,
@@ -5206,6 +5398,10 @@ const handleProxyRequest = async (
   const requestStartedAt = Date.now();
   const requestUrl = new URL(req.url || '/', 'http://model-proxy.local');
   const requestPathname = requestUrl.pathname;
+  if (isNativeBrowserNamespace(requestPathname)) {
+    await handleNativeBrowserRelay(req, res, config);
+    return;
+  }
   const dispatchId = singleHeader(req.headers, 'x-aglit-dispatch-id');
   const authenticatedUserEmail = singleHeader(req.headers, 'x-aglit-authenticated-user-email');
   const authenticatedUserId = singleHeader(req.headers, 'x-aglit-authenticated-user-id');
@@ -5997,6 +6193,7 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
       DEFAULT_REQUEST_LOG_MAX_FILES
     ),
     responsesTransportCacheDir: env.MODEL_PROXY_RESPONSES_TRANSPORT_CACHE_DIR?.trim() || null,
+    nativeBrowserStateDir: env.MODEL_PROXY_NATIVE_BROWSER_STATE_DIR?.trim() || undefined,
     hourlyTokenLimit:
       Number.isFinite(hourlyTokenLimit) && hourlyTokenLimit > 0 ? hourlyTokenLimit : null,
     weeklyTokenLimit:

@@ -1,4 +1,5 @@
 import type { RemoteSessionRecord } from './deviceSessionSelection';
+import type { DeviceIdentityProof } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 
 export type MobileWebSessionSnapshot = RemoteSessionRecord & {
   serverPublicKey: string;
@@ -7,6 +8,9 @@ export type MobileWebSessionSnapshot = RemoteSessionRecord & {
   deviceId: string;
   authenticatedEmail: string;
   clientEncryptionPublicKey: string;
+  deviceIdentityProof: DeviceIdentityProof;
+  verifiedIdentityFingerprint?: string;
+  identityVerifiedByUser?: boolean;
 };
 
 export function readMobileWebSessionSnapshot(

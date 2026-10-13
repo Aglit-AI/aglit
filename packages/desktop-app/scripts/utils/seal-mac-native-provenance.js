@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { computeBuildIdentity } = require('./build-info-fingerprint');
 
 function command(program, args) {
   const result = spawnSync(program, args, { encoding: 'utf8', timeout: 120000 });
@@ -36,12 +37,20 @@ function sealMacNativeProvenance(appPath, entitlementsPath, keychain) {
     const bytes = fs.readFileSync(filename);
     return { path: relativePath, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length };
   });
-  if (finalFiles.every(actual => {
+  const nativeFilesUnchanged = finalFiles.every(actual => {
     const expected = manifest.files.find(file => file.path === actual.path);
     return expected.sha256 === actual.sha256 && expected.bytes === actual.bytes;
-  })) return false;
-  manifest.files = [...manifest.files.filter(file => !required.includes(file.path)), ...finalFiles]
-    .sort((a, b) => a.path.localeCompare(b.path));
+  });
+  const files = nativeFilesUnchanged ? manifest.files
+    : [...manifest.files.filter(file => !required.includes(file.path)), ...finalFiles]
+      .sort((a, b) => a.path.localeCompare(b.path));
+  const buildIdentity = computeBuildIdentity({ ...manifest, files });
+  if (nativeFilesUnchanged && manifest.fingerprint === buildIdentity.fingerprint &&
+      manifest.buildId === buildIdentity.buildId) return false;
+  // Nested signing changes executable bytes. The aggregate identity must follow
+  // those bytes before the outer signature and notarization seal this manifest.
+  manifest.files = files;
+  Object.assign(manifest, buildIdentity);
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   command('/usr/bin/codesign', ['--force', '--options', 'runtime', '--timestamp',
     '--entitlements', entitlementsPath, ...(keychain ? ['--keychain', keychain] : []), '--sign', identity, appPath]);

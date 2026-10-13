@@ -1,3 +1,4 @@
+import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
 import { createEmployeeSessionAssetUploadHandler } from './employee-session-asset-upload';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
@@ -5,8 +6,6 @@ import * as os from 'os';
 import * as path from 'path';
 import { parseSessionAssetReference } from '@aglit-ai/types';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
-import { randomBytes } from 'node:crypto';
-import { encryptRemoteSessionPayload } from '@aglit-ai/crypto/remote-session-crypto';
 
 import type { FileStorageManager } from '../services/core/file-storage-manager';
 import {
@@ -1197,19 +1196,14 @@ export function createSessionAssetsRouter(
 
   const serveAssetHandler = async (req: Request, res: Response) => {
     const sendBytes = (buffer: Buffer, contentType: string, filename = 'asset') => {
-      const key = (req as RemoteAccessRequest).encryptionKey;
+      const channel = getAuthenticatedRemoteChannel(req);
       res.setHeader('Cache-Control', 'no-store');
-      if (key) {
-        // Bytes, MIME and filename are encrypted together; no identifying HTTP headers.
-        const envelope = encryptRemoteSessionPayload({
+      if (channel) {
+        // The channel seals bytes and metadata together once.
+        return res.json({
           _binary: true, encoding: 'base64', data: buffer.toString('base64'),
           contentType, filename, cacheControl: 'no-store',
-        }, key, length => new Uint8Array(randomBytes(length)));
-        res.removeHeader('Content-Disposition');
-        res.removeHeader('Content-Length');
-        res.setHeader('Content-Type', 'application/json');
-        res.setHeader('X-Aglit-Encrypted', '1');
-        return res.json(envelope);
+        });
       }
       res.setHeader('Content-Type', contentType);
       return res.send(buffer);
@@ -1594,7 +1588,7 @@ export function createSessionAssetsRouter(
       vmProxy: false,
       handler: async (req: Request, res: Response) => {
         if (config?.requireEncryptedRead &&
-            (!(req as RemoteAccessRequest).encryptionKey || !(req as RemoteAccessRequest).authorizedAssetRead)) {
+            (!getAuthenticatedRemoteChannel(req) || !(req as RemoteAccessRequest).authorizedAssetRead)) {
           return res.status(401).json({ error: 'Encrypted authorized asset request required' });
         }
         const body = req.body;

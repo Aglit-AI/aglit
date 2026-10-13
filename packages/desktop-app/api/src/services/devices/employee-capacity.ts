@@ -162,6 +162,8 @@ export async function fetchEmployeeCapacity(
       method: 'POST',
       deviceId: identity.deviceId,
       privateKey: identity.privateKey,
+      targetPublicKey: employee.primaryLaptopPublicKey,
+      targetDeviceId: employee.primaryLaptopDeviceId,
       body: { ...body },
       timeoutMs: 8000,
       ...(context?.abortSignal

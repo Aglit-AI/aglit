@@ -6,6 +6,8 @@ import {
 } from '@aglit-ai/types';
 
 import { inferSigningAlgorithm } from '../config/mobileAppConstants';
+import { TRUSTED_MOBILE_WEB_ORIGIN } from '../config/mobileWebViewSecurity';
+import { guardMobileWebViewScript, publicMobileSigningMaterial, publicMobileEncryptionMaterial } from '../utils/mobileWebViewSecurity';
 
 export function buildMobileWebViewBridgeScript(params: any): string {
   const {
@@ -21,7 +23,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     clientInstanceIdToRestore,
     signingKeysToRestore,
     encryptionKeysToRestore,
-    derivedAesKeyBase64,
     webGaMeasurementId,
     iosGaMeasurementId,
     androidGaMeasurementId,
@@ -80,17 +81,54 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   const normalizedSigningKeysToRestore =
     signingKeysToRestore && signingKeysToRestore.publicKeyBase64
       ? {
-          ...signingKeysToRestore,
+          ...publicMobileSigningMaterial(signingKeysToRestore),
           algorithm:
             signingKeysToRestore.algorithm ??
             inferSigningAlgorithm(signingKeysToRestore.publicKeyBase64),
         }
-      : signingKeysToRestore;
+      : null;
 
-  return `
+  return guardMobileWebViewScript(`
 (function () {
   var embeddedDeviceId = ${JSON.stringify(embeddedDeviceId)};
   window.__AGLIT_NATIVE_SESSION_SCOPE__ = ${JSON.stringify(nativeSessionScopeId ?? null)};
+  var nativeCryptoScope = function () {
+    return {
+      scopeId: window.__AGLIT_NATIVE_SESSION_SCOPE__,
+      deviceId: window.__AGLIT_REMOTE_DEVICE_ID__ || embeddedDeviceId,
+      sessionId: window.__AGLIT_REMOTE_SESSION_ID__ || window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ || null
+    };
+  };
+  if (!window.__AGLIT_MOBILE_CRYPTO_REQUEST__) {
+    var cryptoPending = {};
+    var cryptoCounter = 0;
+    window.__AGLIT_MOBILE_CRYPTO_REQUEST__ = function (request) {
+      return new Promise(function (resolve, reject) {
+        var id = 'crypto-' + (++cryptoCounter);
+        var timeout = setTimeout(function () {
+          delete cryptoPending[id];
+          reject(new Error('Native encryption bridge timed out'));
+        }, 10000);
+        cryptoPending[id] = { resolve: resolve, reject: reject, timeout: timeout };
+        try {
+          window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({}, request, nativeCryptoScope(), { type: 'remoteSessionCrypto', id: id })));
+        } catch (error) {
+          clearTimeout(timeout);
+          delete cryptoPending[id];
+          reject(error);
+        }
+      });
+    };
+    window.__AGLIT_HANDLE_MOBILE_CRYPTO_RESPONSE__ = function (response) {
+      var entry = response && cryptoPending[response.id];
+      if (!entry) return;
+      clearTimeout(entry.timeout);
+      delete cryptoPending[response.id];
+      if (response.error) entry.reject(new Error(String(response.error)));
+      else entry.resolve(response.result);
+    };
+  }
+
   var aglitMobileBridgeBootStartedAt =
     typeof performance !== 'undefined' && typeof performance.now === 'function'
       ? performance.now()
@@ -298,6 +336,8 @@ export function buildMobileWebViewBridgeScript(params: any): string {
                 bridge.postMessage(
                   JSON.stringify({
                     type: 'signRequest',
+                    scopeId: window.__AGLIT_NATIVE_SESSION_SCOPE__,
+                    deviceId: window.__AGLIT_REMOTE_DEVICE_ID__ || embeddedDeviceId,
                     id,
                     bodyJson: payload && payload.bodyJson ? payload.bodyJson : '{}',
                     nonce: payload && payload.nonce ? payload.nonce : '',
@@ -364,6 +404,9 @@ export function buildMobileWebViewBridgeScript(params: any): string {
                 bridge.postMessage(
                   JSON.stringify({
                     type: 'nativeVoiceTransportStart',
+                    scopeId: window.__AGLIT_NATIVE_SESSION_SCOPE__,
+                    deviceId: window.__AGLIT_REMOTE_DEVICE_ID__ || embeddedDeviceId,
+                    remoteSessionId: window.__AGLIT_REMOTE_SESSION_ID__ || window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ || null,
                     id: id,
                     payload: payload || {}
                   })
@@ -506,33 +549,8 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       console.warn('aglit-mobile-bridge-remote-user-error', error);
     }
 
-    // Inject signing keys for cross-reinstall authentication restoration
-    // These keys are restored from SecureStore and will be imported by RemoteChatPage
-    // Signing keys are device-based - no sessionId required
-    try {
-      var isAndroid = ${JSON.stringify(Platform.OS === 'android')};
-      var signingKeys = ${JSON.stringify(normalizedSigningKeysToRestore)};
-      if (signingKeys && signingKeys.privateKeyBase64 && signingKeys.publicKeyBase64) {
-        var signingAlgorithm =
-          signingKeys.algorithm ||
-          (String(signingKeys.publicKeyBase64).indexOf('MIIBIjANBgkq') === 0
-            ? 'RSA-SHA256'
-            : 'Ed25519');
-        if (!isAndroid) {
-          window.__AGLIT_RESTORED_SIGNING_KEYS__ = Object.assign({}, signingKeys, {
-            algorithm: signingAlgorithm
-          });
-        } else {
-          // On Android, only pass the public key/algorithm to avoid WebView import issues.
-          window.__AGLIT_RESTORED_SIGNING_KEYS__ = {
-            publicKeyBase64: signingKeys.publicKeyBase64,
-            algorithm: signingAlgorithm,
-          };
-        }
-      }
-    } catch (error) {
-      console.warn('aglit-mobile-bridge-signing-keys-error', error);
-    }
+    // Native retains private signing material; the page can only request scoped signatures.
+    window.__AGLIT_RESTORED_SIGNING_KEYS__ = ${JSON.stringify(normalizedSigningKeysToRestore)};
 
     // Clear stale remote session cookies when we intentionally reset device auth
     try {
@@ -651,35 +669,8 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       console.warn('aglit-mobile-bridge-client-id-error', error);
     }
 
-    // Inject encryption keys for end-to-end encrypted API payloads
-    // The WebView uses these to encrypt requests and decrypt responses
-    try {
-      var encryptionKeys = ${JSON.stringify(encryptionKeysToRestore)};
-      var aesKeyBase64 = ${JSON.stringify(derivedAesKeyBase64)};
-      if (
-        aesKeyBase64 ||
-        (encryptionKeys &&
-          typeof encryptionKeys.privateKeyBase64 === 'string' &&
-          encryptionKeys.privateKeyBase64.length > 0 &&
-          typeof encryptionKeys.serverPublicKeyBase64 === 'string' &&
-          encryptionKeys.serverPublicKeyBase64.length > 0)
-      ) {
-        window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = {
-          aesKeyBase64: aesKeyBase64 || undefined,
-          privateKeyBase64: encryptionKeys && encryptionKeys.privateKeyBase64
-            ? encryptionKeys.privateKeyBase64
-            : undefined,
-          serverPublicKeyBase64: encryptionKeys && encryptionKeys.serverPublicKeyBase64
-            ? encryptionKeys.serverPublicKeyBase64
-            : undefined,
-          publicKeyBase64: encryptionKeys && encryptionKeys.publicKeyBase64
-            ? encryptionKeys.publicKeyBase64
-            : undefined
-        };
-      }
-    } catch (error) {
-      console.warn('aglit-mobile-bridge-encryption-keys-error', error);
-    }
+    // Only public metadata crosses into the page; crypto operations remain native.
+    window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = ${JSON.stringify(publicMobileEncryptionMaterial(encryptionKeysToRestore))};
 
     // Set access token cookie for image authentication
     // This allows <img> tags to authenticate without JavaScript headers
@@ -1380,7 +1371,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   return true;
 })();
 'true';
-      `;
+      `, TRUSTED_MOBILE_WEB_ORIGIN);
 }
 
 export function useMobileWebViewBridgeScript(params: any): string {

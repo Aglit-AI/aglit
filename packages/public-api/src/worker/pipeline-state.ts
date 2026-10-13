@@ -4,7 +4,7 @@ import { PipelinePolicies, parseControl, PipelinePolicyConflict } from './pipeli
 import { pipelineFlows } from './pipeline-catalog';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import { pipelineTargets } from './pipeline-targets';
-import { parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCompletion, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineJob } from './pipeline-contract';
+import { parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCompletion, pipelineCleanupCompleted, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineObservation, type PipelineJob } from './pipeline-contract';
 export type PipelineEnv = {
   PIPELINE_STATE?: import('@cloudflare/workers-types').DurableObjectNamespace;
   PIPELINE_INGRESS_TOKEN?: string; PIPELINE_GITHUB_TOKEN?: string; PIPELINE_RUNNER_TOKEN?: string; PIPELINE_BUILD_TOKEN?: string;
@@ -31,6 +31,7 @@ export class PipelineState {
       CREATE TABLE IF NOT EXISTS observations (device_id TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS health_failures (device_id TEXT PRIMARY KEY, generation_id TEXT NOT NULL, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS maintenance_waiters (job_id TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS maintenance_poll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), created_at INTEGER NOT NULL, job_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS workflow_decisions (request_id TEXT PRIMARY KEY, inputs TEXT NOT NULL, actor TEXT NOT NULL, result TEXT NOT NULL);`);
   }
   private read(id: string): PipelineJob | undefined {
@@ -60,14 +61,26 @@ export class PipelineState {
     if(required.length!==job.deviceIds.length*2)return 'Automatic workflows have not been prepared';
     for(const step of required){
       if(job.workflowBypasses?.some(b=>b.workflowId===step.id))continue;
-      if(step.state==='failed'||step.maintenanceCompletion&&Object.values(step.maintenanceCompletion).some(c=>c.state==='failed'))return 'Workflow failed: '+step.action+' · '+step.deviceIds.join(', ');
-      if(step.state!=='succeeded'||step.action==='maintenance'&&!step.deviceIds.every(id=>step.maintenanceCompletion?.[id]?.state==='succeeded'))return 'Waiting for workflow: '+step.action;
+      if(step.state==='failed'||step.deviceIds.some(id=>step.maintenanceCompletion?.[id]?.state==='failed'&&!pipelineCleanupCompleted(step,id)))return 'Workflow failed: '+step.action+' · '+step.deviceIds.join(', ');
+      if(step.state!=='succeeded'||step.action==='maintenance'&&!step.deviceIds.every(id=>pipelineCleanupCompleted(step,id)))return 'Waiting for workflow: '+step.action;
+    }
+    // Cleanup completion is historical. Check current guest capacity again at both
+    // claim and authorize; native adapters retain their measured action-specific gates.
+    const now=Date.now();
+    for(const deviceId of job.deviceIds){
+      const stored=this.inventory(deviceId)?.computerMetrics;
+      const row=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM observations WHERE device_id = ?',deviceId)][0];
+      const observed=row?(JSON.parse(row.data) as PipelineObservation).computerMetrics:undefined;
+      const metrics=observed&&(!stored||observed.sampledAt>stored.sampledAt)?observed:stored;
+      if(!metrics||metrics.sampledAt>now||now-metrics.sampledAt>120000||metrics.diskFreeBytes===null||
+        !Number.isSafeInteger(metrics.diskFreeBytes)||metrics.diskFreeBytes<0)return 'Waiting for fresh disk capacity: '+deviceId;
     }
     return null;
   }
   private prepareWorkflows(job:PipelineJob){
     if(!['canary','promote'].includes(job.action)||this.workflows(job).length||!this.policies.read('desktop',job.action==='canary'?'canary':'production').deployEnabled)return;
-    if(this.active().length+job.deviceIds.length*2>20)throw new Conflict('Workflow queue is full');
+    // Leave this parent queued without preventing other claimable work from freeing capacity.
+    if(this.active().length+job.deviceIds.length*2>20)return;
     const channel=job.action==='canary'?'canary':'production';
     Object.assign(job,{workflowPolicyRevision:this.policies.read('desktop',channel).revision});this.save(job);
     for(const deviceId of job.deviceIds)for(const action of ['maintenance','sanity'] as const){
@@ -261,10 +274,18 @@ export class PipelineState {
       }
       if(operation==='runner'&&(body as {action?:string}).action==='maintenance-pending'){
         strictObject(body,['action']);
+        return this.ctx.storage.transactionSync(()=>{
         // Retain existing launch receipts; new waiters stay discoverable beyond history limits.
         const legacy=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state='succeeded' AND json_extract(data, '$.action')='maintenance' ORDER BY created_at DESC LIMIT 100")].map(r=>JSON.parse(r.data) as PipelineJob);
         for(const job of legacy)if(job.maintenance&&job.deviceIds.some(id=>!job.maintenanceCompletion?.[id]||job.maintenanceCompletion[id].state==='pending'))this.ctx.storage.sql.exec('INSERT OR IGNORE INTO maintenance_waiters VALUES (?)',job.id);
-        const jobs=[...this.ctx.storage.sql.exec<{data:string}>('SELECT jobs.data FROM maintenance_waiters JOIN jobs ON jobs.id=maintenance_waiters.job_id ORDER BY jobs.created_at LIMIT 20')].map(r=>JSON.parse(r.data) as PipelineJob).map(j=>({id:j.id,deviceIds:j.deviceIds,maintenance:j.maintenance}));return Response.json({jobs});
+        const cursor=[...this.ctx.storage.sql.exec<{created_at:number;job_id:string}>('SELECT created_at,job_id FROM maintenance_poll_cursor WHERE id=1')][0]??{created_at:0,job_id:''};
+        type Waiter={created_at:number;id:string;data:string};
+        const selected=[...this.ctx.storage.sql.exec<Waiter>('SELECT jobs.created_at,jobs.id,jobs.data FROM maintenance_waiters JOIN jobs ON jobs.id=maintenance_waiters.job_id WHERE jobs.created_at>? OR (jobs.created_at=? AND jobs.id>?) ORDER BY jobs.created_at,jobs.id LIMIT 20',cursor.created_at,cursor.created_at,cursor.job_id)];
+        if(selected.length<20)selected.push(...this.ctx.storage.sql.exec<Waiter>('SELECT jobs.created_at,jobs.id,jobs.data FROM maintenance_waiters JOIN jobs ON jobs.id=maintenance_waiters.job_id WHERE jobs.created_at<? OR (jobs.created_at=? AND jobs.id<=?) ORDER BY jobs.created_at,jobs.id LIMIT ?',cursor.created_at,cursor.created_at,cursor.job_id,20-selected.length));
+        // Advance when work is handed out, including receipts whose guest remains unreachable.
+        const last=selected.at(-1);if(last)this.ctx.storage.sql.exec('INSERT INTO maintenance_poll_cursor VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at,job_id=excluded.job_id',last.created_at,last.id);
+        const jobs=selected.map(r=>JSON.parse(r.data) as PipelineJob).map(j=>({id:j.id,deviceIds:j.deviceIds,maintenance:j.maintenance}));return Response.json({jobs});
+        });
       }
       if(operation==='runner'&&(body as {action?:string}).action==='maintenance-observe'){
         strictObject(body,['action','jobId','completions']);const input=body as {jobId:string;completions:unknown[]};

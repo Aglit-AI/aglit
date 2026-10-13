@@ -17,8 +17,21 @@ export function parseObservation(value: unknown): PipelineObservation {
 export function parseMaintenanceCompletion(value:unknown):components['schemas']['PipelineMaintenanceCompletion'] {
   strictObject(value,['deviceId','taskId','runId','checkedAt','state','reason','diskFreeBytes','minimumFreeBytes']);
   if(typeof value.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(value.deviceId)||[value.taskId,value.runId].some(v=>typeof v!=='string'||!idPattern.test(v))||!Number.isSafeInteger(value.checkedAt)||Math.abs(Date.now()-Number(value.checkedAt))>120000||value.minimumFreeBytes!==50e9||value.diskFreeBytes!==null&&(!Number.isSafeInteger(value.diskFreeBytes)||Number(value.diskFreeBytes)<0)||!['pending','succeeded','failed'].includes(String(value.state))||!['none','running','approval-required','task-failed','cancelled','disk-below-minimum','capacity-unavailable'].includes(String(value.reason)))throw Error('Invalid cleanup completion');
-  if(value.state==='succeeded'&&(value.reason!=='none'||value.diskFreeBytes===null||Number(value.diskFreeBytes)<50e9)||value.state==='pending'&&!['running','approval-required'].includes(String(value.reason))||value.state==='failed'&&!['task-failed','cancelled','disk-below-minimum','capacity-unavailable'].includes(String(value.reason)))throw Error('Unverified cleanup outcome');
+  if(value.state==='succeeded'&&(value.reason!=='none'||value.diskFreeBytes===null)||value.state==='pending'&&!['running','approval-required'].includes(String(value.reason))||value.state==='failed'&&!['task-failed','cancelled','disk-below-minimum','capacity-unavailable'].includes(String(value.reason)))throw Error('Unverified cleanup outcome');
   return value as components['schemas']['PipelineMaintenanceCompletion'];
+}
+// The old guest classified a completed task as failed only because it missed the
+// cleanup target. Recognize that exact bound outcome without rewriting history.
+// This proves cleanup completion, never that an installer has enough disk space.
+export function pipelineCleanupCompleted(job: components['schemas']['PipelineJob'], deviceId: string): boolean {
+  const launch=job.maintenance?.[deviceId],completion=job.maintenanceCompletion?.[deviceId];
+  if(job.action!=='maintenance'||job.state!=='succeeded'||!job.deviceIds.includes(deviceId)||
+    !launch||launch.state!=='requested'||launch.deviceId!==deviceId||launch.minimumFreeBytes!==50e9||
+    !completion||completion.deviceId!==deviceId||completion.taskId!==launch.taskId||completion.runId!==launch.runId||
+    completion.checkedAt<launch.requestedAt||completion.checkedAt<job.createdAt||completion.minimumFreeBytes!==50e9||
+    completion.diskFreeBytes===null||!Number.isSafeInteger(completion.diskFreeBytes)||completion.diskFreeBytes<0)return false;
+  return completion.state==='succeeded'&&completion.reason==='none'||
+    completion.state==='failed'&&completion.reason==='disk-below-minimum'&&completion.diskFreeBytes<completion.minimumFreeBytes;
 }
 export const idPattern = /^[A-Za-z0-9._-]{1,128}$/;
 export function parseDeviceHealth(value:unknown):components['schemas']['PipelineDeviceHealth'] {

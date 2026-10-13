@@ -13,6 +13,12 @@
       ],
       "browser-remote-session-client": [
         "dist/browser-remote-session-client.d.ts"
+      ],
+      "browser-device-identity": [
+        "dist/browser-device-identity.d.ts"
+      ],
+      "browser-native-bootstrap": [
+        "dist/browser-native-bootstrap.d.ts"
       ]
     }
   },
@@ -35,6 +41,18 @@
       "import": "./dist/browser-remote-session-client.js",
       "require": "./dist/browser-remote-session-client.js",
       "default": "./dist/browser-remote-session-client.js"
+    },
+    "./browser-device-identity": {
+      "types": "./dist/browser-device-identity.d.ts",
+      "import": "./dist/browser-device-identity.js",
+      "require": "./dist/browser-device-identity.js",
+      "default": "./dist/browser-device-identity.js"
+    },
+    "./browser-native-bootstrap": {
+      "types": "./dist/browser-native-bootstrap.d.ts",
+      "import": "./dist/browser-native-bootstrap.js",
+      "require": "./dist/browser-native-bootstrap.js",
+      "default": "./dist/browser-native-bootstrap.js"
     }
   },
   "scripts": {

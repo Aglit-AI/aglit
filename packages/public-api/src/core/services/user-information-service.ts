@@ -16,6 +16,8 @@ import {
 // Import Cloudflare Workers types
 import type { KVNamespace } from '@cloudflare/workers-types';
 
+import { parsePublicUserProfileUpdate } from './public-user-profile';
+
 const FREE_TRIAL_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
 
 export class UserInformationService {
@@ -188,6 +190,12 @@ export class UserInformationService {
     return user;
   }
 
+  /** Public self-service updates must never inherit the trusted billing/OAuth input contract. */
+  async updatePublicProfile(userId: string, input: unknown): Promise<UpdateUserResponse> {
+    const profile = parsePublicUserProfileUpdate(input);
+    return this.updateUser(userId, profile);
+  }
+
   /**
    * Update an existing user
    */
@@ -207,8 +215,8 @@ export class UserInformationService {
     const updatedUser: User = {
       ...existingUser,
       ...(request.email && { email: request.email }),
-      ...(request.firstName && { firstName: request.firstName }),
-      ...(request.lastName && { lastName: request.lastName }),
+      ...(request.firstName !== undefined && { firstName: request.firstName }),
+      ...(request.lastName !== undefined && { lastName: request.lastName }),
       ...(request.plan && { plan: request.plan }),
       ...(request.subscriptionID !== undefined && { subscriptionID: request.subscriptionID }),
       ...(request.planExpirationDate !== undefined && {

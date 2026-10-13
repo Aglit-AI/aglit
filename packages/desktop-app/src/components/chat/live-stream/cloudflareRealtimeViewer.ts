@@ -1,3 +1,4 @@
+import { requireProviderMediaFanout, isProviderMediaFanoutEnabled } from '../../../../shared/remote-media-transport-policy';
 import {
   applyCloudflareRemoteOffer,
   establishCloudflareDataChannelTransport,
@@ -411,6 +412,7 @@ export class CloudflareRealtimeViewer {
   }
 
   async connect(): Promise<void> {
+    requireProviderMediaFanout();
     if (this.connectPromise) {
       return this.connectPromise;
     }
@@ -1385,6 +1387,7 @@ export class CloudflareRealtimeViewer {
   }
 
   private scheduleReconnect(delayMs?: number, reason = 'reconnect-retry'): void {
+    if (!isProviderMediaFanoutEnabled()) return;
     if (this.closed) {
       return;
     }

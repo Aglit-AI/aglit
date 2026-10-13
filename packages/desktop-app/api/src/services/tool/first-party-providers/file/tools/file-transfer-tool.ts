@@ -1,10 +1,11 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { CallToolResult } from '@aglit-ai/types';
 import type { EmployeeFileTransferReceipt } from '@aglit-ai/types/generated/runtime-api-types';
 import { parseEmployeeFileTransferManifest } from '@aglit-ai/types/employee-task-delegation';
-import { createManagedDeviceRequestHeaders, readManagedDeviceIdentity } from '@aglit-ai/crypto/managed-device-request';
+import { createManagedDeviceRequestHeaders, readManagedDeviceIdentity, sealManagedDeviceEnvelope, managedDeviceEncryptedByteCount } from '@aglit-ai/crypto/managed-device-request';
 import { getPublicApiBaseUrl } from '../../../../../config/remote-config';
 import { resolveEmployeeTransferSource } from '../../../../asset/employee-file-transfer-scope';
 import { withVerifiedFileStream } from '../../../../asset/verified-file-transfer';
@@ -98,8 +99,12 @@ export class FileTransferTool {
         const sourceDeviceId = toEmployee ? manifest.delegation.sourceDeviceId : manifest.delegation.targetDeviceId;
         const destinationDeviceId = toEmployee ? manifest.delegation.targetDeviceId : manifest.delegation.sourceDeviceId;
         const identity = readManagedDeviceIdentity(target.storage.userDataPath, sourceDeviceId);
-        const rawJson = JSON.stringify(manifest);
-        const requestPath = `/remote-access/api/session-assets/${manifest.targetAgentId}/${manifest.targetSessionId}/${manifest.assetPath}`;
+        const requestPath = `/remote-access/api/session-assets/${manifest.targetAgentId}/${manifest.targetSessionId}/e2ee/${randomUUID()}`;
+        if (!target.targetPublicKey) throw new Error('Enrolled file destination encryption key required');
+        const sealed = sealManagedDeviceEnvelope(manifest, target.targetPublicKey, {
+          sourceDeviceId, targetDeviceId: destinationDeviceId, agentId: manifest.targetAgentId, method: 'PUT', path: requestPath,
+        });
+        const rawJson = JSON.stringify(sealed.envelope);
         const url = new URL(requestPath, getPublicApiBaseUrl());
         if (url.protocol !== 'https:' && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) throw new Error('Employee file transfer requires HTTPS');
         const headers = createManagedDeviceRequestHeaders({
@@ -108,15 +113,15 @@ export class FileTransferTool {
         });
         const response = await fetch(url, {
           method: 'PUT', redirect: 'error', signal: controller.signal,
-          headers: { ...headers, 'content-type': 'application/octet-stream', 'content-length': String(file.byteCount),
+          headers: { ...headers, 'content-type': 'application/octet-stream', 'content-length': String(managedDeviceEncryptedByteCount(file.byteCount)),
             'x-aglit-employee-file-manifest': Buffer.from(rawJson).toString('base64url') },
-          body: file.stream as unknown as BodyInit, duplex: 'half',
+          body: Readable.from(sealed.encryptStream(file.stream, file.byteCount)) as unknown as BodyInit, duplex: 'half',
         } as RequestInit & { duplex: 'half' });
         if (!response.ok) {
           await response.body?.cancel();
           throw new Error(`Employee file transfer failed (${response.status}); inspect receiving task before retrying`);
         }
-        const receipt = await response.json() as EmployeeFileTransferReceipt;
+        const receipt = sealed.openResponse(await response.json(), response.status) as EmployeeFileTransferReceipt;
         const assetUrl = `/session-assets/${manifest.targetAgentId}/${manifest.targetSessionId}/${manifest.assetPath}`;
         if (receipt.success !== true || receipt.deviceId !== destinationDeviceId || receipt.agentId !== manifest.targetAgentId ||
           receipt.sessionId !== manifest.targetSessionId || receipt.taskId !== manifest.targetTaskId ||

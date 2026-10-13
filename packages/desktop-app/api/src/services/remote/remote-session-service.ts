@@ -1,3 +1,7 @@
+import { signRemoteDeviceBootstrap } from './remote-device-identity';
+import * as path from 'node:path';
+import { RemoteRequestReplayGuard } from './remote-request-replay-guard';
+import { verifyRemoteRequestProof, type RemoteRequestProofContext } from '@aglit-ai/crypto';
 import {
   EncryptionKeyAlgorithm,
   RemoteChallengeVerificationResult,
@@ -50,7 +54,7 @@ type StoredSession = RemoteClientSession & {
   encryptionKeyAlgorithm?: EncryptionKeyAlgorithm | null;
   /**
    * Server-side private key material, base64 PKCS8. The source of truth for remote E2E keys is
-   * the deviceKeys map persisted to the shared store. Primitives are centralized in
+   * this immutable session record persisted to the shared store. Primitives are centralized in
    * @aglit-ai/crypto and re-exported for client management via public-api-client.
    */
   encryptionServerPrivateKey?: string | null;
@@ -106,7 +110,6 @@ const SESSION_TOKEN_ROTATION_GRACE_MS = 60 * 1000;
 const MAX_PREVIOUS_SESSION_TOKEN_HASHES = 8;
 const CHALLENGE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_CHALLENGE_ATTEMPTS = 6;
-const NONCE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes - nonces expire after this time
 const NONCE_CLEANUP_INTERVAL_MS = 60 * 1000; // Clean up expired nonces every minute
 const ENCRYPTION_KEY_CACHE_TTL_MS = 5 * 60 * 1000; // cache derived keys for 5 minutes
 const AES_GCM_NONCE_LENGTH = 12;
@@ -190,13 +193,8 @@ export interface EncryptedPayloadEnvelope {
 }
 
 interface EncryptionKeyCacheEntry {
+  identity: string;
   key: Buffer;
-  expiresAt: number;
-}
-
-/** Tracking record for used nonces to prevent replay attacks */
-interface NonceRecord {
-  sessionId: string;
   expiresAt: number;
 }
 
@@ -212,17 +210,11 @@ export class RemoteSessionService {
   private activityPersistTimer: ReturnType<typeof setTimeout> | null = null;
   private summaryListeners = new Set<(summary: RemoteSessionSummary) => void>();
 
-  /**
-   * In-memory nonce tracking to prevent replay attacks.
-   * Nonces are NOT persisted - they expire after NONCE_LIFETIME_MS.
-   * This means after a restart, old nonces could theoretically be reused,
-   * but the window is small (5 minutes) and requires the attacker to have
-   * captured a valid signed request within that window.
-   */
-  private usedNonces = new Map<string, NonceRecord>();
+  // Durable atomic claims survive restart and are retained until signed expiry.
+  private requestReplayGuard: RemoteRequestReplayGuard | null = null;
   private nonceCleanupTimer: ReturnType<typeof setInterval> | null = null;
   private encryptionKeyCache = new Map<string, EncryptionKeyCacheEntry>();
-  /** Device-based E2E key material (primary; keyed by deviceFingerprint, loaded from shared FS). */
+  /** Legacy persisted device index; never used to select a session encryption key. */
   private deviceKeys = new Map<string, DeviceEncryptionMaterial>();
 
   private rotateStoredSessionToken(session: StoredSession, nowIso = this.now()): string {
@@ -315,7 +307,7 @@ export class RemoteSessionService {
       if (!sameDeviceFingerprint && !sameSigningIdentity) {
         continue;
       }
-      if (sameDeviceFingerprint) {
+      if (sameDeviceFingerprint && sameSigningIdentity && sameEncryptionIdentity) {
         if (!session.encryptionServerPublicKey || !session.encryptionServerPrivateKey) {
           // corrupt case - still allow fresh mint below by continuing (will hit new-session path or we force here)
           console.warn(
@@ -337,48 +329,11 @@ export class RemoteSessionService {
           continue;
         }
 
-        const oldClientPubFp = this.fingerprintValueForLog(session.encryptionPublicKey || '');
-        const shouldReuseServerKeys = sameEncryptionIdentity;
-        const serverEncryptionKeys = shouldReuseServerKeys
-          ? {
-              publicKey: session.encryptionServerPublicKey,
-              privateKey: session.encryptionServerPrivateKey,
-            }
-          : this.generateServerEncryptionKeyPair(
-              (context.encryptionKeyAlgorithm ||
-                session.encryptionKeyAlgorithm ||
-                'ECDH-P256') as 'ECDH-P256'
-            );
-        session.encryptionPublicKey = context.encryptionPublicKey;
-        session.encryptionServerPublicKey = serverEncryptionKeys.publicKey;
-        session.encryptionServerPrivateKey = serverEncryptionKeys.privateKey;
-        session.encryptionKeyAlgorithm =
-          context.encryptionKeyAlgorithm || session.encryptionKeyAlgorithm;
-
-        // Update device-based material (source of truth).
-        const devFp = session.deviceFingerprint || context.deviceFingerprint;
-        const mat: DeviceEncryptionMaterial = {
-          deviceFingerprint: devFp,
-          encryptionPublicKey: context.encryptionPublicKey,
-          encryptionServerPublicKey: serverEncryptionKeys.publicKey,
-          encryptionServerPrivateKey: serverEncryptionKeys.privateKey,
-          encryptionKeyAlgorithm: (context.encryptionKeyAlgorithm ||
-            session.encryptionKeyAlgorithm ||
-            'ECDH-P256') as EncryptionKeyAlgorithm,
-          updatedAt: nowIso,
+        const devFp = session.deviceFingerprint;
+        const serverEncryptionKeys = {
+          publicKey: session.encryptionServerPublicKey,
+          privateKey: session.encryptionServerPrivateKey,
         };
-        this.deviceKeys.set(devFp, mat);
-        if (!shouldReuseServerKeys) {
-          // Clear prior derived keys only when the device E2E material actually changes.
-          this.clearEncryptionKeyForDevice(devFp);
-          this.clearEncryptionKeyForSession(session.sessionId);
-        }
-
-        if (validatedSigningKey && session.signingPublicKey !== validatedSigningKey) {
-          session.signingPublicKey = validatedSigningKey;
-          session.signingKeyAlgorithm = validatedKeyAlgorithm;
-        }
-
         const reusedToken = this.rotateStoredSessionToken(session, nowIso);
         session.lastAccessedAt = nowIso;
         session.expiresAt = this.calculateSessionExpiry();
@@ -391,9 +346,9 @@ export class RemoteSessionService {
             userEmail: normalizedEmail,
             sessionId: session.sessionId,
             deviceFingerprint: devFp,
-            oldClientPub: oldClientPubFp,
+            oldClientPub: incomingEncryptionKeyFingerprint,
             newClientPub: incomingEncryptionKeyFingerprint,
-            reusedServerKeys: shouldReuseServerKeys,
+            reusedServerKeys: true,
             serverEncryptionKeyFingerprint: this.fingerprintValueForLog(
               serverEncryptionKeys.publicKey
             ),
@@ -408,7 +363,7 @@ export class RemoteSessionService {
           serverEncryptionPublicKey: serverEncryptionKeys.publicKey,
         };
       }
-      // Only revoke if same device but we decided not to reuse (shouldn't reach here now)
+      // Never rebind a token/signing identity to new ECDH material. New keys require a new session.
       console.warn('[RemoteSessionService] Revoking prior active session for changed auth keys', {
         userEmail: normalizedEmail,
         sessionId: session.sessionId,
@@ -939,157 +894,11 @@ export class RemoteSessionService {
    * Does NOT consume the nonce so downstream middleware can enforce replay protection.
    */
   async findSessionBySignature(
-    context: SignatureSessionContext
+    _context: SignatureSessionContext
   ): Promise<{ session: RemoteClientSession | null; reason?: RemoteSessionFailureReason }> {
-    await this.ensureInitialized();
-    await this.cleanupExpiredEntries();
-
-    const normalizedEmail = this.normalizeEmail(context.userEmail);
-    const nowIso = this.now();
-    const nowMs = Date.now();
-    const signature = context.signature.trim();
-    const nonce = context.nonce.trim();
-    const verboseSignatureLogs = process.env.AGLIT_REMOTE_SESSION_VERBOSE_SIGNATURE_LOGS === '1';
-    const logPrefix = '[RemoteSessionService] Signature lookup';
-    const logContext = {
-      userEmail: normalizedEmail,
-      source: context.source,
-      hasBody: context.source === 'header' ? context.body !== undefined : null,
-      hasPath: context.source === 'query' ? Boolean(context.path) : null,
-      hasTimestamp: context.source === 'query' ? Boolean(context.timestamp) : null,
-      noncePrefix: nonce ? nonce.slice(0, 8) : null,
-      signaturePrefix: signature ? signature.slice(0, 12) : null,
-    };
-    if (verboseSignatureLogs) {
-      console.log(logPrefix, logContext);
-    }
-
-    if (!signature || !nonce) {
-      return { session: null, reason: 'signature_required' };
-    }
-
-    if (this.usedNonces.has(nonce)) {
-      return { session: null, reason: 'nonce_reused' };
-    }
-
-    let timestampValue: number | null = null;
-    if (context.source === 'query') {
-      const rawTimestamp = context.timestamp?.trim() ?? '';
-      const parsed = parseInt(rawTimestamp, 10);
-      if (!rawTimestamp || Number.isNaN(parsed)) {
-        return { session: null, reason: 'invalid_timestamp' };
-      }
-      const maxAge = 5 * 60 * 1000; // 5 minutes
-      if (Date.now() - parsed > maxAge) {
-        return { session: null, reason: 'signature_expired' };
-      }
-      timestampValue = parsed;
-    }
-
-    let hasSigningKey = false;
-    let lastReason: RemoteSessionFailureReason | undefined;
-    let matchedSession: StoredSession | null = null;
-
-    const candidateSessions = Array.from(this.sessions.values())
-      .filter(
-        session =>
-          session.userEmail === normalizedEmail &&
-          session.status === 'active' &&
-          Boolean(session.signingPublicKey)
-      )
-      .sort((a, b) => {
-        const aTimestamp = Date.parse(a.lastAccessedAt ?? a.createdAt ?? '') || 0;
-        const bTimestamp = Date.parse(b.lastAccessedAt ?? b.createdAt ?? '') || 0;
-        return bTimestamp - aTimestamp;
-      });
-
-    for (const session of candidateSessions) {
-      hasSigningKey = true;
-      const algorithm = session.signingKeyAlgorithm ?? 'Ed25519';
-      const signingPublicKey = session.signingPublicKey;
-      if (!signingPublicKey) {
-        continue;
-      }
-      let dataToVerify: string;
-
-      if (context.source === 'header') {
-        const bodyToSign = context.body === undefined ? {} : context.body;
-        dataToVerify = JSON.stringify(bodyToSign) + nonce;
-      } else {
-        const path = context.path?.trim();
-        if (!path || timestampValue === null) {
-          lastReason = 'invalid_signature';
-          continue;
-        }
-        dataToVerify = `${path}:${nonce}:${timestampValue}`;
-      }
-
-      try {
-        const isValid = this.verifySignature(dataToVerify, signature, signingPublicKey, algorithm);
-        if (!isValid) {
-          lastReason = 'invalid_signature';
-          continue;
-        }
-      } catch (error) {
-        lastReason = 'invalid_signature';
-        continue;
-      }
-
-      matchedSession = session;
-      break;
-    }
-
-    if (matchedSession) {
-      if (verboseSignatureLogs) {
-        console.log('[RemoteSessionService] Signature matched session', {
-          userEmail: normalizedEmail,
-          sessionId: matchedSession.sessionId.slice(0, 8),
-          source: context.source,
-        });
-      }
-
-      const previousActivity = {
-        lastAccessedAt: matchedSession.lastAccessedAt,
-        ipAddress: matchedSession.ipAddress,
-        userAgent: matchedSession.userAgent,
-        userAgentSummary: matchedSession.userAgentSummary,
-        expiresAt: matchedSession.expiresAt,
-      };
-
-      matchedSession.lastAccessedAt = nowIso;
-      this.applyIpMetadata(matchedSession, context.ipAddress);
-      const sanitizedUA = this.sanitizeUserAgent(context.userAgent) ?? null;
-      matchedSession.userAgent = sanitizedUA ?? matchedSession.userAgent ?? null;
-      matchedSession.userAgentSummary =
-        this.inferUserAgentSummary(matchedSession.userAgent) ??
-        matchedSession.userAgentSummary ??
-        null;
-      matchedSession.expiresAt = matchedSession.expiresAt ?? this.calculateSessionExpiry();
-
-      if (this.shouldPersistSessionActivity(previousActivity, matchedSession, nowMs)) {
-        if (previousActivity.expiresAt !== matchedSession.expiresAt) {
-          this.markDirty();
-          await this.persistState();
-          this.emitSummaryUpdate();
-        } else this.scheduleActivityPersistence(matchedSession);
-      }
-
-      return { session: this.toClientSession(matchedSession) };
-    }
-
-    if (!hasSigningKey) {
-      console.warn('[RemoteSessionService] Signature lookup failed: no signing key', logContext);
-      return { session: null, reason: 'no_signing_key' };
-    }
-
-    if (verboseSignatureLogs) {
-      console.warn('[RemoteSessionService] Signature lookup failed', {
-        ...logContext,
-        reason: lastReason ?? 'invalid_signature',
-      });
-    }
-
-    return { session: null, reason: lastReason ?? 'invalid_signature' };
+    // A signature detached from a valid session token is not a session credential.
+    // Recover through the authenticated, identity-verified /auth bootstrap instead.
+    return { session: null, reason: 'signature_required' };
   }
 
   /**
@@ -1418,170 +1227,52 @@ export class RemoteSessionService {
    * @param signature - Base64 encoded signature
    * @returns Verification result with reason if failed
    */
-  async verifyRequestSignature(
-    sessionId: string,
-    body: unknown,
-    nonce: string,
-    signature: string
-  ): Promise<SignatureVerificationResult> {
+  async createDeviceIdentityProof(sessionId: string, sessionToken: string, deviceId: string) {
     await this.ensureInitialized();
-
     const session = this.sessions.get(sessionId);
-    if (!session || session.status !== 'active') {
-      return { valid: false, reason: 'invalid_session' };
+    if (!session || session.status !== 'active' || !session.encryptionPublicKey ||
+        !session.encryptionServerPublicKey || !session.signingPublicKey ||
+        !this.sessionAcceptsTokenHash(session, this.hash(sessionToken), Date.now())) {
+      throw new Error('Identity proof requires an active key-bound session');
     }
-
-    // Check if session has a signing key
-    if (!session.signingPublicKey) {
-      // Legacy session without signing key
-      // During migration, you might want to allow these through
-      // For now, we reject them to enforce signing
-      return { valid: false, reason: 'no_signing_key' };
-    }
-
-    // Check nonce hasn't been used
-    if (this.usedNonces.has(nonce)) {
-      console.warn(
-        `🚫 [RemoteSessionService] Nonce replay attempt for session ${sessionId}: ${nonce}`
-      );
-      return { valid: false, reason: 'nonce_reused' };
-    }
-
-    // Verify signature
-    // Express's json() middleware sets req.body = {} for GET requests with no body
-    const bodyToSign = body === undefined ? {} : body;
-    const dataToVerify = JSON.stringify(bodyToSign) + nonce;
-    const algorithm = session.signingKeyAlgorithm ?? 'Ed25519';
-
-    try {
-      const isValid = this.verifySignature(
-        dataToVerify,
-        signature,
-        session.signingPublicKey,
-        algorithm
-      );
-
-      if (!isValid) {
-        console.warn(
-          `🚫 [RemoteSessionService] Invalid signature for session ${sessionId}, ` +
-            `bodyType=${typeof body}, bodyJson=${JSON.stringify(bodyToSign).slice(0, 100)}, ` +
-            `dataToVerify=${dataToVerify.slice(0, 100)}`
-        );
-        return { valid: false, reason: 'invalid_signature' };
-      }
-
-      // Record nonce usage to prevent replay
-      this.usedNonces.set(nonce, {
-        sessionId,
-        expiresAt: Date.now() + NONCE_LIFETIME_MS,
-      });
-
-      return { valid: true };
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      console.error(
-        `❌ [RemoteSessionService] Signature verification error for session ${sessionId}:`,
-        errorMessage
-      );
-      return {
-        valid: false,
-        reason: 'invalid_signature',
-        error: errorMessage,
-      };
-    }
+    const issuedAt = Date.now();
+    return signRemoteDeviceBootstrap(this.storageManager.userDataPath, {
+      protocol: 'aglit-bootstrap-v2', deviceId, authenticatedEmail: this.normalizeEmail(session.userEmail), sessionId, sessionTokenHash: this.hash(sessionToken),
+      clientEncryptionPublicKey: session.encryptionPublicKey,
+      clientSigningPublicKey: session.signingPublicKey,
+      serverEncryptionPublicKey: session.encryptionServerPublicKey,
+      issuedAt, expiresAt: issuedAt + 300_000,
+    });
   }
 
-  /**
-   * Verify a cryptographic signature on a URL (for browser-initiated requests).
-   *
-   * This is used for requests that can't add headers, like <img> and <video> tags.
-   * The signature is passed via URL query parameters and signs the path.
-   *
-   * @param sessionId - The session ID from the validated session
-   * @param path - The URL path that was signed
-   * @param nonce - Unique nonce for this request (prevents replay)
-   * @param timestamp - Timestamp when signature was generated (for expiry check)
-   * @param signature - Base64 encoded signature
-   * @returns Verification result with reason if failed
-   */
-  async verifyUrlSignature(
-    sessionId: string,
-    path: string,
-    nonce: string,
-    timestamp: string,
-    signature: string
+  async verifyRequestSignature(
+    sessionId: string, body: unknown, nonce: string, signature: string,
+    context?: RemoteRequestProofContext
   ): Promise<SignatureVerificationResult> {
     await this.ensureInitialized();
-
     const session = this.sessions.get(sessionId);
-    if (!session || session.status !== 'active') {
-      return { valid: false, reason: 'invalid_session' };
+    if (!session || session.status !== 'active') return { valid: false, reason: 'invalid_session' };
+    if (!session.signingPublicKey) return { valid: false, reason: 'no_signing_key' };
+    if (!context || context.version !== '2' || !context.sessionToken ||
+        !this.sessionAcceptsTokenHash(session, this.hash(context.sessionToken), Date.now())) {
+      return { valid: false, reason: 'invalid_signature' };
     }
+    this.requestReplayGuard ??= new RemoteRequestReplayGuard(
+      path.join(this.storageManager.userDataPath, 'security', 'remote-request-nonces-v2'));
+    return verifyRemoteRequestProof({
+      body, nonce, signature, context,
+      verifySignature: (data, signature) => this.verifySignature(data, signature,
+        session.signingPublicKey!, session.signingKeyAlgorithm ?? 'Ed25519'),
+      claimNonce: (nonce, expiresAt) => this.requestReplayGuard!.claim(sessionId, nonce, expiresAt),
+    });
+  }
 
-    // Check if session has a signing key
-    if (!session.signingPublicKey) {
-      return { valid: false, reason: 'no_signing_key' };
-    }
-
-    // Check timestamp is valid and not too old (5 minute window)
-    const ts = parseInt(timestamp, 10);
-    if (isNaN(ts)) {
-      return { valid: false, reason: 'invalid_timestamp' };
-    }
-
-    const now = Date.now();
-    const maxAge = 5 * 60 * 1000; // 5 minutes
-    if (now - ts > maxAge) {
-      console.warn(
-        `🚫 [RemoteSessionService] URL signature expired for session ${sessionId}: age=${now - ts}ms`
-      );
-      return { valid: false, reason: 'signature_expired' };
-    }
-
-    // Check nonce hasn't been used
-    if (this.usedNonces.has(nonce)) {
-      console.warn(
-        `🚫 [RemoteSessionService] URL nonce replay attempt for session ${sessionId}: ${nonce}`
-      );
-      return { valid: false, reason: 'nonce_reused' };
-    }
-
-    // Verify signature - format matches frontend: path:nonce:timestamp
-    const dataToVerify = `${path}:${nonce}:${timestamp}`;
-    const algorithm = session.signingKeyAlgorithm ?? 'Ed25519';
-
-    try {
-      const isValid = this.verifySignature(
-        dataToVerify,
-        signature,
-        session.signingPublicKey,
-        algorithm
-      );
-
-      if (!isValid) {
-        console.warn(`🚫 [RemoteSessionService] Invalid URL signature for session ${sessionId}`);
-        return { valid: false, reason: 'invalid_signature' };
-      }
-
-      // Record nonce usage to prevent replay
-      this.usedNonces.set(nonce, {
-        sessionId,
-        expiresAt: Date.now() + NONCE_LIFETIME_MS,
-      });
-
-      return { valid: true };
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      console.error(
-        `❌ [RemoteSessionService] URL signature verification error for session ${sessionId}:`,
-        errorMessage
-      );
-      return {
-        valid: false,
-        reason: 'invalid_signature',
-        error: errorMessage,
-      };
-    }
+  async verifyUrlSignature(
+    sessionId: string, path: string, nonce: string, timestamp: string, signature: string,
+    context?: RemoteRequestProofContext
+  ): Promise<SignatureVerificationResult> {
+    return this.verifyRequestSignature(sessionId, {}, nonce, signature,
+      context ? { ...context, path, timestamp } : undefined);
   }
 
   /**
@@ -1594,119 +1285,39 @@ export class RemoteSessionService {
     return !!session?.signingPublicKey;
   }
 
-  /**
-   * Retrieve (or derive) the symmetric encryption key for a session.
-   * Primary lookup is now DEVICE-BASED (via session's deviceFingerprint -> deviceKeys map).
-   * This removes the tight coupling of key material to a transient sessionId.
-   * Device keys are loaded from the shared FS store (security/remoteAccess) so all
-   * supervisor generations see the same per-device ECDH material.
-   */
+  /** Session IDs bind immutable signing and ECDH identities, including across supervisor generations. */
   async getEncryptionContext(
     sessionId: string
-  ): Promise<{ key: Buffer; algorithm: EncryptionKeyAlgorithm }> {
+  ): Promise<{ key: Buffer; algorithm: EncryptionKeyAlgorithm; peerSigningFingerprint: string }> {
     await this.ensureInitialized();
     let session = this.sessions.get(sessionId);
-    if (
-      !session ||
-      session.status !== 'active' ||
-      !session.encryptionPublicKey ||
-      !session.encryptionServerPrivateKey
-    ) {
+    if (!session || session.status !== 'active' || !session.encryptionPublicKey || !session.encryptionServerPrivateKey) {
       await this.refreshSessionsFromStorage();
       session = this.sessions.get(sessionId);
     }
-    if (!session || session.status !== 'active') {
-      throw new Error('Session is missing or inactive for E2E');
+    if (!session || session.status !== 'active' || !session.encryptionPublicKey ||
+        !session.encryptionServerPublicKey || !session.encryptionServerPrivateKey || !session.signingPublicKey) {
+      throw new Error('Session is missing authenticated E2E key material');
     }
-
-    const fp = session.deviceFingerprint;
-    let dev = this.deviceKeys.get(fp);
-    if (!dev || !dev.encryptionServerPrivateKey || !dev.encryptionPublicKey) {
-      // Pull device keys from the shared store (written by the gen that did the bootstrap ECDH).
-      // This is the key fix for cross-gen / post-deploy "e2e_decrypt_failed" and ghash on 2nd request.
-      await this.refreshDeviceKeysFromStorage();
-      dev = this.deviceKeys.get(fp);
+    const algorithm = session.encryptionKeyAlgorithm ?? 'ECDH-P256';
+    const peerSigningFingerprint = createHash('sha256').update(Buffer.from(session.signingPublicKey, 'base64')).digest('hex');
+    const identity = this.hash(JSON.stringify([session.encryptionPublicKey,
+      session.encryptionServerPublicKey, session.encryptionServerPrivateKey, peerSigningFingerprint, algorithm]));
+    const cached = this.encryptionKeyCache.get(sessionId);
+    if (cached && cached.identity === identity && cached.expiresAt > Date.now()) {
+      return { key: cached.key, algorithm, peerSigningFingerprint };
     }
-
-    // Migration fallback: if we have keys on the (persisted) session record but not yet in deviceKeys,
-    // seed the device entry from it so future lookups are device-based.
-    if (
-      (!dev ||
-        !dev.encryptionPublicKey ||
-        !dev.encryptionServerPrivateKey ||
-        !dev.encryptionServerPublicKey) &&
-      session.encryptionPublicKey &&
-      session.encryptionServerPrivateKey
-    ) {
-      dev = {
-        deviceFingerprint: fp,
-        encryptionPublicKey: dev?.encryptionPublicKey || session.encryptionPublicKey,
-        encryptionServerPublicKey:
-          dev?.encryptionServerPublicKey || session.encryptionServerPublicKey || '',
-        encryptionServerPrivateKey:
-          dev?.encryptionServerPrivateKey || session.encryptionServerPrivateKey,
-        encryptionKeyAlgorithm: (session.encryptionKeyAlgorithm ||
-          dev?.encryptionKeyAlgorithm ||
-          'ECDH-P256') as EncryptionKeyAlgorithm,
-        updatedAt: session.lastAccessedAt || this.now(),
-      };
-      this.deviceKeys.set(fp, dev);
-      this.markDirty();
-      // persist will happen on next mark
-    }
-
-    if (!dev || !dev.encryptionPublicKey || !dev.encryptionServerPrivateKey) {
-      throw new Error('Device encryption keys not found for remote session (device based)');
-    }
-
-    // Cache primarily by deviceFingerprint (device-based, not sessionId).
-    const cacheKey = fp;
-    const now = Date.now();
-    const cached = this.encryptionKeyCache.get(cacheKey) || this.encryptionKeyCache.get(sessionId);
-    if (cached && cached.expiresAt > now) {
-      console.log(
-        '[RemoteSessionService] Using cached encryption key for device (device-based E2E)',
-        {
-          sessionId,
-          deviceFingerprint: fp,
-          keyFingerprint: this.fingerprintBufferForLog(cached.key),
-          clientEncryptionKeyFingerprint: this.fingerprintValueForLog(dev.encryptionPublicKey),
-          serverEncryptionKeyFingerprint: this.fingerprintValueForLog(
-            dev.encryptionServerPublicKey
-          ),
-        }
-      );
-      return {
-        key: cached.key,
-        algorithm: dev.encryptionKeyAlgorithm ?? 'ECDH-P256',
-      };
-    }
-
-    const derivedKey = this.deriveFromDeviceMaterial(dev);
-
-    // Log for E2E debugging (device-based keys, primitives centralized in @aglit-ai/crypto)
-    console.log('[RemoteSessionService] Derived encryption key for device', {
-      sessionId,
-      deviceFingerprint: fp,
-      keyFingerprint: this.fingerprintBufferForLog(derivedKey),
-      clientEncryptionKeyFingerprint: this.fingerprintValueForLog(dev.encryptionPublicKey),
-      serverEncryptionKeyFingerprint: this.fingerprintValueForLog(dev.encryptionServerPublicKey),
+    // A mutable device-fingerprint lookup could replace this session's key while its token remained valid.
+    const key = this.deriveFromDeviceMaterial({
+      deviceFingerprint: session.deviceFingerprint,
+      encryptionPublicKey: session.encryptionPublicKey,
+      encryptionServerPublicKey: session.encryptionServerPublicKey,
+      encryptionServerPrivateKey: session.encryptionServerPrivateKey,
+      encryptionKeyAlgorithm: algorithm,
+      updatedAt: session.lastAccessedAt,
     });
-
-    this.encryptionKeyCache.set(cacheKey, {
-      key: derivedKey,
-      expiresAt: now + ENCRYPTION_KEY_CACHE_TTL_MS,
-    });
-    // compat entry by sessionId too
-    this.encryptionKeyCache.set(sessionId, {
-      key: derivedKey,
-      expiresAt: now + ENCRYPTION_KEY_CACHE_TTL_MS,
-    });
-
-    return {
-      key: derivedKey,
-      algorithm: dev.encryptionKeyAlgorithm ?? 'ECDH-P256',
-    };
+    this.encryptionKeyCache.set(sessionId, { key, identity, expiresAt: Date.now() + ENCRYPTION_KEY_CACHE_TTL_MS });
+    return { key, algorithm, peerSigningFingerprint };
   }
 
   /**
@@ -2064,22 +1675,6 @@ export class RemoteSessionService {
       this.applyDeviceKeysSnapshot(snapshot.deviceKeys);
     } catch {
       // best effort; never throw from a hot crypto path
-    }
-  }
-
-  /**
-   * Merge device encryption keys (the device-based source of truth) from the shared
-   * on-disk store. Called on crypto miss so a key bootstrap/repair done by one gen
-   * (writing deviceKeys under the fingerprint) is immediately usable by another gen
-   * that may receive the follow-up encrypted request after a deploy promote.
-   */
-  private async refreshDeviceKeysFromStorage(): Promise<void> {
-    try {
-      const persisted = await this.storageManager.get<PersistedState>(STORAGE_DB, STORAGE_KEY);
-      const snapshot = this.coercePersistedState(persisted);
-      this.applyDeviceKeysSnapshot(snapshot.deviceKeys);
-    } catch {
-      // best effort
     }
   }
 
@@ -2591,10 +2186,6 @@ export class RemoteSessionService {
     return createHash('sha256').update(normalized).digest('hex').slice(0, 12);
   }
 
-  private fingerprintBufferForLog(value: Buffer): string {
-    return createHash('sha256').update(value).digest('hex').slice(0, 12);
-  }
-
   private now(): string {
     return new Date().toISOString();
   }
@@ -2689,43 +2280,14 @@ export class RemoteSessionService {
   // NONCE MANAGEMENT
   // ===============================
 
-  /**
-   * Clean up expired nonces from memory.
-   */
+  /** Expiry checks reject old packets even after their durable claim is cleaned up. */
   private cleanupExpiredNonces(): void {
-    const now = Date.now();
-    let cleaned = 0;
-
-    for (const [nonce, record] of this.usedNonces.entries()) {
-      if (record.expiresAt <= now) {
-        this.usedNonces.delete(nonce);
-        cleaned++;
-      }
-    }
-
-    if (cleaned > 0) {
-      console.log(`🧹 [RemoteSessionService] Cleaned up ${cleaned} expired nonces`);
-    }
+    void this.requestReplayGuard?.cleanup().catch(() => {
+      // Cleanup failure is safe: nonce claims remain denied rather than reused.
+    });
   }
 
-  /**
-   * Clear all nonces associated with a specific session.
-   * Called when a session is revoked.
-   */
-  private clearNoncesForSession(sessionId: string): void {
-    let cleared = 0;
-
-    for (const [nonce, record] of this.usedNonces.entries()) {
-      if (record.sessionId === sessionId) {
-        this.usedNonces.delete(nonce);
-        cleared++;
-      }
-    }
-
-    if (cleared > 0) {
-      console.log(
-        `🧹 [RemoteSessionService] Cleared ${cleared} nonces for revoked session ${sessionId}`
-      );
-    }
+  private clearNoncesForSession(_sessionId: string): void {
+    // Retain durable claims to their expiry even on revocation/token rotation.
   }
 }

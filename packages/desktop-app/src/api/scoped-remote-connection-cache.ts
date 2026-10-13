@@ -1,7 +1,11 @@
+import { pinKey } from './verified-device-identity';
 import { remoteSessionBase64ToBytes } from '@aglit-ai/crypto/remote-session-crypto';
 
 export type ScopedConnection = {
   token: string;
+  deviceId: string;
+  identityScope: string;
+  verifiedIdentityFingerprint: string;
   clientInstanceId: string;
   signingKey: CryptoKey;
   aesKey: Uint8Array;
@@ -9,6 +13,9 @@ export type ScopedConnection = {
 };
 type Record = {
   id: string;
+  deviceId: string;
+  identityScope: string;
+  verifiedIdentityFingerprint: string;
   updatedAt: number;
   clientInstanceId: string;
   signingKey: CryptoKey;
@@ -21,7 +28,9 @@ const MAX_AGE = 5 * 60 * 1000;
 const MAX_ENTRIES = 8;
 const enabled = () =>
   typeof window !== 'undefined' &&
-  (window as any).__AGLIT_MOBILE_BRIDGE_READY__ === true &&
+  (window as any).__AGLIT_MOBILE_BRIDGE_READY__ !== true &&
+  !(window as any).ReactNativeWebView &&
+  typeof (window as any).__AGLIT_MOBILE_CRYPTO_REQUEST__ !== 'function' &&
   typeof indexedDB !== 'undefined';
 let database: Promise<IDBDatabase> | null = null;
 const request = <T>(r: IDBRequest<T>) =>
@@ -38,7 +47,7 @@ const done = (t: IDBTransaction) =>
 function open(): Promise<IDBDatabase> {
   if (!database)
     database = new Promise<IDBDatabase>((resolve, reject) => {
-      const r = indexedDB.open('aglit-scoped-connections-v1', 1);
+      const r = indexedDB.open('aglit-scoped-connections-v3', 1);
       r.onupgradeneeded = () =>
         r.result
           .createObjectStore('connections', { keyPath: 'id' })
@@ -93,6 +102,8 @@ async function load(id: string): Promise<ScopedConnection | null> {
     if (
       !record ||
       record.id !== id ||
+      localStorage.getItem(pinKey(record.deviceId, record.identityScope)) !== record.verifiedIdentityFingerprint ||
+      !/^[0-9a-f]{64}$/.test(record.verifiedIdentityFingerprint) ||
       !Number.isFinite(record.updatedAt) ||
       Date.now() - record.updatedAt > MAX_AGE ||
       record.updatedAt > Date.now() + 1000 ||
@@ -131,6 +142,9 @@ async function load(id: string): Promise<ScopedConnection | null> {
     if (!token) return null;
     return {
       token,
+      deviceId: record.deviceId,
+      identityScope: record.identityScope,
+      verifiedIdentityFingerprint: record.verifiedIdentityFingerprint,
       clientInstanceId: record.clientInstanceId,
       signingKey: record.signingKey,
       aesKey,
@@ -186,6 +200,9 @@ export function persistScopedConnectionCache(id: string, session: ScopedConnecti
     const store = t.objectStore('connections');
     store.put({
       id,
+      deviceId: session.deviceId,
+      identityScope: session.identityScope,
+      verifiedIdentityFingerprint: session.verifiedIdentityFingerprint,
       updatedAt: Date.now(),
       clientInstanceId: session.clientInstanceId,
       signingKey: session.signingKey,

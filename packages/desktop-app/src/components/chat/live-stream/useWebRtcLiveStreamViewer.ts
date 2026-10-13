@@ -1,3 +1,4 @@
+import { requireDirectWebRtcMedia } from '../../../../shared/remote-media-transport-policy';
 /* eslint-disable max-lines */
 import { useCallback, useEffect, useRef } from 'react';
 
@@ -314,24 +315,6 @@ const enhanceScreenContentOfferSdp = (
   }
 
   return prioritizeScreenContentVideoCodecs(enhanced.join('\r\n'), isMobileWebRtcClient());
-};
-
-type RemoteDesktopMediaFanout = {
-  transport?: string;
-  playbackUrl?: string;
-};
-
-const getCloudflareWhepPlaybackUrl = (value: unknown): string | null => {
-  if (!value || typeof value !== 'object') {
-    return null;
-  }
-  const fanout = value as RemoteDesktopMediaFanout;
-  if (fanout.transport !== 'cloudflare-stream-whep') {
-    return null;
-  }
-  return typeof fanout.playbackUrl === 'string' && fanout.playbackUrl.trim().length > 0
-    ? fanout.playbackUrl.trim()
-    : null;
 };
 
 const shouldLogWebRtcViewerDebug = (): boolean =>
@@ -1513,63 +1496,7 @@ export const useWebRtcLiveStreamViewer = ({
       });
       recordViewerDebugStep('after-session-create', { webrtcSessionId });
       webRtcSessionIdRef.current = webrtcSessionId;
-      const fanoutPlaybackUrl = getCloudflareWhepPlaybackUrl((createBody as any)?.fanout);
-      if (fanoutPlaybackUrl) {
-        logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Connecting Cloudflare WHEP fanout media', {
-          sessionId,
-          streamId: normalizedStreamId,
-          webrtcSessionId,
-        });
-        const peer = new RTCPeerConnection({ iceServers: [] });
-        webRtcPeerRef.current = peer;
-        webRtcInputReliableChannelRef.current = null;
-        webRtcInputVolatileChannelRef.current = null;
-        setWebRtcInputReady(false);
-        const remoteStream = new MediaStream();
-        peer.addTransceiver('video', { direction: 'recvonly' });
-        peer.addTransceiver('audio', { direction: 'recvonly' });
-        peer.ontrack = event => {
-          if (!isCurrentWebRtcInstance(instanceToken, peer)) {
-            return;
-          }
-          remoteStream.addTrack(event.track);
-          setWebRtcRemoteStream(remoteStream);
-          if (event.track.kind === 'video') {
-            if (webRtcConnectTimeoutRef.current != null) {
-              window.clearTimeout(webRtcConnectTimeoutRef.current);
-              webRtcConnectTimeoutRef.current = null;
-            }
-            webRtcStartingRef.current = false;
-            transientStartupFailureCountRef.current = 0;
-            webRtcConnectedRef.current = true;
-            setWebRtcConnected(true);
-            setWebRtcBootstrapping(false);
-            setWebRtcUnavailableMessage(null);
-            enableWebRtcForStream(webRtcStateKey);
-            clearWebRtcAttemptForStream(webRtcStateKey);
-          }
-        };
-        const offer = await createLocalWebRtcOffer(peer, WEBRTC_CREATE_OFFER_TIMEOUT_MS);
-        await peer.setLocalDescription(offer);
-        await waitForIceGatheringComplete(peer, {
-          timeoutMs: 1_000,
-          resolveOnFirstCandidate: true,
-          sessionId,
-          streamId: normalizedStreamId,
-          webrtcSessionId,
-        });
-        const response = await fetch(fanoutPlaybackUrl, {
-          method: 'POST',
-          headers: { 'content-type': 'application/sdp', accept: 'application/sdp' },
-          body: peer.localDescription?.sdp ?? offer.sdp ?? '',
-        });
-        if (!response.ok) {
-          throw new Error(`Cloudflare WHEP playback failed with HTTP ${response.status}`);
-        }
-        const answerSdp = sanitizeRemoteAnswerSdp(await response.text());
-        await peer.setRemoteDescription({ type: 'answer', sdp: answerSdp });
-        return;
-      }
+      requireDirectWebRtcMedia(createBody as { fanout?: unknown });
       if (typeof window !== 'undefined' && !isRemoteUserChat() && !isScopedRemoteChat()) {
         const eventDetail = {
           type: 'remote_desktop_webrtc_request',

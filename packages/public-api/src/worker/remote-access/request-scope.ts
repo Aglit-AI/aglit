@@ -1,0 +1,305 @@
+import { matchManagedDeviceRealtimeAuthRoute } from "./realtime-handlers";
+import { extractBearerCredential } from "../bearer-credential";
+import {
+  isBrowserHostedAppHostname,
+  matchRemoteBrowserRoute,
+} from "@aglit-ai/types";
+import {
+  canonicalizeRemoteAccessPath,
+  normalizeScopedPrefix,
+} from "./shell-path-rewrite";
+
+export class InvalidRemoteRequestScope extends Error {}
+export class RetiredWorkspaceVanity extends InvalidRemoteRequestScope {}
+export type RemoteRequestScope = {
+  deviceIds: readonly string[];
+  workspaceIds: readonly string[];
+};
+export type RemoteRouteInputs = Readonly<{
+  canonicalUrl: string;
+  origin: string;
+  rawPathname: string;
+  pathname: string;
+  hostname: string;
+  isRemote: boolean;
+  isRoot: boolean;
+  isPage: boolean;
+  isDocument: boolean;
+  isExplicitLogin: boolean;
+  isAuth: boolean;
+  isStatic: boolean;
+  publicCapability:
+    | "preflight"
+    | "health"
+    | "session-sync"
+    | "branding"
+    | "notification"
+    | null;
+  publicLogin: boolean;
+  hasUserCredentials: boolean;
+  target: Readonly<{
+    deviceId: string | null;
+    workspaceId: string | null;
+    agentId: string | null;
+    sessionId: string | null;
+    deviceSource: "query" | "agent" | "cookie" | null;
+    explicitDevice: boolean;
+  }>;
+  credentials: Readonly<{
+    cookies: Readonly<Record<string, string>>;
+    remoteSessionToken: string | null;
+    bearer: string | null;
+    publicSession: string | null;
+    csrf: string;
+    origin: string | null;
+    isWebSocket: boolean;
+  }>;
+  claims: RemoteRequestScope;
+}>;
+
+export const parseRemoteCookies = (
+  header: string | null,
+): Readonly<Record<string, string>> => {
+  const cookies: Record<string, string> = {};
+  for (const pair of header?.split(";") ?? []) {
+    const separator = pair.indexOf("=");
+    if (separator <= 0) continue;
+    const name = pair.slice(0, separator).trim();
+    if (Object.hasOwn(cookies, name)) continue;
+    try {
+      cookies[name] = decodeURIComponent(pair.slice(separator + 1).trim());
+    } catch {
+      cookies[name] = pair.slice(separator + 1).trim();
+    }
+  }
+  return Object.freeze(cookies);
+};
+
+const id = (value: string): string => {
+  const normalized = value.trim();
+  if (
+    !normalized ||
+    normalized.length > 256 ||
+    /[\\/\x00-\x20,]/.test(normalized)
+  )
+    throw new InvalidRemoteRequestScope();
+  return normalized;
+};
+
+/** Every route/scope input is parsed here. Handlers never choose a second target. */
+export const resolveRemoteRouteInputs = (
+  request: Request,
+): RemoteRouteInputs => {
+  if (request.headers.has("x-aglit-vanity-subdomain"))
+    throw new RetiredWorkspaceVanity();
+  const url = new URL(request.url),
+    rawPathname = url.pathname;
+  const hostname = url.hostname.toLowerCase(),
+    method = request.method.toUpperCase();
+  const isRoot = rawPathname === "/" && isBrowserHostedAppHostname(hostname);
+  const pathname = isRoot
+    ? "/remote-access"
+    : canonicalizeRemoteAccessPath(rawPathname);
+  const realtime = matchManagedDeviceRealtimeAuthRoute(method, pathname);
+  const match = matchRemoteBrowserRoute(pathname);
+  const params = match?.params as
+    | { employeeId?: string; workspaceId?: string; sessionId?: string }
+    | undefined;
+  const safe = method === "GET" || method === "HEAD";
+  const isPage =
+    safe &&
+    (pathname === "/remote-access" ||
+      pathname === "/employees" ||
+      Boolean(match));
+  const isExplicitLogin = isRoot && url.searchParams.get("login") === "1";
+  const cookies = parseRemoteCookies(request.headers.get("cookie"));
+  const devices = new Set<string>(),
+    workspaces = new Set<string>();
+  const add = (set: Set<string>, value: string) => set.add(id(value));
+  const query = (names: string[], set: Set<string>): string | null => {
+    let first: string | null = null;
+    for (const name of names)
+      for (const value of url.searchParams.getAll(name)) {
+        add(set, value);
+        first ??= id(value);
+      }
+    return first;
+  };
+  const queryDevice = query(["deviceId", "device_id"], devices);
+  const queryWorkspace = query(["workspaceId", "workspace_id"], workspaces);
+  let pathDevice: string | null = null,
+    pathWorkspace: string | null = null,
+    pathAgent: string | null = null;
+  const segments = rawPathname.split("/").map((value) => {
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      throw new InvalidRemoteRequestScope();
+    }
+  });
+  for (let index = 0; index < segments.length - 1; index++) {
+    const value = segments[index + 1];
+    if (!value) continue;
+    if (
+      segments[index] === "devices" ||
+      (segments[index] === "employees" && !["assets", "icons"].includes(value))
+    ) {
+      add(devices, value);
+      pathDevice ??= id(value);
+    }
+    if (segments[index] === "workspaces") {
+      add(workspaces, value);
+      pathWorkspace ??= id(value);
+    }
+    if (segments[index] === "agents") pathAgent ??= value;
+  }
+  const agents = [
+    ...url.searchParams.getAll("agentId"),
+    ...url.searchParams.getAll("agent"),
+    ...(pathAgent ? [pathAgent] : []),
+  ];
+  let compositeDevice: string | null = null;
+  for (const agent of agents) {
+    const separator = agent.lastIndexOf("@");
+    if (separator >= 0) {
+      add(devices, agent.slice(separator + 1));
+      compositeDevice ??= id(agent.slice(separator + 1));
+    }
+  }
+  const headerDevice = request.headers.get("x-aglit-resolved-device-id");
+  const headerWorkspace = request.headers.get("x-aglit-resolved-workspace-id");
+  if (headerDevice !== null) add(devices, headerDevice);
+  if (headerWorkspace !== null) add(workspaces, headerWorkspace);
+  const explicitDevice =
+    queryDevice ||
+    pathDevice ||
+    compositeDevice ||
+    headerDevice?.trim() ||
+    null;
+  const cookieDevice =
+    !explicitDevice && !isExplicitLogin
+      ? cookies["aglit_chat_device_id"]?.trim() || null
+      : null;
+  if (cookieDevice) add(devices, cookieDevice);
+  if (devices.size + workspaces.size > 16)
+    throw new InvalidRemoteRequestScope();
+  const publicSession =
+    request.headers.get("x-aglit-public-chat-session")?.trim() || null;
+  const bearer = extractBearerCredential(request.headers);
+  const isStatic =
+    safe &&
+    /^(?:\/remote-access|\/employees)\/(?:assets|icons)(?:\/|$)/.test(pathname);
+  let publicCapability: RemoteRouteInputs["publicCapability"] = null;
+  if (method === "OPTIONS") publicCapability = "preflight";
+  else if (safe && rawPathname === "/health") publicCapability = "health";
+  else if (
+    method === "POST" &&
+    [
+      "/remote-access/api/session/sync",
+      "/remote-access/user/api/session/sync",
+      "/remote-access/public/api/session/sync",
+    ].includes(pathname)
+  )
+    publicCapability = "session-sync";
+  else if (
+    safe &&
+    [
+      "/api/workspace-branding/logo",
+      "/workspace-branding/logo",
+      "/remote-access/api/workspace-branding/logo",
+    ].includes(pathname)
+  )
+    publicCapability = "branding";
+  else if (
+    (method === "POST" &&
+      pathname === "/remote-access/api/notification-actions") ||
+    (safe &&
+      /^\/remote-access\/api\/notification-assets\/[^/]+$/.test(pathname))
+  )
+    publicCapability = "notification";
+  const hasUserCredentials = Boolean(
+    bearer ||
+    publicSession ||
+    Object.hasOwn(cookies, "aglit_session_id") ||
+    Object.hasOwn(cookies, "aglit_spoof_token"),
+  );
+  const publicLogin =
+    isPage &&
+    (isExplicitLogin ||
+      ((rawPathname === "/" || rawPathname === "/remote-access") &&
+        !devices.size &&
+        !workspaces.size));
+  const isRemote =
+    hostname !== "pipeline.aglit.ai" &&
+    (rawPathname === "/" ||
+      /^\/(?:remote-access|employees|workspaces)(?:\/|$)/.test(rawPathname) ||
+      publicCapability === "branding");
+  url.pathname = pathname;
+  return Object.freeze({
+    canonicalUrl: url.toString(),
+    origin: url.origin,
+    rawPathname,
+    pathname: normalizeScopedPrefix(pathname),
+    hostname,
+    isRemote,
+    isRoot,
+    isPage,
+    isDocument:
+      isPage &&
+      (request.headers.get("sec-fetch-dest") === "document" ||
+        request.headers.get("accept")?.includes("text/html") === true),
+    isExplicitLogin,
+    isAuth: pathname === "/remote-access/api/auth",
+    isStatic,
+    publicCapability,
+    publicLogin,
+    hasUserCredentials,
+    target: Object.freeze({
+      deviceId: explicitDevice || cookieDevice,
+      workspaceId:
+        queryWorkspace ||
+        params?.workspaceId ||
+        pathWorkspace ||
+        headerWorkspace?.trim() ||
+        null,
+      agentId: realtime?.agentId || agents[0]?.trim() || null,
+      sessionId:
+        realtime?.sessionId ||
+        params?.sessionId ||
+        url.searchParams.get("sessionId")?.trim() ||
+        null,
+      deviceSource:
+        queryDevice || pathDevice
+          ? "query"
+          : compositeDevice
+            ? "agent"
+            : cookieDevice
+              ? "cookie"
+              : null,
+      explicitDevice: Boolean(explicitDevice),
+    }),
+    credentials: Object.freeze({
+      cookies,
+      bearer,
+      publicSession,
+      csrf: request.headers.get("x-aglit-csrf") || "",
+      origin: request.headers.get("origin"),
+      isWebSocket:
+        request.headers.get("upgrade")?.toLowerCase() === "websocket",
+      remoteSessionToken:
+        url.searchParams.get("remoteSession")?.trim() ||
+        request.headers.get("x-aglit-remote-session")?.trim() ||
+        cookies["aglit_remote_session"] ||
+        cookies["aglit_remote_session_token"] ||
+        null,
+    }),
+    claims: Object.freeze({
+      deviceIds: Object.freeze([...devices]),
+      workspaceIds: Object.freeze([...workspaces]),
+    }),
+  });
+};
+
+export const collectRemoteRequestScope = (
+  request: Request,
+): RemoteRequestScope => resolveRemoteRouteInputs(request).claims;

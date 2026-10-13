@@ -8,6 +8,11 @@ type ModelProxyTokenPayload = {
   nonce: string;
 };
 
+/** Only the public model service is allowed to accept this delegated capability. */
+export const isModelProxyAuthRoute = (method: string, pathname: string): boolean =>
+  ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase()) &&
+  pathname.startsWith('/api/models/');
+
 const encoder = new TextEncoder();
 
 const base64UrlEncode = (input: string | ArrayBuffer): string => {
@@ -89,25 +94,29 @@ export const verifyModelProxyAuthToken = async (
     return null;
   }
 
-  const key = await importHmacKey(secret);
-  const valid = await crypto.subtle.verify(
-    'HMAC',
-    key,
-    toArrayBuffer(base64UrlDecode(encodedSignature)),
-    encoder.encode(encodedPayload)
-  );
-  if (!valid) {
-    return null;
-  }
-
   let payload: ModelProxyTokenPayload;
   try {
+    const key = await importHmacKey(secret);
+    const valid = await crypto.subtle.verify(
+      'HMAC',
+      key,
+      toArrayBuffer(base64UrlDecode(encodedSignature)),
+      encoder.encode(encodedPayload)
+    );
+    if (!valid) return null;
     payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(encodedPayload)));
   } catch {
     return null;
   }
 
-  if (payload.scope !== 'model-proxy' || (!payload.email && !payload.deviceId)) {
+  if (
+    !payload ||
+    payload.scope !== 'model-proxy' ||
+    (payload.email !== undefined && typeof payload.email !== 'string') ||
+    (payload.userId !== undefined && typeof payload.userId !== 'string') ||
+    (payload.deviceId !== undefined && typeof payload.deviceId !== 'string') ||
+    (!payload.email?.trim() && !payload.deviceId?.trim())
+  ) {
     return null;
   }
 

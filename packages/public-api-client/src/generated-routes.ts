@@ -118,6 +118,19 @@ export interface GeneratedPublicApiRoutes {
 } & components['schemas']['GenericObject'];
     output: components['schemas']['GenericObject'];
   };
+  '/models/backend-api/aura/identity': {
+    input: {};
+    output: components['schemas']['GenericObject'];
+  };
+  '/models/backend-api/aura/site_status': {
+    input: {
+  "site_url": string;
+  "url_request_source": string;
+  "conversation_id"?: string;
+  "turn_id"?: string;
+};
+    output: components['schemas']['GenericObject'];
+  };
   '/models/voice/realtime': {
     input: {
   "sdp": string;
@@ -178,8 +191,8 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['PublicApiCreateUserWithOAuthResponse'];
   };
   '/users/me': {
-    input: {};
-    output: components['schemas']['GenericObject'] | components['schemas']['PublicApiUserResponse'];
+    input: {} | components['schemas']['PublicApiUpdateUserProfileRequest'];
+    output: components['schemas']['GenericObject'] | components['schemas']['PublicApiUserResponse'] | components['schemas']['PublicApiUpdateUserProfileResponse'];
   };
   '/users/me/chat-stars': {
     input: {} | components['schemas']['PublicApiChatStarChoice'];
@@ -767,6 +780,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     pathTemplate: '/models/:proxyPath',
     method: 'GET',
     methods: ["DELETE","GET","PATCH","POST","PUT"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/models/backend-api/aura/identity': {
+    pathTemplate: '/models/backend-api/aura/identity',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/models/backend-api/aura/site_status': {
+    pathTemplate: '/models/backend-api/aura/site_status',
+    method: 'GET',
+    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,

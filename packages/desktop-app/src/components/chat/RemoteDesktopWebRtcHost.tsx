@@ -1,3 +1,4 @@
+import { requireDirectWebRtcMedia } from '../../../shared/remote-media-transport-policy';
 import { useCallback, useEffect, useRef } from 'react';
 
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
@@ -290,14 +291,8 @@ const WEBRTC_FANOUT_PUBLISHER_IDLE_TTL_MS = 10 * 60 * 1000;
 const DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS = 8_000;
 const DESKTOP_WEBRTC_USER_MEDIA_TIMEOUT_MS = 12_000;
 
-const getCloudflareWhipPublishUrl = (): string | null => {
-  if (typeof process === 'undefined') {
-    return null;
-  }
-  const mode = process.env?.AGLIT_WEBRTC_MEDIA_FANOUT?.trim();
-  const publishUrl = process.env?.AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL?.trim();
-  return mode === 'cloudflare-stream' && publishUrl ? publishUrl : null;
-};
+// Legacy environment variables cannot re-enable provider-terminated media.
+const getCloudflareWhipPublishUrl = (): string | null => null;
 
 const shouldLogInputDebug = (): boolean =>
   typeof window !== 'undefined' &&
@@ -2600,6 +2595,7 @@ export function RemoteDesktopWebRtcHostProvider({
       };
 
       try {
+        requireDirectWebRtcMedia(normalizedRequest);
         const tryIpcFrameFallback = async (
           reason: string,
           resolutionHint?: DesktopCaptureResolutionHint

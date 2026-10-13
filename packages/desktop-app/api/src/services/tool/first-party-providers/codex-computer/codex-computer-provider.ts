@@ -87,7 +87,9 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         : args.action === 'capture' ? ['action', 'target_variable', 'x_aglit_ai_tool_reason']
         : args.action === 'focus' ? ['action', 'stream_id', 'x_aglit_ai_tool_reason']
         : ['action', 'x_aglit_ai_tool_reason'];
-      if (!['execute', 'capture', 'focus', 'start_stream', 'stop_stream', 'close'].includes(args.action) || Object.keys(args).some(key => !allowed.includes(key))) {
+      if (!['execute', 'capture', 'focus', 'start_stream', 'stop_stream', 'close'].includes(args.action) || Object.keys(args).some(key => !allowed.includes(key) && key !== 'x_aglit_ai_risk_score') ||
+        (args.x_aglit_ai_risk_score !== undefined && (!Number.isInteger(args.x_aglit_ai_risk_score) ||
+          args.x_aglit_ai_risk_score < 0 || args.x_aglit_ai_risk_score > 100))) {
         throw new Error('Invalid native computer input.');
       }
       if (args.action === 'execute' && (typeof args.code !== 'string' || !args.code.trim() ||
