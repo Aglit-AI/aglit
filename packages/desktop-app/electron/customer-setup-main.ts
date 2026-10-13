@@ -18,7 +18,7 @@ import { readCustomerFleetPublicKeys } from './customer-fleet-public-keys';
 // Internal first-party IPC contract. The read-only task inspection preload does
 // not expose this channel. No principals, file paths or launch commands are inputs.
 export const customerSetupRequestSchema = {
-  actions: ['state', 'save', 'connect-provider', 'create-vm', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices'] as const,
+  actions: ['state', 'save', 'connect-provider', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices'] as const,
   fields: ['action', 'input'] as const,
   providers: ['codex', 'grok', 'gemini', 'claude'] as const,
   connectionSources: ['new-login', 'existing-login'] as const,
@@ -36,6 +36,8 @@ export function mountCustomerSetup(deps: {
   const entry = new URL('/setup/local-employee', deps.origin).href;
   let owner: Readonly<CustomerHostPrincipal> | undefined;
   let closed = false;
+  let configurationSaving = false;
+  let activationPending = false;
   const active = new Set<AbortController>();
   const principal = async (): Promise<Readonly<CustomerHostPrincipal>> => {
     if (closed || !isCustomerHostRuntime()) throw new Error('Customer setup unavailable');
@@ -132,6 +134,16 @@ export function mountCustomerSetup(deps: {
       const result = await custody.create(); await assertOwner(); return result;
     }
     if (fields.action === 'vm-instructions') return custody.setupInstructions();
+    if (fields.action === 'open-vm-setup') {
+      if (deps.status().state !== 'stopped') throw new Error('Stop the VM runtime before opening its setup window');
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      active.add(controller);
+      window.webContents.once('destroyed', abort);
+      try { const result = await custody.openSetup(controller.signal); await assertOwner(); return result; }
+      catch (error) { controller.abort(); throw error; }
+      finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); }
+    }
     if (fields.action === 'enroll-vm') {
       if (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
           Object.keys(fields.input).join(',') !== 'sshUser' ||
@@ -139,9 +151,16 @@ export function mountCustomerSetup(deps: {
         throw new Error('Enter the account username you created inside the VM');
       return custody.enroll((fields.input as { sshUser: string }).sshUser);
     }
-    if (fields.action === 'activate-vm') return deps.startGuest(await custody.options());
+    if (fields.action === 'activate-vm') {
+      if (configurationSaving || activationPending) throw new Error('Wait for the current VM operation to finish');
+      activationPending = true;
+      try { return await deps.startGuest(await custody.options()); }
+      finally { activationPending = false; }
+    }
     if (fields.action === 'stop-vm') return deps.stopGuest();
     if (fields.action === 'save') {
+      if (configurationSaving || activationPending || deps.status().state !== 'stopped')
+        throw new Error('Stop the VM runtime before changing its configuration');
       const input = fields.input as Record<string, unknown> | null;
       if (!input || input.executionTarget !== 'vm' ||
           (Array.isArray(input.skillIds) && input.skillIds.length) ||
@@ -150,9 +169,15 @@ export function mountCustomerSetup(deps: {
       if (!['codex', 'grok', 'gemini', 'claude'].includes(input.provider as string) || !Array.isArray(input.providerAccountIds) ||
           input.providerAccountIds.length !== 1)
         throw new Error('Choose a provider and exactly one connected account for this VM');
-      return saveLocalGuestSetup(deps.storage, scope.ownerId, scope.ownerEmail, input, {
-        accounts: id => deps.accounts.list(id), assertOwner,
-      });
+      configurationSaving = true;
+      try {
+        return await saveLocalGuestSetup(deps.storage, scope.ownerId, scope.ownerEmail, input, {
+          accounts: id => deps.accounts.list(id), assertOwner: async () => {
+            await assertOwner();
+            if (deps.status().state !== 'stopped') throw new Error('Stop the VM runtime before changing its configuration');
+          },
+        });
+      } finally { configurationSaving = false; }
     }
     if (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
         Object.keys(fields.input).some(key => !['provider', 'source'].includes(key)) ||

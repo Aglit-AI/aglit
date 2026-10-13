@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { isIP } from 'node:net';
 import { promisify } from 'node:util';
 import { pipeline } from 'node:stream/promises';
@@ -51,6 +52,7 @@ export interface CustomerMacGuestCustodyDependencies {
 export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   private closed = false;
   private busy = false;
+  private setupOpening = false;
   private cancellation = new AbortController();
   private readonly setupProcesses = new Map<string, ChildProcess>();
   private readonly modelTransports = new Map<string, { close(): Promise<void> }>();
@@ -272,14 +274,32 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
         this.report({ vmId, phase: 'Downloading macOS' });
         const response = await fetch(url, { redirect: 'error', signal: this.cancellation.signal });
         if (!response.ok || !response.body) throw new Error('Apple restore download unavailable');
+        try {
+          const length = response.headers.get('content-length');
+          const imageBytes = length && /^[1-9][0-9]*$/.test(length) ? Number(length) : NaN;
+          if (!Number.isSafeInteger(imageBytes) || imageBytes <= 0 || imageBytes > 32 * 1024 ** 3 ||
+              (response.headers.get('content-encoding') ?? 'identity') !== 'identity')
+            throw new Error('Apple restore download size unavailable or exceeds the installer limit; retry before downloading');
+          // The verified restore stages a second IPSW in os.tmpdir(). Reserve 64 GiB
+          // for the fresh guest and workspace; this is installer policy, not an OS minimum.
+          const required = 2 * imageBytes + 64 * 1024 ** 3;
+          for (const location of [directory, os.tmpdir(), os.homedir()]) {
+            const space = await fs.promises.statfs(location);
+            if (space.bavail * space.bsize < required)
+              throw new Error(`Free at least ${Math.ceil(required / 1024 ** 3)} GiB on the setup, temporary and home volumes before creating this VM (two restore image copies plus a 64 GiB guest/workspace reserve).`);
+          }
+        } catch (error) { await response.body.cancel(); throw error; }
+        const expectedBytes = Number(response.headers.get('content-length'));
         const file = path.join(directory, 'restore.ipsw');
         let downloadedBytes = 0; let last = 0;
         const hash = createHash('sha256');
         await pipeline(Readable.fromWeb(response.body as never), new Transform({ transform: (chunk, _encoding, callback) => {
           downloadedBytes += chunk.length; hash.update(chunk);
+          if (downloadedBytes > expectedBytes) { callback(new Error('Apple restore download exceeded its declared size')); return; }
           if (downloadedBytes - last >= 16 * 1024 * 1024) { last = downloadedBytes; this.report({ vmId, phase: 'Downloading macOS', downloadedBytes }); }
           callback(null, chunk);
         } }), fs.createWriteStream(file, { flags: 'wx', mode: 0o600 }), { signal: this.cancellation.signal });
+        if (downloadedBytes !== expectedBytes) throw new Error('Apple restore download size did not match its declared size');
         await live();
         await this.verifyPublisher(true);
         if (await this.command(helper, [file], 60000) !== 'supported-apple-restore')
@@ -292,11 +312,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
         await this.deps.storage.put(namespace, `restore:${vmId}`, { ...restored, owner, host });
         await this.deps.storage.put(namespace, 'current', { vmId, owner, host });
         await live();
-        const child = spawn(await this.tartExecutable(), ['run', vmId], { stdio: 'ignore' });
-        this.setupProcesses.set(vmId, child);
-        this.setupScopes.set(vmId, live);
-        child.once('error', () => { this.setupProcesses.delete(vmId); this.setupScopes.delete(vmId); });
-        child.once('exit', () => { this.setupProcesses.delete(vmId); this.setupScopes.delete(vmId); });
+        await this.openSetup();
         this.report({ vmId, phase: 'Complete macOS setup in the VM window' });
         return { vmId, ...restored };
       } finally { await fs.promises.rm(directory, { recursive: true, force: true }); }
@@ -311,6 +327,44 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     const receipt = await journal.read(saved.restoreId);
     if (!receipt || receipt.state !== 'created' || receipt.vmId !== vmId) throw new Error('Completed fresh restore required');
     return { owner, host, receipt };
+  }
+  async openSetup(signal?: AbortSignal): Promise<{ vmId: string }> {
+    if (this.setupOpening) throw new Error('VM setup window is already opening');
+    this.setupOpening = true;
+    try {
+      const vmId = await this.currentVm();
+      await this.ensureCurrentSession(vmId);
+      const { owner, host } = await this.restore(vmId);
+      const live = () => this.scope(owner, host);
+      await this.verifyPublisher(true);
+      const executable = await this.tartExecutable();
+      await live();
+      await this.verifyPublisher(true);
+      if (signal?.aborted) throw new Error('VM setup window request cancelled');
+      const existing = this.setupProcesses.get(vmId);
+      if (existing && existing.exitCode === null && !existing.killed) return { vmId };
+      const child = spawn(executable, ['run', vmId], { stdio: 'ignore', signal: this.cancellation.signal });
+      const abort = () => child.kill();
+      signal?.addEventListener('abort', abort, { once: true });
+      this.setupProcesses.set(vmId, child);
+      this.setupScopes.set(vmId, live);
+      const cleanup = () => {
+        signal?.removeEventListener('abort', abort);
+        if (this.setupProcesses.get(vmId) === child) {
+          this.setupProcesses.delete(vmId); this.setupScopes.delete(vmId);
+        }
+      };
+      child.once('exit', cleanup);
+      await new Promise<void>((resolve, reject) => {
+        child.once('spawn', resolve);
+        child.once('error', error => { cleanup(); reject(error); });
+      });
+      try {
+        await live();
+        if (signal?.aborted) throw new Error('VM setup window request cancelled');
+      } catch (error) { child.kill(); throw error; }
+      return { vmId };
+    } finally { this.setupOpening = false; }
   }
   async setupInstructions(): Promise<{ publicKey: string; command: string; instructions: string }> {
     const vmId = await this.currentVm();
