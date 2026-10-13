@@ -6,6 +6,7 @@ The shared signing secret is a separate, ACL-protected file, never the RSA key.
 import hashlib
 import hmac
 import json
+import gzip
 import http.server
 import os
 import pathlib
@@ -124,12 +125,36 @@ class AssetStore:
         with self.lock:
             self.path(name).unlink(missing_ok=True)
             self.metadata_path(name).unlink(missing_ok=True)
+            self.gzip_path(name).unlink(missing_ok=True)
+
+    def gzip_path(self, name):
+        result = self.root / (name + '.asset.gz')
+        if result.is_symlink():
+            raise ValueError('Asset compression cache must not be a symlink')
+        return result
+
+    def compressed(self, name, data):
+        # Immutable assets permit caching compression once, avoiding repeated CPU
+        # work on subsequent reads. This cache expires with the original bytes.
+        with self.lock:
+            target = self.gzip_path(name)
+            if target.exists():
+                return target.read_bytes()
+            packed = gzip.compress(data, compresslevel=1)
+            fd, temporary = tempfile.mkstemp(prefix='.upload-', dir=self.root)
+            try:
+                with os.fdopen(fd, 'wb') as file:
+                    file.write(packed)
+                os.replace(temporary, target)
+            finally:
+                pathlib.Path(temporary).unlink(missing_ok=True)
+            return packed
 
     def cleanup(self):
         # Only this dedicated directory; includes files orphaned by interrupted writes.
         with self.lock:
             for file in self.root.iterdir():
-                if file.is_symlink():
+                if file.is_symlink() or not file.exists():
                     continue
                 if file.name.endswith('.asset'):
                     name = file.name[:-6]
@@ -137,6 +162,7 @@ class AssetStore:
                     if (expires is not None and expires <= time.time()) or (expires is None and file.stat().st_mtime < time.time() - RETENTION):
                         file.unlink()
                         self.metadata_path(name).unlink(missing_ok=True)
+                        self.gzip_path(name).unlink(missing_ok=True)
                 elif file.name.startswith('.upload-') and file.stat().st_mtime < time.time() - 3600:
                     file.unlink()
                 elif file.name.startswith('.nonce-') and file.stat().st_mtime < time.time() - 120:
@@ -144,6 +170,8 @@ class AssetStore:
                 elif file.name.endswith('.asset.json') and not self.path(file.name[:-11]).exists():
                     if file.stat().st_mtime < time.time() - RETENTION:
                         file.unlink()
+                elif file.name.endswith('.asset.gz') and not self.path(file.name[:-9]).exists():
+                    file.unlink()
 
 
 def start_asset_server(config):
@@ -157,11 +185,14 @@ def start_asset_server(config):
         def log_message(self, *_args):
             pass  # No private asset identifiers or signatures in access logs.
 
-        def respond(self, status, body=b''):
+        def respond(self, status, body=b'', encoding=None):
             self.send_response(status)
             self.send_header('Content-Type', 'application/octet-stream')
             self.send_header('Cache-Control', 'private, no-store')
             self.send_header('Content-Length', str(len(body)))
+            if encoding:
+                self.send_header('Content-Encoding', encoding)
+                self.send_header('Vary', 'Accept-Encoding')
             self.end_headers()
             self.wfile.write(body)
 
@@ -185,6 +216,8 @@ def start_asset_server(config):
                     store.delete(name)
                     return self.respond(204)
                 data = store.get(name)
+                if data is not None and len(data) >= 65536 and 'gzip' in self.headers.get('Accept-Encoding', ''):
+                    return self.respond(200, store.compressed(name, data), 'gzip')
                 return self.respond(404 if data is None else 200, data or b'')
             except (OSError, ValueError):
                 return self.respond(503)
