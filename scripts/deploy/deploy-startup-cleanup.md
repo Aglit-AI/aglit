@@ -62,9 +62,12 @@ The observed complete launchd `lsof` inventory took 13.3 seconds and exceeded it
 former 10-second deadline, even with standard scheduling. Its deadline is now 20
 seconds; `ps` remains bounded to three seconds and fetch to 15 seconds. Complete
 native inventory and fresh removal-time rechecks remain mandatory. The 30-second
-inspection budget, 120-second outer launcher timeout, 48-hour cutoff, and two-tree
-batch size remain unchanged. Fetch/native deferrals report a known stage, error
-category and configured timeout without exposing process or credential output.
+inspection budget is checked between candidate stages; it is not a whole-process
+deadline. The deploy-startup caller retains its 120-second subprocess limit, while
+the hourly LaunchAgent invokes the collector directly without that outer limit.
+The 48-hour cutoff and two-tree batch size remain unchanged. Fetch/native deferrals
+report a known stage, error category and configured timeout without exposing process
+or credential output.
 Inspect the latest ledger for actual deletions or deferred reasons; a zero process
 exit code alone does not establish that any space was reclaimed. Do not add a new
 maintenance schedule alongside the device-bound daily task.
