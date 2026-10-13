@@ -114,6 +114,21 @@ components:
       oneOf:
         - type: object
           additionalProperties: false
+          required: [local_installation_id, grantId]
+          description: Native local-OS guest grant; it grants no backend account membership or remote access.
+          properties:
+            local_installation_id: { type: string, format: uuid }
+            grantId: { type: string, format: uuid }
+        - type: object
+          additionalProperties: false
+          required: [local_installation_id, agentId, configured]
+          description: Configuration owned by the enrolled local VM, independent of Aglit sign-in.
+          properties:
+            local_installation_id: { type: string, format: uuid }
+            agentId: { type: string, format: uuid }
+            configured: { type: boolean, enum: [true] }
+        - type: object
+          additionalProperties: false
           required: [ownerId, ownerEmail, grantId]
           properties:
             ownerId: { type: string, minLength: 1 }
@@ -133,12 +148,20 @@ components:
       properties:
         sessionId: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._-]+$' }
     CustomerGuestSessionAuthorityResult:
-      type: object
-      additionalProperties: false
-      required: [ownerId, sessionId]
-      properties:
-        ownerId: { type: string, minLength: 1 }
-        sessionId: { type: string, minLength: 1 }
+      description: Private SDK session authority. Native local installation scope grants no backend account or remote access.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [ownerId, sessionId]
+          properties:
+            ownerId: { type: string, minLength: 1 }
+            sessionId: { type: string, minLength: 1 }
+        - type: object
+          additionalProperties: false
+          required: [local_installation_id, sessionId]
+          properties:
+            local_installation_id: { type: string, format: uuid }
+            sessionId: { type: string, minLength: 1 }
     ApprovalOversightContext:
       type: object
       description: Authorized original request ownership. IDs and links are routing context, never authorization.

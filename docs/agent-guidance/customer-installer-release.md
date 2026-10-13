@@ -6,16 +6,22 @@ The user superseded OAuth-first setup: the desktop must create and bootstrap its
 local VM before Aglit sign-in, then offer optional authenticated Anywhere Access
 and other devices. Native OS ownership and the exact enrolled VM scope local
 operations; these never grant backend membership or remote access. The UI now
-has four steps: Create VM → Set up VM → Accounts & apps → Connect anywhere
-(optional). Local-first main/preload and guest authorization integration is still
-in progress; this UI is not yet accepted in a signed installer.
+has three steps: Set up mini computer → Choose AI providers → Finish setup.
+Optional remote sign-in appears afterward. Local-first main/preload now resolves
+native OS ownership without OAuth, validates the closed native draft, and wires
+consented account copy, the private guest enrollment marker and official guest app
+installation. Private SDK configuration/session responses distinguish local
+installation authority from backend accounts. Compilation and actual installation
+acceptance remain pending; this UI is not yet accepted in a signed installer.
 
-Platform policy is Apple silicon Mac → Tart, Windows Pro → Hyper-V. Linux,
-Intel Macs and non-Pro Windows are unavailable. Browser hints only choose download
+Platform policy is Apple silicon Mac → Tart. The user subsequently requested a
+Windows WHP backend to avoid a Pro upgrade; Windows Home support is being
+implemented with QEMU/WHP rather than assuming Hyper-V cmdlets exist. Linux and
+Intel Macs are unavailable. Browser hints only choose download
 presentation. Masked Mac architecture requires chip confirmation; browsers cannot
-verify Windows edition. A native read-only OS SKU probe admits only Pro/Pro N/Pro
-for Workstations and rejects failed verification. That probe still needs wiring
-into Windows setup; the customer release manifest/feed remains Mac-only. No
+verify Windows edition. The initial native SKU probe was for Hyper-V only; the
+Windows backend owner is replacing this blanket edition gate with capability
+checks. The customer release manifest/feed remains Mac-only. No
 Windows customer download is advertised as ready.
 
 Actual source2ac / 5.0.84 native launch on the authorized current Mac rendered

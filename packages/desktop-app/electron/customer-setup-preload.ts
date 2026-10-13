@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
   },
   customerSetup: Object.freeze({
     openDevices: () => request('open-devices'), getState: () => request('state'),
+    detectAccounts: () => request('detect-accounts'),
     saveConfiguration: (input: unknown) => request('save', input),
     connectProvider: (input: { provider: 'codex' | 'grok' | 'gemini' | 'claude'; source?: 'new-login' | 'existing-login' }) => request('connect-provider', input),
     createVm: () => request('create-vm'), getVmInstructions: () => request('vm-instructions'),

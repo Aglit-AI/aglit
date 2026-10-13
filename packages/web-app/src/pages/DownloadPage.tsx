@@ -110,7 +110,7 @@ export function DownloadPage() {
         {platform === null && <p className="mt-8" role="status">Checking your operating system…</p>}
         {platform === 'unsupported' && <section className="mt-10 rounded-xl border border-slate-200 p-6">
           <h2 className="text-xl font-semibold">Unavailable for this operating system</h2>
-          <p className="mt-3">Aglit VM setup supports Apple silicon Macs using Tart and Windows Pro using Hyper-V. Linux, Intel Macs, and Windows Home are unsupported.</p>
+          <p className="mt-3">Aglit mini computer setup is unavailable on Linux and Intel Macs.</p>
         </section>}
         {platform === 'mac-unconfirmed' && <section className="mt-10 rounded-xl border border-slate-200 p-6">
           <h2 className="text-xl font-semibold">Check your Mac’s chip</h2>
@@ -119,9 +119,8 @@ export function DownloadPage() {
           <button className="ml-4 mt-5 underline" onClick={() => setPlatform('unsupported')}>My Mac has an Intel chip</button>
         </section>}
         {platform === 'windows' && <section className="mt-10 rounded-xl border border-slate-200 p-6">
-          <h2 className="text-xl font-semibold">Windows · Pro required</h2>
-          <p className="mt-3">VM setup uses Hyper-V. Windows Home is unsupported; upgrade to Windows Pro to use this installer. Check your edition in Settings → System → About.</p>
-          <p className="mt-3">The Windows customer installer is not available yet. Your browser cannot verify your Windows edition.</p>
+          <h2 className="text-xl font-semibold">Windows</h2>
+          <p className="mt-3">The Windows installer is not available yet. Support for Windows Home is being developed; no Pro upgrade is planned for that setup.</p>
         </section>}
         {platform === 'mac-arm64' && <>
         <section
@@ -188,7 +187,7 @@ export function DownloadPage() {
             </button>
           )}
         </section>
-        <p className="mt-6 text-sm text-slate-600">VM setup requires an Apple silicon Mac. Linux and Intel Macs are unsupported. Windows requires Pro and Hyper-V.</p>
+        <p className="mt-6 text-sm text-slate-600">Mac setup requires Apple silicon. Linux and Intel Macs are unsupported. Windows setup is still being developed.</p>
         </>}
       </div>
     </main>

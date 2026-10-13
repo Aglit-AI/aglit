@@ -14,7 +14,7 @@ import { configureCustomerGuest, guestProgram, guestPrelude, guestEnd } from './
 export async function startCustomerGuestModelTransport(deps: {
   sshArgs: readonly string[]; destination: string; enrollmentVMId: string;
   signal: AbortSignal; assertLive: () => Promise<void>;
-  ownerId: string; ownerEmail: string; employeeName: string; systemPrompt: string; selectedAccountId: string; model: string; codexCliPath: string;
+  ownerId: string; ownerEmail?: string; localInstallationId?: string; employeeName: string; systemPrompt: string; selectedAccountId: string; model: string; codexCliPath: string;
   provider: 'codex' | 'grok' | 'gemini';
   assertOwner: () => Promise<unknown>; isManagedHost: () => boolean; fleetPublicKeys: readonly string[];
   accounts: { credential: (ownerId: string, accountId: string, provider: 'codex' | 'grok' | 'gemini') => Buffer;
@@ -46,10 +46,11 @@ export async function startCustomerGuestModelTransport(deps: {
   };
   const authorize = async (sessionId: string) => {
     await deps.assertOwner();
-    const output = await rpc(guestPrelude + `const file=path.join(root,'ipc/sdk-ipc.json');const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let cfg;try{const st=fs.fstatSync(fd);if(!st.isFile()||st.uid!==process.getuid()||(st.mode&63)||st.size>16384)throw Error();cfg=JSON.parse(fs.readFileSync(fd,'utf8'))}finally{fs.closeSync(fd)}if(typeof cfg.token!=='string'||!cfg.token)throw Error();const res=await fetch('http://127.0.0.1:49117/customer-guest/session-authority',{method:'POST',headers:{'content-type':'application/json','x-aglit-sdk-authorization':cfg.token},body:JSON.stringify({sessionId:data.sessionId}),signal:AbortSignal.timeout(8000)});if(!res.ok)throw Error();const result=await res.json();if(Object.keys(result).sort().join(',')!=='ownerId,sessionId'||result.sessionId!==data.sessionId||typeof result.ownerId!=='string')throw Error();process.stdout.write(JSON.stringify(result));` + guestEnd, { sessionId });
+    const output = await rpc(guestPrelude + `const file=path.join(root,'ipc/sdk-ipc.json');const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let cfg;try{const st=fs.fstatSync(fd);if(!st.isFile()||st.uid!==process.getuid()||(st.mode&63)||st.size>16384)throw Error();cfg=JSON.parse(fs.readFileSync(fd,'utf8'))}finally{fs.closeSync(fd)}if(typeof cfg.token!=='string'||!cfg.token)throw Error();const res=await fetch('http://127.0.0.1:49117/customer-guest/session-authority',{method:'POST',headers:{'content-type':'application/json','x-aglit-sdk-authorization':cfg.token},body:JSON.stringify({sessionId:data.sessionId}),signal:AbortSignal.timeout(8000)});if(!res.ok)throw Error();const result=await res.json();if(Object.keys(result).sort().join(',')!=='${deps.localInstallationId ? 'local_installation_id,sessionId' : 'ownerId,sessionId'}'||result.sessionId!==data.sessionId||typeof result.${deps.localInstallationId ? 'local_installation_id' : 'ownerId'}!=='string')throw Error();process.stdout.write(JSON.stringify(result));` + guestEnd, { sessionId });
     const result = JSON.parse(output);
-    if (result.ownerId !== deps.ownerId || result.sessionId !== sessionId) throw new Error('Customer session denied');
-    return result as { ownerId: string; sessionId: string };
+    if ((deps.localInstallationId ? result.local_installation_id !== deps.localInstallationId || deps.ownerId !== deps.localInstallationId : result.ownerId !== deps.ownerId) || result.sessionId !== sessionId) throw new Error('Customer session denied');
+    // ownerId here partitions the native encrypted vault. It is not a backend identity.
+    return { ownerId: deps.ownerId, sessionId };
   };
   const proxyProvider = deps.provider === 'grok' ? 'grok' : 'codex';
   const inference = await (async () => deps.provider === 'gemini' ? createCustomerGeminiInference({
@@ -126,7 +127,7 @@ export async function startCustomerGuestModelTransport(deps: {
     await rpc(guestPrelude + `let ready=false;for(let i=0;i<20;i++){try{const r=await fetch('http://127.0.0.1:49281/health',{headers:{authorization:'Bearer '+data.token},signal:AbortSignal.timeout(300)});if(r.status===204){ready=true;break}}catch{}await new Promise(r=>setTimeout(r,200))}if(!ready)throw Error();const st=fs.lstatSync(root);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==process.getuid()||(st.mode&63))throw Error();const file=path.join(root,'customer-model-transport.json');const temp=file+'.'+data.connectionId;fs.writeFileSync(temp,JSON.stringify(data),{mode:384,flag:'wx'});fs.renameSync(temp,file);` + guestEnd, { version: 1, baseUrl: 'http://127.0.0.1:49281', token: delegation.toString('ascii'), connectionId });
     await rpc(guestPrelude + `const cp=require('child_process');const label='ai.aglit.customer-guest.'+data.vmId;const uid=process.getuid();const rootApp=path.dirname(root);const plist=path.join(rootApp,'runtime.plist');const actual=cp.execFileSync('/usr/libexec/PlistBuddy',['-c','Print :Label',plist],{encoding:'utf8'}).trim();if(actual!==label)throw Error();cp.execFileSync('/bin/launchctl',['kickstart','-k','gui/'+uid+'/'+label],{stdio:'ignore'});` + guestEnd, { vmId: deps.enrollmentVMId });
     await deps.assertLive();
-    // A real human guest login must complete. Poll in background so the VM window opens.
+    // The private SDK proves either the native enrollment or an actual account.
     const configuration = configureCustomerGuest({ ...deps, rpc, signal: lifetime.signal,
       isClosed: () => closed, provider: deps.provider });
     // Attach a failure handler even if native composition has not yet subscribed.

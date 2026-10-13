@@ -42,7 +42,7 @@ export interface CustomerMacGuestCustodyDependencies {
   assertRuntime(): void;
   onProgress?(status: { vmId: string; phase: string; downloadedBytes?: number }): void;
   startLocalBootstrap?(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string,
-    signal: AbortSignal): Promise<{ close(): Promise<void>; configuration: Promise<{ agentId: string }> }>;
+    signal: AbortSignal): Promise<{ close(): Promise<void>; configuration: Promise<{ agentId?: string; readiness?: 'installed' | 'ready' }> }>;
   startModelTransport?(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string,
     signal: AbortSignal): Promise<{ close(): Promise<void>; configuration: Promise<{ agentId: string }> }>;
 }
@@ -574,8 +574,8 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   async confirmActivation(enrollment: NativeCustomerGuestEnrollment) {
     await this.assertLive(enrollment);
     await this.verifyPublisher(true);
-    const result = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Start Aglit in VM'], defaultId: 0, cancelId: 0,
-      message: 'Activate Aglit inside your VM?', detail: `Install the verified shared Aglit app into ${enrollment.options.vmId} and start its local service. Provider credentials stay in protected local storage. Anywhere Access stays off. This grants no control of your physical Mac.` });
+    const result = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Finish setup'], defaultId: 0, cancelId: 0,
+      message: 'Set up Aglit inside your mini computer?', detail: `Install the verified Aglit app into ${enrollment.options.vmId}. Any selected AI accounts are copied only after a separate confirmation. Anywhere Access stays off. This grants no control of your physical Mac.` });
     await this.assertLive(enrollment);
     await this.verifyPublisher(true);
     return result.response === 1;
@@ -604,7 +604,10 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       void transport.configuration.then(async result => {
         await this.assertLive(enrollment);
         if (this.modelTransports.get(enrollment.revision) === transport)
-          this.configurationStates.set(enrollment.revision, { state: 'ready', agentId: result.agentId });
+          this.configurationStates.set(enrollment.revision, {
+            state: 'readiness' in result && result.readiness === 'installed' ? 'installed' : 'ready',
+            ...(result.agentId ? { agentId: result.agentId } : {}),
+          });
       }).catch(() => {
         if (!signal.aborted && this.modelTransports.get(enrollment.revision) === transport) {
           this.configurationStates.set(enrollment.revision, { state: 'error' });

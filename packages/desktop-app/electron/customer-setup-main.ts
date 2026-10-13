@@ -1,10 +1,6 @@
 import path from 'node:path';
 import { app, ipcMain, BrowserWindow, dialog } from 'electron';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
-import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../api/src/services/core/oauth-storage-schema';
-import { readCustomerHostOwner } from '../api/src/services/user/customer-host-owner';
-import type { CustomerHostPrincipal } from '../api/src/services/user/customer-host-session-service';
-import { readLocalGuestSetup, saveLocalGuestSetup } from '../api/src/services/user/local-guest-setup-service';
 import { resolveCodexNativeCommand } from '../api/src/services/provider/codex-native-command';
 import type { mountCustomerLocalAccounts } from './customer-local-accounts';
 import { isCustomerHostRuntime } from './customer-host-session';
@@ -14,11 +10,18 @@ import type { LocalMacGuestOptions, LocalMacGuestStatus } from './local-mac-gues
 import { startCustomerGuestClaude } from './customer-guest-claude';
 import { startCustomerGuestModelTransport } from './customer-guest-model-transport';
 import { readCustomerFleetPublicKeys } from './customer-fleet-public-keys';
+import { createCustomerLocalOsOwner, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
+import { customerLocalSetupStorage, parseCustomerLocalDraft } from './customer-local-setup-storage';
+import { detectCustomerAccounts, type CustomerAccountDetection } from './customer-account-discovery';
+import { copyCustomerGuestAccounts } from './customer-guest-account-copy';
+import { installCustomerGuestLocalOwner } from './customer-guest-local-owner';
+import { bootstrapCustomerGuestNative } from './customer-guest-native-bootstrap';
+import { inspectCustomerHostPlatform } from './customer-host-platform';
 
 // Internal first-party IPC contract. The read-only task inspection preload does
 // not expose this channel. No principals, file paths or launch commands are inputs.
 export const customerSetupRequestSchema = {
-  actions: ['state', 'save', 'connect-provider', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices'] as const,
+  actions: ['state', 'save', 'detect-accounts', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices'] as const,
   fields: ['action', 'input'] as const,
   providers: ['codex', 'grok', 'gemini', 'claude'] as const,
   connectionSources: ['new-login', 'existing-login'] as const,
@@ -34,60 +37,77 @@ export function mountCustomerSetup(deps: {
   stopGuest(): Promise<unknown>;
 }) {
   const entry = new URL('/setup/local-employee', deps.origin).href;
-  let owner: Readonly<CustomerHostPrincipal> | undefined;
   let closed = false;
   let configurationSaving = false;
   let vmOperationPending = false;
+  let detectedAccounts: CustomerAccountDetection[] = [];
   const active = new Set<AbortController>();
-  const principal = async (): Promise<Readonly<CustomerHostPrincipal>> => {
-    if (closed || !isCustomerHostRuntime()) throw new Error('Customer setup unavailable');
-    {
-      const store = await deps.storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY, 'sessions');
-      const candidates = Object.values(store?.userSessions ?? {}).filter(session =>
-        session.session.isActive && store?.activeSessionIndex[session.user.email] === session.sessionId);
-      if (candidates.length !== 1) throw new Error('Sign in to your Aglit account first');
-      const session = candidates[0];
-      const candidate = Object.freeze({ ownerId: session.user.id,
-        ownerEmail: session.user.email.toLowerCase(), oauthSessionId: session.sessionId });
-      await readCustomerHostOwner(deps.storage, candidate);
-      if (owner && (owner.ownerId !== candidate.ownerId || owner.ownerEmail !== candidate.ownerEmail))
-        throw new Error('Restart the app after switching Aglit accounts');
-      owner = candidate;
-    }
-    await readCustomerHostOwner(deps.storage, owner);
-    return owner;
+  const assertRuntime = () => {
+    if (closed || !isCustomerHostRuntime()) throw new Error('Packaged customer setup required');
+  };
+  const principal = createCustomerLocalOsOwner(app.getPath('userData'), assertRuntime);
+  const configuration = customerLocalSetupStorage(deps.storage, principal);
+  const assertScope = async (owner: CustomerLocalOsPrincipal) => {
+    if (!sameLocalOsSession(owner, await principal())) throw new Error('Native setup ownership changed');
   };
   const custody: CustomerMacGuestCustody = new CustomerMacGuestCustody({
     storage: deps.storage, profile: app.getPath('userData'),
-    appBundle: path.resolve(process.resourcesPath, '..', '..'), principal,
-    assertRuntime: () => { if (!isCustomerHostRuntime()) throw new Error('Packaged customer VM setup required'); },
-    startModelTransport: async (enrollment, sshArgs, destination, signal) => {
-      const current = await principal();
-      if (current.ownerId !== enrollment.owner.ownerId || current.oauthSessionId !== enrollment.owner.oauthSessionId)
-        throw new Error('Customer VM owner changed');
-      const setup = await readLocalGuestSetup(deps.storage, current.ownerId);
-      if (!setup || !['codex', 'grok', 'gemini', 'claude'].includes(setup.provider) || setup.providerAccountIds.length !== 1)
-        throw new Error('Select one connected account for this VM');
-      if (setup.provider === 'claude') return startCustomerGuestClaude({
-        sshArgs, destination, enrollmentVMId: enrollment.options.vmId, signal,
-        assertLive: () => custody.assertLive(enrollment),
-        assertOwner: () => readCustomerHostOwner(deps.storage, current),
-        ownerId: current.ownerId, ownerEmail: current.ownerEmail,
+    appBundle: path.resolve(process.resourcesPath, '..', '..'), localPrincipal: principal, assertRuntime,
+    startLocalBootstrap: async (enrollment, sshArgs, destination, signal) => {
+      const owner = await principal();
+      await assertScope(enrollment.owner);
+      const assertLive = async () => { await assertScope(owner); await custody.assertLive(enrollment); };
+      await installCustomerGuestLocalOwner({ enrollment, sshArgs, destination, signal, assertLive });
+      const setup = await configuration.read();
+      const window = deps.window();
+      if (!window || window.isDestroyed()) throw new Error('Open local setup to finish installation');
+      if (setup?.providers.length) {
+        const decision = await dialog.showMessageBox(window, { type: 'question',
+          title: 'Use your AI accounts?', message: 'Copy your selected AI accounts to this mini computer?',
+          detail: `Copy ${setup.providers.join(', ')} to ${enrollment.options.vmId}. Aglit reads only the standard local login files or exact supported Keychain items, stores an encrypted local copy, and sends it over this mini computer’s verified private connection. Original logins stay unchanged. Credentials never appear here. Separate refresh may require signing in to the provider again.`,
+          buttons: ['Cancel', 'Copy accounts'], defaultId: 0, cancelId: 0, noLink: true });
+        await assertLive(); if (signal.aborted || decision.response !== 1) throw new Error('Account copy cancelled');
+        const selected = [];
+        for (const provider of setup.providers) {
+          const account = await deps.accounts.enrollLocalProvider(owner, provider, signal, assertScope);
+          selected.push({ provider, accountId: account.id });
+        }
+        await copyCustomerGuestAccounts({ principal: owner, options: enrollment.options,
+          guestIp: destination.slice(destination.indexOf('@') + 1), accounts: selected,
+          credential: (accountId, provider) => deps.accounts.credential(owner.installationId, accountId, provider), assertLive, signal });
+      }
+      const native = await bootstrapCustomerGuestNative({ enrollment,
+        privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
+        assertConsent: async () => {
+          const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Set up your mini computer',
+            message: 'Install the browser and AI apps inside your mini computer?',
+            detail: 'Aglit downloads verified Google Chrome and OpenAI apps into your mini computer. Any browser extension or computer-access permissions are granted inside it. Your physical computer’s permissions stay unchanged.',
+            buttons: ['Cancel', 'Install apps'], defaultId: 0, cancelId: 0, noLink: true });
+          await assertLive(); if (decision.response !== 1 || signal.aborted) throw new Error('App setup cancelled');
+        } });
+      if (!setup?.primaryProvider || !setup.model) return {
+        close: async () => {}, configuration: Promise.resolve({ readiness: 'installed' as const }),
+      };
+      const selected = deps.accounts.list(owner.installationId).find(account => account.provider === setup.primaryProvider);
+      if (!selected) throw new Error('Selected AI account unavailable');
+      const common = { sshArgs, destination, enrollmentVMId: enrollment.options.vmId, signal, assertLive,
+        assertOwner: () => assertScope(owner), ownerId: owner.installationId, localInstallationId: owner.installationId,
         employeeName: setup.employeeName, systemPrompt: setup.systemPrompt, model: setup.model,
-        selectedAccountId: setup.providerAccountIds[0],
-        credential: () => deps.accounts.credential(current.ownerId, setup.providerAccountIds[0], 'claude'),
-      });
-      const node = path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node');
-      const launcher = path.join(process.resourcesPath, 'app.asar', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
-      const command = resolveCodexNativeCommand(node, [launcher], { PATH: '/usr/bin:/bin' });
-      if (command.command === node || command.args.length) throw new Error('Reviewed native Codex executable unavailable');
-      return startCustomerGuestModelTransport({ sshArgs, destination, enrollmentVMId: enrollment.options.vmId,
-        signal, assertLive: () => custody.assertLive(enrollment), ownerId: current.ownerId,
-        selectedAccountId: setup.providerAccountIds[0], provider: setup.provider, model: setup.model, codexCliPath: command.command,
-        ownerEmail: current.ownerEmail, employeeName: setup.employeeName, systemPrompt: setup.systemPrompt,
-        assertOwner: () => readCustomerHostOwner(deps.storage, current),
-        isManagedHost: () => !isCustomerHostRuntime(), fleetPublicKeys: readCustomerFleetPublicKeys(),
-        accounts: deps.accounts });
+        selectedAccountId: selected.id };
+      const transport = setup.primaryProvider === 'claude'
+        ? await startCustomerGuestClaude({ ...common, credential: () => deps.accounts.credential(owner.installationId, selected.id, 'claude') })
+        : await (async () => {
+          const node = path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node');
+          const command = resolveCodexNativeCommand(node,
+            [path.join(process.resourcesPath, 'app.asar', 'node_modules', '@openai', 'codex', 'bin', 'codex.js')], { PATH: '/usr/bin:/bin' });
+          if (command.command === node || command.args.length) throw new Error('Reviewed native Codex executable unavailable');
+          return startCustomerGuestModelTransport({ ...common, provider: setup.primaryProvider as 'codex' | 'grok' | 'gemini',
+            codexCliPath: command.command, isManagedHost: () => !isCustomerHostRuntime(),
+            fleetPublicKeys: readCustomerFleetPublicKeys(), accounts: deps.accounts });
+        })();
+      // Vendor installation/configuration is not native computer/browser admission.
+      return { close: transport.close, configuration: transport.configuration.then(result =>
+        ({ ...result, readiness: native.runtimeHandoff === 'unverified' ? 'installed' as const : 'ready' as const })) };
     },
   });
   const authority = new NativeCustomerMacGuestAuthority(custody);
@@ -100,20 +120,34 @@ export function mountCustomerSetup(deps: {
     const fields = request as Record<string, unknown>;
     if (Object.keys(fields).some(key => !customerSetupRequestSchema.fields.includes(key as 'action' | 'input')) ||
         !customerSetupRequestSchema.actions.some(action => action === fields.action) ||
-        (!['save', 'connect-provider', 'enroll-vm'].includes(fields.action as string) && fields.input !== undefined))
+        (!['save', 'enroll-vm'].includes(fields.action as string) && fields.input !== undefined))
       throw new Error('Invalid customer setup request');
+    if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
+    if (fields.action === 'enroll-vm' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
+        Object.keys(fields.input).join(',') !== 'sshUser' ||
+        typeof (fields.input as Record<string, unknown>).sshUser !== 'string' ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test((fields.input as { sshUser: string }).sshUser)))
+      throw new Error('Enter the username created inside your mini computer');
     const scope = await principal();
     const assertOwner = async () => {
       if (window.isDestroyed() || window.webContents.isDestroyed() || window.webContents.getURL() !== entry)
         throw new Error('Customer setup window closed');
-      await principal();
+      await assertScope(scope);
     };
     if (fields.action === 'state') {
-      const accounts = deps.accounts.list(scope.ownerId).map(account => ({ ...account, ownerEmail: scope.ownerEmail }));
-      const setup = await readLocalGuestSetup(deps.storage, scope.ownerId);
+      const draft = await configuration.read();
       const vm = { ...await custody.current(), runtime: deps.status() };
+      const platform = await inspectCustomerHostPlatform();
       await assertOwner();
-      return { ownerEmail: scope.ownerEmail, configurationAvailable: true, accounts, setup, vm };
+      return { localSetupAvailable: true, configurationAvailable: true, detectedAccounts, draft, vm, platform };
+    }
+    if (fields.action === 'detect-accounts') {
+      const controller = new AbortController(); active.add(controller);
+      const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
+      try {
+        detectedAccounts = await detectCustomerAccounts({ principal: scope, assertLive: assertScope, signal: controller.signal });
+        await assertOwner(); return { success: true };
+      } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); }
     }
     if (fields.action === 'open-devices') {
       await assertOwner();
@@ -130,8 +164,13 @@ export function mountCustomerSetup(deps: {
       return { success: true };
     }
     if (fields.action === 'create-vm') {
-      if (!await readLocalGuestSetup(deps.storage, scope.ownerId)) throw new Error('Save your VM configuration first');
-      const result = await custody.create(); await assertOwner(); return result;
+      if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
+        throw new Error('Finish the current setup step first');
+      const platform = await inspectCustomerHostPlatform();
+      if (!platform.supported || platform.os !== 'mac') throw new Error('Mini computer setup is unavailable on this system');
+      vmOperationPending = true;
+      try { const result = await custody.create(); await assertOwner(); return result; }
+      finally { vmOperationPending = false; }
     }
     if (fields.action === 'vm-instructions') return custody.setupInstructions();
     if (fields.action === 'open-vm-setup') {
@@ -162,67 +201,12 @@ export function mountCustomerSetup(deps: {
     if (fields.action === 'stop-vm') return deps.stopGuest();
     if (fields.action === 'save') {
       if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
-        throw new Error('Stop the VM runtime before changing its configuration');
-      const input = fields.input as Record<string, unknown> | null;
-      if (!input || input.executionTarget !== 'vm' ||
-          (Array.isArray(input.skillIds) && input.skillIds.length) ||
-          (Array.isArray(input.requestedSharedFolders) && input.requestedSharedFolders.length))
-        throw new Error('Choose a virtual machine; skill imports and shared folders are not available yet');
-      if (!['codex', 'grok', 'gemini', 'claude'].includes(input.provider as string) || !Array.isArray(input.providerAccountIds) ||
-          input.providerAccountIds.length !== 1)
-        throw new Error('Choose a provider and exactly one connected account for this VM');
+        throw new Error('Stop setup before changing your AI accounts');
       configurationSaving = true;
-      try {
-        return await saveLocalGuestSetup(deps.storage, scope.ownerId, scope.ownerEmail, input, {
-          accounts: id => deps.accounts.list(id), assertOwner: async () => {
-            await assertOwner();
-            if (deps.status().state !== 'stopped') throw new Error('Stop the VM runtime before changing its configuration');
-          },
-        });
-      } finally { configurationSaving = false; }
+      try { await assertOwner(); const result = await configuration.save(fields.input); await assertOwner(); return result; }
+      finally { configurationSaving = false; }
     }
-    if (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
-        Object.keys(fields.input).some(key => !['provider', 'source'].includes(key)) ||
-        !customerSetupRequestSchema.providers.includes((fields.input as { provider: 'codex' | 'grok' | 'gemini' | 'claude' }).provider) ||
-        !customerSetupRequestSchema.connectionSources.includes(
-          ((fields.input as Record<string, unknown>).source === undefined ? 'new-login' : (fields.input as Record<string, unknown>).source) as 'new-login' | 'existing-login'))
-      throw new Error('Unsupported provider connection');
-    const source = (fields.input as { source?: 'new-login' | 'existing-login' }).source ?? 'new-login';
-    const provider = (fields.input as { provider: 'codex' | 'grok' | 'gemini' | 'claude' }).provider;
-    if (provider !== 'codex' && source !== 'existing-login') throw new Error('Import an existing provider login');
-    if (source === 'existing-login') {
-      const approval = await dialog.showMessageBox(window, {
-        type: 'question', title: 'Use your existing model login?',
-        message: `Allow Aglit to reuse the ${provider === 'claude' ? 'Claude Code' : provider === 'grok' ? 'Grok' : provider === 'gemini' ? 'Gemini CLI' : 'Codex'} login saved on this Mac?`,
-        detail: provider === 'claude' ? 'Aglit will read only the standard Claude Code login from your Keychain (macOS may ask you to approve access), or ~/.claude/.credentials.json if that item is absent, store an encrypted OAuth copy for your signed-in account, and send it over the enrolled private connection to Claude Code inside your VM after its owner signs in. The original file is not changed. Custom-folder logins are not supported yet. Independent login refresh may require signing in again.' : provider === 'grok' ? 'Aglit will read only ~/.grok/auth.json and store an encrypted copy of its default xAI OAuth login for your signed-in Aglit account. Codex inside your VM will use it through a private, owner-authorized model connection. The original file will not change. Custom folders, enterprise issuers and API keys are not imported. Independent login refresh may require signing in again.' : provider === 'gemini' ? 'Aglit will read only ~/.gemini/oauth_creds.json and store an encrypted Google OAuth copy for your signed-in Aglit account. Codex inside your VM will use your already configured Gemini CLI account through a private connection. The isolated model worker cannot run tools, read your settings, use API keys or open a sign-in browser. Custom folders, Keychain storage and Cloud project setup are not supported yet. The original login is unchanged; independent refresh may require signing in again.' : 'Aglit will read ~/.codex/auth.json when present, or ask macOS for the standard Codex CLI Keychain item for ~/.codex when the file is absent. Only ChatGPT OAuth is copied into encrypted storage for your signed-in Aglit account. Your VM uses it through a private model connection. The original login is unchanged; no Keychain search is performed. Custom folders and other Keychain formats require a new sign-in. Independent refresh may require signing in again.',
-        buttons: ['Cancel', 'Use existing login'], defaultId: 0, cancelId: 0, noLink: true,
-      });
-      await assertOwner();
-      if (approval.response !== 1) throw new Error('Provider connection cancelled');
-    }
-    let command: { command: string; args: readonly string[] } = { command: '', args: [] };
-    if (provider === 'codex') {
-      const resources = process.resourcesPath;
-      command = resolveCodexNativeCommand(
-        path.join(resources, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node'),
-        [path.join(resources, 'app.asar', 'node_modules', '@openai', 'codex', 'bin', 'codex.js')],
-        { PATH: '/usr/bin:/bin' },
-      );
-      if (command.command === path.join(resources, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node') || command.args.length)
-        throw new Error('Reviewed native Codex executable unavailable');
-    }
-    const controller = new AbortController();
-    active.add(controller);
-    const abort = () => controller.abort();
-    window.webContents.once('destroyed', abort);
-    try {
-      const account = await deps.accounts.enrollProvider(scope, { command: command.command, args: command.args }, controller.signal, assertOwner, source, provider);
-      await assertOwner();
-      return account;
-    } finally {
-      window.webContents.removeListener('destroyed', abort);
-      active.delete(controller);
-    }
+    throw new Error('Unsupported customer setup action');
   });
   const dispose = () => {
     closed = true;

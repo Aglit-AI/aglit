@@ -5,7 +5,7 @@ import { configureCustomerGuest, guestProgram, guestPrelude, guestEnd } from './
 export async function startCustomerGuestClaude(deps: {
   sshArgs: readonly string[]; destination: string; enrollmentVMId: string; signal: AbortSignal;
   assertLive: () => Promise<void>; assertOwner: () => Promise<unknown>;
-  ownerId: string; ownerEmail: string; employeeName: string; systemPrompt: string;
+  ownerId: string; ownerEmail?: string; localInstallationId?: string; employeeName: string; systemPrompt: string;
   selectedAccountId: string; model: string; credential: () => Buffer;
 }) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(deps.enrollmentVMId) ||
@@ -51,7 +51,7 @@ export async function startCustomerGuestClaude(deps: {
     })));
   };
   lifetime.signal.addEventListener('abort', () => { void close(); }, { once: true });
-  // Credentials are sent only after the guest's actual OAuth owner has been proven.
+  // Credentials follow the private SDK's actual account or native enrollment proof.
   const configuration = configureCustomerGuest({ ...deps, rpc, signal: lifetime.signal,
     isClosed: () => closed, provider: 'claude', beforeConfigure: async () => {
       await deps.assertOwner(); await deps.assertLive();
