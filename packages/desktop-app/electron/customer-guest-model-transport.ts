@@ -9,6 +9,7 @@ import path from 'node:path';
 import { app } from 'electron';
 
 import { configureCustomerGuest, guestProgram, guestPrelude, guestEnd } from './customer-guest-configuration';
+import { createCustomerNativeBrowserAuthority } from './customer-native-browser-authority';
 
 /** Native-only enrolled SSH transport. No credential or identity claim is accepted from a renderer. */
 export async function startCustomerGuestModelTransport(deps: {
@@ -16,6 +17,8 @@ export async function startCustomerGuestModelTransport(deps: {
   signal: AbortSignal; assertLive: () => Promise<void>;
   ownerId: string; ownerEmail?: string; localInstallationId?: string; employeeName: string; systemPrompt: string; selectedAccountId: string; model: string; codexCliPath: string;
   provider: 'codex' | 'grok' | 'gemini';
+  /** Separate native-approved ChatGPT account when the model provider is not Codex. */
+  browserSelectedAccountId?: string;
   assertOwner: () => Promise<unknown>; isManagedHost: () => boolean; fleetPublicKeys: readonly string[];
   accounts: { credential: (ownerId: string, accountId: string, provider: 'codex' | 'grok' | 'gemini') => Buffer;
     rotateCredential: (ownerId: string, accountId: string, credential: Buffer, provider: 'codex' | 'grok' | 'gemini') => void };
@@ -69,6 +72,14 @@ export async function startCustomerGuestModelTransport(deps: {
     authorizeGuestSession: authorize,
   }))().catch(() => { deps.signal.removeEventListener('abort', abort); throw new Error('Customer model transport unavailable'); });
   const token = randomBytes(32); const delegation = Buffer.from(token.toString('hex'), 'ascii'); const connectionId = randomUUID();
+  const localBrowserScope = typeof deps.localInstallationId === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(deps.localInstallationId);
+  if (deps.browserSelectedAccountId && !localBrowserScope) throw new Error('Native local OS browser scope required');
+  const browserAccountId = localBrowserScope ? deps.browserSelectedAccountId ?? (deps.provider === 'codex' ? deps.selectedAccountId : undefined) : undefined;
+  const browser = browserAccountId ? createCustomerNativeBrowserAuthority({
+    ownerId: deps.ownerId, accountId: browserAccountId, signal: lifetime.signal,
+    assertLive: deps.assertLive, assertOwner: deps.assertOwner, authorizeGuestSession: authorize,
+    credential: () => deps.accounts.credential(deps.ownerId, browserAccountId, 'codex'),
+  }) : undefined;
   const bridge = http.createServer((req, res) => {
     const requestLife = new AbortController();
     res.once('close', () => requestLife.abort());
@@ -79,7 +90,20 @@ export async function startCustomerGuestModelTransport(deps: {
       const count = (header: string) => req.rawHeaders.filter((_, i) => i % 2 === 0 && req.rawHeaders[i].toLowerCase() === header).length;
       if (lifetime.signal.aborted || count('authorization') !== 1 || actual.length !== expected.length || !timingSafeEqual(actual, expected)) { res.writeHead(401); res.end(); return; }
       const url = req.url ?? '';
-      if ((req.method === 'POST' && url === '/backend-api/codex/preflight') || (req.method === 'GET' && url === '/health')) {
+      if (req.method === 'GET' && url === '/health') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, authMode: localBrowserScope ? 'customer-local-owner' : 'customer-account', nativeBrowser: Boolean(browser) })); return;
+      }
+      if (req.method === 'GET' && url.startsWith('/backend-api/aura/')) {
+        if (!browser || count('x-aglit-session-id') !== 1 || count('x-aglit-guest-session-id') !== 1 ||
+            typeof req.headers['x-aglit-session-id'] !== 'string' || typeof req.headers['x-aglit-guest-session-id'] !== 'string')
+          { res.writeHead(403); res.end(); return; }
+        const response = await browser.dispatch(url, req.headers['x-aglit-guest-session-id'], req.headers['x-aglit-session-id'], requestLife.signal);
+        res.writeHead(response.status, Object.fromEntries(response.headers));
+        if (response.body) await pipeline(Readable.fromWeb(response.body as any), res); else res.end();
+        return;
+      }
+      if (req.method === 'POST' && url === '/backend-api/codex/preflight') {
         res.writeHead(204); res.end(); return;
       }
       if (req.method === 'GET' && ['/v1/models', '/backend-api/codex/models'].includes(url)) {
@@ -102,6 +126,7 @@ export async function startCustomerGuestModelTransport(deps: {
   let tunnel: ReturnType<typeof spawn> | undefined; let closed = false;
   const close = async () => {
     if (closed) return; closed = true; lifetime.abort(); deps.signal.removeEventListener('abort', abort);
+    browser?.close();
     if (tunnel && tunnel.exitCode === null && tunnel.signalCode === null) {
       const child = tunnel;
       await new Promise<void>(resolve => {
@@ -124,7 +149,7 @@ export async function startCustomerGuestModelTransport(deps: {
     const address = bridge.address(); if (!address || typeof address === 'string') throw new Error('Transport unavailable');
     tunnel = spawn('/usr/bin/ssh', [...deps.sshArgs, '-o', 'ExitOnForwardFailure=yes', '-N', '-T', '-R', `127.0.0.1:49281:127.0.0.1:${address.port}`, deps.destination], { stdio: 'ignore', signal: lifetime.signal });
     tunnel.on('error', () => { void close(); }); tunnel.once('close', () => { if (!closed) void close(); });
-    await rpc(guestPrelude + `let ready=false;for(let i=0;i<20;i++){try{const r=await fetch('http://127.0.0.1:49281/health',{headers:{authorization:'Bearer '+data.token},signal:AbortSignal.timeout(300)});if(r.status===204){ready=true;break}}catch{}await new Promise(r=>setTimeout(r,200))}if(!ready)throw Error();const st=fs.lstatSync(root);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==process.getuid()||(st.mode&63))throw Error();const file=path.join(root,'customer-model-transport.json');const temp=file+'.'+data.connectionId;fs.writeFileSync(temp,JSON.stringify(data),{mode:384,flag:'wx'});fs.renameSync(temp,file);` + guestEnd, { version: 1, baseUrl: 'http://127.0.0.1:49281', token: delegation.toString('ascii'), connectionId });
+    await rpc(guestPrelude + `let ready=false;for(let i=0;i<20;i++){try{const r=await fetch('http://127.0.0.1:49281/health',{headers:{authorization:'Bearer '+data.token},signal:AbortSignal.timeout(300)});if(r.status===200){const h=await r.json();if(h.ok===true){ready=true;break}}}catch{}await new Promise(r=>setTimeout(r,200))}if(!ready)throw Error();const st=fs.lstatSync(root);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==process.getuid()||(st.mode&63))throw Error();const file=path.join(root,'customer-model-transport.json');const temp=file+'.'+data.connectionId;fs.writeFileSync(temp,JSON.stringify(data),{mode:384,flag:'wx'});fs.renameSync(temp,file);` + guestEnd, { version: 1, baseUrl: 'http://127.0.0.1:49281', token: delegation.toString('ascii'), connectionId });
     await rpc(guestPrelude + `const cp=require('child_process');const label='ai.aglit.customer-guest.'+data.vmId;const uid=process.getuid();const rootApp=path.dirname(root);const plist=path.join(rootApp,'runtime.plist');const actual=cp.execFileSync('/usr/libexec/PlistBuddy',['-c','Print :Label',plist],{encoding:'utf8'}).trim();if(actual!==label)throw Error();cp.execFileSync('/bin/launchctl',['kickstart','-k','gui/'+uid+'/'+label],{stdio:'ignore'});` + guestEnd, { vmId: deps.enrollmentVMId });
     await deps.assertLive();
     // The private SDK proves either the native enrollment or an actual account.
