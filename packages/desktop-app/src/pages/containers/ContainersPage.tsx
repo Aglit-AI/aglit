@@ -18,11 +18,9 @@ import {
   Settings,
   Shield,
   Sparkles,
-  Terminal,
   Trash2,
 } from 'lucide-react';
 
-import { typedApi } from '../../api/desktop-api';
 import { Dialog } from '../../components/Dialog';
 import { DocsButton } from '../../components/DocsButton';
 import { GradientButton } from '../../components/GradientButton';
@@ -40,11 +38,6 @@ import {
   SearchListLayout,
   TabConfig,
 } from '../../components/layouts';
-import {
-  InteractiveTerminal,
-  type TerminalSessionDescriptor,
-  type TerminalStreamStatus,
-} from '../../components/terminal/InteractiveTerminal';
 import { p1_profileTools, p1_systemTools } from '../../generated/tool-client';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
@@ -55,23 +48,6 @@ import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
-
-type LaunchProfileResponse = {
-  success: boolean;
-  error?: string;
-  message?: string;
-  session?: { sessionId?: string; windowId?: string; streamId?: string; agentId?: string };
-  stream?: { sessionId?: string; streamId?: string; windowId?: string };
-};
-
-type TerminalProfileResource = {
-  resourceId?: string;
-  sessionId?: string;
-  registeredAt?: number;
-  createdAt?: string;
-};
-
-const DEFERRED_CONTAINER_LAUNCH_WAIT_SECONDS = 180;
 
 // Container Profile interface extending BaseListItem
 interface ContainerProfile extends BaseListItem {
@@ -229,202 +205,6 @@ const profileRequiresContainer = (profile: ContainerProfile | null | undefined):
   return hasCommandRestrictions || hasReadRestrictions || hasWriteRestrictions;
 };
 
-const parseDeferredToolExecutionId = (result: { error?: string; raw?: unknown }): string | null => {
-  const raw = result.raw as
-    | {
-        _meta?: {
-          deferred?: boolean;
-          isExecuting?: boolean;
-          executionId?: string;
-        };
-      }
-    | undefined;
-  const deferred = raw?._meta?.deferred === true || raw?._meta?.isExecuting === true;
-  const executionIdFromMeta =
-    typeof raw?._meta?.executionId === 'string' ? raw._meta.executionId.trim() : '';
-  if (deferred && executionIdFromMeta) {
-    return executionIdFromMeta;
-  }
-
-  const errorText = typeof result.error === 'string' ? result.error : '';
-  const match = errorText.match(/tool execution id:\s*([a-f0-9-]+)/i);
-  return match?.[1] ?? null;
-};
-
-const toRecord = (value: unknown): Record<string, unknown> | null =>
-  value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-
-const toString = (value: unknown): string | undefined =>
-  typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
-
-const toSessionShape = (
-  value: unknown
-): { sessionId?: string; windowId?: string; streamId?: string; agentId?: string } | undefined => {
-  const record = toRecord(value);
-  if (!record) {
-    return undefined;
-  }
-
-  const sessionId = toString(record.sessionId);
-  const windowId = toString(record.windowId);
-  const streamId = toString(record.streamId);
-  const agentId = toString(record.agentId);
-
-  if (!sessionId && !windowId && !streamId && !agentId) {
-    return undefined;
-  }
-
-  return {
-    ...(sessionId ? { sessionId } : {}),
-    ...(windowId ? { windowId } : {}),
-    ...(streamId ? { streamId } : {}),
-    ...(agentId ? { agentId } : {}),
-  };
-};
-
-const normalizeLaunchProfileResponse = (value: unknown): LaunchProfileResponse | null => {
-  const record = toRecord(value);
-  if (!record) {
-    return null;
-  }
-
-  const session = toSessionShape(record.session);
-  const stream = toSessionShape(record.stream);
-  const hasLaunchHandles =
-    Boolean(session?.windowId || stream?.windowId || session?.sessionId || stream?.sessionId) ||
-    Boolean(session?.streamId || stream?.streamId);
-  const success = typeof record.success === 'boolean' ? record.success : hasLaunchHandles;
-  if (!success || !hasLaunchHandles) {
-    return null;
-  }
-
-  return {
-    success: true,
-    message: toString(record.message),
-    session,
-    stream,
-  };
-};
-
-const parseLaunchProfileResponseFromText = (text: string): LaunchProfileResponse | null => {
-  const trimmed = text.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  const parseCandidate = (candidate: string): LaunchProfileResponse | null => {
-    try {
-      const parsed = JSON.parse(candidate) as unknown;
-      return normalizeLaunchProfileResponse(parsed);
-    } catch {
-      return null;
-    }
-  };
-
-  const direct = parseCandidate(trimmed);
-  if (direct) {
-    return direct;
-  }
-
-  const firstBraceIndex = trimmed.indexOf('{');
-  const lastBraceIndex = trimmed.lastIndexOf('}');
-  if (firstBraceIndex >= 0 && lastBraceIndex > firstBraceIndex) {
-    const embedded = parseCandidate(trimmed.slice(firstBraceIndex, lastBraceIndex + 1));
-    if (embedded) {
-      return embedded;
-    }
-  }
-
-  return null;
-};
-
-const parseLaunchResponseFromResponseContent = (
-  response: unknown
-): LaunchProfileResponse | null => {
-  const responseRecord = toRecord(response);
-  const content = Array.isArray(responseRecord?.content) ? responseRecord.content : [];
-  for (const entry of content) {
-    const entryRecord = toRecord(entry);
-    const text = toString(entryRecord?.text);
-    if (!text) {
-      continue;
-    }
-    const parsedResponse = parseLaunchProfileResponseFromText(text);
-    if (parsedResponse) {
-      return parsedResponse;
-    }
-  }
-  return null;
-};
-
-const extractDeferredLaunchProfileResponse = (result: {
-  data?: unknown;
-  raw?: unknown;
-}): LaunchProfileResponse | null => {
-  const dataRecord = toRecord(result.data);
-  const rawRecord = toRecord(result.raw);
-  const rawMeta = toRecord(rawRecord?._meta);
-  const rawResult = toRecord(rawMeta?.result);
-
-  const candidates: unknown[] = [
-    dataRecord?.responsePayload,
-    rawResult?.responsePayload,
-    dataRecord,
-    rawResult,
-  ];
-
-  for (const candidate of candidates) {
-    const normalized = normalizeLaunchProfileResponse(candidate);
-    if (normalized) {
-      return normalized;
-    }
-  }
-
-  const parsedFromContent =
-    parseLaunchResponseFromResponseContent(dataRecord?.response) ||
-    parseLaunchResponseFromResponseContent(rawResult?.response);
-  if (parsedFromContent) {
-    return parsedFromContent;
-  }
-
-  return null;
-};
-
-const getResourceTimestamp = (resource: TerminalProfileResource): number => {
-  if (typeof resource.registeredAt === 'number' && Number.isFinite(resource.registeredAt)) {
-    return resource.registeredAt;
-  }
-  if (typeof resource.createdAt === 'string') {
-    const parsed = Date.parse(resource.createdAt);
-    if (Number.isFinite(parsed)) {
-      return parsed;
-    }
-  }
-  return 0;
-};
-
-const pickLatestLaunchedResource = (
-  resources: TerminalProfileResource[],
-  existingResourceIds: Set<string>
-): TerminalProfileResource | null => {
-  if (!Array.isArray(resources) || resources.length === 0) {
-    return null;
-  }
-
-  const newResources = resources.filter(resource => {
-    const resourceId = typeof resource.resourceId === 'string' ? resource.resourceId : '';
-    return resourceId && !existingResourceIds.has(resourceId);
-  });
-
-  const candidatePool = newResources.length > 0 ? newResources : resources;
-  const sorted = [...candidatePool].sort(
-    (a, b) => getResourceTimestamp(b) - getResourceTimestamp(a)
-  );
-  return sorted[0] ?? null;
-};
-
 const deriveContainerCategories = (profile: ContainerProfile): string[] => {
   const explicitCategories = Array.isArray(profile.categories)
     ? profile.categories.filter(Boolean)
@@ -574,7 +354,6 @@ export function ContainersPage() {
   const [loading, setLoading] = useState(true);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
   const [executionMode, setExecutionMode] = useState<'container' | 'unrestricted'>('unrestricted');
   const [profileInfoDirty, setProfileInfoDirty] = useState(false);
   const [securityDirty, setSecurityDirty] = useState(false);
@@ -616,28 +395,6 @@ export function ContainersPage() {
   const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
   const [showContainerDocs, setShowContainerDocs] = useState(false);
   const [containerDocsTab, setContainerDocsTab] = useState<'overview' | 'apis'>('overview');
-  const [showTerminalDialog, setShowTerminalDialog] = useState(false);
-  const [terminalDialogProfileId, setTerminalDialogProfileId] = useState<string | null>(null);
-  const [terminalDialogKey, setTerminalDialogKey] = useState(0);
-  const [terminalStatus, setTerminalStatus] = useState<TerminalStreamStatus | null>(null);
-  const terminalSessionRef = useRef<TerminalSessionDescriptor | null>(null);
-  const markProfileLaunching = useCallback(
-    (profileId: string | null, launching: boolean) => {
-      if (!profileId) {
-        return;
-      }
-      setLaunchingProfiles(prev => {
-        const next = new Set(prev);
-        if (launching) {
-          next.add(profileId);
-        } else {
-          next.delete(profileId);
-        }
-        return next;
-      });
-    },
-    [t]
-  );
   const serverPortHint = useMemo(() => {
     if (typeof window !== 'undefined' && typeof (window as any) === 'object') {
       const fromWindow = (window as any).AGLIT_SERVER_PORT;
@@ -1256,308 +1013,6 @@ export function ContainersPage() {
     consumeProfileNavigation();
   }, [consumeProfileNavigation, loading, pendingProfileNavigation, profiles]);
 
-  const listTerminalProfileResources = useCallback(
-    async (profileId: string, toolSessionId: string): Promise<TerminalProfileResource[]> => {
-      try {
-        const result = await p1_profileTools.profile(
-          {
-            profile: 'terminal',
-            action: 'get_resources' as const,
-            args: { profileId },
-          },
-          'Loading terminal resources for deferred launch resolution',
-          {
-            sessionId: toolSessionId,
-            userInitiated: true,
-            source: 'user',
-          }
-        );
-
-        const data = result.data as { resources?: TerminalProfileResource[] } | undefined;
-        if (!result.success || !Array.isArray(data?.resources)) {
-          return [];
-        }
-        return data.resources;
-      } catch (error) {
-        console.warn('Failed to load terminal resources for profile launch:', error);
-        return [];
-      }
-    },
-    []
-  );
-
-  const waitForDeferredTerminalLaunch = useCallback(
-    async (toolExecutionId: string, toolSessionId: string): Promise<boolean> => {
-      const result = await p1_systemTools.system(
-        {
-          action: 'wait',
-          seconds: DEFERRED_CONTAINER_LAUNCH_WAIT_SECONDS,
-          tool_execution_id: toolExecutionId,
-          poll_interval_ms: 250,
-        },
-        'Waiting for deferred terminal profile launch',
-        {
-          sessionId: toolSessionId,
-          userInitiated: true,
-          source: 'user',
-        }
-      );
-      return result.success;
-    },
-    []
-  );
-
-  const handleLaunchProfile = useCallback(
-    async (profileId: string, opts?: { interactive?: boolean; suppressToast?: boolean }) => {
-      const profileForLaunch = profiles.find(profile => profile.id === profileId) || null;
-      if (!profileForLaunch) {
-        toast.error(t('profiles.status.notFound'));
-        return;
-      }
-
-      const requiresContainerForLaunch = profileRequiresContainer(profileForLaunch);
-      const runtimeForLaunch = getProfileRuntime(profileForLaunch);
-
-      try {
-        // Set loading state for this profile
-        markProfileLaunching(profileId, true);
-
-        const toolSessionId = `terminal-profile-launch-${profileId}-${Date.now()}`;
-        const existingResources = await listTerminalProfileResources(profileId, toolSessionId);
-        const existingResourceIds = new Set(
-          existingResources
-            .map(resource => (typeof resource.resourceId === 'string' ? resource.resourceId : ''))
-            .filter(Boolean)
-        );
-
-        // Use the dedicated terminal profile launch tool
-        const result = await p1_profileTools.profile(
-          { profile: 'terminal', action: 'launch' as const, args: { profileId } },
-          'Launching terminal profile',
-          {
-            sessionId: toolSessionId,
-            userInitiated: true,
-            source: 'user',
-          }
-        );
-
-        let response: LaunchProfileResponse | null = null;
-        const resultData = result.data as
-          | { message?: string; session?: any; stream?: any }
-          | undefined;
-        if (result.success) {
-          response = {
-            success: true,
-            error: result.error,
-            message: resultData?.message,
-            session: resultData?.session,
-            stream: resultData?.stream,
-          };
-        } else {
-          const deferredExecutionId = parseDeferredToolExecutionId(result);
-          if (!deferredExecutionId) {
-            response = {
-              success: false,
-              error: result.error,
-              message: resultData?.message,
-            };
-          } else {
-            const completed = await waitForDeferredTerminalLaunch(
-              deferredExecutionId,
-              toolSessionId
-            );
-            if (!completed) {
-              response = {
-                success: false,
-                error: result.error,
-                message: t('profiles.status.launchFailed'),
-              };
-            } else {
-              const deferredToolResult = await p1_systemTools.system(
-                {
-                  action: 'view_tool_result',
-                  toolExecutionId: deferredExecutionId,
-                  sessionId: toolSessionId,
-                },
-                'Resolving deferred terminal launch result',
-                {
-                  sessionId: toolSessionId,
-                  userInitiated: true,
-                  source: 'user',
-                }
-              );
-              const resolvedLaunchResponse = deferredToolResult.success
-                ? extractDeferredLaunchProfileResponse({
-                    data: deferredToolResult.data,
-                    raw: deferredToolResult.raw,
-                  })
-                : null;
-
-              if (resolvedLaunchResponse?.session?.windowId) {
-                response = resolvedLaunchResponse;
-              } else {
-                const resourcesAfterLaunch = await listTerminalProfileResources(
-                  profileId,
-                  toolSessionId
-                );
-                const launchedResource = pickLatestLaunchedResource(
-                  resourcesAfterLaunch,
-                  existingResourceIds
-                );
-                const windowId =
-                  typeof launchedResource?.resourceId === 'string'
-                    ? launchedResource.resourceId
-                    : '';
-                const sessionId =
-                  typeof launchedResource?.sessionId === 'string' ? launchedResource.sessionId : '';
-
-                if (!windowId) {
-                  response = {
-                    success: false,
-                    message: t('profiles.status.launchFailed'),
-                  };
-                } else {
-                  response = {
-                    success: true,
-                    message: 'Terminal session launched successfully.',
-                    session: {
-                      sessionId: sessionId || windowId,
-                      windowId,
-                      streamId: windowId,
-                      agentId: 'terminal-profile',
-                    },
-                    stream: {
-                      sessionId: sessionId || windowId,
-                      streamId: windowId,
-                      windowId,
-                    },
-                  };
-                }
-              }
-            }
-          }
-        }
-
-        if (response?.success) {
-          // Refresh profiles to get updated lastUsed time
-          await loadProfiles();
-          if (!opts?.suppressToast) {
-            toast.success(
-              requiresContainerForLaunch
-                ? t('profiles.status.launchedInContainer', {
-                    runtime: runtimeForLaunch === 'docker' ? 'Docker' : 'Podman',
-                  })
-                : t('profiles.status.launched')
-            );
-          }
-
-          const sessionInfo = response.session as
-            | { sessionId?: string; windowId?: string }
-            | undefined;
-          const streamInfo = response.stream as
-            | { sessionId?: string; streamId?: string; windowId?: string }
-            | undefined;
-          if (opts?.interactive && response.session?.windowId && response.session?.streamId) {
-            terminalSessionRef.current = {
-              sessionId: response.session.sessionId ?? response.session.windowId,
-              streamId: response.session.streamId,
-              terminalSessionId: response.session.windowId,
-              agentId: response.session.agentId ?? 'terminal-profile',
-            };
-            setTerminalDialogProfileId(profileId);
-            setTerminalDialogKey(key => key + 1);
-            setShowTerminalDialog(true);
-            setTerminalStatus(null);
-          } else {
-            const sessionIdValue =
-              typeof sessionInfo?.sessionId === 'string'
-                ? sessionInfo.sessionId
-                : typeof streamInfo?.sessionId === 'string'
-                  ? streamInfo.sessionId
-                  : undefined;
-            const windowId =
-              (sessionInfo && typeof sessionInfo.windowId === 'string'
-                ? sessionInfo.windowId
-                : undefined) ??
-              (streamInfo && typeof streamInfo.windowId === 'string'
-                ? streamInfo.windowId
-                : undefined) ??
-              sessionIdValue;
-
-            if (windowId) {
-              try {
-                await typedApi.post(
-                  '/terminal/sessions/{sessionId}/open-window',
-                  { displayName: profileForLaunch.name },
-                  { params: { sessionId: windowId } }
-                );
-              } catch (openError) {
-                console.error('Failed to open native terminal window:', openError);
-                toast.error(t('profiles.status.launchedButWindowFailed'));
-              }
-            }
-          }
-        } else {
-          console.error(
-            'Failed to launch container profile:',
-            response?.error || result.error || 'Unknown error'
-          );
-          toast.error(response?.message || t('profiles.status.launchFailed'));
-        }
-      } catch (error) {
-        console.error('Failed to launch container profile:', error);
-        const message = error instanceof Error ? error.message : String(error);
-        const normalized = message.toLowerCase();
-        if (
-          normalized.includes('podman') ||
-          normalized.includes('docker') ||
-          normalized.includes('container')
-        ) {
-          toast.error(
-            runtimeForLaunch === 'docker'
-              ? t('profiles.status.dockerRequired')
-              : t('profiles.status.podmanRequired')
-          );
-        } else {
-          toast.error(t('profiles.status.launchFailed'));
-        }
-      } finally {
-        markProfileLaunching(profileId, false);
-      }
-    },
-    [
-      listTerminalProfileResources,
-      loadProfiles,
-      markProfileLaunching,
-      profiles,
-      t,
-      toast,
-      waitForDeferredTerminalLaunch,
-    ]
-  );
-
-  const launchInteractiveTerminal = useCallback(async () => {
-    const descriptor = terminalSessionRef.current;
-    if (descriptor) {
-      return descriptor;
-    }
-    throw new Error(t('profiles.status.failedToLaunchProfile'));
-  }, []);
-
-  const handleTerminalStatusChange = useCallback((status: TerminalStreamStatus) => {
-    setTerminalStatus(status);
-    if (status === 'ended' || status === 'completed' || status === 'error') {
-      terminalSessionRef.current = null;
-    }
-  }, []);
-
-  const closeTerminalDialog = useCallback(() => {
-    setShowTerminalDialog(false);
-    setTerminalDialogProfileId(null);
-    setTerminalStatus(null);
-    terminalSessionRef.current = null;
-  }, []);
-
   const handleDeleteProfile = async (profileId: string) => {
     const profile = profiles.find(p => p.id === profileId);
     if (isManagedContainerProfile(profile)) {
@@ -2116,16 +1571,6 @@ export function ContainersPage() {
   // Actions for detail panel
   const actions: ActionConfig[] = selectedProfile
     ? [
-        {
-          id: 'launch',
-          label: launchingProfiles.has(selectedProfile.id)
-            ? t('common.status.launching')
-            : t('common.action.launch'),
-          variant: 'primary',
-          icon: <Terminal size={16} />,
-          loading: launchingProfiles.has(selectedProfile.id),
-          onClick: () => handleLaunchProfile(selectedProfile.id),
-        },
         createBuildAction({
           label: t('common.action.build'),
           disabled: isSelectedProfileManaged,
@@ -2467,33 +1912,7 @@ export function ContainersPage() {
         </Dialog>
       </div>
 
-      {showTerminalDialog && terminalSessionRef.current && terminalDialogProfileId && (
-        <Dialog
-          isOpen={showTerminalDialog}
-          onClose={closeTerminalDialog}
-          title={`${t('profiles.containers.terminal.title')} – ${
-            profiles.find(profile => profile.id === terminalDialogProfileId)?.name ||
-            t('profiles.containers.terminal.defaultName')
-          }`}
-          maxWidth="5xl"
-        >
-          <div className="flex flex-col gap-4">
-            <InteractiveTerminal
-              key={`container-terminal-${terminalDialogKey}`}
-              launchTerminal={launchInteractiveTerminal}
-              autoLaunch
-              title={t('profiles.containers.terminal.title')}
-              onStatusChange={handleTerminalStatusChange}
-              metadata={{ privacyMode: 'private', surface: 'container-manager' }}
-            />
-            {terminalStatus === 'error' && (
-              <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-100/90">
-                {t('profiles.containers.terminal.error')}
-              </div>
-            )}
-          </div>
-        </Dialog>
-      )}
+
     </>
   );
 }

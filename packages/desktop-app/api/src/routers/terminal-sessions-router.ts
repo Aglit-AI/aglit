@@ -27,92 +27,9 @@ export function createTerminalSessionsRouter(
   // wildcard security profile, process environment, or native approval receipt.
   const retiredEnhancementHandler = (_req: Request, res: Response) =>
     res.status(410).json({
-      error: 'terminal_enhancement_retired',
-      message: 'Create and execute terminal commands through the authenticated tool registry.',
+      error: 'terminal_http_lifecycle_retired',
+      message: 'Manage terminal lifecycle and commands through the authenticated tool registry.',
     });
-
-  // Get terminal session info
-  const getSessionHandler = async (req: Request, res: Response) => {
-    try {
-      const { sessionId } = req.params;
-
-      const session = deps.terminalService.getSession(sessionId);
-      if (!session) {
-        return res.status(404).json({ error: 'Session not found' });
-      }
-
-      const stats = deps.terminalService.getSessionStats(sessionId);
-
-      res.json({
-        session: {
-          sessionId: session.sessionId,
-          agentId: session.agentId,
-          profileId: session.profileId,
-          createdAt: session.createdAt,
-          lastActivity: session.lastActivity,
-          isActive: session.isActive,
-          workingDirectory: session.workingDirectory,
-          shell: session.shell,
-          executionMode: session.executionMode,
-          headless: session.headless,
-        },
-        stats,
-      });
-    } catch (error) {
-      console.error('Get terminal session error:', error);
-      res.status(500).json({ error: 'Failed to get terminal session' });
-    }
-  };
-
-  // List all terminal sessions
-  const listSessionsHandler = async (_req: Request, res: Response) => {
-    try {
-      const sessions = deps.terminalService.listSessions();
-
-      const sessionList = sessions.map(session => ({
-        sessionId: session.sessionId,
-        agentId: session.agentId,
-        profileId: session.profileId,
-        createdAt: session.createdAt,
-        lastActivity: session.lastActivity,
-        isActive: session.isActive,
-        workingDirectory: session.workingDirectory,
-        shell: session.shell,
-        executionMode: session.executionMode,
-        headless: session.headless,
-        commandCount: session.commandHistory.length,
-      }));
-
-      res.json({ sessions: sessionList });
-    } catch (error) {
-      console.error('List terminal sessions error:', error);
-      res.status(500).json({ error: 'Failed to list terminal sessions' });
-    }
-  };
-
-  // NOTE: Session history endpoint removed - use /terminal/sessions/:windowId/stream with replay instead
-
-  // Close terminal session
-  const closeSessionHandler = async (req: Request, res: Response) => {
-    try {
-      const { sessionId } = req.params;
-
-      const session = deps.terminalService.getSession(sessionId);
-      if (!session) {
-        return res.status(404).json({ error: 'Session not found' });
-      }
-
-      await deps.terminalService.closeSession(sessionId);
-
-      res.json({
-        success: true,
-        message: 'Session closed successfully',
-      });
-    } catch (error) {
-      console.error('Close session error:', error);
-      res.status(500).json({ error: 'Failed to close session' });
-    }
-  };
 
   // SSE stream for terminal output - single source of truth
   // If PTY is alive: sends backlog + streams live chunks
@@ -283,60 +200,12 @@ export function createTerminalSessionsRouter(
     }
   };
 
-  // Open a visible terminal window for the given session (native terminal or container attach)
-  const openWindowHandler = async (req: Request, res: Response) => {
-    const { sessionId } = req.params;
-
-    if (!sessionId) {
-      return res.status(400).json({
-        error: 'session_id_missing',
-        message: 'A terminal session id is required.',
-      });
-    }
-
-    const session = deps.terminalService.getSession(sessionId);
-    if (!session) {
-      return res.status(404).json({
-        error: 'session_not_found',
-        message: `Terminal session ${sessionId} was not found.`,
-      });
-    }
-
-    const { autoRunCommand, displayName } = req.body ?? {};
-
-    try {
-      await deps.terminalService.openVisibleTerminal(sessionId, {
-        autoRunCommand:
-          typeof autoRunCommand === 'string' && autoRunCommand.trim().length > 0
-            ? autoRunCommand
-            : undefined,
-        displayName:
-          typeof displayName === 'string' && displayName.trim().length > 0
-            ? displayName
-            : undefined,
-      });
-
-      res.json({
-        success: true,
-        sessionId,
-        windowId: sessionId,
-        executionMode: session.executionMode,
-      });
-    } catch (error) {
-      console.error('Open terminal window error:', error);
-      res.status(500).json({
-        error: 'failed_to_open_terminal_window',
-        message: error instanceof Error ? error.message : 'Failed to open terminal window',
-      });
-    }
-  };
-
   // Register routes
   baseRouter.registerRoutes([
     {
       path: '/',
       method: 'GET',
-      handler: listSessionsHandler,
+      handler: retiredEnhancementHandler,
     },
     {
       path: '/',
@@ -346,7 +215,7 @@ export function createTerminalSessionsRouter(
     {
       path: '/:sessionId',
       method: 'GET',
-      handler: getSessionHandler,
+      handler: retiredEnhancementHandler,
     },
     {
       path: '/:sessionId/execute',
@@ -357,12 +226,12 @@ export function createTerminalSessionsRouter(
     {
       path: '/:sessionId',
       method: 'DELETE',
-      handler: closeSessionHandler,
+      handler: retiredEnhancementHandler,
     },
     {
       path: '/:sessionId/open-window',
       method: 'POST',
-      handler: openWindowHandler,
+      handler: retiredEnhancementHandler,
     },
     {
       path: '/:windowId/stream',

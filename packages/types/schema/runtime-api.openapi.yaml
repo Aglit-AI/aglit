@@ -3850,6 +3850,18 @@ paths:
           in: path
           required: true
           schema: { type: string }
+        - name: agentId
+          in: query
+          description: Optional selector; must match the stored terminal owner and never grants authority.
+          schema: { type: string, minLength: 1 }
+        - name: sessionId
+          in: query
+          description: Optional selector; must match the persisted canonical chat and never grants authority.
+          schema: { type: string, minLength: 1 }
+        - name: deviceId
+          in: query
+          description: Optional selector; must match this authenticated runtime and never grants authority.
+          schema: { type: string, minLength: 1 }
       responses:
         '200':
           description: Authorized terminal output events
@@ -3869,6 +3881,18 @@ paths:
           in: path
           required: true
           schema: { type: string }
+        - name: agentId
+          in: query
+          description: Optional selector; must match the stored terminal owner and never grants authority.
+          schema: { type: string, minLength: 1 }
+        - name: sessionId
+          in: query
+          description: Optional selector; must match the persisted canonical chat and never grants authority.
+          schema: { type: string, minLength: 1 }
+        - name: deviceId
+          in: query
+          description: Optional selector; must match this authenticated runtime and never grants authority.
+          schema: { type: string, minLength: 1 }
       responses:
         '200':
           description: Authorized terminal output events
