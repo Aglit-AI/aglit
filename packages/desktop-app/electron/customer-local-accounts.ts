@@ -10,6 +10,8 @@ import { LocalProviderLoginCustody } from './local-provider-login-custody';
 import { loginCustomerCodex, importExistingCustomerCodex, importExistingCustomerGrok, importExistingCustomerGemini, importExistingCustomerClaude, normalizeCustomerGeminiCredential, type CustomerCodexCommand } from './customer-codex-login';
 import { readCustomerHostOwner } from '../api/src/services/user/customer-host-owner';
 import type { CustomerHostPrincipal } from '../api/src/services/user/customer-host-session-service';
+import type { CustomerLocalOsPrincipal } from './customer-local-os-owner';
+import type { CustomerLocalProvider } from './customer-account-discovery';
 
 /** Customer main-process composition. HTTP callers never receive keys or login completion. */
 export function mountCustomerLocalAccounts(storageManager: FileStorageManager, assertRuntime: () => void) {
@@ -65,6 +67,49 @@ export function mountCustomerLocalAccounts(storageManager: FileStorageManager, a
       const normalized = normalizeCustomerGeminiCredential(credential);
       try { ensure().vault.rotate(ownerId, accountId, provider, normalized); }
       finally { normalized.fill(0); }
+    },
+    // Native first-party setup only. An installation UUID partitions this local
+    // vault; it never authenticates a backend user or remotely accessible account.
+    enrollLocalProvider: async (principal: CustomerLocalOsPrincipal, provider: CustomerLocalProvider,
+      signal: AbortSignal, assertLive: (principal: CustomerLocalOsPrincipal) => Promise<unknown>) => {
+      const owner = Object.freeze({ ...principal });
+      const assertOwner = async () => {
+        assertRuntime();
+        if (closed || signal.aborted || owner.kind !== 'customer-local-os-v1' ||
+            owner.uid !== process.getuid?.() || !/^[0-9a-f-]{36}$/.test(owner.installationId))
+          throw new Error('Local account import unavailable');
+        return assertLive(owner);
+      };
+      await assertOwner();
+      if (!['codex', 'claude', 'grok', 'gemini'].includes(provider)) throw new Error('Local provider unavailable');
+      const protectedAccounts = ensure();
+      if (activeLogin) throw new Error('A provider login is already running');
+      const existing = protectedAccounts.vault.list(owner.installationId).find(account => account.provider === provider);
+      if (existing) { await assertOwner(); return publicLocalModelAccountReference(existing); }
+      const controller = new AbortController(); activeLogin = controller;
+      const abort = () => controller.abort();
+      signal.addEventListener('abort', abort, { once: true }); if (signal.aborted) abort();
+      const live = async () => {
+        if (controller.signal.aborted) throw new Error('Local account import cancelled');
+        return assertOwner();
+      };
+      let credential: Buffer | undefined;
+      const login = protectedAccounts.logins.begin(owner.installationId, provider);
+      try {
+        const input = { home: app.getPath('home'), assertOwner: live, signal: controller.signal };
+        credential = provider === 'codex' ? await importExistingCustomerCodex(input)
+          : provider === 'claude' ? await importExistingCustomerClaude(input)
+          : provider === 'grok' ? await importExistingCustomerGrok(input)
+          : await importExistingCustomerGemini(input);
+        await live(); login.complete(credential);
+        credential = await protectedAccounts.logins.consume(owner.installationId, provider, login.loginSessionId);
+        await live();
+        return publicLocalModelAccountReference(protectedAccounts.vault.enroll(owner.installationId, provider, credential));
+      } catch { throw new Error('Local provider import unavailable or cancelled'); }
+      finally {
+        credential?.fill(0); login.cancel(); signal.removeEventListener('abort', abort);
+        if (activeLogin === controller) activeLogin = undefined;
+      }
     },
     // Main-process caller must authenticate its owned first-party setup window and
     // resolve this principal from OAuth storage; renderer-supplied principals are forbidden.
