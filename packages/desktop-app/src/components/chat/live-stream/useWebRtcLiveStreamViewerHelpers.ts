@@ -1,3 +1,4 @@
+import { isProviderMediaFanoutEnabled } from '../../../../shared/remote-media-transport-policy';
 import { isDeviceScopedRemoteDesktopStream } from '../remoteDesktopSessionIds';
 import type { VisualStreamType } from './useVisualStreamInteraction';
 import type { LocalCursorOverlayState } from './useWebRtcLiveStreamInteractions';
@@ -215,6 +216,7 @@ export const shouldUseCloudflareRealtimeDesktopFanout = ({
   streamType: VisualStreamType;
   viewerMicrophoneEnabled: boolean;
 }): boolean =>
+  isProviderMediaFanoutEnabled() &&
   Boolean(deviceId?.trim() && streamId?.trim()) &&
   streamType === 'desktop' &&
   !captureSpeakerAudio &&
@@ -224,15 +226,14 @@ export const shouldUseCloudflareRealtimeInputTransport = ({
   controlPlaneEnabled,
 }: {
   controlPlaneEnabled: boolean;
-}): boolean => controlPlaneEnabled;
+}): boolean => isProviderMediaFanoutEnabled() && controlPlaneEnabled;
 
 export const isWebRtcViewerTransportAuthReady = ({
-  canUseCloudflareRealtimePublicAuth,
   remoteRuntimeAuthReady,
 }: {
   canUseCloudflareRealtimePublicAuth: boolean;
   remoteRuntimeAuthReady: boolean;
-}): boolean => remoteRuntimeAuthReady || canUseCloudflareRealtimePublicAuth;
+}): boolean => remoteRuntimeAuthReady;
 
 export const shouldPrimeRemoteSessionAuth = ({
   isScopedRemoteChat,
