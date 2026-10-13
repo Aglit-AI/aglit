@@ -8,6 +8,10 @@ $defs:
         enum:
           - claude
           - codex
+      providerArgs:
+        type: array
+        items:
+          type: string
       projectPath:
         type: string
       task:
@@ -24,4 +28,4 @@ $defs:
       - provider
       - projectPath
       - task
-    additionalProperties: true
+    additionalProperties: false

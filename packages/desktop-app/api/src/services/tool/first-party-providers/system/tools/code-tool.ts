@@ -102,7 +102,7 @@ export class CodeTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Launch Claude, Codex, or Gemini coding CLI in a required project path with Aglit MCP server wiring. By default the launched coding session uses an isolated no-tools MCP context so implementation runs do not inherit the current agent tools. Set inheritTools=true only when the coding run should reuse the current agent tool surface.';
+    return 'Launch Claude or Codex coding CLI in a required project path with Aglit MCP server wiring. By default the launched coding session uses an isolated no-tools MCP context so implementation runs do not inherit the current agent tools. Set inheritTools=true only when the coding run should reuse the current agent tool surface.';
   }
 
   get shortDescription(): string {
@@ -117,6 +117,15 @@ export class CodeTool extends BaseTool {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    const acceptedKeys = new Set(['action', 'provider', 'projectPath', 'task', 'inheritTools', 'oneshot', 'providerArgs']);
+    if (!args || typeof args !== 'object' || Array.isArray(args) ||
+        Object.keys(args).some(key => !acceptedKeys.has(key))) {
+      return this.createErrorResult('Invalid or unknown coding CLI inputs.', { windowId: 'system' });
+    }
+    if (args.providerArgs !== undefined &&
+        (!Array.isArray(args.providerArgs) || args.providerArgs.some(value => typeof value !== 'string'))) {
+      return this.createErrorResult('providerArgs must be an array of strings.', { windowId: 'system' });
+    }
     const parsed = args as CodeLaunchArgs;
     const rawAction =
       typeof parsed.action === 'string' && parsed.action.trim().length > 0
