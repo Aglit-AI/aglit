@@ -2849,6 +2849,18 @@ const resolveStoredUserByEmail = async (
 
 // Authentication middleware (for protected routes)
 export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
+  const bearerToken = extractBearerToken(c);
+  if (
+    (bearerToken?.startsWith('aglit_model_proxy_v1.') ||
+      c.get('authContext')?.source === 'model-proxy-token') &&
+    !isModelProxyAuthRoute(c.req.method, new URL(c.req.url).pathname)
+  ) {
+    return c.json(
+      { error: 'Forbidden', message: 'Model proxy token is restricted to model APIs' },
+      403
+    );
+  }
+
   if (c.get('authenticatedUser')) {
     await next();
     return;
@@ -2857,7 +2869,6 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
   const authService = c.get('authService') as AuthorizationService;
   const userService = c.get('userService') as UserInformationService;
 
-  const bearerToken = extractBearerToken(c);
   const hasBearerToken = Boolean(bearerToken);
 
   if (bearerToken?.startsWith('aglit_spoof_')) {
@@ -2915,13 +2926,6 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
   }
 
   if (bearerToken?.startsWith('aglit_model_proxy_v1.')) {
-    // A model capability cannot authenticate account, company, device or billing APIs.
-    if (!isModelProxyAuthRoute(c.req.method, new URL(c.req.url).pathname)) {
-      return c.json(
-        { error: 'Forbidden', message: 'Model proxy token is restricted to model APIs' },
-        403
-      );
-    }
     const modelProxyIdentity = await verifyModelProxyAuthToken(
       bearerToken,
       c.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY
