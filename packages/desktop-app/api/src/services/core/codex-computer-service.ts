@@ -6,6 +6,7 @@ import * as os from 'os';
 import { PathManager } from '../../utils/path-manager';
 import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import type { NativeRecord } from './browser/codex-browser-extension-service';
+import { prepareCodexBrowserAuthRelay } from './browser/codex-browser-auth-relay';
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type Runtime = {
@@ -211,16 +212,48 @@ export class CodexComputerService {
     const sessionPath = path.join(PathManager.getUserDataPath(), 'agents', agentId, 'sessions', sessionId);
     const home = path.join(sessionPath, this.browserOnly ? '.codex-browser' : '.codex-computer');
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+    // Browser authentication must not make desktop app control depend on a
+    // particular browser bundle version or on the model proxy being available.
+    let relayBaseUrl: string | undefined;
+    if (this.browserOnly) {
+      const managed = process.env.AGLIT_MANAGED_DEVICE === '1';
+      const deviceId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim();
+      if (managed && !deviceId) throw new Error('Native browser relay requires the managed device identity.');
+      const { resolveHealthyLocalCodexSignedProxy } = await import('../provider/provider-request-handler');
+      relayBaseUrl = await resolveHealthyLocalCodexSignedProxy({ expectedDeviceId: deviceId }) ?? undefined;
+      if (!relayBaseUrl && (managed || process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim())) {
+        throw new Error('Native browser device authentication is unavailable; verify the managed signed proxy.');
+      }
+    }
+    if (relayBaseUrl) {
+      const plugins = path.join(home, '.tmp/plugins');
+      try {
+        if (fs.lstatSync(plugins).isSymbolicLink()) {
+          const expected = path.resolve(source, '.tmp/plugins');
+          if (path.resolve(path.dirname(plugins), fs.readlinkSync(plugins)) !== expected) {
+            throw new Error('Unexpected native plugin cache link.');
+          }
+          // Remove only the link created by this service, never its target.
+          fs.unlinkSync(plugins);
+        }
+      } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+      fs.mkdirSync(plugins, { recursive: true, mode: 0o700 });
+    }
     for (const relative of ['.tmp/plugins', '.tmp/bundled-marketplaces/openai-bundled',
       'plugins/cache/openai-bundled/computer-use', 'plugins/cache/openai-bundled/unified-computer-use']) {
+      if (relayBaseUrl && relative === '.tmp/plugins') continue;
       const from = path.join(source, relative), to = path.join(home, relative);
       if (!fs.existsSync(from)) continue;
       fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
       if (!fs.existsSync(to)) fs.symlinkSync(from, to, 'dir');
     }
     const quoted = JSON.stringify(path.join(home, '.tmp', 'bundled-marketplaces', 'openai-bundled'));
+    const browserRelay = relayBaseUrl
+      ? prepareCodexBrowserAuthRelay({ source, home, affinityId: randomUUID(), proxyBaseUrl: relayBaseUrl })
+      : undefined;
+    const pluginConfig = browserRelay?.config ?? '[plugins."unified-computer-use@openai-bundled"]\nenabled=true\n';
     fs.writeFileSync(path.join(home, 'config.toml'),
-      `approval_policy="on-request"\nsandbox_mode="read-only"\n[marketplaces.openai-bundled]\nsource_type="local"\nsource=${quoted}\n[plugins."unified-computer-use@openai-bundled"]\nenabled=true\n`, { mode: 0o600 });
+      `approval_policy="on-request"\nsandbox_mode="read-only"\n[marketplaces.openai-bundled]\nsource_type="local"\nsource=${quoted}\n${pluginConfig}`, { mode: 0o600 });
     const cli = PathManager.getCodexCliPath();
     const args = /\.(c?js|mjs)$/.test(cli) ? [cli, 'app-server', '--stdio'] : ['app-server', '--stdio'];
     const command = resolveCodexNativeCommand(/\.(c?js|mjs)$/.test(cli)
@@ -248,6 +281,15 @@ export class CodexComputerService {
       await this.request(runtime, 'initialize', { clientInfo: { name: 'aglit_codex_computer', version: '1' },
         capabilities: { experimentalApi: true, mcpServerOpenaiFormElicitation: true } });
       this.send(runtime, { method: 'initialized', params: {} });
+      if (browserRelay) {
+        // Native installation materializes this owned plugin into this isolated
+        // CODEX_HOME. Marketplace configuration alone does not load MCP tools.
+        const installed = await this.request(runtime, 'plugin/install', {
+          marketplacePath: browserRelay.marketplacePath, pluginName: 'unified-computer-use' });
+        if (!Array.isArray(installed.appsNeedingAuth) || installed.appsNeedingAuth.length !== 0) {
+          throw new Error('Native browser adapter unexpectedly requires additional app authentication.');
+        }
+      }
       const scopePath = path.join(home, 'aglit-native-scope.json');
       const priorScopePath = path.join(home, 'aglit-native-thread.json');
       const storedPath = fs.existsSync(scopePath) ? scopePath : priorScopePath;
@@ -308,7 +350,7 @@ export class CodexComputerService {
       };
       signal?.addEventListener('abort', cancel, { once: true });
       try {
-        captureConsent = watchManagedCaptureConsent();
+        if (!runtime.browserOnly) captureConsent = watchManagedCaptureConsent();
         const result = await this.request(runtime, 'mcpServer/tool/call', {
           threadId: runtime.threadId, server: 'cua_repl', tool: 'js', arguments: { code, title },
           _meta: { 'x-codex-turn-metadata': JSON.stringify({ session_id: runtime.nativeSessionId, turn_id: runtime.nativeTurnId }) },
