@@ -1,5 +1,4 @@
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
-import { unwrapRemoteResponse } from '@aglit-ai/crypto/remote-channel-binding';
 import { verifyRemoteBootstrapIdentity } from './verified-device-identity';
 import type { RemoteRequestProofContext } from '@aglit-ai/crypto/request-signing';
 /* eslint-disable max-lines */
@@ -286,7 +285,6 @@ import {
   REMOTE_SESSION_TOKEN_STORAGE_KEY,
   REMOTE_API_PREFIX,
   getRemoteUserAuthHeaders,
-  setDesktopDirectUrl,
   setPublicChatAuthSessionId,
   setPublicChatSessionOwnerToken,
   setRemoteSessionId,
@@ -1155,9 +1153,7 @@ const buildUrlForContext = (
 const parseResponsePayload = async (
   response: Response,
   publicAuthSessionId: string | null,
-  remoteSessionAesKeyBase64?: string | null,
-  requireEncryptedResponse = false,
-  expectedRequestNonce?: string
+  remoteSessionAesKeyBase64?: string | null
 ): Promise<any> => {
   // The response belongs to the credential snapshot captured for this request.
   // A concurrent session repair must not make another session's key acceptable.
@@ -1166,15 +1162,6 @@ const parseResponsePayload = async (
 
   const contentType = response.headers.get('content-type') ?? '';
   const rawText = await response.text();
-  if (requireEncryptedResponse && response.ok) {
-    let envelope: unknown;
-    try {
-      envelope = JSON.parse(rawText);
-    } catch {
-      throw Object.assign(new Error('Unencrypted remote response refused'), { code: 'unencrypted_remote_response' });
-    }
-    if (!isEncryptedEnvelope(envelope)) throw Object.assign(new Error('Unencrypted remote response refused'), { code: 'unencrypted_remote_response' });
-  }
   const trimmedText = rawText.trim();
   const shouldParseJson =
     contentType.includes('application/json') ||
@@ -1203,9 +1190,7 @@ const parseResponsePayload = async (
   if (isEncryptedEnvelope(parsed)) {
     try {
       const decrypted = await decryptRemoteEnvelope(parsed as EncryptedPayloadEnvelope);
-      return requireEncryptedResponse
-        ? unwrapRemoteResponse(decrypted, expectedRequestNonce ?? '', response.status)
-        : decrypted;
+      return decrypted;
     } catch (decryptError) {
       if (publicAuthSessionId && isSymmetricEncryptedPayload(parsed)) {
         try {
@@ -2224,10 +2209,6 @@ const makeRequest = async <T>(
   ) {
     throw Object.assign(new Error('Unencrypted remote response refused'), { code: 'unencrypted_remote_response' });
   }
-  const proxiedOrigin = response.headers.get('x-aglit-proxied-origin');
-  if (proxiedOrigin) {
-    setDesktopDirectUrl(proxiedOrigin);
-  }
 
   if (
     response.status === 401 &&
@@ -2257,13 +2238,14 @@ const makeRequest = async <T>(
 
   let parsedBody: any;
   try {
-    parsedBody = await parseResponsePayload(
-      response,
-      requestPublicAuthSessionId,
-      remoteSessionAesKeyBase64,
-      isRemoteSessionContext && !isPublicAuthPath(path),
-      headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce']
-    );
+    parsedBody = isRemoteSessionContext && !isPublicAuthPath(path)
+      ? await (await decodeRemoteHttpResponse(response, {
+          requestNonce: headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce'] ?? '',
+          binaryRepresentation: 'json',
+          isEnvelope: isEncryptedEnvelope,
+          decrypt: envelope => decryptPayloadWithAesKeyBase64(envelope, remoteSessionAesKeyBase64),
+        })).json()
+      : await parseResponsePayload(response, requestPublicAuthSessionId, remoteSessionAesKeyBase64);
   } catch (parseError) {
     const parseErrorCode =
       parseError && typeof parseError === 'object' && 'code' in parseError
@@ -2766,10 +2748,6 @@ const makeRawRequest = async (
     }
   }
 
-  const proxiedOrigin = response.headers.get('x-aglit-proxied-origin');
-  if (proxiedOrigin) {
-    setDesktopDirectUrl(proxiedOrigin);
-  }
 
   if (response.ok && isRemoteSessionContext) {
     clearRemoteTunnelFailureCooldown(path, body);
@@ -2778,13 +2756,11 @@ const makeRawRequest = async (
   if (!response.ok && isRemoteSessionContext) {
     let parsedBody: any = null;
     try {
-      parsedBody = await parseResponsePayload(
-        response.clone(),
-        null,
-        responseKeySnapshot,
-        !isPublicAuthPath(path),
-        headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce']
-      );
+      parsedBody = await (await decodeRemoteHttpResponse(response.clone(), {
+        requestNonce: headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce'] ?? '',
+        binaryRepresentation: 'json', isEnvelope: isEncryptedEnvelope,
+        decrypt: envelope => decryptPayloadWithAesKeyBase64(envelope, responseKeySnapshot),
+      })).json();
     } catch {
       parsedBody = null;
     }

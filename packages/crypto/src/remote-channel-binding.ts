@@ -61,7 +61,7 @@ export function createRemoteFrameDecoder(binding: RemoteFrameBinding) {
       closed = frame.done;
       return frame.done ? { done: true } : { done: false, payload: frame.payload };
     },
-    assertComplete(): void { if (failed || !closed) fail(); },
+    assertComplete(): void { if (failed || !closed) { failed = true; fail(); } },
   };
 }
 
@@ -96,7 +96,7 @@ export function createAuthenticatedRemoteChannel<Envelope>(options: {
   const incoming = options.role === 'initiator' ? 'response' : 'request';
   const encoder = createRemoteFrameEncoder({ ...options, direction: outgoing });
   const decoder = createRemoteFrameDecoder({ ...options, direction: incoming });
-  const cryptoProvider = options.crypto;
+  const { encrypt, decrypt } = options.crypto;
   let failed = false;
   let sending = Promise.resolve();
   let receiving = Promise.resolve();
@@ -112,9 +112,12 @@ export function createAuthenticatedRemoteChannel<Envelope>(options: {
     return pending;
   };
   return {
-    seal: (payload: unknown) => serialize('send', async () => cryptoProvider.encrypt(encoder.encode(payload))),
-    closeSend: () => serialize('send', async () => cryptoProvider.encrypt(encoder.close())),
-    open: (envelope: Envelope) => serialize('receive', async () => decoder.accept(await cryptoProvider.decrypt(envelope))),
-    assertReceiveComplete(): void { if (failed) fail(); decoder.assertComplete(); },
+    seal: (payload: unknown) => serialize('send', async () => encrypt(encoder.encode(payload))),
+    closeSend: () => serialize('send', async () => encrypt(encoder.close())),
+    open: (envelope: Envelope) => serialize('receive', async () => decoder.accept(await decrypt(envelope))),
+    assertReceiveComplete(): void {
+      if (failed) fail();
+      try { decoder.assertComplete(); } catch (error) { failed = true; throw error; }
+    },
   };
 }

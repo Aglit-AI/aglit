@@ -724,10 +724,10 @@ class ApiClient {
           }
 
           if (jsonPayload !== undefined) {
-            const isEncryptedPayload =
+            const isEncryptedPayload = !isRemoteSessionMode && (
               isEncryptedResponse ||
               runtimeAPI.isSecurityEncryptedEnvelope(jsonPayload) ||
-              isSymmetricEncryptedPayload(jsonPayload);
+              isSymmetricEncryptedPayload(jsonPayload));
             parsedBody = isEncryptedPayload
               ? await this.parseEncryptedResponseBody(jsonPayload, useSymmetricRemoteCrypto)
               : jsonPayload;
