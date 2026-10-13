@@ -4155,6 +4155,10 @@ components:
       type: object
       required: [streamId, appId, appName, windowId, windowName, timestamp, sessionId, agentId]
       properties:
+        captureTransport:
+          type: string
+          enum: [native-screenshot-frames]
+          description: Native image-frame delivery. Do not request legacy WebRTC or route input using its tab/app identifiers.
         streamId:
           type: string
         registeredDeviceId:
