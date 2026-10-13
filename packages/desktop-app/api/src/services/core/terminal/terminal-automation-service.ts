@@ -1166,6 +1166,8 @@ export class TerminalService {
       options.allowedWriteDirectories = restrict(admission.settings.allowedWriteDirectories, options.allowedWriteDirectories);
       options.allowedCommands = restrict(admission.settings.allowedCommands, options.allowedCommands);
       options.executionMode = admission.settings.executionMode;
+      options.enableNetworking = admission.settings.enableNetworking;
+      options.networkAccess = admission.settings.networkAccess;
       options.profileId = admission.profileId;
     }
     const { executionMode: requestedExecutionMode, profileId } = options;
@@ -1181,7 +1183,7 @@ export class TerminalService {
     const hasWriteRestrictions = this.hasDirectoryRestrictions(options.allowedWriteDirectories);
 
     let executionMode: 'container' | 'unrestricted' = requestedExecutionMode ?? 'unrestricted';
-    if (hasCommandRestrictions || hasReadRestrictions || hasWriteRestrictions) {
+    if (hasCommandRestrictions || hasReadRestrictions || hasWriteRestrictions || options.networkAccess === 'proxy') {
       if (executionMode !== 'container') {
         console.log(
           '🔒 [TerminalService] Forcing container execution mode due to restricted commands or directories'
@@ -1746,9 +1748,8 @@ export class TerminalService {
           );
         }
       } else {
-        // Use raw execution for headless mode
-        // Timeout after 5s but don't kill the process - let it continue running
-        execResult = await this.executeSandboxedCommand(command, session, options, 5000);
+        // Preserve bounded caller timeouts for authenticated custom-tool commands.
+        execResult = await this.executeSandboxedCommand(command, session, options, options.timeoutMs === undefined ? 5000 : this.resolveTimeoutMs(options.timeoutMs));
       }
 
       const duration = Date.now() - startTime;
@@ -1905,119 +1906,6 @@ export class TerminalService {
     }
   }
 
-  /**
-   * Compatibility execute command method (maintains backward compatibility)
-   */
-  async executeCommand(
-    command: string,
-    options: TerminalSecurityOptions = {}
-  ): Promise<TerminalExecutionResult> {
-    const timeoutMs = this.resolveTimeoutMs(options.timeoutMs);
-
-    const resolvedWorkingDirectory = options.workingDirectory
-      ? this.normalizePath(options.workingDirectory)
-      : process.cwd();
-
-    const pseudoSessionId = this.generateTerminalId();
-
-    const directoryAllowLists = this.resolveDirectoryAllowLists(
-      pseudoSessionId,
-      resolvedWorkingDirectory,
-      options.allowedReadDirectories,
-      options.allowedWriteDirectories
-    );
-
-    const allowedCommands =
-      options.allowedCommands && options.allowedCommands.length
-        ? Array.from(new Set(options.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
-        : undefined;
-
-    const pseudoSession: TerminalSession = {
-      sessionId: pseudoSessionId,
-      windowId: pseudoSessionId,
-      workingDirectory: resolvedWorkingDirectory,
-      executionMode: 'unrestricted',
-      privacyMode: options.privacyMode ?? 'standard',
-      commandHistory: [],
-      eventHistory: [],
-      environmentVariables: {
-        ...process.env,
-        ...(options.environmentVariables || {}),
-        HOME: resolvedWorkingDirectory,
-        PWD: resolvedWorkingDirectory,
-        AGLIT_ALLOWED_READ_DIRECTORIES: directoryAllowLists.read.join(path.delimiter),
-        AGLIT_ALLOWED_WRITE_DIRECTORIES: directoryAllowLists.write.join(path.delimiter),
-        AGLIT_ALLOWED_COMMANDS: allowedCommands?.join(',') || '',
-      },
-      agentId: undefined,
-      createdAt: new Date(),
-      lastActivity: new Date(),
-      isActive: true,
-      shell: this.getDefaultShell(),
-      headless: true,
-      allowedReadDirectories: directoryAllowLists.read,
-      allowedWriteDirectories: directoryAllowLists.write,
-      allowedCommands,
-      sandboxProfilePath: undefined,
-      ptyBacklog: '',
-      rawPtyBacklog: '',
-      pendingOperations: 0,
-      backlogPersistTimer: null,
-      backlogDirty: false,
-      activeCommandEntryId: undefined,
-      activeCommandStarted: false,
-      activeCommandCreatedAt: undefined,
-      streamParser: new TerminalStreamParser(),
-      lastDeliveredEventIndex: 0,
-      lastDeliveredCommandIndex: 0,
-      lastViewTimestamp: undefined,
-      terminalSequence: 0,
-    };
-
-    this.ensureWorkingDirectoryAllowed(pseudoSession);
-    this.validateCommandPaths(command, pseudoSession);
-    this.assertCommandResourceSafe(command);
-
-    const commandSecurityOptions: TerminalSecurityOptions = {
-      allowedCommands: allowedCommands,
-    };
-
-    if (!this.isCommandAllowed(command, commandSecurityOptions)) {
-      throw new Error(`Command not allowed: ${command}`);
-    }
-
-    options.allowedReadDirectories = directoryAllowLists.read;
-    options.allowedWriteDirectories = directoryAllowLists.write;
-    options.allowedCommands = allowedCommands;
-
-    try {
-      const executionMode = options.executionMode === 'unrestricted' ? 'unrestricted' : 'container';
-
-      if (executionMode === 'unrestricted') {
-        const basicExecutionOptions: TerminalSecurityOptions = {
-          ...options,
-          workingDirectory: resolvedWorkingDirectory,
-          environmentVariables: pseudoSession.environmentVariables,
-        };
-
-        return await this.executeBasic(command, {
-          ...basicExecutionOptions,
-          timeoutMs,
-        });
-      }
-
-      return await this.executeSandboxedCommand(command, pseudoSession, options, timeoutMs);
-    } finally {
-      if (pseudoSession.sandboxProfilePath) {
-        try {
-          await fs.unlink(pseudoSession.sandboxProfilePath);
-        } catch (error) {
-          console.warn(`⚠️ [TerminalService] Failed to remove temporary sandbox profile:`, error);
-        }
-      }
-    }
-  }
-
   /** Resolve native privileges from the current authoritative assignment. */
   /** Backend-only entrypoint. context must be the registry's authenticated scope;
    * no HTTP route may construct one from body/query IDs or call this issuer. */
@@ -2078,7 +1966,8 @@ export class TerminalService {
     if (!settings || settings.executionMode !== 'unrestricted' ||
         !settings.allowedReadDirectories?.includes('*') || !settings.allowedWriteDirectories?.includes('*') ||
         !settings.allowedCommands?.includes('*') || !session.allowedReadDirectories?.includes('*') ||
-        !session.allowedWriteDirectories?.includes('*') || !session.allowedCommands?.includes('*')) return undefined;
+        !session.allowedWriteDirectories?.includes('*') || !session.allowedCommands?.includes('*') ||
+        settings.enableNetworking === false || settings.networkAccess === 'none' || settings.networkAccess === 'proxy') return undefined;
     return issueNativeUnrestrictedProfileGrant(settings);
   }
 
@@ -2127,29 +2016,21 @@ export class TerminalService {
     if (!directories?.includes('*')) throw new Error('Native host terminal cannot enforce this bounded read profile. Use its managed container boundary.');
   }
 
+  private nativeNetworkAccess(session: TerminalSession): boolean {
+    const admission = this.getRegistryAdmission(session.nativeRegistryAdmission, session.agentId, session.sessionId);
+    if (!admission) throw new Error('Native network policy requires current registry admission');
+    if (admission.settings.networkAccess === 'proxy') throw new Error('Proxy-only networking requires the managed container boundary');
+    return admission.settings.enableNetworking !== false && admission.settings.networkAccess !== 'none';
+  }
+
   private nativeWritableRoots(directories: string[] | undefined): string[] {
     return (directories || []).map(directory => directory === '*' ? path.parse(process.cwd()).root : this.normalizePath(directory));
   }
 
-  private async executeBasic(command: string, options: TerminalSecurityOptions): Promise<TerminalExecutionResult> {
-    this.assertNativeHostReadScope(options.allowedReadDirectories);
-    const started = Date.now();
-    const shell = this.getDefaultShell();
-    const result = await getCodexNativeIoService().exec([shell, ...this.getShellExecArgs(command, shell)], {
-      cwd: options.workingDirectory || process.cwd(),
-      env: this.applyWindowsShellEnvironment({ ...options.environmentVariables }),
-      writableRoots: this.nativeWritableRoots(options.allowedWriteDirectories),
-      timeoutMs: this.resolveTimeoutMs(options.timeoutMs),
-      abortSignal: options.abortSignal,
-      networkAccess: true,
-    });
-    return { output: result.stdout, error: result.stderr || undefined, exitCode: result.exitCode, duration: Date.now() - started, outputTruncated: result.outputTruncated, outputDeliveryFailed: result.outputDeliveryFailed, evidenceComplete: !result.outputTruncated && !result.outputDeliveryFailed };
-  }
-
   private async executeWithStreaming(command: string, session: TerminalSession, timeoutMs: number,
     env: NodeJS.ProcessEnv, abortSignal?: AbortSignal): Promise<TerminalExecutionResult> {
-    this.assertNativeHostReadScope(session.allowedReadDirectories, session);
     await this.revalidateNativePolicyGrant(session);
+    this.assertNativeHostReadScope(session.allowedReadDirectories, session);
     const started = Date.now();
     const shell = session.shell || this.getDefaultShell();
     const deliveryFailures = session.streamDeliveryFailures || 0;
@@ -2157,7 +2038,7 @@ export class TerminalService {
       cwd: session.workingDirectory,
       env: this.applyWindowsShellEnvironment({ ...env }),
       writableRoots: this.nativeWritableRoots(session.allowedWriteDirectories),
-      timeoutMs, abortSignal, networkAccess: true,
+      timeoutMs, abortSignal, networkAccess: this.nativeNetworkAccess(session),
       policyGrant: session.nativePolicyGrant,
       onOutput: text => this.emitVirtualTerminalChunk(session, text),
     });
@@ -3200,7 +3081,7 @@ This README is generated once per session and provides guidance for analyzing te
           cwd: session.workingDirectory,
           env: bootstrap ? { ...env, ...bootstrap.envOverrides } : env,
           writableRoots: this.nativeWritableRoots(session.allowedWriteDirectories),
-          networkAccess: true,
+          networkAccess: this.nativeNetworkAccess(session),
           policyGrant: session.nativePolicyGrant,
         });
         console.log('⏱️ [TerminalService] pty spawn complete', {

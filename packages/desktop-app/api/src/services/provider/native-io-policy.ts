@@ -6,11 +6,13 @@ const issuedGrants = new WeakMap<object, { purpose: 'terminal' | 'patch'; expire
 
 export function issueNativeUnrestrictedProfileGrant(profile: {
   executionMode?: string;
+  enableNetworking?: boolean;
+  networkAccess?: string;
   allowedReadDirectories?: string[];
   allowedWriteDirectories?: string[];
   allowedCommands?: string[];
 }): NativeIoPolicyGrant {
-  if (profile.executionMode !== 'unrestricted' || !profile.allowedReadDirectories?.includes('*') ||
+  if (profile.enableNetworking === false || profile.networkAccess === 'none' || profile.networkAccess === 'proxy' || profile.executionMode !== 'unrestricted' || !profile.allowedReadDirectories?.includes('*') ||
       !profile.allowedWriteDirectories?.includes('*') || !profile.allowedCommands?.includes('*')) {
     throw new Error('Native unrestricted execution requires an explicit backend profile grant');
   }
