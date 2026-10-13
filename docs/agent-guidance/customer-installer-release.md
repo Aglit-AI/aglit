@@ -3,6 +3,12 @@
 ### End-to-end acceptance held — October 13, 2026
 
 Current candidate source is `be45b0f24e08523feeebc91725152146775c4579`.
+Its signed app passed deep strict codesign verification with clean matching
+compiled/entry source metadata (build ID `e5ac04d8e51b`). Apple submission
+`8e1ca8fa-45a8-4492-a98b-1db4c7e2a854`, created October 13 at 10:01:56 UTC,
+remains In Progress. Once only the exact owned notarytool wait remained, the
+supported heavy-build release signal was requested for owner PID 47444. The
+submission and all other owners were preserved; no process was killed.
 The isolated trusted Agle checkout is `customer-native-e2e-20261013`. Production
 API and UI compilation passed; Electron bundling passed with the documented
 `AGLIT_SKIP_ELECTRON_TYPE_CHECK=1` flag. An initial typo in that flag triggered the
