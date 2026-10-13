@@ -29,7 +29,7 @@ $defs:
     additionalProperties: false
   P1FileSearchContentInput:
     type: object
-    description: Fast content search backed by ripgrep line search.
+    description: Bounded content search using ripgrep through the native Codex runtime in the authorized read scope.
     properties:
       action:
         type: string
