@@ -9,8 +9,8 @@ import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import {
   getRemoteDeviceId,
   getRemoteSessionClientId,
-  isRemoteUserChat,
 } from '../config/api';
+import { fetchRemoteAuthenticatedAccountEmail } from '../utils/remoteAuthenticatedAccount';
 import { authenticateRemoteSurface, checkRemoteSurfaceAuth } from '../utils/remoteSurfaceAuthApi';
 
 interface TwoFactorChallengePayload {
@@ -156,20 +156,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
       try {
         const headers: Record<string, string> = {};
 
-        if (isRemoteUserChat()) {
-          try {
-            const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
-            if (signingHeaders) {
-              headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-              headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
-            }
-          } catch (signingError) {
-            console.warn(
-              '[RemoteTwoFactor] Failed to sign session validation request:',
-              signingError
-            );
-          }
-        }
+        await fetchRemoteAuthenticatedAccountEmail();
 
         const deviceId = getRemoteDeviceId();
         const { ok, payload } = await checkRemoteSurfaceAuth({
@@ -179,13 +166,19 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
 
         const payloadSessionToken = authPayloadString(payload?.sessionToken);
         const payloadSessionId = authPayloadString(payload?.sessionId);
-        if (ok && payload?.authenticated && payloadSessionToken && payloadSessionId) {
+        const [encryptionKeyInfo, signingReady] = await Promise.all([
+          runtimeAPI.getSecurityEncryptionKeyInfo().catch(() => null),
+          runtimeAPI.hasSecuritySigningKey().catch(() => false),
+        ]);
+        const hasClientKeys = Boolean(encryptionKeyInfo?.publicKeyBase64 && signingReady);
+        if (ok && payload?.authenticated && payloadSessionToken && payloadSessionId && hasClientKeys) {
           // Only a complete runtime session can finish 2FA. Public host/account
           // authentication alone intentionally carries no runtime credentials.
-          setIsComplete(true);
-          void runtimeAPI.applySecurityBootstrapPayload(payload, {
+          await runtimeAPI.applySecurityBootstrapPayload(payload, {
             logPrefix: '[RemoteTwoFactor]',
           });
+          await runtimeAPI.waitForSecurityCredentialUpdate();
+          setIsComplete(true);
           if (onComplete) {
             onComplete({
               sessionToken: payloadSessionToken,
@@ -203,7 +196,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
         }
 
         let challengePayload = payload;
-        if (ok && payload?.authenticated && (!payloadSessionToken || !payloadSessionId)) {
+        if (ok && payload?.authenticated && (!payloadSessionToken || !payloadSessionId || !hasClientKeys)) {
           // The public account is valid but this browser still needs a device-bound
           // runtime session. Bind its current keys once to obtain the real challenge;
           // do not bounce back to the parent with empty session values.

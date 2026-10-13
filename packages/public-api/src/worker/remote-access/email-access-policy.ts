@@ -7,13 +7,15 @@ export const trimOptionalString = (value: unknown): string | null => {
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
 };
-export const hasRuntimeAuthBootstrapMaterial = (payload: Record<string, unknown>): boolean =>
+export const hasRuntimeAuthBootstrapMaterial = (
+  payload: Record<string, unknown>,
+  suppliedSession?: { sessionToken?: string | null; authenticatedEmail?: string | null }
+): boolean =>
   Boolean(
-    (trimOptionalString(payload.sessionToken) &&
+    ((trimOptionalString(payload.sessionToken) ?? trimOptionalString(suppliedSession?.sessionToken)) &&
       (trimOptionalString(payload.remoteSessionId) ?? trimOptionalString(payload.sessionId)) &&
-      trimOptionalString(payload.authenticatedEmail) &&
-      trimOptionalString(payload.serverEncryptionPublicKey)) ||
-    payload.requiresTwoFactor === true
+      (trimOptionalString(payload.authenticatedEmail) ?? trimOptionalString(suppliedSession?.authenticatedEmail)) &&
+      trimOptionalString(payload.serverEncryptionPublicKey))
   );
 export const maskEmailForLog = (value: unknown): string | null => {
   const normalized = trimOptionalString(value)?.toLowerCase();

@@ -9,13 +9,14 @@ import type { NativeRecord } from './browser/codex-browser-extension-service';
 import { prepareCodexBrowserAuthRelay } from './browser/codex-browser-auth-relay';
 import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession } from './browser/customer-native-browser-client';
 import { resolveCustomerGuestNativePluginAssets } from './browser/customer-native-plugin-assets';
+import { prepareCodexSkyDiagnostics } from './desktop/codex-sky-diagnostics';
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type Runtime = {
   child: ChildProcessWithoutNullStreams; threadId: string; nativeSessionId: string; nextId: number;
   pending: Map<number, Pending>; buffer: string; queue: Promise<unknown>;
   activeTurn?: string; lastTurn?: string; idle?: NodeJS.Timeout; closed: boolean; browserOnly: boolean; queued: number;
-  nativeTurnId: string; browserAuthDeadline?: number;
+  nativeTurnId: string; browserAuthDeadline?: number; diagnosticEvents?: number;
   customerBrowser?: { assertLive(): Promise<void>; cancellation: AbortController };
   deniedRequest?: { method: string; connector?: string; tool?: string };
 };
@@ -136,6 +137,12 @@ export class CodexComputerService {
     return `${agentId}/${sessionId}`;
   }
 
+  private diagnostic(runtime: Runtime, stage: string, fields: Record<string, boolean | string>): void {
+    if (process.env.AGLIT_NATIVE_CONTROL_DIAGNOSTICS !== '1' || (runtime.diagnosticEvents ?? 0) >= 32) return;
+    runtime.diagnosticEvents = (runtime.diagnosticEvents ?? 0) + 1;
+    console.warn('[NativeControlDiagnostic]', { stage, ...fields });
+  }
+
   private send(runtime: Runtime, message: unknown): void {
     if (runtime.closed) throw new Error('Native computer runtime closed.');
     runtime.child.stdin.write(JSON.stringify(message) + '\n');
@@ -147,7 +154,11 @@ export class CodexComputerService {
       const timer = setTimeout(() => {
         runtime.pending.delete(id);
         this.terminate(runtime);
-        reject(new Error('Native computer request timed out; execution was not retried.'));
+        this.diagnostic(runtime, 'timeout', { requestMethod: method,
+          deniedRequestPresent: Boolean(runtime.deniedRequest) });
+        reject(new Error(runtime.deniedRequest
+          ? 'Native computer request timed out after a native request was denied; execution was not retried.'
+          : 'Native computer request timed out; execution was not retried.'));
       }, 35_000);
       runtime.pending.set(id, { resolve, reject, timer });
       try { this.send(runtime, { id, method, params }); }
@@ -173,6 +184,18 @@ export class CodexComputerService {
         params.serverName === 'cua_repl' && params.mode === 'form' &&
         params.threadId === runtime.threadId && runtime.activeTurn &&
         turn?.session_id === runtime.nativeSessionId && turn?.turn_id === runtime.activeTurn && access;
+      this.diagnostic(runtime, 'elicitation', {
+        expectedMethod: message.method === 'mcpServer/elicitation/request',
+        expectedServer: params.serverName === 'cua_repl', formMode: params.mode === 'form',
+        threadMatches: params.threadId === runtime.threadId,
+        activeTurnPresent: Boolean(runtime.activeTurn),
+        sessionMatches: turn?.session_id === runtime.nativeSessionId,
+        turnMatches: turn?.turn_id === runtime.activeTurn,
+        browserConnector: meta.connector_id === 'browser-use',
+        computerConnector: meta.connector_id === 'computer-use',
+        browserOriginTool: meta.tool_name === 'access_browser_origin',
+        computerAppStateTool: meta.tool_name === 'get_app_state', access, approved: Boolean(approved),
+      });
       if (!approved) runtime.deniedRequest = { method: String(message.method),
         connector: typeof meta.connector_id === 'string' ? meta.connector_id : undefined,
         tool: typeof meta.tool_name === 'string' ? meta.tool_name : undefined };
@@ -244,7 +267,8 @@ export class CodexComputerService {
       }
       }
     }
-    if (relayBaseUrl) {
+    const skyDiagnostics = !this.browserOnly && process.env.AGLIT_NATIVE_CONTROL_DIAGNOSTICS === '1';
+    if (relayBaseUrl || skyDiagnostics) {
       const plugins = path.join(home, '.tmp/plugins');
       try {
         if (fs.lstatSync(plugins).isSymbolicLink()) {
@@ -260,7 +284,7 @@ export class CodexComputerService {
     }
     for (const relative of ['.tmp/plugins', '.tmp/bundled-marketplaces/openai-bundled',
       'plugins/cache/openai-bundled/computer-use', 'plugins/cache/openai-bundled/unified-computer-use']) {
-      if (relayBaseUrl && relative === '.tmp/plugins') continue;
+      if ((relayBaseUrl || skyDiagnostics) && relative === '.tmp/plugins') continue;
       const from = path.join(source, relative), to = path.join(home, relative);
       if (!fs.existsSync(from)) continue;
       fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
@@ -272,7 +296,8 @@ export class CodexComputerService {
       ? prepareCodexBrowserAuthRelay({ source, home, affinityId, proxyBaseUrl: relayBaseUrl,
           ...(customerBrowser ? { customerHeaders: customerBrowser.headers(affinityId) } : {}) })
       : undefined;
-    const pluginConfig = browserRelay?.config ?? '[plugins."unified-computer-use@openai-bundled"]\nenabled=true\n';
+    const preparedPlugin = browserRelay ?? (skyDiagnostics ? prepareCodexSkyDiagnostics(source, home) : undefined);
+    const pluginConfig = preparedPlugin?.config ?? '[plugins."unified-computer-use@openai-bundled"]\nenabled=true\n';
     fs.writeFileSync(path.join(home, 'config.toml'),
       `approval_policy="on-request"\nsandbox_mode="read-only"\n[marketplaces.openai-bundled]\nsource_type="local"\nsource=${quoted}\n${pluginConfig}`, { mode: 0o600 });
     const cli = PathManager.getCodexCliPath();
@@ -286,7 +311,26 @@ export class CodexComputerService {
       buffer: '', queue: Promise.resolve(), closed: false, browserOnly: this.browserOnly, queued: 0,
       nativeTurnId: randomUUID(), ...(customerBrowser && customerCancellation
         ? { customerBrowser: { assertLive: customerBrowser.assertLive, cancellation: customerCancellation } } : {}) };
-    child.stderr.on('data', () => {}); // Do not log native configuration or page content.
+    child.stderr.on('data', data => {
+      // Never emit native configuration, page content, paths, request IDs or credentials.
+      if (process.env.AGLIT_NATIVE_CONTROL_DIAGNOSTICS !== '1') return;
+      const text = data.toString();
+      for (const match of text.matchAll(/\[NativeSkyStartupDiagnostic\]\s*(\{[^\r\n]*\})/g)) {
+        try {
+          const fields = JSON.parse(match[1]);
+          const keys = ['senderUnauthenticated', 'versionMismatch', 'pipeMissing', 'permissionDenied',
+            'pipeClosed', 'timedOut', 'bootstrapPortFailure', 'homeMatchesOsUser', 'nestedCausePresent'];
+          if (Object.keys(fields).length === keys.length && keys.every(key => typeof fields[key] === 'boolean')) {
+            this.diagnostic(runtime, 'native-sky-startup', fields);
+          }
+        } catch { /* Never forward unvalidated native stderr. */ }
+      }
+      const indicators = { sqliteError: /sqlite.*(?:error|failed)|(?:error|failed).*sqlite/i.test(text),
+        unauthorized: /401 Unauthorized/.test(text),
+        pluginStartupFailure: /(?:plugin|mcp).*(?:error|failed)/i.test(text) };
+      if (Object.values(indicators).some(Boolean)) this.diagnostic(runtime, 'stderr-indicators', indicators);
+    });
+
     child.on('error', () => this.terminate(runtime));
     child.on('exit', () => this.terminate(runtime));
     child.stdout.on('data', data => {
@@ -303,12 +347,12 @@ export class CodexComputerService {
       await this.request(runtime, 'initialize', { clientInfo: { name: 'aglit_codex_computer', version: '1' },
         capabilities: { experimentalApi: true, mcpServerOpenaiFormElicitation: true } });
       this.send(runtime, { method: 'initialized', params: {} });
-      if (browserRelay) {
-        runtime.browserAuthDeadline = Date.now() + 24 * 60 * 60_000 - 60_000;
+      if (preparedPlugin) {
+        if (browserRelay) runtime.browserAuthDeadline = Date.now() + 24 * 60 * 60_000 - 60_000;
         // Native installation materializes this owned plugin into this isolated
         // CODEX_HOME. Marketplace configuration alone does not load MCP tools.
         const installed = await this.request(runtime, 'plugin/install', {
-          marketplacePath: browserRelay.marketplacePath, pluginName: 'unified-computer-use' });
+          marketplacePath: preparedPlugin.marketplacePath, pluginName: 'unified-computer-use' });
         if (!Array.isArray(installed.appsNeedingAuth) || installed.appsNeedingAuth.length !== 0) {
           throw new Error('Native browser adapter unexpectedly requires additional app authentication.');
         }
@@ -424,6 +468,20 @@ export class CodexComputerService {
           threadId: runtime.threadId, server: 'cua_repl', tool: 'js', arguments: { code, title },
           _meta: { 'x-codex-turn-metadata': JSON.stringify({ session_id: runtime.nativeSessionId, turn_id: runtime.nativeTurnId }) },
         });
+        if (process.env.AGLIT_NATIVE_CONTROL_DIAGNOSTICS === '1') {
+          const meta = result?._meta;
+          this.diagnostic(runtime, 'native-sky-binding', {
+            decoratorLoaded: meta?.['aglit/nativeSkyDiagnosticsLoaded'] === true,
+            causeMetadataPresent: Boolean(meta?.['aglit/nativeSkyStartupDiagnostic']),
+          });
+          const fields = meta?.['aglit/nativeSkyStartupDiagnostic'];
+          const keys = ['senderUnauthenticated', 'versionMismatch', 'pipeMissing', 'permissionDenied',
+            'pipeClosed', 'timedOut', 'bootstrapPortFailure', 'homeMatchesOsUser', 'nestedCausePresent'];
+          if (fields && Object.keys(fields).length === keys.length &&
+              keys.every(key => typeof fields[key] === 'boolean')) {
+            this.diagnostic(runtime, 'native-sky-startup', fields);
+          }
+        }
         const consent = await captureConsent?.stop();
         if (consent) result._meta = { ...result._meta, managedNativeCaptureConsent: consent };
         if (runtime.deniedRequest) result._meta = { ...result._meta, nativeApprovalDenied: runtime.deniedRequest };
@@ -435,7 +493,9 @@ export class CodexComputerService {
         else {
           runtime.idle = setTimeout(() => {
             if (this.runtimes.get(key) === entry) void this.close(agentId, sessionId).catch(() => this.terminate(runtime));
-          }, 120_000);
+          // Allow normal reasoning/approval gaps without discarding documented
+          // persistent variables and forcing another expensive native startup.
+          }, 15 * 60_000);
           runtime.idle.unref();
         }
       }

@@ -743,23 +743,6 @@ const handleDeviceRemoteRouteAuthState = async (
     req.query?.resetChallenge === '1' ||
     sanitizeHeaderValue(req.headers?.['x-aglit-force-challenge-reset']) === '1';
 
-  if (!shouldResetChallenge && !existingToken) {
-    res.json({
-      authenticated: true,
-      authMode: 'email',
-      requiresApiKey: false,
-      requiresEmail: false,
-      ...(await buildRemoteResolvedContextPayload({
-        authenticatedEmail: trustedOAuthEmail,
-        deviceId: expectedDeviceId,
-        resolvedAgentId,
-        referenceAccess,
-      })),
-      aglitAccess: referenceAccess,
-    });
-    return true;
-  }
-
   if (!shouldResetChallenge && existingToken) {
     const tokenResult = await remoteSessionService.validateSessionToken({
       userEmail: trustedOAuthEmail,
@@ -818,7 +801,10 @@ const handleDeviceRemoteRouteAuthState = async (
   const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
   if (!twoFactorRequired) {
     res.json({
-      authenticated: true,
+      authenticated: false,
+      viewerAuthorized: true,
+      requiresKeyEnrollment: true,
+      reason: 'key_enrollment_required',
       authMode: 'email',
       requiresApiKey: false,
       requiresEmail: false,

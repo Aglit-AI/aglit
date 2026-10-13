@@ -179,7 +179,19 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
       const receiptPrefix = `aglit-native-capture:${randomUUID()}:`;
       const code = `{ const target = ${target}; let windowName = null; if (typeof target.screenshot === "function") { await nodeRepl.emitImage(await target.screenshot()); } else { const ax = await target.getAXState({emit:false, disableDiffing:true}); windowName = /^Window: "(.*)", App:/m.exec(ax)?.[1] ?? null; await target.getScreenshot(); } nodeRepl.write(${JSON.stringify(receiptPrefix)} + JSON.stringify({tabId: typeof target.id === "string" ? target.id : null, windowName})); }`;
       const first = await capture(code, 'Native target screenshot', context.abortSignal, args.action === 'start_stream', receiptPrefix);
-      if (first.isError || !first.structuredContent?.imageAssetUri) throw new Error('Native stream requires a verified original frame.');
+      if (first.isError) return first;
+      if (!first.structuredContent?.imageAssetUri) {
+        // Retain the native image/error in the failed audit receipt. A blank or
+        // unbound frame must not appear as a successful capture or live stream.
+        const diagnostics = first._meta?.evidenceDiagnostics;
+        return { ...first, isError: true,
+          content: [...(first.content ?? []), { type: 'text' as const, text:
+            Array.isArray(diagnostics) && diagnostics.length
+              ? diagnostics.filter((value: unknown) => typeof value === 'string').join(' ')
+              : 'Native capture did not produce a verified original frame.' }],
+          structuredContent: { ...first.structuredContent, success: false },
+          _meta: { ...first._meta, nativeCaptureUnverified: true } };
+      }
       if (args.action === 'capture') return first;
       stream.streamId = first.structuredContent.streamId; this.streams.set(key, stream);
       const cancelStream = () => { void stop(stream).catch(() => {}); };

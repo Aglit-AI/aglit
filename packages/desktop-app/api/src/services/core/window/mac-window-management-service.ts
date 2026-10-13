@@ -149,6 +149,29 @@ const frontApp = workspace.frontmostApplication;
 const frontPid = frontApp ? frontApp.processIdentifier : 0;
 const pidBundleCache = {};
 
+// LaunchServices can omit GUI applications from a headless managed runtime's
+// bootstrap namespace. Resolve the actual process executable's bundle instead
+// of treating a window title or owner label as an application identity.
+function bundleIdFromProcess(pid) {
+    try {
+        const task = $.NSTask.alloc.init;
+        const pipe = $.NSPipe.pipe;
+        task.launchPath = '/bin/ps';
+        task.arguments = ['-p', String(pid), '-o', 'comm='];
+        task.standardOutput = pipe;
+        task.standardError = $.NSFileHandle.fileHandleWithNullDevice;
+        task.launch;
+        const data = pipe.fileHandleForReading.readDataToEndOfFile;
+        task.waitUntilExit;
+        if (task.terminationStatus !== 0) return '';
+        const executable = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding)).trim();
+        const marker = executable.lastIndexOf('.app/Contents/MacOS/');
+        if (marker < 0 || executable.charAt(0) !== '/') return '';
+        const bundle = $.NSBundle.bundleWithPath(executable.slice(0, marker + 4));
+        return bundle && bundle.bundleIdentifier ? ObjC.unwrap(bundle.bundleIdentifier) : '';
+    } catch (e) { return ''; }
+}
+
 function getBundleId(pid) {
     const key = String(pid);
     if (pidBundleCache[key]) { return pidBundleCache[key]; }
@@ -157,6 +180,7 @@ function getBundleId(pid) {
     if (app && app.bundleIdentifier) {
         appId = ObjC.unwrap(app.bundleIdentifier);
     }
+    if (!appId) { appId = bundleIdFromProcess(pid); }
     pidBundleCache[key] = appId || '';
     return pidBundleCache[key];
 }

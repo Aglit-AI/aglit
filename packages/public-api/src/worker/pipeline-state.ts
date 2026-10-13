@@ -123,6 +123,16 @@ export class PipelineState {
         if (JSON.stringify((job as PipelineJob & { command: PipelineCommand }).command) !== JSON.stringify(command)) throw new Conflict('Idempotency key belongs to different inputs');
         return { job, created:false };
       }
+      if(command.action==='cancel'){
+        const target=this.read(command.targetJobId);
+        if(!target||target.state!=='queued'||target.updatedAt!==command.expectedUpdatedAt||target.workflowForDeploy)throw new Conflict('Refresh the exact queued command before cancelling');
+        const children=this.workflows(target);
+        if(children.some(child=>['running','dispatching','uncertain'].includes(child.state)))throw new Conflict('A workflow is active; preserve its execution');
+        target.state='cancelled';target.error='Queued command cancelled by '+actor;this.save(target);
+        for(const child of children){if(child.state==='queued'){child.state='cancelled';child.error='Parent queued deployment cancelled';this.save(child);}}
+        const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:[],createdAt:Date.now(),updatedAt:Date.now(),state:'succeeded'};
+        this.save(job);return {job,created:true};
+      }
       if(command.action==='reconcile'){
         if(this.active().length>=20)throw new Conflict('Command queue is full');
         const target=this.read(command.targetJobId);
@@ -138,9 +148,15 @@ export class PipelineState {
       }
       const teams = pipelineTargets();
       const ids = (channel: string) => teams.find(team => team.channel === channel)!.devices.map(device => device.deviceId);
-      let deviceIds = command.action === 'canary' ? ids('canary') : command.action === 'promote' ? ids('production') : teams.flatMap(team => team.devices.map(device => device.deviceId));
+      let deviceIds = command.action === 'canary' || command.action === 'build' ? ids('canary') : command.action === 'promote' ? ids('production') : teams.flatMap(team => team.devices.map(device => device.deviceId));
+      if(command.action==='build') {
+        const target=teams.find(team=>team.channel==='canary')!.devices.find(device=>device.deviceId===command.deviceId);
+        if(!target||command.platform!==undefined&&command.platform!==target.platform)throw new Conflict('Build target must match a registered Staging platform');
+        deviceIds=[target.deviceId];
+        if(!deviceIds.length)throw new Conflict('No configured devices for the selected build platform');
+      }
       if (command.action==='sanity' || command.action==='maintenance' || command.action==='inventory'&&command.channel) deviceIds = ids(command.channel!);
-      if (['canary','promote','sanity','maintenance'].includes(command.action) && 'deviceId' in command && command.deviceId !== undefined) {
+      if (['build','canary','promote','sanity','maintenance'].includes(command.action) && 'deviceId' in command && command.deviceId !== undefined) {
         if (!deviceIds.includes(command.deviceId)) throw new Conflict('Device is outside the selected pipeline stage');
         deviceIds = [command.deviceId];
       }
@@ -150,9 +166,15 @@ export class PipelineState {
         const release = this.read(command.releaseId);
         if (!release || release.action !== 'build' || release.state !== 'succeeded' || !release.build?.receiptDigest) throw new Conflict('A successful candidate build is required');
         sha = release.sha;
+        const platforms=Object.keys(release.build.modes);
+        if(!platforms.length||platforms.some(p=>!['mac','win'].includes(p)))throw new Conflict('Candidate has no supported native platform');
+        const compatible=(id:string)=>teams.flatMap(team=>team.devices).some(device=>device.deviceId===id&&platforms.includes(device.platform));
+        if(command.deviceId&&!compatible(command.deviceId))throw new Conflict('Candidate does not contain this device platform');
+        deviceIds=deviceIds.filter(compatible);
+        if(!deviceIds.length)throw new Conflict('Candidate has no devices in this environment');
         if (command.action === 'promote') {
           const history=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs ORDER BY created_at DESC LIMIT 100')].map(r=>JSON.parse(r.data) as PipelineJob);
-          for(const id of ids('canary')){
+          for(const id of ids('canary').filter(compatible)){
             const canary=history.find(j=>j.action==='canary'&&j.deviceIds.includes(id));
             const result=canary?.results?.[id];
             if(!canary||canary.releaseId!==release.id||canary.state!=='succeeded'||!result||!result.generations.some(g=>g.id===result.activeGenerationId&&g.live&&g.gitCommit===sha))throw new Conflict('Verified Squad canary required for every device before Demo promotion');
@@ -223,18 +245,28 @@ export class PipelineState {
       }
       if(operation==='control'){
         const control=parseControl(body);
-        if(control.action==='bypass-workflow'||control.action==='retry-workflow')return this.ctx.storage.transactionSync(()=>{
+        if(control.action==='bypass-workflow'||control.action==='retry-workflow'||control.action==='bypass-capacity')return this.ctx.storage.transactionSync(()=>{
           const prior=[...this.ctx.storage.sql.exec<{inputs:string;actor:string;result:string}>('SELECT inputs,actor,result FROM workflow_decisions WHERE request_id = ?',control.requestId)][0];
           if(prior){if(prior.actor!==actor||prior.inputs!==JSON.stringify(control))throw new Conflict('Workflow decision key belongs to different inputs or operator');return Response.json(JSON.parse(prior.result));}
           const job=this.read(control.deploymentId),step=this.read(control.workflowId),policy=this.policies.read('desktop',control.channel);
-          if(!job||job.state!=='queued'||job.action!==(control.channel==='canary'?'canary':'promote')||job.workflowPolicyRevision!==control.expectedRevision||policy.revision!==control.expectedRevision||!step||step.workflowForDeploy!==job.id||!this.workflows(job).some(s=>s.id===step.id)||!(step.state==='failed'||Object.values(step.maintenanceCompletion??{}).some(c=>c.state==='failed')))throw new Conflict('Refresh the exact failed workflow before bypassing');
+          if(!job||job.state!=='queued'||job.action!==(control.channel==='canary'?'canary':'promote')||job.workflowPolicyRevision!==control.expectedRevision||policy.revision!==control.expectedRevision||!step||step.workflowForDeploy!==job.id||!this.workflows(job).some(s=>s.id===step.id))throw new Conflict('Refresh the exact failed workflow before bypassing');
+          if(control.action==='bypass-capacity'){
+            if(step.action!=='maintenance'||step.deviceIds.length!==1)throw new Conflict('Capacity exception requires one cleanup workflow');
+            const id=step.deviceIds[0],stored=this.inventory(id)?.computerMetrics;
+            const row=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM observations WHERE device_id = ?',id)][0];
+            const observed=row?(JSON.parse(row.data) as PipelineObservation).computerMetrics:undefined;
+            const metrics=observed&&(!stored||observed.sampledAt>stored.sampledAt)?observed:stored;
+            if(!metrics||metrics.sampledAt>Date.now()||Date.now()-metrics.sampledAt>120000||metrics.diskFreeBytes===null||metrics.diskFreeBytes<0||metrics.diskFreeBytes>=50e9)throw new Conflict('Fresh below-target disk capacity is required');
+            const sanity=this.workflows(job).find(child=>child.action==='sanity'&&child.deviceIds.length===1&&child.deviceIds[0]===id);
+            if(!sanity||sanity.state!=='succeeded')throw new Conflict('Device sanity must pass before a capacity exception');
+          }else if(!(step.state==='failed'||Object.values(step.maintenanceCompletion??{}).some(c=>c.state==='failed')))throw new Conflict('Refresh the exact failed workflow before bypassing');
           if(control.action==='retry-workflow'){
             if(!['sanity','maintenance'].includes(step.action)||step.deviceIds.length!==1||(step.workflowAttempt??1)>=10||this.active().length>=20)throw new Conflict('Workflow retry limit reached');
             const command:PipelineCommand={action:step.action as 'sanity'|'maintenance',requestId:control.requestId,channel:control.channel,deviceId:step.deviceIds[0]};
             const retry:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor:actor!,deviceIds:step.deviceIds,createdAt:Date.now(),updatedAt:Date.now(),state:'queued',workflowForDeploy:job.id,workflowAttempt:(step.workflowAttempt??1)+1};this.save(retry);
             this.ctx.storage.sql.exec('INSERT INTO workflow_decisions VALUES (?,?,?,?)',control.requestId,JSON.stringify(control),actor!,JSON.stringify({job:retry}));return Response.json({job:retry});
           }
-          if(!job.workflowBypasses?.some(b=>b.workflowId===step.id)){Object.assign(job,{workflowBypasses:[...(job.workflowBypasses??[]),{workflowId:step.id,actor:actor!,reason:control.reason.trim(),createdAt:Date.now()}]});this.save(job);}
+          if(!job.workflowBypasses?.some(b=>b.workflowId===step.id)){Object.assign(job,{workflowBypasses:[...(job.workflowBypasses??[]),{workflowId:step.id,actor:actor!,reason:control.reason.trim(),createdAt:Date.now(),...(control.action==='bypass-capacity'?{kind:'capacity' as const}:{})}]});this.save(job);}
           this.ctx.storage.sql.exec('INSERT INTO workflow_decisions VALUES (?,?,?,?)',control.requestId,JSON.stringify(control),actor!,JSON.stringify({job}));
           return Response.json({job});
         });
@@ -295,11 +327,14 @@ export class PipelineState {
         if(new Set(completions.map(c=>c.deviceId)).size!==completions.length||completions.some(c=>job.maintenance?.[c.deviceId]?.taskId!==c.taskId||job.maintenance?.[c.deviceId]?.runId!==c.runId||c.checkedAt<job.createdAt))throw Error('Cleanup completion receipt mismatch');
         this.ctx.storage.transactionSync(()=>{for(const c of completions){const old=job.maintenanceCompletion?.[c.deviceId];if(old&&old.checkedAt>=c.checkedAt)continue;if(old&&old.state!=='pending'&&c.state!==old.state)throw new Conflict('Terminal cleanup outcome cannot be overwritten');job.maintenanceCompletion={...(job.maintenanceCompletion??{}),[c.deviceId]:c};}this.save(job);if(job.deviceIds.every(id=>job.maintenanceCompletion?.[id]&&job.maintenanceCompletion[id].state!=='pending'))this.ctx.storage.sql.exec('DELETE FROM maintenance_waiters WHERE job_id = ?',job.id);});return Response.json({observed:true});
       }
-      strictObject(body, ['action', 'jobId', 'lease', 'success', 'error', 'results', 'build', 'reconciliation', 'maintenance']);
+      strictObject(body, ['action', 'jobId', 'platform', 'lease', 'success', 'error', 'results', 'build', 'reconciliation', 'maintenance']);
       if (operation === 'build-runner' && body.action === 'claim') throw new Conflict('Build credential cannot claim device commands');
       if (operation === 'runner' && body.action === 'claim-build') throw new Conflict('Use the separate build credential');
       if (body.action === 'claim' || body.action === 'claim-build') {
-        strictObject(body, body.action === 'claim' ? ['action'] : ['action', 'jobId']);
+        strictObject(body, body.action === 'claim' ? ['action'] : ['action', 'jobId', 'platform']);
+        if(body.platform!==undefined&&(typeof body.platform!=='string'||!['mac','win'].includes(body.platform)))throw Error('Invalid native build platform');
+        const nativePlatform=body.platform??'mac';
+        const matchesPlatform=(candidate:PipelineJob)=>candidate.deviceIds.length>0&&candidate.deviceIds.every(id=>pipelineTargets().flatMap(team=>team.devices).find(device=>device.deviceId===id)?.platform===nativePlatform);
         // Lease expiry requires reconciliation; never automatically replay ambiguous deployment.
         for (const active of this.active()) if (active.state === 'running' && (active.leaseExpiresAt ?? 0) < Date.now()) { const readOnly=['inventory','sanity','reconcile'].includes(active.action);active.state=readOnly?'failed':'uncertain';active.error=active.action==='reconcile'?'Read-only inspection expired; device ownership retained':readOnly?'Read-only device check expired; rerun verification':'Runner lease expired; inspect actual device state'; this.save(active); }
         let job: PipelineJob | undefined;
@@ -308,7 +343,8 @@ export class PipelineState {
             if (typeof body.jobId !== 'string' || !idPattern.test(body.jobId)) throw new Error('Invalid build job');
             job = this.read(body.jobId);
             if (!job || job.action !== 'build' || !['queued','dispatching'].includes(job.state)) throw new Conflict('Build job is not claimable');
-          }else if(!this.env.PIPELINE_GITHUB_TOKEN)job=this.active().find(j=>j.action==='build'&&j.state==='queued');
+            if(!matchesPlatform(job))throw new Conflict('Build requires a different native platform');
+          }else if(!this.env.PIPELINE_GITHUB_TOKEN)job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j));
           else throw new Conflict('GitHub workflow builds require an exact job ID');
         } else {for(const queued of this.active().filter(j=>j.state==='queued'&&['canary','promote'].includes(j.action)))this.ctx.storage.transactionSync(()=>this.prepareWorkflows(queued));job = this.active().filter(j => j.state === 'queued' && j.action !== 'build' && !this.policies.blocking(j)&&!this.workflowBlocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];}
         if (!job) return Response.json({ job: null });

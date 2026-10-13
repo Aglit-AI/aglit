@@ -1,4 +1,14 @@
-import { RemoteDeviceSelector, type RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
+import { buildRemoteAccessViewPath } from '@/config/api';
+import { useWorkspace } from '@/hooks/useWorkspace';
+import { useRemoteRouteStore } from '@/stores/remoteRouteStore';
+import { navigateToRemoteScopedChatSession } from '@/utils/remoteScopedNavigation';
+
+import { useState } from 'react';
+
+import { RecentConversationsPanel } from '../RecentConversationsPanel';
+import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
+import { RemoteEmployeeSelector, toEmployeeNameFromDevice } from './RemoteEmployeeSelector';
+import { RemoteWorkspaceHeader } from './RemoteWorkspaceHeader';
 
 export function RemoteEmployeeUnavailable({
   devices,
@@ -13,30 +23,98 @@ export function RemoteEmployeeUnavailable({
   onRefresh: () => void | Promise<void>;
   onRetry: () => void;
 }) {
-  const employeeName = devices.find(device => device.deviceId === selectedDeviceId)?.deviceName;
+  const [chatsOpen, setChatsOpen] = useState(false);
+  const routeView = useRemoteRouteStore(state => state.view);
+  const routeSessionId = useRemoteRouteStore(state => state.sessionId);
+  const pushRoute = useRemoteRouteStore(state => state.pushRoute);
+  const { workspaces, refreshWorkspaces, refreshing } = useWorkspace({
+    includeAllRemoteReferences: true,
+  });
+  const selectedDevice = devices.find(device => device.deviceId === selectedDeviceId);
+  const employeeName = selectedDevice ? toEmployeeNameFromDevice(selectedDevice) : undefined;
+  const newChatHref = selectedDeviceId
+    ? buildRemoteAccessViewPath(selectedDeviceId, { page: 'new-chat' })
+    : '/chats';
+  const tasksHref = selectedDeviceId
+    ? buildRemoteAccessViewPath(selectedDeviceId, { page: 'tasks' })
+    : '/tasks';
+  const openPage = (view: 'new-chat' | 'tasks') => {
+    setChatsOpen(false);
+    pushRoute({
+      deviceId: selectedDeviceId,
+      view,
+      sessionId: null,
+      agentId: null,
+      sessionInitAgentId: null,
+    });
+  };
+  const selectEmployee = (deviceId: string) => {
+    setChatsOpen(false);
+    onSelect(deviceId);
+  };
+  const selector = (
+    <RemoteEmployeeSelector
+      devices={devices}
+      selectedDeviceId={selectedDeviceId ?? ''}
+      onSelectDevice={selectEmployee}
+      onRefreshDevices={onRefresh}
+      workspaces={workspaces}
+      onRefresh={refreshWorkspaces}
+      refreshing={refreshing}
+    />
+  );
   return (
-    <div className="safe-area-container flex min-h-screen flex-col bg-[#fbfbfc] text-neutral-950">
-      <nav aria-label="Employees" className="flex items-center border-b border-neutral-200 px-6 py-4">
-        <RemoteDeviceSelector
-          devices={devices}
-          selectedDeviceId={selectedDeviceId ?? ''}
-          onChange={onSelect}
-          onRefreshDevices={onRefresh}
+    <div className="safe-area-container aglit-new-chat-surface relative flex min-h-screen flex-col overflow-hidden bg-[#fbfbfc] text-neutral-950">
+      <div className="aglit-new-chat-main-shell aglit-new-chat-main-shell-padded relative z-20 flex min-h-0 w-full flex-1 flex-col px-2 pt-2 sm:px-7 sm:pt-4">
+        <RemoteWorkspaceHeader
+          selector={selector}
+          recentChatDeviceId={selectedDeviceId ?? undefined}
+          chatsOpen={chatsOpen}
+          chatsPanel={
+            <RecentConversationsPanel
+              hideHeader={true}
+              employeeStreams={devices}
+              selectedEmployeeDeviceId={selectedDeviceId ?? undefined}
+              onEmployeeSelect={selectEmployee}
+              onConversationClick={summary => {
+                const sessionId = summary.id?.trim();
+                if (!sessionId) return;
+                setChatsOpen(false);
+                const context = summary.sessionContext as Record<string, unknown> | undefined;
+                navigateToRemoteScopedChatSession(sessionId, {
+                  mode: 'text',
+                  agentId: summary.agentId ?? undefined,
+                  deviceId:
+                    typeof context?.deviceId === 'string' ? context.deviceId : selectedDeviceId,
+                  fullScreen: true,
+                });
+              }}
+            />
+          }
+          tasksOpen={routeView === 'tasks'}
+          chatMode={routeSessionId ? 'existing' : 'new'}
+          onToggleChats={() => setChatsOpen(open => !open)}
+          brandHref={newChatHref}
+          onBrandClick={() => openPage('new-chat')}
+          newChatHref={newChatHref}
+          onNewChat={() => openPage('new-chat')}
+          tasksHref={tasksHref}
+          onToggleTasks={() => openPage('tasks')}
         />
-      </nav>
-      <main className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
-        <h1 className="text-xl font-semibold">{employeeName || 'This employee'} is unavailable</h1>
-        <p className="max-w-md text-sm text-neutral-600">
-          We can’t connect right now. You can switch employees above or try connecting again.
-        </p>
-        <button
-          type="button"
-          onClick={onRetry}
-          className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-700"
-        >
-          Retry connection
-        </button>
-      </main>
+        <main className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+          <h1 className="text-xl font-semibold">{employeeName || 'This employee'} is unavailable</h1>
+          <p className="max-w-md text-sm text-neutral-600">
+            We can’t connect right now. You can switch employees above or try connecting again.
+          </p>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-700"
+          >
+            Retry connection
+          </button>
+        </main>
+      </div>
     </div>
   );
 }

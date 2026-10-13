@@ -2720,6 +2720,13 @@ paths:
                 properties:
                   authenticated:
                     type: boolean
+                    description: Whether the runtime session is authenticated; gateway viewer authorization alone does not authenticate an encrypted session.
+                  viewerAuthorized:
+                    type: boolean
+                    description: Whether the public account is authorized to reach the selected remote device; does not imply runtime session or encryption readiness.
+                  requiresKeyEnrollment:
+                    type: boolean
+                    description: Whether the authorized viewer must enroll client signing and encryption keys before the runtime session is authenticated.
                   requiresTwoFactor:
                     type: boolean
                   requiresApiKey:
@@ -2779,6 +2786,13 @@ paths:
                 properties:
                   authenticated:
                     type: boolean
+                    description: Whether the runtime session is authenticated; gateway viewer authorization alone does not authenticate an encrypted session.
+                  viewerAuthorized:
+                    type: boolean
+                    description: Whether the public account is authorized to reach the selected remote device; does not imply runtime session or encryption readiness.
+                  requiresKeyEnrollment:
+                    type: boolean
+                    description: Whether the authorized viewer must enroll client signing and encryption keys before the runtime session is authenticated.
                   sessionId:
                     type: string
                   sessionToken:

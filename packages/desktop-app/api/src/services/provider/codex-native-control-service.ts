@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import sharp from 'sharp';
 import type { LiveStream } from '@aglit-ai/types';
 import {
   CodexBrowserExtensionService, nativeRecord, nativeString,
@@ -188,6 +189,18 @@ export class CodexNativeControlService {
       : bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 &&
         bytes[bytes.length - 2] === 255 && bytes[bytes.length - 1] === 217;
     if (!valid || bytes.length > MAX_FRAME_BYTES) throw new Error('Invalid native proof encoding.');
+    // The managed native helper can return a valid JPEG containing only white
+    // pixels while AX state succeeds. Encoding validity does not prove capture.
+    // Keep the original result for diagnosis, but never publish it as app proof.
+    if (target.streamType === 'app') {
+      const stats = await sharp(bytes).stats();
+      const channels = stats.channels.slice(0, 3);
+      const white = channels.length === 3 && channels.every(channel => channel.min >= 254 && channel.stdev <= 0.25);
+      const black = channels.length === 3 && channels.every(channel => channel.max <= 1 && channel.stdev <= 0.25);
+      if (white || black) {
+        throw new Error(`Native app capture returned an entirely ${white ? 'white' : 'black'} image; no verified frame was published.`);
+      }
+    }
     const name = crypto.createHash('sha256').update(`${itemId}:${target.key}`).digest('hex');
     const relative = ['native-control', target.streamType, target.streamId,
       `${name}.${mimeType === 'image/png' ? 'png' : 'jpg'}`];
