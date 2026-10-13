@@ -11,12 +11,9 @@ import {
 } from '@aglit-ai/types';
 import { normalizeCodexCompatibleModel } from './codex-model-compat';
 import {
-  AGLIT_PROXY_PEERS,
   GLM_FALLBACK_MODEL,
-  assignAglitProxyPeer,
   isGlmFallbackActive,
   isGlmFallbackModel,
-  type AglitProxyPeer,
 } from './glm-fallback';
 
 const AUTO_ROUTE_MODEL_IDS = new Set(['', 'smart-auto']);
@@ -46,33 +43,20 @@ type ResolveAglitProviderCandidatesWithProxyOptions = ResolveAglitProviderCandid
   assignmentKey?: string | null;
 };
 
-const proxyPeerForCandidate = (candidate: AglitResolvedCandidate): AglitProxyPeer | null => {
-  if (isGlmFallbackModel(candidate.model)) return null;
-  if (candidate.provider === 'grok') return 'grok';
-  if (candidate.provider === 'codex') return 'codex';
-  return null;
-};
-
-const sortProxyCandidatesByAssignment = (
+/** New automatic work uses Codex; existing locks and explicit models keep their path. */
+const preferDefaultCodexHarness = (
   candidates: AglitResolvedCandidate[],
-  assignmentKey?: string | null
+  options: ResolveAglitProviderCandidatesWithProxyOptions
 ): AglitResolvedCandidate[] => {
-  const assigned = assignAglitProxyPeer(assignmentKey);
-  const peers = candidates.filter(candidate => proxyPeerForCandidate(candidate));
-  const rest = candidates.filter(candidate => !proxyPeerForCandidate(candidate));
-  const rank = (peer: AglitProxyPeer): number => {
-    const from = AGLIT_PROXY_PEERS.indexOf(assigned);
-    const to = AGLIT_PROXY_PEERS.indexOf(peer);
-    return (to - from + AGLIT_PROXY_PEERS.length) % AGLIT_PROXY_PEERS.length;
-  };
+  if (normalizeRequestedModel(options.requestedModel) && options.preferRequestedModel) {
+    return candidates;
+  }
+  const primary = candidates.filter(
+    candidate => candidate.provider === 'codex' && !isGlmFallbackModel(candidate.model)
+  );
   return [
-    ...peers.sort((left, right) => {
-      const leftPeer = proxyPeerForCandidate(left);
-      const rightPeer = proxyPeerForCandidate(right);
-      if (!leftPeer || !rightPeer) return 0;
-      return rank(leftPeer) - rank(rightPeer);
-    }),
-    ...rest,
+    ...primary,
+    ...candidates.filter(candidate => !primary.includes(candidate)),
   ];
 };
 
@@ -225,7 +209,7 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
   }));
 
   if (!options.publicModelProxyAvailable) {
-    return localCandidates;
+    return preferDefaultCodexHarness(localCandidates, options);
   }
 
   const routeTargets = getAglitRouteTargets(options.providerSettings);
@@ -272,11 +256,8 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
     });
   }
 
-  const orderedProxyCandidates = sortProxyCandidatesByAssignment(
-    proxyCandidates,
-    options.assignmentKey
-  );
-  // Assignment balancing must not replace an explicitly selected model with a
+  const orderedProxyCandidates = preferDefaultCodexHarness(proxyCandidates, options);
+  // The default harness must not replace an explicitly selected model with a
   // different provider or a temporary fallback model.
   const requestedModel = normalizeRequestedModel(options.requestedModel);
   if (requestedModel && options.preferRequestedModel) {

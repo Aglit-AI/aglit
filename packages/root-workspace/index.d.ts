@@ -23,3 +23,5 @@ export declare const ROOT_EMPLOYEE_EMAIL_SKILL: RootSkill;
 export declare const ROOT_COMPLETION_PROOF_SKILL: RootSkill & { actions: NonNullable<RootSkill['actions']> };
 
 export declare const ROOT_MUSIC_CREATION_SKILL: RootSkill;
+export declare const ROOT_TASK_EXPERIMENT_SKILL: RootSkill;
+export declare const ROOT_TASK_EXPERIMENT_GUIDANCE: string;
