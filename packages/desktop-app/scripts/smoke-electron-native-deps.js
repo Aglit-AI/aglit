@@ -31,30 +31,6 @@ function runInsideElectron() {
   process.exit(typeof result.status === 'number' ? result.status : 1);
 }
 
-function waitForPtyExit(ptyProcess) {
-  return new Promise((resolve, reject) => {
-    let output = '';
-    const timeout = setTimeout(() => {
-      try {
-        ptyProcess.kill();
-      } catch {}
-      reject(new Error('node-pty smoke timed out'));
-    }, 5000);
-
-    ptyProcess.onData(chunk => {
-      output += chunk;
-    });
-    ptyProcess.onExit(({ exitCode }) => {
-      clearTimeout(timeout);
-      if (exitCode !== 0) {
-        reject(new Error(`node-pty exited with ${exitCode}: ${output}`));
-        return;
-      }
-      resolve(output);
-    });
-  });
-}
-
 async function main() {
   if (runInsideElectron()) return;
 
@@ -68,22 +44,7 @@ async function main() {
   assert.strictEqual(database.prepare('select 42 as value').get().value, 42);
   database.close();
 
-  const pty = require('node-pty');
-  const isWindows = process.platform === 'win32';
-  const ptyProcess = pty.spawn(
-    isWindows ? 'cmd.exe' : '/bin/sh',
-    isWindows
-      ? ['/d', '/s', '/c', 'echo electron-native-smoke']
-      : ['-lc', 'printf electron-native-smoke'],
-    {
-      cols: 80,
-      rows: 24,
-      cwd: process.cwd(),
-      env: process.env,
-    }
-  );
-  const ptyOutput = await waitForPtyExit(ptyProcess);
-  assert(ptyOutput.includes('electron-native-smoke'));
+  await require('./codex-io-readiness').checkNativeIo(path.resolve(__dirname, '..', 'node_modules'));
 
   const keytar = require('@github/keytar');
   assert.strictEqual(typeof keytar.getPassword, 'function');
@@ -138,7 +99,7 @@ async function main() {
         modules: process.versions.modules,
         napi: process.versions.napi,
         betterSqlite3: 'query-ok',
-        nodePty: 'spawn-ok',
+        codexNativeIo: 'pty-output-ok',
         keytar: 'load-ok',
         robotjs: 'pointer-ok',
         gl: 'render-ok',

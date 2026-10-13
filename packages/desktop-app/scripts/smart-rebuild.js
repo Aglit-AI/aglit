@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const { execSync } = require('child_process');
 
 const CACHE_FILE = path.join(__dirname, '..', 'node_modules', '.rebuild-cache.json');
-const NATIVE_MODULES = ['better-sqlite3', 'node-pty', 'sharp', '@hurdlegroup/robotjs'];
+const NATIVE_MODULES = ['better-sqlite3', 'sharp', '@hurdlegroup/robotjs'];
 
 function getModuleVersion(moduleName) {
   try {
@@ -100,15 +100,6 @@ function main() {
       console.log(`   ${mod}: ${ver}`);
     }
 
-    // Still run fix-node-pty-debug.js to ensure symlink exists
-    try {
-      execSync('node scripts/fix-node-pty-debug.js', {
-        cwd: path.join(__dirname, '..'),
-        stdio: 'inherit',
-      });
-    } catch {
-      // Ignore
-    }
     return;
   }
 
