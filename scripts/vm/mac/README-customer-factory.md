@@ -61,6 +61,15 @@ customer setup instruction.
 Install a separately reviewed, source/digest-pinned guest agent and first-boot
 worker using public artifact inputs only. Configure the guest agent for
 `--run-rpc` alone, without clipboard sharing, home mounts or a network RPC listener.
+The enrollment channel must be a boot-safe, root-owned LaunchDaemon that operates
+before GUI login. A user LaunchAgent alone cannot enroll a clone with no usable
+login account. Require a fixed executable wrapper that admits only the exact
+reviewed enrollment/status operations and rejects arbitrary root commands,
+unsafe execution contexts and terminal input. Require native root identity,
+fixed environment/working directory and bounded private nonterminal stdin.
+Admit its actual binary and
+configuration signatures, root ownership and hardened-runtime policy before use;
+the current vendor source capability is not proof of a distributed binary.
 Any initial native account or OS permission interaction belongs to this factory
 operator phase. Keep Screen Sharing off and SIP, authenticated-root and Gatekeeper
 enabled. Never import stock CI policy, passwordless-sudo rules or TCC databases.
@@ -74,7 +83,7 @@ always says `distributionEligible: false`.
 
 Before a future image can be admitted, independently verify:
 
-1. The temporary factory account is locked/removed and all usable bootstrap
+1. The temporary factory account is removed and all usable bootstrap
    credentials, authorized keys, Keychains, model/browser profiles and identifiers
    are absent from the distributable image. Keep only audited public binaries.
 2. A real fresh clone receives an explicit new MAC and serial, per-clone account
@@ -90,6 +99,11 @@ Before a future image can be admitted, independently verify:
 5. An independent cold-clone/reboot demonstrates the genuine lifecycle. Probe or
    installation receipts alone do not prove OAuth use, native control or readiness.
 
+Enrollment does not prove an interactive GUI session. The fresh account must
+reach its own GUI session and satisfy any required native consent without reusing
+the removed operator's user-specific permissions. Prove that lifecycle and the
+actual browser action separately before admitting a customer image.
+
 Keep runtime provenance/schema integration separate until this artifact and its
 actual first-boot proof exist. Preserve existing customer and employee receipts.
 
@@ -101,6 +115,9 @@ actual first-boot proof exist. Preserve existing customer and employee receipts.
   does not always regenerate the MAC and can automatically prune storage.
 - [Tart 2.32.1 set](https://raw.githubusercontent.com/openai/tart/2.32.1/Sources/tart/Commands/Set.swift)
   exposes explicit random MAC and macOS serial generation.
+- [Guest-agent RPC interface](https://github.com/openai/tart-guest-agent/blob/main/README.md)
+  supports a root LaunchDaemon and fixed command wrapper; the factory must pin
+  the reviewed source commit and corresponding binary.
 - [Apple VZMacOSRestoreImage](https://developer.apple.com/documentation/virtualization/vzmacosrestoreimage)
   supplies native restore-image compatibility; the existing signed Aglit verifier
   remains the admission gate for local Apple restore bytes.
