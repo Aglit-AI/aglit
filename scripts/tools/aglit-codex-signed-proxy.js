@@ -1083,6 +1083,10 @@ function rewriteResponsesRequestPathForUpstream(requestPath, method, targetBaseU
     // Codex discovery consumes the native { models: [...] } contract. The generic
     // /v1/models catalog has { object, data } and cannot be substituted for it.
     const pathname = requestPath.split('?')[0];
+    if (method === 'GET' &&
+        ['/backend-api/aura/identity', '/backend-api/aura/site_status'].includes(pathname)) {
+      return `/api/models${requestPath}`;
+    }
     if (method === 'GET' && pathname === '/backend-api/codex/models') {
       return `/api/models${requestPath}`;
     }
@@ -1454,7 +1458,7 @@ async function handleRequest(req, res, config, sharedTransport) {
     trace.response(upstream.status, name => upstream.headers.get?.(name) ??
       (() => { let value; upstream.headers.forEach((v, k) => { if (k === name) value = v; }); return value; })());
     upstream.headers.forEach((value, key) => {
-      if (key.toLowerCase() === 'content-encoding') {
+      if (['content-encoding', 'content-length'].includes(key.toLowerCase())) {
         return;
       }
 
