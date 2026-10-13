@@ -26,6 +26,9 @@ export async function startCustomerGuestModelTransport(deps: {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(deps.enrollmentVMId) ||
       !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(deps.destination))
     throw new Error('Customer model transport unavailable');
+  const localBrowserScope = typeof deps.localInstallationId === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(deps.localInstallationId);
+  if (deps.browserSelectedAccountId && !localBrowserScope) throw new Error('Native local OS browser scope required');
+  const browserAccountId = localBrowserScope ? deps.browserSelectedAccountId ?? (deps.provider === 'codex' ? deps.selectedAccountId : undefined) : undefined;
   await deps.assertLive(); await deps.assertOwner();
   const lifetime = new AbortController();
   const abort = () => lifetime.abort();
@@ -72,9 +75,6 @@ export async function startCustomerGuestModelTransport(deps: {
     authorizeGuestSession: authorize,
   }))().catch(() => { deps.signal.removeEventListener('abort', abort); throw new Error('Customer model transport unavailable'); });
   const token = randomBytes(32); const delegation = Buffer.from(token.toString('hex'), 'ascii'); const connectionId = randomUUID();
-  const localBrowserScope = typeof deps.localInstallationId === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(deps.localInstallationId);
-  if (deps.browserSelectedAccountId && !localBrowserScope) throw new Error('Native local OS browser scope required');
-  const browserAccountId = localBrowserScope ? deps.browserSelectedAccountId ?? (deps.provider === 'codex' ? deps.selectedAccountId : undefined) : undefined;
   const browser = browserAccountId ? createCustomerNativeBrowserAuthority({
     ownerId: deps.ownerId, accountId: browserAccountId, signal: lifetime.signal,
     assertLive: deps.assertLive, assertOwner: deps.assertOwner, authorizeGuestSession: authorize,

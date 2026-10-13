@@ -2,10 +2,45 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
+import { readCustomerGuestLocalOwner } from '../../user/customer-guest-local-owner';
 
 type PrivateConnection = { version: 1; baseUrl: string; token: string; connectionId: string };
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const session = /^[A-Za-z0-9._-]{1,128}$/;
+
+/** Invoke the existing private SDK authorization route; identifiers are lookup only. */
+export async function assertCustomerNativeBrowserSession(profile: string, sessionId: string, signal: AbortSignal) {
+  const owner = readCustomerGuestLocalOwner();
+  if (!owner || owner.kind !== 'customer-local-guest-owner-v1' || !session.test(sessionId))
+    throw new Error('Native local guest session required');
+  const ipc = path.join(profile, 'ipc');
+  const ipcStat = fs.lstatSync(ipc);
+  if (!ipcStat.isDirectory() || ipcStat.isSymbolicLink() || ipcStat.uid !== process.getuid?.() ||
+      fs.realpathSync(ipc) !== ipc) throw new Error('Private guest SDK directory unavailable');
+  const fd = fs.openSync(path.join(profile, 'ipc/sdk-ipc.json'), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  let token: string;
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.uid !== process.getuid?.() || st.nlink !== 1 || (st.mode & 0o077) || st.size > 16384)
+      throw new Error('Private guest SDK authorization unavailable');
+    const cfg = JSON.parse(fs.readFileSync(fd, 'utf8'));
+    if (typeof cfg.token !== 'string' || !cfg.token || cfg.token.length > 1024 || /[\r\n]/.test(cfg.token))
+      throw new Error('Private guest SDK authorization unavailable');
+    token = cfg.token;
+  } finally { fs.closeSync(fd); }
+  const port = process.env.SERVER_PORT ?? '49117';
+  if (!/^[0-9]{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) throw new Error('Guest SDK unavailable');
+  const response = await fetch(`http://127.0.0.1:${port}/customer-guest/session-authority`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-aglit-sdk-authorization': token },
+    body: JSON.stringify({ sessionId }), signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+  });
+  if (!response.ok) throw new Error('Actual guest session is not authorized');
+  const result = await response.json();
+  if (!result || Object.keys(result).sort().join(',') !== 'local_installation_id,sessionId' ||
+      result.local_installation_id !== owner.installationId || result.sessionId !== sessionId ||
+      JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner))
+    throw new Error('Actual guest session authorization changed');
+}
 
 /** A native registry capability, never an HTTP/IPC response or model tool input. */
 export async function resolveCustomerNativeBrowserClient(deps: {

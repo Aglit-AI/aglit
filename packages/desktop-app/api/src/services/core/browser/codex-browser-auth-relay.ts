@@ -16,7 +16,8 @@ const SUPPORTED_SERVICES: Record<string, { identity: string; site: string }> = {
   },
 };
 
-type RelayOptions = { source: string; home: string; affinityId: string; proxyBaseUrl: string };
+type RelayOptions = { source: string; home: string; affinityId: string; proxyBaseUrl: string;
+  customerHeaders?: Readonly<{ authorization: string; 'x-aglit-session-id': string; 'x-aglit-guest-session-id': string }> };
 
 function object(value: unknown, label: string): Record<string, any> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -45,10 +46,11 @@ function localRelayOrigin(value: string): string {
 /** Runs inside the native trusted service, never inside caller JavaScript. It
  * transports genuine upstream responses; native identity/policy parsing stays
  * in the reviewed native implementation. No credential enters this module. */
-function relaySource(origin: string, sessionId: string): string {
+function relaySource(origin: string, sessionId: string, customerHeaders?: RelayOptions['customerHeaders']): string {
   return `import { request as aglitNativeRelayRequest } from 'node:http';
 const aglitNativeRelayOrigin = ${JSON.stringify(origin)};
 const aglitNativeRelaySession = ${JSON.stringify(sessionId)};
+const aglitCustomerRelayHeaders = ${JSON.stringify(customerHeaders ?? {})};
 async function aglitNativeAuraFetch(input, init = {}) {
   const url = new URL(input);
   const identity = url.pathname === '/backend-api/aura/identity';
@@ -89,7 +91,7 @@ async function aglitNativeAuraFetch(input, init = {}) {
       error ? reject(error) : resolve(value);
     };
     const request = aglitNativeRelayRequest(new URL(url.pathname + url.search, aglitNativeRelayOrigin), {
-      method: 'GET', headers: { 'x-aglit-session-id': aglitNativeRelaySession,
+      method: 'GET', headers: { ...aglitCustomerRelayHeaders, 'x-aglit-session-id': aglitNativeRelaySession,
         'accept': 'application/json', 'accept-encoding': 'identity' },
     }, response => {
       response.on('data', chunk => {
@@ -181,10 +183,15 @@ function verifyInlineLifecycleHooks(manifest: Record<string, any>): void {
  * lifecycle hooks and all MCP settings except the browser implementation path.
  * Options are backend-owned; no tool input may choose paths, hashes or origins. */
 export function prepareCodexBrowserAuthRelay(options: RelayOptions): { config: string; marketplacePath: string } {
-  if (Object.keys(options).some(key => !['source', 'home', 'affinityId', 'proxyBaseUrl'].includes(key)) ||
+  if (Object.keys(options).some(key => !['source', 'home', 'affinityId', 'proxyBaseUrl', 'customerHeaders'].includes(key)) ||
     !path.isAbsolute(options.source) || !path.isAbsolute(options.home) ||
     !/^nb1_[0-9]{13}_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(options.affinityId)) throw new Error('Invalid native browser relay configuration.');
   const origin = localRelayOrigin(options.proxyBaseUrl);
+  if (options.customerHeaders && (Object.keys(options.customerHeaders).sort().join(',') !== 'authorization,x-aglit-guest-session-id,x-aglit-session-id' ||
+      !/^Bearer [a-f0-9]{64}$/.test(options.customerHeaders.authorization) ||
+      options.customerHeaders['x-aglit-session-id'] !== options.affinityId ||
+      !/^[A-Za-z0-9._-]{1,128}$/.test(options.customerHeaders['x-aglit-guest-session-id'])))
+    throw new Error('Invalid private customer browser authorization');
   try {
     fs.lstatSync(path.join(options.home, 'auth.json'));
     throw new Error('Managed browser runtime must not contain native credentials.');
@@ -238,7 +245,7 @@ export function prepareCodexBrowserAuthRelay(options: RelayOptions): { config: s
   adapted = adapted.split('import.meta.url').join(JSON.stringify(pathToFileURL(servicePath).href));
   const directory = ownedDirectory(options.home, 'aglit-native-browser-relay');
   const generatedService = path.join(directory, 'browser-service.mjs');
-  writeOwnedFile(generatedService, relaySource(origin, options.affinityId) + adapted);
+  writeOwnedFile(generatedService, relaySource(origin, options.affinityId, options.customerHeaders) + adapted);
   env.CODEX_HOME = options.home;
   env.NODE_REPL_TRUSTED_SERVICES = JSON.stringify({ ...services, browser: generatedService });
   env.NODE_REPL_TRUSTED_CODE_PATHS = [env.NODE_REPL_TRUSTED_CODE_PATHS, directory].filter(Boolean).join(path.delimiter);

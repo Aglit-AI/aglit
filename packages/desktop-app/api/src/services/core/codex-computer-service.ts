@@ -7,6 +7,7 @@ import { PathManager } from '../../utils/path-manager';
 import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import type { NativeRecord } from './browser/codex-browser-extension-service';
 import { prepareCodexBrowserAuthRelay } from './browser/codex-browser-auth-relay';
+import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession } from './browser/customer-native-browser-client';
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type Runtime = {
@@ -14,6 +15,7 @@ type Runtime = {
   pending: Map<number, Pending>; buffer: string; queue: Promise<unknown>;
   activeTurn?: string; lastTurn?: string; idle?: NodeJS.Timeout; closed: boolean; browserOnly: boolean; queued: number;
   nativeTurnId: string; browserAuthDeadline?: number;
+  customerBrowser?: { assertLive(): Promise<void>; cancellation: AbortController };
   deniedRequest?: { method: string; connector?: string; tool?: string };
 };
 
@@ -188,6 +190,7 @@ export class CodexComputerService {
   private terminate(runtime: Runtime): void {
     if (runtime.closed) return;
     runtime.closed = true;
+    runtime.customerBrowser?.cancellation.abort();
     if (runtime.idle) clearTimeout(runtime.idle);
     for (const pending of runtime.pending.values()) {
       clearTimeout(pending.timer); pending.reject(new Error('Native computer runtime stopped.'));
@@ -215,7 +218,19 @@ export class CodexComputerService {
     // Browser authentication must not make desktop app control depend on a
     // particular browser bundle version or on the model proxy being available.
     let relayBaseUrl: string | undefined;
+    let customerBrowser: Awaited<ReturnType<typeof resolveCustomerNativeBrowserClient>> | undefined;
+    let customerCancellation: AbortController | undefined;
     if (this.browserOnly) {
+      if (process.env.AGLIT_LOCAL_GUEST === '1') {
+        // Windows uses its dedicated native worker path, not macOS UID/filesystem claims.
+        if (process.platform !== 'darwin') throw new Error('Customer Windows native browser connection is not available yet');
+        customerCancellation = new AbortController();
+        customerBrowser = await resolveCustomerNativeBrowserClient({
+          profile: PathManager.getUserDataPath(), sessionId, signal: customerCancellation.signal,
+          assertGuestSession: () => assertCustomerNativeBrowserSession(PathManager.getUserDataPath(), sessionId, customerCancellation!.signal),
+        });
+        relayBaseUrl = customerBrowser.proxyBaseUrl;
+      } else {
       const managed = process.env.AGLIT_MANAGED_DEVICE === '1';
       const deviceId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim();
       if (managed && !deviceId) throw new Error('Native browser relay requires the managed device identity.');
@@ -223,6 +238,7 @@ export class CodexComputerService {
       relayBaseUrl = await resolveHealthyLocalCodexSignedProxy({ expectedDeviceId: deviceId }) ?? undefined;
       if (!relayBaseUrl && (managed || process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim())) {
         throw new Error('Native browser device authentication is unavailable; verify the managed signed proxy.');
+      }
       }
     }
     if (relayBaseUrl) {
@@ -248,8 +264,10 @@ export class CodexComputerService {
       if (!fs.existsSync(to)) fs.symlinkSync(from, to, 'dir');
     }
     const quoted = JSON.stringify(path.join(home, '.tmp', 'bundled-marketplaces', 'openai-bundled'));
+    const affinityId = `nb1_${Date.now()}_${randomUUID()}`;
     const browserRelay = relayBaseUrl
-      ? prepareCodexBrowserAuthRelay({ source, home, affinityId: `nb1_${Date.now()}_${randomUUID()}`, proxyBaseUrl: relayBaseUrl })
+      ? prepareCodexBrowserAuthRelay({ source, home, affinityId, proxyBaseUrl: relayBaseUrl,
+          ...(customerBrowser ? { customerHeaders: customerBrowser.headers(affinityId) } : {}) })
       : undefined;
     const pluginConfig = browserRelay?.config ?? '[plugins."unified-computer-use@openai-bundled"]\nenabled=true\n';
     fs.writeFileSync(path.join(home, 'config.toml'),
@@ -263,7 +281,8 @@ export class CodexComputerService {
     });
     const runtime: Runtime = { child, threadId: '', nativeSessionId: '', nextId: 0, pending: new Map(),
       buffer: '', queue: Promise.resolve(), closed: false, browserOnly: this.browserOnly, queued: 0,
-      nativeTurnId: randomUUID() };
+      nativeTurnId: randomUUID(), ...(customerBrowser && customerCancellation
+        ? { customerBrowser: { assertLive: customerBrowser.assertLive, cancellation: customerCancellation } } : {}) };
     child.stderr.on('data', () => {}); // Do not log native configuration or page content.
     child.on('error', () => this.terminate(runtime));
     child.on('exit', () => this.terminate(runtime));
@@ -314,6 +333,45 @@ export class CodexComputerService {
     } catch (error) { this.terminate(runtime); throw error; }
   }
 
+  /** Native composition only. Catalog admission is necessary, not browser-action proof. */
+  async inspectNativeTools(agentId: string, sessionId: string): Promise<{
+    runtimeId: string; nativeSessionId: string; server: 'cua_repl'; available: boolean; tools: string[];
+  }> {
+    const key = this.key(agentId, sessionId);
+    let entry = this.runtimes.get(key);
+    if (!entry) {
+      if (this.runtimes.size >= 8) throw new Error('Native runtime capacity reached');
+      entry = this.start(agentId, sessionId); this.runtimes.set(key, entry);
+    }
+    let runtime: Runtime;
+    try { runtime = await entry; } catch (error) { this.runtimes.delete(key); throw error; }
+    const inspection = runtime.queue.catch(() => {}).then(async () => {
+      await runtime.customerBrowser?.assertLive();
+      const status = await this.request(runtime, 'mcpServerStatus/list', {
+        threadId: runtime.threadId, serverName: 'cua_repl',
+      });
+      const servers = Array.isArray(status.data) ? status.data : [];
+      const server = servers.find((s: any) => s?.name === 'cua_repl');
+      const tools: string[] = server && server.tools && typeof server.tools === 'object'
+        ? (Array.isArray(server.tools) ? server.tools.map((t: any) => typeof t === 'string' ? t : t?.name) : Object.keys(server.tools))
+          .filter((name: unknown): name is string => typeof name === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(name))
+        : [];
+      return { runtimeId: runtime.threadId, nativeSessionId: runtime.nativeSessionId,
+        server: 'cua_repl' as const, available: Boolean(server && !server.error && tools.includes('js')), tools };
+    });
+    runtime.queue = inspection;
+    try { return await inspection; }
+    finally {
+      if (!runtime.closed && !runtime.activeTurn && runtime.queued === 0) {
+        if (runtime.idle) clearTimeout(runtime.idle);
+        runtime.idle = setTimeout(() => {
+          if (this.runtimes.get(key) === entry) void this.close(agentId, sessionId).catch(() => this.terminate(runtime));
+        }, 120000);
+        runtime.idle.unref();
+      }
+    }
+  }
+
   async execute(agentId: string, sessionId: string, code: string, title: string,
     signal?: AbortSignal, captureOnly = false): Promise<{ result: NativeRecord; invocationId: string }> {
     const key = this.key(agentId, sessionId);
@@ -332,6 +390,10 @@ export class CodexComputerService {
     if (runtime.queued >= 8) throw new Error('Native execution queue is full; execution was not started.');
     runtime.queued++;
     const operation = runtime.queue.catch(() => {}).then(async () => {
+      if (runtime.customerBrowser) {
+        try { await runtime.customerBrowser.assertLive(); }
+        catch (error) { this.runtimes.delete(key); this.terminate(runtime); throw error; }
+      }
       if (signal?.aborted) {
         if (!runtime.lastTurn) { this.runtimes.delete(key); this.terminate(runtime); }
         throw new Error('Native computer execution cancelled.');
