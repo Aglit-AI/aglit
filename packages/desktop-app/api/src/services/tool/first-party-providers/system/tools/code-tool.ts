@@ -161,11 +161,11 @@ export class CodeTool extends BaseTool {
       const settings = terminalAdmission.securitySettings;
       // Adapter preparation writes host configuration before the CLI starts. A
       // restricted shell cannot contain those backend writes, so reject first.
-      if (settings.executionMode !== 'unrestricted' ||
+      if (settings.executionMode !== 'unrestricted' || settings.enableNetworking === false ||
           !Array.isArray(settings.allowedCommands) || !settings.allowedCommands.includes('*') ||
           !Array.isArray(settings.allowedReadDirectories) || !settings.allowedReadDirectories.includes('*') ||
           !Array.isArray(settings.allowedWriteDirectories) || !settings.allowedWriteDirectories.includes('*')) {
-        throw new Error('Coding CLI host setup requires an unrestricted assigned terminal profile.');
+        throw new Error('Coding CLI host setup requires an unrestricted assigned terminal profile with networking enabled.');
       }
     } catch (error) {
       return this.createErrorResult(
