@@ -24,7 +24,6 @@ function option(name, fallback) {
 const label = option('--label', 'heavy-deploy');
 const maintenanceScript = option('--maintenance-script', '');
 const waitMs = Number(option('--wait-ms', process.env.AGLIT_HEAVY_DEPLOY_WAIT_MS || 7200000));
-const staleMs = Number(process.env.AGLIT_HEAVY_DEPLOY_STALE_MS || 21600000);
 const pollMs = Math.max(100, Number(process.env.AGLIT_HEAVY_DEPLOY_POLL_MS || 5000));
 const heartbeatMs = Math.max(500, Number(process.env.AGLIT_HEAVY_DEPLOY_HEARTBEAT_MS || 15000));
 const command = argv[separator + 1];
@@ -47,6 +46,10 @@ let child;
 let heartbeat;
 let releaseMonitor;
 let releaseSignalPath;
+let stopping = false;
+let shutdownMonitor;
+let killTimer;
+let windowsTreeStopped = false;
 
 function processExists(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -78,7 +81,7 @@ function release() {
   clearInterval(heartbeat);
   clearInterval(releaseMonitor);
   const owner = readOwner();
-  if (!owner || owner.pid === process.pid) {
+  if (owner?.pid === process.pid) {
     fs.rmSync(leaseDir, { recursive: true, force: true });
   }
   if (releaseSignalPath) {
@@ -98,9 +101,9 @@ function removeStaleLease() {
     }
     return;
   }
-  const heartbeatAt = Date.parse(owner.heartbeatAt || owner.startedAt || '');
-  const expired = !Number.isFinite(heartbeatAt) || Date.now() - heartbeatAt > staleMs;
-  if (!processExists(Number(owner.pid)) || expired) {
+  // A live owner may be stopping its child after a failed heartbeat. Time alone
+  // must not allow another build to overlap that still-running process group.
+  if (!processExists(Number(owner.pid))) {
     console.warn(
       `[HeavyDeployLease] Removing stale ${owner.label || 'unknown'} lease (pid=${owner.pid}).`
     );
@@ -148,7 +151,15 @@ async function acquire() {
       heartbeat = setInterval(() => {
         const owner = readOwner();
         if (ownsLease && owner?.pid === process.pid) {
-          writeOwner({ ...owner, heartbeatAt: new Date().toISOString() });
+          try {
+            writeOwner({ ...owner, heartbeatAt: new Date().toISOString() });
+          } catch (error) {
+            console.error(`[HeavyDeployLease] Heartbeat failed (${error.code || 'write error'}); stopping owned work before releasing its lease.`);
+            terminate('SIGTERM', 1);
+          }
+        } else if (ownsLease) {
+          console.error('[HeavyDeployLease] Lease ownership changed; stopping owned work.');
+          terminate('SIGTERM', 1);
         }
       }, heartbeatMs);
       heartbeat.unref?.();
@@ -182,23 +193,60 @@ async function acquire() {
   }
 }
 
-function terminate(signal) {
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, signal);
-    } catch {
-      try {
-        child.kill(signal);
-      } catch {}
-    }
+function childGroupAlive(pid) {
+  if (!pid) return false;
+  if (process.platform === 'win32') return !windowsTreeStopped || processExists(pid);
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code !== 'ESRCH';
   }
-  release();
-  process.exit(signal === 'SIGINT' ? 130 : 143);
+}
+
+function signalOwnedChild(pid, signal) {
+  if (!pid) return;
+  if (process.platform === 'win32') {
+    // Terminate the owned Windows command tree, including a command-shell wrapper.
+    try {
+      execFileSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { stdio: 'pipe', timeout: 15000 });
+      windowsTreeStopped = true;
+    } catch (error) {
+      console.error('[HeavyDeployLease] Windows command-tree shutdown was not verified; retaining its lease for native owner inspection.');
+    }
+    return;
+  }
+  try { process.kill(-pid, signal); } catch (error) {
+    if (error?.code !== 'ESRCH') console.error('[HeavyDeployLease] Could not stop owned process group; retaining its lease.');
+  }
+}
+
+function terminate(signal, exitCode = 128 + (os.constants.signals[signal] || 15)) {
+  if (stopping) return;
+  stopping = true;
+  clearInterval(heartbeat);
+  clearInterval(releaseMonitor);
+  const pid = child?.pid;
+  signalOwnedChild(pid, signal);
+  const finish = () => {
+    if (childGroupAlive(pid)) return;
+    clearInterval(shutdownMonitor);
+    clearTimeout(killTimer);
+    child = undefined;
+    release();
+    process.exit(exitCode);
+  };
+  // Keep the parent and lease alive until the owned process group actually exits.
+  shutdownMonitor = setInterval(finish, 100);
+  killTimer = setTimeout(() => signalOwnedChild(pid, 'SIGKILL'), 5000);
+  finish();
 }
 
 process.on('SIGINT', () => terminate('SIGINT'));
 process.on('SIGTERM', () => terminate('SIGTERM'));
-process.on('exit', release);
+process.on('exit', () => {
+  if (!childGroupAlive(child?.pid)) release();
+});
 
 function verifyBoundReleaseSource() {
   if (!Object.prototype.hasOwnProperty.call(process.env, 'AGLIT_DEPLOY_SOURCE_REVISION')) return;
@@ -247,6 +295,7 @@ function verifyBoundReleaseSource() {
 async function main() {
   verifyBoundReleaseSource();
   await acquire();
+  if (stopping) return;
   // Apply before spawn so build subprocesses inherit the lower scheduling priority.
   // Keep any already-lower priority; never compete with interactive device control.
   try {
@@ -271,8 +320,8 @@ async function main() {
       });
       child.once('error', reject);
       child.once('exit', (code, signal) => {
-        child = undefined;
-        if (code === 0) resolve();
+        if (process.platform === 'win32') child = undefined;
+        if (code === 0) { child = undefined; resolve(); }
         else reject(new Error(`Deploy cleanup exited ${signal || code}; no build started.`));
       });
     });
@@ -281,6 +330,7 @@ async function main() {
   // Cap Go (esbuild), Rayon (SWC), and Node's background thread pool only
   // for the build process tree. The serving runtime keeps its own CPU budget.
   const capacity = await getCpuWorkCapacity();
+  if (stopping) return;
 
   const buildMaxProcs = String(
     Math.max(
@@ -310,22 +360,31 @@ async function main() {
     },
     stdio: 'inherit',
     detached: process.platform !== 'win32',
-    shell: process.platform === 'win32',
+    shell: process.platform === 'win32' && !/\.exe$/i.test(command),
   });
   child.once('error', error => {
     console.error(`[HeavyDeployLease] Failed to start ${label}: ${error.message}`);
+    if (stopping) return;
+    child = undefined;
     release();
     process.exitCode = 1;
   });
   child.once('exit', (code, signal) => {
+    if (stopping) return;
+    if (process.platform !== 'win32' && (signal || code !== 0)) {
+      terminate(signal || 'SIGTERM', signal ? 128 + (os.constants.signals[signal] || 15) : Number.isInteger(code) ? code : 1);
+      return;
+    }
+    child = undefined;
     release();
-    if (signal) process.kill(process.pid, signal);
-    else process.exitCode = Number.isInteger(code) ? code : 1;
+    process.exitCode = signal ? 128 + (os.constants.signals[signal] || 15) : Number.isInteger(code) ? code : 1;
   });
 }
 
 main().catch(error => {
   console.error(`[HeavyDeployLease] ${error.message}`);
+  if (child?.pid) { terminate('SIGTERM', error.exitCode || 1); return; }
+  if (stopping) return;
   release();
   process.exitCode = error.exitCode || 1;
 });
