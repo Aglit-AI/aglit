@@ -1,3 +1,4 @@
+import { startCustomerGuestBrowserTransport, type CustomerGuestModelTransportDependencies } from './customer-guest-model-transport';
 import { spawn } from 'node:child_process';
 import { configureCustomerGuest, guestProgram, guestPrelude, guestEnd } from './customer-guest-configuration';
 
@@ -7,6 +8,8 @@ export async function startCustomerGuestClaude(deps: {
   assertLive: () => Promise<void>; assertOwner: () => Promise<unknown>;
   ownerId: string; ownerEmail?: string; localInstallationId?: string; employeeName: string; systemPrompt: string;
   selectedAccountId: string; model: string; credential: () => Buffer;
+  /** Explicit native-approved Codex account; no inference-provider substitution. */
+  browserSelectedAccountId?: string; accounts?: CustomerGuestModelTransportDependencies['accounts'];
 }) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(deps.enrollmentVMId) ||
       !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(deps.destination) ||
@@ -17,6 +20,7 @@ export async function startCustomerGuestClaude(deps: {
   deps.signal.addEventListener('abort', abort, { once: true });
   if (deps.signal.aborted) abort();
   let closed = false;
+  let browser: Awaited<ReturnType<typeof startCustomerGuestBrowserTransport>> | undefined;
   const children = new Set<ReturnType<typeof spawn>>();
   const rpc = async (source: string, data: object): Promise<string> => {
     await deps.assertLive(); await deps.assertOwner();
@@ -44,13 +48,19 @@ export async function startCustomerGuestClaude(deps: {
   };
   const close = async () => {
     if (closed) return;
-    closed = true; lifetime.abort(); deps.signal.removeEventListener('abort', abort);
+    closed = true; lifetime.abort(); await browser?.close(); deps.signal.removeEventListener('abort', abort);
     await Promise.all([...children].map(child => new Promise<void>(resolve => {
       const timer = setTimeout(() => child.kill('SIGKILL'), 2000);
       child.once('close', () => { clearTimeout(timer); resolve(); }); child.kill('SIGTERM');
     })));
   };
   lifetime.signal.addEventListener('abort', () => { void close(); }, { once: true });
+  if (deps.browserSelectedAccountId) {
+    if (!deps.accounts || !deps.localInstallationId) { await close(); throw new Error('Native-approved Codex browser account required'); }
+    try { browser = await startCustomerGuestBrowserTransport({ ...deps, signal: lifetime.signal, accounts: deps.accounts, browserSelectedAccountId: deps.browserSelectedAccountId }); }
+    catch { await close(); throw new Error('Claude browser authority unavailable'); }
+    if (closed || lifetime.signal.aborted) { await browser.close(); throw new Error('Claude setup revoked'); }
+  }
   // Credentials follow the private SDK's actual account or native enrollment proof.
   const configuration = configureCustomerGuest({ ...deps, rpc, signal: lifetime.signal,
     isClosed: () => closed, provider: 'claude', beforeConfigure: async () => {

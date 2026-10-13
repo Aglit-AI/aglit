@@ -12,7 +12,7 @@ import { configureCustomerGuest, guestProgram, guestPrelude, guestEnd } from './
 import { createCustomerNativeBrowserAuthority } from './customer-native-browser-authority';
 
 /** Native-only enrolled SSH transport. No credential or identity claim is accepted from a renderer. */
-export async function startCustomerGuestModelTransport(deps: {
+export type CustomerGuestModelTransportDependencies = {
   sshArgs: readonly string[]; destination: string; enrollmentVMId: string;
   signal: AbortSignal; assertLive: () => Promise<void>;
   ownerId: string; ownerEmail?: string; localInstallationId?: string; employeeName: string; systemPrompt: string; selectedAccountId: string; model: string; codexCliPath: string;
@@ -22,7 +22,20 @@ export async function startCustomerGuestModelTransport(deps: {
   assertOwner: () => Promise<unknown>; isManagedHost: () => boolean; fleetPublicKeys: readonly string[];
   accounts: { credential: (ownerId: string, accountId: string, provider: 'codex' | 'grok' | 'gemini') => Buffer;
     rotateCredential: (ownerId: string, accountId: string, credential: Buffer, provider: 'codex' | 'grok' | 'gemini') => void };
-}) {
+};
+
+/** Starts only the separately approved browser authority; never invokes inference. */
+export async function startCustomerGuestBrowserTransport(deps: Omit<CustomerGuestModelTransportDependencies, 'provider' | 'selectedAccountId' | 'model' | 'codexCliPath' | 'isManagedHost' | 'fleetPublicKeys'> & { browserSelectedAccountId: string }) {
+  const result = await startTransport({ ...deps, provider: 'codex', selectedAccountId: deps.browserSelectedAccountId, model: '', codexCliPath: '', isManagedHost: () => false, fleetPublicKeys: [] }, true);
+  return { close: result.close };
+}
+
+export async function startCustomerGuestModelTransport(deps: CustomerGuestModelTransportDependencies) {
+  const result = await startTransport(deps, false);
+  return { close: result.close, configuration: result.configuration as ReturnType<typeof configureCustomerGuest> };
+}
+
+async function startTransport(deps: CustomerGuestModelTransportDependencies, browserOnly: boolean) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(deps.enrollmentVMId) ||
       !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(deps.destination))
     throw new Error('Customer model transport unavailable');
@@ -59,7 +72,7 @@ export async function startCustomerGuestModelTransport(deps: {
     return { ownerId: deps.ownerId, sessionId };
   };
   const proxyProvider = deps.provider === 'grok' ? 'grok' : 'codex';
-  const inference = await (async () => deps.provider === 'gemini' ? createCustomerGeminiInference({
+  const inference = browserOnly ? undefined : await (async () => deps.provider === 'gemini' ? createCustomerGeminiInference({
     root: path.join(app.getPath('userData'), 'protected-gemini-inference'),
     node: path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node'),
     workerPath: path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'electron', 'customer-gemini-worker.js'),
@@ -103,6 +116,7 @@ export async function startCustomerGuestModelTransport(deps: {
         if (response.body) await pipeline(Readable.fromWeb(response.body as any), res); else res.end();
         return;
       }
+      if (browserOnly || !inference) { res.writeHead(403); res.end(); return; }
       if (req.method === 'POST' && url === '/backend-api/codex/preflight') {
         res.writeHead(204); res.end(); return;
       }
@@ -137,7 +151,7 @@ export async function startCustomerGuestModelTransport(deps: {
     }
     try {
       bridge.closeAllConnections(); await new Promise<void>(resolve => { if (!bridge.listening) resolve(); else bridge.close(() => resolve()); });
-      await inference.dispose();
+      await inference?.dispose();
     } finally {
       token.fill(0); delegation.fill(0);
       await rpc(guestPrelude + `const file=path.join(root,'customer-model-transport.json');try{const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let value;try{value=JSON.parse(fs.readFileSync(fd,'utf8'))}finally{fs.closeSync(fd)}if(value.connectionId===data.connectionId)fs.unlinkSync(file)}catch(e){if(e.code!=='ENOENT')throw e}` + guestEnd, { connectionId }, true).catch(() => undefined);
@@ -153,7 +167,7 @@ export async function startCustomerGuestModelTransport(deps: {
     await rpc(guestPrelude + `const cp=require('child_process');const label='ai.aglit.customer-guest.'+data.vmId;const uid=process.getuid();const rootApp=path.dirname(root);const plist=path.join(rootApp,'runtime.plist');const actual=cp.execFileSync('/usr/libexec/PlistBuddy',['-c','Print :Label',plist],{encoding:'utf8'}).trim();if(actual!==label)throw Error();cp.execFileSync('/bin/launchctl',['kickstart','-k','gui/'+uid+'/'+label],{stdio:'ignore'});` + guestEnd, { vmId: deps.enrollmentVMId });
     await deps.assertLive();
     // The private SDK proves either the native enrollment or an actual account.
-    const configuration = configureCustomerGuest({ ...deps, rpc, signal: lifetime.signal,
+    const configuration = browserOnly ? Promise.resolve(undefined) : configureCustomerGuest({ ...deps, rpc, signal: lifetime.signal,
       isClosed: () => closed, provider: deps.provider });
     // Attach a failure handler even if native composition has not yet subscribed.
     void configuration.catch(() => close().catch(() => undefined));
