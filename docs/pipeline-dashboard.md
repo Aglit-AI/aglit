@@ -21,3 +21,10 @@ device or a slow cleanup batch cannot postpone the next healthy-device observati
 A separate cleanup loop remains bounded by the same device slots. Each loop waits
 30 seconds after completion; the existing singleton inventory lock and runner shutdown
 remain in force. Restart the inventory listener after adding a device to its catalog.
+
+Deployment workflow preparation waits when all required child jobs would exceed the
+20-job queue limit. Other eligible queued jobs remain claimable so they can free
+capacity. Cleanup completion polling rotates through persisted waiters in batches of
+at most 20, using creation time and job ID as a stable cursor. Unreachable old cleanup
+runs therefore do not prevent newer receipts from being checked. Polling a receipt
+does not complete it; the existing device-bound completion validation still applies.
