@@ -35,5 +35,5 @@ module.exports={...base,forceCodeSigning:false,asar:true,directories:{...base.di
  win:{...base.win,signAndEditExecutable:false,signtoolOptions:undefined,target:[{target:'nsis',arch:['x64']},{target:'zip',arch:['x64']}],artifactName:'Aglit.Customer-${version}-windows-x64.${ext}'},
  nsis:{...base.nsis,oneClick:true,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:false,runAfterFinish:true},
  beforePack:async context=>{const hook=typeof base.beforePack==='function'?base.beforePack:require(path.resolve(__dirname,base.beforePack));await hook(context);if(git(['rev-parse','HEAD'])!==entry.sourceCommit||git(['status','--porcelain','--untracked-files=no'])) throw new Error('Packaging changed frozen source');},
- extraResources:[...(base.extraResources||[]),{from:entryPath,to:'customer-host-entry.json'},{from:exclusionsPath,to:'customer-fleet-public-keys.json'}],
+ extraResources:[...(base.extraResources||[]),{from:entryPath,to:'customer-host-entry.json'},{from:exclusionsPath,to:'customer-fleet-public-keys.json'},{from:path.join(__dirname,'electron/customer-windows-unattended.xml'),to:'customer-windows-unattended.xml'},{from:path.join(__dirname,'electron/customer-windows-postinstall.cmd'),to:'customer-windows-postinstall.cmd'}],
 };

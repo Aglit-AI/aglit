@@ -161,3 +161,48 @@ Native Windows ACL guards were also executed against a newly created empty
 task-owned temporary directory: creation and existing-directory recheck passed,
 the native owner matched and inherited access was protected. That temporary
 directory was removed; no existing customer or employee profile was changed.
+
+## Native unattended enrollment and live guest authority
+
+The next native factory checkpoint generates a fresh guest-only password, encrypts
+it through native Windows DPAPI, and passes a short-lived private password file
+to Oracle's documented unattended/guestcontrol interfaces. No password or model
+credential is placed in argv, console output, the renderer, a public API, or a
+repository file. Actual Windows-license consent is a separate native setup step.
+Verified matching Guest Additions are part of the official unattended install;
+there is no Windows requirement bypass, physical TPM passthrough, or borrowed
+employee profile. The new VM has its own explicit hardware UUID and requires an
+actual kernel VirtualBox model and SID/UUID proof before enrollment.
+
+The private Windows guest marker has a distinct Windows discriminator and genuine
+`guestSid` plus `guestHardwareId`; it never pretends to be a Darwin UID or backend
+OAuth principal. The SDK adapter reads the native guest's private SDK credential
+inside that guest and sends only fixed localhost authorize/config/session requests.
+SDK tokens never leave the guest. Parent API integration owns the shared
+configured-agent receipt and conversation/task lifecycle authorization.
+
+`getConnection()` and `assertEnrolledVm()` are private native composition APIs,
+not renderer inputs. The public setup state separates `guestPower` from runtime
+readiness. Running Windows alone means `starting`, never completed Aglit/AI/browser
+activation. Configuration-only success remains `installed`; actual runtime/tool
+proof is still needed before `ready`.
+
+Read-only preflight verified Joe's original physical Windows host as
+`MacBookPro16,1`, Windows build 26300, about 32 GiB RAM with 16.4 GiB available,
+a running hypervisor and Windows Hypervisor Platform disabled. Existing key/helper
+access worked without password exposure. No feature, reboot, engine install or
+VM change was made. Its existing Hyper-V guest is preserved. The current Console
+viewer represents that existing guest; it is not proof of host download/installer
+interaction. Original-host interactive access remains an actual acceptance gate.
+
+
+The packaged answer and post-install templates are authored and SHA-256 pinned.
+Oracle's default Windows answer template is deliberately excluded because it
+disables Windows 11 hardware checks and configures persistent automatic login.
+The Aglit template keeps all Windows requirements, omits OOBE skip flags, and
+requests a single fresh-VM login only after native consent. The pinned post-install
+script immediately disables automatic login and removes its Winlogon password
+before installing signature-verified Guest Additions. This also handles
+[Microsoft's documented LogonCount off-by-one issue](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/microsoft-windows-shell-setup-autologon-logoncount).
+Temporary answer-media cleanup and actual fresh guest execution still require
+validation; the template change alone is not an installation success receipt.

@@ -193,7 +193,15 @@ export class CustomerWindowsGuestCustody {
     if(hash.digest('hex')!=='4c6ba898e37b307cf9088be8ff480d9aec13bb0e395aaf31c78d564bb35916e7')throw new Error('Verified VirtualBox guest additions required');
     const additions=path.win32.join(folder,'guest-additions.iso');
     await fs.promises.copyFile(original,additions,fs.constants.COPYFILE_EXCL);
-    await this.run(['unattended','install',record.vmId,'--iso',path.win32.join(this.root,'installation.iso'),
+    const template=path.win32.join(process.resourcesPath,'customer-windows-unattended.xml');
+    const templateStat=await fs.promises.lstat(template);
+    if(!templateStat.isFile()||templateStat.isSymbolicLink()||templateStat.size>16384)throw new Error('Reviewed Windows answer template required');
+    const templateBytes=await fs.promises.readFile(template);
+    if(createHash('sha256').update(templateBytes).digest('hex')!=='72bba5a6cf349284aea1116b57e755da6d858bc22665343ad9e3f7c05ebf70b5')throw new Error('Windows answer template changed');
+    const postTemplate=path.win32.join(process.resourcesPath,'customer-windows-postinstall.cmd');
+    const postStat=await fs.promises.lstat(postTemplate);
+    if(!postStat.isFile()||postStat.isSymbolicLink()||postStat.size>16384||createHash('sha256').update(await fs.promises.readFile(postTemplate)).digest('hex')!=='6d0a0fd90aa6582d63ecc6a3549ce595a44c125ebef1b2e32348ba6fd90553c9')throw new Error('Reviewed guest integration template required');
+    await this.run(['unattended','install',record.vmId,'--script-template',template,'--post-install-template',postTemplate,'--iso',path.win32.join(this.root,'installation.iso'),
       '--user','aglit','--user-password-file',passwordFile,'--admin-password-file',passwordFile,
       '--full-user-name','Aglit','--install-additions','--additions-iso',additions,'--no-install-txs',
       '--hostname','aglit-'+record.vmId.slice(0,8)+'.local','--image-index','1','--locale','en_US','--language','en-US',
