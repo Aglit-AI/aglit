@@ -8,6 +8,7 @@ function edit(script) {
   selected = script?.id || null;
   field('name').value = script?.name || '';
   field('matches').value = script?.matches.join('\n') || '';
+  field('excludeMatches').value = script?.excludeMatches?.join('\n') || '';
   field('code').value = script?.code || '';
   field('runAt').value = script?.runAt || 'document_idle';
   field('enabled').checked = script?.enabled ?? true;
@@ -36,6 +37,7 @@ field('editor').addEventListener('submit', async event => {
   if (busy) return;
   const script = { id: selected || `aglit-user-${crypto.randomUUID()}`, name: field('name').value,
     code: field('code').value, matches: field('matches').value.split('\n').map(s => s.trim()).filter(Boolean),
+    excludeMatches: field('excludeMatches').value.split('\n').map(s => s.trim()).filter(Boolean),
     runAt: field('runAt').value, enabled: field('enabled').checked };
   busy = true;
   field('save').disabled = true;
@@ -43,7 +45,8 @@ field('editor').addEventListener('submit', async event => {
     if (!script.name.trim() || script.name.length > 120 || !script.code.trim() ||
         new TextEncoder().encode(script.code).length > 65536 ||
         !script.matches.length || script.matches.length > 20 ||
-        !script.matches.every(p => p.length <= 2048 && /^(https?|\*):\/\/(\*|(?:\*\.)?[a-zA-Z0-9.-]+)\/[^\s]*$/.test(p))) {
+        script.excludeMatches.length > 20 ||
+        ![...script.matches, ...script.excludeMatches].every(p => p.length <= 2048 && /^(https?|\*):\/\/(\*|(?:\*\.)?[a-zA-Z0-9.-]+)\/[^\s]*$/.test(p))) {
       throw new Error('Supply a name, at most 64 KiB of JavaScript, and valid HTTP/HTTPS website match patterns.');
     }
     // Keep the permission request in the direct user gesture. The worker
@@ -65,5 +68,5 @@ field('delete').addEventListener('click', async () => {
   finally { busy = false; }
 });
 void command({ action: 'scripts:list' }).then(result => {
-  edit(null); status(result.ready ? 'Select a script or create one.' : result.error);
+  edit(null); status([result.migrationNote, result.ready ? 'Select a script or create one.' : result.error].filter(Boolean).join('\n'));
 }).catch(error => status(error.message));

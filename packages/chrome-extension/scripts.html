@@ -19,6 +19,8 @@
 <label for="name">Name</label><input id="name" maxlength="120" required>
 <label for="matches">Website match patterns, one per line</label>
 <textarea id="matches" rows="3" placeholder="https://example.com/*" required></textarea>
+<label for="excludeMatches">Excluded website patterns, one per line (optional)</label>
+<textarea id="excludeMatches" rows="2" placeholder="https://example.com/private/*"></textarea>
 <small>Saving an enabled script asks Chrome for access to these websites. This is a basic JavaScript manager; Tampermonkey GM_* APIs and @require are not supported.</small>
 <label for="runAt">Run when</label><select id="runAt"><option value="document_idle">Page is ready</option><option value="document_end">Document is loaded</option><option value="document_start">Document starts</option></select>
 <label for="code">JavaScript</label><textarea id="code" spellcheck="false" required></textarea>

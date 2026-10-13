@@ -4,6 +4,14 @@ This minimal extension restores the existing Aglit identity with only website us
 
 Open **Manage website scripts** in the popup to add, edit, enable, or delete JavaScript. Choose HTTP/HTTPS match patterns and grant access on save. Scripts run in Chrome's isolated USER_SCRIPT world, without extension messaging or native-host access. Changes apply on the next page load. This basic manager does not implement Tampermonkey GM_* functions, metadata import, or @require. Chrome 138+ requires **Allow User Scripts** in extension details; Chrome 136–137 requires Developer mode. Stored scripts use local Chrome storage and do not leave the profile.
 
+The manager recovers supported scripts from the earlier Aglit extension's local
+collection once, preserving website exclusions and the original stored data.
+Recovered scripts are initially disabled: review and enable each one through the
+normal website permission flow. Recovery preserves an existing new collection
+and never repeats after a recovered script is deleted. Unsupported records and
+records beyond the 50-script limit remain in the original collection. Retired
+automatic DOM observation and frame-wide execution are not resumed.
+
 Managed VM upgrades preserve the existing key, derived extension ID, Chrome
 profile, and prepared unpacked directory. Canonical standalone development uses
 `iofbnhmcehcinljmjnjgmneadmpjchag`. The native host registers only the prepared
@@ -24,8 +32,9 @@ from the streamed desktop's browser to one explicitly enabled viewer. The viewer
 still approves the native passkey/security-key prompt. Credential private keys
 remain in the viewer's authenticator.
 
-It is a dedicated passkey bridge. It contains no page injection, automation,
-debugger permission, host permissions, HTTP listener or legacy Aglit extension code.
+The passkey bridge does not inject authentication code into websites. Website
+scripts are separately managed through the options page and scoped optional site
+permissions. The extension has no debugger automation or HTTP listener.
 
 ```mermaid
 sequenceDiagram
