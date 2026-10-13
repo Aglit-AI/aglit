@@ -46,6 +46,21 @@ export function LocalEmployeeSetupPage({ ownerEmail }: { ownerEmail: string }) {
 
   const bridge = getCustomerSetupBridge();
   const authorized = Boolean(state && state.ownerEmail.toLowerCase() === ownerEmail.toLowerCase());
+  const configurationEditable = state?.vm.runtime?.state === 'stopped';
+  async function openMyDevices() {
+    if (!bridge || !authorized || busy || typeof bridge.openDevices !== 'function')
+      throw new Error('Your devices are unavailable in this window.');
+    const current = generation.current;
+    setError(null);
+    setBusy(true);
+    try {
+      await bridge.openDevices();
+    } catch {
+      throw new Error('Your devices could not be opened. Check your sign-in and try again.');
+    } finally {
+      if (generation.current === current) setBusy(false);
+    }
+  }
 
   return (
     <>
@@ -80,22 +95,20 @@ export function LocalEmployeeSetupPage({ ownerEmail }: { ownerEmail: string }) {
         ))}
         <button type="button" disabled={busy || !authorized || typeof bridge?.openDevices !== 'function'}
           className="ml-3 rounded-lg border border-neutral-300 px-4 py-2 disabled:opacity-50"
-          onClick={async () => {
-            if (!bridge || !authorized || busy || typeof bridge.openDevices !== 'function') return;
+          onClick={() => {
             const current = generation.current;
-            setError(null);
-            setBusy(true);
-            try {
-              await bridge.openDevices();
-            } catch {
+            void openMyDevices().catch(() => {
               if (generation.current === current) setError('Your devices could not be opened. Check your sign-in and try again.');
-            } finally {
-              if (generation.current === current) setBusy(false);
-            }
+            });
           }}>
           Open my devices
         </button>
       </div>
+      {authorized && state && !configurationEditable && <p role="status"
+        className="mx-auto max-w-3xl px-4 pt-4 text-sm text-neutral-600">
+        Stop the VM runtime before changing its employee configuration. You can still open your devices above.
+      </p>}
+      <fieldset disabled={busy || !configurationEditable} className="min-w-0">
       <UnmanagedEmployeeSetup
         key={ownerEmail}
         hardwareDisplayName={hardwareDisplayName}
@@ -106,14 +119,16 @@ export function LocalEmployeeSetupPage({ ownerEmail }: { ownerEmail: string }) {
           { value: 'gemini', label: 'Gemini through Codex', models: PROVIDER_MODELS.gemini.map(model => model.id) },
           { value: 'claude', label: 'Claude Code', models: PROVIDER_MODELS.claude.map(model => model.id) },
         ]}
-        configurationAvailable={authorized && Boolean(state?.configurationAvailable) && !busy}
+        configurationAvailable={authorized && Boolean(state?.configurationAvailable) && configurationEditable && !busy}
         availableProviderAccounts={authorized ? state?.accounts ?? [] : []}
         onDeviceAvailable={false}
+        onConnectExistingDevices={authorized && typeof bridge?.openDevices === 'function' ? openMyDevices : undefined}
         configurationOnly
         maxProviderAccounts={1}
         skillImportAvailable={false}
         submitting={busy}
         onSubmit={async draft => {
+          if (!configurationEditable) throw new Error('Stop the VM runtime before changing configuration.');
           if (!bridge || !authorized || !state?.configurationAvailable || busy) throw new Error('Local configuration is unavailable.');
           if (!['codex', 'grok', 'gemini', 'claude'].includes(draft.provider) || draft.providerAccountIds.length !== 1) throw new Error('Choose one connected account for this VM.');
           if (draft.executionTarget !== 'vm') throw new Error('This setup supports a virtual machine only.');
@@ -135,6 +150,7 @@ export function LocalEmployeeSetupPage({ ownerEmail }: { ownerEmail: string }) {
           }
         }}
       />
+      </fieldset>
       {authorized && state && bridge && (
         <CustomerVmSetup state={state} bridge={bridge} ownerEmail={ownerEmail}
           onState={setState} busy={busy} onBusy={setBusy} />

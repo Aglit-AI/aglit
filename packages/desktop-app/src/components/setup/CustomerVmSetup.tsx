@@ -54,15 +54,27 @@ export function CustomerVmSetup({ state, bridge, ownerEmail, onState, busy, onBu
     setPending(label);
     setError(null);
     onBusy(true);
+    let actionFailed = false;
     try {
       await action();
-      const result = await bridge.getState();
-      if (!active.current || owner.current !== expectedOwner) return;
-      if (result.ownerEmail.toLowerCase() !== expectedOwner.toLowerCase()) throw new Error('Owner changed');
-      onState(result);
     } catch {
+      actionFailed = true;
       if (active.current && owner.current === expectedOwner) setError('The VM step could not be completed. Check the native setup window and try again.');
     } finally {
+      // Native work can complete partially before reporting failure. Refresh the
+      // authoritative step before retrying, without replacing the original error.
+      if (active.current && owner.current === expectedOwner) {
+        try {
+          const result = await bridge.getState();
+          if (active.current && owner.current === expectedOwner) {
+            if (result.ownerEmail.toLowerCase() !== expectedOwner.toLowerCase()) throw new Error('Owner changed');
+            onState(result);
+          }
+        } catch {
+          if (!actionFailed && active.current && owner.current === expectedOwner)
+            setError('VM progress could not be refreshed. Reopen setup to reconnect.');
+        }
+      }
       actionInFlight.current = false;
       if (active.current && owner.current === expectedOwner) {
         setPending(null);
