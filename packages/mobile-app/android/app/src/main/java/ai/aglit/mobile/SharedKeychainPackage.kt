@@ -9,7 +9,8 @@ class SharedKeychainPackage : ReactPackage {
     listOf(
       SharedKeychainModule(reactContext),
       MobileVoiceSessionModule(reactContext),
-      MobileKeyboardModule(reactContext)
+      MobileKeyboardModule(reactContext),
+      MobileWebAuthnModule(reactContext)
     )
 
   override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =

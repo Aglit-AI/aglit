@@ -39,3 +39,10 @@ oauth-tokens.json
 **/.env.*
 **/keystore-backups/**
 
+
+# Cloud compilation needs app/shared source, not operations or task records.
+/docs/**
+/codex-skills/**
+/agents/**
+/AGENTS.md
+/scripts/deploy/**

@@ -42,6 +42,8 @@ import {
   shouldHandlePushedRemoteDesktopWebRtcRequest,
 } from './remoteDesktopWebRtcHostLifecycle';
 import { shouldCollectRemoteDesktopHostStats } from './remoteDesktopWebRtcHostStats';
+import { WEB_AUTHN_CHANNEL_LABEL } from '../../../shared/desktop-webauthn-protocol';
+import { attachDesktopWebAuthnHost } from './desktopWebAuthnHost';
 
 type RemoteDesktopWebRtcRequest = {
   registeredDeviceId?: string;
@@ -164,6 +166,7 @@ type PendingScrollInputBatch = {
 };
 
 type ActiveWebRtcHostConnection = {
+  webAuthnCleanup: (() => void) | null;
   request: RemoteDesktopWebRtcRequest;
   peer: RTCPeerConnection;
   mediaStream: MediaStream;
@@ -1591,6 +1594,8 @@ export function RemoteDesktopWebRtcHostProvider({
       return;
     }
     activeHostsRef.current.delete(webrtcSessionId);
+    connection.webAuthnCleanup?.();
+    connection.webAuthnCleanup = null;
     if (connection.pollTimer != null) {
       window.clearTimeout(connection.pollTimer);
       connection.pollTimer = null;
@@ -3100,6 +3105,7 @@ export function RemoteDesktopWebRtcHostProvider({
         });
         const peer = new RTCPeerConnection(createWebRtcPeerConnectionConfiguration(iceServers));
         const connection: ActiveWebRtcHostConnection = {
+          webAuthnCleanup: null,
           request: normalizedRequest,
           peer,
           mediaStream: displayStream,
@@ -3518,6 +3524,28 @@ export function RemoteDesktopWebRtcHostProvider({
 
         peer.ondatachannel = event => {
           const channel = event.channel;
+          if (channel.label === WEB_AUTHN_CHANNEL_LABEL) {
+            const invokeWebAuthn = getElectronInvoke();
+            if (!invokeWebAuthn || !isCurrentHost() || connection.webAuthnCleanup ||
+                normalizedRequest.registeredDeviceId ||
+                (normalizedRequest.streamType && normalizedRequest.streamType !== 'desktop') ||
+                !channel.ordered || channel.maxRetransmits !== null || channel.maxPacketLifeTime !== null) {
+              channel.close();
+              return;
+            }
+            connection.webAuthnCleanup = attachDesktopWebAuthnHost({
+              channel,
+              peer,
+              scope: {
+                webrtcSessionId: request.webrtcSessionId,
+                chatSessionId: request.chatSessionId ?? currentSessionId,
+                streamId: request.streamId,
+              },
+              invoke: invokeWebAuthn,
+              isCurrent: isCurrentHost,
+            });
+            return;
+          }
           if (
             channel.label !== WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL &&
             channel.label !== WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL
