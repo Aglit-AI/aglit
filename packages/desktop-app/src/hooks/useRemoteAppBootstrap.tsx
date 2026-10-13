@@ -34,6 +34,7 @@ import {
   clearRemoteSessionToken,
   getPublicRemoteDeviceId,
   getRemotePublicApiAuthHeaders,
+  getRemoteUserEmail,
   getRemoteSessionClientId,
   getRemoteSessionId,
   getRemoteSessionToken,
@@ -2185,6 +2186,16 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
 
       if (ok && payload?.authenticated === true) {
+        // Establish the public/native account before any account-scoped key lookup
+        // or signed device bootstrap. Device metadata is not an account authority.
+        const publicAccountEmail = await fetchRemoteAuthenticatedAccountEmail({
+          isCurrent: isCurrentAuthCheck,
+        });
+        if (!isCurrentAuthCheck()) return;
+        const authenticatedAccountEmail = publicAccountEmail ?? getRemoteUserEmail();
+        if (!authenticatedAccountEmail) {
+          throw new Error('Sign in to your account before verifying this device connection.');
+        }
         setHasAuthorizedWorkspaceShell(true);
         const validatedScope = {
           deviceId: payloadDeviceId || effectiveDeviceId || null,
@@ -2260,14 +2271,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         let freshAuthenticationPayload: RemoteSurfaceAuthPayload | null = null;
         const authenticateWithFreshKeyBinding =
           async (): Promise<PublicApiSecurityBootstrapResult | null> => {
-            const injectedRemoteUserEmail =
-              typeof window !== 'undefined'
-                ? readTrimmedString((window as any).__AGLIT_REMOTE_USER_EMAIL__)?.toLowerCase()
-                : null;
-            const fallbackAuthenticatedEmail =
-              (typeof payload?.authenticatedEmail === 'string'
-                ? payload.authenticatedEmail.trim().toLowerCase()
-                : null) ?? injectedRemoteUserEmail;
+            const fallbackAuthenticatedEmail = authenticatedAccountEmail;
 
             const authenticateClientInstanceId = getRemoteSessionClientId();
             const result = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
@@ -2454,8 +2458,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         }
 
         const initialAccountState = buildRemoteAuthenticatedAccountState({
-          authenticatedEmail: payload?.authenticatedEmail,
-          fetchedUserEmail: null,
+          authenticatedEmail: authenticatedAccountEmail,
+          fetchedUserEmail: publicAccountEmail,
         });
         setAuthenticatedAccountUsesUserOauth(initialAccountState.includeUserOauth);
         setAuthenticatedAccountLabel(initialAccountState.label);
@@ -2478,11 +2482,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           const metadataStartedAt = getTimingNow();
           try {
             const [fetchedUserEmail, devicesResponse] = await Promise.all([
-              fetchRemoteAuthenticatedAccountEmail(),
+              Promise.resolve(publicAccountEmail),
               userDevicesRequest,
             ]);
             const accountState = buildRemoteAuthenticatedAccountState({
-              authenticatedEmail: payload?.authenticatedEmail,
+              authenticatedEmail: authenticatedAccountEmail,
               fetchedUserEmail,
             });
             setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);

@@ -1,7 +1,7 @@
 import {
-  getRemoteUserAuthHeaders,
-  isRemoteChatPagePath,
-  isRemoteAccessPagePath,
+  getRemotePublicApiAuthHeaders,
+  getRemoteUserEmail,
+  setRemoteUserEmail,
 } from '../config/api';
 
 type RemoteMeResponse = {
@@ -25,33 +25,43 @@ const normalizeOptionalString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-export async function fetchRemoteAuthenticatedAccountEmail(): Promise<string | null> {
+export async function fetchRemoteAuthenticatedAccountEmail(
+  options: { isCurrent?: () => boolean } = {}
+): Promise<string | null> {
   if (typeof window === 'undefined') {
     return null;
   }
 
-  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  if (isRemoteAccessPagePath(pathname) || isRemoteChatPagePath(pathname)) {
-    return null;
-  }
-
+  const accountAtStart = getRemoteUserEmail();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8_000);
   try {
     const response = await fetch(`${window.location.origin}/api/users/me`, {
       method: 'GET',
       headers: {
-        ...getRemoteUserAuthHeaders(),
+        ...getRemotePublicApiAuthHeaders(),
         'X-Requested-With': 'XMLHttpRequest',
       },
       credentials: 'include',
+      redirect: 'error',
+      signal: controller.signal,
     });
     if (!response.ok) {
       return null;
     }
     const payload = (await response.json()) as RemoteMeResponse;
     const email = payload?.user?.email;
-    return typeof email === 'string' && email.trim().length > 0 ? email.trim().toLowerCase() : null;
+    const authenticatedEmail =
+      typeof email === 'string' && email.trim().length > 0 ? email.trim().toLowerCase() : null;
+    if (!authenticatedEmail || options.isCurrent?.() === false || getRemoteUserEmail() !== accountAtStart) return null;
+    // This principal comes from public account authentication, before endpoint
+    // bootstrap. The unsigned device bootstrap cannot choose or replace it.
+    setRemoteUserEmail(authenticatedEmail);
+    return authenticatedEmail;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 

@@ -1,3 +1,4 @@
+import { setRemoteUserEmail } from '../config/api';
 import { useCallback, useEffect } from 'react';
 
 import {
@@ -54,6 +55,7 @@ const useAuthStore = create<AuthState>(set => ({
   isAuthResolved: false,
   setUser: user =>
     set(current => {
+      setRemoteUserEmail(user?.email ?? null);
       if (current.user?.email && current.user.email.toLowerCase() !== user?.email?.toLowerCase()) {
         useRemoteScopeStore.getState().bumpCacheEpoch();
       }
