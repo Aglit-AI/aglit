@@ -2202,7 +2202,7 @@ ensure_host_managed_tcc() {
   fi
   local runtime_python="$TARGET_APP/Contents/Resources/python-standalone/python/bin/python3.11"
   local command
-  command="printf %s $(printf '%q' "$MANAGED_MACOS_TCC_SCRIPT_B64") | base64 -D | $(printf '%q' "$runtime_python") -"
+  command="printf %s $(printf '%q' "$MANAGED_MACOS_TCC_SCRIPT_B64") | base64 -D | $(printf '%q' "$runtime_python") - --require-native-codex"
   if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     /bin/bash -lc "$command"
   else
@@ -6032,6 +6032,94 @@ def seed_managed_trusted_apps(vm_name):
         timeout=GUEST_METADATA_TIMEOUT_SECONDS,
     )
 
+def ensure_guest_native_codex_permissions(vm_name):
+    # These grants are installation prerequisites, including in fast deployments.
+    # Native-only mode preserves Aglit's launch identity and unrelated dialogs.
+    if not managed_macos_tcc_script_bytes:
+        raise RuntimeError('Native Codex permission bootstrap helper is missing')
+    result = tart_python(
+        vm_name,
+        ['--native-codex-only', '--grant-system-services'],
+        managed_macos_tcc_script_bytes,
+        timeout=90,
+    )
+    lines = result.stdout.decode('utf-8', errors='replace').strip().splitlines()
+    if not lines:
+        raise RuntimeError(f'Native Codex permission bootstrap returned no result for {vm_name}')
+    status = json.loads(lines[-1])
+    if (status.get('success') is not True or status.get('mode') != 'native-codex-only'
+            or status.get('systemGrants') != 6
+            or status.get('nativeCodexClients') != ['com.openai.codex', 'com.openai.sky.CUAService']):
+        raise RuntimeError(f'Native Codex desktop grants are incomplete for {vm_name}')
+    print(f'  native Codex desktop permissions verified for {vm_name}: 6 system grants')
+
+def verify_guest_chrome_extension(vm_name):
+    # Native Codex uses the Store extension, not the retired unpacked Aglit bridge.
+    # This gate proves installation/enablement; actual control still needs device acceptance.
+    script = r'''
+import json
+import pathlib
+import plistlib
+extension_id = 'hehggadaopoacecdllhhajmbjkdcmajg'
+policy_path = pathlib.Path('/Library/Managed Preferences/com.google.Chrome.plist')
+with policy_path.open('rb') as handle:
+    policy = plistlib.load(handle)
+record = (policy.get('ExtensionSettings') or {}).get(extension_id) or {}
+if record.get('installation_mode') != 'force_installed':
+    raise RuntimeError('Native Codex mandatory extension policy is missing')
+import subprocess
+import time
+chrome_root = pathlib.Path.home() / 'Library/Application Support/Google/Chrome'
+local_state_path = chrome_root / 'Local State'
+local_state = json.loads(local_state_path.read_text()) if local_state_path.is_file() else {}
+profile_name = (local_state.get('profile') or {}).get('last_used') or 'Default'
+if not isinstance(profile_name, str) or '/' in profile_name or profile_name in ('.', '..'):
+    raise RuntimeError('Invalid active Chrome profile')
+profile = chrome_root / profile_name
+
+def inspect_extension():
+    settings = {}
+    for name in ('Preferences', 'Secure Preferences'):
+        path = profile / name
+        if path.is_file():
+            with path.open() as handle:
+                settings.update(((json.load(handle).get('extensions') or {}).get('settings')) or {})
+    installed = settings.get(extension_id) or {}
+    manifest_root = profile / 'Extensions' / extension_id
+    manifests = list(manifest_root.glob('*/manifest.json')) if manifest_root.is_dir() else []
+    disabled = installed.get('disable_reasons') or []
+    ready = bool(manifests) and bool(installed) and not disabled and installed.get('state', 1) == 1
+    return ready, bool(manifests), disabled
+
+ready, installed, disabled = inspect_extension()
+if not ready:
+    # Use Chrome's normal restart/session restoration path; never rewrite its secure preferences.
+    # A missing installation launches Chrome so its mandatory Store policy can finish.
+    command = ['/usr/bin/open', '-a', 'Google Chrome']
+    if installed and disabled == [8192]:
+        command.append('chrome://restart')
+    subprocess.run(command, check=True, timeout=15)
+    deadline = time.monotonic() + 55
+    while time.monotonic() < deadline:
+        try:
+            ready, installed, disabled = inspect_extension()
+            if ready:
+                break
+        except (OSError, ValueError):
+            pass
+        time.sleep(1)
+print(json.dumps({'ready': ready, 'extensionId': extension_id, 'installed': installed,
+                  'disabledReasons': disabled, 'controlAcceptanceRequired': True}))
+'''
+    result = tart_shell(vm_name, '/usr/bin/python3 -c ' + shlex.quote(script), timeout=85)
+    lines = result.stdout.decode(errors='replace').strip().splitlines()
+    if not lines:
+        raise RuntimeError(f'Native Chrome verification returned no status for {vm_name}')
+    status = json.loads(lines[-1])
+    if status.get('ready') is not True:
+        raise RuntimeError(f'Native Codex Chrome extension is not enabled in the existing profile on {vm_name}: {status}')
+    print(f'  native Codex Chrome extension enabled for {vm_name}; actual control acceptance remains required')
+
 def install_chrome_file_url_policy(vm_name):
     tart_shell(
         vm_name,
@@ -6916,6 +7004,7 @@ if delta_js_only:
 def install_deploy_phase_timing():
     # Report phase boundaries without commands, arguments, credentials or user data.
     for name in ('build_http_payload', 'ensure_guest_managed_supervisor_preflight',
+                 'ensure_guest_native_codex_permissions', 'verify_guest_chrome_extension',
                  'sync_host_app_to_guest', 'verify_staged_app_bundle', 'prepare_guest_controller_app',
                  'promote_supervised_generation', 'install_guest_managed_launch_agent'):
         operation = globals()[name]
@@ -6995,7 +7084,7 @@ def install_fast_deploy_policy():
     globals()['guest_target_app_exists'] = app_exists
 
 install_fast_deploy_policy()
-print('Fast deploy: single launch attempt; readiness probes disabled; cleanup non-blocking.', flush=True)
+print('Fast deploy: single launch attempt; native control prerequisites required; legacy readiness probes disabled; cleanup non-blocking.', flush=True)
 
 results = []
 try:
@@ -7039,6 +7128,8 @@ try:
             seed_guest_signing_keychain(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
             install_chrome_file_url_policy(vm_name)
+            ensure_guest_native_codex_permissions(vm_name)
+            verify_guest_chrome_extension(vm_name)
             if guest.get('sourceAccess') != 'demo-only':
                 remove_guest_duplicate_apps(vm_name, target_app)
             target_exists = guest_target_app_exists(vm_name, target_app)
@@ -11245,6 +11336,94 @@ def seed_managed_trusted_apps(vm_name):
         timeout=GUEST_METADATA_TIMEOUT_SECONDS,
     )
 
+def ensure_guest_native_codex_permissions(vm_name):
+    # These grants are installation prerequisites, including in fast deployments.
+    # Native-only mode preserves Aglit's launch identity and unrelated dialogs.
+    if not managed_macos_tcc_script_bytes:
+        raise RuntimeError('Native Codex permission bootstrap helper is missing')
+    result = tart_python(
+        vm_name,
+        ['--native-codex-only', '--grant-system-services'],
+        managed_macos_tcc_script_bytes,
+        timeout=90,
+    )
+    lines = result.stdout.decode('utf-8', errors='replace').strip().splitlines()
+    if not lines:
+        raise RuntimeError(f'Native Codex permission bootstrap returned no result for {vm_name}')
+    status = json.loads(lines[-1])
+    if (status.get('success') is not True or status.get('mode') != 'native-codex-only'
+            or status.get('systemGrants') != 6
+            or status.get('nativeCodexClients') != ['com.openai.codex', 'com.openai.sky.CUAService']):
+        raise RuntimeError(f'Native Codex desktop grants are incomplete for {vm_name}')
+    print(f'  native Codex desktop permissions verified for {vm_name}: 6 system grants')
+
+def verify_guest_chrome_extension(vm_name):
+    # Native Codex uses the Store extension, not the retired unpacked Aglit bridge.
+    # This gate proves installation/enablement; actual control still needs device acceptance.
+    script = r'''
+import json
+import pathlib
+import plistlib
+extension_id = 'hehggadaopoacecdllhhajmbjkdcmajg'
+policy_path = pathlib.Path('/Library/Managed Preferences/com.google.Chrome.plist')
+with policy_path.open('rb') as handle:
+    policy = plistlib.load(handle)
+record = (policy.get('ExtensionSettings') or {}).get(extension_id) or {}
+if record.get('installation_mode') != 'force_installed':
+    raise RuntimeError('Native Codex mandatory extension policy is missing')
+import subprocess
+import time
+chrome_root = pathlib.Path.home() / 'Library/Application Support/Google/Chrome'
+local_state_path = chrome_root / 'Local State'
+local_state = json.loads(local_state_path.read_text()) if local_state_path.is_file() else {}
+profile_name = (local_state.get('profile') or {}).get('last_used') or 'Default'
+if not isinstance(profile_name, str) or '/' in profile_name or profile_name in ('.', '..'):
+    raise RuntimeError('Invalid active Chrome profile')
+profile = chrome_root / profile_name
+
+def inspect_extension():
+    settings = {}
+    for name in ('Preferences', 'Secure Preferences'):
+        path = profile / name
+        if path.is_file():
+            with path.open() as handle:
+                settings.update(((json.load(handle).get('extensions') or {}).get('settings')) or {})
+    installed = settings.get(extension_id) or {}
+    manifest_root = profile / 'Extensions' / extension_id
+    manifests = list(manifest_root.glob('*/manifest.json')) if manifest_root.is_dir() else []
+    disabled = installed.get('disable_reasons') or []
+    ready = bool(manifests) and bool(installed) and not disabled and installed.get('state', 1) == 1
+    return ready, bool(manifests), disabled
+
+ready, installed, disabled = inspect_extension()
+if not ready:
+    # Use Chrome's normal restart/session restoration path; never rewrite its secure preferences.
+    # A missing installation launches Chrome so its mandatory Store policy can finish.
+    command = ['/usr/bin/open', '-a', 'Google Chrome']
+    if installed and disabled == [8192]:
+        command.append('chrome://restart')
+    subprocess.run(command, check=True, timeout=15)
+    deadline = time.monotonic() + 55
+    while time.monotonic() < deadline:
+        try:
+            ready, installed, disabled = inspect_extension()
+            if ready:
+                break
+        except (OSError, ValueError):
+            pass
+        time.sleep(1)
+print(json.dumps({'ready': ready, 'extensionId': extension_id, 'installed': installed,
+                  'disabledReasons': disabled, 'controlAcceptanceRequired': True}))
+'''
+    result = tart_shell(vm_name, '/usr/bin/python3 -c ' + shlex.quote(script), timeout=85)
+    lines = result.stdout.decode(errors='replace').strip().splitlines()
+    if not lines:
+        raise RuntimeError(f'Native Chrome verification returned no status for {vm_name}')
+    status = json.loads(lines[-1])
+    if status.get('ready') is not True:
+        raise RuntimeError(f'Native Codex Chrome extension is not enabled in the existing profile on {vm_name}: {status}')
+    print(f'  native Codex Chrome extension enabled for {vm_name}; actual control acceptance remains required')
+
 def install_chrome_file_url_policy(vm_name):
     tart_shell(
         vm_name,
@@ -12125,6 +12304,7 @@ if delta_js_only:
 def install_deploy_phase_timing():
     # Report phase boundaries without commands, arguments, credentials or user data.
     for name in ('build_http_payload', 'ensure_guest_managed_supervisor_preflight',
+                 'ensure_guest_native_codex_permissions', 'verify_guest_chrome_extension',
                  'sync_host_app_to_guest', 'verify_staged_app_bundle', 'prepare_guest_controller_app',
                  'promote_supervised_generation', 'install_guest_managed_launch_agent'):
         operation = globals()[name]
@@ -12204,7 +12384,7 @@ def install_fast_deploy_policy():
     globals()['guest_target_app_exists'] = app_exists
 
 install_fast_deploy_policy()
-print('Fast deploy: single launch attempt; readiness probes disabled; cleanup non-blocking.', flush=True)
+print('Fast deploy: single launch attempt; native control prerequisites required; legacy readiness probes disabled; cleanup non-blocking.', flush=True)
 
 results = []
 try:
@@ -12248,6 +12428,8 @@ try:
             seed_guest_signing_keychain(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
             install_chrome_file_url_policy(vm_name)
+            ensure_guest_native_codex_permissions(vm_name)
+            verify_guest_chrome_extension(vm_name)
             if guest.get('sourceAccess') != 'demo-only':
                 remove_guest_duplicate_apps(vm_name, target_app)
             target_exists = guest_target_app_exists(vm_name, target_app)

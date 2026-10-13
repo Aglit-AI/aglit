@@ -1757,9 +1757,24 @@ for target in guest_targets:
     seed_guest_identity(target)
     install_guest_codex_proxy(target)
     verify_guest_identity(target)
-    seed_guest_permissions(vm_name)
+    # Infrastructure-only/pre-registry guests need not have the app or its
+    # LaunchAgent yet. The app installer below creates them before the strict
+    # --permissions-only check; an explicit permissions-only request never skips.
+    permission_prerequisites = tart_shell(
+        vm_name,
+        'test -d "/Applications/Aglit AI.app" && '
+        'test -f "$HOME/Library/LaunchAgents/ai.aglit.desktop.managed.plist"',
+        timeout=10,
+        check=False,
+    )
+    if permission_prerequisites.returncode == 0:
+        seed_guest_permissions(vm_name)
+    elif permission_prerequisites.returncode == 1:
+        print(f'  managed app permissions pending for {vm_name}: install the app and managed LaunchAgent first')
+    else:
+        raise RuntimeError(f'Could not inspect managed app permission prerequisites for {vm_name}')
     verify_guest_runtime_state(target)
-    print(f'Bootstrapped {device_name} [{vm_name}].')
+    print(f'Guest infrastructure bootstrapped for {device_name} [{vm_name}]; app control readiness requires the managed install/permissions checks.')
 
 print('Managed Mac guest bootstrap complete.')
 PY
