@@ -6,6 +6,7 @@ import type {CustomerWindowsGuestLocalOwner} from '../api/src/services/user/cust
 import {customerWindowsSharedAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
 import type {CustomerWindowsAccountReference} from './customer-windows-accounts';
 import {CustomerWindowsGuestCustody} from './customer-windows-guest-custody';
+import {readCustomerWindowsNativeReadiness} from './customer-windows-readiness';
 
 export interface CustomerWindowsProtectedStorage {
   isEncryptionAvailable():boolean;encryptString(value:string):Buffer;decryptString(value:Buffer):string;
@@ -261,6 +262,13 @@ export class CustomerWindowsGuestRuntime {
     await this.assertEnrolledVm(v.vmId);return result as Record<string,unknown>;
    },
   });
+ }
+ async readNativeReadiness(action:'start'|'status',signal:AbortSignal){
+  if(!['start','status'].includes(action)||signal.aborted)throw new Error('Fixed native readiness action required');
+  const connection=await this.getConnection();
+  const response=await connection.invokeLocalSdk('/customer-guest/session-authority',{action},signal);
+  if(signal.aborted)throw new Error('Native readiness cancelled');
+  return readCustomerWindowsNativeReadiness(response,connection.enrollment.installationId);
  }
  async state():Promise<'unprepared'|'installing-windows'|'enrolled'>{const v=await this.load();return !v?'unprepared':v.state==='enrolled'?'enrolled':'installing-windows';}
 }
