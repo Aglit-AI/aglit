@@ -2,13 +2,39 @@
 
 ### Current build and SSH validation checkpoint — October 13, 2026
 
-Both platform builders are frozen at runtime source
-`5ceb535011ce2187802dd92c2d85eae7c11c82a2`. Final UI/Electron compilation
-passed on Agle; Windows prebuild, full compilation and its required input helper
-also passed. Windows packaging and the corrected installation retry remain in
-progress. The production Download page built successfully at the same source,
-with no publication or preview server started. Later guidance-only commits do
-not change this runtime artifact source.
+The integrated runtime is frozen at
+`ea55bf2fd51f40eb6578aed5ab7b032df85d80f3`. Reviewed upstream `322607899`
+was merged normally into this isolated task branch, preserving customer browser
+authorization headers alongside the fixed native relay user agent and preserving
+both customer and WebAuthn quit cleanup. Its seventeen first-party Chrome assets
+support optional WebAuthn forwarding and manual userscripts; they do not restore
+the retired browser-control adapter. No automated test or formatting paths were
+recreated. The PR remains draft and unmerged.
+
+Agle's actual integrated API runtime, UI, Electron, production Download page and
+build-info steps passed; build ID `fd421d5564c1` records sourceea55 and
+`dirty: false`. Source and public entry/inventory inputs are clean and verified.
+Windows has admitted the new source graph, including the Chrome assets and all
+parent Git ignore objects; its integrated compilation/package is running. Later
+guidance-only commits do not change this runtime artifact source. No publication
+or preview server has started.
+
+The intermediate source5ceb NSIS build exited zero but was rejected before
+installation: its build-info reported `dirty: true`. The exported Git graph had
+omitted a parent ignore blob, then full status exposed an owned dependency cache.
+Committed ignore-rule objects were restored and that exact cache was preserved
+outside the checkout; real full Git status is now clean. The rejected installer
+is 920,406,119 bytes, SHA-256
+`9fffa0b9e6eb8f64d5db7b9e05a91f2faf0843b455787674a2d5b0e04150b5ef`.
+Final Windows metadata and bundles must be regenerated from genuinely clean
+source, not patched to assert cleanliness.
+
+The signing preparation audit found that an old unlock helper put a password in
+subprocess arguments. Its prepared replacement uses Security.framework directly
+with private stdin and fixed status output. The shared notarization hook and
+customer packaging now require a Keychain profile and reject password-based
+command/environment fallback. No new unlock or profile operation has run;
+the existing keychain permission question remains pending.
 
 Joe's original Windows host has now installed the pinned source8a customer
 installer at its actual per-user registered Aglit program path. The installed
