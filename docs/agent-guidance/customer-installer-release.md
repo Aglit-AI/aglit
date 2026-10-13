@@ -11,9 +11,13 @@ support optional WebAuthn forwarding and manual userscripts; they do not restore
 the retired browser-control adapter. No automated test or formatting paths were
 recreated. The PR remains draft and unmerged.
 
-Agle's actual integrated API runtime, UI, Electron, production Download page and
-build-info steps passed; build ID `fd421d5564c1` records sourceea55 and
-`dirty: false`. Source and public entry/inventory inputs are clean and verified.
+Agle's actual integrated API runtime, UI, Electron and production Download page
+compilation passed. After the approved keychain unlock, all four standard native
+helper builds also completed with exit zero: screen capture, camera capture,
+SDK XPC client and SDK XPC broker. The official build-info step then recorded
+build ID `35bdcb977582`, sourceea55 and `dirty: false`. Source and public
+entry/inventory inputs remain clean and verified. This is signed helper
+preparation, not full-app or installer acceptance.
 Windows has admitted the new source graph, including the Chrome assets and all
 parent Git ignore objects; its integrated compilation/package passed from a
 genuinely clean checkout. Build ID `40f69c44ad52` in the actual ASAR records the
@@ -37,24 +41,70 @@ The signing preparation audit found that an old unlock helper put a password in
 subprocess arguments. Its prepared replacement uses Security.framework directly
 with private stdin and fixed status output. The shared notarization hook and
 customer packaging now require a Keychain profile and reject password-based
-command/environment fallback. No new unlock or profile operation has run;
-the existing keychain permission question remains pending. A credential-free
-Security.framework status check found both fixed existing signing keychains
-locked; an already-unlocked signing path is unavailable. The amended native
-unlock helper passed an independent static review for FIFO input, bounded
-supervision, fixed-path custody, closed output and mutable-buffer cleanup. It
-has never been executed or given a credential.
+command/environment fallback. The human explicitly approved the existing
+keychain unlock. The amended helper passed independent static review for FIFO
+input, bounded supervision, fixed-path custody, closed output and mutable-buffer
+cleanup, then actually unlocked both existing keychains with exit zero. Native
+helper signing succeeded with an unlock immediately inside each admitted build
+step. Credentials used private SSH/stdin and Security.framework; no password
+arguments, password environment values, raw credential logs or keychain
+permission changes were introduced.
+
+The existing publisher email was recovered in memory from the precise shared
+and development configuration files consumed by the earlier successful task
+drivers; both agree. No identifier or credential value was printed. Native
+notarization-profile validation then succeeded when the approved existing
+keychain unlock and secure native enrollment ran in the same SSH session.
+The stored public profile name is
+`aglit-notary-2a2c46ac-b072-449c-b088-91a545dc6c40`, in Agle's existing
+`/Users/admin/Library/Keychains/login.keychain-db`. Native validation completed
+with exit zero; the saved password remained in encrypted Keychain storage and
+never crossed command arguments, environment values, logs or a credential file.
+The exact three historical native notarization commands were compared in guest
+memory under separately verified direct human authorization. All three matched
+the existing account, password and signing team; only match booleans were
+returned. No password-based fallback or unsigned package was run.
+
+The first final-source normal customer package passed source/input/admission
+guards and beforePack/afterPack, then exited before outer signing. Its exact
+public failure was electron-builder rejecting the `Developer ID Application:`
+prefix in `CSC_NAME`. The prepared retry separates the publisher suffix
+`Aglit AI, Inc. (8DVJD3J343)` from the full certificate subject, while retaining
+the exact certificate SHA and full-subject native admission. Packaging also
+exposed an untracked generated `packages/desktop-app/.build/customer-restore/`
+cache; a focused committed ignore rule preserves the full source-cleanliness
+guard. The failed expanded output occupies 2,560,503,808 allocated bytes and has
+not been deleted. Agle subsequently reported only 728,195,072 free bytes while
+another release owner was using the builder. The corrected package has not run;
+full signing, notarization, staple/Gatekeeper and installer acceptance remain
+pending. No installer was published or installed by this package attempt.
 
 A later read-only check also ruled out an already-unlocked local signer. On the
 original authorized `Allens-MacBook-Air` (`Mac15,13`, native UID 501), the existing
 login keychain is unlocked, but the successful public codesigning-identity listing
 contains no valid Aglit Developer ID Application identity for team `8DVJD3J343`.
-No certificate/key was imported, exported or generated. Agle's two existing
-signing keychains remain locked. The older notarization wait handles are still
-live and were preserved, but their artifact source cannot satisfy the frozen
-current release and fresh VM acceptance. Resuming current Mac signing needs the
-pending human keychain permission clarification; another status poll cannot
-replace it.
+No certificate/key was imported, exported or generated. Agle remains the
+existing trusted signer. The older notarization wait handles were preserved,
+but their artifact source cannot satisfy the frozen current release and fresh
+VM acceptance. Current packaging now has a successfully validated native
+notarization profile. An earlier original-guest measurement reported
+10,902,966,272 free bytes after another release owner's cleanup; this task
+removed no additional outputs, pending apps, source or dependencies.
+
+The current fresh Mac source remains a manual first-boot flow: Apple IPSW
+restore opens macOS Setup Assistant; the user must create a guest account,
+enable guest Remote Login, paste the generated public key, enter the username
+and compare the guest SSH fingerprint. Native prerequisite installation also
+returns `runtimeHandoff: unverified`: Chrome and Codex installation do not prove
+Computer Use onboarding, extension/user-scripts approval, guest permissions or
+account reuse. These are unaccepted customer-experience gaps, not an unattended
+bootstrap. Historical commit `74d974c1d` used owner-targeted `tart exec -i`;
+pinned Tart 2.32.1's local guest-agent channel can support automatic enrollment
+from a separately built, credential-free customer factory image. The existing
+Cirrus CI images weaken security and enable Screen Sharing, so they are not a
+customer default. No employee snapshot has been reused and no factory image
+has been built or shipped. The actual full download/setup/account/browser
+recording and merge gate remain open.
 
 Joe's updated sourceea55 per-user NSIS installation retained its actual zero
 exit code. The registry-derived installed target has the matching customer
