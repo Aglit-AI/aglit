@@ -158,6 +158,8 @@ config.watchFolders = Array.from(
     ...generatedTypesRoots,
     publicApiClientPackageRoot,
     cryptoPackageRoot,
+    // The native FIDO bridge shares its request validator with the web viewer.
+    path.resolve(monorepoRoot, 'packages/desktop-app/shared'),
     ...dependencySearchPaths,
     mobileReact.root,
     ...[mobileDependencyModuleMap['react-dom']].filter(Boolean),
