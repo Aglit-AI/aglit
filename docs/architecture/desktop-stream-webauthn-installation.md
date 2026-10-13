@@ -115,9 +115,10 @@ still need verification.
   `https://play.google.com/store/apps/details?id=ai.aglit.mobile`.
   Availability was not verified; supply an accessible signed APK if the listing
   is unavailable.
-- Signing certificate SHA-256 and distribution: **required, not yet verified**.
-  Use the certificate of the actual installed/Store-signed APK. A development
-  certificate or upload certificate does not establish the production caller.
+- Play app-signing SHA-256: `4F:0F:68:9F:70:63:5D:8C:5D:2F:9E:F1:7A:B4:5E:24:0A:8C:D1:57:11:AD:CA:88:05:50:14:C6:31:ED:80:F6`,
+  verified through the production version 61 generated-APK metadata. This is
+  the Store signing certificate, distinct from the upload certificate.
+  Confirm any future rotation against the actual distributed APK before review.
 - Privacy/terms URLs recorded in the product source:
   `https://aglit.ai/privacy` and `https://aglit.ai/terms`.
   Verify that they render the actual policies before submitting.
@@ -224,22 +225,43 @@ reviewed (`chmod u+x ffmpeg`) and individually allowed. Android 64 was cancelled
 because its source had the same confirmed Metro indexing defect. These latest
 IDs supersede the earlier mobile candidates; no Store release is yet verified.
 
-### Current release jobs
+### Current release checkpoint
 
-Only these mobile candidates are current; earlier IDs above are failed or cancelled.
+Earlier cloud IDs above are superseded. Do not rebuild or resubmit completed releases.
 
-- Android: build `5337fc65-02d4-40a5-bbac-89a65ac2f635`, version code **66**, source
-  `03ca4eea47`. Its previous native compilation failed on React Native activity
-  access; the correction uses the existing keyboard bridge’s React-context API.
-- iPhone: build `ea1c5737-5f39-44c1-a6ed-7c2032ed3f32`, build **379**, source
-  `a1ecb29303`. Three manual Store profiles now cover the already-enabled app
-  capabilities and preserve the existing distribution certificate. Each profile
-  was independently checked before updating only the EAS Store binding.
-- Both are in progress. Installation, contract generation and JavaScript bundling
-  have progressed; final native compilation and release artifact acceptance remain open.
-- Google Play publisher `allen@aglit.ai` requires interactive reauthentication.
-  Its refresh failed and the password prompt was cancelled without credential entry.
-  No replacement account was selected.
-- Canonical iOS upload tooling now derives identity/version/build from the verified
-  IPA and uses that metadata for upload and review, preserving cloud build numbers.
-- Agle notarization is still In Progress; no duplicate submission or activation.
+- **Console:** source `fb3239626dcca9fe308a989fcf6e14c40d449fda`, worker
+  `8c802156-3aa1-43fd-bb90-04e921f35818`; all six production assets matched.
+- **iPhone:** EAS `ea1c5737-5f39-44c1-a6ed-7c2032ed3f32`, source `a1ecb29303`,
+  version **1.0.270 (379)**, finished. IPA SHA-256
+  `92e472c8d51105c23c8c184cf5738721d28bb87174e69c612985bbf4af1c3723`.
+  Canonical identity, APNs, keychain and release scan passed (zero findings).
+  Apple upload succeeded, delivery `27b30bc4-dc72-42c0-9021-d2310ce21dff`.
+  App Review submission `bb2bdb09-b795-4fc9-adbd-789c0611a950` is
+  **WAITING_FOR_REVIEW**. External TestFlight beta review is also waiting;
+  the build was added to the existing external Developers group. The internal
+  Developers group was validated. Public Store availability is not yet verified.
+- **Android:** EAS `5337fc65-02d4-40a5-bbac-89a65ac2f635`, source `03ca4eea47`,
+  version **1.0.270 (66)**, finished. The compiled manifest and native FIDO
+  module were verified. EAS's old upload key was rejected; the existing local
+  production upload key was then verified against Play's expected certificate.
+  The bundle was signed locally with that unchanged key, preserving all **1416**
+  non-signature payload entries byte-for-byte, and rescanned (zero findings).
+  Accepted AAB SHA-256
+  `b38c55e2279c76cc4ee0a3c800af7760815d623e93735fa7e0e1759a3f5b1720`.
+  Owned edit `05768983371187492052` committed and submitted for production review.
+  API readback confirmed production release `v1.0.270 (66)` and the exact accepted
+  bundle hash; the temporary verification edit was deleted (204). Public Store
+  rollout/review completion is not established by track status `completed`.
+- **Publisher:** user explicitly selected another configured publisher credential.
+  Existing Play deployer service account access was verified and used; the active
+  human Google account was preserved. No password or private key was disclosed,
+  exported, rotated, or uploaded to EAS.
+- **Agle:** existing notarization `1db542e0-efe8-4426-a4e1-bf465787083b` remains
+  **In Progress**. The guarded shared-archive finalizer and normal rollout remain
+  required. No duplicate notarization, activation, or hardware-key ceremony.
+
+The user explicitly approved background continuation of these exact releases.
+The existing heartbeat continues from this checkpoint, preserving build-slot
+holds and artifact/identity/promotion guards. Arbitrary-site mobile provider
+eligibility, actual physical-phone FIDO ceremonies, first-time extension/script
+permission acceptance and receipt-gated Tampermonkey retirement remain open.
