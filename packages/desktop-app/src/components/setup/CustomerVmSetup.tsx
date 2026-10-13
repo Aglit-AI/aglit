@@ -19,9 +19,6 @@ export function CustomerVmSetup({ state, bridge, ownerEmail, onState, busy, onBu
   const actionInFlight = useRef(false);
   const owner = useRef(ownerEmail);
   owner.current = ownerEmail;
-  const setupWindowBridge = bridge as CustomerSetupBridge & {
-    openVmSetup?: () => Promise<{ vmId: string }>;
-  };
   const methodsAvailable = ['createVm', 'getVmInstructions', 'enrollVm', 'activateVm', 'stopVm']
     .every(method => typeof bridge[method as keyof CustomerSetupBridge] === 'function');
   const progressing = Boolean(pending || state.vm.state === 'creating' ||
@@ -103,10 +100,10 @@ export function CustomerVmSetup({ state, bridge, ownerEmail, onState, busy, onBu
           ? ` (${Math.max(0, Math.floor(state.vm.downloadedBytes / 1024 / 1024))} MB downloaded)` : ''}
       </p>}
       {state.vm.state === 'setup' && <>
-        <button className={button} disabled={disabled || typeof setupWindowBridge.openVmSetup !== 'function'}
+        <button className={button} disabled={disabled || typeof bridge.openVmSetup !== 'function'}
           onClick={() => void run('Opening VM setup…', () => {
-            if (typeof setupWindowBridge.openVmSetup !== 'function') throw new Error('VM setup window unavailable');
-            return setupWindowBridge.openVmSetup();
+            if (typeof bridge.openVmSetup !== 'function') throw new Error('VM setup window unavailable');
+            return bridge.openVmSetup();
           })}>Open VM setup</button>
         <p>Complete macOS setup in the VM window. Enable Remote Login inside the VM, then enroll the VM account.</p>
         <button className={button} disabled={disabled}

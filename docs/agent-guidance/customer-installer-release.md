@@ -1,5 +1,15 @@
 # Shared customer installers and managed VM rollout
 
+### Fresh setup recovery changes — October 12, 2026
+
+The review branch now refreshes owner-checked native VM state after failed steps, exposes a no-input Open VM setup action for the exact completed restore receipt, and rejects configuration saves while the guest runtime is active. Save and activation are serialized. The native restore path now bounds the declared IPSW size to 32 GiB, verifies the completed byte count, and checks space before streaming: two restore-image copies plus an explicit 64 GiB VM/workspace reserve. A native warning explains insufficient space. This is conservative installer policy, not a claim about Apple's minimum requirements. These source changes require new UI/Electron compilation and device acceptance; they are not included in fixed artifact 692e2777a.
+
+The user authorized a fresh installation on the current local Mac with cleanup afterward. Read-only preflight found about 20.6 GB free and no existing Aglit app/customer-host profile or known Tart installation. The user will free space for the full VM run; download/install/account-import validation can proceed independently. Preserve existing model logins, never expose credentials in recording, and remove only the app/VM/profile/files created for this validation.
+
+### Official native app bootstrap probe on original Miki
+
+Miki's original tahoe-base guest initially had Chrome but neither /Applications/ChatGPT.app nor /Applications/Codex.app nor the default native plugin marketplace. The canonical Aglit app passed strict signature verification against team 8DVJD3J343. The documented bundled `codex app` command was invoked with a separate empty CLI profile and no model/account request. Its wrapper did not produce a successful final proof; subsequent direct inspection showed /Applications/Codex.app installed and launched, bundle com.openai.codex, version 26.1007.30912, signing metadata team 2DC432GLL2. This is installation/metadata evidence, not completed deep-signature/Gatekeeper or native-control acceptance. The default and diagnostic plugin marketplaces were still absent. The exact diagnostic process tree was stopped; the official app is retained as a guest prerequisite. Physical Miki Screen Sharing remained off. This probe does not establish fresh-customer native plugin initialization or account reuse.
+
 ### Native control bootstrap dependency — October 12, 2026
 
 Source inspection at the actual packaged revision 692e2777a confirms that CodexComputerService requires a preinstalled openai-bundled marketplace under the selected Codex configuration directory, including unified-computer-use assets. It throws `Preinstalled native Codex plugin assets unavailable` when that marketplace is absent. The current customerGuestInstallCommand verifies and installs the shared signed Aglit archive and starts its private LaunchAgent; it does not provision that marketplace, the native desktop helper or browser setup. The package's provider runtime closure includes Codex CLI, which does not by itself establish those native-control prerequisites.

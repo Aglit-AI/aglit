@@ -21,6 +21,7 @@ export type CustomerSetupBridge = {
   saveConfiguration(input: components['schemas']['LocalGuestSetupInput']): Promise<unknown>;
   connectProvider(input: { provider: 'codex' | 'grok' | 'gemini' | 'claude'; source?: 'new-login' | 'existing-login' }): Promise<unknown>;
   createVm(): Promise<unknown>;
+  openVmSetup(): Promise<{ vmId: string }>;
   getVmInstructions(): Promise<{ publicKey: string; command: string; instructions: string }>;
   enrollVm(input: { sshUser: string }): Promise<unknown>;
   activateVm(): Promise<unknown>;

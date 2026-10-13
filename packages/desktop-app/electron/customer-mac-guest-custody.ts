@@ -285,8 +285,13 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
           const required = 2 * imageBytes + 64 * 1024 ** 3;
           for (const location of [directory, os.tmpdir(), os.homedir()]) {
             const space = await fs.promises.statfs(location);
-            if (space.bavail * space.bsize < required)
-              throw new Error(`Free at least ${Math.ceil(required / 1024 ** 3)} GiB on the setup, temporary and home volumes before creating this VM (two restore image copies plus a 64 GiB guest/workspace reserve).`);
+            if (space.bavail * space.bsize < required) {
+              await live();
+              await dialog.showMessageBox({ type: 'warning', buttons: ['OK'],
+                message: 'More free space is needed to create your VM',
+                detail: `Free at least ${Math.ceil(required / 1024 ** 3)} GiB on this Mac and try again. Setup needs temporary space for two macOS restore-image copies and reserves 64 GiB for the VM and its workspace. No macOS download has been saved.` });
+              throw new Error('Not enough free space to create the VM');
+            }
           }
         } catch (error) { await response.body.cancel(); throw error; }
         const expectedBytes = Number(response.headers.get('content-length'));
