@@ -13,7 +13,7 @@ const {resolveCloudflareDeployToken}=require('./cloudflare-deploy-auth.cjs');
  fs.mkdirSync(state,{recursive:true,mode:0o700});fs.chmodSync(state,0o700);
  const revision=execFileSync('git',['rev-parse','HEAD'],{cwd:repo,encoding:'utf8'}).trim();
  const release=path.join(state,'releases',revision);fs.mkdirSync(release,{recursive:true,mode:0o700});
- for(const name of ['pipeline-runner.cjs','pipeline-guest-control.cjs','pipeline-artifacts.cjs','pipeline-release-admission.cjs','pipeline-private-proxy.cjs'])fs.copyFileSync(path.join(__dirname,name),path.join(release,name));
+ for(const name of ['pipeline-runner.cjs','pipeline-guest-control.cjs','pipeline-artifacts.cjs','pipeline-archive-candidate.cjs','pipeline-release-admission.cjs','pipeline-private-proxy.cjs'])fs.copyFileSync(path.join(__dirname,name),path.join(release,name));
  const credentials={};for(const name of ['PIPELINE_BUILD_TOKEN','PIPELINE_RUNNER_TOKEN','PIPELINE_INGRESS_TOKEN']){
   const file=path.join(state,name);if(!fs.existsSync(file))fs.writeFileSync(file,crypto.randomBytes(32).toString('hex'),{mode:0o600,flag:'wx'});fs.chmodSync(file,0o600);credentials[name]=fs.readFileSync(file,'utf8').trim();
  }

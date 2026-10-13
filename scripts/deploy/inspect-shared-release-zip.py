@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Validate a release ZIP before invoking the platform's archive extractor."""
+import json
 import posixpath
 import re
 import stat
@@ -74,7 +75,8 @@ def inspect(filename, platform):
             parts = name.split("/")
             if any("/".join(parts[:index]) in links for index in range(1, len(parts))):
                 raise ValueError("Release ZIP entry descends through a link")
+        return {"expandedBytes": total, "entries": len(entries)}
 
 
 if __name__ == "__main__":
-    inspect(*sys.argv[1:])
+    print(json.dumps(inspect(*sys.argv[1:])))
