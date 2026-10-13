@@ -205,3 +205,11 @@ include workspace lifecycle helpers as well as lockfile patches. The dedicated
 `fido-release` submit profile targets Google Play production; the existing
 production profile remains unchanged. No native Store release or FIDO ceremony
 is established by this preparation.
+
+Console native UI publication succeeded from `fb3239626dcca9fe308a989fcf6e14c40d449fda`,
+worker `8c802156-3aa1-43fd-bb90-04e921f35818`, with all six production entry assets
+matching. Mobile cloud builds from corrected source `f5ea8276cb` are now queued:
+Android version code 63, build `d28adb46-2584-4b58-926d-5de44f223aa4`;
+iPhone build 377, build `5d221ce1-8d8f-42e5-9693-0332030f648f`. Both use frozen
+existing credentials and verified lifecycle/helper closure. Neither has yet
+produced an accepted release artifact. The previous iPhone build 376 was cancelled.
