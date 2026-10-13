@@ -138,9 +138,9 @@ export class PipelineState {
       }
       const teams = pipelineTargets();
       const ids = (channel: string) => teams.find(team => team.channel === channel)!.devices.map(device => device.deviceId);
-      let deviceIds = command.action === 'canary' ? ids('canary') : command.action === 'promote' ? ids('production') : teams.flatMap(team => team.devices.map(device => device.deviceId));
+      let deviceIds = command.action === 'canary' || command.action === 'build' ? ids('canary') : command.action === 'promote' ? ids('production') : teams.flatMap(team => team.devices.map(device => device.deviceId));
       if (command.action==='sanity' || command.action==='maintenance' || command.action==='inventory'&&command.channel) deviceIds = ids(command.channel!);
-      if (['canary','promote','sanity','maintenance'].includes(command.action) && 'deviceId' in command && command.deviceId !== undefined) {
+      if (['build','canary','promote','sanity','maintenance'].includes(command.action) && 'deviceId' in command && command.deviceId !== undefined) {
         if (!deviceIds.includes(command.deviceId)) throw new Conflict('Device is outside the selected pipeline stage');
         deviceIds = [command.deviceId];
       }
@@ -149,6 +149,8 @@ export class PipelineState {
       if (command.action === 'canary' || command.action === 'promote') {
         const release = this.read(command.releaseId);
         if (!release || release.action !== 'build' || release.state !== 'succeeded' || !release.build?.receiptDigest) throw new Conflict('A successful candidate build is required');
+        const platforms=new Set(deviceIds.map(id=>teams.flatMap(team=>team.devices).find(device=>device.deviceId===id)!.platform));
+        if([...platforms].some(platform=>!release.build?.modes?.[platform]))throw new Conflict('Build a candidate for every selected deployment platform');
         sha = release.sha;
         if (command.action === 'promote') {
           const history=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs ORDER BY created_at DESC LIMIT 100')].map(r=>JSON.parse(r.data) as PipelineJob);
