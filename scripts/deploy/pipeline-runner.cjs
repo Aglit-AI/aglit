@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn,execFileSync}=require('node:child_process');
 const {control}=require('./pipeline-guest-control.cjs');
+const {maintenanceBundle}=require('./pipeline-maintenance-bundle.cjs');
 const {digestPath}=require('./pipeline-artifacts.cjs');
 const {readAdmittedRelease}=require('./pipeline-release-admission.cjs');
 const {buildWorkspace}=require('./pipeline-build-workspace.cjs');
@@ -68,7 +69,7 @@ async function deviceInventory(id,job){
  const device=trustedDevices()[id];if(!device?.connection)throw Error('Guest control is not configured for '+id);
  const input={action:job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
   ...(['maintenance','maintenance-status'].includes(job?.action)?{jobId:job.id}:{}),
-  ...(job?.action==='maintenance'?{buildsOnly:!job.workflowForDeploy}:{}),
+  ...(job?.action==='maintenance'?{buildsOnly:!job.workflowForDeploy,maintenanceBundle:maintenanceBundle(config.repo)}:{}),
   ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
   ...(job?.action==='rollback'?{generationId:job.generationId,expectedActiveGenerationId:job.expectedActiveGenerationId,force:job.force===true}:{})};
  const script='('+control.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
