@@ -1,9 +1,6 @@
 import { Request, Response } from 'express';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import {
-  TerminalService,
-  TerminalSecurityOptions,
-} from '../services/core/terminal/terminal-automation-service';
+import { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import {
   applyRemoteSseHeaders,
@@ -24,95 +21,14 @@ export function createTerminalSessionsRouter(
     prefix: 'terminal/sessions',
   });
 
-  // Create a new terminal session
-  const createSessionHandler = async (req: Request, res: Response) => {
-    try {
-      const { name, command, args, cwd, oneShot, agentId } = req.body;
-
-      if (!command) {
-        return res.status(400).json({ error: 'Command is required' });
-      }
-
-      console.log(`🚀 [TerminalSessionsRouter] Creating terminal session: ${name || 'Unnamed'}`);
-      console.log(`📝 [TerminalSessionsRouter] Command: ${command}`);
-      console.log(`📁 [TerminalSessionsRouter] Working directory: ${cwd || process.cwd()}`);
-      console.log(`🎯 [TerminalSessionsRouter] One-shot mode: ${oneShot ? 'enabled' : 'disabled'}`);
-
-      // Generate unique session ID
-      const sessionId = deps.terminalService.generateSessionId();
-
-      // Build command with args
-      let fullCommand = command;
-      if (args && Array.isArray(args) && args.length > 0) {
-        // Escape arguments properly
-        const escapedArgs = args.map(arg => {
-          if (typeof arg !== 'string') return String(arg);
-
-          // If arg contains spaces or special characters, quote it
-          if (arg.includes(' ') || arg.includes('"') || arg.includes("'") || arg.includes('$')) {
-            return `"${arg.replace(/"/g, '\\"')}"`;
-          }
-          return arg;
-        });
-        fullCommand = `${command} ${escapedArgs.join(' ')}`;
-      }
-
-      console.log(`🔧 [TerminalSessionsRouter] Full command: ${fullCommand}`);
-
-      // Set up terminal options
-      const options: TerminalSecurityOptions = {
-        windowId: sessionId,
-        workingDirectory: cwd || process.cwd(),
-        allowedCommands: ['*'], // Allow all commands for enhance functionality
-        allowedReadDirectories: ['*'],
-        allowedWriteDirectories: ['*'],
-        enableNetworking: true,
-        executionMode: 'unrestricted', // Use unrestricted mode for aglit CLI
-        environmentVariables: {
-          ...process.env,
-          // Add any additional environment variables needed for aglit CLI
-          AGLIT_CLI_MODE: 'enhance',
-          AGLIT_SESSION_ID: sessionId,
-        },
-      };
-
-      const resolvedAgentId =
-        typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : 'enhance-agent';
-
-      // Create terminal session
-      const session = await deps.terminalService.getOrCreateSession(
-        sessionId,
-        options,
-        resolvedAgentId
-      );
-
-      // Execute the command in the session
-      const executionResult = await deps.terminalService.executeCommandInSession(
-        session.windowId,
-        fullCommand,
-        options,
-        sessionId
-      );
-
-      res.status(201).json({
-        success: true,
-        sessionId: session.sessionId,
-        windowId: session.windowId,
-        name: name || 'Terminal Enhancement Session',
-        command: fullCommand,
-        workingDirectory: session.workingDirectory,
-        execution: executionResult,
-        stats: deps.terminalService.getSessionStats(session.windowId),
-      });
-    } catch (error) {
-      console.error('Create terminal session error:', error);
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      res.status(500).json({
-        error: 'Failed to create terminal session',
-        details: errorMessage,
-      });
-    }
-  };
+  // The enhancement HTTP executor had no generated contract or active callers.
+  // Keep a metadata-free tombstone for old clients; it must never mint an actor,
+  // wildcard security profile, process environment, or native approval receipt.
+  const retiredEnhancementHandler = (_req: Request, res: Response) =>
+    res.status(410).json({
+      error: 'terminal_enhancement_retired',
+      message: 'Create and execute terminal commands through the authenticated tool registry.',
+    });
 
   // Get terminal session info
   const getSessionHandler = async (req: Request, res: Response) => {
@@ -170,51 +86,6 @@ export function createTerminalSessionsRouter(
     } catch (error) {
       console.error('List terminal sessions error:', error);
       res.status(500).json({ error: 'Failed to list terminal sessions' });
-    }
-  };
-
-  // Execute command in existing session
-  const executeCommandHandler = async (req: Request, res: Response) => {
-    try {
-      const { sessionId } = req.params;
-      const { command } = req.body;
-
-      if (!command) {
-        return res.status(400).json({ error: 'Command is required' });
-      }
-
-      const session = deps.terminalService.getSession(sessionId);
-      if (!session) {
-        return res.status(404).json({ error: 'Session not found' });
-      }
-
-      const options: TerminalSecurityOptions = {
-        workingDirectory: session.workingDirectory,
-        allowedCommands: ['*'],
-        enableNetworking: true,
-        executionMode: session.executionMode,
-        headless: session.headless,
-      };
-
-      const executionResult = await deps.terminalService.executeCommandInSession(
-        sessionId,
-        command,
-        options
-      );
-
-      res.json({
-        success: true,
-        sessionId,
-        command,
-        execution: executionResult,
-      });
-    } catch (error) {
-      console.error('Execute command error:', error);
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      res.status(500).json({
-        error: 'Failed to execute command',
-        details: errorMessage,
-      });
     }
   };
 
@@ -462,7 +333,7 @@ export function createTerminalSessionsRouter(
     {
       path: '/',
       method: 'POST',
-      handler: createSessionHandler,
+      handler: retiredEnhancementHandler,
     },
     {
       path: '/:sessionId',
@@ -472,7 +343,7 @@ export function createTerminalSessionsRouter(
     {
       path: '/:sessionId/execute',
       method: 'POST',
-      handler: executeCommandHandler,
+      handler: retiredEnhancementHandler,
     },
     // NOTE: /:sessionId/history route removed - use /:windowId/stream with replay instead
     {
