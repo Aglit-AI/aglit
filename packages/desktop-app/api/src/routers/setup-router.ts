@@ -611,7 +611,7 @@ async function startSetupTerminalSession(params: {
       '__AGLIT_SETUP_PREFACE__',
     ].join('\n');
     try {
-      activeTerminalService.writeToTerminal(windowId, `${hereDoc}\n`);
+      await activeTerminalService.writeToTerminal(windowId, `${hereDoc}\n`);
     } catch {}
   }
   return { sessionId: windowId, windowId, streamId };
@@ -1439,7 +1439,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         try {
           const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
           if (!shouldStartCliDirectly) {
-            activeTerminalService.writeToTerminal(windowId, `${launchCommand}${lineBreak}`);
+            await activeTerminalService.writeToTerminal(windowId, `${launchCommand}${lineBreak}`);
           }
         } catch (writeError) {
           console.warn('[Setup] Failed to send provider login command to terminal:', writeError);
