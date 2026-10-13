@@ -361,13 +361,28 @@ function Install-ManagedChromeFileUrlPolicy {
     # NopeCHA identity/source/permissions: docs/managed-default-chrome-extensions.md.
     $defaultStoreExtensions = @(
       'dknlfmjaanfblgfdfebhijalfmhmjjjo',
-      'dhdgffkkebhmkfjojejmpbldmpobfkfo'
+      'bbobmchijgohbkajmidhccpdgmdfinno'
     )
+    $replacementReady = $false
+    $receiptPath = Join-Path $env:APPDATA 'Aglit AI\webauthn-proxy\replacement-accepted.json'
+    if (Test-Path -LiteralPath $receiptPath -PathType Leaf) {
+      try {
+        $receiptFile = Get-Item -LiteralPath $receiptPath
+        if ($receiptFile.Length -le 4096 -and -not ($receiptFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+          $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json -ErrorAction Stop
+          $replacementReady = $receipt.version -ceq '1.2.67' -and ($receipt.features -join ',') -ceq 'userScripts,webAuthenticationProxy'
+        }
+      } catch { $replacementReady = $false }
+    }
     $existingForceList = Get-ItemProperty -Path $forceListPath -ErrorAction Stop
     $occupiedNames = [System.Collections.Generic.HashSet[string]]::new()
     $installedIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($property in $existingForceList.PSObject.Properties) {
       if ($property.Name -notmatch '^\d+$') { continue }
+      if ($replacementReady -and [string]$property.Value -ceq 'dhdgffkkebhmkfjojejmpbldmpobfkfo;https://clients2.google.com/service/update2/crx') {
+        Remove-ItemProperty -Path $forceListPath -Name $property.Name -ErrorAction Stop
+        continue
+      }
       [void]$occupiedNames.Add($property.Name)
       [void]$installedIds.Add(([string]$property.Value).Split(';')[0])
     }
@@ -402,6 +417,17 @@ function Install-ManagedChromeFileUrlPolicy {
       $settings[$id] = $record
     }
 
+    $aglitStoreId = 'bbobmchijgohbkajmidhccpdgmdfinno'
+    $aglitStoreRecord = @{}
+    if ($settings.ContainsKey($aglitStoreId) -and $null -ne $settings[$aglitStoreId]) {
+      foreach ($property in $settings[$aglitStoreId].PSObject.Properties) {
+        $aglitStoreRecord[$property.Name] = $property.Value
+      }
+    }
+    $aglitStoreRecord['installation_mode'] = 'force_installed'
+    $aglitStoreRecord['update_url'] = 'https://clients2.google.com/service/update2/crx'
+    $aglitStoreRecord['minimum_version_required'] = '1.2.67'
+    $settings[$aglitStoreId] = $aglitStoreRecord
     Set-ItemProperty -Path $policyPath -Name ExtensionSettings -Type String -Value ($settings | ConvertTo-Json -Depth 20 -Compress)
     Write-Output ("Installed Chrome file URL policy for extension ids: {0}" -f (($ids.GetEnumerator() | Sort-Object) -join ', '))
   } -MaxAttempts 3 | Out-Null

@@ -1,4 +1,5 @@
 'use strict';
+document.getElementById('scripts').addEventListener('click', () => { void chrome.runtime.openOptionsPage(); });
 async function update(action) {
   try {
     const result = await chrome.runtime.sendMessage({ action });

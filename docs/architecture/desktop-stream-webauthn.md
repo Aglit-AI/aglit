@@ -76,7 +76,7 @@ cancel pending work. Reconnection requires opting in again.
 
 ## Setup and acceptance
 
-Follow the dedicated [extension setup](../../packages/desktop-app/resources/webauthn-proxy/README.md).
+Follow the dedicated [extension setup](../../packages/chrome-extension/README.md).
 The extension and installer are bundled as `webauthn-proxy` desktop resources;
 installation and browser policy changes are explicit administrator operations.
 No extension, authenticator, policy, production release or live device is changed

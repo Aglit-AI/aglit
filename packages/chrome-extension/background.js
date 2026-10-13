@@ -1,4 +1,5 @@
 'use strict';
+importScripts('user-scripts.js');
 
 const NATIVE_HOST = 'com.aglit.desktop_webauthn';
 const MAX_JSON = 131072;

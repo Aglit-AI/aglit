@@ -86,10 +86,28 @@ for extension_id in extension_ids:
 payload["ExtensionSettings"] = settings
 # Default Store install; deliberately separate from Aglit file URL grants.
 # Official identity/permission review: docs/managed-default-chrome-extensions.md.
-default_store_ids = ["dknlfmjaanfblgfdfebhijalfmhmjjjo", "dhdgffkkebhmkfjojejmpbldmpobfkfo"]
+replacement_ready = False
+try:
+    receipt_root = "Library/Application Support/Aglit AI" if sys.platform == "darwin" else ".config/Aglit AI"
+    receipt_path = os.path.join(os.path.expanduser("~"), receipt_root, "webauthn-proxy", "replacement-accepted.json")
+    if not os.path.islink(receipt_path) and os.path.getsize(receipt_path) <= 4096:
+        with open(receipt_path, "r", encoding="utf-8") as handle:
+            receipt = json.load(handle)
+        replacement_ready = isinstance(receipt, dict) and receipt.get("version") == "1.2.67" and receipt.get("features") == ["userScripts", "webAuthenticationProxy"]
+except (OSError, ValueError):
+    pass
+default_store_ids = ["dknlfmjaanfblgfdfebhijalfmhmjjjo", "bbobmchijgohbkajmidhccpdgmdfinno"]
 force_list = payload.get("ExtensionInstallForcelist", [])
 if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
     raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
+force_list[:] = [entry for entry in force_list if not replacement_ready or entry != "dhdgffkkebhmkfjojejmpbldmpobfkfo;https://clients2.google.com/service/update2/crx"]
+aglit_settings = payload.setdefault("ExtensionSettings", {})
+if not isinstance(aglit_settings, dict):
+    raise ValueError("Existing ExtensionSettings must be an object")
+aglit_record = aglit_settings.setdefault("bbobmchijgohbkajmidhccpdgmdfinno", {})
+if not isinstance(aglit_record, dict):
+    raise ValueError("Existing Aglit extension settings must be an object")
+aglit_record.update({"installation_mode": "force_installed", "update_url": "https://clients2.google.com/service/update2/crx", "minimum_version_required": "1.2.67"})
 for default_store_id in default_store_ids:
     if not any(entry.split(";", 1)[0] == default_store_id for entry in force_list):
         force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
@@ -107,6 +125,14 @@ if os.path.exists(managed_policy_path):
 managed_force_list = managed_payload.setdefault("ExtensionInstallForcelist", [])
 if not isinstance(managed_force_list, list) or not all(isinstance(entry, str) for entry in managed_force_list):
     raise ValueError("Existing managed ExtensionInstallForcelist must be a list of strings")
+managed_force_list[:] = [entry for entry in managed_force_list if not replacement_ready or entry != "dhdgffkkebhmkfjojejmpbldmpobfkfo;https://clients2.google.com/service/update2/crx"]
+managed_aglit_settings = payload.setdefault("ExtensionSettings", {})
+if not isinstance(aglit_settings, dict):
+    raise ValueError("Existing ExtensionSettings must be an object")
+aglit_record = aglit_settings.setdefault("bbobmchijgohbkajmidhccpdgmdfinno", {})
+if not isinstance(aglit_record, dict):
+    raise ValueError("Existing Aglit extension settings must be an object")
+aglit_record.update({"installation_mode": "force_installed", "update_url": "https://clients2.google.com/service/update2/crx", "minimum_version_required": "1.2.67"})
 for default_store_id in default_store_ids:
     if not any(entry.split(";", 1)[0] == default_store_id for entry in managed_force_list):
         managed_force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
@@ -141,6 +167,7 @@ fi
 "${PYTHON_CMD[@]}" - <<'PY'
 import json
 import os
+import sys
 
 known_ids = [
     value.strip()
@@ -210,10 +237,25 @@ for directory in (
             raise ValueError("Existing extension settings must be an object")
         record["file_url_navigation_allowed"] = True
     # Default Store install stays outside Aglit's file URL permission set.
-    default_store_ids = ["dknlfmjaanfblgfdfebhijalfmhmjjjo", "dhdgffkkebhmkfjojejmpbldmpobfkfo"]
+    replacement_ready = False
+    try:
+        receipt_root = "Library/Application Support/Aglit AI" if sys.platform == "darwin" else ".config/Aglit AI"
+        receipt_path = os.path.join(os.environ.get("AGLIT_POLICY_USER_HOME") or os.path.expanduser("~"), receipt_root, "webauthn-proxy", "replacement-accepted.json")
+        if not os.path.islink(receipt_path) and os.path.getsize(receipt_path) <= 4096:
+            with open(receipt_path, "r", encoding="utf-8") as handle:
+                receipt = json.load(handle)
+            replacement_ready = isinstance(receipt, dict) and receipt.get("version") == "1.2.67" and receipt.get("features") == ["userScripts", "webAuthenticationProxy"]
+    except (OSError, ValueError):
+        pass
+    default_store_ids = ["dknlfmjaanfblgfdfebhijalfmhmjjjo", "bbobmchijgohbkajmidhccpdgmdfinno"]
     force_list = policy.setdefault("ExtensionInstallForcelist", [])
     if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
         raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
+    force_list[:] = [entry for entry in force_list if not replacement_ready or entry != "dhdgffkkebhmkfjojejmpbldmpobfkfo;https://clients2.google.com/service/update2/crx"]
+    aglit_record = settings.setdefault("bbobmchijgohbkajmidhccpdgmdfinno", {})
+    if not isinstance(aglit_record, dict):
+        raise ValueError("Existing Aglit extension settings must be an object")
+    aglit_record.update({"installation_mode": "force_installed", "update_url": "https://clients2.google.com/service/update2/crx", "minimum_version_required": "1.2.67"})
     for default_store_id in default_store_ids:
         if not any(entry.split(";", 1)[0] == default_store_id for entry in force_list):
             force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")

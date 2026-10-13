@@ -5602,9 +5602,9 @@ function syncManagedActionToolsResources(resourcesDir) {
 }
 
 function syncManagedWebAuthnResources(resourcesDir) {
-  const source = path.join(DESKTOP_APP_DIR, 'resources', 'webauthn-proxy');
+  const source = path.join(REPO_ROOT, 'packages', 'chrome-extension');
   const target = path.join(resourcesDir, 'webauthn-proxy');
-  for (const file of ['manifest.json', 'background.js', 'native-host.cjs', 'popup.html', 'popup.js']) {
+  for (const file of ['manifest.json', 'background.js', 'native-host.cjs', 'install.cjs', 'popup.html', 'popup.js', 'scripts.html', 'scripts.js', 'user-scripts.js']) {
     const sourceFile = path.join(source, file);
     if (!fs.existsSync(sourceFile) || !fs.statSync(sourceFile).isFile()) {
       throw new Error(`Managed FIDO2 proxy resource is missing: ${sourceFile}`);

@@ -7353,12 +7353,10 @@ const scheduleStaleCodexRecoveryPasses = (): void => {
   setTimeout(() => runRecovery('Follow-up delayed'), 90_000).unref?.();
 };
 
-const scheduleStaleCodexRecoveryWhenActive = (): void => {
-  if (process.env.AGLIT_DISABLE_STALE_CODEX_RECOVERY === '1') {
-    return;
-  }
+const scheduleActiveRuntimeStartup = (): void => {
   if (!isSupervisedRuntimeGeneration) {
     scheduleStaleCodexRecoveryPasses();
+    installManagedChromeExtensionResources();
     return;
   }
 
@@ -7374,8 +7372,9 @@ const scheduleStaleCodexRecoveryWhenActive = (): void => {
 
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let checkInFlight = false;
+  let activeStartupScheduled = false;
   const checkActiveGeneration = async (): Promise<void> => {
-    if (staleCodexRecoveryScheduled || checkInFlight) {
+    if (activeStartupScheduled || checkInFlight) {
       return;
     }
     checkInFlight = true;
@@ -7399,11 +7398,13 @@ const scheduleStaleCodexRecoveryWhenActive = (): void => {
       if (payload.supervisor?.activeGenerationId !== generationId) {
         return;
       }
+      activeStartupScheduled = true;
       if (pollTimer) {
         clearInterval(pollTimer);
         pollTimer = null;
       }
       scheduleStaleCodexRecoveryPasses();
+      installManagedChromeExtensionResources();
     } catch {
       // Promotion can briefly make the supervisor status endpoint unavailable. Keep polling the
       // stable endpoint; a candidate must never recover sessions before it becomes active.
@@ -7419,6 +7420,26 @@ const scheduleStaleCodexRecoveryWhenActive = (): void => {
   }, 2_000);
   pollTimer.unref?.();
 };
+
+// Register the packaged native host and stable extension directory only after
+// this generation becomes active. Prewarming must not change a serving guest's
+// browser integration. Chrome installation/reload remains the managed deploy's
+// separate browser readiness gate.
+function installManagedChromeExtensionResources(): void {
+  if (!app?.isPackaged || process.env.AGLIT_MANAGED_DEVICE !== '1') return;
+  const resources = path.join(process.resourcesPath, 'webauthn-proxy');
+  const installer = path.join(resources, 'install.cjs');
+  const node = path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime',
+    process.platform === 'win32' ? 'node.exe' : 'node');
+  if (!fs.existsSync(installer) || !fs.existsSync(node)) {
+    console.warn('[ChromeExtension] Packaged extension or native Node runtime is missing.');
+    return;
+  }
+  const result = spawnSync(node, [installer, '--user-data', app.getPath('userData'),
+    '--browser', 'chrome', '--node', node], { timeout: 10_000, stdio: 'ignore' });
+  if (result.status !== 0) console.warn('[ChromeExtension] Native host registration failed.');
+  else console.log('[ChromeExtension] Managed scripts and FIDO2 resources registered.');
+}
 if (isElectronContext && app?.isPackaged) {
   console.log('[Startup] Single-instance policy', {
     allowMultipleInstances,
@@ -11597,7 +11618,7 @@ if (shouldRunRuntimeSupervisor) {
       servicesInitialized = true;
       ensureSupervisedGenerationKeepAlive();
       startStaleRestartResourceReaper();
-      scheduleStaleCodexRecoveryWhenActive();
+      scheduleActiveRuntimeStartup();
 
       const demoModeState = await syncMacDemoModeForStartup();
       if (!demoModeState.success) {

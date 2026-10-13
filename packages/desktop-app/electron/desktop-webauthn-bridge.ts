@@ -4,7 +4,7 @@ import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-const EXTENSION_ID = 'aonajlgaalomjolhclaniodaffgcpdic';
+const EXTENSION_IDS = new Set(['iofbnhmcehcinljmjnjgmneadmpjchag', 'bbobmchijgohbkajmidhccpdgmdfinno']);
 const LEASE_MS = 12_000;
 const MAX_BYTES = 262_144;
 const MAX_PENDING = 8;
@@ -252,7 +252,7 @@ export class DesktopWebAuthnBridge {
         if (!authenticated) {
           if (!record(message) || !keys(message, ['type', 'version', 'extensionId', 'secret', 'supported']) ||
               message.type !== 'hello' || message.version !== 1 || message.supported !== true ||
-              message.extensionId !== EXTENSION_ID || typeof message.secret !== 'string' ||
+              typeof message.extensionId !== 'string' || !EXTENSION_IDS.has(message.extensionId) || typeof message.secret !== 'string' ||
               !/^[0-9a-f]{64}$/.test(message.secret) ||
               !crypto.timingSafeEqual(Buffer.from(message.secret), Buffer.from(this.secret)) || this.socket) {
             socket.destroy(); return;
