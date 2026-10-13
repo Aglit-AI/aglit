@@ -93,7 +93,6 @@
     "mime": "^4.1.0",
     "multer": "^2.2.0",
     "node-forge": "^1.4.0",
-    "node-pty": "^1.1.0",
     "openai": "^4.104.0",
     "opensheetmusicdisplay": "^1.9.5",
     "osmd-audio-player": "^0.7.0",
