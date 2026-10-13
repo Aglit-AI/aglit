@@ -162,6 +162,7 @@ export class CodeTool extends BaseTool {
       // Adapter preparation writes host configuration before the CLI starts. A
       // restricted shell cannot contain those backend writes, so reject first.
       if (settings.executionMode !== 'unrestricted' || settings.enableNetworking === false ||
+          settings.networkAccess === 'none' || settings.networkAccess === 'proxy' ||
           !Array.isArray(settings.allowedCommands) || !settings.allowedCommands.includes('*') ||
           !Array.isArray(settings.allowedReadDirectories) || !settings.allowedReadDirectories.includes('*') ||
           !Array.isArray(settings.allowedWriteDirectories) || !settings.allowedWriteDirectories.includes('*')) {
