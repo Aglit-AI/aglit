@@ -16,7 +16,11 @@ export function DownloadPage() {
   const [state, setState] = useState<DownloadState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [platform, setPlatform] = useState<CustomerDownloadPlatform | null>(null);
-  useEffect(() => setPlatform(detectCustomerDownloadPlatform()), []);
+  useEffect(() => {
+    let active = true;
+    void detectCustomerDownloadPlatform().then(result => { if (active) setPlatform(result); });
+    return () => { active = false; };
+  }, []);
   useEffect(() => {
     if (platform !== 'mac-arm64' && platform !== 'windows') return;
     const target = platform === 'windows' ? 'windows' : 'mac';
@@ -113,13 +117,19 @@ export function DownloadPage() {
         {platform === null && <p className="mt-8" role="status">Checking your operating system…</p>}
         {platform === 'unsupported' && <section className="mt-10 rounded-xl border border-slate-200 p-6">
           <h2 className="text-xl font-semibold">Unavailable for this operating system</h2>
-          <p className="mt-3">Aglit mini computer setup is unavailable on Linux and Intel Macs.</p>
+          <p className="mt-3">Mini computer setup requires an Apple silicon Mac or Windows 11 on Intel or AMD. Linux, Intel Macs, Windows 10, and ARM Windows PCs are unsupported.</p>
         </section>}
         {platform === 'mac-unconfirmed' && <section className="mt-10 rounded-xl border border-slate-200 p-6">
           <h2 className="text-xl font-semibold">Check your Mac’s chip</h2>
           <p className="mt-3">Your browser cannot identify your Mac’s chip. Check Apple menu → About This Mac. VM setup requires Apple silicon; Intel Macs are unsupported.</p>
           <button className="mt-5 rounded bg-black px-5 py-3 text-white" onClick={() => setPlatform('mac-arm64')}>My Mac has Apple silicon</button>
           <button className="ml-4 mt-5 underline" onClick={() => setPlatform('unsupported')}>My Mac has an Intel chip</button>
+        </section>}
+        {platform === 'windows-unconfirmed' && <section className="mt-10 rounded-xl border border-slate-200 p-6">
+          <h2 className="text-xl font-semibold">Check your Windows PC</h2>
+          <p className="mt-3">Your browser cannot confirm your Windows version or processor. Check Settings → System → About for Windows 11 and an x64-based Intel or AMD processor. Windows 10 and ARM PCs are unsupported.</p>
+          <button className="mt-5 rounded bg-black px-5 py-3 text-white" onClick={() => setPlatform('windows')}>My PC runs Windows 11 on Intel / AMD</button>
+          <button className="ml-4 mt-5 underline" onClick={() => setPlatform('unsupported')}>My PC isn’t supported</button>
         </section>}
         {(platform === 'mac-arm64' || platform === 'windows') && <>
         <section
