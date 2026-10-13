@@ -54,7 +54,7 @@ export function strictObject(value: unknown, keys: string[]): asserts value is R
 export function parsePipelineCommand(value: unknown): PipelineCommand {
   strictObject(value, ['action', 'requestId', 'sha', 'releaseId', 'deviceId', 'generationId', 'expectedActiveGenerationId', 'force', 'channel', 'resetPermissions', 'targetJobId', 'expectedUpdatedAt', 'verifyLegacyController']);
   const fields: Record<string, string[]> = {
-    reconcile: ['targetJobId','expectedUpdatedAt','verifyLegacyController'], build: ['sha'], canary: ['releaseId','resetPermissions','deviceId'], promote: ['releaseId','resetPermissions','deviceId'], inventory: ['channel'], sanity: ['channel','deviceId'], maintenance: ['channel','deviceId'],
+    reconcile: ['targetJobId','expectedUpdatedAt','verifyLegacyController'], build: ['sha','deviceId'], canary: ['releaseId','resetPermissions','deviceId'], promote: ['releaseId','resetPermissions','deviceId'], inventory: ['channel'], sanity: ['channel','deviceId'], maintenance: ['channel','deviceId'],
     'permission-reset': ['deviceId','expectedActiveGenerationId'],
     rollback: ['deviceId', 'generationId', 'expectedActiveGenerationId', 'force'],
   };
