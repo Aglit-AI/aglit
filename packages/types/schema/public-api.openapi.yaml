@@ -3686,8 +3686,9 @@ components:
         requestedAt: { type: integer }
         state: { type: string, const: requested }
         diskFreeBytesBefore: { type: [integer, 'null'], minimum: 0 }
-        minimumFreeBytes: { type: integer, const: 50000000000 }
+        minimumFreeBytes: { type: integer, const: 50000000000, description: "Cleanup target retained under its original wire name; not a deployment admission threshold." }
     PipelineMaintenanceCompletion:
+      description: Observed completion of the exact guarded cleanup run, separate from meeting its free-space target.
       type: object
       additionalProperties: false
       required: [deviceId, taskId, runId, checkedAt, state, reason, diskFreeBytes, minimumFreeBytes]
@@ -3699,7 +3700,7 @@ components:
         state: { type: string, enum: [pending, succeeded, failed] }
         reason: { type: string, enum: [none, running, approval-required, task-failed, cancelled, disk-below-minimum, capacity-unavailable] }
         diskFreeBytes: { type: [integer, 'null'], minimum: 0 }
-        minimumFreeBytes: { type: integer, const: 50000000000 }
+        minimumFreeBytes: { type: integer, const: 50000000000, description: "Cleanup target retained under its original wire name; not a deployment admission threshold." }
     PipelineSource:
       type: object
       additionalProperties: false
