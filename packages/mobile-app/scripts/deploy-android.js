@@ -898,6 +898,8 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
     throw new Error(`Edit ID missing in response: ${JSON.stringify(edit)}`);
   }
 
+  log(`Created Play edit: ${editId}`);
+
   let versionCode = null;
   log('Uploading AAB to Google Play...');
   const bundleData = fs.readFileSync(resolvedArtifact);
