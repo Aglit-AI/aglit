@@ -83,6 +83,7 @@ export class FilePatchTool {
       }
       const cwd = terminal.getSession(windowId)?.workingDirectory;
       if (!cwd) throw new Error('Patch permission scope has no working directory.');
+      const policyGrant = await terminal.getNativePatchGrant(windowId, context!.agentId!, sessionId);
       const writableRoots = [...new Set([...prepared.paths.keys()].map(filePath => {
         // Native sandbox grants must name an existing directory; a missing nested
         // parent cannot authorize creation of that parent on its own.
@@ -96,7 +97,7 @@ export class FilePatchTool {
         return directory;
       }))];
       try {
-        const result = await io.executePatch(prepared.patch, cwd, writableRoots);
+        const result = await io.executePatch(prepared.patch, cwd, writableRoots, policyGrant);
         if (result.exitCode !== 0) throw new Error(result.stderr || result.stdout || 'Native patch failed.');
         // Codex may produce mixed newlines when replacement lines are LF in a
         // CRLF file. Preserve Aglit's existing-file newline contract after the

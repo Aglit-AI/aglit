@@ -4,6 +4,7 @@ import * as path from 'path';
 import { CallToolResult } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { assertPathAllowedForRead, ensureTerminalSessionForFileOps, normalizeInputPath, resolveAbsoluteFilePath } from '../file-tool-service';
 import { FileEditorUIService } from '../file-editor-ui-service';
 
 /**
@@ -15,9 +16,9 @@ import { FileEditorUIService } from '../file-editor-ui-service';
  */
 export class FileOpenTool {
   async execute(
-    _terminalService: TerminalService,
+    terminalService: TerminalService,
     args: Record<string, any>,
-    _context?: ToolExecutionContext
+    context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const { file_path: filePath } = args;
 
@@ -25,15 +26,16 @@ export class FileOpenTool {
       return this.createErrorResult('file_path is required');
     }
 
-    // Resolve to absolute path
-    const absolutePath = path.isAbsolute(filePath) ? filePath : path.resolve(filePath);
-
-    // Check if file exists
-    if (!fs.existsSync(absolutePath)) {
-      return this.createErrorResult(`File not found: ${absolutePath}`);
-    }
-
     try {
+      const { windowId } = await ensureTerminalSessionForFileOps(terminalService, context);
+      const absolutePath = resolveAbsoluteFilePath(normalizeInputPath(filePath), terminalService, windowId);
+      assertPathAllowedForRead(terminalService, windowId, absolutePath);
+
+      // Check if file exists
+      if (!fs.existsSync(absolutePath)) {
+        return this.createErrorResult(`File not found: ${absolutePath}`);
+      }
+
       if (args.open_in_ide === true) {
         const ideResult = await FileEditorUIService.openInEditor({
           filePath: absolutePath,
