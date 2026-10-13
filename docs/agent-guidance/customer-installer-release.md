@@ -2,6 +2,14 @@
 
 ### Current build and SSH validation checkpoint — October 13, 2026
 
+Both platform builders are frozen at runtime source
+`5ceb535011ce2187802dd92c2d85eae7c11c82a2`. Final UI/Electron compilation
+passed on Agle; Windows prebuild, full compilation and its required input helper
+also passed. Windows packaging and the corrected installation retry remain in
+progress. The production Download page built successfully at the same source,
+with no publication or preview server started. Later guidance-only commits do
+not change this runtime artifact source.
+
 Joe's original Windows host has now installed the pinned source8a customer
 installer at its actual per-user registered Aglit program path. The installed
 executable SHA-256 is
@@ -18,8 +26,10 @@ ACLs because Windows ignores POSIX mode 0700. The later private-profile guard
 correctly rejected it. The corrected source uses atomic native SID/SYSTEM-only
 directory creation before logging and refuses existing damaged profiles. This
 startup correction still needs a newly packaged installation retry. The failed
-task-created profile contains only Chromium's early Local State artifact; it is
-being preserved rather than repaired or adopted. The original production executable hash and
+task-created profile contains only Chromium's early Local State artifact. Its
+identity and closed handles were checked before the whole directory was renamed
+into the owned private validation stage; it was preserved without reading its
+contents, repairing its ACLs or adopting it. The original production executable hash and
 original running Joe VM are preserved. No RDP, host feature or security setting
 was changed.
 
@@ -31,7 +41,8 @@ with `AGLIT_SKIP_API_DECLARATIONS=1`; declarations remain unverified. Electron
 used `AGLIT_SKIP_ELECTRON_TYPE_CHECK=1`. No automated tests, formatting or broad
 automatic typecheck gate was run. Newer native proof source requires final
 schema regeneration and incremental compilation passed at source218b. The later
-Windows startup correction needs the final incremental compile. Signing remains
+Windows startup correction also passed final UI/Electron compilation at source5ceb.
+Signing remains
 blocked: automatic approval review rejected the existing Apple keychain unlock,
 interpreting the user's earlier "Ignore it" as revoking credential permission.
 No rejected credential operation was retried. Clarification is pending while
@@ -99,7 +110,7 @@ the requested video and merge remain unaccepted.
 
 ### End-to-end acceptance held — October 13, 2026
 
-Current candidate source is `be45b0f24e08523feeebc91725152146775c4579`.
+The earlier signed candidate source was `be45b0f24e08523feeebc91725152146775c4579`.
 Its signed app passed deep strict codesign verification with clean matching
 compiled/entry source metadata (build ID `e5ac04d8e51b`). Apple submission
 `8e1ca8fa-45a8-4492-a98b-1db4c7e2a854`, created October 13 at 10:01:56 UTC,
