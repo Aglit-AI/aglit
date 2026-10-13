@@ -168,10 +168,19 @@ and Gatekeeper assessment before writing an archive receipt. No archive receipt,
 Agle activation, extension acceptance, Tampermonkey retirement, or ChatGPT
 hardware-key ceremony has been verified. A signed prepared app is not delivery.
 
-The user identified both authorized physical phones as USB-connected to Agle's
-VM and declined physical-host access. Guest hostname `Dev-Box` was verified;
-its USB inventory has zero root entries, its existing Android SDK reports no
-attached devices, and Apple's device inventory reports no devices. Physical
-phone validation requires those phones to become visible in this original guest.
-Do not substitute the physical host or another device, launch a simulator, or
-claim that responsive web validation proves native forwarding.
+The physical-phone discovery blocker was corrected after the user explicitly
+authorized diagnosis on Allen's MacBook Pro, Agle's original physical host
+`allens-macbook-pro.tailnet.ts.net`. Tart's guest USB inventories are not the
+authoritative iPhone transport: Agle uses its registered bridge at
+`http://192.168.64.1:51873` for the exact assigned UDID
+`00000000-0000000000000000`. No host or identity reassignment was made.
+
+The original host's USB inventory and the VM-side bridge both identify that
+iPhone (`iPhone15,2`, iOS `26.5.2`). Bridge health and exact device inventory passed
+from inside Agle. The existing Aglit app was verified installed, launched through
+the bridge, and its physical login screen was captured and inspected. A scoped
+Close-control tap succeeded through the same native bridge. These observations
+prove physical-phone access, not native FIDO2 forwarding or account sign-in.
+The original screenshot artifacts remain task-local under `/private/tmp` and are
+not committed. No Android device appeared in the original host's ADB inventory.
+No simulator, replacement host, app installation, or credential entry was used.
