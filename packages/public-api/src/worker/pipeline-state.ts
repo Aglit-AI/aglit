@@ -203,6 +203,10 @@ export class PipelineState {
         if (['inventory','sanity'].includes(other.action)||other.action==='reconcile'&&!other.verifyLegacyController) continue;
         if (!pipelineOwnedDeviceIds(other).some(id => deviceIds.includes(id))) continue;
         if (['inventory','sanity'].includes(command.action)) continue;
+        // Quarantine protects deployment state, not unrelated scratch cleanup.
+        // The device's supported collectors independently preserve all release
+        // pins, native approvals and active/unknown owners.
+        if(command.action==='maintenance'&&other.state==='uncertain'&&other.action!=='maintenance')continue;
         if (command.action === 'rollback' && other.state === 'queued') { other.state = 'cancelled'; this.save(other); continue; }
         if (command.action === 'build' && other.action === 'build' && other.state === 'uncertain') throw new Conflict('Reconcile the unconfirmed GitHub build before requesting another');
         if (command.action !== 'build' && other.action !== 'build') throw new Conflict('A command already owns these devices; reconcile it before rollback or promotion');

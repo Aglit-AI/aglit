@@ -28,10 +28,6 @@ const pollMs = Math.max(100, Number(process.env.AGLIT_HEAVY_DEPLOY_POLL_MS || 50
 const heartbeatMs = Math.max(500, Number(process.env.AGLIT_HEAVY_DEPLOY_HEARTBEAT_MS || 15000));
 const command = argv[separator + 1];
 const commandArgs = argv.slice(separator + 2);
-const deployRoot = process.env.AGLIT_DEPLOY_WORK_DIR
-  ? path.resolve(process.env.AGLIT_DEPLOY_WORK_DIR)
-  : path.join(os.homedir(), '.aglit-ai', 'deploy', 'aglit-ai');
-
 function leaseFamily() {
   // All release build types share one machine budget, including nested wrappers.
   // The child can release this lease once local heavy work ends and external polling begins.
@@ -39,7 +35,11 @@ function leaseFamily() {
 }
 
 const family = leaseFamily(label);
-const leaseDir = path.join(deployRoot, '.deploy-locks', `${family}.lease`);
+// Scratch workspaces must not create independent machine build budgets.
+const leaseRoot = process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT ||
+  path.join(os.homedir(), '.aglit-ai', 'deploy', 'aglit-ai', '.deploy-locks');
+if (!path.isAbsolute(leaseRoot)) throw new Error('Heavy deploy lock root must be absolute');
+const leaseDir = path.join(leaseRoot, `${family}.lease`);
 const ownerPath = path.join(leaseDir, 'owner.json');
 let ownsLease = false;
 let child;
