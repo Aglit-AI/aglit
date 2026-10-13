@@ -8,7 +8,7 @@ The current fixed app candidate is **692e2777a5044f4396c4ba4f5f10cb6d134e1ec0 / 
 | Requirement | Current evidence | Status |
 | --- | --- | --- |
 | Signed/notarized Mac app | Actual app verifier passed source/version, hardened signature, Gatekeeper and stapled ticket | Passed for fixed app |
-| Final DMG/shared ZIP | Separate DMG notarization process 87905 remains live; ZIP/manifest/final hashes not yet complete | Pending |
+| Final DMG/shared ZIP | Job completed exit 0; all five recorded hashes independently matched and shared ZIP source entry verified | Passed for fixed archives |
 | Original Miki installation/startup | fe7 candidate installed and fresh native startup passed; latest preflight reconfirmed MacBookAir10,1, 111,222,546,432 free bytes, private profile metadata, no task app live, absent new install directory | Latest candidate pending |
 | Fresh VM/bootstrap/viewing | Native owner/restore/enrollment/activation implementation compiled; real fresh macOS setup walkthrough missing | Pending |
 | Existing OAuth and guest actions | Native consent/import/refresh and actual model/computer execution for latest provider flows are unverified | Pending |
@@ -815,3 +815,9 @@ When observed guest free space fell to 4,439,711,744 bytes, only the superseded 
 Current remote master a26344e12e265c1d5ff49c59b41cef496157349e was inspected through committed diffs and merged PR777's validation record. A merge-tree preview returned no conflicts; normal history-preserving integration produced installer branch head 67a9bc4e63e77ff810ab91adb18653a9917c6e76, pushed. The two changed pipeline scripts passed Node syntax checks. The integration adds reviewed pipeline admission/health/cleanup contracts and public worker updates; packages/desktop-app has no change relative to the preceding installer head. No Worker, runtime, device or traffic was deployed. The build VM remains clean/frozen at source 692e2777a, which must remain the archive's recorded source rather than the later review head.
 
 The source-692e2777a signed app job completed exit 0; its first notarization attempt finished in 1,409.2 seconds. The dependent archive job passed its prerequisites and started writing a new DMG; an observed partial size is not a final fingerprint. The explicit read-only packaged-app verifier then passed actual source/version, hardened Developer ID signature, Gatekeeper and stapled ticket, with published false. Final archive hash/manifest checks, current-candidate original-device acceptance, native OAuth/refresh, fresh VM/model/computer proof, visible recording and public delivery remain outstanding.
+
+### Completed latest archives and admitted transfer
+
+The dependent source-692e2777a archive job completed exit 0 after actual-app verification, using the governed desktop-customer-package lease. DMG signing/notarization/stapling/admission and shared ZIP/metadata creation completed with published false and installed false. Independent streaming verification matched all five SHA256SUMS entries, exact DMG manifest size/hash, shared ZIP source/version and managedIdentity false; builder tracked source remained clean. Final DMG is 1,101,135,824 bytes, SHA-256 dafcdd261faa2a1e515d47310daf33d9350481e659881d7af0e4708f8ede0998. Shared ZIP is 920,795,057 bytes, SHA-256 3223a1403438b5507c5d8efaaaee34ef5e957ecfc8ad8c94fb410200fc21f85f.
+
+A Tailnet-bound authenticated single-use 15-minute transport is transferring this admitted DMG to original Miki's separate task download directory. Its capability remains private and is never in URLs, arguments or output. No public publication, current device installation or native OAuth/VM/video acceptance is implied by the transfer.
