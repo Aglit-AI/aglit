@@ -3,7 +3,9 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 
-export interface CustomerGuestLocalOwner {
+import { readCustomerWindowsGuestLocalOwner, type CustomerWindowsGuestLocalOwner } from './customer-windows-guest-local-owner';
+
+export interface CustomerMacGuestLocalOwner {
   kind: 'customer-local-guest-owner-v1';
   installationId: string;
   hostBinding: string;
@@ -11,11 +13,14 @@ export interface CustomerGuestLocalOwner {
   guestUid: number;
   enrollmentRevision: string;
 }
+export type CustomerGuestLocalOwner = CustomerMacGuestLocalOwner | CustomerWindowsGuestLocalOwner;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /** Private native enrollment, never a request field, claimed email or backend role. */
 export function readCustomerGuestLocalOwner(): Readonly<CustomerGuestLocalOwner> | null {
-  if (process.env.AGLIT_LOCAL_GUEST !== '1' || process.platform !== 'darwin') return null;
+  if (process.env.AGLIT_LOCAL_GUEST !== '1') return null;
+  if (process.platform === 'win32') return readCustomerWindowsGuestLocalOwner();
+  if (process.platform !== 'darwin') return null;
   const parent = path.join(os.homedir(), 'Library/Application Support/Aglit Customer Guest');
   const root = path.join(parent, 'profile');
   const file = path.join(root, 'native-local-owner.json');
@@ -34,7 +39,7 @@ export function readCustomerGuestLocalOwner(): Readonly<CustomerGuestLocalOwner>
     const stat = fs.fstatSync(fd);
     if (!stat.isFile() || stat.uid !== uid || stat.nlink !== 1 || (stat.mode & 0o777) !== 0o600 ||
         stat.size < 1 || stat.size > 4096) throw new Error('Private native guest ownership unavailable');
-    const owner = JSON.parse(fs.readFileSync(fd, 'utf8')) as CustomerGuestLocalOwner;
+    const owner = JSON.parse(fs.readFileSync(fd, 'utf8')) as CustomerMacGuestLocalOwner;
     if (!owner || typeof owner !== 'object' || Array.isArray(owner) ||
         Object.keys(owner).sort().join(',') !== 'enrollmentRevision,guestUid,hostBinding,installationId,kind,vmId' ||
         owner.kind !== 'customer-local-guest-owner-v1' || owner.guestUid !== uid ||
@@ -45,4 +50,25 @@ export function readCustomerGuestLocalOwner(): Readonly<CustomerGuestLocalOwner>
       throw new Error('Invalid native guest ownership');
     return Object.freeze({ ...owner });
   } finally { fs.closeSync(fd); }
+}
+
+/** Exact locally configured agent receipt; native scope never grants a backend role. */
+export type CustomerGuestLocalConfigurationReceipt = {
+  version: 1; installationId: string; hostBinding: string; vmId: string; agentId: string;
+} & ({ kind: 'local-os'; guestUid: number } | { kind: 'local-windows-os'; guestSid: string; guestHardwareId: string });
+
+export function customerGuestLocalConfigurationReceipt(owner: Readonly<CustomerGuestLocalOwner>, agentId: string): CustomerGuestLocalConfigurationReceipt {
+  const common = { version: 1 as const, installationId: owner.installationId, hostBinding: owner.hostBinding, vmId: owner.vmId, agentId };
+  return owner.kind === 'customer-local-guest-owner-v1'
+    ? { ...common, kind: 'local-os', guestUid: owner.guestUid }
+    : { ...common, kind: 'local-windows-os', guestSid: owner.guestSid, guestHardwareId: owner.guestHardwareId };
+}
+
+export function matchesCustomerGuestLocalConfigurationReceipt(value: unknown, owner: Readonly<CustomerGuestLocalOwner>): value is CustomerGuestLocalConfigurationReceipt {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const receipt = value as Record<string, unknown>;
+  if (typeof receipt.agentId !== 'string' || !uuid.test(receipt.agentId)) return false;
+  const expected = customerGuestLocalConfigurationReceipt(owner, receipt.agentId);
+  return Object.keys(receipt).sort().join(',') === Object.keys(expected).sort().join(',') &&
+    Object.entries(expected).every(([key, field]) => receipt[key] === field);
 }

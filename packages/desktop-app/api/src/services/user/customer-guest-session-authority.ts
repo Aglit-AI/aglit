@@ -6,7 +6,7 @@ import { readCustomerHostOwner } from './customer-host-owner';
 import { readSessionTerminalReason } from '../chat/session-lifecycle-state-service';
 import { wasSessionUserCancelled } from '../chat/chat-orchestrator-service';
 import { LocalHostTargetError } from '../../standalone/local-host-shell-target';
-import { readCustomerGuestLocalOwner } from './customer-guest-local-owner';
+import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from './customer-guest-local-owner';
 
 /** SDK-authenticated enrolled-guest transport only. IDs locate records; they grant no authority. */
 export async function authorizeCustomerGuestSession(deps: {
@@ -21,10 +21,7 @@ export async function authorizeCustomerGuestSession(deps: {
     // The private SDK credential and OS-owned enrollment are mandatory. A
     // session/agent ID merely locates the exact locally configured conversation.
     const receipt = await deps.storage.get<Record<string, unknown>>('customer-local-guest-configuration-v1', 'agent');
-    if (!receipt || Object.keys(receipt).sort().join(',') !== 'agentId,guestUid,hostBinding,installationId,kind,version,vmId' ||
-        receipt.version !== 1 || receipt.kind !== 'local-os' || receipt.installationId !== local.installationId ||
-        receipt.hostBinding !== local.hostBinding || receipt.vmId !== local.vmId || receipt.guestUid !== local.guestUid ||
-        typeof receipt.agentId !== 'string') throw denied();
+    if (!matchesCustomerGuestLocalConfigurationReceipt(receipt, local)) throw denied();
     const conversation = await deps.chats.getConversationById(sessionId, null, {
       includeMessages: false, includeToolExecutions: false, includeFullToolData: false,
     });

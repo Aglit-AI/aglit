@@ -8,14 +8,13 @@ import type { AgentManagementService } from '../agent/agent-management-service';
 import { DefaultAgentService } from '../agent/default-agent-service';
 import { ROOT_AGENT_ID } from '../agent/system/root-agent';
 import { LocalHostTargetError } from '../../standalone/local-host-shell-target';
-import { readCustomerGuestLocalOwner, type CustomerGuestLocalOwner } from './customer-guest-local-owner';
+import { readCustomerGuestLocalOwner, customerGuestLocalConfigurationReceipt, matchesCustomerGuestLocalConfigurationReceipt, type CustomerGuestLocalConfigurationReceipt, type CustomerGuestLocalOwner } from './customer-guest-local-owner';
 
 type Owner = { kind: 'account'; principal: Readonly<CustomerHostPrincipal> } |
   { kind: 'local-os'; principal: Readonly<CustomerGuestLocalOwner> };
 type Grant = { owner: Owner; expiresAt: number };
 type Receipt = { version: 1; ownerId: string; ownerEmail: string; agentId: string };
-type LocalReceipt = { version: 1; kind: 'local-os'; installationId: string; hostBinding: string;
-  vmId: string; guestUid: number; agentId: string };
+type LocalReceipt = CustomerGuestLocalConfigurationReceipt;
 const database = 'customer-guest-configuration';
 const localDatabase = 'customer-local-guest-configuration-v1';
 const sameOwner = (a: Owner, b: Owner) => a.kind === b.kind && JSON.stringify(a.principal) === JSON.stringify(b.principal);
@@ -66,14 +65,10 @@ export class CustomerGuestConfigurationService {
       if (grant.owner.kind === 'local-os') {
         const owner = grant.owner.principal;
         let receipt = await this.storage.get<LocalReceipt>(localDatabase, 'agent');
-        if (receipt && (Object.keys(receipt).sort().join(',') !== 'agentId,guestUid,hostBinding,installationId,kind,version,vmId' ||
-            receipt.version !== 1 || receipt.kind !== 'local-os' || receipt.installationId !== owner.installationId ||
-            receipt.hostBinding !== owner.hostBinding || receipt.vmId !== owner.vmId || receipt.guestUid !== owner.guestUid ||
-            !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(receipt.agentId)))
+        if (receipt && !matchesCustomerGuestLocalConfigurationReceipt(receipt, owner))
           throw new LocalHostTargetError(403, 'guest_configuration_owner_changed');
         if (!receipt) {
-          receipt = { version: 1, kind: 'local-os', installationId: owner.installationId,
-            hostBinding: owner.hostBinding, vmId: owner.vmId, guestUid: owner.guestUid, agentId: randomUUID() };
+          receipt = customerGuestLocalConfigurationReceipt(owner, randomUUID());
           await live(); await this.storage.put(localDatabase, 'agent', receipt); await live();
         }
         agentId = receipt.agentId;
