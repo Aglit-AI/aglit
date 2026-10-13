@@ -276,6 +276,13 @@ Earlier cloud IDs above are superseded. Do not rebuild or resubmit completed rel
   validation because the serving runtime did not return a device identity proof.
   The frozen candidate includes the auth-response identity-proof wrapper; verify
   this fresh web bootstrap after promotion without weakening identity checks.
+- **Upstream source review:** reviewed master `2262d7a66` includes mobile loading
+  presentation fix `d1c4f58be`, which is absent from the already submitted mobile
+  artifacts. That change removes the native startup overlay while preserving
+  trusted-origin and recovery controls; it does not establish FIDO acceptance.
+  Preserve those submitted artifacts and receipts. Any subsequent candidate must
+  integrate reviewed current master and preserve the invite/account-switch flow;
+  do not silently substitute its source or bypass frozen-archive source guards.
 
 The user explicitly approved background continuation of these exact releases.
 The existing heartbeat continues from this checkpoint, preserving build-slot
