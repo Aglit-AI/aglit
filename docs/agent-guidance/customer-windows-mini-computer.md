@@ -206,3 +206,25 @@ before installing signature-verified Guest Additions. This also handles
 [Microsoft's documented LogonCount off-by-one issue](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/microsoft-windows-shell-setup-autologon-logoncount).
 Temporary answer-media cleanup and actual fresh guest execution still require
 validation; the template change alone is not an installation success receipt.
+
+
+Enrollment now requires the live Windows 11 guest's TPM 2.0 and Secure Boot,
+not just VM configuration flags. It verifies that the one-time Winlogon login
+password is absent and automatic login is disabled, removes only recognized
+generated cached answers inside that exact guest, and retires credential-bearing
+auxiliary media using the original private UUID/hash ledger. Foreign or modified
+files are preserved and block enrollment. Media are detached/unregistered before
+owned staging files are removed; original Windows and verified Additions ISOs
+remain. The enrollment revision is persisted before writing its marker so an
+interrupted cleanup retains the same native identity. These cleanup programs have
+Windows parser validation; actual VirtualBox cleanup/guest acceptance remains
+unverified until the fresh setup runs.
+
+The private connection can copy selected provider OAuth records to that guest's
+fixed native CLI locations. Copies have SID/VM/hash receipts and preserve existing
+foreign profiles. The shared application bootstrap transfers only the installed
+Aglit software tree with a file hash manifest, installs publisher-verified Chrome,
+and requests a Limited InteractiveToken desktop task rather than launching the
+UI with guestcontrol's elevated service token. It reports `installed` with an
+explicit unverified runtime handoff. Extension permission, native SDK readiness,
+model authorization and real browser control still need product proof.

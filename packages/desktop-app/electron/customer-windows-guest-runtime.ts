@@ -63,6 +63,26 @@ if(Test-Path -LiteralPath $file){
 const guestOwnerAssertion=guestOwnerWriter
  .replace('New-Item -ItemType Directory -Path $p|Out-Null;PrivateAcl $p $true',"throw 'Existing native guest profile required'")
  .replace("New-Item -ItemType File -Path $file|Out-Null;PrivateAcl $file $false;[IO.File]::WriteAllText($file,$json,[Text.UTF8Encoding]::new($false))","throw 'Existing native guest enrollment required'");
+const guestProvisioningCleanup=String.raw`
+$ErrorActionPreference='Stop'
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+if((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.guestHardwareId -or $sid -ne $r.guestSid){throw 'Original guest provisioning required'}
+$winlogon=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+if($winlogon.AutoAdminLogon -ne '0' -or $winlogon.DefaultPassword -or [int]$winlogon.AutoLogonCount -ne 0){throw 'Temporary automatic login not retired'}
+# Remove only this generated answer at documented cached-answer locations.
+# A foreign or changed cached answer is preserved and blocks completion.
+foreach($relative in @('Panther\unattend.xml','Panther\Unattend\unattend.xml','System32\Sysprep\unattend.xml')){
+ $file=Join-Path $env:SystemRoot $relative
+ if(!(Test-Path -LiteralPath $file)){continue}
+ $item=Get-Item -LiteralPath $file -Force
+ if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 65536){throw 'Foreign cached answer preserved'}
+ $text=[IO.File]::ReadAllText($file)
+ if($text -notmatch "Aglit's Windows guest answer template" -or $text -notmatch 'Aglit Mini Computer'){throw 'Foreign cached answer preserved'}
+ Remove-Item -LiteralPath $file -Force
+}
+[Console]::Write('retired')
+`;
 const localSdkScript=String.raw`
 $ErrorActionPreference='Stop'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
@@ -134,7 +154,12 @@ export class CustomerWindowsGuestRuntime {
   if(!result||Object.keys(result).sort().join(',')!=='guestHardwareId,guestSid,home,localAppData'||result.guestHardwareId!==v.vmId||!/^S-1-5-21-(\d+-){3}\d+$/.test(result.guestSid)||!path.win32.isAbsolute(result.localAppData)||!path.win32.isAbsolute(result.home))throw new Error('Actual Windows guest proof unavailable');
   const owner:CustomerWindowsGuestLocalOwner=v.enrollment??{kind:'customer-windows-local-guest-owner-v1',installationId:v.installationId,hostBinding:v.hostBinding,vmId:'aglit-'+v.vmId,guestSid:result.guestSid,guestHardwareId:result.guestHardwareId,enrollmentRevision:randomUUID()};
   if(owner.guestSid!==result.guestSid||owner.guestHardwareId!==result.guestHardwareId)throw new Error('Native guest enrollment changed');
+  // Persist the exact proposed revision before writing it, so an interrupted
+  // cleanup retries this enrollment rather than proposing/adopting a new one.
+  v.enrollment=owner;await this.save(v);
   if(await this.run(guestOwnerWriter,owner,signal)!=='enrolled')throw new Error('Native Windows guest enrollment unavailable');
+  if(await this.run(guestProvisioningCleanup,owner,signal)!=='retired')throw new Error('Private answer cleanup required');
+  await this.deps.custody.retireAnswerMedia(signal);
   v.state='enrolled';v.enrollment=owner;await this.save(v);return Object.freeze({...owner});
  }
  async assertEnrolledVm(vmId:string):Promise<void>{

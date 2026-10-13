@@ -220,6 +220,48 @@ export class CustomerWindowsGuestCustody {
     }
     await fs.promises.writeFile(path.win32.join(folder,'native-auxiliary-media.json'),JSON.stringify({vmId:record.vmId,files}),{flag:'wx'});
     await this.verifyVm(record);
+    const staging:{name:string;sha256:string}[]=[];
+    for(const name of await fs.promises.readdir(folder)){
+      if(!name.startsWith('Unattended-'+record.vmId+'-'))continue;
+      if(!/\.(xml|cmd|viso|iso|img)$/.test(name))throw new Error('Unknown generated answer staging preserved');
+      const file=path.win32.join(folder,name);const st=await fs.promises.lstat(file);
+      if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||(await fs.promises.realpath(file)).toLowerCase()!==file.toLowerCase())throw new Error('Canonical answer staging required');
+      const hash=createHash('sha256');for await(const bytes of fs.createReadStream(file))hash.update(bytes);
+      staging.push({name,sha256:hash.digest('hex')});
+    }
+    if(!staging.length||staging.length>8)throw new Error('Bounded generated answer staging required');
+    await fs.promises.writeFile(path.win32.join(folder,'native-staging-files.json'),JSON.stringify({vmId:record.vmId,files:staging}),{flag:'wx'});
+  }
+  /** Called only after a live guest enrollment and integration proof. No arbitrary paths. */
+  async retireAnswerMedia(signal?:AbortSignal):Promise<void>{
+    const record=await this.ownerRecord();const folder=path.win32.join(this.root,'machines','aglit-'+record.vmId);
+    const ledgerFile=path.win32.join(folder,'native-staging-files.json');const ledgerStat=await fs.promises.lstat(ledgerFile);
+    if(!ledgerStat.isFile()||ledgerStat.isSymbolicLink()||ledgerStat.nlink!==1||ledgerStat.size>4096)throw new Error('Private answer staging ledger required');
+    const ledger=JSON.parse(await fs.promises.readFile(ledgerFile,'utf8'));
+    if(!ledger||Object.keys(ledger).sort().join(',')!=='files,vmId'||ledger.vmId!==record.vmId||!Array.isArray(ledger.files)||ledger.files.length>8)throw new Error('Original answer staging ledger required');
+    for(const entry of ledger.files){
+      if(!entry||Object.keys(entry).sort().join(',')!=='name,sha256'||typeof entry.name!=='string'||!new RegExp('^Unattended-'+record.vmId+'-[A-Za-z0-9._-]+\\.(xml|cmd|viso|iso|img)$').test(entry.name)||typeof entry.sha256!=='string'||! /^[a-f0-9]{64}$/.test(entry.sha256))throw new Error('Exact generated answer staging required');
+      const file=path.win32.join(folder,entry.name);const st=await fs.promises.lstat(file);
+      if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||(await fs.promises.realpath(file)).toLowerCase()!==file.toLowerCase())throw new Error('Foreign staging preserved');
+      const hash=createHash('sha256');for await(const bytes of fs.createReadStream(file))hash.update(bytes);
+      if(hash.digest('hex')!==entry.sha256)throw new Error('Modified staging preserved');
+    }
+    const script=String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$settings=New-Object Xml.XmlReaderSettings;$settings.DtdProcessing=[Xml.DtdProcessing]::Prohibit;$settings.XmlResolver=$null;$reader=[Xml.XmlReader]::Create($r.config,$settings);try{$doc=New-Object Xml.XmlDocument;$doc.XmlResolver=$null;$doc.Load($reader)}finally{$reader.Dispose()};$images=@{};foreach($node in $doc.SelectNodes('//*[local-name()="MediaRegistry"]//*[local-name()="Image"]')){$p=[IO.Path]::GetFullPath([IO.Path]::Combine([IO.Path]::GetDirectoryName($r.config),[string]$node.location));if(@($r.files)-icontains $p){$images[$node.uuid]=$p}};$out=@();foreach($controller in $doc.SelectNodes('//*[local-name()="StorageController"]')){foreach($attachment in $controller.SelectNodes('./*[local-name()="AttachedDevice"]')){$image=$attachment.SelectSingleNode('./*[local-name()="Image"]');if($image -and $images.ContainsKey([string]$image.uuid)){if($attachment.type -ne 'DVD'){throw 'Exact answer DVD required'};$out+=[pscustomobject]@{controller=[string]$controller.name;port=[int]$attachment.port;device=[int]$attachment.device;file=$images[[string]$image.uuid]}}}};ConvertTo-Json -InputObject $out -Compress`;
+    const media=ledger.files.filter((entry:{name:string})=>/\.(viso|iso|img)$/.test(entry.name)).map((entry:{name:string})=>path.win32.join(folder,entry.name));
+    const attachments=JSON.parse(await runCustomerWindowsVerification(script,{config:path.win32.join(folder,'aglit-'+record.vmId+'.vbox'),files:media}));
+    if(!Array.isArray(attachments)||attachments.length>4)throw new Error('Answer media attachment proof unavailable');
+    for(const item of attachments){
+      if(!item||typeof item.controller!=='string'||!['SATA','IDE'].includes(item.controller)||!Number.isInteger(item.port)||item.port<0||item.port>3||!Number.isInteger(item.device)||item.device<0||item.device>1||!media.includes(item.file))throw new Error('Exact answer media attachment required');
+      await this.run(['storageattach',record.vmId,'--storagectl',item.controller,'--port',String(item.port),'--device',String(item.device),'--type','dvddrive','--medium','none'],30000,undefined,signal);
+    }
+    for(const file of media)await this.run(['closemedium','dvd',file],30000,undefined,signal);
+    // Keep the verified additions ISO and Windows installation ISO, never the
+    // generated credential-bearing answers. Recheck the VM boundary first.
+    const auxiliaryFile=path.win32.join(folder,'native-auxiliary-media.json');
+    await fs.promises.writeFile(auxiliaryFile,JSON.stringify({vmId:record.vmId,files:['guest-additions.iso']}));
+    await this.verifyVm(record);
+    for(const entry of ledger.files)await fs.promises.unlink(path.win32.join(folder,entry.name));
+    await fs.promises.writeFile(ledgerFile,JSON.stringify({vmId:record.vmId,files:[]}));
   }
   async ownerRecord():Promise<Readonly<CustomerWindowsGuestRecord>> {
     const record=await this.record();if(!record||record.phase!=='setup')throw new Error('Owned Windows mini computer required');
