@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Aglit FIDO2 Desktop Stream",
+  "version": "0.1.0",
+  "minimum_chrome_version": "136",
+  "description": "Use this computer's Chrome passkey requests with your explicitly connected Aglit desktop stream viewer.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAszSwBbpTqTewWs+Vu9ZQGAH9VmvkgS2al3/evADyy1oGsdhlwx3gd/jVRbY2u6pEaCMSA5TO2l7imZi17xydtRiTsw+O+aYJ9z/OeopZwxvhIH/IA9tbffF2fuDti/sv9LBRMpAb+zu0E41fm612PhIhNaixh0X8GZNDki96RPxqiNBFRp034izDIuJ6G4HxMi9jFzbCBrI8iS37n4KM42d8kk88FruUPyrgVwOau0/CVMl8uuYX9y4vXbJ8Yh3g6yP11QiuLtiOImCcCSMgjxd+t7YKpXzcdnHTFoN1ctDHTWeLxwHuvl7YuX4s6zpkB7VFd4o4Xuu3pGN1VL5KKQIDAQAB",
+  "permissions": ["webAuthenticationProxy", "nativeMessaging", "alarms"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Aglit FIDO2 stream proxy", "default_popup": "popup.html" }
+}
