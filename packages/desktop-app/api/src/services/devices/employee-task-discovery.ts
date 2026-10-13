@@ -289,6 +289,8 @@ export async function listEmployeeTasks(
           method: 'POST',
           deviceId: identity.deviceId,
           privateKey: identity.privateKey,
+      targetPublicKey: owner.primaryLaptopPublicKey,
+      targetDeviceId: owner.primaryLaptopDeviceId,
           body: { ...request },
           timeoutMs: 8000,
           ...(context.abortSignal

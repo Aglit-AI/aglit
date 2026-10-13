@@ -96,20 +96,38 @@ if ($PipelineControlBase64) {
       }
     }
     if (-not (Test-Path -LiteralPath $nodePath)) { throw 'Packaged guest Node runtime unavailable' }
-    # Windows PowerShell native argument passing removes embedded quotes.
-    # Encode the trusted script without quotes so Node receives it unchanged.
-    # Compress before quote-free numeric encoding: raw Base64 character codes
-    # can exceed Windows' 32767-character native command-line limit.
+    # Keep trusted control code out of native argv: even compressed numeric
+    # encoding can exceed Windows' command-line limit. Only the owned filename
+    # crosses that boundary; the existing ingress bound still limits the script.
     $controlBytes = [Convert]::FromBase64String($EncodedControl)
-    $controlMemory = New-Object IO.MemoryStream
-    $controlGzip = New-Object IO.Compression.GZipStream($controlMemory, [IO.Compression.CompressionMode]::Compress, $true)
-    try { $controlGzip.Write($controlBytes, 0, $controlBytes.Length) } finally { $controlGzip.Dispose() }
-    $controlCodes = ($controlMemory.ToArray() | ForEach-Object { [int]$_ }) -join ','
-    $controlMemory.Dispose()
-    $evalControl = 'eval(require(String.fromCharCode(110,111,100,101,58,122,108,105,98)).gunzipSync(Buffer.from([' + $controlCodes + '])).toString())'
-    if ($evalControl.Length -gt 30000) { throw 'Pipeline control exceeds guest native transport limit' }
-    & $nodePath -e $evalControl
-    if ($LASTEXITCODE -ne 0) { throw 'Guest pipeline control failed' }
+    $strictUtf8 = New-Object Text.UTF8Encoding($false, $true)
+    $null = $strictUtf8.GetString($controlBytes)
+    $controlRoot = Join-Path ([IO.Path]::GetTempPath()) ('aglit-pipeline-control-' + [Guid]::NewGuid().ToString('N'))
+    $controlPath = Join-Path $controlRoot 'control.cjs'
+    $ownsControlRoot = $false
+    try {
+      if (Test-Path -LiteralPath $controlRoot) { throw 'Pipeline control temporary path already exists' }
+      $controlAcl = New-Object Security.AccessControl.DirectorySecurity
+      $controlAcl.SetAccessRuleProtection($true, $false)
+      $controlOwner = [Security.Principal.WindowsIdentity]::GetCurrent().User
+      $controlAcl.SetOwner($controlOwner)
+      $controlRule = New-Object Security.AccessControl.FileSystemAccessRule(
+        $controlOwner, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'
+      )
+      $controlAcl.AddAccessRule($controlRule)
+      $null = [IO.Directory]::CreateDirectory($controlRoot, $controlAcl)
+      $ownsControlRoot = $true
+      $controlFile = [IO.File]::Open($controlPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+      try { $controlFile.Write($controlBytes, 0, $controlBytes.Length) } finally { $controlFile.Dispose() }
+      & $nodePath $controlPath
+      if ($LASTEXITCODE -ne 0) { throw 'Guest pipeline control failed' }
+    } finally {
+      if ($ownsControlRoot) {
+        if (Test-Path -LiteralPath $controlPath) { Remove-Item -LiteralPath $controlPath -Force -ErrorAction Stop }
+        # Never recursively remove unexpected files created by a control action.
+        [IO.Directory]::Delete($controlRoot, $false)
+      }
+    }
   }
   return
 }

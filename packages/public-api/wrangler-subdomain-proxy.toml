@@ -30,10 +30,6 @@ id = "4124fec10b344c7faf0a7c7236bd7d17"
 binding = "SCOPED_REMOTE_DEVICES"
 id = "99aecf1a9c394b069baf7342883406de"
 
-[[services]]
-binding = "PUBLIC_API"
-service = "aglit-public-api"
-
 # Enable observability logs
 [observability]
 enabled = true

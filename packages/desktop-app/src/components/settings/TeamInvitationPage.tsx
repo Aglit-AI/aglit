@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
 import { buildNativeTeamInvitationUrl, buildRemoteBrowserRoutePath } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
+import { clearPublicChatAuthSessionId, clearRemoteUserEmail } from '../../config/api-auth-storage';
 import { CompanyEmailLoginDialog } from '../CompanyEmailLoginDialog';
 
 type Invitation = components['schemas']['PublicApiTeamInvitation'];
@@ -15,14 +16,16 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
   const [login, setLogin] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const revision = useRef(0);
   const load = useCallback(
     async (signal?: AbortSignal) => {
+      const requestRevision = ++revision.current;
       setBusy(true);
       setError(null);
       setInvitation(null);
       try {
         const result = await client.invoke('/companies/me/team-invitations', {}, { signal });
-        if (signal?.aborted) return;
+        if (signal?.aborted || requestRevision !== revision.current) return;
         setLogin(false);
         const match = result.invitations.find(entry => entry.teamId === teamId);
         setInvitation(match || null);
@@ -31,11 +34,11 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
             'This email has no invitation for this team. Sign in with the email that received the invitation.'
           );
       } catch (failure) {
-        if (signal?.aborted) return;
+        if (signal?.aborted || requestRevision !== revision.current) return;
         if (failure instanceof PublicApiClientError && failure.status === 401) setLogin(true);
         else setError(failure instanceof Error ? failure.message : 'Unable to load invitation');
       } finally {
-        if (!signal?.aborted) setBusy(false);
+        if (!signal?.aborted && requestRevision === revision.current) setBusy(false);
       }
     },
     [teamId]
@@ -61,16 +64,38 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
       setBusy(false);
     }
   };
+  const switchAccount = async () => {
+    ++revision.current;
+    setBusy(true);
+    setError(null);
+    try {
+      try {
+        await client.invoke('/users/me/logout', {});
+      } catch (failure) {
+        if (!(failure instanceof PublicApiClientError && failure.status === 401)) throw failure;
+      }
+      clearPublicChatAuthSessionId();
+      clearRemoteUserEmail();
+      // A fresh document drops injected account credentials and retains only the team intent.
+      window.location.replace(`/invitations/${encodeURIComponent(teamId)}`);
+    } catch {
+      setError('Unable to switch accounts. Please try again.');
+      setBusy(false);
+    }
+  };
+  const openInApp = (
+    <a className="block text-sm underline" href={buildNativeTeamInvitationUrl(teamId)}>
+      Open in Aglit app
+    </a>
+  );
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#f8f8f5] px-5 text-neutral-900">
       {login ? (
-        <CompanyEmailLoginDialog userGlobal isOpen onSuccess={() => void load()} />
+        <CompanyEmailLoginDialog userGlobal isOpen contextPanel={openInApp} onSuccess={() => void load()} />
       ) : (
         <section className="w-full max-w-md rounded-3xl bg-white p-7 shadow-lg">
-          <img src="/logo-icon.png" alt="Aglit" className="mb-5 h-11 w-11" />
-          <a className="mb-5 block text-sm underline" href={buildNativeTeamInvitationUrl(teamId)}>
-            Open in Aglit app
-          </a>
+          <img src="/favicon.png" alt="Aglit" className="mb-5 h-11 w-11" />
+          <div className="mb-5">{openInApp}</div>
           {invitation ? (
             <>
               <h1 className="text-2xl font-semibold">Meet {invitation.managerName}</h1>
@@ -120,6 +145,10 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
               {error}
             </p>
           )}
+          <button type="button" disabled={busy} className="mt-5 text-sm underline disabled:opacity-50"
+            onClick={() => void switchAccount()}>
+            Switch account
+          </button>
         </section>
       )}
     </main>

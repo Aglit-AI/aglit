@@ -32,6 +32,8 @@ import { getInternalAdminEmail, isInternalAdminEmail } from '../utils/internal-a
 import { createDesktopPublicApiClient } from '../utils/public-api-client';
 import { resolveToolIcon } from '@aglit-ai/types';
 import { UserOAuthRouter } from './user-oauth-router';
+import { getPublicApiBaseUrl } from '../config/remote-config';
+import { downloadWorkspaceZip } from '../services/package/workspace-zip-download';
 
 const PACKAGE_TRACKING_DATABASE = 'workspaces';
 const REFERENCE_KEY_PREFIX = 'reference:';
@@ -2377,6 +2379,7 @@ async function loadPackageContextFromReference(
       roots = await resolveRemoteZipPackageRoots({
         userDataPath: storageManager.userDataPath,
         reference,
+        publicApiBaseUrl: getPublicApiBaseUrl(),
         accessToken: session.accessToken,
       });
     } catch (error) {
@@ -7935,16 +7938,13 @@ export function createWorkspaceRouter(
           return;
         }
 
-        let upstreamResponse: globalThis.Response;
+        let download: Awaited<ReturnType<typeof downloadWorkspaceZip>>;
         try {
           const session = await getCurrentOAuthSession(storageManager);
-          const headers = new Headers();
-          if (session.accessToken) {
-            headers.set('Authorization', `Bearer ${session.accessToken}`);
-          }
-          upstreamResponse = await fetch(authorizedSource.sourceReference, {
-            method: 'GET',
-            headers,
+          download = await downloadWorkspaceZip({
+            sourceUrl: authorizedSource.sourceReference,
+            publicApiBaseUrl: getPublicApiBaseUrl(),
+            accessToken: session.accessToken,
           });
         } catch (error) {
           res.status(502).json({
@@ -7954,21 +7954,6 @@ export function createWorkspaceRouter(
           return;
         }
 
-        if (!upstreamResponse.ok) {
-          const bodyText = await upstreamResponse.text();
-          res.status(502).json({
-            success: false,
-            error:
-              bodyText ||
-              `Failed to fetch ZIP source (${upstreamResponse.status} ${upstreamResponse.statusText}).`,
-          });
-          return;
-        }
-
-        const buffer = Buffer.from(await upstreamResponse.arrayBuffer());
-        const contentType =
-          toOptionalTrimmedString(upstreamResponse.headers.get('content-type')) ||
-          'application/zip';
         const downloadFilename = deriveZipDownloadFilename(
           existing,
           authorizedSource.sourceReference
@@ -7980,7 +7965,7 @@ export function createWorkspaceRouter(
           'Content-Disposition',
           `attachment; filename="${downloadFilename.replace(/"/g, '')}"`
         );
-        res.type(contentType).send(buffer);
+        res.type(download.contentType).send(download.buffer);
       },
     },
     {

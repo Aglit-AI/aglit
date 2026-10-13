@@ -45,6 +45,39 @@ Paused reusable checkouts should be protected with `git worktree lock <path>`.
 This is an explicit merge-based disposal policy; it does not infer that a canonical
 Aglit/Codex task is completed.
 
+The activity cutoff uses checkout/root and HEAD metadata plus the latest actual HEAD
+reflog event, rather than the reflog file's modification time. Git maintenance can
+rewrite every linked checkout's reflog without moving its HEAD; that rewrite must
+not restart the 48-hour wait. A recent reset to an old commit still counts as recent
+activity. Unreadable or malformed existing reflogs defer collection.
+
+Existing legacy LaunchAgents must be reinstalled from the reviewed collector when
+updating it; their saved script paths are pinned to the installation checkout. The
+installer supplies Homebrew and system binary directories explicitly because
+launchd does not load shell profiles and HTTPS Git credentials depend on `gh`.
+Use standard launchd I/O scheduling with CPU nice level 15. Whole-job background
+I/O throttling can starve Git and native-reference inventory until their bounded
+safety deadlines expire, preserving every tree even while direct collection works.
+The observed complete launchd `lsof` inventory took 13.3 seconds and exceeded its
+former 10-second deadline, even with standard scheduling. Its deadline is now 20
+seconds; `ps` remains bounded to three seconds and fetch to 15 seconds. Complete
+native inventory and fresh removal-time rechecks remain mandatory. The 30-second
+inspection budget is checked between candidate stages; it is not a whole-process
+deadline. The deploy-startup caller retains its 120-second subprocess limit, while
+the hourly LaunchAgent invokes the collector directly without that outer limit.
+The 48-hour cutoff and two-tree batch size remain unchanged. Fetch/native deferrals
+report a known stage, error category and configured timeout without exposing process
+or credential output.
+Inspect the latest ledger for actual deletions or deferred reasons; a zero process
+exit code alone does not establish that any space was reclaimed. Do not add a new
+maintenance schedule alongside the device-bound daily task.
+
+Pipeline candidate and release sources under `~/.aglit-ai/pipeline` are outside the
+default project/tmp scope. Keep them protected until the pipeline supplies an
+explicit release-retention contract: promotion still executes tooling from the
+candidate source, even after a successful build. Broadening the worktree roots is
+not a substitute for checking release pins.
+
 The complete per-registration disposition ledger is written alongside the census
 as `deploy-worktree-cleanup.jsonl`. Failed fetches or native inventories preserve
 all candidates. Rows that exceed inspection/removal budgets are explicitly kept.

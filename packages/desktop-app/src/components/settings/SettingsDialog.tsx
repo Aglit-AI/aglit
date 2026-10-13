@@ -171,6 +171,7 @@ type RemoteUserAccessStatusResponse = {
   status?: {
     deviceId?: string;
     deviceName?: string;
+    deviceIdentityFingerprint?: string;
     enabled?: boolean;
   };
 };
@@ -631,6 +632,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   // Local state
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
+  const [deviceIdentityFingerprint, setDeviceIdentityFingerprint] = useState('');
   const [remoteAccessDeviceId, setRemoteAccessDeviceId] = useState('');
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [systemBugReports, setSystemBugReports] = useState<SystemBugReportRow[]>([]);
@@ -2078,6 +2080,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           response?.success && typeof response.status?.deviceId === 'string'
             ? response.status.deviceId.trim()
             : '';
+        setDeviceIdentityFingerprint(response.status?.deviceIdentityFingerprint ?? '');
         setRemoteAccessDeviceId(deviceId);
         setBuilderAccessDeviceId(deviceId);
         if (typeof response.status?.deviceName === 'string') {
@@ -2484,6 +2487,13 @@ export const SettingsDialog = memo(function SettingsDialog({
               <div className="rounded-lg border border-slate-700/50 bg-slate-950/40 px-3 py-2">
                 Remote access status: {builderAccessEnabled ? 'Enabled' : 'Disabled'}
               </div>
+              {!getRemoteRuntime().enabled && deviceIdentityFingerprint && (
+                <div className="rounded-lg border border-slate-700/50 px-3 py-2">
+                  <div className="font-medium">Device identity fingerprint</div>
+                  <p className="mt-1 text-xs">Enter this fingerprint on a new browser or phone to verify it is connecting to this computer.</p>
+                  <code className="mt-2 block break-all select-all">{deviceIdentityFingerprint.match(/.{1,4}/g)?.join(' ')}</code>
+                </div>
+              )}
             </div>
           </div>
         );

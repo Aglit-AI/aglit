@@ -1297,6 +1297,9 @@ importers:
 
   packages/web-app:
     dependencies:
+      '@aglit-ai/crypto':
+        specifier: workspace:*
+        version: link:../crypto
       '@aglit-ai/public-api-client':
         specifier: workspace:*
         version: link:../public-api-client

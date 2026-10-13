@@ -73,10 +73,8 @@ import {
 } from './middleware/default-deny-auth-policy';
 import { verifyThirdPartyDeviceRequest } from './third-party-api/device-signature-auth';
 import { handleDeviceHeartbeat } from './device-heartbeat-handler';
-import { matchManagedDeviceRealtimeAuthRoute } from './remote-access/realtime-handlers';
-import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './remote-access/worker-app';
-import { canonicalizeRemoteAccessPath } from './remote-access/shell-path-rewrite';
-import { authenticateEmployeeRequest } from './remote-access/employee-task-delegation-auth';
+import { createRemoteRequestMiddleware } from './remote-access/worker-app';
+import { hasAuthorizedRemoteContext } from './remote-access/authorized-context';
 import { authenticateVmRestartRequest } from './vm-restart-auth';
 import { authenticateMusicRequest, createMusicWorker, type MusicEnv } from './music-worker';
 
@@ -245,12 +243,11 @@ const PARENT_PUBLIC_API_ROUTES = [
   buildRouteMatcher('HEAD', /^\/remote-access\/api\/notification-assets\/[^/]+$/),
 ];
 
-const authenticateManagedDeviceRealtimeRequest = async (
+const authenticateManagedDeviceApiRequest = async (
   c: Context<{ Bindings: Env; Variables: RemoteAccessApiVariables }>
 ): Promise<Response | boolean> => {
   const method = c.req.method.toUpperCase();
   const pathname = new URL(c.req.url).pathname;
-  const routeMatch = matchManagedDeviceRealtimeAuthRoute(method, pathname);
   const isManagedNotificationDelivery =
     (method === 'GET' &&
       (pathname === '/me/push/devices' || pathname === '/api/users/me/push/devices')) ||
@@ -263,8 +260,7 @@ const authenticateManagedDeviceRealtimeRequest = async (
   const isManagedModelRequest =
     (method === 'GET' || method === 'POST') && pathname.startsWith('/api/models/');
   if (
-    (!routeMatch &&
-      !isDeviceConnectorRegistration &&
+    (!isDeviceConnectorRegistration &&
       !isDeviceHeartbeat &&
       !isManagedNotificationDelivery &&
       !isManagedModelRequest &&
@@ -278,11 +274,11 @@ const authenticateManagedDeviceRealtimeRequest = async (
   const modelBody =
     isManagedModelRequest && method !== 'GET' ? await readAuthenticatedModelBody(c.req.raw) : null;
   const rawBody =
-    isManagedModelRequest || method === 'GET' || method === 'HEAD'
+    isManagedModelRequest || method === 'GET'
       ? ''
       : await c.req.raw.clone().text();
   if (!isManagedModelRequest) c.set('managedDeviceRawBody', rawBody);
-  let expectedDeviceId = routeMatch?.deviceId ?? null;
+  let expectedDeviceId: string | null = null;
   if (isDeviceConnectorRegistration) {
     try {
       const body = JSON.parse(rawBody) as { deviceTunnel?: { deviceId?: unknown } };
@@ -384,13 +380,7 @@ const requireApiAuth = createDefaultDenyAuthMiddleware(
     const hasManagedDeviceSignature =
       Boolean(c.req.header('x-aglit-device-id')?.trim()) &&
       Boolean(c.req.header('x-aglit-request-signature')?.trim());
-    const employee = await authenticateEmployeeRequest(c.req.raw, c.env);
-    if (employee instanceof Response) return employee;
-    if (employee) {
-      c.set('employeeDelegation', employee);
-      return next();
-    }
-    const managedDeviceAuth = await authenticateManagedDeviceRealtimeRequest(c);
+    const managedDeviceAuth = await authenticateManagedDeviceApiRequest(c);
     if (managedDeviceAuth instanceof Response) {
       return managedDeviceAuth;
     }
@@ -554,18 +544,8 @@ app.use(
   })
 );
 
-// Canonical page URLs before the authentication boundary builds redirectTo.
-// Otherwise an unauthenticated trailing-slash request is redirected to login
-// with the stale path and never reaches the remote-access child router.
-app.use('*', async (c, next) => {
-  const url = new URL(c.req.url);
-  const canonicalPathname = canonicalizeRemoteAccessPath(url.pathname);
-  if (canonicalPathname !== url.pathname && (c.req.method === 'GET' || c.req.method === 'HEAD')) {
-    url.pathname = canonicalPathname;
-    return Response.redirect(url.toString(), 302);
-  }
-  return next();
-});
+// The same request-bound remote boundary is installed in parent and standalone.
+app.use('*', createRemoteRequestMiddleware());
 
 // Consolidated pre-dispatch boundary. Scoped/API requests initialize the same
 // auth services and execute the same deny-by-default policy as user routes
@@ -593,102 +573,8 @@ app.use('*', async (c, next) => {
     return result;
   }
 
-  const isScopedNavigation =
-    url.pathname === '/employees' ||
-    url.pathname.startsWith('/employees/') ||
-    ((url.pathname === '/remote-access' || url.pathname === '/remote-access/') &&
-      ['deviceId', 'workspaceId', 'sessionId', 'agentId'].some(key => url.searchParams.has(key)));
-  if (
-    isBrowserOAuthCallbackPageRequest(c.req.raw) ||
-    (!isApiNamespacePath(c.req.path) && !isScopedNavigation)
-  ) {
-    return next();
-  }
-  // Only translate a pre-dispatch authentication failure for a document request.
-  // Never turn a downstream/API failure or an authorization denial into a login.
-  let dispatched = false;
-  let deviceAuthorizationDenial: Response | undefined;
-  const response = await requireApiAuth(c as never, async () => {
-    // These markers are installed only by the consolidated signature boundary.
-    // Device principals retain their own exact scope; they are never user viewers.
-    // Explicit bootstrap/capability exceptions establish their credentials below.
-    // In particular, session sync validates the submitted session + CSRF form before
-    // cookies exist. Do not run a user-viewer check before that authentication step.
-    const isExplicitPublicRoute = PARENT_PUBLIC_API_ROUTES.some(
-      route => route.method === c.req.method.toUpperCase() && route.pattern.test(url.pathname)
-    );
-    if (!isExplicitPublicRoute && !c.get('employeeDelegation') && !c.get('managedDeviceAuth')) {
-      const scopedDeviceIds = url.searchParams.getAll('deviceId');
-      try {
-        const devicePath = /^\/(?:remote-access\/api\/)?devices\/([^/]+)/.exec(url.pathname);
-        if (devicePath) scopedDeviceIds.push(decodeURIComponent(devicePath[1]));
-        const agentIds = url.searchParams.getAll('agentId');
-        const agentPath = /\/agents\/([^/]+)/.exec(url.pathname);
-        if (agentPath) agentIds.push(decodeURIComponent(agentPath[1]));
-        for (const agentId of agentIds) {
-          const separator = agentId.lastIndexOf('@');
-          if (separator >= 0) scopedDeviceIds.push(agentId.slice(separator + 1));
-        }
-        if (scopedDeviceIds.length === 0 && url.pathname.startsWith('/remote-access')) {
-          const deviceCookie = c.req
-            .header('cookie')
-            ?.split(';')
-            .map(value => value.trim())
-            .find(value => value.startsWith('aglit_chat_device_id='));
-          if (deviceCookie)
-            scopedDeviceIds.push(
-              decodeURIComponent(deviceCookie.slice('aglit_chat_device_id='.length))
-            );
-        }
-      } catch {
-        deviceAuthorizationDenial = c.json({ error: 'invalid_device_scope' }, 400);
-        c.res = deviceAuthorizationDenial;
-        return;
-      }
-      const viewer = (c as Context).get('authenticatedUser') as { email?: string } | undefined;
-      if (
-        (
-          await Promise.all(
-            scopedDeviceIds.map(deviceId =>
-              isManagedDeviceViewerAuthorizedWithTeamAccess(c.env, deviceId, viewer?.email)
-            )
-          )
-        ).some(authorized => !authorized)
-      ) {
-        deviceAuthorizationDenial = c.json(
-          { error: 'device_forbidden' },
-          viewer?.email ? 403 : 401
-        );
-        c.res = deviceAuthorizationDenial;
-        return;
-      }
-    }
-    dispatched = true;
-    await next();
-  });
-  if (deviceAuthorizationDenial) return deviceAuthorizationDenial;
-  const destination = c.req.header('Sec-Fetch-Dest');
-  const isHtmlNavigation =
-    c.req.method === 'GET' &&
-    isScopedNavigation &&
-    !isApiNamespacePath(url.pathname) &&
-    !url.pathname.split('/').includes('api') &&
-    (destination === 'document' || (!destination && c.req.header('Accept')?.includes('text/html')));
-  if (!dispatched && isHtmlNavigation && response instanceof Response && response.status === 401) {
-    const loginUrl = new URL('/', url.origin);
-    loginUrl.searchParams.set('login', '1');
-    // Relative URLs retain the browser's public origin across reverse proxies.
-    loginUrl.searchParams.set('redirectTo', `${url.pathname}${url.search}`);
-    return new Response(null, {
-      status: 302,
-      headers: {
-        Location: `${loginUrl.pathname}${loginUrl.search}`,
-        'Cache-Control': 'no-store',
-        Vary: 'Accept, Sec-Fetch-Dest, Cookie, Authorization',
-      },
-    });
-  }
-  return response;
+  if (hasAuthorizedRemoteContext(c) || isBrowserOAuthCallbackPageRequest(c.req.raw) || !isApiNamespacePath(c.req.path)) return next();
+  return requireApiAuth(c as never, next);
 });
 
 app.use('*', async (c, next) => {

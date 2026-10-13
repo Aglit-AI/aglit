@@ -4,10 +4,12 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {spawn,execFileSync}=require('node:child_process');
 const {control}=require('./pipeline-guest-control.cjs');
 const {digestPath}=require('./pipeline-artifacts.cjs');
+const {readAdmittedRelease}=require('./pipeline-release-admission.cjs');
 const configPath=process.env.AGLIT_PIPELINE_RUNNER_CONFIG;
 if(!configPath)throw Error('Set AGLIT_PIPELINE_RUNNER_CONFIG to the operator-owned runner config');
 const config=JSON.parse(fs.readFileSync(configPath,'utf8'));
 if(!path.isAbsolute(config.repo)||!path.isAbsolute(config.stateDirectory)||!config.devices||typeof config.devices!=='object')throw Error('Invalid runner config');
+if(config.allowUnsignedWindows!==undefined&&typeof config.allowUnsignedWindows!=='boolean')throw Error('Invalid Windows installer signing policy');
 const buildMode=['build','listen-builds'].includes(process.argv[2]);
 const listeningBuilds=process.argv[2]==='listen-builds';
 const watching=process.argv[2]==='watch';
@@ -18,9 +20,16 @@ if(!token&&!inspecting)throw Error('Pipeline credential is unavailable');
 const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
 const ingress=inspecting?'':config.ingressCredentialPath&&fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
 if(!inspecting&&!ingress)throw Error('Private pipeline ingress credential unavailable');
-let stopping=false;const ownedChildren=new Set();
+let stopping=false;const ownedChildren=new Set(),idleWaiters=new Set();
 process.on('SIGINT',stop);process.on('SIGTERM',stop);
-function stop(){stopping=true;for(const child of ownedChildren)child.kill('SIGTERM');}
+function stop(){stopping=true;for(const resume of idleWaiters)resume();for(const child of ownedChildren)child.kill('SIGTERM');}
+function pause(ms){
+ if(stopping)return Promise.resolve();
+ return new Promise(resolve=>{
+  const resume=()=>{clearTimeout(timer);idleWaiters.delete(resume);resolve();};
+  const timer=setTimeout(resume,ms);idleWaiters.add(resume);
+ });
+}
 async function api(body){
  const response=await fetch(endpoint,{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
  const data=await response.json();if(!response.ok){const error=Error(data.error||'Pipeline request failed');error.status=response.status;throw error;}return data;
@@ -136,13 +145,14 @@ async function observeDevice(id){
  if(!inventory)console.error('Inventory '+observation.status+' for '+id+' — '+reason);
  return inventory;
 }
-async function observeMaintenance(){
+async function observeMaintenance(probe=deviceInventory){
  const {jobs}=await api({action:'maintenance-pending'});
  if(!Array.isArray(jobs)||jobs.length>20)throw Error('Invalid pending cleanup list');
  const devices=trustedDevices();
  for(const job of jobs){
+  if(stopping)break;
   if(!job||typeof job.id!=='string'||! /^[A-Za-z0-9._-]{1,128}$/.test(job.id)||!Array.isArray(job.deviceIds)||job.deviceIds.length>20||new Set(job.deviceIds).size!==job.deviceIds.length||job.deviceIds.some(id=>!devices[id]||!job.maintenance?.[id]))throw Error('Invalid pending cleanup binding');
-  const outcomes=await Promise.allSettled(job.deviceIds.map(id=>deviceInventory(id,{action:'maintenance-status',id:job.id})));
+  const outcomes=await Promise.allSettled(job.deviceIds.map(id=>probe(id,{action:'maintenance-status',id:job.id})));
   const completions=[];
   for(let i=0;i<outcomes.length;i++){
    const outcome=outcomes[i],receipt=job.maintenance[job.deviceIds[i]];
@@ -153,6 +163,29 @@ async function observeMaintenance(){
   }
   if(completions.length)await api({action:'maintenance-observe',jobId:job.id,completions});
  }
+}
+async function watchDevices(){
+ const deviceIds=Object.keys(trustedDevices());
+ const queues=new Map(deviceIds.map(id=>[id,Promise.resolve()]));
+ // Inventory and cleanup completion share one probe slot per registered device.
+ // A slow device or cleanup batch cannot delay another device's next observation.
+ const probe=async(id,action)=>{
+  if(!queues.has(id))throw Error('Restart inventory runner after changing the device catalog');
+  const pending=queues.get(id).then(()=>{if(stopping)throw Error('Runner stopped');return action();});
+  queues.set(id,pending.then(()=>undefined,()=>undefined));
+  return pending;
+ };
+ const repeat=async(action,describeError)=>{
+  while(!stopping){
+   try{await action();}catch(error){if(!stopping)console.error(describeError(error));}
+   if(process.argv.includes('--once'))break;
+   await pause(30000);
+  }
+ };
+ await Promise.all([
+  ...deviceIds.map(id=>repeat(()=>probe(id,()=>observeDevice(id)),()=> 'Inventory publication unavailable')),
+  repeat(()=>observeMaintenance((id,job)=>probe(id,()=>deviceInventory(id,job))),error=>'Cleanup completion observation unavailable'+(error.status?' ('+error.status+')':'')),
+ ]);
 }
 function git(args){return execFileSync('git',args,{cwd:config.repo,encoding:'utf8',maxBuffer:2000000}).trim();}
 async function candidate(job){
@@ -171,17 +204,8 @@ async function candidate(job){
  if(job.action!=='build'&&(!fs.existsSync(receipt)||crypto.createHash('sha256').update(fs.readFileSync(receipt)).digest('hex')!==job.receiptDigest))throw Error('Candidate receipt mismatch');
  return {source,payload,receipt};
 }
-async function admittedArchive(job,platform){
- const directory=path.join(config.stateDirectory,'admitted-releases',job.releaseId,platform);
- const filename=path.join(directory,'receipt.json');
- if(!fs.existsSync(filename))throw Error('Standard '+platform+' release archive is not admitted; prepare it before deploying');
- const r=JSON.parse(fs.readFileSync(filename,'utf8'));
- const keys=['version','platform','source','parentReceiptDigest','archive','sha256','admission','createdAt'];
- if(!r||typeof r!=='object'||Object.keys(r).length!==keys.length||Object.keys(r).some(k=>!keys.includes(k))||r.version!==1||r.platform!==platform||r.source!==job.sha||r.parentReceiptDigest!==job.receiptDigest||r.archive!==path.join(directory,'release.zip')||! /^[a-f0-9]{64}$/.test(r.sha256)||r.admission!==(platform==='mac'?'notarized':'authenticode')||!Number.isSafeInteger(r.createdAt))throw Error('Admitted release receipt mismatch');
- const stat=fs.lstatSync(r.archive);if(!stat.isFile()||stat.isSymbolicLink()||stat.size<1||stat.size>8*1024**3)throw Error('Invalid admitted archive');
- const hash=crypto.createHash('sha256');for await(const bytes of fs.createReadStream(r.archive))hash.update(bytes);
- if(hash.digest('hex')!==r.sha256)throw Error('Admitted archive checksum mismatch');
- return r;
+function admittedArchive(job,platform){
+ return readAdmittedRelease({stateDirectory:config.stateDirectory,releaseId:job.releaseId,platform,source:job.sha,parentReceiptDigest:job.receiptDigest,allowUnsignedWindows:platform==='win'&&config.allowUnsignedWindows===true});
 }
 function runnerOperationState(targetJobId,targetAction){
  try{
@@ -257,12 +281,22 @@ async function execute(job){
     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-cleanup-'+job.id,'--wait-ms','240000','--',process.execPath,'packages/desktop-app/scripts/deploy.js','--cleanup-only'],{env:{AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo}});
    }
    const c=await candidate(job);await authorize();
-   const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-unpacked-runtime-only','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy'];
+   const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--pipeline-standard-archive','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy'];
    const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1'};
    if(job.action==='build'){
-    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-dependencies-'+job.id,'--wait-ms','7200000','--','pnpm','install','--filter','@aglit-ai/desktop-app...','--frozen-lockfile','--ignore-scripts'],{cwd:c.source,env});
-    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-build-'+job.id,'--wait-ms','7200000','--',process.execPath,...args,'--build-only',...job.deviceIds.flatMap(id=>['--managed-device',id])],{cwd:c.source,env});
-    if(!fs.existsSync(c.receipt))throw Error('Build did not seal a candidate receipt');
+    const platforms=[...new Set(job.deviceIds.map(id=>registered[id].platform))];
+    const nativePlatform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
+    if(platforms.length!==1||platforms[0]!==nativePlatform)throw Error('Standard archive Build requires a native builder for every selected platform');
+    if(nativePlatform==='win'&&config.allowUnsignedWindows!==true)throw Error('Windows standard archive Build requires an explicit installer signing policy');
+    if(!fs.existsSync(path.join(c.source,'scripts/deploy/pipeline-archive-candidate.cjs')))throw Error('Selected source predates standard archive Build support');
+    env.AGLIT_RELEASE_DIR=path.join(path.dirname(c.payload),'build-artifacts');
+    // The committed-source launcher installs the exact filtered dependency tree once.
+    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-build-'+job.id,'--wait-ms','7200000','--',process.execPath,...args,'--build-only','--os',nativePlatform,...(nativePlatform==='mac'?['--sign']:['--no-sign'])],{cwd:c.source,env});
+    if(!fs.existsSync(c.receipt))throw Error('Build did not seal a standard archive candidate');
+    await authorize();
+    // Native admission ran inside the frozen child with its exact build dependencies.
+    // Its asynchronous archive read keeps this runner's lease heartbeats live.
+    await readAdmittedRelease({stateDirectory:config.stateDirectory,releaseId:job.id,platform:nativePlatform,source:job.sha,parentReceiptDigest:crypto.createHash('sha256').update(fs.readFileSync(c.receipt)).digest('hex'),allowUnsignedWindows:nativePlatform==='win'&&config.allowUnsignedWindows===true});
     const baselinePath=path.join(config.stateDirectory,'last-build-sha');const baseline=fs.existsSync(baselinePath)?fs.readFileSync(baselinePath,'utf8').trim():null;
     const files=baseline&&/^[a-f0-9]{40}$/.test(baseline)?git(['diff','--name-only',baseline,job.sha,'--','packages']):git(['ls-tree','--name-only',job.sha+':packages']);
     const packages=[...new Set(files.split('\n').filter(Boolean).map(file=>file.startsWith('packages/')?file.split('/')[1]:file))].filter(name=>{try{git(['rev-parse',job.sha+':packages/'+name]);return true;}catch{return false;}});
@@ -274,6 +308,7 @@ async function execute(job){
     for(const id of job.deviceIds){
      await authorize();const platform=registered[id].platform,archive=archives[platform];
      const releaseArgs=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--no-pull','--managed-release-archive',archive.archive,'--managed-release-sha256',archive.sha256,'--managed-release-source',job.sha,'--os',platform,'--managed-device',id];
+     if(archive.admission==='unsigned-explicit'){console.log('Using explicitly admitted unsigned Windows installer '+archive.sha256);releaseArgs.push('--managed-release-allow-unsigned-windows');}
      await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-deploy-'+job.id,'--wait-ms','240000','--',process.execPath,...releaseArgs],{cwd:c.source,env});results.push(await deviceInventory(id));
     }
    }
@@ -295,7 +330,8 @@ async function execute(job){
  const fd=fs.openSync(lock,'wx');fs.writeSync(fd,String(process.pid));
  try{
   if(buildMode&&!listeningBuilds){const {job}=await api({action:'claim-build',jobId:process.env.PIPELINE_JOB_ID});if(job.sha!==process.env.PIPELINE_SOURCE_SHA)throw Error('Workflow source does not match queued build');await execute(job);return;}
-  let nextObservation=0,sourceTimer;
+  if(watching){await watchDevices();return;}
+  let sourceTimer;
   const reportSource=async()=>{
    const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/commits?sha=master&per_page=20'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000});
    const commits=JSON.parse(raw).map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
@@ -305,16 +341,9 @@ async function execute(job){
   try{
   while(!stopping){
    try{
-    if(watching&&Date.now()>=nextObservation){
-      // Independent bounded probes prevent a slow device from aging every other card.
-      const outcomes=await Promise.allSettled(Object.keys(trustedDevices()).map(observeDevice));
-      for(const outcome of outcomes)if(outcome.status==='rejected')console.error('Inventory publication unavailable');
-      await observeMaintenance().catch(error=>console.error('Cleanup completion observation unavailable'+(error.status?' ('+error.status+')':'')));
-      nextObservation=Date.now()+30000;
-    }
-    if(!watching){const {job}=await api({action:listeningBuilds?'claim-build':'claim'});if(job)await execute(job).catch(error=>console.error(error.message));}
+    const {job}=await api({action:listeningBuilds?'claim-build':'claim'});if(job)await execute(job).catch(error=>console.error(error.message));
    }catch(error){console.error(String(error.message).slice(0,500));}
-   if(process.argv.includes('--once'))break;await new Promise(resolve=>setTimeout(resolve,5000));
+   if(process.argv.includes('--once'))break;await pause(5000);
   }
   }finally{clearInterval(sourceTimer);}
  }finally{fs.closeSync(fd);fs.unlinkSync(lock);}

@@ -23,6 +23,7 @@ import {
   generateNonce,
   isEncryptedEnvelope,
   prepareEncryptedRemoteSessionRequest,
+  readRemoteSessionJsonResponse,
   signRaw as signRawWithKey,
   signRequest as signRequestWithKey,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
@@ -124,6 +125,7 @@ import { useMobileRemoteSelectionStore } from './stores/mobile-remote-selection-
 import { mobileAppStyles as styles } from './styles/mobileAppStyles';
 import type { ActiveChatTarget } from './types/mobileApp';
 import { injectSafeMobileJavaScript } from './utils/mobileInjectedJavaScript';
+import { verifyMobileDeviceIdentity } from './utils/mobileDeviceIdentity';
 import { resolveMobileLaunchTarget, serializeMobileReopenTarget } from './utils/mobileReopenTarget';
 import {
   matchesNotificationChatScope,
@@ -1289,9 +1291,6 @@ function AppContent(): React.JSX.Element {
         clientInstanceIdToRestore: clientInstanceIdRef.current,
         signingKeysToRestore: signingKeysRef.current,
         encryptionKeysToRestore: encryptionKeysRef.current,
-        derivedAesKeyBase64: derivedAesKeyRef.current
-          ? arrayBufferToBase64(derivedAesKeyRef.current)
-          : null,
         webGaMeasurementId: WEB_GA_MEASUREMENT_ID,
         iosGaMeasurementId: IOS_GA_MEASUREMENT_ID,
         androidGaMeasurementId: ANDROID_GA_MEASUREMENT_ID,
@@ -1309,7 +1308,7 @@ function AppContent(): React.JSX.Element {
   );
 
   const acceptWebSessionSnapshot = useCallback(
-    (value: unknown) => {
+    async (value: unknown): Promise<boolean> => {
       const scope = nativeSessionScopeRef.current;
       const snapshot = readMobileWebSessionSnapshot(value, {
         ...scope,
@@ -1317,7 +1316,27 @@ function AppContent(): React.JSX.Element {
       });
       if (!snapshot || snapshot.deviceId !== activeRemoteDeviceIdRef.current) return false;
       const keys = encryptionKeysRef.current;
-      if (!keys?.privateKeyBase64) return false;
+      const signingKeys = signingKeysRef.current;
+      if (!keys?.privateKeyBase64 || !keys.publicKeyBase64 || !signingKeys?.publicKeyBase64 || !scope.accountId) return false;
+      const scopeIsCurrent = () => nativeSessionScopeRef.current.scopeId === scope.scopeId &&
+        nativeSessionScopeRef.current.accountId === scope.accountId &&
+        activeRemoteDeviceIdRef.current === snapshot.deviceId &&
+        encryptionKeysRef.current?.privateKeyBase64 === keys.privateKeyBase64 &&
+        signingKeysRef.current?.publicKeyBase64 === signingKeys.publicKeyBase64;
+      const verifiedIdentityFingerprint = await verifyMobileDeviceIdentity({
+        accountId: scope.accountId,
+        expected: {
+          deviceId: snapshot.deviceId, sessionId: snapshot.sessionId, sessionToken: snapshot.sessionToken,
+          authenticatedEmail: scope.accountId,
+          clientEncryptionPublicKey: keys.publicKeyBase64, clientSigningPublicKey: signingKeys.publicKeyBase64,
+          serverEncryptionPublicKey: snapshot.serverPublicKey,
+        },
+        proof: snapshot.deviceIdentityProof,
+        verifiedIdentityFingerprint: snapshot.verifiedIdentityFingerprint,
+        identityVerifiedByUser: snapshot.identityVerifiedByUser,
+        isScopeCurrent: scopeIsCurrent,
+      });
+      if (!scopeIsCurrent()) return false;
       let aesKey: ReturnType<typeof deriveAESKey>;
       try {
         aesKey = deriveAESKey(keys.privateKeyBase64, snapshot.serverPublicKey);
@@ -1328,6 +1347,8 @@ function AppContent(): React.JSX.Element {
         sessionId: snapshot.sessionId,
         sessionToken: snapshot.sessionToken,
         serverPublicKey: snapshot.serverPublicKey,
+        verifiedIdentityFingerprint,
+        verifiedAccountId: scope.accountId,
       };
       // No await before the in-memory commit: Voice sees one complete binding.
       remoteSessionIdRef.current = session.sessionId;
@@ -1520,6 +1541,20 @@ function AppContent(): React.JSX.Element {
           });
           return false;
         }
+        const verifiedIdentityFingerprint = await verifyMobileDeviceIdentity({
+          accountId: nativeSessionScopeRef.current.accountId!,
+          expected: {
+            deviceId, sessionId: session.sessionId, sessionToken: session.sessionToken,
+            authenticatedEmail: nativeSessionScopeRef.current.accountId!,
+            clientEncryptionPublicKey: encryptionPublicKey, clientSigningPublicKey: signingPublicKey,
+            serverEncryptionPublicKey: session.serverPublicKey,
+          },
+          proof: payload.deviceIdentityProof,
+          isScopeCurrent: () => scopeIsCurrent() && deviceId === activeRemoteDeviceIdRef.current,
+        });
+        if (!scopeIsCurrent() || deviceId !== activeRemoteDeviceIdRef.current) return false;
+        const verifiedSession = { ...session, verifiedIdentityFingerprint,
+          verifiedAccountId: nativeSessionScopeRef.current.accountId! };
         signingKeysRef.current = {
           privateKeyBase64: signingPrivateKey,
           publicKeyBase64: signingPublicKey,
@@ -1553,7 +1588,7 @@ function AppContent(): React.JSX.Element {
         if (!scopeIsCurrent() || deviceId !== activeRemoteDeviceIdRef.current) return false;
         persistRemoteSessionMap({
           ...remoteSessionByDeviceRef.current,
-          [deviceId]: session,
+          [deviceId]: verifiedSession,
         });
         // Keep the pending native Voice bridge request alive during startup repair.
         applyRemoteSessionForDevice(deviceId, session, {
@@ -1757,7 +1792,7 @@ function AppContent(): React.JSX.Element {
         activeRemoteDeviceIdRef.current?.trim() ||
         pickStoredDeviceId(null, activeRemoteDeviceIdRef, remoteSessionByDeviceRef.current);
 
-      const prepareActionRequest = async (body: unknown) => {
+      const prepareActionRequest = async (body: unknown, path: string) => {
         if (!notificationDeviceId) {
           throw new Error('Notification action is missing its device scope');
         }
@@ -1769,6 +1804,8 @@ function AppContent(): React.JSX.Element {
         let encryptionKeys = encryptionKeysRef.current;
         if (
           !remoteSession?.sessionToken ||
+          remoteSession.verifiedAccountId !== nativeSessionScopeRef.current.accountId ||
+          !/^[0-9a-f]{64}$/.test(remoteSession.verifiedIdentityFingerprint ?? '') ||
           !remoteSession.serverPublicKey ||
           !signingKeys?.privateKeyBase64 ||
           !encryptionKeys?.privateKeyBase64
@@ -1783,6 +1820,8 @@ function AppContent(): React.JSX.Element {
         }
         if (
           !remoteSession?.sessionToken ||
+          remoteSession.verifiedAccountId !== nativeSessionScopeRef.current.accountId ||
+          !/^[0-9a-f]{64}$/.test(remoteSession.verifiedIdentityFingerprint ?? '') ||
           !remoteSession.serverPublicKey ||
           !signingKeys?.privateKeyBase64 ||
           !encryptionKeys?.privateKeyBase64
@@ -1790,7 +1829,8 @@ function AppContent(): React.JSX.Element {
           throw new Error('Notification action credentials are incomplete after repair');
         }
 
-        return prepareEncryptedRemoteSessionRequest(body, {
+        const prepared = prepareEncryptedRemoteSessionRequest(body, {
+          requestContext: { method: 'POST', path },
           signing: signingKeys,
           encryption: {
             ...encryptionKeys,
@@ -1801,10 +1841,13 @@ function AppContent(): React.JSX.Element {
           headers: buildAuthHeaders(),
           randomBytes: ExpoCrypto.getRandomBytes,
           generateNonce,
-          signRequest: ({ privateKeyBase64, body: requestBody, nonce, algorithm }) =>
-            signRequestWithKey(privateKeyBase64, requestBody, nonce, algorithm),
+          signRequest: ({ privateKeyBase64, dataToSign, algorithm }) =>
+            signRawWithKey(privateKeyBase64, dataToSign, algorithm),
           getCachedAesKey: () => null,
         });
+        return { ...prepared, readResponse: (response: Response) =>
+          readRemoteSessionJsonResponse<{ success?: boolean; sessionId?: string }>(response, prepared.decryptResponse) };
+
       };
 
       if (actionIdentifier === 'approve' || actionIdentifier === 'reject') {
@@ -1832,7 +1875,6 @@ function AppContent(): React.JSX.Element {
             ...(notificationSessionId ? { targetSessionId: notificationSessionId } : {}),
             reason: `${actionIdentifier === 'approve' ? 'Approved' : 'Denied'} from mobile notification`,
           };
-          const prepared = await prepareActionRequest(approvalPayload);
           const approvalUrl = remoteRuntimeClient.url(
             actionIdentifier === 'approve'
               ? RuntimeApiEndpoint.APPROVE_TOOL_PUBLIC
@@ -1840,6 +1882,7 @@ function AppContent(): React.JSX.Element {
             { toolExecutionId },
             { query: { deviceId: notificationDeviceId } }
           );
+          const prepared = await prepareActionRequest(approvalPayload, approvalUrl);
           const approvalResponse = await fetch(approvalUrl, {
             method: 'POST',
             headers: {
@@ -1851,6 +1894,8 @@ function AppContent(): React.JSX.Element {
           if (!approvalResponse.ok) {
             throw new Error(`Approval endpoint returned ${approvalResponse.status}`);
           }
+          const approvalResult = await prepared.readResponse(approvalResponse);
+          if (approvalResult.success === false) throw new Error('Runtime rejected notification approval');
           console.log('[Notifications] Completed approval action', {
             actionIdentifier,
             toolExecutionId,
@@ -1895,7 +1940,6 @@ function AppContent(): React.JSX.Element {
             message: replyText,
             sessionId: notificationSessionId,
           };
-          const prepared = await prepareActionRequest(replyPayload);
           const replyUrl = remoteRuntimeClient.url(
             RuntimeApiEndpoint.PROVIDER_STREAM_PUBLIC,
             {},
@@ -1905,6 +1949,7 @@ function AppContent(): React.JSX.Element {
               },
             }
           );
+          const prepared = await prepareActionRequest(replyPayload, replyUrl);
           const replyResponse = await fetch(replyUrl, {
             method: 'POST',
             headers: {
@@ -1917,10 +1962,7 @@ function AppContent(): React.JSX.Element {
           if (!replyResponse.ok) {
             throw new Error(`Reply endpoint returned ${replyResponse.status}`);
           }
-          const replyResult = (await replyResponse.json().catch(() => null)) as {
-            success?: boolean;
-            sessionId?: string;
-          } | null;
+          const replyResult = await prepared.readResponse(replyResponse);
           if (replyResult?.success === false) {
             throw new Error('The runtime did not accept the notification reply');
           }
@@ -2182,6 +2224,8 @@ function AppContent(): React.JSX.Element {
       if (
         !accountId ||
         !session?.sessionToken ||
+        session.verifiedAccountId !== accountId ||
+        !/^[0-9a-f]{64}$/.test(session.verifiedIdentityFingerprint ?? '') ||
         !session.serverPublicKey ||
         !signing?.privateKeyBase64 ||
         !encryption?.privateKeyBase64
@@ -2198,8 +2242,8 @@ function AppContent(): React.JSX.Element {
           headers: buildAuthHeaders(),
           randomBytes: ExpoCrypto.getRandomBytes,
           generateNonce,
-          signRequest: ({ privateKeyBase64, body, nonce, algorithm }) =>
-            signRequestWithKey(privateKeyBase64, body, nonce, algorithm),
+          signRequest: ({ privateKeyBase64, dataToSign, algorithm }) =>
+            signRawWithKey(privateKeyBase64, dataToSign, algorithm),
           getCachedAesKey: () => null,
         },
       };
@@ -2215,6 +2259,7 @@ function AppContent(): React.JSX.Element {
   });
   const { handleWebViewMessage } = useMobileChatWebViewBridge({
     chatWebViewRef,
+    nativeSessionScopeRef,
     renderedChatTargetKey: mobileWebChatStableTargetKey,
     notificationsEnabled,
     sharedKeychainModule: SharedKeychainModule,
@@ -2327,18 +2372,18 @@ function AppContent(): React.JSX.Element {
   const handleReturnToSignIn = useCallback(() => {
     setIsPublicLoginRequired(true);
     void (async () => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
       try {
-        await fetch(mobilePublicApiClient.resolveUrl('/users/me/logout'), {
-          method: 'POST',
-          credentials: 'include',
-          headers: buildAuthHeaders(),
-        });
-      } catch (error) {
-        console.warn('[mobile auth] Unable to revoke session while switching accounts', error);
+        await invitationClient.invoke('/users/me/logout', {}, { signal: controller.signal });
+      } catch {
+        console.warn('[mobile auth] Unable to revoke session while switching accounts');
+      } finally {
+        clearTimeout(timeout);
       }
       await clearAuthState();
     })();
-  }, [buildAuthHeaders, clearAuthState]);
+  }, [invitationClient, clearAuthState]);
 
   const continueFromInvitation = async (invitation: PublicApiSchema.components['schemas']['PublicApiTeamInvitation']) => {
     if (invitation.conversation) {

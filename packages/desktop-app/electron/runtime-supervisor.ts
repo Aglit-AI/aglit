@@ -1,3 +1,4 @@
+import { isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-policy';
 import { protectConsoleOutput } from '../shared/console-output';
 import 'reflect-metadata';
 import path from 'path';
@@ -177,7 +178,7 @@ app
       ''
     ).trim();
     let supervisor: RuntimeGenerationSupervisor | null = null;
-    const persistentPublisherLifecycle = managedDeviceId
+    const persistentPublisherLifecycle = managedDeviceId && isProviderMediaFanoutEnabled()
       ? (() => {
           configureDisplayMedia();
           return createElectronPersistentDesktopPublisherLifecycle({

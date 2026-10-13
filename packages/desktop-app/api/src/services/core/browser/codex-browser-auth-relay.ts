@@ -1,0 +1,259 @@
+import { createHash } from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
+import { pathToFileURL } from 'url';
+
+// Reviewed installed bundles only. A native update must be reviewed before its
+// authentication callsites can be adapted; never learn a hash from configuration.
+const SUPPORTED_SERVICES: Record<string, { identity: string; site: string }> = {
+  '64b3e6758957d209c58755c9d198237021124f14060b14edb4f9b74288851667': {
+    identity: 't.fetch("https://chatgpt.com/backend-api/aura/identity",{signal:AbortSignal.timeout(1e4)})',
+    site: 'async fetchBlocked(e,r){let n=await BI(e,r.endpoint,{method:"GET"});',
+  },
+  '8c83e93bdca10cdffa9f7af80db7775ddf1d993186dbf4b8b3d32d11e9bd9666': {
+    identity: 't.fetch("https://chatgpt.com/backend-api/aura/identity",{signal:AbortSignal.timeout(1e4)})',
+    site: 'async fetchBlocked(e,r){let n=await zk(e,r.endpoint,{method:"GET"});',
+  },
+};
+
+type RelayOptions = { source: string; home: string; affinityId: string; proxyBaseUrl: string };
+
+function object(value: unknown, label: string): Record<string, any> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`Invalid native browser ${label}.`);
+  }
+  return value as Record<string, any>;
+}
+
+function replaceOnce(source: string, before: string, after: string): string {
+  if (source.split(before).length !== 2) {
+    throw new Error('Installed native browser authentication contract changed.');
+  }
+  return source.replace(before, after);
+}
+
+function localRelayOrigin(value: string): string {
+  const url = new URL(value);
+  if (url.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(url.hostname) ||
+    !url.port || url.username || url.password || url.search || url.hash ||
+    !['/', '/v1', '/v1/', '/backend-api/codex', '/backend-api/codex/'].includes(url.pathname)) {
+    throw new Error('Native browser relay requires the configured device-local signed proxy.');
+  }
+  return url.origin;
+}
+
+/** Runs inside the native trusted service, never inside caller JavaScript. It
+ * transports genuine upstream responses; native identity/policy parsing stays
+ * in the reviewed native implementation. No credential enters this module. */
+function relaySource(origin: string, sessionId: string): string {
+  return `import { request as aglitNativeRelayRequest } from 'node:http';
+const aglitNativeRelayOrigin = ${JSON.stringify(origin)};
+const aglitNativeRelaySession = ${JSON.stringify(sessionId)};
+async function aglitNativeAuraFetch(input, init = {}) {
+  const url = new URL(input);
+  const identity = url.pathname === '/backend-api/aura/identity';
+  const site = url.pathname === '/backend-api/aura/site_status';
+  if (url.origin !== 'https://chatgpt.com' || url.username || url.password || url.hash ||
+      (!identity && !site) || Object.keys(init).some(key => !['method', 'signal'].includes(key)) ||
+      (init.method !== undefined && init.method !== 'GET')) {
+    throw new Error('Unsupported native browser relay request.');
+  }
+  const keys = Array.from(url.searchParams.keys());
+  if ((identity && keys.length) || new Set(keys).size !== keys.length ||
+      keys.some(key => !['site_url', 'url_request_source', 'conversation_id', 'turn_id'].includes(key)) ||
+      (site && (!url.searchParams.get('site_url') || !url.searchParams.get('url_request_source'))) ||
+      url.href.length > 32768) throw new Error('Invalid native browser relay query.');
+  if (site) {
+    const requested = url.searchParams.get('site_url');
+    const target = new URL(requested);
+    if (requested.length > 8192 || !['http:', 'https:'].includes(target.protocol) ||
+        target.username || target.password || target.hash ||
+        !/^codex_browser_use(?::[a-zA-Z0-9_-]{1,64})?$/.test(url.searchParams.get('url_request_source'))) {
+      throw new Error('Invalid native browser site-status request.');
+    }
+    for (const key of ['conversation_id', 'turn_id']) {
+      if (url.searchParams.has(key) && !/^[a-zA-Z0-9_-]{1,128}$/.test(url.searchParams.get(key))) {
+        throw new Error('Invalid native browser request attribution.');
+      }
+    }
+  }
+  if (init.signal?.aborted) throw new Error('Native browser relay cancelled.');
+  return await new Promise((resolve, reject) => {
+    let settled = false, size = 0;
+    const chunks = [];
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      init.signal?.removeEventListener('abort', abort);
+      error ? reject(error) : resolve(value);
+    };
+    const request = aglitNativeRelayRequest(new URL(url.pathname + url.search, aglitNativeRelayOrigin), {
+      method: 'GET', headers: { 'x-aglit-session-id': aglitNativeRelaySession,
+        'accept': 'application/json', 'accept-encoding': 'identity' },
+    }, response => {
+      response.on('data', chunk => {
+        size += chunk.length;
+        if (size > 1048576) request.destroy(new Error('Native browser relay response is too large.'));
+        else chunks.push(chunk);
+      });
+      response.on('error', error => finish(error));
+      response.on('aborted', () => finish(new Error('Native browser relay response was interrupted.')));
+      response.on('end', () => {
+        try {
+          const status = response.statusCode ?? 502;
+          const headers = [];
+          for (let index = 0; index < response.rawHeaders.length; index += 2) {
+            headers.push([response.rawHeaders[index], response.rawHeaders[index + 1]]);
+          }
+          finish(null, new Response([204, 205, 304].includes(status) ? null : Buffer.concat(chunks), {
+            status, statusText: response.statusMessage ?? '', headers,
+          }));
+        } catch (error) { finish(error); }
+      });
+    });
+    const abort = () => request.destroy(new Error('Native browser relay cancelled.'));
+    const deadline = setTimeout(() => request.destroy(new Error('Native browser relay timed out.')), 10000);
+    request.on('error', error => finish(error));
+    init.signal?.addEventListener('abort', abort, { once: true });
+    if (init.signal?.aborted) abort();
+    request.end();
+  });
+}
+`;
+}
+
+function writeOwnedFile(file: string, contents: string): void {
+  // O_NOFOLLOW also rejects a dangling link and closes the check/write race.
+  const descriptor = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT |
+    fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW, 0o600);
+  try { fs.writeFileSync(descriptor, contents); }
+  finally { fs.closeSync(descriptor); }
+}
+
+function ownedDirectory(root: string, relative: string): string {
+  let current = root;
+  for (const segment of relative.split('/')) {
+    current = path.join(current, segment);
+    if (!fs.existsSync(current)) fs.mkdirSync(current, { mode: 0o700 });
+    const stat = fs.lstatSync(current);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) {
+      throw new Error('Native browser adapter directory must not be a symbolic link.');
+    }
+  }
+  return current;
+}
+
+function verifyInlineLifecycleHooks(manifest: Record<string, any>): void {
+  // Do not copy an unresolved external hook/script or asset reference into the
+  // owned plugin. The two reviewed versions contain only these inline MCP hooks.
+  if (Object.keys(manifest).some(key => !['name', 'version', 'description', 'mcpServers', 'hooks'].includes(key))) {
+    throw new Error('Installed native plugin has unsupported additional resources.');
+  }
+  const wrapper = object(manifest.hooks, 'lifecycle hooks');
+  if (Object.keys(wrapper).some(key => key !== 'hooks')) throw new Error('Unsupported native lifecycle hook resource.');
+  const hooks = object(wrapper.hooks, 'lifecycle events');
+  if (Object.keys(hooks).length !== 3 ||
+    Object.keys(hooks).some(key => !['Stop', 'Interrupt', 'SubagentStop'].includes(key))) {
+    throw new Error('Unsupported native lifecycle events.');
+  }
+  for (const groups of Object.values(hooks)) {
+    if (!Array.isArray(groups) || groups.length !== 1) throw new Error('Unsupported native lifecycle hook group.');
+    const group = object(groups[0], 'lifecycle hook group');
+    if (Object.keys(group).some(key => key !== 'hooks') || !Array.isArray(group.hooks) || group.hooks.length !== 1) {
+      throw new Error('Unsupported native lifecycle hook group.');
+    }
+    const hook = object(group.hooks[0], 'lifecycle hook');
+    if (Object.keys(hook).some(key => !['type', 'server', 'tool', 'input'].includes(key)) ||
+      hook.type !== 'mcp_tool' || hook.server !== 'cua_repl' || hook.tool !== 'turn_ended') {
+      throw new Error('Native lifecycle hooks must use the original inline cleanup tool.');
+    }
+    const input = object(hook.input, 'lifecycle input');
+    if (Object.keys(input).some(key => !['hook_event_name', 'session_id', 'turn_id'].includes(key)) ||
+      input.hook_event_name !== '${hook_event_name}' || input.turn_id !== '${turn_id}' ||
+      !['${session_id}', '${agent_id}'].includes(input.session_id)) {
+      throw new Error('Unsupported native lifecycle input.');
+    }
+  }
+}
+
+/** Build a session-owned plugin from preinstalled metadata, preserving native
+ * lifecycle hooks and all MCP settings except the browser implementation path.
+ * Options are backend-owned; no tool input may choose paths, hashes or origins. */
+export function prepareCodexBrowserAuthRelay(options: RelayOptions): { config: string; marketplacePath: string } {
+  if (Object.keys(options).some(key => !['source', 'home', 'affinityId', 'proxyBaseUrl'].includes(key)) ||
+    !path.isAbsolute(options.source) || !path.isAbsolute(options.home) ||
+    !/^nb1_[0-9]{13}_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(options.affinityId)) throw new Error('Invalid native browser relay configuration.');
+  const origin = localRelayOrigin(options.proxyBaseUrl);
+  try {
+    fs.lstatSync(path.join(options.home, 'auth.json'));
+    throw new Error('Managed browser runtime must not contain native credentials.');
+  } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  const bundled = path.join(options.source, '.tmp/bundled-marketplaces/openai-bundled');
+  const manifestPath = path.join(bundled, 'plugins/unified-computer-use/.codex-plugin/plugin.json');
+  const manifestText = fs.readFileSync(manifestPath, 'utf8');
+  const manifest = object(JSON.parse(manifestText), 'plugin manifest');
+  if (manifest.name !== 'unified-computer-use' || typeof manifest.version !== 'string' ||
+    !/^\d+(?:\.\d+){2}$/.test(manifest.version) || manifest.mcpServers !== './.mcp.json') {
+    throw new Error('Unsupported installed native browser plugin manifest.');
+  }
+  verifyInlineLifecycleHooks(manifest);
+  const installed = path.join(options.source, 'plugins/cache/openai-bundled/unified-computer-use', manifest.version);
+  const mcp = object(JSON.parse(fs.readFileSync(path.join(installed, '.mcp.json'), 'utf8')), 'MCP configuration');
+  const servers = object(mcp.mcpServers, 'MCP servers');
+  if (Object.keys(mcp).some(key => key !== 'mcpServers') || Object.keys(servers).some(key => key !== 'cua_repl')) {
+    throw new Error('Unexpected installed native browser MCP server.');
+  }
+  const server = object(servers.cua_repl, 'MCP server');
+  const allowed = ['command', 'args', 'enabled', 'enabled_tools', 'omit_tools_from', 'startup_timeout_sec', 'tools', 'env_vars', 'env'];
+  if (Object.keys(server).some(key => !allowed.includes(key)) || server.enabled !== true ||
+    typeof server.command !== 'string' || !path.isAbsolute(server.command) ||
+    !Array.isArray(server.args) || server.args.length !== 1 || !path.isAbsolute(server.args[0])) {
+    throw new Error('Unsupported installed native browser MCP command.');
+  }
+  const env = object(server.env, 'MCP environment');
+  if (Object.values(env).some(value => typeof value !== 'string')) throw new Error('Invalid native MCP environment.');
+  for (const key of ['NODE_REPL_TRUSTED_SERVICES', 'NODE_REPL_NODE_MODULE_DIRS', 'NODE_REPL_TRUSTED_CODE_PATHS']) {
+    if (typeof env[key] !== 'string' || !env[key]) throw new Error('Missing native browser service configuration.');
+  }
+  const services = object(JSON.parse(env.NODE_REPL_TRUSTED_SERVICES), 'trusted services');
+  if (services.browser !== '@oai/browser-desktop/service' || services.sky !== '@oai/sky/service' ||
+    Object.keys(services).some(key => !['browser', 'sky'].includes(key))) {
+    throw new Error('Unsupported installed native browser service mapping.');
+  }
+  const moduleRoots = env.NODE_REPL_NODE_MODULE_DIRS.split(path.delimiter).filter(Boolean);
+  if (moduleRoots.length !== 1 || !path.isAbsolute(moduleRoots[0])) throw new Error('Invalid native browser module root.');
+  const servicePath = fs.realpathSync(path.join(moduleRoots[0], '@oai/browser-desktop/scripts/browser-service.mjs'));
+  const original = fs.readFileSync(servicePath, 'utf8');
+  const hash = createHash('sha256').update(original).digest('hex');
+  const supported = SUPPORTED_SERVICES[hash];
+  if (!supported) throw new Error('Installed native browser version has not been reviewed for device authentication.');
+  let adapted = replaceOnce(original, supported.identity,
+    'aglitNativeAuraFetch("https://chatgpt.com/backend-api/aura/identity",{signal:AbortSignal.timeout(1e4)})');
+  adapted = replaceOnce(adapted, supported.site,
+    'async fetchBlocked(e,r){let n=await aglitNativeAuraFetch(r.endpoint,{method:"GET"});');
+  // The reviewed six references resolve WASM and documentation beside the vendor
+  // source. Keep that asset base while leaving the vendor source untouched.
+  if (adapted.split('import.meta.url').length !== 7) throw new Error('Native browser asset contract changed.');
+  adapted = adapted.split('import.meta.url').join(JSON.stringify(pathToFileURL(servicePath).href));
+  const directory = ownedDirectory(options.home, 'aglit-native-browser-relay');
+  const generatedService = path.join(directory, 'browser-service.mjs');
+  writeOwnedFile(generatedService, relaySource(origin, options.affinityId) + adapted);
+  env.CODEX_HOME = options.home;
+  env.NODE_REPL_TRUSTED_SERVICES = JSON.stringify({ ...services, browser: generatedService });
+  env.NODE_REPL_TRUSTED_CODE_PATHS = [env.NODE_REPL_TRUSTED_CODE_PATHS, directory].filter(Boolean).join(path.delimiter);
+  const marketplace = path.join(directory, 'marketplace');
+  const plugin = path.join(marketplace, 'plugins/unified-computer-use');
+  ownedDirectory(directory, 'marketplace/plugins/unified-computer-use/.codex-plugin');
+  ownedDirectory(directory, 'marketplace/.agents/plugins');
+  writeOwnedFile(path.join(plugin, '.codex-plugin/plugin.json'), manifestText);
+  writeOwnedFile(path.join(plugin, '.mcp.json'), JSON.stringify(mcp));
+  writeOwnedFile(path.join(marketplace, '.agents/plugins/marketplace.json'), JSON.stringify({
+    name: 'aglit-native', plugins: [{ name: 'unified-computer-use',
+      source: { source: 'local', path: './plugins/unified-computer-use' } }],
+  }));
+  const config = `[marketplaces.aglit-native]\nsource_type="local"\nsource=${JSON.stringify(marketplace)}\n` +
+    '[plugins."unified-computer-use@openai-bundled"]\nenabled=false\n' +
+    '[plugins."unified-computer-use@aglit-native"]\nenabled=true\n';
+  return { config, marketplacePath: path.join(marketplace, '.agents/plugins/marketplace.json') };
+}

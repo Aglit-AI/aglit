@@ -2,7 +2,9 @@ import { createHash, randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 
-import AdmZip from 'adm-zip';
+import { downloadWorkspaceZip } from './workspace-zip-download';
+import { extractWorkspaceZip } from './workspace-zip-artifact';
+export { createRemotePackageArtifactZip } from './workspace-zip-artifact';
 
 type RemoteZipReference = {
   id: string;
@@ -15,7 +17,6 @@ type RemoteZipReference = {
 
 const REMOTE_ZIP_CACHE_ROOT = path.join('workspaces', 'remote-zips');
 const READY_MARKER = '.ready';
-const REMOTE_ZIP_FETCH_TIMEOUT_MS = 5_000;
 
 function toTrimmedString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -89,50 +90,10 @@ async function findExtractedPackageRoots(
   return null;
 }
 
-async function extractZipToDirectory(zipBuffer: Buffer, targetDir: string): Promise<void> {
-  const zip = new AdmZip(zipBuffer);
-  const entries = zip.getEntries();
-
-  for (const entry of entries) {
-    const entryName = entry.entryName.replace(/\\/g, '/').replace(/^\/+/, '');
-    if (!entryName) {
-      continue;
-    }
-
-    const destination = path.resolve(targetDir, entryName);
-    if (destination !== targetDir && !destination.startsWith(`${targetDir}${path.sep}`)) {
-      throw new Error(`ZIP entry escapes extraction root: ${entry.entryName}`);
-    }
-
-    if (entry.isDirectory) {
-      await ensureDir(destination);
-      continue;
-    }
-
-    await ensureDir(path.dirname(destination));
-    await fs.writeFile(destination, entry.getData());
-  }
-}
-
-export async function createRemotePackageArtifactZip(options: {
-  packageRoot: string;
-  defaultsRoot: string;
-}): Promise<Buffer> {
-  const zip = new AdmZip();
-  const defaultsRoot = path.resolve(options.defaultsRoot);
-  const packageJsonPath = path.resolve(options.packageRoot, 'package.json');
-
-  if (await pathExists(packageJsonPath)) {
-    zip.addLocalFile(packageJsonPath);
-  }
-
-  zip.addLocalFolder(defaultsRoot, 'defaults');
-  return zip.toBuffer();
-}
-
 export async function resolveRemoteZipPackageRoots(options: {
   userDataPath: string;
   reference: RemoteZipReference;
+  publicApiBaseUrl: string;
   accessToken?: string | null;
 }): Promise<{ packageRoot: string; defaultsRoot: string; sourceUrl: string } | null> {
   const sourceUrl =
@@ -142,6 +103,9 @@ export async function resolveRemoteZipPackageRoots(options: {
     return null;
   }
 
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$/.test(options.reference.id)) {
+    throw new Error('Workspace ZIP reference has an unsafe cache identifier.');
+  }
   const cacheToken = hashCacheToken(options.reference, sourceUrl);
   const baseDir = path.join(
     options.userDataPath,
@@ -160,43 +124,24 @@ export async function resolveRemoteZipPackageRoots(options: {
     }
   }
 
-  const headers = new Headers();
-  if (options.accessToken) {
-    headers.set('Authorization', `Bearer ${options.accessToken}`);
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REMOTE_ZIP_FETCH_TIMEOUT_MS);
-  timeout.unref?.();
-  let response: Response;
-  try {
-    response = await fetch(sourceUrl, { method: 'GET', headers, signal: controller.signal });
-  } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
-      throw new Error(
-        `Timed out downloading remote workspace package ZIP after ${REMOTE_ZIP_FETCH_TIMEOUT_MS}ms.`
-      );
-    }
-    throw error;
-  } finally {
-    clearTimeout(timeout);
-  }
-  if (!response.ok) {
-    const bodyText = await response.text().catch(() => '');
-    throw new Error(
-      bodyText ||
-        `Failed to download remote workspace package ZIP (${response.status} ${response.statusText}).`
-    );
-  }
-
-  const zipBuffer = Buffer.from(await response.arrayBuffer());
+  const { buffer: zipBuffer } = await downloadWorkspaceZip({
+    sourceUrl,
+    publicApiBaseUrl: options.publicApiBaseUrl,
+    accessToken: options.accessToken,
+  });
   const tempDir = `${baseDir}.tmp-${Date.now()}-${randomUUID().slice(0, 8)}`;
 
-  await fs.rm(tempDir, { recursive: true, force: true });
-  await ensureDir(tempDir);
+  // Extraction creates its destination exclusively. Only the containing cache
+  // directory is created here so first downloads into empty user data succeed.
+  await ensureDir(path.dirname(tempDir));
+  const userDataRoot = await fs.realpath(options.userDataPath);
+  const cacheParent = await fs.realpath(path.dirname(tempDir));
+  if (!cacheParent.startsWith(`${userDataRoot}${path.sep}`)) {
+    throw new Error('Workspace ZIP cache directory leaves user data.');
+  }
 
   try {
-    await extractZipToDirectory(zipBuffer, tempDir);
+    await extractWorkspaceZip(zipBuffer, tempDir);
     const roots = await findExtractedPackageRoots(tempDir);
     if (!roots) {
       throw new Error('Remote workspace package ZIP is missing defaults metadata.');

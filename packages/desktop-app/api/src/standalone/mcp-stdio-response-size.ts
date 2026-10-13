@@ -295,8 +295,11 @@ type ModelVisibleImage = {
   height?: number;
 };
 
-const fitImageForModelContext = async (filePath: string): Promise<ModelVisibleImage | null> => {
-  const source = await fs.promises.readFile(filePath);
+const fitImageForModelContext = async (
+  filePath: string,
+  liveSource?: Buffer
+): Promise<ModelVisibleImage | null> => {
+  const source = liveSource ?? (await fs.promises.readFile(filePath));
   const sourceByteLength = source.byteLength;
 
   try {
@@ -379,6 +382,7 @@ export const materializeLocalImageResourceLinks = async (
       ? result._meta.localScreenshotPath
       : undefined;
   const nextContent: any[] = [];
+  const hasLiveImage = result.content.some(item => item.type === 'image' && typeof item.data === 'string');
   const newestLocalImageIndex = result.content.reduce<number>((latest, item, index) => {
     if (item.type !== 'resource_link') return latest;
     const meta = (item as { _meta?: Record<string, unknown> })._meta;
@@ -400,7 +404,7 @@ export const materializeLocalImageResourceLinks = async (
       continue;
     }
 
-    if (index !== newestLocalImageIndex) continue;
+    if (hasLiveImage || index !== newestLocalImageIndex) continue;
 
     const metaPath = typeof meta?.screenshotPath === 'string' ? meta.screenshotPath : undefined;
     const uriPath = path.isAbsolute(uri) ? uri : undefined;
@@ -438,6 +442,41 @@ export const materializeLocalImageResourceLinks = async (
   return { ...result, content: nextContent };
 };
 
+// Storage redaction deliberately removes image.data. Live MCP image blocks must
+// be rebuilt from the actual response, never from that redacted storage shape.
+const restoreLiveImages = async (
+  stored: CallToolResult,
+  live: CallToolResult
+): Promise<CallToolResult> => {
+  const content = (stored.content ?? []).filter(item => item.type !== 'image');
+  const images = (live.content ?? []).filter(item => item.type === 'image');
+  const item = images.at(-1);
+  if (!item) return { ...stored, content };
+  const mimeExtensions: Record<string, string> = {
+    'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
+  };
+  try {
+    const extension = mimeExtensions[item.mimeType];
+    if (!extension || typeof item.data !== 'string' || !item.data.length ||
+        item.data.length > Math.ceil(10 * 1024 * 1024 / 3) * 4 ||
+        item.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(item.data)) {
+      throw new Error('Invalid native image payload');
+    }
+    const bytes = Buffer.from(item.data, 'base64');
+    if (bytes.toString('base64') !== item.data) throw new Error('Noncanonical image encoding');
+    const metadata = await sharp(bytes, { failOn: 'error' }).metadata();
+    if (metadata.format !== extension.replace('jpg', 'jpeg') || !metadata.width || !metadata.height) {
+      throw new Error('Image MIME or dimensions mismatch');
+    }
+    const fitted = await fitImageForModelContext(`native.${extension}`, bytes);
+    if (!fitted) throw new Error('Image exceeds bounded model payload');
+    content.push({ type: 'image', data: fitted.data, mimeType: fitted.mimeType });
+  } catch {
+    content.push({ type: 'text', text: 'Native image could not be delivered as valid bounded MCP image content. Inspect the original execution proof asset; this response does not establish visual verification.' });
+  }
+  return { ...stored, content };
+};
+
 export class McpStdioResponseSizeLimiter {
   private readonly fullResponseSweepByDirectory = new Map<string, number>();
 
@@ -445,11 +484,16 @@ export class McpStdioResponseSizeLimiter {
     result: CallToolResult,
     context: McpStdioResponseLimitContext = {}
   ): Promise<CallToolResult> {
-    const limited = await this.applyBusinessResult(result, context);
+    // Image bytes have their own validated 256KiB/1280px bound. Applying the
+    // text/metadata serialized limit to them would silently discard usable proof.
+    const images = await restoreLiveImages({ content: [] }, result);
+    const textResult = { ...result, content: result.content?.filter(item => item.type !== 'image') };
+    const limited = await this.applyBusinessResult(textResult, context);
     // Business previews may be truncated; queued user messages and runtime guidance
     // must reach the model intact even when the preview consumes the byte budget.
     const sanitized = sanitizeToolResponseForStorage(result);
-    return appendMcpControlMessages(limited, sanitized._meta);
+    const withMessages = appendMcpControlMessages(limited, sanitized._meta);
+    return { ...withMessages, content: [...(withMessages.content ?? []), ...(images.content ?? [])] };
   }
 
   private async applyBusinessResult(

@@ -9,7 +9,7 @@ const { execFileSync, execSync, spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
 const { Worker } = require('worker_threads');
 const https = require('https');
-const asar = require('@electron/asar');
+const getAsar = () => require('@electron/asar');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -4582,7 +4582,7 @@ function isManagedMacBundleBootstrapCapable(appPath) {
     const resourcesDir = path.join(appPath, 'Contents', 'Resources');
     const appAsarPath = path.join(resourcesDir, 'app.asar');
     if (fs.existsSync(appAsarPath)) {
-      const packageJson = JSON.parse(asar.extractFile(appAsarPath, 'package.json'));
+      const packageJson = JSON.parse(getAsar().extractFile(appAsarPath, 'package.json'));
       return normalizeOptionalString(packageJson?.main) === 'electron-bootstrap.js';
     }
     const appDirPackageJsonPath = path.join(resourcesDir, 'app', 'package.json');
@@ -6354,7 +6354,7 @@ function isManagedWindowsBundleBootstrapCapable(resourcesDir) {
   try {
     const appAsarPath = path.join(resourcesDir, 'app.asar');
     if (fs.existsSync(appAsarPath)) {
-      const packageJson = JSON.parse(asar.extractFile(appAsarPath, 'package.json'));
+      const packageJson = JSON.parse(getAsar().extractFile(appAsarPath, 'package.json'));
       const mainEntry = normalizeOptionalString(packageJson?.main);
       return (
         mainEntry === 'electron-bootstrap.js' ||
@@ -6399,7 +6399,7 @@ async function ensureManagedWindowsBootstrapAsar(resourcesDir) {
   try {
     log('Patching managed Windows seed app.asar to bootstrap from app.asar.unpacked...');
     fs.mkdirSync(packageDir, { recursive: true });
-    const packageJson = JSON.parse(asar.extractFile(appAsarPath, 'package.json'));
+    const packageJson = JSON.parse(getAsar().extractFile(appAsarPath, 'package.json'));
     packageJson.main = 'electron-bootstrap.js';
     const packageJsonPath = path.join(packageDir, 'package.json');
     fs.writeFileSync(packageJsonPath, JSON.stringify(packageJson, null, 2) + '\n');
@@ -6408,7 +6408,7 @@ async function ensureManagedWindowsBootstrapAsar(resourcesDir) {
     if (fs.existsSync(desktopUiDist)) {
       fs.cpSync(desktopUiDist, path.join(packageDir, 'dist'), { recursive: true });
     }
-    await asar.createPackage(packageDir, nextAsarPath);
+    await getAsar().createPackage(packageDir, nextAsarPath);
     fs.rmSync(backupPath, { force: true });
     fs.renameSync(appAsarPath, backupPath);
     fs.renameSync(nextAsarPath, appAsarPath);
@@ -11508,6 +11508,7 @@ async function main() {
   const securityScanOnly = args.includes('--security-scan');
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
   const buildOnly = args.includes('--build-only') || args.includes('--local-only');
+  const pipelineArchiveBuild = args.includes('--pipeline-standard-archive');
   const pipelineReusePayload = args.includes('--pipeline-reuse-payload');
   const pipelineCandidateDir = normalizeOptionalString(process.env.AGLIT_PIPELINE_CANDIDATE_DIR);
   if (pipelineReusePayload && (!args.includes('--managed-rollout') || buildOnly || !pipelineCandidateDir)) throw new Error('Pipeline reuse requires managed rollout and a sealed candidate directory');
@@ -11624,6 +11625,20 @@ async function main() {
   if (managedOs && !['mac', 'win', 'linux'].includes(managedOs)) {
     error('--os must be one of: mac, win, linux');
     process.exit(1);
+  }
+
+  if (pipelineArchiveBuild) {
+    const nativePlatform = process.platform === 'darwin' && process.arch === 'arm64' ? 'mac'
+      : process.platform === 'win32' && process.arch === 'x64' ? 'win' : null;
+    if (pipelineCandidateDir && (path.basename(pipelineCandidateDir) !== 'payload' ||
+        path.basename(path.dirname(path.dirname(pipelineCandidateDir))) !== 'candidates')) {
+      throw new Error('Pipeline archive output must use the canonical candidate layout');
+    }
+    if (!nativePlatform || isDryRun || !managedRollout || !buildOnly || !noBump || !pipelineCandidateDir || managedOs !== nativePlatform ||
+        managedUnpackedRuntimeOnly || managedFullBundle || pipelineReusePayload || reuseManagedFastPayload ||
+        (nativePlatform === 'mac' && (!forceSignInBuildOnly || noSign))) {
+      throw new Error('Pipeline standard archive Build requires its native platform, frozen candidate, --no-bump and signed Mac packaging');
+    }
   }
 
   // Build-only is a local validation mode. Default to skipping codesign/notarization
@@ -11796,6 +11811,14 @@ async function main() {
         process.env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1' &&
         !reuseManagedFastPayload
       ) {
+        if (pipelineArchiveBuild) {
+          const { assertDeployerDiskCapacity } = await import('../../../scripts/deploy/managed-deployer-disk-budget.mjs');
+          // Preserve the canonical full native-build budget before a cold install.
+          for (const root of [DEPLOY_STATE_DIR, path.dirname(path.resolve(pipelineCandidateDir))]) {
+            const disk = fs.statfsSync(root);
+            assertDeployerDiskCapacity(disk.bavail * disk.bsize, {});
+          }
+        }
         await runManagedRolloutFromCommittedSource({ args, managedBundleMetadata });
         return;
       }
@@ -11863,6 +11886,43 @@ async function main() {
       );
     } else {
       await runChecks({ managedRollout, changedFiles: managedRolloutChangedFiles });
+    }
+
+    if (pipelineArchiveBuild) {
+      if (process.env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1' || !process.env.AGLIT_DEPLOY_SOURCE_MANIFEST) {
+        throw new Error('Pipeline archive production requires the committed-source build boundary');
+      }
+      const releaseDir = getReleaseDir();
+      if (path.resolve(releaseDir) !== path.join(path.dirname(path.resolve(pipelineCandidateDir)), 'build-artifacts')) {
+        throw new Error('Pipeline installer output must be isolated beside its candidate');
+      }
+      const version = getCurrentVersion();
+      await packageInstallers({ noSign, version });
+      const stem = `Aglit.AI-${version}-${managedOs}-${process.arch}.zip`;
+      const archive = path.join(releaseDir, stem);
+      if (!fs.existsSync(archive)) throw new Error('Standard installer ZIP is missing: ' + stem);
+      const { writeArchiveCandidate, readArchiveCandidate } = require('../../../scripts/deploy/pipeline-archive-candidate.cjs');
+      writeArchiveCandidate(pipelineCandidateDir, process.env.AGLIT_DEPLOY_SOURCE_COMMIT, { [managedOs]: archive });
+      if (!skipChecks) await runPackagedSmokeTests({ version });
+      // The sealed ZIP is the artifact. Free only this build's isolated unpacked
+      // output before native admission extracts it again for verification.
+      const unpacked = path.join(releaseDir, managedOs === 'mac' ? `mac-${process.arch}` : 'win-unpacked');
+      if (fs.existsSync(unpacked)) {
+        if (fs.lstatSync(unpacked).isSymbolicLink()) throw new Error('Unexpected pipeline unpacked output link');
+        fs.rmSync(unpacked, { recursive: true });
+      }
+      // Admission shares the frozen build's exact dependency closure (including ASAR).
+      // The outer source worktree deliberately has no second dependency installation.
+      const sealed = readArchiveCandidate(pipelineCandidateDir, process.env.AGLIT_DEPLOY_SOURCE_COMMIT, managedOs);
+      const candidateRoot = path.dirname(path.resolve(pipelineCandidateDir));
+      require('../../../scripts/deploy/pipeline-release-admission.cjs').admitRelease({
+        stateDirectory: path.dirname(path.dirname(candidateRoot)),
+        releaseId: path.basename(candidateRoot), platform: managedOs,
+        archive: sealed.archive, sha256: sealed.sha256,
+        ...(managedOs === 'win' && noSign ? { allowUnsignedWindows: true } : {}),
+      });
+      success(`Pipeline standard archive built, sealed and admitted: ${archive}`);
+      return;
     }
 
     if (managedRollout) {
@@ -12311,8 +12371,9 @@ async function main() {
     await packageInstallers({ noSign, version: newVersion });
 
     if (buildOnly) {
-      // Build-only mode still enforces packaged smoke checks, but skips release uploads/publish.
-      await runPackagedSmokeTests({ version: newVersion });
+      // Explicit --skip-checks also skips removed automated smoke tooling.
+      // Native archive, signing, notarization and security checks ran during packaging.
+      if (!skipChecks) await runPackagedSmokeTests({ version: newVersion });
       const releaseDir = getReleaseDir();
       success(`Build-only complete! Packaged version ${newVersion}.`);
       success(`Local artifacts: ${releaseDir}`);
@@ -12324,7 +12385,7 @@ async function main() {
     // 4. Run packaged smoke checks and release asset uploads concurrently.
     // Final publish is gated on both succeeding.
     log('Running packaged smoke tests and release asset uploads in parallel...');
-    const smokePromise = runPackagedSmokeTests({ version: newVersion });
+    const smokePromise = skipChecks ? Promise.resolve() : runPackagedSmokeTests({ version: newVersion });
     const releaseUploadPromise = desktopReleaseStorage === 'github'
       ? createGitHubRelease(newVersion, notesPath, { publish: false })
       : (async () => {

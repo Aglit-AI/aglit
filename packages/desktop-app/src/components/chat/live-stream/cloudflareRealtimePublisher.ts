@@ -1,3 +1,4 @@
+import { requireProviderMediaFanout, isProviderMediaFanoutEnabled } from '../../../../shared/remote-media-transport-policy';
 import * as publisherSupport from './cloudflareRealtimePublisherSupport';
 export {
   waitForCloudflarePublisherMediaConnection,
@@ -99,6 +100,7 @@ export class CloudflareRealtimePublisher {
   }
 
   async connect(mediaStream: MediaStream): Promise<CloudflareRealtimeSource> {
+    requireProviderMediaFanout();
     this.mediaStream = mediaStream;
     if (this.connectPromise) {
       return this.connectPromise;
@@ -861,6 +863,7 @@ export class CloudflareRealtimePublisher {
   }
 
   private scheduleReconnect(delayMs: number, reason = 'reconnect-retry'): void {
+    if (!isProviderMediaFanoutEnabled()) return;
     if (this.closed) {
       return;
     }

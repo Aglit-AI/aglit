@@ -7,6 +7,11 @@ p1_codex_browser:
       - type: object
         additionalProperties: false
         properties:
+          x_aglit_ai_risk_score:
+            type: integer
+            minimum: 0
+            maximum: 100
+            description: Estimated tool risk; metadata only, never an authorization grant.
           action:
             type: string
             const: execute
@@ -22,6 +27,11 @@ p1_codex_browser:
       - type: object
         additionalProperties: false
         properties:
+          x_aglit_ai_risk_score:
+            type: integer
+            minimum: 0
+            maximum: 100
+            description: Estimated tool risk; metadata only, never an authorization grant.
           action:
             type: string
             const: capture
@@ -33,6 +43,11 @@ p1_codex_browser:
       - type: object
         additionalProperties: false
         properties:
+          x_aglit_ai_risk_score:
+            type: integer
+            minimum: 0
+            maximum: 100
+            description: Estimated tool risk; metadata only, never an authorization grant.
           action:
             type: string
             const: start_stream
@@ -49,6 +64,11 @@ p1_codex_browser:
       - type: object
         additionalProperties: false
         properties:
+          x_aglit_ai_risk_score:
+            type: integer
+            minimum: 0
+            maximum: 100
+            description: Estimated tool risk; metadata only, never an authorization grant.
           action:
             type: string
             const: focus
@@ -61,6 +81,11 @@ p1_codex_browser:
       - type: object
         additionalProperties: false
         properties:
+          x_aglit_ai_risk_score:
+            type: integer
+            minimum: 0
+            maximum: 100
+            description: Estimated tool risk; metadata only, never an authorization grant.
           action:
             type: string
             enum: [stop_stream, close]

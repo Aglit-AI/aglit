@@ -1,3 +1,4 @@
+import { isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-policy';
 import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './listener-ports';
 import { customerVmHostHttpBoundary, isCustomerVmOnlyHost } from '../api/src/middleware/customer-vm-host-boundary';
 import { readCustomerGuestModelEnvironment } from './customer-guest-model-config';
@@ -11262,7 +11263,7 @@ if (shouldRunRuntimeSupervisor) {
         ''
       ).trim();
       let persistentPublisherLifecycle;
-      if (managedDeviceId) {
+      if (managedDeviceId && isProviderMediaFanoutEnabled()) {
         configureDesktopDisplayMediaRequestHandler();
         persistentPublisherLifecycle = createElectronPersistentDesktopPublisherLifecycle({
           BrowserWindow,
@@ -11595,7 +11596,7 @@ if (shouldRunRuntimeSupervisor) {
             ''
           ).trim()
         : '';
-      if (localManagedDeviceId) {
+      if (localManagedDeviceId && isProviderMediaFanoutEnabled()) {
         try {
           configureDesktopDisplayMediaRequestHandler();
           localPersistentPublisherLifecycle = createElectronPersistentDesktopPublisherLifecycle({

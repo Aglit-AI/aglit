@@ -3,6 +3,11 @@ import { removeUnsupportedInteractiveModelTools, takeModelBody } from './model-r
 export { removeUnsupportedInteractiveModelTools } from './model-request-body';
 import { CODEX_REALTIME_PATH, createRealtimeCallBody } from './realtime-call';
 import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
+import {
+  buildNativeBrowserDispatch, isNativeBrowserNamespace, NATIVE_BROWSER_SIGNATURE_VERSION,
+  validNativeBrowserScope, validateNativeBrowserRequest, type NativeBrowserScope,
+} from './native-browser-relay-contract';
+import type { DeviceAuthResult } from './third-party-api/device-signature-auth';
 
 import type { KVNamespace } from '@cloudflare/workers-types';
 import type { Context, MiddlewareHandler } from 'hono';
@@ -61,6 +66,7 @@ type ModelsWorkerEnv = {
 
 type ModelsWorkerVariables = {
   authenticatedUser?: AuthenticatedUser;
+  managedDeviceAuth?: DeviceAuthResult;
 };
 
 type ModelsWorkerContext = {
@@ -510,6 +516,32 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   const proxyPath = isRealtimeCall
     ? CODEX_REALTIME_PATH
     : resolveProxyPath(c.req.url, c.req.method);
+  const nativeUrl = new URL(proxyPath, 'https://model-proxy.invalid');
+  const nativeBrowser = isNativeBrowserNamespace(nativeUrl.pathname);
+  let nativeScope: NativeBrowserScope | undefined;
+  if (nativeBrowser) {
+    if (!validateNativeBrowserRequest(c.req.method, nativeUrl) ||
+        (c.req.header('content-length') && c.req.header('content-length') !== '0') ||
+        c.req.header('transfer-encoding')) {
+      return proxyError(400, 'invalid_native_browser_request', 'Unsupported native browser input.');
+    }
+    const device = c.get('managedDeviceAuth');
+    // A legacy bearer token's claimed deviceId is not a verified device identity.
+    if (!device?.ok || !device.ownerUserId ||
+        device.deviceId !== allowlist.user.deviceId ||
+        device.ownerUserId !== (allowlist.user.userId ?? allowlist.user.id)) {
+      return proxyError(403, 'native_browser_device_required', 'A verified registered device is required.');
+    }
+    nativeScope = {
+      deviceId: device.deviceId, ownerId: device.ownerUserId,
+      poolId: allowlist.modelAccountPoolId,
+      sessionId: c.req.header('x-aglit-session-id') ?? '',
+    };
+    if (!validNativeBrowserScope(nativeScope)) {
+      return proxyError(400, 'invalid_native_browser_scope', 'Native browser context is unavailable.');
+    }
+  }
+  const loggedProxyPath = nativeBrowser ? nativeUrl.pathname : proxyPath;
   // Quota-free authenticated POST used by managed device installers to prove
   // that the public origin dispatches model routes to Worker code instead of
   // letting the SPA asset layer answer GET with HTML and reject POST with 405.
@@ -569,6 +601,11 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   headers.set('x-aglit-company-id', allowlist.record.company.id);
   headers.set('x-aglit-company-tier', allowlist.record.tier);
   headers.set('x-aglit-model-account-pool-id', allowlist.modelAccountPoolId);
+  if (nativeScope) {
+    headers.set('x-aglit-device-id', nativeScope.deviceId);
+    headers.set('x-aglit-authenticated-user-id', nativeScope.ownerId);
+    headers.set('x-aglit-session-id', nativeScope.sessionId);
+  }
   if (
     allowlist.record.localModelAccountRequired &&
     allowlist.modelAccountPoolId !==
@@ -586,7 +623,10 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
       'A local model account owner is required.'
     );
   }
-  const canonicalDispatch = buildCanonicalDispatch({
+  const canonicalDispatch = nativeScope ? buildNativeBrowserDispatch({
+    ...nativeScope, method: c.req.method, path: proxyPath,
+    timestamp, nonce, workerId, bodySha256,
+  }) : buildCanonicalDispatch({
     method: c.req.method,
     path: proxyPath,
     timestamp,
@@ -603,7 +643,7 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     );
     headers.set(
       'x-aglit-signature-version',
-      localOwnerId !== undefined ? 'v2' : WORKER_IDENTITY_VERSION
+      nativeScope ? NATIVE_BROWSER_SIGNATURE_VERSION : localOwnerId !== undefined ? 'v2' : WORKER_IDENTITY_VERSION
     );
     headers.set('x-aglit-signature-algorithm', WORKER_IDENTITY_ALGORITHM);
     headers.set('x-aglit-request-signature', signature);
@@ -635,7 +675,7 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
         ? c.req.header('x-aglit-request-nonce')
         : null,
     method: c.req.method,
-    proxyPath,
+    proxyPath: loggedProxyPath,
     upstreamOrigin: sanitizedBaseUrl,
     requestBodyBytes: requestBody?.byteLength ?? 0,
     responsesTransport:
@@ -657,6 +697,7 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
         method: c.req.method,
         headers,
         body: requestBody ?? undefined,
+        ...(nativeBrowser ? { redirect: 'manual' as const, signal: AbortSignal.timeout(15_000) } : {}),
         ...(resolveOverride ? { cf: { resolveOverride } } : {}),
       });
       // POSTs are never replayed. Release the payload when the origin accepts it.
@@ -669,8 +710,9 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
         elapsedMs: Date.now() - attemptStartedAt,
         hasResolveOverride: Boolean(resolveOverride),
       });
-      const transientResponse = await isTransientModelWorkerResponse(upstream);
+      const transientResponse = nativeBrowser ? false : await isTransientModelWorkerResponse(upstream);
       if (
+        nativeBrowser ||
         !shouldRetryTransientModelWorkerAttempt(
           c.req.method,
           attempt,
@@ -684,7 +726,7 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
         dispatchId,
         attempt,
         status: upstream.status,
-        proxyPath,
+        proxyPath: loggedProxyPath,
       });
       await new Promise(resolve =>
         setTimeout(resolve, MODEL_WORKER_RETRY_DELAYS_MS[attempt - 1] ?? 8_000)
@@ -696,9 +738,9 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
         dispatchId,
         attempt,
         upstreamOrigin: sanitizedBaseUrl,
-        proxyPath,
+        proxyPath: loggedProxyPath,
         elapsedMs: Date.now() - attemptStartedAt,
-        error:
+        error: nativeBrowser ? 'native_browser_upstream_unavailable' :
           error instanceof Error
             ? {
                 name: error.name,
@@ -708,6 +750,7 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
             : String(error),
       });
       if (
+        nativeBrowser ||
         !shouldRetryTransientModelWorkerAttempt(
           c.req.method,
           attempt,
@@ -727,8 +770,8 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     console.warn('[ModelsWorker] Exhausted model worker retries without response', {
       dispatchId,
       upstreamOrigin: sanitizedBaseUrl,
-      proxyPath,
-      lastFetchError:
+      proxyPath: loggedProxyPath,
+      lastFetchError: nativeBrowser ? 'native_browser_upstream_unavailable' :
         lastFetchError instanceof Error
           ? { name: lastFetchError.name, message: lastFetchError.message }
           : String(lastFetchError),
@@ -770,6 +813,8 @@ export const createModelsWorker = (deps: ModelsWorkerDependencies) => {
   const app = new Hono<ModelsWorkerContext>();
 
   app.post('/voice/realtime', deps.requireAuth, proxyModelRequest);
+  app.get('/backend-api/aura/identity', deps.requireAuth, proxyModelRequest);
+  app.get('/backend-api/aura/site_status', deps.requireAuth, proxyModelRequest);
   app.get('/*', deps.requireAuth, proxyModelRequest);
   app.post('/*', deps.requireAuth, proxyModelRequest);
   app.put('/*', deps.requireAuth, proxyModelRequest);

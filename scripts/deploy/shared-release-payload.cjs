@@ -90,11 +90,16 @@ function prepareSharedReleasePayload(options) {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-shared-release-'));
   const dispose = () => fs.rmSync(temporary, { recursive: true, force: true });
   try {
+    const freeBytes = () => { const disk = fs.statfsSync(temporary); return disk.bavail * disk.bsize; };
+    const reserveBytes = 2 * 1024 ** 3;
+    if (freeBytes() < stat.size + reserveBytes) throw new Error('Insufficient disk headroom for shared release archive validation');
     const archive = path.join(temporary, 'release.zip');
     fs.copyFileSync(options.archive, archive, fs.constants.COPYFILE_EXCL);
     if (hashFile(archive) !== options.sha256) throw new Error('Shared release ZIP SHA-256 mismatch');
-    command(process.env.AGLIT_RELEASE_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
-      [path.join(__dirname, 'inspect-shared-release-zip.py'), archive, options.platform]);
+    const inspection = JSON.parse(command(process.env.AGLIT_RELEASE_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
+      [path.join(__dirname, 'inspect-shared-release-zip.py'), archive, options.platform]));
+    if (!Number.isSafeInteger(inspection.expandedBytes) || inspection.expandedBytes < 1 ||
+        freeBytes() < inspection.expandedBytes + reserveBytes) throw new Error('Insufficient disk headroom for expanded shared release validation');
     const extracted = path.join(temporary, 'app');
     fs.mkdirSync(extracted);
     if (process.platform === 'darwin') {

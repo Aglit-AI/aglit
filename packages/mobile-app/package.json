@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/mobile-app",
-  "version": "1.0.268",
+  "version": "1.0.269",
   "private": true,
   "main": "./index.js",
   "scripts": {
@@ -36,7 +36,8 @@
     "deploy:android": "node scripts/deploy-android.js --android-only",
     "deploy:android:review": "node scripts/deploy-android.js --android-only --send-for-review --track production",
     "status:play": "node scripts/play-status.js",
-    "status:asc": "node scripts/asc-status.js"
+    "status:asc": "node scripts/asc-status.js",
+    "eas-build-post-install": "pnpm --filter @aglit-ai/types run generate:interfaces"
   },
   "dependencies": {
     "@aglit-ai/public-api-client": "workspace:*",

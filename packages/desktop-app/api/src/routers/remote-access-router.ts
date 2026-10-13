@@ -1,3 +1,6 @@
+import { createRemoteAccessBootstrapRouter } from './remote-access-bootstrap-router';
+import { requireAuthenticatedRemoteChannel } from '../middleware/remote-channel-admission';
+import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
 import { NextFunction, Request, RequestHandler, Response, Router } from 'express';
 import { container } from 'tsyringe';
 import {
@@ -8,6 +11,7 @@ import { createChatsRouter } from './chats-router';
 import { createDesktopSessionRouter } from './desktop-session-router';
 import { createTerminalSessionsRouter } from './terminal-sessions-router';
 import { createSessionAssetsRouter } from './session-assets-router';
+import { applyRemoteSseHeaders, wrapRemoteSseWrite } from './remote-access-sse';
 import { createSessionLiveStreamRouter } from './session-live-stream-router';
 import { createWorkspaceRouter } from './workspaces-router';
 import { addRemoteCameraRoutes } from './remote-camera-subrouter';
@@ -79,12 +83,12 @@ import {
 
 export type RemoteAccessRouters = {
   staticRouter: Router;
+  bootstrapRouter: Router;
   apiRouter: Router;
 };
 
 const REMOTE_PAGE_FALLBACK_AGENT_ID =
   (process.env.REMOTE_DEMO_AGENT_ID || 'root-agent').trim() || 'root-agent';
-const SAFE_REMOTE_BODY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const shouldLogRemoteAccessInfo = (): boolean => process.env.AGLIT_REMOTE_ACCESS_INFO_LOGS === '1';
 
 const logRemoteAccessInfo = (...args: Parameters<typeof console.log>): void => {
@@ -217,8 +221,13 @@ const buildProxyBody = (req: Request): BodyInit | undefined => {
 
 const forwardProxyResponse = async (
   upstream: globalThis.Response,
-  res: Response
+  res: Response,
+  remoteReq?: RemoteAccessRequest
 ): Promise<void> => {
+  if (remoteReq && !getAuthenticatedRemoteChannel(remoteReq)) {
+    res.status(401).json({ error: 'Encrypted remote session required' });
+    return;
+  }
   res.status(upstream.status);
   upstream.headers.forEach((value, key) => {
     const normalizedKey = key.toLowerCase();
@@ -234,6 +243,10 @@ const forwardProxyResponse = async (
 
   const contentType = upstream.headers.get('content-type') ?? '';
   if (contentType.includes('text/event-stream')) {
+    if (remoteReq) {
+      applyRemoteSseHeaders(remoteReq, res);
+      wrapRemoteSseWrite(remoteReq, res);
+    }
     if (typeof res.flushHeaders === 'function') {
       res.flushHeaders();
     }
@@ -259,6 +272,14 @@ const forwardProxyResponse = async (
     return;
   }
 
+  if (upstream.status === 204 || remoteReq?.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  if (remoteReq && contentType.includes('application/json')) {
+    res.json(await upstream.json());
+    return;
+  }
   const buffer = Buffer.from(await upstream.arrayBuffer());
   res.send(buffer);
 };
@@ -518,20 +539,6 @@ const decryptRemoteBodyIfNeeded = async (req: Request, res: Response): Promise<b
     });
     return false;
   }
-};
-
-const decryptRemoteMutationBodyMiddleware = async (
-  req: Request,
-  res: Response,
-  next: NextFunction
-) => {
-  if (SAFE_REMOTE_BODY_METHODS.has(req.method.toUpperCase())) {
-    return next();
-  }
-  if (!(await decryptRemoteBodyIfNeeded(req, res))) {
-    return;
-  }
-  return next();
 };
 
 const decryptRemoteAuthBodyMiddleware = async (req: Request, res: Response, next: NextFunction) => {
@@ -1007,7 +1014,7 @@ const createSurfaceApiRouter = (): Router => {
   const router = Router();
   const sharedChatsRouter = lazyMount(() => createChatsRouter());
   const alreadyAuthenticated: RequestHandler = (_req, _res, next) => next();
-  router.use(remoteAccessSecurity);
+  router.use(requireAuthenticatedRemoteChannel);
   router.post(
     '/invitation-conversations',
     invitationConversationHandler({
@@ -1039,19 +1046,6 @@ const createSurfaceApiRouter = (): Router => {
     }
     return next();
   });
-  router.post('/auth', decryptRemoteAuthBodyMiddleware);
-  router.all('/chats/auth', (_req, res) => {
-    res.status(410).json({
-      error: 'route_gone',
-      message: 'Use /remote-access/api/auth for remote access authentication.',
-    });
-  });
-  router.post('/auth', async (req, res) => {
-    await handleCreatePublicRouteAuthSession(req as RemoteAccessRequest, res);
-  });
-  router.get('/auth', async (req, res) => {
-    await handleGetPublicRouteAuthState(req as RemoteAccessRequest, res);
-  });
   // NOTE: No separate two-factor middleware. The consolidated remoteAccessSecurity
   // (applied above on the surface router and here for the API surface) handles
   // the full auth + 2FA requirement + E2E context for all protected paths.
@@ -1065,7 +1059,6 @@ const createSurfaceApiRouter = (): Router => {
     }
     return next();
   });
-  router.use(decryptRemoteMutationBodyMiddleware);
   router.use((req, _res, next) => {
     if (req.path === '/chats/init') {
       logRemoteAccessInfo('[RemoteAccessRouter] chats/init:after-decrypt', {
@@ -1395,9 +1388,16 @@ const createSurfaceApiRouter = (): Router => {
   return router;
 };
 
-export function createRemoteAccessRouter(): RemoteAccessRouters {
+export function createRemoteAccessRouter(options: { renderBootstrapShell: RequestHandler }): RemoteAccessRouters {
   const staticRouter = Router();
   const apiRouter = Router();
+
+  const bootstrapRouter = createRemoteAccessBootstrapRouter({
+    resolveContext: remoteAccessSecurity,
+    decryptBody: decryptRemoteAuthBodyMiddleware,
+    createSession: (req, res) => handleCreatePublicRouteAuthSession(req as RemoteAccessRequest, res),
+    getState: (req, res) => handleGetPublicRouteAuthState(req as RemoteAccessRequest, res),
+  });
 
   staticRouter.use('/assets', async (req, res, next) => {
     try {
@@ -1411,41 +1411,6 @@ export function createRemoteAccessRouter(): RemoteAccessRouters {
       next(error);
     }
   });
-
-  const renderRemotePage = async (req: Request, res: Response) => {
-    const remoteReq = req as RemoteAccessRequest;
-    try {
-      const agentId = remoteReq.agentId?.trim() || REMOTE_PAGE_FALLBACK_AGENT_ID;
-      if (!agentId) {
-        return res.status(400).json({
-          error: 'invalid_request',
-          message: 'Agent ID could not be determined for this remote page.',
-        });
-      }
-
-      const { chatConfig, fullAgentConfig } =
-        await RemoteAccessAssetsServer.loadChatResources(agentId);
-      const resolvedChatConfig = { ...(chatConfig ?? {}), requireApiKey: false };
-
-      const preferBundledIndexHtml =
-        typeof req.query.client === 'string' && req.query.client.trim().toLowerCase() === 'mobile';
-
-      await RemoteAccessAssetsServer.renderChatPage({
-        agentId,
-        agent: fullAgentConfig ?? remoteReq.agent ?? fullAgentConfig,
-        chatConfig: resolvedChatConfig ?? null,
-        res,
-        aglitAccess: (remoteReq as Request & { aglitAccess?: unknown }).aglitAccess as any,
-        preferBundledIndexHtml,
-      });
-    } catch (error) {
-      console.error('❌ [RemoteAccessRouter] Failed to render remote page:', error);
-      res.status(500).json({
-        error: 'chat_render_failed',
-        message: 'Failed to render chat page',
-      });
-    }
-  };
 
   staticRouter.get('/two-factor', async (req, res) => {
     try {
@@ -1465,27 +1430,7 @@ export function createRemoteAccessRouter(): RemoteAccessRouters {
       });
     }
   });
-  const renderDeviceScopedRemotePage: RequestHandler = (req, res, next) => {
-    if (req.baseUrl !== '/employees') {
-      next();
-      return;
-    }
-    void remoteAccessSecurity(req as RemoteAccessRequest, res, (error?: unknown) => {
-      if (error) {
-        next(error as any);
-        return;
-      }
-      void renderRemotePage(req, res);
-    });
-  };
-
-  staticRouter.get(
-    ['/:deviceId', '/:deviceId/tasks', '/:deviceId/chats', '/:deviceId/chats/:sessionId'],
-    renderDeviceScopedRemotePage
-  );
-
-  staticRouter.get(['/'], remoteAccessSecurity, renderRemotePage);
-  staticRouter.get(/.*/, remoteAccessSecurity, renderRemotePage);
+  staticRouter.get(/.*/, options.renderBootstrapShell);
 
   apiRouter.use(createSurfaceApiRouter());
   apiRouter.use(async (req, res, next) => {
@@ -1496,7 +1441,7 @@ export function createRemoteAccessRouter(): RemoteAccessRouters {
         headers: buildProxyHeaders(req),
         body: buildProxyBody(req),
       });
-      await forwardProxyResponse(upstream, res);
+      await forwardProxyResponse(upstream, res, req as RemoteAccessRequest);
     } catch (error) {
       next(error);
     }
@@ -1504,6 +1449,7 @@ export function createRemoteAccessRouter(): RemoteAccessRouters {
 
   return {
     staticRouter,
+    bootstrapRouter,
     apiRouter,
   };
 }

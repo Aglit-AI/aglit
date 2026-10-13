@@ -7,12 +7,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
-import { webPublicApiSecurity } from '../lib/publicApiClient';
-import { getSigningHeaders } from '../utils/requestSigning';
 import {
   getPinnedRemoteDeviceId,
-  getRemoteSessionId,
-  getRemoteSessionToken,
+  fetchRemoteSessionResponse,
   resolveRemoteSessionBaseUrl,
 } from '../utils/remoteSessionApi';
 import { parseSseJsonData, splitSseBuffer } from '../utils/sse';
@@ -116,35 +113,8 @@ export function useActiveSessionsStream(
           query: query ? { agentId: agentId?.trim() } : undefined,
         }
       );
-      const remoteSessionId = getRemoteSessionId();
-      const remoteSessionToken = getRemoteSessionToken();
-      if (!remoteSessionId || !remoteSessionToken) {
-        isConnectingRef.current = false;
-        setSessions(new Map());
-        setConnectionState('disconnected');
-        return;
-      }
-      const headers: Record<string, string> = {
-        Accept: 'text/event-stream',
-      };
-      if (remoteSessionToken) {
-        headers['X-Aglit-Remote-Session'] = remoteSessionToken;
-      }
-      if (remoteSessionId) {
-        const signingHeaders = await getSigningHeaders({});
-        if (!signingHeaders) {
-          isConnectingRef.current = false;
-          setConnectionState('disconnected');
-          return;
-        }
-        headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-        headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
-      }
-
-      const response = await fetch(url, {
-        signal: controller.signal,
-        credentials: 'include',
-        headers,
+      const response = await fetchRemoteSessionResponse(url, {
+        signal: controller.signal, headers: { Accept: 'text/event-stream' },
       });
 
       if (!response.ok || !response.body) {
@@ -158,7 +128,6 @@ export function useActiveSessionsStream(
       setConnectionState('connected');
       resetRetryState();
 
-      const isEncryptedResponse = response.headers.get('x-aglit-encrypted') === '1';
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
@@ -180,27 +149,9 @@ export function useActiveSessionsStream(
 
         for (const segment of segments) {
           try {
-            let event = parseSseJsonData(segment);
+            const event = parseSseJsonData(segment);
             if (!event) {
               continue;
-            }
-            if (isEncryptedResponse && webPublicApiSecurity.isEncryptedEnvelope(event)) {
-              try {
-                event = await webPublicApiSecurity.decryptPayload(event);
-              } catch (decryptError) {
-                console.warn(
-                  '[ActiveSessionsStream] Decryption failed, triggering re-auth:',
-                  decryptError
-                );
-                if (typeof window !== 'undefined') {
-                  window.dispatchEvent(
-                    new CustomEvent('remoteSessionAuthRequired', {
-                      detail: { source: 'active-sessions-stream', reason: 'no_encryption_key' },
-                    })
-                  );
-                }
-                continue;
-              }
             }
             if (!event || typeof event !== 'object' || Array.isArray(event)) {
               continue;

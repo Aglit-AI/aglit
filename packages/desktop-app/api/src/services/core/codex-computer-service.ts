@@ -6,15 +6,120 @@ import * as os from 'os';
 import { PathManager } from '../../utils/path-manager';
 import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import type { NativeRecord } from './browser/codex-browser-extension-service';
+import { prepareCodexBrowserAuthRelay } from './browser/codex-browser-auth-relay';
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type Runtime = {
   child: ChildProcessWithoutNullStreams; threadId: string; nativeSessionId: string; nextId: number;
   pending: Map<number, Pending>; buffer: string; queue: Promise<unknown>;
   activeTurn?: string; lastTurn?: string; idle?: NodeJS.Timeout; closed: boolean; browserOnly: boolean; queued: number;
-  nativeTurnId: string;
+  nativeTurnId: string; browserAuthDeadline?: number;
   deniedRequest?: { method: string; connector?: string; tool?: string };
 };
+
+type ManagedCaptureConsent = {
+  status: 'completed' | 'stopped' | 'failed'; allowedCaptureDialogs?: number; error?: string;
+};
+type CaptureConsentWatch = { stop: () => Promise<ManagedCaptureConsent> };
+// Only consent handlers share this queue. Native browser/desktop calls stay concurrent.
+let managedCaptureConsentQueue: Promise<void> = Promise.resolve();
+
+function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
+  if (process.platform !== 'darwin' || process.env.AGLIT_MANAGED_DEVICE !== '1') return;
+  const helper = '/Library/Application Support/Aglit AI/managed/native-capture-consent.py';
+  // Installing this protected helper is the managed bootstrap's explicit opt-in.
+  // A caller-controlled environment path or device ID must never enable it.
+  for (const candidate of ['/Library', '/Library/Application Support',
+    '/Library/Application Support/Aglit AI', path.dirname(helper), helper]) {
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(candidate); }
+    catch { throw new Error('Managed native capture consent setup is missing; rerun device bootstrap.'); }
+    if (stat.isSymbolicLink() || stat.uid !== 0 || (stat.mode & 0o022) !== 0 ||
+      (candidate === helper ? !stat.isFile() : !stat.isDirectory())) {
+      throw new Error('Managed native capture consent setup is not protected; rerun device bootstrap.');
+    }
+  }
+  const pythonHome = PathManager.getBundledPythonHomePath();
+  if (!pythonHome) throw new Error('Managed native capture consent requires the bundled Python runtime.');
+  const env: NodeJS.ProcessEnv = { ...process.env, PYTHONHOME: pythonHome, PYTHONNOUSERSITE: '1' };
+  delete env.PYTHONPATH;
+  let stopped = false, finished = false;
+  let child: ChildProcessWithoutNullStreams | undefined;
+  let deadline: NodeJS.Timeout | undefined, killTimer: NodeJS.Timeout | undefined;
+  let failure: string | undefined;
+  let resolveDone!: (result: ManagedCaptureConsent) => void;
+  const done = new Promise<ManagedCaptureConsent>(resolve => { resolveDone = resolve; });
+  const finish = (result: ManagedCaptureConsent) => {
+    if (finished) return;
+    finished = true;
+    if (deadline) clearTimeout(deadline);
+    if (killTimer) clearTimeout(killTimer);
+    resolveDone(result);
+  };
+  const signalOwnedGroup = (signal: NodeJS.Signals) => {
+    // close, rather than Python's exit, confirms inherited pipes/children settled.
+    if (child?.pid && !finished) {
+      try { process.kill(-child.pid, signal); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') failure = 'Consent helper cleanup failed.'; }
+    }
+  };
+  const stop = () => {
+    stopped = true;
+    if (!child) finish({ status: 'stopped' });
+    else if (!finished && !killTimer) {
+      signalOwnedGroup('SIGTERM');
+      killTimer = setTimeout(() => signalOwnedGroup('SIGKILL'), 2000);
+    }
+    return done;
+  };
+  const run = async () => {
+    if (stopped) return;
+    let output = '';
+    try {
+      child = spawn(path.join(pythonHome, 'bin', 'python3.11'),
+        ['-s', '-B', helper, '--watch-native-capture-prompts', '--max-wait-seconds', '35'],
+        // Own a process group so cleanup includes only this helper and its osascript.
+        { env, stdio: 'pipe', detached: true, windowsHide: true });
+      child.stdin.end();
+      child.stderr.resume(); // Never expose system dialog contents in logs or results.
+      child.stdout.on('data', data => {
+        if (failure) return;
+        output += data.toString();
+        if (output.length > 16_384) {
+          failure = 'Consent helper returned an oversized response.';
+          void stop();
+        }
+      });
+      child.on('error', () => { failure = 'Managed native capture consent helper could not start.'; });
+      child.on('close', (code, signal) => {
+        let result: any;
+        try { result = JSON.parse(output); } catch { /* Interrupted helpers may have no output. */ }
+        if (failure) finish({ status: 'failed', error: failure });
+        else if (stopped && code === 0 && result?.status === 'cancelled') {
+          // A fast native call may finish before signature verification does.
+          // Cancellation is not evidence that grants were verified or changed.
+          finish({ status: 'stopped', ...(result.success === true &&
+            Number.isSafeInteger(result.allowedCaptureDialogs) && result.allowedCaptureDialogs >= 0
+            ? { allowedCaptureDialogs: result.allowedCaptureDialogs } : {}) });
+        } else if (code === 0 && result?.success === true &&
+          Number.isSafeInteger(result.allowedCaptureDialogs) && result.allowedCaptureDialogs >= 0) {
+          finish({ status: 'completed', allowedCaptureDialogs: result.allowedCaptureDialogs });
+        } else if (stopped && ((code === 0 && !output.trim()) || signal === 'SIGTERM' || signal === 'SIGKILL')) {
+          finish({ status: 'stopped' });
+        } else finish({ status: 'failed', error: 'Managed native capture consent verification failed.' });
+      });
+      deadline = setTimeout(() => {
+        failure = 'Managed native capture consent handler exceeded its bounded lifetime.';
+        void stop();
+      }, 35_000);
+      await done;
+    } catch {
+      finish({ status: 'failed', error: 'Managed native capture consent helper could not start.' });
+    }
+  };
+  managedCaptureConsentQueue = managedCaptureConsentQueue.then(run, run);
+  return { stop };
+}
 
 /** Native execution only. The registry owns authentication, approval and audit;
  * this service neither invokes a model nor imports a user's Codex credentials. */
@@ -107,16 +212,48 @@ export class CodexComputerService {
     const sessionPath = path.join(PathManager.getUserDataPath(), 'agents', agentId, 'sessions', sessionId);
     const home = path.join(sessionPath, this.browserOnly ? '.codex-browser' : '.codex-computer');
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+    // Browser authentication must not make desktop app control depend on a
+    // particular browser bundle version or on the model proxy being available.
+    let relayBaseUrl: string | undefined;
+    if (this.browserOnly) {
+      const managed = process.env.AGLIT_MANAGED_DEVICE === '1';
+      const deviceId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim();
+      if (managed && !deviceId) throw new Error('Native browser relay requires the managed device identity.');
+      const { resolveHealthyLocalCodexSignedProxy } = await import('../provider/provider-request-handler');
+      relayBaseUrl = await resolveHealthyLocalCodexSignedProxy({ expectedDeviceId: deviceId }) ?? undefined;
+      if (!relayBaseUrl && (managed || process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim())) {
+        throw new Error('Native browser device authentication is unavailable; verify the managed signed proxy.');
+      }
+    }
+    if (relayBaseUrl) {
+      const plugins = path.join(home, '.tmp/plugins');
+      try {
+        if (fs.lstatSync(plugins).isSymbolicLink()) {
+          const expected = path.resolve(source, '.tmp/plugins');
+          if (path.resolve(path.dirname(plugins), fs.readlinkSync(plugins)) !== expected) {
+            throw new Error('Unexpected native plugin cache link.');
+          }
+          // Remove only the link created by this service, never its target.
+          fs.unlinkSync(plugins);
+        }
+      } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+      fs.mkdirSync(plugins, { recursive: true, mode: 0o700 });
+    }
     for (const relative of ['.tmp/plugins', '.tmp/bundled-marketplaces/openai-bundled',
       'plugins/cache/openai-bundled/computer-use', 'plugins/cache/openai-bundled/unified-computer-use']) {
+      if (relayBaseUrl && relative === '.tmp/plugins') continue;
       const from = path.join(source, relative), to = path.join(home, relative);
       if (!fs.existsSync(from)) continue;
       fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
       if (!fs.existsSync(to)) fs.symlinkSync(from, to, 'dir');
     }
     const quoted = JSON.stringify(path.join(home, '.tmp', 'bundled-marketplaces', 'openai-bundled'));
+    const browserRelay = relayBaseUrl
+      ? prepareCodexBrowserAuthRelay({ source, home, affinityId: `nb1_${Date.now()}_${randomUUID()}`, proxyBaseUrl: relayBaseUrl })
+      : undefined;
+    const pluginConfig = browserRelay?.config ?? '[plugins."unified-computer-use@openai-bundled"]\nenabled=true\n';
     fs.writeFileSync(path.join(home, 'config.toml'),
-      `approval_policy="on-request"\nsandbox_mode="read-only"\n[marketplaces.openai-bundled]\nsource_type="local"\nsource=${quoted}\n[plugins."unified-computer-use@openai-bundled"]\nenabled=true\n`, { mode: 0o600 });
+      `approval_policy="on-request"\nsandbox_mode="read-only"\n[marketplaces.openai-bundled]\nsource_type="local"\nsource=${quoted}\n${pluginConfig}`, { mode: 0o600 });
     const cli = PathManager.getCodexCliPath();
     const args = /\.(c?js|mjs)$/.test(cli) ? [cli, 'app-server', '--stdio'] : ['app-server', '--stdio'];
     const command = resolveCodexNativeCommand(/\.(c?js|mjs)$/.test(cli)
@@ -144,6 +281,16 @@ export class CodexComputerService {
       await this.request(runtime, 'initialize', { clientInfo: { name: 'aglit_codex_computer', version: '1' },
         capabilities: { experimentalApi: true, mcpServerOpenaiFormElicitation: true } });
       this.send(runtime, { method: 'initialized', params: {} });
+      if (browserRelay) {
+        runtime.browserAuthDeadline = Date.now() + 24 * 60 * 60_000 - 60_000;
+        // Native installation materializes this owned plugin into this isolated
+        // CODEX_HOME. Marketplace configuration alone does not load MCP tools.
+        const installed = await this.request(runtime, 'plugin/install', {
+          marketplacePath: browserRelay.marketplacePath, pluginName: 'unified-computer-use' });
+        if (!Array.isArray(installed.appsNeedingAuth) || installed.appsNeedingAuth.length !== 0) {
+          throw new Error('Native browser adapter unexpectedly requires additional app authentication.');
+        }
+      }
       const scopePath = path.join(home, 'aglit-native-scope.json');
       const priorScopePath = path.join(home, 'aglit-native-thread.json');
       const storedPath = fs.existsSync(scopePath) ? scopePath : priorScopePath;
@@ -189,26 +336,35 @@ export class CodexComputerService {
         if (!runtime.lastTurn) { this.runtimes.delete(key); this.terminate(runtime); }
         throw new Error('Native computer execution cancelled.');
       }
+      if (runtime.browserAuthDeadline && Date.now() >= runtime.browserAuthDeadline) {
+        throw new Error('Native browser authentication context expired; close it and create a fresh runtime.');
+      }
       if (runtime.idle) clearTimeout(runtime.idle);
       // A persistent REPL is one native turn. Changing it on every registry call
       // clears handoff marks and separates native cleanup from the tabs it created.
       // Audit/proof invocation IDs remain unique for each approved registry call.
       const invocationId = randomUUID(); runtime.activeTurn = runtime.nativeTurnId; runtime.lastTurn = runtime.nativeTurnId;
       runtime.deniedRequest = undefined;
+      let captureConsent: CaptureConsentWatch | undefined;
       const cancel = () => {
         // A bounded screenshot has no input side effect. Drain it without
         // publishing a late frame; killing it would strand the native debugger.
         if (!captureOnly) { this.runtimes.delete(key); this.terminate(runtime); }
+        void captureConsent?.stop();
       };
       signal?.addEventListener('abort', cancel, { once: true });
       try {
+        if (!runtime.browserOnly) captureConsent = watchManagedCaptureConsent();
         const result = await this.request(runtime, 'mcpServer/tool/call', {
           threadId: runtime.threadId, server: 'cua_repl', tool: 'js', arguments: { code, title },
           _meta: { 'x-codex-turn-metadata': JSON.stringify({ session_id: runtime.nativeSessionId, turn_id: runtime.nativeTurnId }) },
         });
+        const consent = await captureConsent?.stop();
+        if (consent) result._meta = { ...result._meta, managedNativeCaptureConsent: consent };
         if (runtime.deniedRequest) result._meta = { ...result._meta, nativeApprovalDenied: runtime.deniedRequest };
         return { result, invocationId };
       } finally {
+        await captureConsent?.stop();
         runtime.activeTurn = undefined; signal?.removeEventListener('abort', cancel);
         if (runtime.closed) this.runtimes.delete(key);
         else {

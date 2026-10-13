@@ -3,7 +3,11 @@
   "compilerOptions": {
     "target": "ES2020",
     "useDefineForClassFields": true,
-    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2020",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "module": "ESNext",
     "skipLibCheck": true,
     "noErrorTruncation": false,
@@ -19,14 +23,40 @@
     "noFallthroughCasesInSwitch": true,
     "baseUrl": ".",
     "paths": {
-      "@aglit-ai/types": ["../types/src/index.ts"],
-      "@aglit-ai/types/*": ["../types/src/*"],
-      "@aglit-ai/public-api-client": ["../public-api-client/src/index.ts"],
-      "@aglit-ai/public-api-client/*": ["../public-api-client/src/*"],
-      "@aglit-ai/shared-ui": ["../shared-ui/src/index.ts"]
+      "@aglit-ai/types": [
+        "../types/src/index.ts"
+      ],
+      "@aglit-ai/types/*": [
+        "../types/src/*"
+      ],
+      "@aglit-ai/public-api-client": [
+        "../public-api-client/src/index.ts"
+      ],
+      "@aglit-ai/public-api-client/*": [
+        "../public-api-client/src/*"
+      ],
+      "@aglit-ai/shared-ui": [
+        "../shared-ui/src/index.ts"
+      ],
+      "@aglit-ai/crypto": [
+        "../crypto/src/index.ts"
+      ],
+      "@aglit-ai/crypto/*": [
+        "../crypto/src/*"
+      ]
     }
   },
-  "include": ["src"],
-  "exclude": ["../shared-ui", "src/**/*.test.ts", "src/**/*.test.tsx"],
-  "references": [{ "path": "./tsconfig.node.json" }]
+  "include": [
+    "src"
+  ],
+  "exclude": [
+    "../shared-ui",
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx"
+  ],
+  "references": [
+    {
+      "path": "./tsconfig.node.json"
+    }
+  ]
 }

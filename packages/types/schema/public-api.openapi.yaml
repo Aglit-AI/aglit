@@ -1232,6 +1232,90 @@ paths:
           description: Model access denied
         '503':
           description: Voice service unavailable
+  /api/models/backend-api/aura/identity:
+    get:
+      operationId: get_api_models_native_browser_identity
+      summary: Relay native browser identity for an authenticated managed device.
+      description: Requires a verified registered device, its authoritative account pool, and a browser session affinity. No query parameters or request body are accepted. Returns the unchanged upstream identity response; never returns provider credentials.
+      security:
+        - managedDeviceSignature: []
+      parameters:
+        - name: x-aglit-session-id
+          in: header
+          required: true
+          description: Timestamped browser runtime affinity with a maximum 24-hour lifetime; never grants access or selects an account pool.
+          schema:
+            type: string
+            pattern: '^nb1_[0-9]{13}_[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+      responses:
+        '200':
+          description: Unchanged upstream native browser identity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400':
+          description: Unsupported native browser input.
+        '401':
+          description: Verified managed device signature required.
+        '403':
+          description: Device or account scope unavailable, or upstream access denied.
+        default:
+          description: Upstream status and response are preserved.
+  /api/models/backend-api/aura/site_status:
+    get:
+      operationId: get_api_models_native_browser_site_status
+      summary: Relay native browser site policy without changing upstream decisions.
+      description: Requires a verified registered device and its authoritative account pool. Uses the same pinned account as identity for the browser session. Unknown or duplicate query parameters and request bodies are rejected. Upstream denials are returned without account rotation.
+      security:
+        - managedDeviceSignature: []
+      parameters:
+        - name: x-aglit-session-id
+          in: header
+          required: true
+          description: Timestamped browser runtime affinity with a maximum 24-hour lifetime; never grants access or selects an account pool.
+          schema:
+            type: string
+            pattern: '^nb1_[0-9]{13}_[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+        - name: site_url
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uri
+            maxLength: 8192
+          description: HTTP or HTTPS page URL without credentials or a fragment.
+        - name: url_request_source
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^codex_browser_use(:[a-zA-Z0-9_-]{1,64})?$'
+        - name: conversation_id
+          in: query
+          schema:
+            type: string
+            pattern: '^[a-zA-Z0-9_-]{1,128}$'
+        - name: turn_id
+          in: query
+          schema:
+            type: string
+            pattern: '^[a-zA-Z0-9_-]{1,128}$'
+      responses:
+        '200':
+          description: Unchanged upstream native browser policy response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400':
+          description: Unsupported native browser input.
+        '401':
+          description: Verified managed device signature required.
+        '403':
+          description: Device or account scope unavailable, or upstream access denied.
+        default:
+          description: Upstream status and response are preserved.
   /api/models/{proxyPath}:
     parameters:
       - name: proxyPath
@@ -1715,14 +1799,24 @@ paths:
     put:
       operationId: put_api_users_me
       summary: PUT /api/users/me
-      description: Schema entry for PUT /api/users/me.
+      description: Update the authenticated user's editable profile fields. Identity, subscription and credential fields are managed by trusted server flows and are rejected here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiUpdateUserProfileRequest'
       responses:
         '200':
-          description: Success
+          description: Profile updated
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                $ref: '#/components/schemas/PublicApiUpdateUserProfileResponse'
+        '400':
+          description: Invalid profile fields or unknown properties; no user data is written.
+        '401':
+          description: Authentication required
   /api/users/me/desktop/customer-releases/{platform}:
     get:
       operationId: get_api_users_me_desktop_customer_releases_platform
@@ -3678,8 +3772,9 @@ components:
         requestedAt: { type: integer }
         state: { type: string, const: requested }
         diskFreeBytesBefore: { type: [integer, 'null'], minimum: 0 }
-        minimumFreeBytes: { type: integer, const: 50000000000 }
+        minimumFreeBytes: { type: integer, const: 50000000000, description: "Cleanup target retained under its original wire name; not a deployment admission threshold." }
     PipelineMaintenanceCompletion:
+      description: Observed completion of the exact guarded cleanup run, separate from meeting its free-space target.
       type: object
       additionalProperties: false
       required: [deviceId, taskId, runId, checkedAt, state, reason, diskFreeBytes, minimumFreeBytes]
@@ -3691,7 +3786,7 @@ components:
         state: { type: string, enum: [pending, succeeded, failed] }
         reason: { type: string, enum: [none, running, approval-required, task-failed, cancelled, disk-below-minimum, capacity-unavailable] }
         diskFreeBytes: { type: [integer, 'null'], minimum: 0 }
-        minimumFreeBytes: { type: integer, const: 50000000000 }
+        minimumFreeBytes: { type: integer, const: 50000000000, description: "Cleanup target retained under its original wire name; not a deployment admission threshold." }
     PipelineSource:
       type: object
       additionalProperties: false
@@ -5410,12 +5505,37 @@ components:
           type: string
         lastName:
           type: string
+        userId:
+          type: string
+        picture:
+          type: string
         profilePicture:
           type: string
         plan:
           type: string
         company:
           $ref: '#/components/schemas/PublicApiAssociatedCompany'
+    PublicApiUpdateUserProfileRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        firstName:
+          type: string
+          maxLength: 128
+        lastName:
+          type: string
+          maxLength: 128
+    PublicApiUpdateUserProfileResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - user
+        - message
+      properties:
+        user:
+          $ref: '#/components/schemas/PublicApiUser'
+        message:
+          type: string
     PublicApiUserResponse:
       type: object
       required:

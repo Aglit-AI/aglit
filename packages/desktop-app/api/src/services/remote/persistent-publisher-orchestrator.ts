@@ -1,3 +1,4 @@
+import { isProviderMediaFanoutEnabled } from '../../../../shared/remote-media-transport-policy';
 import { normalizePrimaryDesktopStreamId } from '@aglit-ai/types';
 import { readLocalSdkAuthorizationToken } from '../sdk/local-sdk-authorization';
 
@@ -109,6 +110,7 @@ export const registerLocalPersistentPublisherOrchestrator = (
 export const orchestrateLocalPersistentPublisher = async (
   request: PersistentPublisherOrchestrationRequest
 ): Promise<boolean> => {
+  if (!isProviderMediaFanoutEnabled()) return false;
   if (!localOrchestrator) return false;
   await localOrchestrator(normalizePersistentPublisherOrchestrationRequest(request));
   return true;
@@ -122,6 +124,7 @@ export const orchestrateElectronBridgePersistentPublisher = async (
   request: PersistentPublisherOrchestrationRequest,
   fetchImpl: typeof fetch = fetch
 ): Promise<boolean> => {
+  if (!isProviderMediaFanoutEnabled()) return false;
   if (process.env.NODE_ENV === 'production' || process.env.AGLIT_SUPERVISED_GENERATION === '1') {
     return false;
   }

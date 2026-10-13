@@ -1,62 +1,11 @@
-import type { Context, Hono } from 'hono';
+import type { Context, Hono } from "hono";
 
 export const REMOTE_DESKTOP_REALTIME_BASE_PATH =
-  '/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime';
+  "/remote-access/api/employees/:employeeId/chats/:sessionId/remote-desktop/realtime";
 export const REMOTE_DESKTOP_REALTIME_SESSIONS_PATH = `${REMOTE_DESKTOP_REALTIME_BASE_PATH}/sessions`;
 export const REMOTE_DESKTOP_REALTIME_SESSION_PATH = `${REMOTE_DESKTOP_REALTIME_SESSIONS_PATH}/:realtimeSessionId`;
 
-const REALTIME_SCOPE_PREFIX = ['remote-access', 'api', 'employees'] as const;
-
 type RealtimeHandler = (context: Context) => Response | Promise<Response>;
-
-export const matchManagedDeviceRealtimeAuthRoute = (
-  method: string,
-  pathname: string
-): { deviceId: string } | null => {
-  const segments = pathname.split('/').filter(Boolean);
-  if (
-    segments.length < 8 ||
-    !REALTIME_SCOPE_PREFIX.every((segment, index) => segments[index] === segment) ||
-    segments[4] !== 'chats' ||
-    segments[6] !== 'remote-desktop' ||
-    segments[7] !== 'realtime'
-  ) {
-    return null;
-  }
-  const deviceId = segments[3];
-  const suffix = segments.slice(8);
-  const normalizedMethod = method.trim().toUpperCase();
-  const methodMatches =
-    (normalizedMethod === 'POST' && suffix.length === 1 && suffix[0] === 'sessions') ||
-    (normalizedMethod === 'DELETE' &&
-      suffix.length === 2 &&
-      suffix[0] === 'sessions' &&
-      Boolean(suffix[1])) ||
-    (normalizedMethod === 'GET' &&
-      suffix.length === 3 &&
-      suffix[0] === 'agents' &&
-      Boolean(suffix[1]) &&
-      suffix[2] === 'orchestration') ||
-    (normalizedMethod === 'POST' &&
-      suffix[0] === 'sessions' &&
-      Boolean(suffix[1]) &&
-      ((suffix.length === 3 && (suffix[2] === 'tracks' || suffix[2] === 'datachannels')) ||
-        (suffix.length === 4 && suffix[2] === 'datachannels' && suffix[3] === 'establish'))) ||
-    (normalizedMethod === 'PUT' &&
-      suffix[0] === 'sessions' &&
-      Boolean(suffix[1]) &&
-      ((suffix.length === 3 && suffix[2] === 'renegotiate') ||
-        (suffix.length === 4 &&
-          (suffix[2] === 'tracks' || suffix[2] === 'datachannels') &&
-          (suffix[3] === 'close' || suffix[3] === 'update'))));
-  if (!methodMatches) return null;
-
-  try {
-    return { deviceId: decodeURIComponent(deviceId) };
-  } catch {
-    return null;
-  }
-};
 
 export type RemoteDesktopRealtimeHandlers = {
   createSession: RealtimeHandler;
@@ -71,27 +20,97 @@ export type RemoteDesktopRealtimeHandlers = {
   getOrchestration: RealtimeHandler;
 };
 
+const routes: ReadonlyArray<{
+  method: "GET" | "POST" | "PUT" | "DELETE";
+  path: string;
+  handler: keyof RemoteDesktopRealtimeHandlers;
+}> = [
+  {
+    method: "POST",
+    path: REMOTE_DESKTOP_REALTIME_SESSIONS_PATH,
+    handler: "createSession",
+  },
+  {
+    method: "DELETE",
+    path: REMOTE_DESKTOP_REALTIME_SESSION_PATH,
+    handler: "closeSession",
+  },
+  {
+    method: "POST",
+    path: `${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/tracks`,
+    handler: "addTracks",
+  },
+  {
+    method: "PUT",
+    path: `${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/renegotiate`,
+    handler: "renegotiateSession",
+  },
+  {
+    method: "PUT",
+    path: `${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/tracks/close`,
+    handler: "closeTracks",
+  },
+  {
+    method: "POST",
+    path: `${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/datachannels/establish`,
+    handler: "establishDataChannel",
+  },
+  {
+    method: "POST",
+    path: `${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/datachannels`,
+    handler: "addDataChannels",
+  },
+  {
+    method: "PUT",
+    path: `${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/datachannels/update`,
+    handler: "updateDataChannels",
+  },
+  {
+    method: "PUT",
+    path: `${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/datachannels/close`,
+    handler: "closeDataChannels",
+  },
+  {
+    method: "GET",
+    path: `${REMOTE_DESKTOP_REALTIME_BASE_PATH}/agents/:agentId/orchestration`,
+    handler: "getOrchestration",
+  },
+];
+const matchers = routes.map((route) => ({
+  ...route,
+  pattern: new RegExp("^" + route.path.replace(/:[^/]+/g, "([^/]+)") + "$"),
+}));
+/** Registration and publisher capability matching have one exact route table. */
+export const matchManagedDeviceRealtimeAuthRoute = (
+  method: string,
+  pathname: string,
+): { deviceId: string; sessionId: string; agentId: string | null } | null => {
+  for (const route of matchers) {
+    if (route.method !== method.toUpperCase()) continue;
+    const match = route.pattern.exec(pathname);
+    if (!match) continue;
+    try {
+      const deviceId = decodeURIComponent(match[1]);
+      return deviceId && !/[\\/\x00-\x20]/.test(deviceId)
+        ? {
+            deviceId,
+            sessionId: decodeURIComponent(match[2]),
+            agentId:
+              route.handler === "getOrchestration"
+                ? decodeURIComponent(match[3])
+                : null,
+          }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+};
 export const registerRemoteDesktopRealtimeRoutes = (
   app: Hono,
-  handlers: RemoteDesktopRealtimeHandlers
+  handlers: RemoteDesktopRealtimeHandlers,
 ): void => {
-  app.post(REMOTE_DESKTOP_REALTIME_SESSIONS_PATH, handlers.createSession);
-  app.delete(REMOTE_DESKTOP_REALTIME_SESSION_PATH, handlers.closeSession);
-  app.post(`${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/tracks`, handlers.addTracks);
-  app.put(`${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/renegotiate`, handlers.renegotiateSession);
-  app.put(`${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/tracks/close`, handlers.closeTracks);
-  app.post(
-    `${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/datachannels/establish`,
-    handlers.establishDataChannel
-  );
-  app.post(`${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/datachannels`, handlers.addDataChannels);
-  app.put(
-    `${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/datachannels/update`,
-    handlers.updateDataChannels
-  );
-  app.put(`${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/datachannels/close`, handlers.closeDataChannels);
-  app.get(
-    `${REMOTE_DESKTOP_REALTIME_BASE_PATH}/agents/:agentId/orchestration`,
-    handlers.getOrchestration
-  );
+  for (const route of routes)
+    app.on(route.method, route.path, handlers[route.handler]);
 };

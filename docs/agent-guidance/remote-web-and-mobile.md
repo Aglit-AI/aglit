@@ -1,5 +1,38 @@
 # Aglit guidance
 
+## Remote request authorization
+
+`resolveRemoteRouteInputs` owns path/query/header/cookie precedence. Parent and
+standalone workers install the same `createRemoteRequestMiddleware` before
+assets, metadata, or tunnel dispatch. Its immutable context is bound to the exact
+Request and records the verified principal, canonical target, selected device,
+workspace, and visible approved device records. A second installation reuses that
+proof; raw IDs, attribution objects, and boolean markers do not grant authority.
+
+Every supplied device/workspace scope must be approved. Workspace lists include
+only approved devices assigned to that workspace; managed team policy overrides
+stale ownership records. Session/challenge hints and default selection are
+resolved at the boundary, and auth/bootstrap/retries consume its selected record
+without reopening global or deterministic selection. Unscoped authenticated auth
+responses may return an empty device list without exposing stale managed entries.
+
+Human authentication uses the common account verifier and bearer extractor.
+Ambient session mutations require CSRF, and cookie WebSockets require the supported
+browser Origin. Managed publishers and employee delegations retain exact method,
+path, body and target capabilities; failed proofs never fall back to a human
+cookie. Browser session nonce/signature headers are a separate runtime protocol.
+Exact session-sync/notification routes authenticate their submitted credentials
+in their own handler and receive no viewer/device metadata authority.
+
+Workspace vanity routing is retired. `x-aglit-vanity-subdomain` is rejected with a
+metadata-free 410; workspace and employee IDs are the supported routing inputs.
+Public login/static/branding responses cannot select a desktop tunnel. Managed
+device tunnel aliases remain transport addresses after authorization.
+
+The focused `security-remote-scope.test.ts` matrix exercises both workers,
+pre-dispatch denial, actual shell/auth metadata, credential provenance, CSRF,
+WebSocket Origin, signed publisher conflicts, and Pipeline session handoff.
+
 ## Opening existing chat links
 
 An explicit employee-device/session route can resolve before its conversation
