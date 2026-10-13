@@ -113,15 +113,17 @@ still need verification.
 - Package: `ai.aglit.mobile`.
 - Store URL recorded in the product source:
   `https://play.google.com/store/apps/details?id=ai.aglit.mobile`.
-  Availability was not verified; supply an accessible signed APK if the listing
-  is unavailable.
+  Public listing availability for 1.0.270 was verified in the release checkpoint
+  below; this is not evidence of privileged-provider approval.
 - Play app-signing SHA-256: `4F:0F:68:9F:70:63:5D:8C:5D:2F:9E:F1:7A:B4:5E:24:0A:8C:D1:57:11:AD:CA:88:05:50:14:C6:31:ED:80:F6`,
   verified through the production version 61 generated-APK metadata. This is
   the Store signing certificate, distinct from the upload certificate.
   Confirm any future rotation against the actual distributed APK before review.
 - Privacy/terms URLs recorded in the product source:
   `https://aglit.ai/privacy` and `https://aglit.ai/terms`.
-  Verify that they render the actual policies before submitting.
+  Both rendered their actual policy documents in Chrome on October 13, with a
+  displayed October 13 update date. This verifies accessibility only, not legal
+  adequacy or credential-provider approval. No terms were accepted or form submitted.
 - Organization contact and submitter email: `allen@aglit.ai`, explicitly supplied
   by the user for this draft. Submitter: Allen. Organization: Aglit AI.
   Formal role/title and the form's required full name still need confirmation
