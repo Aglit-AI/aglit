@@ -213,9 +213,9 @@ export class CodexNativeIoService implements NativeIoBackend {
       options.abortSignal?.addEventListener('abort', abort, { once: true });
       const env: Record<string, string | null> = {};
       for (const [key, value] of Object.entries(options.env || {})) if (value !== undefined) env[key] = value;
-      // Local execution never inherits inference credentials or the user's Codex home.
-      for (const key of ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', 'OPENAI_BASE_URL']) env[key] = null;
-      env.CODEX_HOME = this.home!;
+      // The I/O server itself stays credential-free. Explicit backend-selected
+      // child environment belongs to the authorized program (including model/proxy
+      // configuration) and must not be replaced with the executor's private home.
       const response = this.request('command/exec', {
         command, cwd: options.cwd, env, processId, sandboxPolicy: policy,
         ...(options.stdin ? { streamStdin: true } : {}),
