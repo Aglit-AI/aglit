@@ -1,4 +1,7 @@
-import { RemoteDeviceSelector, type RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
+import { useWorkspace } from '@/hooks/useWorkspace';
+
+import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
+import { RemoteEmployeeSelector, toEmployeeNameFromDevice } from './RemoteEmployeeSelector';
 
 export function RemoteEmployeeUnavailable({
   devices,
@@ -13,15 +16,22 @@ export function RemoteEmployeeUnavailable({
   onRefresh: () => void | Promise<void>;
   onRetry: () => void;
 }) {
-  const employeeName = devices.find(device => device.deviceId === selectedDeviceId)?.deviceName;
+  const { workspaces, refreshWorkspaces, refreshing } = useWorkspace({
+    includeAllRemoteReferences: true,
+  });
+  const selectedDevice = devices.find(device => device.deviceId === selectedDeviceId);
+  const employeeName = selectedDevice ? toEmployeeNameFromDevice(selectedDevice) : undefined;
   return (
     <div className="safe-area-container flex min-h-screen flex-col bg-[#fbfbfc] text-neutral-950">
       <nav aria-label="Employees" className="flex items-center border-b border-neutral-200 px-6 py-4">
-        <RemoteDeviceSelector
+        <RemoteEmployeeSelector
           devices={devices}
           selectedDeviceId={selectedDeviceId ?? ''}
-          onChange={onSelect}
+          onSelectDevice={onSelect}
           onRefreshDevices={onRefresh}
+          workspaces={workspaces}
+          onRefresh={refreshWorkspaces}
+          refreshing={refreshing}
         />
       </nav>
       <main className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
