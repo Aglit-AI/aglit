@@ -1,5 +1,13 @@
 # Shared customer installers and managed VM rollout
 
+### Native control bootstrap dependency — October 12, 2026
+
+Source inspection at the actual packaged revision 692e2777a confirms that CodexComputerService requires a preinstalled openai-bundled marketplace under the selected Codex configuration directory, including unified-computer-use assets. It throws `Preinstalled native Codex plugin assets unavailable` when that marketplace is absent. The current customerGuestInstallCommand verifies and installs the shared signed Aglit archive and starts its private LaunchAgent; it does not provision that marketplace, the native desktop helper or browser setup. The package's provider runtime closure includes Codex CLI, which does not by itself establish those native-control prerequisites.
+
+A bounded check of the actual packaged Codex 0.159.2 executable on the trusted Agle build VM, using a newly created private empty HOME/CODEX_HOME, returned exit 0 and structured plugin inventory with zero installed and zero available plugins. The disposable directory was removed. An initial diagnostic omitted creating CODEX_HOME and failed directory resolution; only the corrected check establishes this result. No account credential, model request, plugin installation or existing Codex profile was used. This empty inventory does not establish that official marketplaces cannot be configured; it establishes that the shipped CLI does not automatically supply this prerequisite for an empty customer profile.
+
+Official setup documentation requires Computer Use plugin setup and native macOS permissions, and browser extension setup through the desktop app. See [Computer Use](https://learn.chatgpt.com/docs/computer-use), [browser extension](https://learn.chatgpt.com/docs/chrome-extension), and [CLI plugin commands](https://learn.chatgpt.com/docs/cli/reference). These documents do not establish an unattended complete customer-VM bootstrap. Wire the reviewed shared bootstrap and prove native plugin, browser connection and effective computer control in a fresh owner VM before accepting setup. Existing managed-machine permission repair and an installed extension ID are insufficient evidence. Claude remains the user's explicit guest Claude Code CLI exception; provider login reuse is independent of this native-control dependency.
+
 
 ## Current customer acceptance status — October 12, 2026
 
@@ -10,7 +18,7 @@ The current fixed app candidate is **692e2777a5044f4396c4ba4f5f10cb6d134e1ec0 / 
 | Signed/notarized Mac app | Actual app verifier passed source/version, hardened signature, Gatekeeper and stapled ticket | Passed for fixed app |
 | Final DMG/shared ZIP | Job completed exit 0; all five recorded hashes independently matched and shared ZIP source entry verified | Passed for fixed archives |
 | Original Miki installation/startup | Latest 692e2777a DMG verified, installed and admitted; bundled CLI/SDK startup and actual fresh native setup/assets/host-route denial passed; existing customer profile restored | Passed for installation/startup; full setup still pending |
-| Fresh VM/bootstrap/viewing | Native owner/restore/enrollment/activation implementation compiled; real fresh macOS setup walkthrough missing | Pending |
+| Fresh VM/bootstrap/viewing | Native owner/restore/enrollment/activation implementation compiled; current customer guest install does not provision the native Codex plugin/browser prerequisites; real fresh macOS setup walkthrough missing | Pending; bootstrap dependency open |
 | Existing OAuth and guest actions | Native consent/import/refresh and actual model/computer execution for latest provider flows are unverified | Pending |
 | Joe/current Windows | Original exact Joe VM is running and PowerShell Direct reports JOE-VM / Windows 11 Evaluation build 26300; old shared-install proof remains historical | Latest customer checks pending; Windows unsigned by user decision |
 | Public download/CTA | Source removes download login requirement and replaces Hire Employee with Download/Console; no public artifact/traffic promotion performed | Pending authorized delivery |
