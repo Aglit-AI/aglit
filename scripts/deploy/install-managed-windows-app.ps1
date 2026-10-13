@@ -3109,7 +3109,7 @@ async function checkNativeIo(modulesRoot) {
   const triple = triples[`${platform}:${arch}`];
   if (!triple) throw new Error('Unsupported native I/O platform');
   const metadata = JSON.parse(fs.readFileSync(path.join(modulesRoot, '@openai', 'codex', 'package.json'), 'utf8'));
-  if (metadata.name !== '@openai/codex' || !(metadata.version === '0.153.4' || (metadata.version === '0.159.2' && platform === 'darwin' && arch === 'arm64'))) throw new Error('Unreviewed packaged Codex version');
+  if (metadata.name !== '@openai/codex' || !(metadata.version === '0.153.4' || (metadata.version === '0.159.2' && ((platform === 'darwin' && arch === 'arm64') || (platform === 'win32' && arch === 'x64'))))) throw new Error('Unreviewed packaged Codex version');
   const roots = [path.join(modulesRoot, '@openai', `codex-${platform}-${arch}`, 'vendor', triple), path.join(modulesRoot, '@openai', 'codex', 'vendor', triple)];
   const exe = platform === 'win32' ? 'codex.exe' : 'codex';
   const binary = roots.flatMap(root => ['bin', 'codex'].map(dir => path.join(root, dir, exe))).find(file => fs.existsSync(file) && fs.statSync(file).isFile());
