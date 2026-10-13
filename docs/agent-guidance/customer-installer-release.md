@@ -48,9 +48,17 @@ ASAR SHA-256
 `1abefe0683635fbcba80656bc808c4452b31bd56bc14f922c8d72f5dc2780761`.
 An exact disposable native-console task launched that candidate and was removed.
 Its newly created owner/SYSTEM-only customer profile verifies correctly, fixing
-the earlier inherited-ACL failure. A bounded thirty-second check still found no
-main window, so startup and rendered setup remain unaccepted. Only fixed-path,
-secret-safe diagnosis of this owned candidate is continuing. The original
+the earlier inherited-ACL failure. Initialization, Express startup, BrowserWindow
+creation, setup-document loading and tray initialization milestones completed.
+The initial thirty-second `MainWindowHandle` check ran in SSH Session 0 while
+the application runs in native console Session 1. That session-scoped window
+observation cannot establish a startup failure. An exact disposable console
+observer confirmed Session 1, pinned all four candidate processes and found
+three owned Electron frames with one visible and none minimized. In the correct
+session the candidate's `MainWindowHandle` is nonzero. Installation and native
+window startup pass; rendered content, fresh VM setup, account reuse and browser
+control remain unaccepted. The exact observer task/context/output were removed
+in its finally cleanup. The original
 production executable hash and original Joe VM identity/running state remain
 unchanged; no remote-access, hypervisor or VM setup operation was performed.
 
@@ -70,7 +78,7 @@ ACLs because Windows ignores POSIX mode 0700. The later private-profile guard
 correctly rejected it. The corrected source uses atomic native SID/SYSTEM-only
 directory creation before logging and refuses existing damaged profiles. This
 startup correction passed the sourceea55 profile retry described above; its
-later window-startup boundary is still under diagnosis. The failed
+native window presence subsequently passed in the correct session. The failed
 task-created profile contains only Chromium's early Local State artifact. Its
 identity and closed handles were checked before the whole directory was renamed
 into the owned private validation stage; it was preserved without reading its
