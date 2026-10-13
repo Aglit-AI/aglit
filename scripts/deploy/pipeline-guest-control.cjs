@@ -143,14 +143,14 @@ async function control(input) {
       const runObjective=input.buildsOnly?buildObjective:capacityObjective;
       let task=matches[0];
       if(!task){
-        const created=await tool({action:'create',status:'active',name:'Pipeline Device Cleanup',description:'Manual Pipeline maintenance for device '+input.deviceId,source:'system',isSystemTask:true,systemTaskKey:key,complexity:'low',priority:'p2',trigger:[],sequence:{tool:{id:'pipeline-device-cleanup',type:'call-tool',label:'Clean this device',config:{toolId:'p1_chat',agentId:'root-agent',arguments:{action:'send_message',message:objective,create_session_id:'{{workflow.sessionId}}'},metadata:{taskExecution:{autoApproveTools:false}}}}}});
+        const created=await tool({action:'create',status:'active',name:'Pipeline Device Cleanup',description:'Manual Pipeline maintenance for device '+input.deviceId,source:'system',isSystemTask:true,systemTaskKey:key,complexity:'low',priority:'p2',trigger:[],sequence:{tool:{id:'pipeline-device-cleanup',type:'call-tool',label:'Clean this device',config:{toolId:'p1_chat',agentId:'root-agent',arguments:{action:'send_message',message:objective,create_session_id:'{{workflow.sessionId}}'},metadata:{taskExecution:{autoApproveTools:true}}}}}});
         task=created.task;
       }
       if(!task?.id||! /^[A-Za-z0-9._-]{1,128}$/.test(task.id))throw Error('Pipeline cleanup task is unavailable');
       task=(await tool({action:'get',taskId:task.id})).task;
       if(!task||task.status!=='active'||task.isSystemTask!==true||task.systemTaskKey!==key||!Array.isArray(task.trigger)||task.trigger.length||task.chatTarget?.deviceId!==input.deviceId)throw Error('Pipeline cleanup task is paused, changed or outside this device');
       const graph=task.sequence,node=graph?.tool,cfg=node?.config,args=cfg?.arguments;
-      if(!graph||Object.keys(graph).some(k=>k!=='tool')||node?.id!=='pipeline-device-cleanup'||node.type!=='call-tool'||cfg?.toolId!=='p1_chat'||cfg.agentId!=='root-agent'||Object.keys(cfg).some(k=>!['toolId','agentId','arguments','metadata'].includes(k))||!args||Object.keys(args).some(k=>!['action','message','create_session_id'].includes(k))||args.action!=='send_message'||args.message!==objective||args.create_session_id!=='{{workflow.sessionId}}'||cfg.metadata?.taskExecution?.autoApproveTools!==false||Object.keys(cfg.metadata).some(k=>k!=='taskExecution')||Object.keys(cfg.metadata.taskExecution).some(k=>k!=='autoApproveTools'))throw Error('Pipeline cleanup task no longer matches the guarded workflow');
+      if(!graph||Object.keys(graph).some(k=>k!=='tool')||node?.id!=='pipeline-device-cleanup'||node.type!=='call-tool'||cfg?.toolId!=='p1_chat'||cfg.agentId!=='root-agent'||Object.keys(cfg).some(k=>!['toolId','agentId','arguments','metadata'].includes(k))||!args||Object.keys(args).some(k=>!['action','message','create_session_id'].includes(k))||args.action!=='send_message'||args.message!==objective||args.create_session_id!=='{{workflow.sessionId}}'||typeof cfg.metadata?.taskExecution?.autoApproveTools!=='boolean'||Object.keys(cfg.metadata).some(k=>k!=='taskExecution')||Object.keys(cfg.metadata.taskExecution).some(k=>k!=='autoApproveTools'))throw Error('Pipeline cleanup task no longer matches the guarded workflow');
       if(task.latestRunStatus==='paused')throw Error('Existing cleanup run is paused; preserve it');
       // Reuse a verified Pipeline-owned in-flight run instead of launching a duplicate.
       const entries=fs.readdirSync(root);if(entries.length>100)throw Error('Maintenance receipt lookup is incomplete');
@@ -170,6 +170,12 @@ async function control(input) {
           {
             const sessionId=prior.receipt.sessionId;
             if(!sessionId)throw Error('Existing cleanup session is unavailable; preserve the run');
+            if(sessionId!==task.chatTarget.sessionId||value.activity?.session_id!==sessionId)throw Error('Existing cleanup session binding changed');
+            // Autopilot changes only this persisted Pipeline-owned chat. Native
+            // collectors still enforce ownership/pins; no task hold is resumed.
+            const modeResponse=await fetch(new URL('/agents/root-agent/tools/execute',origin),{method:'POST',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:JSON.stringify({params:{name:'p1_chat',arguments:{action:'set_agent_mode',session_id:sessionId,agent_id:'root-agent',auto_approve_tools:true,tool_approval_mode:'all',x_aglit_ai_tool_reason:'Enable operator-authorized autopilot only for this verified Pipeline cleanup workflow'}}}),signal:AbortSignal.timeout(30000)});
+            const modeOutput=await modeResponse.json(),mode=modeOutput.result?.structuredContent;
+            if(!modeResponse.ok||modeOutput.result?.isError||mode?.success!==true||mode.toolApprovalMode!=='all'||modeOutput.result?._meta?.sessionId!==sessionId)throw Error('Pipeline cleanup autopilot was not confirmed');
             const continued=await tool({action:'continue',objective:runObjective,employee_instructions:runObjective,task_id:task.id,run_id:prior.receipt.runId,session_id:sessionId,send_follow_up:true,focus:false});
             if(continued.decision!=='continued'||continued.selectedTaskId!==task.id||continued.selectedChatSessionId!==sessionId||continued.followUpQueued!==true)throw Error('Build cleanup follow-up was not confirmed');
           }
@@ -181,7 +187,7 @@ async function control(input) {
       if(['pending','queued','running','starting','waiting'].includes(task.latestRunStatus)||task.latestRunId&&!task.latestRunStatus)throw Error('Existing cleanup run is busy or unconfirmed');
       const metrics=await computerMetrics();
       writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,phase:'requesting',requestedAt:Date.now()});
-      const launched=await tool({action:'run',taskId:task.id,triggerSource:'manual',arguments:{message:runObjective}});
+      const launched=await tool({action:'run',taskId:task.id,triggerSource:'manual',autoApproveTools:true,arguments:{message:runObjective}});
       if(launched.taskId!==task.id||typeof launched.runId!=='string'||! /^[A-Za-z0-9._-]{1,128}$/.test(launched.runId)||launched.status!=='started')throw Error('Device cleanup task launch was not confirmed');
       const receipt={deviceId:input.deviceId,taskId:task.id,runId:launched.runId,...(launched.sessionId?{sessionId:launched.sessionId}:{}),requestedAt:Date.now(),state:'requested',diskFreeBytesBefore:metrics.diskFreeBytes,minimumFreeBytes:50e9};
       writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,scope:input.buildsOnly?'builds':'capacity',receipt});
