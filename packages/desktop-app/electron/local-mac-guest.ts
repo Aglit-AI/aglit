@@ -315,7 +315,9 @@ export class LocalMacGuestController {
     >;
     await this.assertActivation(generation);
     if (!isTartVmRunning(metadata)) {
-      this.guestProcess = spawn(this.tartExecutable, ['run', options.vmId, '--no-graphics'], {
+      // A fresh customer must complete owner login in the real guest app/browser.
+      // Keep that guest desktop visible even when its earlier setup window closed.
+      this.guestProcess = spawn(this.tartExecutable, ['run', options.vmId], {
         stdio: 'ignore',
       });
       this.guestProcess.on('error', () =>
@@ -326,6 +328,9 @@ export class LocalMacGuestController {
           error: 'Tart guest exited',
         })
       );
+      this.guestProcess.once('exit', () => {
+        if (generation === this.generation) this.revoke();
+      });
     }
     let guestIp = '';
     for (let attempt = 0; attempt < 30; attempt += 1) {

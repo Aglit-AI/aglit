@@ -245,6 +245,13 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   private report(status: { vmId: string; phase: string; downloadedBytes?: number }) {
     this.progress = status; this.deps.onProgress?.(status);
   }
+  private revokeVm(vmId: string) {
+    for (const subscription of this.subscriptions) {
+      if (subscription.enrollment.options.vmId === vmId) {
+        this.subscriptions.delete(subscription); subscription.revoke();
+      }
+    }
+  }
   async create(): Promise<{ vmId: string; restoreId: string }> {
     const vmId = 'aglit-' + randomUUID();
     await this.owner();
@@ -359,7 +366,10 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
           this.setupProcesses.delete(vmId); this.setupScopes.delete(vmId);
         }
       };
-      child.once('exit', cleanup);
+      child.once('exit', () => {
+        if (this.setupProcesses.get(vmId) === child) this.revokeVm(vmId);
+        cleanup();
+      });
       await new Promise<void>((resolve, reject) => {
         child.once('spawn', resolve);
         child.once('error', error => { cleanup(); reject(error); });
@@ -576,8 +586,12 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
         if (this.modelTransports.get(enrollment.revision) === transport)
           this.configurationStates.set(enrollment.revision, { state: 'ready', agentId: result.agentId });
       }).catch(() => {
-        if (this.modelTransports.get(enrollment.revision) === transport)
+        if (!signal.aborted && this.modelTransports.get(enrollment.revision) === transport) {
           this.configurationStates.set(enrollment.revision, { state: 'error' });
+          // A reachable dashboard is insufficient when owner/model setup failed.
+          // Revoke this activation so Stop/Activate can establish a new transport.
+          this.revokeVm(enrollment.options.vmId);
+        }
       });
     } catch (error) { await transport.close(); throw error; }
   }
@@ -588,7 +602,8 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     } finally {
       const transport = this.modelTransports.get(enrollment.revision);
       this.modelTransports.delete(enrollment.revision);
-      this.configurationStates.delete(enrollment.revision);
+      if (this.configurationStates.get(enrollment.revision)?.state !== 'error')
+        this.configurationStates.delete(enrollment.revision);
       await transport?.close();
     }
   }
