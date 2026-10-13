@@ -5,12 +5,15 @@ import type { WebViewMessageEvent } from 'react-native-webview';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import {
-  arrayBufferToBase64,
   decideRemoteSessionRepair,
   isRemoteSessionSetupRequiredReason,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 
 import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
+import { TRUSTED_MOBILE_WEB_ORIGIN } from '../config/mobileWebViewSecurity';
+import { REMOTE_ACCESS_API_URL } from '../config/mobileRuntimeConfig';
+import { isTrustedMobileWebUrl, publicMobileSigningMaterial, publicMobileEncryptionMaterial } from '../utils/mobileWebViewSecurity';
+import { createMobileNativeCrypto } from '../utils/mobileNativeCrypto';
 import { MobileVoiceSessionModule } from '../config/mobileAppConstants';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
@@ -94,6 +97,8 @@ export function useMobileChatWebViewBridge(props: any) {
   const {
     chatWebViewRef,
     webViewRef,
+    nativeSessionScopeRef,
+    remoteSessionByDeviceRef,
     renderedChatTargetKey,
     notificationsEnabled,
     sharedKeychainModule,
@@ -184,6 +189,23 @@ export function useMobileChatWebViewBridge(props: any) {
     resetRemoteAccessCredentials,
     logAppEvent,
   } = runtime;
+  const nativeCryptoContextRef = useRef<any>(null);
+  nativeCryptoContextRef.current = () => {
+    const scope = nativeSessionScopeRef?.current;
+    const session = scope?.deviceId ? remoteSessionByDeviceRef?.current?.[scope.deviceId] : null;
+    return {
+      scopeId: scope?.scopeId ?? '', accountId: scope?.accountId ?? null,
+      deviceId: scope?.deviceId ?? null, sessionId: session?.sessionId ?? null,
+      sessionToken: session?.sessionToken ?? null,
+      privateKeyBase64: encryptionKeysRef.current?.privateKeyBase64,
+      publicKeyBase64: encryptionKeysRef.current?.publicKeyBase64,
+      serverPublicKeyBase64: session?.serverPublicKey,
+    };
+  };
+  const nativeCryptoRef = useRef<ReturnType<typeof createMobileNativeCrypto> | null>(null);
+  if (!nativeCryptoRef.current) {
+    nativeCryptoRef.current = createMobileNativeCrypto(() => nativeCryptoContextRef.current());
+  }
 
   const markNativeChatSessionActive = (
     sessionId: string | null,
@@ -292,7 +314,8 @@ export function useMobileChatWebViewBridge(props: any) {
       sourceWebViewRef?: MutableRefObject<any> | null,
       options?: { isRemoteSurface?: boolean }
     ) => {
-      if (!event?.nativeEvent?.data || Platform.OS === 'web') {
+      if (!event?.nativeEvent?.data || Platform.OS === 'web' ||
+          !isTrustedMobileWebUrl(event.nativeEvent.url, TRUSTED_MOBILE_WEB_ORIGIN)) {
         return;
       }
       const responseWebViewRef = sourceWebViewRef ?? activeWebViewRef;
@@ -307,6 +330,21 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') {
+        return;
+      }
+
+      if (parsed.type === 'remoteSessionCrypto') {
+        const id = typeof parsed.id === 'string' ? parsed.id : null;
+        if (!id || !responseWebViewRef.current) return;
+        let result: unknown = null;
+        let error: string | null = null;
+        try {
+          result = nativeCryptoRef.current!.request(parsed);
+        } catch (failure) {
+          error = failure instanceof Error ? failure.message : 'native_crypto_failed';
+        }
+        injectSafeMobileJavaScript(responseWebViewRef.current, 'native-crypto-response',
+          `window.__AGLIT_HANDLE_MOBILE_CRYPTO_RESPONSE__ && window.__AGLIT_HANDLE_MOBILE_CRYPTO_RESPONSE__(${JSON.stringify({ id, result, error })}); true;`);
         return;
       }
 
@@ -758,20 +796,13 @@ export function useMobileChatWebViewBridge(props: any) {
               ...(serverPublicKey ? { serverPublicKeyBase64: serverPublicKey } : {}),
             }
           : encryptionKeys;
-        const shouldReuseDerivedAesKey =
-          !serverPublicKey || encryptionKeysRef.current?.serverPublicKeyBase64 === serverPublicKey;
-        const derivedAesKeyBase64 =
-          shouldReuseDerivedAesKey && derivedAesKeyRef.current
-            ? arrayBufferToBase64(derivedAesKeyRef.current)
-            : null;
         const material = {
           remoteDeviceId: targetRemoteDeviceId,
           remoteSessionId,
           remoteSessionToken,
           clientInstanceId: runtime.clientInstanceIdRef?.current ?? null,
-          signingKeys: signingKeysRef.current,
-          encryptionKeys: encryptionKeysWithServer,
-          aesKeyBase64: derivedAesKeyBase64,
+          signingKeys: publicMobileSigningMaterial(signingKeysRef.current),
+          encryptionKeys: publicMobileEncryptionMaterial(encryptionKeysWithServer),
         };
         injectSafeMobileJavaScript(
           responseWebViewRef.current,
@@ -801,14 +832,7 @@ export function useMobileChatWebViewBridge(props: any) {
               if (material.signingKeys) {
                 window.__AGLIT_RESTORED_SIGNING_KEYS__ = material.signingKeys;
               }
-              if (material.aesKeyBase64 || material.encryptionKeys) {
-                window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = {
-                  aesKeyBase64: material.aesKeyBase64 || undefined,
-                  privateKeyBase64: material.encryptionKeys && material.encryptionKeys.privateKeyBase64 ? material.encryptionKeys.privateKeyBase64 : undefined,
-                  publicKeyBase64: material.encryptionKeys && material.encryptionKeys.publicKeyBase64 ? material.encryptionKeys.publicKeyBase64 : undefined,
-                  serverPublicKeyBase64: material.encryptionKeys && material.encryptionKeys.serverPublicKeyBase64 ? material.encryptionKeys.serverPublicKeyBase64 : undefined
-                };
-              }
+              window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = material.encryptionKeys;
               window.dispatchEvent(new CustomEvent('aglitMobileBridgeRuntimeUpdated', { detail: { source: 'requestRemoteSessionMaterial' } }));
             })();
             true;
@@ -901,14 +925,22 @@ export function useMobileChatWebViewBridge(props: any) {
             agentId: typeof payload.agentId === 'string' ? payload.agentId : null,
             sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : null,
           });
+          const voiceUrl = new URL(payload.wsUrl);
+          const configuredApi = new URL(REMOTE_ACCESS_API_URL);
+          const expectedProtocol = configuredApi.protocol === 'https:' ? 'wss:' : 'ws:';
+          if (voiceUrl.protocol !== expectedProtocol || voiceUrl.host !== configuredApi.host ||
+              voiceUrl.username || voiceUrl.password || voiceUrl.searchParams.get('e2e') !== '1' ||
+              !voiceUrl.pathname.startsWith('/remote-access/') || !voiceUrl.pathname.includes('/voice/')) {
+            throw new Error('native_voice_untrusted_endpoint');
+          }
+          const nativeVoiceKey = nativeCryptoRef.current!.resolveNativeVoiceKey({
+            scopeId: parsed.scopeId, deviceId: parsed.deviceId, sessionId: parsed.remoteSessionId,
+          }, payload.aesKeyBase64);
           const result = await MobileVoiceSessionModule.startVoiceTransport({
             wsUrl: typeof payload.wsUrl === 'string' ? payload.wsUrl : '',
             configJson: typeof payload.configJson === 'string' ? payload.configJson : '{}',
             headers: nativeVoiceHeaders,
-            aesKeyBase64:
-              typeof payload.aesKeyBase64 === 'string' && payload.aesKeyBase64.length > 0
-                ? payload.aesKeyBase64
-                : null,
+            aesKeyBase64: nativeVoiceKey,
             agentId: typeof payload.agentId === 'string' ? payload.agentId : null,
             sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : null,
             title: typeof payload.title === 'string' ? payload.title : null,
@@ -1194,28 +1226,7 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'serverEncryptionPublicKey') {
-        const serverPublicKey =
-          typeof parsed.serverPublicKeyBase64 === 'string'
-            ? parsed.serverPublicKeyBase64.trim()
-            : null;
-        const privateKeyBase64 = encryptionKeysRef.current?.privateKeyBase64?.trim() || null;
-        if (serverPublicKey && privateKeyBase64) {
-          console.log('[2FA] Received updated server encryption key from WebView');
-          const nextEncryptionKeys = {
-            privateKeyBase64,
-            publicKeyBase64: encryptionKeysRef.current?.publicKeyBase64 ?? '',
-            serverPublicKeyBase64: serverPublicKey,
-          };
-          encryptionKeysRef.current = nextEncryptionKeys;
-          derivedAesKeyRef.current = deriveAESKey(privateKeyBase64, serverPublicKey);
-          void SecureStore.setItemAsync(
-            ENCRYPTION_KEYS_STORAGE_KEY,
-            JSON.stringify(nextEncryptionKeys)
-          ).catch(err =>
-            console.warn('[2FA] Failed to persist updated server encryption key:', err)
-          );
-          syncRemoteSessionMapForActiveDevice(undefined, undefined, serverPublicKey);
-        }
+        // A page-supplied key alone is not an authenticated device rotation.
         return;
       }
 
@@ -1262,6 +1273,9 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'signRequest') {
+        const signingScope = nativeSessionScopeRef?.current;
+        if (!signingScope?.accountId || !signingScope.deviceId ||
+            parsed.scopeId !== signingScope.scopeId || parsed.deviceId !== signingScope.deviceId) return;
         const id = typeof parsed.id === 'string' ? parsed.id : null;
         const nonce = typeof parsed.nonce === 'string' ? parsed.nonce : null;
         const bodyJson = typeof parsed.bodyJson === 'string' ? parsed.bodyJson : '{}';
@@ -1303,6 +1317,7 @@ export function useMobileChatWebViewBridge(props: any) {
           }
         }
 
+        if (nativeSessionScopeRef?.current?.scopeId !== signingScope.scopeId) return;
         if (!id || !signingKeys?.privateKeyBase64) {
           errorMessage = 'missing_signing_keys';
         } else {
@@ -1722,6 +1737,8 @@ export function useMobileChatWebViewBridge(props: any) {
       signRequestWithKey,
       signingKeysRef,
       SIGNING_KEYS_STORAGE_KEY,
+      nativeSessionScopeRef,
+      remoteSessionByDeviceRef,
       suppressAutoTwoFactorDialogRef,
       syncRemoteSessionMapForActiveDevice,
       toAbsoluteUrl,

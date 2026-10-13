@@ -1289,9 +1289,6 @@ function AppContent(): React.JSX.Element {
         clientInstanceIdToRestore: clientInstanceIdRef.current,
         signingKeysToRestore: signingKeysRef.current,
         encryptionKeysToRestore: encryptionKeysRef.current,
-        derivedAesKeyBase64: derivedAesKeyRef.current
-          ? arrayBufferToBase64(derivedAesKeyRef.current)
-          : null,
         webGaMeasurementId: WEB_GA_MEASUREMENT_ID,
         iosGaMeasurementId: IOS_GA_MEASUREMENT_ID,
         androidGaMeasurementId: ANDROID_GA_MEASUREMENT_ID,
@@ -2215,6 +2212,7 @@ function AppContent(): React.JSX.Element {
   });
   const { handleWebViewMessage } = useMobileChatWebViewBridge({
     chatWebViewRef,
+    nativeSessionScopeRef,
     renderedChatTargetKey: mobileWebChatStableTargetKey,
     notificationsEnabled,
     sharedKeychainModule: SharedKeychainModule,

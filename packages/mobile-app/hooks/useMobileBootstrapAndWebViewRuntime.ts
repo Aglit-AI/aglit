@@ -1,3 +1,4 @@
+import { publicMobileSigningMaterial, publicMobileEncryptionMaterial } from '../utils/mobileWebViewSecurity';
 import { AppState, Platform } from 'react-native';
 import { useCallback, useEffect, useRef } from 'react';
 
@@ -7,7 +8,6 @@ import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
 import { readMobileBootstrapStorage } from './mobileBootstrapStorage';
 import {
-  arrayBufferToBase64,
   deriveECDHPublicKeyBase64,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 
@@ -228,7 +228,7 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
       const normalizedSigningKeys =
         signingKeys && signingKeys.publicKeyBase64
           ? {
-              ...signingKeys,
+              ...publicMobileSigningMaterial(signingKeys),
               algorithm:
                 signingKeys.algorithm ?? inferSigningAlgorithm(signingKeys.publicKeyBase64),
             }
@@ -262,12 +262,6 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
               serverPublicKeyBase64: targetServerPublicKey,
             }
           : encryptionKeysRef.current;
-      const aesKeyBase64 =
-        derivedAesKeyRef.current &&
-        (!targetServerPublicKey ||
-          encryptionKeysRef.current?.serverPublicKeyBase64 === targetServerPublicKey)
-          ? arrayBufferToBase64(derivedAesKeyRef.current)
-          : null;
       const mobileAppState = AppState.currentState;
       const runtimeUpdateScript = `
 (function () {
@@ -320,32 +314,7 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     if (signingKeys) {
       window.__AGLIT_RESTORED_SIGNING_KEYS__ = signingKeys;
     }
-    var aesKeyBase64 = ${JSON.stringify(aesKeyBase64)};
-    var encryptionKeys = ${JSON.stringify(encryptionKeys)};
-    if (
-      aesKeyBase64 ||
-      (encryptionKeys &&
-        typeof encryptionKeys.privateKeyBase64 === 'string' &&
-        encryptionKeys.privateKeyBase64.length > 0 &&
-        typeof encryptionKeys.serverPublicKeyBase64 === 'string' &&
-        encryptionKeys.serverPublicKeyBase64.length > 0)
-    ) {
-      window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = {
-        aesKeyBase64: aesKeyBase64 || undefined,
-        privateKeyBase64:
-          encryptionKeys && encryptionKeys.privateKeyBase64
-            ? encryptionKeys.privateKeyBase64
-            : undefined,
-        serverPublicKeyBase64:
-          encryptionKeys && encryptionKeys.serverPublicKeyBase64
-            ? encryptionKeys.serverPublicKeyBase64
-            : undefined,
-        publicKeyBase64:
-          encryptionKeys && encryptionKeys.publicKeyBase64
-            ? encryptionKeys.publicKeyBase64
-            : undefined,
-      };
-    }
+    window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = ${JSON.stringify(publicMobileEncryptionMaterial(encryptionKeys))};
     var mobileAppState = ${JSON.stringify(mobileAppState)};
     window.__AGLIT_MOBILE_APP_STATE__ = mobileAppState;
     if (typeof window.dispatchEvent === 'function') {
