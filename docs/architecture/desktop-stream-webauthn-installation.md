@@ -91,6 +91,49 @@ with an owned website; see [Android's WebView prerequisites](https://developer.a
 Do not use an extra WebView as a substitute for the privileged caller approval or
 claim that a browser API probe proves arbitrary-site credential support.
 
+### Android provider review draft
+
+This is an unsubmitted draft for [Google's privileged access review](https://docs.google.com/forms/d/e/1FAIpQLScRuk9tTg0QPfSWl9SbpbIorX8xx2FCXlmoUYftCX2MxG4qyg/viewform).
+It describes the intended native implementation, not an already working mobile
+feature. The Android and iOS app identifiers in `packages/mobile-app/app.json`
+are both `ai.aglit.mobile`. The user authorized validation on both physical
+iPhone and Android phones; their actual OS versions and signing distributions
+still need verification.
+
+- App: Aglit AI; organization: Aglit AI, Inc.
+- Package: `ai.aglit.mobile`.
+- Store URL recorded in the product source:
+  `https://play.google.com/store/apps/details?id=ai.aglit.mobile`.
+  Availability was not verified; supply an accessible signed APK if the listing
+  is unavailable.
+- Signing certificate SHA-256 and distribution: **required, not yet verified**.
+  Use the certificate of the actual installed/Store-signed APK. A development
+  certificate or upload certificate does not establish the production caller.
+- Privacy/terms URLs recorded in the product source:
+  `https://aglit.ai/privacy` and `https://aglit.ai/terms`.
+  Verify that they render the actual policies before submitting.
+- Organization contact and submitter email: `allen@aglit.ai`, explicitly supplied
+  by the user for this draft. Submitter: Allen. Organization: Aglit AI.
+  Formal role/title and the form's required full name still need confirmation
+  before submission; do not invent them or reuse a private signing account as
+  the public organization contact.
+
+Proposed app/use-case description: Aglit lets a signed-in user view and control
+their authorized remote desktop. The native viewer will let that user explicitly
+approve a named website's FIDO2 request from the streamed browser, then use their
+phone's credential provider to answer it. Privileged caller approval is needed
+to preserve that website's HTTPS origin rather than substitute the Aglit app's
+origin. The provider will retain private keys and its normal user-verification UI.
+
+Proposed privacy/security description: Credential responses will be correlated
+to the current authenticated stream, operation, challenge and origin, returned
+over the dedicated encrypted peer channel, and kept out of analytics, storage,
+logs and the shared cloud input channel. Cancellation, expiry, disconnect and
+account/target changes will invalidate pending requests. A separate per-request
+user approval and the provider's authentication prompt remain required. These
+native controls still require implementation and physical-device acceptance;
+the current mobile app must remain unsupported until verified.
+
 ## Release evidence
 
 The earlier Store path was an unnecessary detour for managed VM upgrades. The
