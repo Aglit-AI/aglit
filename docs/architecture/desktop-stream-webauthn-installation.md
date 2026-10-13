@@ -272,6 +272,10 @@ Earlier cloud IDs above are superseded. Do not rebuild or resubmit completed rel
   their recorded bytes/hashes and strict code-signature verification passed.
   The finalizer now recomputes the aggregate identity and verifies every manifest
   entry before stapling; existing Apple-acceptance and promotion guards remain.
+  A fresh Chrome visit to the observed Agle employee URL failed remote-access
+  validation because the serving runtime did not return a device identity proof.
+  The frozen candidate includes the auth-response identity-proof wrapper; verify
+  this fresh web bootstrap after promotion without weakening identity checks.
 
 The user explicitly approved background continuation of these exact releases.
 The existing heartbeat continues from this checkpoint, preserving build-slot
