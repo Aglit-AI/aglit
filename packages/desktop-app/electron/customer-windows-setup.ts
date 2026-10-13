@@ -16,6 +16,7 @@ export interface CustomerWindowsSetupState {
 export interface CustomerWindowsSetupDependencies {
   profile: string;
   protectedStorage:CustomerWindowsProtectedStorage;
+  prepareGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<void>;
   configureGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<{agentId?:string}>;
   accounts?:ReturnType<typeof createCustomerWindowsAccounts>;
   assertRuntime(): void;
@@ -121,7 +122,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     activateVm:() => exclusive(async signal => {
       if(!deps.configureGuest)throw new Error('Native guest configuration unavailable');
       configuration={state:'bootstrapping'};
-      try{const connection=await runtime.getConnection();const enrolled=await custody.savedState();await deps.assertConsent('bootstrap-mini-computer',enrolled.vmId);await runtime.installSharedApplication(signal);const result=await deps.configureGuest(connection,signal);
+      try{const connection=await runtime.getConnection();const enrolled=await custody.savedState();await deps.assertConsent('bootstrap-mini-computer',enrolled.vmId);await deps.prepareGuest?.(connection,signal);await runtime.installSharedApplication(signal);const result=await deps.configureGuest(connection,signal);
         if(result.agentId!==undefined&&!/^[a-f0-9-]{36}$/.test(result.agentId))throw new Error('Native configured agent unavailable');
         configuration={state:'installed',agentId:result.agentId};return result;
       }catch{configuration={state:'error'};throw new Error('Mini computer setup could not finish; open it and retry');}

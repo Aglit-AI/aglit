@@ -228,3 +228,51 @@ and requests a Limited InteractiveToken desktop task rather than launching the
 UI with guestcontrol's elevated service token. It reports `installed` with an
 explicit unverified runtime handoff. Extension permission, native SDK readiness,
 model authorization and real browser control still need product proof.
+
+## Guest-owned Windows model transport
+
+`startCustomerWindowsGuestModels({profile, storage, fleetPublicKeys, codexCliPath,
+nodePath, geminiWorkerPath})` is mounted by native guest main after app/storage
+initialization and before API/provider startup. It returns `null` when no native
+model selection exists, otherwise a private model environment and `close()`.
+Session authorization is deferred until requests, using the guest's private SDK
+and genuine `local_installation_id`/session result. Nothing forwards host loopback
+or accepts a renderer's claimed account/role as a grant.
+
+Native `prepareGuest(connection, signal)` precedes the shared application start.
+It copies explicitly selected accounts and invokes the private
+`connection.configureModelWorker({provider, accountId, model}, signal)` for Codex,
+Grok or Gemini. That closed file binds the native SID, exact VM, enrollment
+revision and real provider-copy receipt. Claude Code keeps its own CLI harness;
+its copied default account is not relabeled as Codex transport.
+
+Windows inference has an independent native SID/ACL custody implementation and
+DPAPI-encrypted RSA signer, excluding fleet public keys. Codex/Grok dispatch keeps
+the existing signed local session-grant boundary. A held in-memory Windows home
+proof callback admits only this guest's known private temporary account leases;
+there is no environment/JSON callback registration and Mac behavior is unchanged.
+Gemini uses the existing pure content translator and fixed bundled SDK worker,
+with private native Windows directories and isolated native user-home environment.
+The worker does not initialize Gemini's agent/tools or silently enable Cloud
+billing. Genuine provider rejection remains rejection. Token refresh is retained
+in the exact guest-owned account and private copy receipt.
+
+These programs have bounded syntax and native PowerShell parser evidence. Actual
+inference, stream behavior, refresh and native browser control remain unverified.
+A selected/copied account or listening local worker is not model readiness.
+
+## Official Windows native browser application path
+
+OpenAI's current [Windows deployment guide](https://learn.chatgpt.com/docs/enterprise/windows-deployment)
+provides a Store-signed x64 MSIX and offline license, using Windows Appx
+provisioning or its documented Store installer. It does not provide a standalone
+MSI/non-Store EXE. The official x64 artifact is
+`https://persistent.oaistatic.com/codex-app-prod/ChatGPT-x64.msix`, paired with
+`https://persistent.oaistatic.com/codex-app-prod/ChatGPT-License.xml`.
+
+The [official browser extension guide](https://learn.chatgpt.com/docs/chrome-extension)
+requires the native app's Computer Use settings, browser plugin installation,
+actual extension-store permissions, and a browser showing Manage. Bundled CLI or
+Chrome installation alone does not establish the native app/plugin/MCP transport.
+Windows vendor application acquisition, package trust verification and native
+plugin/extension admission still need implementation and actual guest proof.
