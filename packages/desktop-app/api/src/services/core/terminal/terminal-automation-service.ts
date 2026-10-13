@@ -120,6 +120,7 @@ export interface TerminalSession {
   sessionId: string;
   pty?: PtyProcess;
   nativePolicyGrant?: NativeIoPolicyGrant;
+  streamDeliveryFailures?: number;
   /** True after the currently attached PTY has emitted its first non-empty chunk. */
   initialPtyOutputSeen?: boolean;
   containerSession?: ContainerSession;
@@ -198,6 +199,8 @@ export interface CommandHistoryEntry {
   rawOutput?: string;
   error?: string;
   duration?: number;
+  outputTruncated?: boolean;
+  outputDeliveryFailed?: boolean;
 }
 
 export interface TerminalExecutionResult {
@@ -212,6 +215,9 @@ export interface TerminalExecutionResult {
   sessionPath?: string;
   success?: boolean;
   timedOut?: boolean;
+  outputTruncated?: boolean;
+  outputDeliveryFailed?: boolean;
+  evidenceComplete?: boolean;
 }
 
 @singleton()
@@ -1717,6 +1723,8 @@ export class TerminalService {
       commandEntry.error = execResult.error;
       commandEntry.exitCode = execResult.exitCode;
       commandEntry.duration = duration;
+      commandEntry.outputTruncated = execResult.outputTruncated;
+      commandEntry.outputDeliveryFailed = execResult.outputDeliveryFailed || commandEntry.outputDeliveryFailed;
 
       await this.processTerminalChunk(session, execResult.output, commandEntry.id);
 
@@ -1748,7 +1756,10 @@ export class TerminalService {
         sessionId: session.sessionId,
         windowId: session.windowId,
         command,
-        success: true,
+        success: execResult.exitCode === 0,
+        outputTruncated: execResult.outputTruncated,
+        outputDeliveryFailed: execResult.outputDeliveryFailed,
+        evidenceComplete: !execResult.outputTruncated && !execResult.outputDeliveryFailed,
         output: execResult.output,
         error: execResult.error,
         exitCode: execResult.exitCode,
@@ -2039,7 +2050,7 @@ export class TerminalService {
       abortSignal: options.abortSignal,
       networkAccess: true,
     });
-    return { output: result.stdout, error: result.stderr || undefined, exitCode: result.exitCode, duration: Date.now() - started };
+    return { output: result.stdout, error: result.stderr || undefined, exitCode: result.exitCode, duration: Date.now() - started, outputTruncated: result.outputTruncated, outputDeliveryFailed: result.outputDeliveryFailed, evidenceComplete: !result.outputTruncated && !result.outputDeliveryFailed };
   }
 
   private async executeWithStreaming(command: string, session: TerminalSession, timeoutMs: number,
@@ -2048,6 +2059,7 @@ export class TerminalService {
     await this.revalidateNativePolicyGrant(session);
     const started = Date.now();
     const shell = session.shell || this.getDefaultShell();
+    const deliveryFailures = session.streamDeliveryFailures || 0;
     const result = await getCodexNativeIoService().exec([shell, ...this.getShellExecArgs(command, shell)], {
       cwd: session.workingDirectory,
       env: this.applyWindowsShellEnvironment({ ...env }),
@@ -2056,7 +2068,11 @@ export class TerminalService {
       policyGrant: session.nativePolicyGrant,
       onOutput: text => this.emitVirtualTerminalChunk(session, text),
     });
-    return { output: result.stdout, error: result.stderr || undefined, exitCode: result.exitCode, duration: Date.now() - started };
+    const outputDeliveryFailed = result.outputDeliveryFailed || (session.streamDeliveryFailures || 0) > deliveryFailures;
+    const notices = [result.outputTruncated ? '[Native output truncated at its byte cap]' : '', outputDeliveryFailed ? '[Terminal live stream delivery had a gap; saved command output is preserved]' : ''].filter(Boolean);
+    if (notices.length) this.emitVirtualTerminalChunk(session, '\n' + notices.join('\n') + '\n');
+    return { output: result.stdout, error: result.stderr || undefined, exitCode: result.exitCode, duration: Date.now() - started,
+      outputTruncated: result.outputTruncated, outputDeliveryFailed, evidenceComplete: !result.outputTruncated && !outputDeliveryFailed };
   }
 
   /**
@@ -2095,6 +2111,7 @@ export class TerminalService {
         allowedReadDirectories: session.allowedReadDirectories,
         allowedWriteDirectories: session.allowedWriteDirectories,
         allowedCommands: session.allowedCommands,
+        streamDeliveryFailures: session.streamDeliveryFailures || 0,
         lastDeliveredEventIndex: session.lastDeliveredEventIndex ?? 0,
         lastDeliveredCommandIndex: session.lastDeliveredCommandIndex ?? 0,
         lastViewTimestamp: session.lastViewTimestamp?.toISOString() ?? null,
@@ -2605,6 +2622,8 @@ This README is generated once per session and provides guidance for analyzing te
       successfulCommands: session.commandHistory.filter(cmd => cmd.exitCode === 0).length,
       failedCommands: session.commandHistory.filter(cmd => cmd.exitCode !== 0).length,
       hasContainer: !!session.containerSession,
+      outputTruncated: session.commandHistory.some(command => command.outputTruncated),
+      outputDeliveryFailed: (session.streamDeliveryFailures || 0) > 0 || session.commandHistory.some(command => command.outputDeliveryFailed),
     };
   }
 
@@ -3684,6 +3703,13 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
         : combined;
   }
 
+  private recordStreamDeliveryGap(session: TerminalSession): void {
+    session.streamDeliveryFailures = (session.streamDeliveryFailures || 0) + 1;
+    const entry = session.commandHistory.find(command => command.id === session.activeCommandEntryId) || session.commandHistory.at(-1);
+    if (entry) { entry.outputDeliveryFailed = true; void this.saveCommandExecution(session, entry); }
+    void this.saveSessionMetadata(session);
+  }
+
   private broadcastToSubscribers(
     session: TerminalSession,
     chunk: string,
@@ -3696,7 +3722,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       return;
     }
     if (!session.streamSubscribers) {
-      void this.handleLiveStreamChunk(session, normalized, rawChunk);
+      void this.handleLiveStreamChunk(session, normalized, rawChunk).catch(() => this.recordStreamDeliveryGap(session));
       return;
     }
 
@@ -3713,10 +3739,11 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       try {
         handler(payload);
       } catch (error) {
+        this.recordStreamDeliveryGap(session);
         console.warn('⚠️ [TerminalService] Stream subscriber error:', error);
       }
     }
-    void this.handleLiveStreamChunk(session, normalized, rawChunk);
+    void this.handleLiveStreamChunk(session, normalized, rawChunk).catch(() => this.recordStreamDeliveryGap(session));
   }
 
   private notifyRawStreamSubscribers(windowId: string, chunk: string): void {
@@ -3736,6 +3763,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       try {
         handler(chunk);
       } catch (error) {
+        if (session) this.recordStreamDeliveryGap(session);
         console.warn('⚠️ [TerminalService] Raw stream subscriber error:', error);
       }
     }
@@ -4188,7 +4216,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
     // Set up flush timer if not already scheduled
     if (!this.streamFlushTimers.has(windowId)) {
       const flushTimer = setTimeout(() => {
-        void this.flushStreamBuffer(session);
+        void this.flushStreamBuffer(session).catch(() => this.recordStreamDeliveryGap(session));
       }, TerminalService.STREAM_FLUSH_INTERVAL_MS);
       this.streamFlushTimers.set(windowId, flushTimer);
     }

@@ -117,6 +117,22 @@ export class TerminalProvider {
     }
   }
 
+  private annotateTerminalEvidence(result: CallToolResult, toolArgs: any, context?: ToolExecutionContext): void {
+    // Execution completion and complete live evidence are separate outcomes.
+    const windowId = typeof result?._meta?.windowId === 'string' ? result._meta.windowId : toolArgs.windowId;
+    const stats = typeof windowId === 'string' ? this.terminalService.getSessionStats(windowId) : null;
+    if (!stats || stats.agentId !== context?.agentId || stats.sessionId !== context?.sessionId) return;
+    const outputTruncated = stats.outputTruncated === true;
+    const outputDeliveryFailed = stats.outputDeliveryFailed === true;
+    result._meta = { ...(result._meta || {}), terminalEvidence: {
+      outputTruncated, outputDeliveryFailed, complete: !outputTruncated && !outputDeliveryFailed,
+    } };
+    if (outputTruncated || outputDeliveryFailed) result.content.push({ type: 'text', text: [
+      outputTruncated ? 'Some saved command output was truncated at the native byte cap.' : '',
+      outputDeliveryFailed ? 'A terminal live stream delivery gap was recorded; inspect saved history before treating the stream as complete evidence.' : '',
+    ].filter(Boolean).join('\n') });
+  }
+
   /**
    * Get terminal profile from agent security configuration or user override
    */
@@ -259,7 +275,9 @@ export class TerminalProvider {
         }
 
         const executeFunction = async () => {
-          return await tool.execute(this.terminalService, toolArgs, context);
+          const result = await tool.execute(this.terminalService, toolArgs, context);
+          this.annotateTerminalEvidence(result, toolArgs, context);
+          return result;
         };
 
         const execution = await this.backgroundManager.startBackgroundExecution(
@@ -292,6 +310,8 @@ export class TerminalProvider {
 
       // Synchronous execution
       const result = await tool.execute(this.terminalService, toolArgs, context);
+
+      this.annotateTerminalEvidence(result, toolArgs, context);
 
       if (
         context &&
