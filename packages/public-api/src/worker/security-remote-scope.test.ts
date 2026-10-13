@@ -640,12 +640,14 @@ test("standalone signed publishers authenticate before viewer authorization with
         { headers: headersFor("GET", path) },
         env as never,
       );
-      assert.equal(valid.status, 200);
+      // Current master retires provider-terminated realtime relay handlers.
+      // A valid proof reaches that explicit contract; invalid proofs below still
+      // fail at the authentication boundary before the retirement handler.
+      assert.equal(valid.status, 410);
       assert.deepEqual(await valid.json(), {
-        deviceId,
-        sessionId: "chat",
-        agentId: "agent",
-        sessions: [],
+        error: "Direct WebRTC with an authenticated encrypted runtime session is required.",
+        code: "direct_webrtc_required",
+        transport: "direct-webrtc",
       });
       assert.equal(
         (
