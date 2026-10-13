@@ -92,6 +92,8 @@ export function mountCustomerSetup(deps: {
       };
       const selected = deps.accounts.list(owner.installationId).find(account => account.provider === setup.primaryProvider);
       if (!selected) throw new Error('Selected AI account unavailable');
+      const browserAccount = setup.providers.includes('codex')
+        ? deps.accounts.list(owner.installationId).find(account => account.provider === 'codex') : undefined;
       const common = { sshArgs, destination, enrollmentVMId: enrollment.options.vmId, signal, assertLive,
         assertOwner: () => assertScope(owner), ownerId: owner.installationId, localInstallationId: owner.installationId,
         employeeName: setup.employeeName, systemPrompt: setup.systemPrompt, model: setup.model,
@@ -104,6 +106,7 @@ export function mountCustomerSetup(deps: {
             [path.join(process.resourcesPath, 'app.asar', 'node_modules', '@openai', 'codex', 'bin', 'codex.js')], { PATH: '/usr/bin:/bin' });
           if (command.command === node || command.args.length) throw new Error('Reviewed native Codex executable unavailable');
           return startCustomerGuestModelTransport({ ...common, provider: setup.primaryProvider as 'codex' | 'grok' | 'gemini',
+            browserSelectedAccountId: browserAccount?.id,
             codexCliPath: command.command, isManagedHost: () => !isCustomerHostRuntime(),
             fleetPublicKeys: readCustomerFleetPublicKeys(), accounts: deps.accounts });
         })();

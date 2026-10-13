@@ -189,6 +189,7 @@ export function CustomerLocalSetupPage() {
       <section hidden={step !== 1} className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5" aria-label="Choose AI providers">
         <h2 className="text-lg font-semibold">Choose your AI providers</h2>
         <p className="text-sm text-neutral-600">We found these accounts on your computer. Choose which ones to use in your mini computer. You can also choose later.</p>
+        <p className="text-sm text-neutral-600">Browser control uses your selected ChatGPT / Codex account. Choose it alongside another AI provider if you want browser control too. You’ll approve browser access inside the mini computer.</p>
         <button className={button} disabled={!bridge || busy} onClick={() => bridge && void run('Detecting model accounts…', () => bridge.detectAccounts())}>Detect accounts again</button>
         <fieldset disabled={!editable} className="space-y-4">
           {providers.map(provider => {

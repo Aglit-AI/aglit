@@ -3,6 +3,7 @@ import { createCustomerWindowsSetup } from './customer-windows-setup';
 import { createCustomerWindowsSetupStorage } from './customer-windows-setup-storage';
 import { isCustomerHostRuntime } from './customer-host-session';
 import { parseCustomerLocalDraft } from './customer-local-setup-storage';
+import { createCustomerWindowsAccounts } from './customer-windows-accounts';
 
 const actions = ['state', 'save', 'detect-accounts', 'prepare-windows', 'install-vm-engine',
   'open-windows-download', 'create-vm', 'open-vm-setup', 'enroll-windows-vm', 'activate-vm', 'stop-vm'] as const;
@@ -26,8 +27,42 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     return window;
   };
   const choices = createCustomerWindowsSetupStorage({ profile: app.getPath('userData'), assertRuntime, protectedStorage: safeStorage });
-  const setup = createCustomerWindowsSetup({
-    profile: app.getPath('userData'), assertRuntime, protectedStorage: safeStorage,
+  let setup: ReturnType<typeof createCustomerWindowsSetup>;
+  const accounts = createCustomerWindowsAccounts({ profile: app.getPath('userData'), home: app.getPath('home'),
+    assertRuntime, protectedStorage: safeStorage,
+    assertEnrolledVm: vmId => setup.assertEnrolledVm(vmId),
+    assertImportConsent: async (providers, vmId) => {
+      const result = await dialog.showMessageBox(assertWindow(), { type: 'question', title: 'Use your AI accounts?',
+        message: 'Copy your selected AI accounts to this mini computer?',
+        detail: `Copy ${providers.join(', ')} to ${vmId} over its verified private guest connection. Aglit reads only the standard login files for this Windows user, stores an encrypted local copy, and preserves the original logins. Credentials never appear here.`,
+        buttons: ['Cancel', 'Copy accounts'], defaultId: 0, cancelId: 0, noLink: true });
+      assertWindow(); if (result.response !== 1) throw new Error('Account copy cancelled');
+    },
+  });
+  setup = createCustomerWindowsSetup({
+    profile: app.getPath('userData'), assertRuntime, protectedStorage: safeStorage, accounts,
+    configureGuest: async (connection, signal) => {
+      const draft = await choices.read();
+      assertWindow();
+      if (!draft?.primaryProvider || !draft.model) return {};
+      const vmId = connection.enrollment.guestHardwareId;
+      await setup.assertEnrolledVm(vmId);
+      const references = await accounts.importSelected(draft.providers, vmId, signal);
+      await connection.copyProviderAccounts(references, reference => accounts.credential(reference), signal);
+      if (signal.aborted) throw new Error('Setup cancelled');
+      const grant = await connection.invokeLocalSdk('/customer-guest/configuration', { action: 'authorize' }, signal);
+      if (Object.keys(grant).sort().join(',') !== 'grantId,local_installation_id' ||
+          typeof grant.grantId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(grant.grantId))
+        throw new Error('Native guest configuration grant unavailable');
+      const result = await connection.invokeLocalSdk('/customer-guest/configuration', { action: 'configure',
+        grantId: grant.grantId, employeeName: draft.employeeName, systemPrompt: draft.systemPrompt,
+        provider: draft.primaryProvider, model: draft.model }, signal);
+      if (Object.keys(result).sort().join(',') !== 'agentId,configured,local_installation_id' || result.configured !== true ||
+          typeof result.agentId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(result.agentId))
+        throw new Error('Native guest configuration unavailable');
+      await setup.assertEnrolledVm(vmId); assertWindow();
+      return { agentId: result.agentId };
+    },
     assertConsent: async (action, vmId) => {
       if (action === 'open-mini-computer' || action === 'stop-mini-computer') { assertWindow(); return; }
       const descriptions = {
@@ -36,7 +71,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         'create-mini-computer': ['Create your mini computer?', 'Create a separate Windows mini computer on this physical computer. Existing virtual machines and personal files are preserved.'],
         'open-mini-computer': ['Open your mini computer?', 'Open the window for your own mini computer.'],
         'stop-mini-computer': ['Shut down your mini computer?', 'Ask this mini computer to shut down normally. Save work inside it first.'],
-        'install-windows-in-mini-computer': ['Install Windows inside your mini computer?', 'Windows will be installed only on the new virtual disk. Review the Microsoft Windows license terms for your selected installation image and confirm that you have the required license before continuing. Your physical Windows installation stays unchanged.'],
+        'install-windows-in-mini-computer': ['Install Windows inside your mini computer?', 'Windows will be installed only on the new virtual disk. Review the Microsoft Windows license terms for your selected installation image and confirm that you have the required license before continuing. Aglit creates a private account and signs it in once to complete setup, then removes automatic login and its temporary answer media. Your physical Windows installation stays unchanged.'],
         'bootstrap-mini-computer': ['Set up apps inside your mini computer?', 'Install the same Aglit app and verified browser inside this mini computer. Browser and computer-access permissions are granted inside it.'],
       } as const;
       const [message, detail] = descriptions[action];
