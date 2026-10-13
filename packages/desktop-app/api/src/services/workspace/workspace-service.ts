@@ -23,6 +23,7 @@ import type {
 
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { resolveRemoteZipPackageRoots } from '../package/remote-workspace-package-cache';
+import { getPublicApiBaseUrl } from '../../config/remote-config';
 
 const PACKAGE_TRACKING_DATABASE = 'workspaces';
 const REFERENCE_KEY_PREFIX = 'reference:';
@@ -1795,6 +1796,7 @@ async function loadPackageContextFromReference(
       roots = await resolveRemoteZipPackageRoots({
         userDataPath: storageManager.userDataPath,
         reference,
+        publicApiBaseUrl: getPublicApiBaseUrl(),
         accessToken: session.accessToken,
       });
     } catch (error) {
