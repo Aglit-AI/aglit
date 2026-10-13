@@ -2979,6 +2979,50 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
   if (spoofTokenFromCookie && !hasBearerToken) {
     const spoofRecord = await authService.validateSpoofToken(spoofTokenFromCookie);
     if (spoofRecord) {
+      let actorSession: Awaited<ReturnType<typeof resolveSpoofActorSession>>;
+      if (SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())) {
+        actorSession = await resolveSpoofActorSession(authService, spoofRecord.actorSessionId);
+      } else {
+        // An impersonation cookie is ambient authority. Mutations must prove
+        // possession of the CSRF token for the token's still-valid actor session;
+        // a different browser session must never authorize the impersonation.
+        const boundActorSessionId = spoofRecord.actorSessionId?.trim();
+        const actorSessionId = authService.extractSessionFromCookie(cookieHeader) ||
+          c.req.header(PUBLIC_API_REMOTE_AUTH_SESSION_HEADER)?.trim();
+        let session;
+        try {
+          session = boundActorSessionId && actorSessionId
+            ? await authService.validateSession(actorSessionId, { throwOnUnavailable: true })
+            : null;
+        } catch {
+          c.header('Retry-After', '1');
+          return c.json(
+            {
+              error: 'Service Unavailable',
+              code: 'auth_service_unavailable',
+              message: 'Authentication is temporarily unavailable. Retry this request.',
+            },
+            503
+          );
+        }
+        if (
+          !session ||
+          (boundActorSessionId !== session.sessionId && boundActorSessionId !== actorSessionId) ||
+          session.userId !== spoofRecord.actorUserId ||
+          session.email.trim().toLowerCase() !== spoofRecord.actorEmail.trim().toLowerCase() ||
+          !authService.validateCsrfToken(session.csrfToken, c.req.header('X-AGLIT-CSRF'))
+        ) {
+          return c.json(
+            {
+              error: 'Forbidden',
+              code: 'csrf_invalid',
+              message: 'Impersonation cookie changes require a valid actor session and CSRF token.',
+            },
+            403
+          );
+        }
+        actorSession = { sessionId: actorSessionId, csrfToken: session.csrfToken };
+      }
       const actor =
         (await resolveStoredUserByEmail(
           userService,
@@ -3015,7 +3059,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
           isImpersonating: true,
           source: 'spoof-token',
         },
-        await resolveSpoofActorSession(authService, spoofRecord.actorSessionId)
+        actorSession
       );
       await next();
       return;
