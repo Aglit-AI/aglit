@@ -2810,25 +2810,24 @@ function MarketingHomePage() {
         <section className="home-platforms w-full max-w-[1600px]">
           <div className="home-platforms-copy">
             <div className="home-section-index">
-              NATIVE COMPUTER SUPPORT <span>006</span>
+              MINI COMPUTER SUPPORT <span>006</span>
             </div>
-            <small>RUN IT WHERE YOUR WORK ALREADY LIVES</small>
-            <h2>Every major desktop. One workforce.</h2>
+            <small>AN AI COMPUTER OF ITS OWN</small>
+            <h2>A mini computer for Mac and Windows.</h2>
             <p>
-              Aglit virtual employees can operate full computers across macOS, Windows, and Linux—
-              using the browser, terminal, files, and native apps available on each machine.
+              Set up a separate mini computer on an Apple Silicon Mac or a Windows 11 PC.
+              Your AI can use its browser, files, and apps while you keep working on your own computer.
             </p>
           </div>
-          <div className="home-platforms-deck" aria-label="Supported desktop platforms">
+          <div className="home-platforms-deck" aria-label="Supported computers">
             {[
-              ['01', 'macOS', 'NATIVE APPS + TERMINAL', '⌘'],
-              ['02', 'Windows', 'DESKTOP APPS + POWERSHELL', '⊞'],
-              ['03', 'Linux', 'DESKTOP + SHELL', '>_'],
+              ['01', 'Apple Silicon Mac', 'MAC APPS + BROWSER', '⌘'],
+              ['02', 'Windows 11', 'WINDOWS APPS + BROWSER', '⊞'],
             ].map(([index, name, detail, mark], platformIndex) => (
               <article key={name} style={{ '--platform-index': platformIndex } as CSSProperties}>
                 <header>
                   <span>{index}</span>
-                  <i /> READY
+                  <i /> SUPPORTED
                 </header>
                 <div className="home-platforms-mark">{mark}</div>
                 <div>
