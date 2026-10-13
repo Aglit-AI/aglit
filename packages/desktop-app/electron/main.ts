@@ -9898,6 +9898,84 @@ async function initializeServices() {
               }
             );
 
+            // Renderer receives SSE bytes, never the local SDK credential. Requests
+            // still pass the real HTTP authorization middleware and route guards.
+            const terminalIpcStreams = new Map<string, { senderId: number; controller: AbortController }>();
+            const assertTerminalStreamRenderer = (event: any): void => {
+              if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
+                  event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('Terminal stream requires the owned main renderer');
+              const current = new URL(event.senderFrame.url);
+              const port = Number(process.env.SERVER_PORT || 49117);
+              const dev = new URL(process.env.VITE_DEV_SERVER_URL || `http://${process.env.VITE_DESKTOP_APP_HOST || '127.0.0.1'}:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`);
+              const origins = new Set([`http://localhost:${port}`, `http://127.0.0.1:${port}`, ...(isDev && ['localhost', '127.0.0.1'].includes(dev.hostname) ? [dev.origin] : [])]);
+              if (!origins.has(current.origin) || current.username || current.password || current.searchParams.has('aglitRemoteDesktopHost')) throw new Error('Untrusted terminal stream renderer origin');
+            };
+            ipcMain.removeHandler('terminal-stream:start');
+            ipcMain.handle('terminal-stream:start', async (event: any, args: unknown) => {
+              assertTerminalStreamRenderer(event);
+              if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Invalid terminal stream request');
+              const input = args as Record<string, unknown>;
+              if (Object.keys(input).some(key => !['streamId', 'terminalId', 'agentId', 'sessionId'].includes(key))) throw new Error('Unknown terminal stream input');
+              if (typeof input.streamId !== 'string' || !/^[a-f0-9-]{36}$/i.test(input.streamId)) throw new Error('Invalid stream receipt');
+              for (const key of ['terminalId', 'agentId', 'sessionId']) {
+                if (typeof input[key] !== 'string' || !(input[key] as string).trim() || (input[key] as string).length > 256 || /[\x00-\x1f]/.test(input[key] as string)) throw new Error('Invalid terminal stream scope');
+              }
+              if (terminalIpcStreams.has(input.streamId) || terminalIpcStreams.size >= 16) throw new Error('Terminal stream capacity exceeded');
+              const streamId = input.streamId;
+              const controller = new AbortController();
+              const sender = event.sender;
+              const frame = event.senderFrame;
+              terminalIpcStreams.set(streamId, { senderId: sender.id, controller });
+              const cancel = () => controller.abort();
+              sender.once('destroyed', cancel);
+              sender.once('did-start-navigation', cancel);
+              const cleanup = () => {
+                controller.abort(); terminalIpcStreams.delete(streamId);
+                sender.removeListener('destroyed', cancel); sender.removeListener('did-start-navigation', cancel);
+              };
+              const deliver = (payload: unknown): void => {
+                if (sender.isDestroyed() || frame.detached || sender.mainFrame !== frame) { cancel(); return; }
+                frame.send(`terminal-stream:data:${streamId}`, payload);
+              };
+              const port = Number(process.env.SERVER_PORT || 49117);
+              if (!Number.isInteger(port) || port < 1 || port > 65535) { cleanup(); throw new Error('Invalid local runtime port'); }
+              const url = new URL(`/terminal/sessions/${encodeURIComponent(input.terminalId as string)}/stream`, `http://127.0.0.1:${port}`);
+              url.searchParams.set('agentId', input.agentId as string);
+              url.searchParams.set('sessionId', input.sessionId as string);
+              const connectTimeout = setTimeout(cancel, 15000);
+              try {
+                const response = await fetch(url, { method: 'POST', headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json', ...getLocalSdkAuthorizationHeaders() }, body: '{}', redirect: 'error', signal: controller.signal });
+                clearTimeout(connectTimeout);
+                if (!response.ok) { cleanup(); return { status: response.status }; }
+                if (!response.body) { cleanup(); throw new Error('Local terminal stream body is missing'); }
+                if (!response.headers.get('content-type')?.includes('text/event-stream') || response.headers.get('x-aglit-encrypted') === '1') { cleanup(); throw new Error('Unexpected local terminal stream format'); }
+                void (async () => {
+                  const reader = response.body!.getReader();
+                  const decoder = new TextDecoder();
+                  try {
+                    while (!controller.signal.aborted) {
+                      const next = await reader.read();
+                      if (next.done) break;
+                      deliver({ type: 'chunk', text: decoder.decode(next.value, { stream: true }) });
+                    }
+                    const trailing = decoder.decode(); if (trailing) deliver({ type: 'chunk', text: trailing });
+                    if (!controller.signal.aborted) deliver({ type: 'end' });
+                  } catch {
+                    if (!controller.signal.aborted) { try { deliver({ type: 'error' }); } catch {} }
+                  } finally { reader.releaseLock(); cleanup(); }
+                })();
+                return { status: response.status };
+              } catch (error) { clearTimeout(connectTimeout); cleanup(); throw error; }
+            });
+            ipcMain.removeHandler('terminal-stream:cancel');
+            ipcMain.handle('terminal-stream:cancel', (event: any, streamId: unknown) => {
+              assertTerminalStreamRenderer(event);
+              if (typeof streamId !== 'string') throw new Error('Invalid stream receipt');
+              const stream = terminalIpcStreams.get(streamId);
+              if (stream && stream.senderId !== event.sender.id) throw new Error('Terminal stream receipt is not owned by this renderer');
+              stream?.controller.abort();
+            });
+
             // Add active sessions stream handler
             ipcMain.removeHandler('provider-invocations:active-sessions-stream');
             ipcMain.handle(
