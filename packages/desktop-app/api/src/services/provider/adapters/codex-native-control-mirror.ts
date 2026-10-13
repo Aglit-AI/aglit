@@ -54,9 +54,13 @@ export function getCodexNativeControlService(): CodexNativeControlService {
     async focusAppWindow(windowId, appId) {
       const { DesktopService } = await import('../../core/desktop-automation-service');
       const desktop = container.resolve(DesktopService);
-      const window = (await desktop.getWindows(appId)).find(window => window.id === windowId && window.appId === appId);
+      const numericId = Number(windowId);
+      if (!/^[1-9]\d*$/.test(windowId) || !Number.isSafeInteger(numericId)) {
+        throw new Error('Invalid native app window identity.');
+      }
+      const window = (await desktop.getWindows(appId)).find(window => window.id === numericId && window.appId === appId);
       if (!window) throw Object.assign(new Error('Native app window is closed or unavailable.'), { code: 'native_target_unavailable' });
-      if (!await desktop.focusWindow(appId, windowId, window.ownerName)) {
+      if (!await desktop.focusWindow(appId, numericId, window.ownerName)) {
         throw new Error('Native app window is no longer available for focus.');
       }
     },

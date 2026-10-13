@@ -805,6 +805,9 @@ export const getRemoteUserEmail = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
+  if (Object.prototype.hasOwnProperty.call(window, '__AGLIT_REMOTE_USER_EMAIL__')) {
+    return sanitizeToken((window as any).__AGLIT_REMOTE_USER_EMAIL__)?.toLowerCase() ?? null;
+  }
 
   const explicit = sanitizeToken(
     (window as any).__AGLIT_REMOTE_USER_EMAIL__ ??
@@ -925,14 +928,14 @@ export const setRemoteUserEmail = (email: string | null | undefined): void => {
   }
 
   const normalized = sanitizeToken(email)?.toLowerCase() ?? null;
+  if (normalized) (window as any).__AGLIT_REMOTE_USER_EMAIL__ = normalized;
+  else (window as any).__AGLIT_REMOTE_USER_EMAIL__ = null;
   try {
     if (normalized) {
       window.localStorage.setItem(REMOTE_USER_EMAIL_STORAGE_KEY, normalized);
-      (window as any).__AGLIT_REMOTE_USER_EMAIL__ = normalized;
       return;
     }
     window.localStorage.removeItem(REMOTE_USER_EMAIL_STORAGE_KEY);
-    delete (window as any).__AGLIT_REMOTE_USER_EMAIL__;
   } catch {
     // Ignore storage failures.
   }
