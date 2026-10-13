@@ -3549,7 +3549,7 @@ components:
           additionalProperties: false
           required: [action, requestId, flowId, channel, expectedRevision, deploymentId, workflowId, reason]
           properties:
-            action: { type: string, enum: [bypass-workflow, retry-workflow] }
+            action: { type: string, enum: [bypass-workflow, retry-workflow, bypass-capacity] }
             requestId: { type: string }
             flowId: { type: string, const: desktop }
             channel: { type: string, enum: [canary, production] }
@@ -3559,6 +3559,14 @@ components:
             reason: { type: string, minLength: 1, maxLength: 500 }
     PipelineCommand:
       oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action, requestId, targetJobId, expectedUpdatedAt]
+          properties:
+            action: { type: string, const: cancel }
+            requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+            targetJobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+            expectedUpdatedAt: { type: integer, minimum: 1 }
         - type: object
           additionalProperties: false
           required: [action, requestId, targetJobId, expectedUpdatedAt]
@@ -3578,6 +3586,11 @@ components:
             action:
               type: string
               const: build
+            platform:
+              type: string
+              enum: [mac, win]
+              default: mac
+              description: Native platform to build; archives for other platforms require their own native build.
             requestId:
               type: string
               pattern: ^[A-Za-z0-9._-]{1,128}$
@@ -3913,6 +3926,7 @@ components:
             action:
               type: string
               const: claim-build
+            platform: { type: string, enum: [mac, win] }
             jobId:
               type: string
     PipelineComputerMetrics:
@@ -4009,6 +4023,7 @@ components:
         - state
         - actor
       properties:
+        platform: { type: string, enum: [mac, win], readOnly: true }
         workflowForDeploy: { type: string, readOnly: true }
         workflowPolicyRevision: { type: integer, readOnly: true }
         workflowAttempt: { type: integer, minimum: 1, maximum: 10, readOnly: true }
@@ -4021,6 +4036,7 @@ components:
             additionalProperties: false
             required: [workflowId, actor, reason, createdAt]
             properties:
+              kind: { type: string, enum: [capacity], readOnly: true }
               workflowId: { type: string }
               actor: { type: string }
               reason: { type: string, minLength: 1, maxLength: 500 }
@@ -4057,6 +4073,7 @@ components:
             - sanity
             - permission-reset
             - reconcile
+            - cancel
             - maintenance
         channel:
           type: string

@@ -12,6 +12,7 @@ if(!path.isAbsolute(config.repo)||!path.isAbsolute(config.stateDirectory)||!conf
 if(config.allowUnsignedWindows!==undefined&&typeof config.allowUnsignedWindows!=='boolean')throw Error('Invalid Windows installer signing policy');
 const buildMode=['build','listen-builds'].includes(process.argv[2]);
 const listeningBuilds=process.argv[2]==='listen-builds';
+const buildPlatform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
 const watching=process.argv[2]==='watch';
 const inspecting=process.argv[2]==='inspect';
 const credentialPath=buildMode?config.buildCredentialPath:config.commandCredentialPath;
@@ -329,7 +330,8 @@ async function execute(job){
  const lock=path.join(config.stateDirectory,buildMode?'build-runner.lock':watching?'inventory-runner.lock':'command-runner.lock');
  const fd=fs.openSync(lock,'wx');fs.writeSync(fd,String(process.pid));
  try{
-  if(buildMode&&!listeningBuilds){const {job}=await api({action:'claim-build',jobId:process.env.PIPELINE_JOB_ID});if(job.sha!==process.env.PIPELINE_SOURCE_SHA)throw Error('Workflow source does not match queued build');await execute(job);return;}
+  if(buildMode&&!buildPlatform)throw Error('A supported native build platform is required');
+  if(buildMode&&!listeningBuilds){const {job}=await api({action:'claim-build',platform:buildPlatform,jobId:process.env.PIPELINE_JOB_ID});if(job.sha!==process.env.PIPELINE_SOURCE_SHA)throw Error('Workflow source does not match queued build');await execute(job);return;}
   if(watching){await watchDevices();return;}
   let sourceTimer;
   const reportSource=async()=>{
@@ -341,7 +343,7 @@ async function execute(job){
   try{
   while(!stopping){
    try{
-    const {job}=await api({action:listeningBuilds?'claim-build':'claim'});if(job)await execute(job).catch(error=>console.error(error.message));
+    const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim'});if(job)await execute(job).catch(error=>console.error(error.message));
    }catch(error){console.error(String(error.message).slice(0,500));}
    if(process.argv.includes('--once'))break;await pause(5000);
   }

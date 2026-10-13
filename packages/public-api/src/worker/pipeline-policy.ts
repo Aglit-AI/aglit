@@ -8,7 +8,7 @@ export type Control = components['schemas']['PipelineControlRequest'];
 export class PipelinePolicyConflict extends Error {}
 export function parseControl(value:unknown):Control {
   strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','autoRollbackEnabled','steps','releaseId','stepId','deploymentId','workflowId','reason']);
-  if(!['configure','complete-step','bypass-workflow','retry-workflow'].includes(String(value.action))||!pipelineFlows.some(f=>f.id===value.flowId)||!['canary','production'].includes(String(value.channel))||
+  if(!['configure','complete-step','bypass-workflow','retry-workflow','bypass-capacity'].includes(String(value.action))||!pipelineFlows.some(f=>f.id===value.flowId)||!['canary','production'].includes(String(value.channel))||
     typeof value.requestId!=='string'||!idPattern.test(value.requestId)||!Number.isSafeInteger(value.expectedRevision)||Number(value.expectedRevision)<0)throw Error('Invalid policy request');
   if(value.action==='configure'){
     strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','autoRollbackEnabled','steps']);
@@ -22,7 +22,7 @@ export function parseControl(value:unknown):Control {
       else if(step.type==='manual-qa'){strictObject(step,['id','type','label']);}
       else throw Error('Unknown workflow step type');
     }
-  }else if(['bypass-workflow','retry-workflow'].includes(String(value.action))){
+  }else if(['bypass-workflow','retry-workflow','bypass-capacity'].includes(String(value.action))){
     strictObject(value,['action','requestId','flowId','channel','expectedRevision','deploymentId','workflowId','reason']);
     if(value.flowId!=='desktop'||[value.deploymentId,value.workflowId].some(v=>typeof v!=='string'||!idPattern.test(v))||typeof value.reason!=='string'||!value.reason.trim()||value.reason.length>500)throw Error('Invalid workflow bypass');
   }else{
@@ -39,7 +39,7 @@ export class PipelinePolicies {
   }
   all(){return pipelineFlows.flatMap(f=>(['canary','production'] as const).map(c=>this.read(f.id,c)));}
   update(control:Control,release:PipelineJob|undefined,actor:string):Policy {
-    if(control.action==='bypass-workflow'||control.action==='retry-workflow')throw new PipelinePolicyConflict('Workflow bypass belongs to its exact deployment');
+    if(control.action==='bypass-workflow'||control.action==='retry-workflow'||control.action==='bypass-capacity')throw new PipelinePolicyConflict('Workflow bypass belongs to its exact deployment');
     return this.ctx.storage.transactionSync(()=>{
       const old=[...this.ctx.storage.sql.exec<{inputs:string;result:string;actor:string}>('SELECT inputs,result,actor FROM policy_events WHERE request_id = ?',control.requestId)][0];
       if(old){if(old.actor!==actor)throw new PipelinePolicyConflict('Idempotency key belongs to another operator');if(old.inputs!==JSON.stringify(control))throw new PipelinePolicyConflict('Idempotency key belongs to another policy request');return JSON.parse(old.result);}
