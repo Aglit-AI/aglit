@@ -4,6 +4,7 @@ import { execFile } from 'child_process';
 import { getCodexNativeIoService, type NativeTerminal } from '../../provider/codex-native-io-service';
 import { issueNativeUnrestrictedProfileGrant, issueNativeUnrestrictedPatchGrant, type NativeIoPolicyGrant } from '../../provider/native-io-policy';
 import { TerminalProfileService } from '../../profile/terminal-profile-service';
+import type { ToolExecutionContext } from '../../tool/tool-provider-types';
 import { randomUUID } from 'crypto';
 import {
   existsSync,
@@ -68,7 +69,20 @@ interface TerminalStreamChunkPayload {
   rawChunk?: string;
 }
 
+const registryAdmissionBrand = Symbol('registry-terminal-admission');
+export type NativeRegistryTerminalAdmission = Readonly<{ [registryAdmissionBrand]: true }>;
+export interface RegistryTerminalAdmission {
+  profileId: string;
+  securitySettings: Record<string, any>;
+  receipt: NativeRegistryTerminalAdmission;
+}
+type RegistryAdmissionRecord = {
+  agentId: string; sessionId: string; profileId: string; settings: Record<string, any>; expiresAt: number;
+};
+
 export interface TerminalSecurityOptions {
+  /** Internal receipt issued from the authenticated registry, never a tool input. */
+  nativeRegistryAdmission?: NativeRegistryTerminalAdmission;
   allowedReadDirectories?: string[];
   allowedWriteDirectories?: string[];
   allowedCommands?: string[]; // Use ["*"] for all commands
@@ -120,6 +134,7 @@ export interface TerminalSession {
   sessionId: string;
   pty?: PtyProcess;
   nativePolicyGrant?: NativeIoPolicyGrant;
+  nativeRegistryAdmission?: NativeRegistryTerminalAdmission;
   streamDeliveryFailures?: number;
   /** True after the currently attached PTY has emitted its first non-empty chunk. */
   initialPtyOutputSeen?: boolean;
@@ -223,6 +238,7 @@ export interface TerminalExecutionResult {
 @singleton()
 export class TerminalService {
   private sessions: Map<string, TerminalSession> = new Map();
+  private readonly registryAdmissions = new WeakMap<object, RegistryAdmissionRecord>();
 
   /**
    * Wait until the exact PTY command submitted to a terminal reaches its next prompt.
@@ -1137,6 +1153,21 @@ export class TerminalService {
     if (!normalizedAgentId) {
       throw new Error('agentId is required when creating or retrieving a terminal session.');
     }
+    if (options.nativeRegistryAdmission) {
+      const admission = this.getRegistryAdmission(options.nativeRegistryAdmission, normalizedAgentId, sessionId);
+      if (!admission || (options.profileId && options.profileId !== admission.profileId)) throw new Error('Invalid native terminal registry admission');
+      const restrict = (canonical: unknown, requested: string[] | undefined): string[] => {
+        if (!Array.isArray(canonical) || canonical.some(value => typeof value !== 'string')) return [];
+        if (canonical.includes('*')) return requested?.length ? [...requested] : [...canonical];
+        if (!requested?.length || requested.includes('*')) return [...canonical];
+        return requested.filter(value => canonical.includes(value));
+      };
+      options.allowedReadDirectories = restrict(admission.settings.allowedReadDirectories, options.allowedReadDirectories);
+      options.allowedWriteDirectories = restrict(admission.settings.allowedWriteDirectories, options.allowedWriteDirectories);
+      options.allowedCommands = restrict(admission.settings.allowedCommands, options.allowedCommands);
+      options.executionMode = admission.settings.executionMode;
+      options.profileId = admission.profileId;
+    }
     const { executionMode: requestedExecutionMode, profileId } = options;
     const sdkModulePath = resolveTerminalSdkModulePath(require.resolve('@aglit-ai/sdk'));
     const environmentVariables = {
@@ -1159,6 +1190,7 @@ export class TerminalService {
         options.executionMode = 'container';
       }
     }
+    if (executionMode === 'unrestricted' && !options.deferPty && !options.nativeRegistryAdmission) throw new Error('Native host terminal requires registry admission');
     const windowId =
       typeof options.windowId === 'string' && options.windowId.trim().length > 0
         ? options.windowId.trim()
@@ -1168,13 +1200,16 @@ export class TerminalService {
     }
 
     const existingSession = this.sessions.get(windowId);
-    if (existingSession && existingSession.isActive) {
+    if (existingSession) {
       if (existingSession.sessionId !== sessionId || existingSession.agentId !== normalizedAgentId) {
         throw new Error('This terminal belongs to another agent or chat session. Open a new terminal.');
       }
       if (profileId && existingSession.profileId !== profileId) {
         throw new Error('Terminal security profile changed. Open a new terminal with the current profile.');
       }
+    }
+    if (existingSession && existingSession.isActive) {
+      if (options.nativeRegistryAdmission) existingSession.nativeRegistryAdmission = options.nativeRegistryAdmission;
       await this.revalidateNativePolicyGrant(existingSession);
       console.log(`🔗 [TerminalService] Reusing existing terminal: ${windowId}`);
       existingSession.lastActivity = new Date();
@@ -1382,6 +1417,7 @@ export class TerminalService {
         agentId,
         agentVersion: resolvedAgentVersion ?? null,
         profileId,
+        nativeRegistryAdmission: options.nativeRegistryAdmission,
         createdAt: new Date(),
         lastActivity: new Date(),
         isActive: true,
@@ -1464,7 +1500,7 @@ export class TerminalService {
         }
       }
 
-      if (executionMode === 'container') {
+      if (executionMode === 'container' && !options.deferPty) {
         try {
           const warmContainer = await this.warmSessionManager.claimSession(
             sessionId,
@@ -1501,7 +1537,7 @@ export class TerminalService {
       }
 
       // If container mode, create container session immediately before opening terminal
-      if (executionMode === 'container' && !session.containerSession) {
+      if (executionMode === 'container' && !session.containerSession && !options.deferPty) {
         try {
           const backend = await this.containerManager.getBackend(options.containerRuntime);
           // Get profile version for container compatibility
@@ -1983,18 +2019,62 @@ export class TerminalService {
   }
 
   /** Resolve native privileges from the current authoritative assignment. */
+  /** Backend-only entrypoint. context must be the registry's authenticated scope;
+   * no HTTP route may construct one from body/query IDs or call this issuer. */
+  async admitRegistryTerminal(context: ToolExecutionContext, selectedProfileId?: string): Promise<RegistryTerminalAdmission> {
+    if (!context?.agentId || !context.sessionId || context.persistExecution === false) throw new Error('Native terminal requires an authenticated executable registry scope');
+    const agents = container.resolve<AgentManagementService>('AgentManagementService');
+    const agent = await agents.getAgent(context.agentId, { skipProviderHydration: true });
+    if (!agent) throw new Error('Native terminal agent record is missing');
+    const profileId = agent.securityConfig?.terminalProfileId || agent.security?.terminalProfileId || DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX;
+    if (selectedProfileId && selectedProfileId !== profileId) throw new Error('Requested terminal profile is not the agent assigned/default profile');
+    const profiles = container.resolve<TerminalProfileService>('TerminalProfileService');
+    const profile = await profiles.getProfile(profileId);
+    const source = profile?.settings?.securitySettings;
+    if (!source || !['unrestricted', 'container'].includes(source.executionMode || '')) throw new Error('Canonical terminal profile is unavailable');
+    const settings = JSON.parse(JSON.stringify(source));
+    const receipt = Object.freeze({ [registryAdmissionBrand]: true as const });
+    this.registryAdmissions.set(receipt, { agentId: context.agentId, sessionId: context.sessionId, profileId, settings, expiresAt: Date.now() + 60000 });
+    return { profileId, securitySettings: JSON.parse(JSON.stringify(settings)), receipt };
+  }
+
+  async refreshRegistryTerminalAdmission(windowId: string, context: ToolExecutionContext, receipt: NativeRegistryTerminalAdmission): Promise<void> {
+    const session = this.getSession(windowId);
+    if (!session) return;
+    const admission = this.registryAdmissions.get(receipt);
+    if (!admission || admission.expiresAt <= Date.now() || session.agentId !== context.agentId || session.sessionId !== context.sessionId ||
+        admission.agentId !== context.agentId || admission.sessionId !== context.sessionId) throw new Error('Native terminal admission does not match its authenticated owner/chat');
+    const previous = session.nativeRegistryAdmission && this.registryAdmissions.get(session.nativeRegistryAdmission);
+    if ((session.profileId && session.profileId !== admission.profileId) || (previous && JSON.stringify(previous.settings) !== JSON.stringify(admission.settings))) {
+      session.pty?.kill(); session.pty = undefined; session.isActive = false;
+      throw new Error('Terminal security profile changed. Open a new terminal.');
+    }
+    session.profileId = admission.profileId;
+    session.nativeRegistryAdmission = receipt;
+    session.nativePolicyGrant = await this.resolveNativePolicyGrant(session);
+  }
+
+  private getRegistryAdmission(receipt: NativeRegistryTerminalAdmission | undefined, agentId: string | undefined, sessionId: string): RegistryAdmissionRecord | undefined {
+    const admission = receipt && this.registryAdmissions.get(receipt);
+    if (!admission || admission.expiresAt <= Date.now() || admission.agentId !== agentId || admission.sessionId !== sessionId) return undefined;
+    return admission;
+  }
+
   private async resolveNativePolicyGrant(session: TerminalSession): Promise<NativeIoPolicyGrant | undefined> {
     // agentId is correlation supplied by the authenticated registry/controller caller,
     // never an authorization claim. Load the actual agent and its configured profile;
     // user-specified profile IDs and per-call directory overrides cannot widen it.
     if (!session.agentId || !session.profileId || session.executionMode !== 'unrestricted') return undefined;
+    const admission = this.getRegistryAdmission(session.nativeRegistryAdmission, session.agentId, session.sessionId);
+    if (!admission || admission.profileId !== session.profileId) return undefined;
     const agents = container.resolve<AgentManagementService>('AgentManagementService');
     const agent = await agents.getAgent(session.agentId, { skipProviderHydration: true });
-    const configuredProfile = agent?.securityConfig?.terminalProfileId || agent?.security?.terminalProfileId;
-    if (!configuredProfile || configuredProfile !== session.profileId) return undefined;
+    const configuredProfile = agent?.securityConfig?.terminalProfileId || agent?.security?.terminalProfileId || (agent ? DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX : undefined);
+    if (!agent || !configuredProfile || configuredProfile !== session.profileId) throw new Error('Canonical terminal assignment was revoked');
     const profiles = container.resolve<TerminalProfileService>('TerminalProfileService');
     const profile = await profiles.getProfile(configuredProfile);
     const settings = profile?.settings?.securitySettings;
+    if (!settings || JSON.stringify(settings) !== JSON.stringify(admission.settings)) throw new Error('Canonical terminal settings changed; open a new terminal');
     if (!settings || settings.executionMode !== 'unrestricted' ||
         !settings.allowedReadDirectories?.includes('*') || !settings.allowedWriteDirectories?.includes('*') ||
         !settings.allowedCommands?.includes('*') || !session.allowedReadDirectories?.includes('*') ||
@@ -2022,6 +2102,17 @@ export class TerminalService {
   }
 
   private async revalidateNativePolicyGrant(session: TerminalSession): Promise<void> {
+    const previous = session.nativeRegistryAdmission && this.registryAdmissions.get(session.nativeRegistryAdmission);
+    if (previous) {
+      try {
+        const refreshed = await this.admitRegistryTerminal({ id: 'resource-revalidation', agentId: previous.agentId, sessionId: previous.sessionId }, previous.profileId);
+        if (JSON.stringify(refreshed.securitySettings) !== JSON.stringify(previous.settings)) throw new Error('Canonical terminal settings changed');
+        session.nativeRegistryAdmission = refreshed.receipt;
+      } catch (error) {
+        session.pty?.kill(); session.pty = undefined; session.nativePolicyGrant = undefined; session.nativeRegistryAdmission = undefined; session.isActive = false;
+        throw error;
+      }
+    }
     if (!session.nativePolicyGrant) return;
     const current = await this.resolveNativePolicyGrant(session);
     if (current) { session.nativePolicyGrant = current; return; }
@@ -2030,7 +2121,9 @@ export class TerminalService {
     throw new Error('Terminal unrestricted profile grant was revoked. Open a new terminal with the current profile.');
   }
 
-  private assertNativeHostReadScope(directories: string[] | undefined): void {
+  private assertNativeHostReadScope(directories: string[] | undefined, session?: TerminalSession): void {
+    const admission = session && this.getRegistryAdmission(session.nativeRegistryAdmission, session.agentId, session.sessionId);
+    if (!admission || admission.profileId !== session?.profileId || !admission.settings.allowedReadDirectories?.includes('*') || !admission.settings.allowedCommands?.includes('*') || admission.settings.executionMode !== 'unrestricted') throw new Error('Native host execution requires a registry-authorized canonical read scope');
     if (!directories?.includes('*')) throw new Error('Native host terminal cannot enforce this bounded read profile. Use its managed container boundary.');
   }
 
@@ -2055,7 +2148,7 @@ export class TerminalService {
 
   private async executeWithStreaming(command: string, session: TerminalSession, timeoutMs: number,
     env: NodeJS.ProcessEnv, abortSignal?: AbortSignal): Promise<TerminalExecutionResult> {
-    this.assertNativeHostReadScope(session.allowedReadDirectories);
+    this.assertNativeHostReadScope(session.allowedReadDirectories, session);
     await this.revalidateNativePolicyGrant(session);
     const started = Date.now();
     const shell = session.shell || this.getDefaultShell();
@@ -3048,7 +3141,7 @@ This README is generated once per session and provides guidance for analyzing te
     if (session.executionMode !== 'unrestricted') {
       return undefined;
     }
-    this.assertNativeHostReadScope(session.allowedReadDirectories);
+    this.assertNativeHostReadScope(session.allowedReadDirectories, session);
 
     if (session.pty) {
       return session.pty;
@@ -3367,6 +3460,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       return false;
     }
 
+    if (session.executionMode === 'unrestricted' && !this.getRegistryAdmission(session.nativeRegistryAdmission, session.agentId, session.sessionId)) return false;
     if (session.isActive && session.pty) {
       return true;
     }
