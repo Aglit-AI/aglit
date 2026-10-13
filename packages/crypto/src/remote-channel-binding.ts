@@ -15,32 +15,59 @@ export type RemoteChannelFrame<T = unknown> = RemoteFrameBinding & {
   done: boolean;
   payload?: T;
 };
-const fail = (): never => { throw new Error('Remote channel authentication failed'); };
+const fail = (): never => {
+  throw new Error('Remote channel authentication failed');
+};
 const checkBinding = (binding: RemoteFrameBinding): void => {
-  if (!['http', 'voice', 'managed-device'].includes(binding.channel) ||
-      !['request', 'response'].includes(binding.direction) ||
-      !/^[A-Za-z0-9+/_=-]{16,128}$/.test(binding.requestNonce) ||
-      (binding.channel === 'http' ? !Number.isInteger(binding.httpStatus) || binding.httpStatus! < 100 || binding.httpStatus! > 599 : binding.httpStatus !== undefined)) fail();
+  if (
+    !['http', 'voice', 'managed-device'].includes(binding.channel) ||
+    !['request', 'response'].includes(binding.direction) ||
+    !/^[A-Za-z0-9+/_=-]{16,128}$/.test(binding.requestNonce) ||
+    (binding.channel === 'http'
+      ? !Number.isInteger(binding.httpStatus) ||
+        binding.httpStatus! < 100 ||
+        binding.httpStatus! > 599
+      : binding.httpStatus !== undefined)
+  )
+    fail();
 };
 
 export function createRemoteFrameEncoder(binding: RemoteFrameBinding) {
   checkBinding(binding);
-  const bound = { channel: binding.channel, direction: binding.direction, requestNonce: binding.requestNonce, ...(binding.channel === 'http' ? { httpStatus: binding.httpStatus } : {}) };
+  const bound = {
+    channel: binding.channel,
+    direction: binding.direction,
+    requestNonce: binding.requestNonce,
+    ...(binding.channel === 'http' ? { httpStatus: binding.httpStatus } : {}),
+  };
   let sequence = 0;
   let closed = false;
   const record = (payload: unknown, done: boolean): RemoteChannelFrame => {
     if (closed || !Number.isSafeInteger(sequence)) fail();
-    const frame = { _aglitFrame: 2 as const, ...bound, sequence: sequence++, done,
-      ...(done ? {} : { payload: payload ?? null }) };
+    const frame = {
+      _aglitFrame: 2 as const,
+      ...bound,
+      sequence: sequence++,
+      done,
+      ...(done ? {} : { payload: payload ?? null }),
+    };
     closed = done;
     return frame;
   };
-  return { encode: (payload: unknown) => record(payload, false), close: () => record(undefined, true) };
+  return {
+    encode: (payload: unknown) => record(payload, false),
+    close: () => record(undefined, true),
+  };
 }
 
 export function createRemoteFrameDecoder(binding: RemoteFrameBinding) {
   checkBinding(binding);
-  const bound = { channel: binding.channel, direction: binding.direction, requestNonce: binding.requestNonce, ...(binding.channel === 'http' ? { httpStatus: binding.httpStatus } : {}) };
+  const bound = {
+    channel: binding.channel,
+    direction: binding.direction,
+    requestNonce: binding.requestNonce,
+    ...(binding.channel === 'http' ? { httpStatus: binding.httpStatus } : {}),
+  };
   let sequence = 0;
   let closed = false;
   let failed = false;
@@ -48,12 +75,21 @@ export function createRemoteFrameDecoder(binding: RemoteFrameBinding) {
     accept(value: unknown): { done: boolean; payload?: unknown } {
       const frame = value as Partial<RemoteChannelFrame> | null;
       if (failed) return fail();
-      if (closed || !frame || frame._aglitFrame !== 2 || frame.channel !== bound.channel ||
-          frame.direction !== bound.direction || frame.requestNonce !== bound.requestNonce ||
-          frame.httpStatus !== bound.httpStatus ||
-          frame.sequence !== sequence || !Number.isSafeInteger(frame.sequence) ||
-          typeof frame.done !== 'boolean' ||
-          (frame.done ? Object.prototype.hasOwnProperty.call(frame, 'payload') : !Object.prototype.hasOwnProperty.call(frame, 'payload'))) {
+      if (
+        closed ||
+        !frame ||
+        frame._aglitFrame !== 2 ||
+        frame.channel !== bound.channel ||
+        frame.direction !== bound.direction ||
+        frame.requestNonce !== bound.requestNonce ||
+        frame.httpStatus !== bound.httpStatus ||
+        frame.sequence !== sequence ||
+        !Number.isSafeInteger(frame.sequence) ||
+        typeof frame.done !== 'boolean' ||
+        (frame.done
+          ? Object.prototype.hasOwnProperty.call(frame, 'payload')
+          : !Object.prototype.hasOwnProperty.call(frame, 'payload'))
+      ) {
         failed = true;
         return fail();
       }
@@ -61,15 +97,38 @@ export function createRemoteFrameDecoder(binding: RemoteFrameBinding) {
       closed = frame.done;
       return frame.done ? { done: true } : { done: false, payload: frame.payload };
     },
-    assertComplete(): void { if (failed || !closed) { failed = true; fail(); } },
+    assertComplete(): void {
+      if (failed || !closed) {
+        failed = true;
+        fail();
+      }
+    },
   };
 }
 
-export function bindRemoteResponse(payload: unknown, requestNonce: string, httpStatus = 200): RemoteChannelFrame {
-  return createRemoteFrameEncoder({ channel: 'http', direction: 'response', requestNonce, httpStatus }).encode(payload);
+export function bindRemoteResponse(
+  payload: unknown,
+  requestNonce: string,
+  httpStatus = 200
+): RemoteChannelFrame {
+  return createRemoteFrameEncoder({
+    channel: 'http',
+    direction: 'response',
+    requestNonce,
+    httpStatus,
+  }).encode(payload);
 }
-export function unwrapRemoteResponse<T = unknown>(value: unknown, requestNonce: string, httpStatus = 200): T {
-  const result = createRemoteFrameDecoder({ channel: 'http', direction: 'response', requestNonce, httpStatus }).accept(value);
+export function unwrapRemoteResponse<T = unknown>(
+  value: unknown,
+  requestNonce: string,
+  httpStatus = 200
+): T {
+  const result = createRemoteFrameDecoder({
+    channel: 'http',
+    direction: 'response',
+    requestNonce,
+    httpStatus,
+  }).accept(value);
   if (result.done) return fail();
   return result.payload as T;
 }
@@ -90,8 +149,11 @@ export function createAuthenticatedRemoteChannel<Envelope>(options: {
   httpStatus?: number;
   crypto: RemoteChannelCrypto<Envelope>;
 }) {
-  if (!/^[0-9a-f]{64}$/.test(options.verifiedIdentityFingerprint) ||
-      !['initiator', 'responder'].includes(options.role)) fail();
+  if (
+    !/^[0-9a-f]{64}$/.test(options.verifiedIdentityFingerprint) ||
+    !['initiator', 'responder'].includes(options.role)
+  )
+    fail();
   const outgoing = options.role === 'initiator' ? 'request' : 'response';
   const incoming = options.role === 'initiator' ? 'response' : 'request';
   const encoder = createRemoteFrameEncoder({ ...options, direction: outgoing });
@@ -104,20 +166,38 @@ export function createAuthenticatedRemoteChannel<Envelope>(options: {
     const previous = direction === 'send' ? sending : receiving;
     const pending = previous.then(async () => {
       if (failed) return fail();
-      try { return await operation(); }
-      catch (error) { failed = true; throw error; }
+      try {
+        return await operation();
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
     });
-    if (direction === 'send') sending = pending.then(() => {}, () => {});
-    else receiving = pending.then(() => {}, () => {});
+    if (direction === 'send')
+      sending = pending.then(
+        () => {},
+        () => {}
+      );
+    else
+      receiving = pending.then(
+        () => {},
+        () => {}
+      );
     return pending;
   };
   return {
     seal: (payload: unknown) => serialize('send', async () => encrypt(encoder.encode(payload))),
     closeSend: () => serialize('send', async () => encrypt(encoder.close())),
-    open: (envelope: Envelope) => serialize('receive', async () => decoder.accept(await decrypt(envelope))),
+    open: (envelope: Envelope) =>
+      serialize('receive', async () => decoder.accept(await decrypt(envelope))),
     assertReceiveComplete(): void {
       if (failed) fail();
-      try { decoder.assertComplete(); } catch (error) { failed = true; throw error; }
+      try {
+        decoder.assertComplete();
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
     },
   };
 }

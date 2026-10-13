@@ -2,13 +2,17 @@ import { Router, type Application, type RequestHandler } from 'express';
 import { requireAuthenticatedRemoteChannel } from './remote-channel-admission';
 
 /** Register this before any content route. Exceptions are concrete terminating handlers. */
-export function mountRemoteChannelBoundary(app: Application, prefix: string, options: {
-  transport: RequestHandler;
-  bootstrap?: RequestHandler;
-  encryptedAsset?: RequestHandler;
-  health?: RequestHandler;
-  resolveAndAdmit: RequestHandler;
-}): void {
+export function mountRemoteChannelBoundary(
+  app: Application,
+  prefix: string,
+  options: {
+    transport: RequestHandler;
+    bootstrap?: RequestHandler;
+    encryptedAsset?: RequestHandler;
+    health?: RequestHandler;
+    resolveAndAdmit: RequestHandler;
+  }
+): void {
   const boundary = Router();
   if (options.health) {
     boundary.get('/health', options.health);

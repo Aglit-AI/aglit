@@ -12,7 +12,9 @@ export function createEncryptedSseEncoder(
       throw new Error('Encrypted SSE event exceeds the pending byte limit');
     }
     const lines = event.split(/\r?\n/);
-    const payload: { _aglitSse: 2; data?: unknown; event?: string; id?: string; retry?: number } = { _aglitSse: 2 };
+    const payload: { _aglitSse: 2; data?: unknown; event?: string; id?: string; retry?: number } = {
+      _aglitSse: 2,
+    };
     const data: string[] = [];
     for (const line of lines) {
       if (line.startsWith(':')) continue;
@@ -22,13 +24,19 @@ export function createEncryptedSseEncoder(
       if (field === 'data') data.push(value);
       else if (field === 'event') payload.event = value;
       else if (field === 'id' && !value.includes('\0')) payload.id = value;
-      else if (field === 'retry' && /^\d+$/.test(value) && Number.isSafeInteger(Number(value))) payload.retry = Number(value);
+      else if (field === 'retry' && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)))
+        payload.retry = Number(value);
     }
     if (data.length) {
       const text = data.join('\n');
-      try { payload.data = JSON.parse(text); } catch { payload.data = text; }
+      try {
+        payload.data = JSON.parse(text);
+      } catch {
+        payload.data = text;
+      }
     }
-    if (Object.keys(payload).length === 1) return `:${' '.repeat(Math.min(event.length, maximumPendingBytes))}\n\n`;
+    if (Object.keys(payload).length === 1)
+      return `:${' '.repeat(Math.min(event.length, maximumPendingBytes))}\n\n`;
     return `data: ${JSON.stringify(encrypt(payload))}\n\n`;
   };
   const drain = (): string[] => {

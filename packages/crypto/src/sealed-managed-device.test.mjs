@@ -59,7 +59,7 @@ test('task bodies and responses remain opaque to relay and authenticate enrolled
   assert.deepEqual(sender.openResponse(response, 200), { output: 'secret-result' });
   assert.throws(() => sender.openResponse(response, 200), /channel authentication/);
   assert.throws(() => open(sender.envelope, wrong.privateKey, route));
-  assert.throws(() => sender.openResponse({ output: 'plaintext' }, 200), /Encrypted/);
+  assert.throws(() => seal(body, keys.publicKey, route).openResponse({ output: 'plaintext' }, 200), /Encrypted/);
   assert.throws(() => sender.openResponse(response, 201));
 });
 test('cross-request response replay, ciphertext and routing tampering fail closed', () => {
@@ -144,4 +144,11 @@ test('empty files require authenticated terminal frame; source length and limit 
     collect(seal({}, keys.publicKey, route).encryptStream(chunks(Buffer.alloc(10)), 11))
   );
   for (const count of [-1, 1.5, Infinity, 1073741825]) assert.throws(() => wireLength(count));
+});
+
+test('a failed response decryption permanently consumes the one-response channel', () => {
+  const sender = seal({}, keys.publicKey, route);
+  const valid = open(sender.envelope, keys.privateKey, route).response({ ok: true }, 200);
+  assert.throws(() => sender.openResponse({ ...valid, tag: 'AAAAAAAAAAAAAAAAAAAAAA' }, 200));
+  assert.throws(() => sender.openResponse(valid, 200), /response already consumed/);
 });

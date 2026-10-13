@@ -250,9 +250,13 @@ export function sealManagedDeviceEnvelope(payload: unknown, targetPublicKey: str
   });
   const bound = wireContext(envelope);
   let streamUsed = false;
+  let responseUsed = false;
   return {
     envelope,
     openResponse(value: unknown, status: number): unknown {
+      if (responseUsed)
+        throw new Error('Remote channel authentication failed: response already consumed');
+      responseUsed = true;
       const response = value as Packet & { v: number; kind: string };
       if (
         !response ||

@@ -9,7 +9,8 @@ import {
   type ExpectedDeviceIdentity,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 
-const hex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+const hex = (bytes: Uint8Array) =>
+  Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 export const mobileDeviceIdentityStorageKey = (accountId: string, deviceId: string) =>
   `aglit_verified_device_identity_${hex(sha256(JSON.stringify([accountId.trim().toLowerCase(), deviceId])))}`;
 
@@ -19,7 +20,9 @@ export function verifyMobileDeviceIdentitySignature(
   signatureBase64: string
 ): boolean {
   try {
-    const publicKey = forge.pki.publicKeyFromAsn1(forge.asn1.fromDer(forge.util.decode64(publicKeyBase64)));
+    const publicKey = forge.pki.publicKeyFromAsn1(
+      forge.asn1.fromDer(forge.util.decode64(publicKeyBase64))
+    );
     if (publicKey.n.bitLength() < 2048) throw new Error('Weak device identity key');
     const digest = String.fromCharCode(...sha256(data));
     // RFC 8017 EMSA-PKCS1-v1_5 SHA-256 DigestInfo, including the required NULL.
@@ -51,30 +54,45 @@ const nativeIdentityCrypto = {
 };
 
 export function createMobileDeviceIdentityVerifier(
-  storage: { getItemAsync(key: string): Promise<string | null>; setItemAsync(key: string, value: string): Promise<void> },
+  storage: {
+    getItemAsync(key: string): Promise<string | null>;
+    setItemAsync(key: string, value: string): Promise<void>;
+  },
   verify = verifyDeviceIdentityProof
 ) {
   let pending: Promise<unknown> = Promise.resolve();
   return (input: {
-    accountId: string; expected: ExpectedDeviceIdentity; proof: DeviceIdentityProof;
-    verifiedIdentityFingerprint?: string; identityVerifiedByUser?: boolean;
+    accountId: string;
+    expected: ExpectedDeviceIdentity;
+    proof: DeviceIdentityProof;
+    verifiedIdentityFingerprint?: string;
+    identityVerifiedByUser?: boolean;
     isScopeCurrent: () => boolean;
   }): Promise<string> => {
-    const operation = pending.catch(() => {}).then(async () => {
-      const storageKey = mobileDeviceIdentityStorageKey(input.accountId, input.expected.deviceId);
-      const existingPin = await storage.getItemAsync(storageKey);
-      const candidate = input.identityVerifiedByUser === true
-        ? normalizeDeviceFingerprint(input.verifiedIdentityFingerprint ?? '') : (existingPin ?? '');
-      await verify(input.proof, {
-        ...input.expected,
-        authenticatedEmail: input.accountId.trim().toLowerCase(),
-      }, candidate, nativeIdentityCrypto);
-      if (!input.isScopeCurrent()) throw new Error('native_crypto_scope_mismatch');
-      // Replacement requires the trusted pairing UI to collect the full target-local fingerprint again.
-      if (candidate !== existingPin) await storage.setItemAsync(storageKey, candidate);
-      if (!input.isScopeCurrent()) throw new Error('native_crypto_scope_mismatch');
-      return candidate;
-    });
+    const operation = pending
+      .catch(() => {})
+      .then(async () => {
+        const storageKey = mobileDeviceIdentityStorageKey(input.accountId, input.expected.deviceId);
+        const existingPin = await storage.getItemAsync(storageKey);
+        const candidate =
+          input.identityVerifiedByUser === true
+            ? normalizeDeviceFingerprint(input.verifiedIdentityFingerprint ?? '')
+            : (existingPin ?? '');
+        await verify(
+          input.proof,
+          {
+            ...input.expected,
+            authenticatedEmail: input.accountId.trim().toLowerCase(),
+          },
+          candidate,
+          nativeIdentityCrypto
+        );
+        if (!input.isScopeCurrent()) throw new Error('native_crypto_scope_mismatch');
+        // Replacement requires the trusted pairing UI to collect the full target-local fingerprint again.
+        if (candidate !== existingPin) await storage.setItemAsync(storageKey, candidate);
+        if (!input.isScopeCurrent()) throw new Error('native_crypto_scope_mismatch');
+        return candidate;
+      });
     pending = operation;
     return operation;
   };

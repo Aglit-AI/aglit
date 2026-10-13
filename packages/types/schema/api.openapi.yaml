@@ -7204,13 +7204,16 @@ components:
         transcript:
           type: object
           additionalProperties: false
-          required: [protocol, deviceId, sessionId, sessionTokenHash, clientEncryptionPublicKey, clientSigningPublicKey, serverEncryptionPublicKey, issuedAt, expiresAt]
+          required: [protocol, deviceId, authenticatedEmail, sessionId, sessionTokenHash, clientEncryptionPublicKey, clientSigningPublicKey, serverEncryptionPublicKey, issuedAt, expiresAt]
           properties:
             protocol:
               type: string
               enum: [aglit-bootstrap-v2]
             deviceId:
               type: string
+            authenticatedEmail:
+              type: string
+              description: Normalized authenticated account bound to this device session.
             sessionId:
               type: string
             sessionTokenHash:

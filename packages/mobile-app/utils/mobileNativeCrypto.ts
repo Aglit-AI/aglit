@@ -20,7 +20,15 @@ export type MobileNativeCryptoContext = {
 };
 
 export type MobileNativeCryptoRequest = {
-  operation: 'encrypt' | 'decrypt' | 'encryptBinary' | 'decryptBinary' | 'isReady' | 'getKeyHandle' | 'getKeyInfo' | 'getServerPublicKey';
+  operation:
+    | 'encrypt'
+    | 'decrypt'
+    | 'encryptBinary'
+    | 'decryptBinary'
+    | 'isReady'
+    | 'getKeyHandle'
+    | 'getKeyInfo'
+    | 'getServerPublicKey';
   scopeId: string;
   deviceId: string;
   sessionId: string | null;
@@ -35,21 +43,41 @@ export function createMobileNativeCrypto(getContext: () => MobileNativeCryptoCon
   let generation = '';
   let key: Uint8Array | null = null;
   let handle: string | null = null;
-  const scopedContext = (request: Pick<MobileNativeCryptoRequest, 'scopeId' | 'deviceId' | 'sessionId'>) => {
+  const scopedContext = (
+    request: Pick<MobileNativeCryptoRequest, 'scopeId' | 'deviceId' | 'sessionId'>
+  ) => {
     const context = getContext();
-    if (!context.accountId || !context.deviceId || request.scopeId !== context.scopeId ||
-        request.deviceId !== context.deviceId || request.sessionId !== context.sessionId) {
+    if (
+      !context.accountId ||
+      !context.deviceId ||
+      request.scopeId !== context.scopeId ||
+      request.deviceId !== context.deviceId ||
+      request.sessionId !== context.sessionId
+    ) {
       throw new Error('native_crypto_scope_mismatch');
     }
     return context;
   };
-  const currentKey = (context: MobileNativeCryptoContext, requestedHandle?: string | null): Uint8Array => {
-    if (!context.sessionId || !context.sessionToken || !context.privateKeyBase64 || !context.serverPublicKeyBase64) {
+  const currentKey = (
+    context: MobileNativeCryptoContext,
+    requestedHandle?: string | null
+  ): Uint8Array => {
+    if (
+      !context.sessionId ||
+      !context.sessionToken ||
+      !context.privateKeyBase64 ||
+      !context.serverPublicKeyBase64
+    ) {
       throw new Error('native_crypto_session_unavailable');
     }
     const nextGeneration = JSON.stringify([
-      context.scopeId, context.accountId, context.deviceId, context.sessionId,
-      context.sessionToken, context.privateKeyBase64, context.serverPublicKeyBase64,
+      context.scopeId,
+      context.accountId,
+      context.deviceId,
+      context.sessionId,
+      context.sessionToken,
+      context.privateKeyBase64,
+      context.serverPublicKeyBase64,
     ]);
     if (nextGeneration !== generation) {
       key?.fill(0);
@@ -57,7 +85,8 @@ export function createMobileNativeCrypto(getContext: () => MobileNativeCryptoCon
       handle = null;
       generation = nextGeneration;
     }
-    if (requestedHandle && requestedHandle !== handle) throw new Error('native_crypto_stale_key_handle');
+    if (requestedHandle && requestedHandle !== handle)
+      throw new Error('native_crypto_stale_key_handle');
     if (!key) {
       key = deriveRemoteSessionAesKeyFromEcdh(context);
       handle = `native:${remoteSessionBytesToBase64(ExpoCrypto.getRandomBytes(32))}`;
@@ -68,37 +97,57 @@ export function createMobileNativeCrypto(getContext: () => MobileNativeCryptoCon
     request(request: MobileNativeCryptoRequest): unknown {
       const context = scopedContext(request);
       if (request.operation === 'getKeyInfo') {
-        return context.publicKeyBase64 ? { publicKeyBase64: context.publicKeyBase64, algorithm: 'ECDH-P256' } : null;
+        return context.publicKeyBase64
+          ? { publicKeyBase64: context.publicKeyBase64, algorithm: 'ECDH-P256' }
+          : null;
       }
       if (request.operation === 'getServerPublicKey') return context.serverPublicKeyBase64 ?? null;
       if (request.operation === 'isReady') {
-        try { currentKey(context); return true; } catch { return false; }
+        try {
+          currentKey(context);
+          return true;
+        } catch {
+          return false;
+        }
       }
       const aesKey = currentKey(context, request.keyHandle);
       switch (request.operation) {
-        case 'getKeyHandle': return handle;
-        case 'encrypt': return encryptRemoteSessionPayload(request.payload, aesKey, ExpoCrypto.getRandomBytes);
-        case 'decrypt': return decryptRemoteSessionPayload(aesKey, request.envelope as any);
+        case 'getKeyHandle':
+          return handle;
+        case 'encrypt':
+          return encryptRemoteSessionPayload(request.payload, aesKey, ExpoCrypto.getRandomBytes);
+        case 'decrypt':
+          return decryptRemoteSessionPayload(aesKey, request.envelope as any);
         case 'encryptBinary': {
-          if (typeof request.dataBase64 !== 'string') throw new Error('native_crypto_invalid_binary');
+          if (typeof request.dataBase64 !== 'string')
+            throw new Error('native_crypto_invalid_binary');
           const nonce = ExpoCrypto.getRandomBytes(12);
-          const ciphertext = gcm(aesKey, nonce).encrypt(remoteSessionBase64ToBytes(request.dataBase64));
+          const ciphertext = gcm(aesKey, nonce).encrypt(
+            remoteSessionBase64ToBytes(request.dataBase64)
+          );
           const combined = new Uint8Array(nonce.length + ciphertext.length);
           combined.set(nonce);
           combined.set(ciphertext, nonce.length);
           return remoteSessionBytesToBase64(combined);
         }
         case 'decryptBinary': {
-          if (typeof request.dataBase64 !== 'string') throw new Error('native_crypto_invalid_binary');
+          if (typeof request.dataBase64 !== 'string')
+            throw new Error('native_crypto_invalid_binary');
           const encrypted = remoteSessionBase64ToBytes(request.dataBase64);
           if (encrypted.length < 28) throw new Error('native_crypto_invalid_binary');
-          return remoteSessionBytesToBase64(gcm(aesKey, encrypted.slice(0, 12)).decrypt(encrypted.slice(12)));
+          return remoteSessionBytesToBase64(
+            gcm(aesKey, encrypted.slice(0, 12)).decrypt(encrypted.slice(12))
+          );
         }
-        default: throw new Error('native_crypto_unknown_operation');
+        default:
+          throw new Error('native_crypto_unknown_operation');
       }
     },
     // Only native voice code may obtain raw material; this method is never a bridge operation.
-    resolveNativeVoiceKey(request: Pick<MobileNativeCryptoRequest, 'scopeId' | 'deviceId' | 'sessionId'>, keyHandle: string): string {
+    resolveNativeVoiceKey(
+      request: Pick<MobileNativeCryptoRequest, 'scopeId' | 'deviceId' | 'sessionId'>,
+      keyHandle: string
+    ): string {
       if (!keyHandle?.startsWith('native:')) throw new Error('native_crypto_key_handle_required');
       return remoteSessionBytesToBase64(currentKey(scopedContext(request), keyHandle));
     },

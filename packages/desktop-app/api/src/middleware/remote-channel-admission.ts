@@ -13,17 +13,25 @@ const continueAdmitted = (req: Request, res: Response, next: NextFunction): void
   next();
 };
 /** A worker signature proves only the relay hop. This adapter accepts solely sealed device identity. */
-export async function authenticateManagedDeviceChannel(req: Request, res: Response): Promise<boolean> {
+export async function authenticateManagedDeviceChannel(
+  req: Request,
+  res: Response
+): Promise<boolean> {
   if (getAuthenticatedRemoteChannel(req)?.kind === 'managed-device') return true;
   if (!(await authenticateEmployeeTaskDelegation(req, res))) return false;
-  if (!closed(res) && !getAuthenticatedRemoteChannel(req)) res.status(401).json({error:'Authenticated encrypted endpoint channel required'});
+  if (!closed(res) && !getAuthenticatedRemoteChannel(req))
+    res.status(401).json({ error: 'Authenticated encrypted endpoint channel required' });
   return true;
 }
 /** The single protected-data continuation: a verified endpoint channel or deny. */
-export async function requireAuthenticatedRemoteChannel(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function requireAuthenticatedRemoteChannel(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   if (getAuthenticatedRemoteChannel(req)) return continueAdmitted(req, res, next);
   if (await authenticateManagedDeviceChannel(req, res)) return continueAdmitted(req, res, next);
-  await requireTwoFactorSession(req, res, error => {
+  await requireTwoFactorSession(req, res, (error) => {
     if (error) return next(error);
     continueAdmitted(req, res, next);
   });
