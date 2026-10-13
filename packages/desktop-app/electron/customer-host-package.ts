@@ -4,6 +4,57 @@ import { execFileSync } from 'node:child_process';
 
 export const CUSTOMER_HOST_PROFILE_NAME = 'Aglit Customer Host';
 let configuredProfile: string | undefined;
+/** Before any Windows logging/storage creation. Creates only the exact native
+ * user's new host directory; an existing directory must already be private. */
+export function prepareWindowsCustomerHostProfile(profile:string):void {
+  if(process.platform!=='win32')throw new Error('Native Windows customer profile required');
+  if(!process.env.SystemRoot||! /^[A-Za-z]:\\[^\r\n]+$/.test(process.env.SystemRoot))throw new Error('Native Windows system directory required');
+  const source=String.raw`
+$ErrorActionPreference='Stop'
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+$parent=[Environment]::GetFolderPath('ApplicationData')
+$nativeHome=[Environment]::GetFolderPath('UserProfile')
+if(!$parent -or !$nativeHome -or $parent -notmatch '^[A-Za-z]:\\' -or $nativeHome -notmatch '^[A-Za-z]:\\' -or [IO.Path]::GetFullPath($parent) -ine (Join-Path $nativeHome 'AppData\Roaming')){throw 'Canonical native Windows roaming profile required'}
+$expected=Join-Path $parent 'Aglit Customer Host'
+if([IO.Path]::GetFullPath($r.path) -ine $expected){throw 'Exact native customer profile required'}
+$ancestor=$parent
+while($ancestor){$item=Get-Item -LiteralPath $ancestor -Force;if(!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Canonical native profile parents required'};$next=[IO.Path]::GetDirectoryName($ancestor);if($next -eq $ancestor){break};$ancestor=$next}
+$parentAcl=Get-Acl -LiteralPath $parent
+if($parentAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){throw 'Native roaming profile owner required'}
+foreach($rule in $parentAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+ if($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band [Security.AccessControl.FileSystemRights]::Write) -and $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18','S-1-5-32-544','S-1-3-0')){throw 'Private native roaming parent required'}
+}
+if(!(Test-Path -LiteralPath $expected)){
+ $acl=New-Object Security.AccessControl.DirectorySecurity
+ $acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
+ foreach($who in @($sid,(New-Object Security.Principal.SecurityIdentifier('S-1-5-18')))){$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))}
+ Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+public static class AglitCustomerPrivateDirectory {
+ [StructLayout(LayoutKind.Sequential)] private struct Attributes { public int Length; public IntPtr Descriptor; [MarshalAs(UnmanagedType.Bool)] public bool Inherit; }
+ [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern bool CreateDirectory(string path, ref Attributes attributes);
+ public static void CreateNew(string path, byte[] descriptor) {
+  var pin=GCHandle.Alloc(descriptor,GCHandleType.Pinned);
+  try { var attributes=new Attributes { Length=Marshal.SizeOf(typeof(Attributes)),Descriptor=pin.AddrOfPinnedObject(),Inherit=false };
+   if(!CreateDirectory(path,ref attributes))throw new Win32Exception(Marshal.GetLastWin32Error());
+  } finally { pin.Free(); }
+ }
+}
+'@
+ [AglitCustomerPrivateDirectory]::CreateNew($expected,$acl.GetSecurityDescriptorBinaryForm())
+}
+$item=Get-Item -LiteralPath $expected -Force;$actual=Get-Acl -LiteralPath $expected
+if(!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $actual.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or !$actual.AreAccessRulesProtected){throw 'Existing customer profile preserved'}
+foreach($rule in $actual.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Existing customer profile preserved'}}
+[Console]::Write('private')
+`;
+  const result=execFileSync(path.win32.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
+    ['-NoLogo','-NoProfile','-NonInteractive','-Command',source],{encoding:'utf8',input:JSON.stringify({path:profile}),timeout:15000,maxBuffer:1024,windowsHide:true}).trim();
+  if(result!=='private'||!isPrivateCustomerProfile(profile))throw new Error('Private native Windows customer profile required');
+}
 export function isPrivateCustomerProfile(profile: string): boolean {
   try {
     const stat = fs.lstatSync(profile);
@@ -120,9 +171,8 @@ export function configureCustomerHostProfile(app: {
     app.setName(CUSTOMER_HOST_PROFILE_NAME);
     // Select the dedicated OS profile before shared storage imports initialize.
     const profile = path.join(app.getPath('appData'), CUSTOMER_HOST_PROFILE_NAME);
-    const existingProfile = fs.existsSync(profile);
-    fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
-    if (process.platform === 'win32' && !windowsProfileAcl(profile,!existingProfile)) throw new Error('Private native Windows profile required');
+    if(process.platform==='win32')prepareWindowsCustomerHostProfile(profile);
+    else fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
     if (!isPrivateCustomerProfile(profile)) {
       const error = new Error('Customer profile must be a private canonical directory');
       Object.assign(error, { code: 'AGLIT_CUSTOMER_PROFILE_DENIED' });

@@ -150,16 +150,20 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       throw new Error('Invalid Windows setup request');
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
     if (fields.action === 'state') {
-      const state = await setup.getState();
+      let state = await setup.getState();
       const draft = await choices.read();
+      const epoch = validationEpoch;
       if (validationVmId && state.vm.vmId !== validationVmId) { nativeValidation = undefined; validationVmId = undefined; }
       if (state.vm.state === 'enrolled' && state.vm.vmId && (state.vm.configuration?.agentId || validationVmId === state.vm.vmId)) {
         try { await readValidation('status', state.vm.vmId); }
-        catch { nativeValidation = { state: 'revoked', reason: 'owner-or-invocation-changed' }; validationVmId = state.vm.vmId; }
+        catch { if(epoch===validationEpoch){nativeValidation = { state: 'revoked', reason: 'owner-or-invocation-changed' }; validationVmId = state.vm.vmId;} }
       }
       assertWindow();
+      state = await setup.getState();
+      assertWindow();
+      const visibleValidation = epoch === validationEpoch && validationVmId === state.vm.vmId ? nativeValidation : undefined;
       return { ...state, localSetupAvailable: true, detectedAccounts, draft,
-        vm: { ...state.vm, ...(nativeValidation ? { nativeValidation } : {}) } };
+        vm: { ...state.vm, ...(visibleValidation ? { nativeValidation: visibleValidation } : {}) } };
     }
     if (fields.action === 'save') {
       const next = parseCustomerLocalDraft(fields.input);
