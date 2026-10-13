@@ -3,6 +3,8 @@
 const grantBrand = Symbol('native-io-policy');
 export type NativeIoPolicyGrant = Readonly<{ [grantBrand]: true }>;
 const issuedGrants = new WeakMap<object, { purpose: 'terminal' | 'patch'; expiresAt: number }>();
+const hasExplicitWildcard = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(entry => typeof entry === 'string') && value.includes('*');
 
 export function issueNativeUnrestrictedProfileGrant(profile: {
   executionMode?: string;
@@ -12,8 +14,8 @@ export function issueNativeUnrestrictedProfileGrant(profile: {
   allowedWriteDirectories?: string[];
   allowedCommands?: string[];
 }): NativeIoPolicyGrant {
-  if (profile.enableNetworking === false || profile.networkAccess === 'none' || profile.networkAccess === 'proxy' || profile.executionMode !== 'unrestricted' || !profile.allowedReadDirectories?.includes('*') ||
-      !profile.allowedWriteDirectories?.includes('*') || !profile.allowedCommands?.includes('*')) {
+  if (profile.enableNetworking === false || profile.networkAccess === 'none' || profile.networkAccess === 'proxy' || profile.executionMode !== 'unrestricted' || !hasExplicitWildcard(profile.allowedReadDirectories) ||
+      !hasExplicitWildcard(profile.allowedWriteDirectories) || !hasExplicitWildcard(profile.allowedCommands)) {
     throw new Error('Native unrestricted execution requires an explicit backend profile grant');
   }
   const grant = Object.freeze({ [grantBrand]: true as const });
@@ -24,7 +26,7 @@ export function issueNativeUnrestrictedPatchGrant(profile: {
   allowedReadDirectories?: string[];
   allowedWriteDirectories?: string[];
 }): NativeIoPolicyGrant {
-  if (!profile.allowedReadDirectories?.includes('*') || !profile.allowedWriteDirectories?.includes('*')) {
+  if (!hasExplicitWildcard(profile.allowedReadDirectories) || !hasExplicitWildcard(profile.allowedWriteDirectories)) {
     throw new Error('Native unrestricted patching requires an explicit backend file profile grant');
   }
   const grant = Object.freeze({ [grantBrand]: true as const });
