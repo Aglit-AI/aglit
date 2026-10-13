@@ -4,6 +4,7 @@ param(
   [Parameter(Mandatory = $true)][string]$ManagedDeviceId,
   [Parameter(Mandatory = $true)][string]$ManagedDeviceName,
   [Parameter(Mandatory = $true)][string]$ManagedDevicePrivateKeyBase64,
+  [Parameter(Mandatory = $true)][string]$GithubCliInstallerScriptBase64,
   [Parameter(Mandatory = $true)][string]$HostHardeningScriptBase64
 )
 
@@ -33,6 +34,10 @@ if (-not [string]::IsNullOrWhiteSpace($WifiProfileName)) {
   $hostParams.WifiProfileName = $WifiProfileName
 }
 & $hardening @hostParams
+
+$githubCliInstaller = [ScriptBlock]::Create([Text.Encoding]::UTF8.GetString(
+  [Convert]::FromBase64String($GithubCliInstallerScriptBase64)))
+& $githubCliInstaller
 
 # Preserve an existing browser and its profiles. Only install the signed vendor MSI.
 $chromePaths = @(

@@ -53,6 +53,14 @@ echo "Configuring Linux guest keep-awake policy, service baseline, and disk grow
 ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" bash <<'EOF'
 set -euo pipefail
 
+# Include GitHub CLI on existing guests as well as fresh cloud-init images.
+# Package installation does not authenticate a GitHub account.
+if ! command -v gh >/dev/null 2>&1; then
+  sudo DEBIAN_FRONTEND=noninteractive apt-get update
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y gh
+fi
+gh --version
+
 # The Cloudflare named tunnel connector runs inside the guest. If the guest
 # suspends, Cloudflare keeps the hostname but reports no live connector.
 sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null 2>&1 || true
