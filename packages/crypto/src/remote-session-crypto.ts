@@ -3,6 +3,8 @@ import { p256 } from '@noble/curves/p256';
 import { sha256 } from '@noble/hashes/sha256';
 
 import { buildRemoteSessionHeaders } from './remote-session-client';
+import { buildRemoteRequestProof } from './request-proof';
+import { unwrapRemoteResponse } from './remote-channel-binding';
 
 const ENCRYPTED_PAYLOAD_ALGORITHM = 'AES-256-GCM';
 const AES_GCM_NONCE_LENGTH = 12;
@@ -28,6 +30,7 @@ export type RemoteSessionCryptoProvider = {
   signing?: RemoteSessionSigningMaterial | null;
   encryption?: RemoteSessionEcdhMaterial | null;
   remoteSessionToken?: string | null;
+  requestContext?: { method: string; path: string; timestamp?: string };
   bearerToken?: string | null;
   headers?: Record<string, string>;
   randomBytes: (length: number) => Uint8Array;
@@ -36,6 +39,7 @@ export type RemoteSessionCryptoProvider = {
     privateKeyBase64: string;
     body: unknown;
     nonce: string;
+    dataToSign: string;
     algorithm: 'Ed25519' | 'RSA-SHA256';
   }) => string;
   getCachedAesKey?: () => Uint8Array | ArrayBuffer | null | undefined;
@@ -44,7 +48,7 @@ export type RemoteSessionCryptoProvider = {
 
 export type RemoteSessionSigningProvider = Pick<
   RemoteSessionCryptoProvider,
-  'signing' | 'remoteSessionToken' | 'bearerToken' | 'headers' | 'generateNonce' | 'signRequest'
+  'signing' | 'encryption' | 'remoteSessionToken' | 'requestContext' | 'bearerToken' | 'headers' | 'generateNonce' | 'signRequest'
 >;
 
 const normalizeSigningAlgorithm = (
@@ -260,30 +264,78 @@ export const isRemoteSessionEncryptedPayload = (
 const buildRemoteSessionSigningHeaders = (
   body: unknown,
   provider: RemoteSessionSigningProvider
-): Record<string, string> | null => {
+): Record<string, string> => {
   const signing = provider.signing ?? null;
   const privateKeyBase64 =
     typeof signing?.privateKeyBase64 === 'string' ? signing.privateKeyBase64.trim() : '';
-  if (!privateKeyBase64) {
-    return null;
+  if (!privateKeyBase64) throw new Error('Remote request signing key is missing');
+  const context = provider.requestContext;
+  const sessionToken = provider.remoteSessionToken;
+  if (!context?.method || !context.path || !sessionToken) {
+    throw new Error('Remote request proof requires method, path and session token');
   }
-
   const nonce = provider.generateNonce();
+  const timestamp = context.timestamp ?? String(Date.now());
+  const hashHex = (value: string): string => Array.from(sha256(remoteSessionEncodeUtf8(value)))
+    .map(byte => byte.toString(16).padStart(2, '0')).join('');
+  const dataToSign = buildRemoteRequestProof(
+    { version: '2', timestamp, method: context.method, path: context.path, sessionToken },
+    nonce, hashHex(JSON.stringify(body ?? {})), hashHex(sessionToken)
+  );
   return {
+    'x-aglit-request-version': '2',
+    'x-aglit-request-timestamp': timestamp,
     'x-aglit-request-nonce': nonce,
     'x-aglit-request-signature': provider.signRequest({
-      privateKeyBase64,
-      body,
-      nonce,
+      privateKeyBase64, body, nonce, dataToSign,
       algorithm: normalizeSigningAlgorithm(signing?.algorithm),
     }),
   };
 };
 
+export type RemoteSessionResponseDecoder = (envelope: unknown, httpStatus?: number) => unknown;
+export type PreparedRemoteSessionRequest = {
+  headers: Record<string, string>; jsonBody: unknown; decryptResponse?: RemoteSessionResponseDecoder;
+};
+
+/** Capture the request's own key and nonce so concurrent device switches cannot rebind a response. */
+export function createRemoteSessionResponseDecoder(
+  material: RemoteSessionEcdhMaterial | Uint8Array | ArrayBuffer,
+  requestNonce: string
+): RemoteSessionResponseDecoder {
+  const key = material instanceof Uint8Array || material instanceof ArrayBuffer
+    ? new Uint8Array(normalizeBytes(material)) : deriveRemoteSessionAesKeyFromEcdh(material);
+  let consumed = false;
+  return (envelope, httpStatus = 200) => {
+    if (consumed) throw new Error('Remote response already consumed');
+    consumed = true;
+    try {
+      if (!isRemoteSessionEncryptedPayload(envelope)) throw new Error('Encrypted remote response required');
+      return unwrapRemoteResponse(decryptRemoteSessionPayload(key, envelope), requestNonce, httpStatus);
+    } finally { key.fill(0); }
+  };
+}
+
+/** Plain authentication errors cannot provide success data, keys, or metadata. */
+export async function readRemoteSessionJsonResponse<T>(
+  response: { ok: boolean; status: number; text(): Promise<string> },
+  decoder?: RemoteSessionResponseDecoder
+): Promise<T> {
+  const text = await response.text();
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); }
+  catch { throw new Error('Encrypted remote response required'); }
+  if (!response.ok && !isRemoteSessionEncryptedPayload(parsed)) {
+    return { success: false, reason: 'remote_session_required' } as T;
+  }
+  if (!decoder) throw new Error('Remote response request binding is missing');
+  return decoder(parsed, response.status) as T;
+}
+
 export const prepareSignedRemoteSessionRequest = (
   body: unknown,
   provider: RemoteSessionSigningProvider
-): { headers: Record<string, string>; jsonBody: unknown } => {
+): PreparedRemoteSessionRequest => {
   const jsonBody = body ?? {};
   const signingHeaders = buildRemoteSessionSigningHeaders(jsonBody, provider);
 
@@ -296,13 +348,14 @@ export const prepareSignedRemoteSessionRequest = (
       payload: jsonBody,
     }),
     jsonBody,
+    ...(provider.encryption ? { decryptResponse: createRemoteSessionResponseDecoder(provider.encryption, signingHeaders['x-aglit-request-nonce']) } : {}),
   };
 };
 
 export const prepareEncryptedRemoteSessionRequest = (
   body: unknown,
   provider: RemoteSessionCryptoProvider
-): { headers: Record<string, string>; jsonBody: unknown } => {
+): PreparedRemoteSessionRequest => {
   const cachedKey = provider.getCachedAesKey?.();
   const aesKey = cachedKey
     ? normalizeBytes(cachedKey)
@@ -324,5 +377,6 @@ export const prepareEncryptedRemoteSessionRequest = (
       payload: jsonBody,
     }),
     jsonBody,
+    decryptResponse: createRemoteSessionResponseDecoder(aesKey, signingHeaders['x-aglit-request-nonce']),
   };
 };

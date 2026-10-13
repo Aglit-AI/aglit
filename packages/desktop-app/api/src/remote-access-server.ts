@@ -1,5 +1,4 @@
 import {
-  authenticateEmployeeTaskDelegation,
   hasAuthenticatedEmployeeTaskDelegation,
 } from './middleware/employee-task-delegation-auth';
 /**
@@ -21,9 +20,7 @@ import {
 
 import cookieParser from 'cookie-parser';
 import express, { Application, NextFunction, Response, RequestHandler } from 'express';
-import { spawnSync } from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { Readable } from 'stream';
 import { container } from 'tsyringe';
@@ -32,7 +29,8 @@ import { PathManager } from './utils/path-manager';
 import { copyLoopbackAuthorizationHeaders } from './utils/loopback-authorization-headers';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware';
 import { runtimeApiAuthorization } from './middleware/local-sdk-http-authorization';
-import type { RemoteAccessRequest } from './middleware/remote-api-access-security-middleware';
+import { remoteAccessSecurity, type RemoteAccessRequest } from './middleware/remote-api-access-security-middleware';
+import { mountRemoteChannelBoundary } from './middleware/remote-channel-boundary';
 import {
   isRemoteAccessAuthPath,
   resolvePublicRouteAuthState,
@@ -72,7 +70,7 @@ import {
   RemoteAccessService,
 } from './services/remote/remote-access-service';
 import { buildPersistentPublisherSupervisorUrl } from './services/remote/persistent-publisher-supervisor';
-import { getLocalSdkAuthorizationHeaders } from './services/sdk/local-sdk-authorization';
+import { getLocalSdkAuthorizationHeaders, hasValidLocalSdkHttpAuthorization } from './services/sdk/local-sdk-authorization';
 import { RemoteSessionService } from './services/remote/remote-session-service';
 import { PushNotificationService } from './services/remote/push-notification-service';
 import {
@@ -96,11 +94,6 @@ import { configureRemoteAccessServerTimeouts } from './utils/remote-access-serve
 import { isLoopbackRequestHost } from './utils/loopback-request-host';
 import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service';
-import {
-  listLivePublisherPresence,
-  subscribePublisherPresence,
-} from './services/remote/publisher-presence-store';
-import { getDesktopBuildInfo } from './build-info';
 import {
   PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE,
   PUBLIC_API_REMOTE_AUTH_SESSION_HEADER,
@@ -272,382 +265,6 @@ const captureLatestDeviceFrameCached = async (): Promise<Buffer> => {
       latestDeviceFrameInFlight = null;
     });
   return withLatestFrameTimeout(latestDeviceFrameInFlight);
-};
-
-type RemoteAccessResourceHealth = {
-  capturedAt: string;
-  cpu: {
-    systemPercent: number | null;
-    aglitPercent: number | null;
-  };
-  memory: {
-    totalBytes: number | null;
-    usedBytes: number | null;
-    freeBytes: number | null;
-    usedPercent: number | null;
-    freePercent: number | null;
-  };
-  disk: {
-    path: string;
-    totalBytes: number | null;
-    usedBytes: number | null;
-    freeBytes: number | null;
-    usedPercent: number | null;
-    freePercent: number | null;
-  };
-  aglit: {
-    memoryUsedBytes: number | null;
-    memoryHeapUsedBytes: number | null;
-    memoryHeapTotalBytes: number | null;
-    diskUsedBytes: number | null;
-    processCount: number | null;
-    source: string;
-  };
-};
-
-type RemoteAccessPowerHealth = {
-  platform: NodeJS.Platform;
-  available: boolean;
-  powerSource: string | null;
-  percentage: number | null;
-  charging: boolean | null;
-  charged: boolean | null;
-  present: boolean | null;
-  timeRemaining: string | null;
-  batteryStatus: string | null;
-  batteryStatusCode: number | null;
-  acOnline: boolean | null;
-  adapterWatts: number | null;
-  raw: string | null;
-  error: string | null;
-};
-
-const roundResourcePercent = (value: number): number => Math.round(value * 10) / 10;
-
-const computeFreeBytes = (
-  totalBytes: number | null | undefined,
-  usedBytes: number | null | undefined
-): number | null => {
-  if (
-    typeof totalBytes !== 'number' ||
-    typeof usedBytes !== 'number' ||
-    !Number.isFinite(totalBytes) ||
-    !Number.isFinite(usedBytes)
-  ) {
-    return null;
-  }
-  return Math.max(0, Math.round(totalBytes - usedBytes));
-};
-
-const computeFreePercent = (usedPercent: number | null | undefined): number | null => {
-  if (typeof usedPercent !== 'number' || !Number.isFinite(usedPercent)) {
-    return null;
-  }
-  return roundResourcePercent(Math.max(0, Math.min(100, 100 - usedPercent)));
-};
-
-const getRemoteAccessResourceHealth = (): RemoteAccessResourceHealth | null => {
-  try {
-    const computerMetricsService = container.resolve(ComputerMetricsService);
-    const metrics = computerMetricsService.getMetrics();
-    const memoryFreeBytes = computeFreeBytes(
-      metrics.system.memoryTotalBytes,
-      metrics.system.memoryUsedBytes
-    );
-    const diskFreeBytes = computeFreeBytes(
-      metrics.system.diskTotalBytes,
-      metrics.system.diskUsedBytes
-    );
-
-    return {
-      capturedAt: metrics.capturedAt,
-      cpu: {
-        systemPercent: metrics.system.cpuPercent,
-        aglitPercent: metrics.aglit.cpuPercent,
-      },
-      memory: {
-        totalBytes: metrics.system.memoryTotalBytes,
-        usedBytes: metrics.system.memoryUsedBytes,
-        freeBytes: memoryFreeBytes,
-        usedPercent: metrics.system.memoryPercent,
-        freePercent: computeFreePercent(metrics.system.memoryPercent),
-      },
-      disk: {
-        path: os.homedir(),
-        totalBytes: metrics.system.diskTotalBytes,
-        usedBytes: metrics.system.diskUsedBytes,
-        freeBytes: diskFreeBytes,
-        usedPercent: metrics.system.diskPercent,
-        freePercent: computeFreePercent(metrics.system.diskPercent),
-      },
-      aglit: {
-        memoryUsedBytes: metrics.aglit.memoryUsedBytes,
-        memoryHeapUsedBytes: metrics.aglit.memoryHeapUsedBytes,
-        memoryHeapTotalBytes: metrics.aglit.memoryHeapTotalBytes,
-        diskUsedBytes: metrics.aglit.diskUsedBytes,
-        processCount: metrics.aglit.processCount,
-        source: metrics.aglit.source,
-      },
-    };
-  } catch (error) {
-    console.warn('⚠️ [RemoteAccess] Failed to collect health resource metrics:', error);
-    return null;
-  }
-};
-
-const createUnavailablePowerHealth = (
-  error: string | null = null,
-  raw: string | null = null
-): RemoteAccessPowerHealth => ({
-  platform: process.platform,
-  available: false,
-  powerSource: null,
-  percentage: null,
-  charging: null,
-  charged: null,
-  present: null,
-  timeRemaining: null,
-  batteryStatus: null,
-  batteryStatusCode: null,
-  acOnline: null,
-  adapterWatts: null,
-  raw,
-  error,
-});
-
-const parsePercent = (value: string | null | undefined): number | null => {
-  if (!value) {
-    return null;
-  }
-  const match = value.match(/(\d+(?:\.\d+)?)\s*%?/);
-  if (!match) {
-    return null;
-  }
-  const parsed = Number(match[1]);
-  return Number.isFinite(parsed) ? parsed : null;
-};
-
-const parseMacPowerHealth = (raw: string): RemoteAccessPowerHealth => {
-  const lines = raw
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .filter(Boolean);
-  const sourceMatch = lines[0]?.match(/Now drawing from '([^']+)'/i) ?? null;
-  const batteryLine = lines.find(line => /InternalBattery|Battery/i.test(line)) ?? null;
-  if (!batteryLine) {
-    return createUnavailablePowerHealth(null, raw);
-  }
-
-  const percentage = parsePercent(batteryLine);
-  const lower = batteryLine.toLowerCase();
-  const timeMatch = batteryLine.match(/;\s*([^;]*remaining)\s*(?:present:|$)/i);
-  const presentMatch = batteryLine.match(/present:\s*(true|false)/i);
-  const charging = /\bcharging\b/.test(lower);
-  const charged = /\bcharged\b/.test(lower) || percentage === 100;
-  const powerSource = sourceMatch?.[1] ?? null;
-
-  return {
-    platform: process.platform,
-    available: true,
-    powerSource,
-    percentage,
-    charging,
-    charged,
-    present: presentMatch ? presentMatch[1].toLowerCase() === 'true' : null,
-    timeRemaining: timeMatch?.[1]?.trim() ?? null,
-    batteryStatus: batteryLine,
-    batteryStatusCode: null,
-    acOnline: powerSource ? /AC Power/i.test(powerSource) : null,
-    adapterWatts: null,
-    raw,
-    error: null,
-  };
-};
-
-const getMacPowerHealth = (): RemoteAccessPowerHealth => {
-  const result = spawnSync('/usr/bin/pmset', ['-g', 'batt'], {
-    encoding: 'utf8',
-    timeout: 1500,
-    windowsHide: true,
-  });
-  const raw = String(result.stdout ?? '') + String(result.stderr ?? '');
-  const trimmedRaw = raw.trim();
-  if (result.error) {
-    return createUnavailablePowerHealth(result.error.message, trimmedRaw || null);
-  }
-  if (result.status !== 0) {
-    return createUnavailablePowerHealth('pmset exited ' + result.status, trimmedRaw || null);
-  }
-  return parseMacPowerHealth(trimmedRaw);
-};
-
-const WINDOWS_BATTERY_STATUS_LABELS: Record<number, string> = {
-  1: 'discharging',
-  2: 'ac_power',
-  3: 'fully_charged',
-  4: 'low',
-  5: 'critical',
-  6: 'charging',
-  7: 'charging_high',
-  8: 'charging_low',
-  9: 'charging_critical',
-  10: 'undefined',
-  11: 'partially_charged',
-};
-
-const getWindowsPowerHealth = (): RemoteAccessPowerHealth => {
-  const command = [
-    '$battery = Get-CimInstance Win32_Battery | Select-Object -First 1 EstimatedChargeRemaining,BatteryStatus;',
-    'if ($null -eq $battery) { @{available=$false} | ConvertTo-Json -Compress; exit 0 }',
-    '$battery | ConvertTo-Json -Compress',
-  ].join(' ');
-  const result = spawnSync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', command],
-    {
-      encoding: 'utf8',
-      timeout: 2000,
-      windowsHide: true,
-    }
-  );
-  const raw = String(result.stdout ?? '') + String(result.stderr ?? '');
-  const trimmedRaw = raw.trim();
-  if (result.error) {
-    return createUnavailablePowerHealth(result.error.message, trimmedRaw || null);
-  }
-  if (result.status !== 0) {
-    return createUnavailablePowerHealth('powershell exited ' + result.status, trimmedRaw || null);
-  }
-
-  try {
-    const parsed = JSON.parse(result.stdout || '{}') as {
-      available?: boolean;
-      EstimatedChargeRemaining?: number | null;
-      BatteryStatus?: number | null;
-    };
-    if (parsed.available === false) {
-      return createUnavailablePowerHealth(null, trimmedRaw || null);
-    }
-    const statusCode =
-      typeof parsed.BatteryStatus === 'number' && Number.isFinite(parsed.BatteryStatus)
-        ? parsed.BatteryStatus
-        : null;
-    const percentage =
-      typeof parsed.EstimatedChargeRemaining === 'number' &&
-      Number.isFinite(parsed.EstimatedChargeRemaining)
-        ? parsed.EstimatedChargeRemaining
-        : null;
-    const batteryStatus = statusCode ? (WINDOWS_BATTERY_STATUS_LABELS[statusCode] ?? null) : null;
-    const charging = statusCode === 6 || statusCode === 7 || statusCode === 8 || statusCode === 9;
-    const charged = statusCode === 3 || percentage === 100;
-    const acOnline = statusCode === 2 || charging || charged;
-
-    return {
-      platform: process.platform,
-      available: true,
-      powerSource: acOnline ? 'AC Power' : 'Battery Power',
-      percentage,
-      charging,
-      charged,
-      present: true,
-      timeRemaining: null,
-      batteryStatus,
-      batteryStatusCode: statusCode,
-      acOnline,
-      adapterWatts: null,
-      raw: trimmedRaw || null,
-      error: null,
-    };
-  } catch (error) {
-    return createUnavailablePowerHealth(
-      error instanceof Error ? error.message : 'failed to parse windows battery status',
-      trimmedRaw || null
-    );
-  }
-};
-
-const readTrimmedFile = (filePath: string): string | null => {
-  try {
-    return fs.readFileSync(filePath, 'utf8').trim();
-  } catch {
-    return null;
-  }
-};
-
-const getLinuxPowerHealth = (): RemoteAccessPowerHealth => {
-  const powerSupplyRoot = '/sys/class/power_supply';
-  let entries: string[] = [];
-  try {
-    entries = fs.readdirSync(powerSupplyRoot);
-  } catch (error) {
-    return createUnavailablePowerHealth(
-      error instanceof Error ? error.message : 'power supply status unavailable'
-    );
-  }
-
-  const batteryName = entries.find(entry => {
-    const type = readTrimmedFile(path.join(powerSupplyRoot, entry, 'type'));
-    return type?.toLowerCase() === 'battery' || /^BAT\d+/i.test(entry);
-  });
-
-  if (!batteryName) {
-    const acName = entries.find(entry => {
-      const type = readTrimmedFile(path.join(powerSupplyRoot, entry, 'type'));
-      return type?.toLowerCase() === 'mains' || /^AC/i.test(entry);
-    });
-    const online = acName ? readTrimmedFile(path.join(powerSupplyRoot, acName, 'online')) : null;
-    return {
-      ...createUnavailablePowerHealth(null),
-      powerSource: online === '1' ? 'AC Power' : null,
-      acOnline: online === '1' ? true : online === '0' ? false : null,
-    };
-  }
-
-  const batteryRoot = path.join(powerSupplyRoot, batteryName);
-  const status = readTrimmedFile(path.join(batteryRoot, 'status'));
-  const present = readTrimmedFile(path.join(batteryRoot, 'present'));
-  const capacity = readTrimmedFile(path.join(batteryRoot, 'capacity'));
-  const lowerStatus = status?.toLowerCase() ?? '';
-  const percentage = capacity ? Number(capacity) : NaN;
-  const charging = lowerStatus === 'charging';
-  const charged = lowerStatus === 'full' || percentage === 100;
-
-  return {
-    platform: process.platform,
-    available: true,
-    powerSource: charging || charged ? 'AC Power' : 'Battery Power',
-    percentage: Number.isFinite(percentage) ? percentage : null,
-    charging,
-    charged,
-    present: present === '1' ? true : present === '0' ? false : null,
-    timeRemaining: null,
-    batteryStatus: status,
-    batteryStatusCode: null,
-    acOnline: charging || charged,
-    adapterWatts: null,
-    raw: null,
-    error: null,
-  };
-};
-
-const getRemoteAccessPowerHealth = (): RemoteAccessPowerHealth => {
-  try {
-    if (process.platform === 'darwin') {
-      return getMacPowerHealth();
-    }
-    if (process.platform === 'win32') {
-      return getWindowsPowerHealth();
-    }
-    if (process.platform === 'linux') {
-      return getLinuxPowerHealth();
-    }
-    return createUnavailablePowerHealth('unsupported platform: ' + process.platform);
-  } catch (error) {
-    console.warn('⚠️ [RemoteAccess] Failed to collect health power metrics:', error);
-    return createUnavailablePowerHealth(
-      error instanceof Error ? error.message : 'failed to collect power metrics'
-    );
-  }
 };
 
 const getFirstTrimmedString = (...values: unknown[]): string | null => {
@@ -885,88 +502,6 @@ const proxyLoopbackChatsRoute = async (req: any, res: any): Promise<void> => {
       error: 'proxy_error',
       message: error instanceof Error ? error.message : 'Failed to proxy request',
     });
-  }
-};
-
-const extractSsePayload = (segment: string): any => {
-  const lines = segment.split('\n');
-  const dataLines = lines
-    .filter(line => line.startsWith('data:'))
-    .map(line => line.slice(5).trimStart());
-  const joined = dataLines.join('\n').trim();
-  if (!joined) {
-    return { raw: segment };
-  }
-  try {
-    return JSON.parse(joined);
-  } catch {
-    return { raw: joined };
-  }
-};
-
-const logSsePayloadPreview = (_context: string, _payload: unknown): void => {
-  // Logging disabled - SSE payloads are very frequent
-};
-
-const isExpectedSseTermination = (error: unknown): boolean => {
-  const message =
-    error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-  return (
-    message.includes('terminated') ||
-    message.includes('aborted') ||
-    message.includes('premature close') ||
-    message.includes('socket hang up') ||
-    message.includes('econnreset')
-  );
-};
-
-const pipeEncryptedSseStream = async (
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  res: Response,
-  encryptionKey: Buffer,
-  contextLabel = 'sse'
-): Promise<void> => {
-  const remoteSessionService = container.resolve(RemoteSessionService);
-  const decoder = new TextDecoder();
-  let buffer = '';
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        if (buffer.trim().length > 0) {
-          const payload = extractSsePayload(buffer);
-          logSsePayloadPreview(contextLabel, payload);
-          const envelope = remoteSessionService.encryptPayloadWithKey(encryptionKey, payload);
-          res.write(`data: ${JSON.stringify(envelope)}\n\n`);
-        }
-        res.end();
-        break;
-      }
-
-      buffer += decoder.decode(value, { stream: true });
-      const segments = buffer.split('\n\n');
-      buffer = segments.pop() || '';
-
-      for (const segment of segments) {
-        if (!segment.trim()) {
-          continue;
-        }
-        const payload = extractSsePayload(segment);
-        logSsePayloadPreview(contextLabel, payload);
-        const envelope = remoteSessionService.encryptPayloadWithKey(encryptionKey, payload);
-        res.write(`data: ${JSON.stringify(envelope)}\n\n`);
-      }
-    }
-  } catch (error) {
-    if (isExpectedSseTermination(error)) {
-      console.warn('[RemoteAccess] Encrypted SSE stream closed by client/network');
-    } else {
-      console.error('[RemoteAccess] Encrypted SSE stream failure:', error);
-    }
-    if (!res.writableEnded) {
-      res.end();
-    }
   }
 };
 
@@ -1657,10 +1192,14 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     return false;
   };
 
-  const isLoopbackHost = (req: any): boolean => isLoopbackRequestHost(req?.headers);
+  const isAuthenticatedLoopbackRequest = (req: any): boolean => {
+    const peer = req.socket?.remoteAddress;
+    return (peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1') &&
+      isLoopbackRequestHost(req.headers) && hasValidLocalSdkHttpAuthorization(req.headers);
+  };
 
   const requireLoopbackHost: RequestHandler = (req, res, next) => {
-    if (isLoopbackHost(req)) {
+    if (isAuthenticatedLoopbackRequest(req)) {
       next();
       return;
     }
@@ -1672,7 +1211,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   const mountLoopbackOnly = (handler: RequestHandler): RequestHandler => {
     return (req, res, next) => {
-      if (!isLoopbackHost(req)) {
+      if (!isAuthenticatedLoopbackRequest(req)) {
         next();
         return;
       }
@@ -1876,8 +1415,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // both are client-controlled on a public tunnel and would turn `Host: localhost`
   // into an authentication bypass.
   const requireRemoteWorkerIdentity = createRemoteWorkerApiGate(
-    verifyIncomingRemoteWorkerRequest,
-    authenticateEmployeeTaskDelegation
+    verifyIncomingRemoteWorkerRequest
   );
 
   // API Key authentication middleware for published agents
@@ -2122,8 +1660,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
-  const { staticRouter: workspaceChatStaticRouter, apiRouter: workspaceRuntimeApiRouter } =
-    createRemoteAccessRouter();
+  const { staticRouter: workspaceChatStaticRouter, bootstrapRouter, apiRouter: workspaceRuntimeApiRouter } =
+    createRemoteAccessRouter({ renderBootstrapShell: (_req, res) => sendDesktopAppIndex(res, { injectApiBaseUrl: REMOTE_ACCESS_API_PREFIX }) });
   const loopbackChatsRouter = createChatsRouter();
   const workspaceRouter = createWorkspaceRouter(undefined, { prefix: 'workspaces' });
   const normalizeSnapshotSegment = (value: unknown, fallback: string): string => {
@@ -2258,11 +1796,16 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   app.use('/chats', mountLoopbackOnly(loopbackChatsRouter));
   app.use('/chats', mountLoopbackOnly(proxyLoopbackChatsRoute));
-  app.use('/workspaces', workspaceRouter);
-  // This prefix-level gate must be registered before every canonical remote API
-  // route. Route-local gates are insufficient because Express resolves earlier
-  // workspace/runtime mounts first.
-  app.use(REMOTE_ACCESS_API_PREFIX, requireRemoteWorkerIdentity);
+  app.use('/workspaces', mountLoopbackOnly(workspaceRouter));
+  mountRemoteChannelBoundary(app, REMOTE_ACCESS_API_PREFIX, {
+    transport: requireRemoteWorkerIdentity, bootstrap: bootstrapRouter,
+    encryptedAsset: encryptedNotificationAssetHandler,
+    health: (req, res) => sendRemoteAccessHealth(req, res),
+    resolveAndAdmit: remoteAccessSecurity,
+  });
+  mountRemoteChannelBoundary(app, '/api', {
+    transport: requireRemoteWorkerIdentity, resolveAndAdmit: remoteAccessSecurity,
+  });
   app.post(`${REMOTE_ACCESS_API_PREFIX}/notification-actions`, async (req: any, res: any) => {
     const authorization =
       typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
@@ -2399,10 +1942,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
   });
-  app.get(
-    `${REMOTE_ACCESS_API_PREFIX}/notification-assets/:assetId`,
-    encryptedNotificationAssetHandler
-  );
   app.use(`${REMOTE_ACCESS_API_PREFIX}/workspaces`, workspaceRouter);
   app.get(
     `${REMOTE_ACCESS_API_PREFIX}/snapshots/:deviceId/:workspaceId/:kind`,
@@ -2738,52 +2277,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       res.status(503).json({ status: 'unavailable' });
       return;
     }
-    const includeDetails =
-      req?.query?.details === '1' ||
-      req?.query?.details === 'true' ||
-      req?.query?.includeDiagnostics === '1' ||
-      req?.query?.includeDiagnostics === 'true';
-    const payload: Record<string, unknown> = {
-      status: 'ok',
-      server: 'remote-access',
-      generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
-      timestamp: new Date().toISOString(),
-      runtime: {
-        home: os.homedir(),
-        cwd: process.cwd(),
-        userDataPath: PathManager.getUserDataPath(),
-        runtimeMode: process.env.AGLIT_RUNTIME_MODE || process.env.NODE_ENV || null,
-        isPackaged: process.env.AGLIT_IS_PACKAGED === '1',
-        managedDevice: process.env.AGLIT_MANAGED_DEVICE === '1',
-        deviceId:
-          process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-          process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-          null,
-      },
-    };
-
-    if (includeDetails) {
-      payload.buildInfo = getDesktopBuildInfo();
-      payload.resources = getRemoteAccessResourceHealth();
-      payload.power = getRemoteAccessPowerHealth();
-    }
-
-    res.json(payload);
+    if (req.method === 'HEAD') { res.status(200).end(); return; }
+    res.json({ status: 'ok' });
   };
 
-  app.get(`${REMOTE_ACCESS_API_PREFIX}/health`, sendRemoteAccessHealth);
-  app.head(`${REMOTE_ACCESS_API_PREFIX}/health`, (_req, res) => {
-    const continuity = getCandidateChatEventReadiness();
-    res.status(continuity === 'pending' || continuity === 'failed' ? 503 : 200).end();
-  });
-  const isLocalRequest = (r: any) => {
-    const ra = String(r.socket?.remoteAddress || '');
-    const localSocket = ra === '127.0.0.1' || ra === '::1' || ra === '::ffff:127.0.0.1';
-    // Never trust client-controlled forwarding headers as proof of locality. Requiring both the
-    // transport peer and the client-visible host to be loopback keeps these metadata-bearing
-    // generation-control routes unreachable through the public tunnel.
-    return localSocket && isLoopbackRequestHost({ host: r.headers?.host }) && isLoopbackRequestHost(r.headers);
-  };
+  const isLocalRequest = isAuthenticatedLoopbackRequest;
 
   app.get('/__aglit/runtime/desktop-capture-ready', async (req: any, res: any) => {
     if (!isLocalRequest(req)) return res.status(404).json({ error: 'Not Found' });
@@ -2870,7 +2368,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use(REMOTE_ACCESS_SHELL_PREFIX, workspaceChatStaticRouter);
   app.use('/employees', workspaceChatStaticRouter);
 
-  app.use(createRemoteAccessWebhookRouter());
 
   // /chats remains a thin alias for the canonical remote page in local/dev flows.
   const serveRemoteChatPage = (req: any, res: any, next: NextFunction) => {
@@ -2924,19 +2421,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use('/agents/:agentId/chats', handleChatRoutes);
   app.use('/sessions/:sessionId/chat', handleChatRoutes);
 
-  // Serve static assets BEFORE mounting application routers so hashed bundles never hit API routes
-  const screenshotDir = path.join(os.tmpdir(), 'aglit-ai-screenshots');
-  app.use(
-    '/screenshots',
-    express.static(screenshotDir, {
-      maxAge: '1h',
-      setHeaders: (res: any) => {
-        res.set('Access-Control-Allow-Origin', '*');
-        res.set('Access-Control-Allow-Methods', 'GET');
-        res.set('Access-Control-Allow-Headers', REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE);
-      },
-    })
-  );
+  // Historical temporary screenshot URLs are never exposed by the tunnel.
+  app.use('/screenshots', (_req, res) => res.status(410).json({ error: 'asset_url_retired' }));
 
   // Packaged runtimes should never proxy public remote-access pages to Vite,
   // even if NODE_ENV is unset in the launch context.
@@ -3114,9 +2600,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
 
-  // Expose local chat routes so workspace-scoped remote handlers can self-proxy
-  // without depending on a separate main desktop API process.
-  app.use('/chats', createChatsRouter());
 
   app.post(
     `${REMOTE_ACCESS_API_PREFIX}/system/remote-desktop/realtime/publisher/orchestrate`,
@@ -3677,7 +3160,6 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
 
       // Set up WebSocket server for voice streaming
       const wss = new WebSocketServer({ noServer: true });
-      const presenceWss = new WebSocketServer({ noServer: true });
       voiceWebSocketService.initialize(wss);
 
       // Handle WebSocket upgrade requests
@@ -3686,10 +3168,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
         const pathname = url.pathname;
 
         // Voice WebSocket endpoint
-        if (
-          pathname === '/voice/ws' ||
-          pathname.startsWith(REMOTE_ACCESS_API_PREFIX + '/voice/ws')
-        ) {
+        if (pathname === REMOTE_ACCESS_API_PREFIX + '/voice/ws') {
           // For remote access paths, validate the remote session token
           const isRemotePath = pathname.startsWith('/remote-access/');
           if (isRemotePath) {
@@ -3704,7 +3183,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
             const hasSignature = Boolean(signature && nonce && timestamp);
             const e2eEnabled = url.searchParams.get('e2e') === '1';
 
-            // Validate the session token (or fall back to device fingerprint + URL signature)
+            // Bind the encrypted voice handshake to a valid endpoint token and device proof.
             try {
               const remoteSessionService = container.resolve(RemoteSessionService);
               // Get user email from headers (forwarded by worker) or query param (local dev WebSocket)
@@ -3716,7 +3195,6 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
                 (request.headers['x-aglit-client-instance'] as string | undefined)?.trim() ||
                 url.searchParams.get('clientInstanceId')?.trim() ||
                 undefined;
-              const userAgent = (request.headers['user-agent'] as string | undefined)?.trim();
 
               let session: RemoteClientSession | null = null;
               let tokenReason: string | undefined;
@@ -3728,34 +3206,6 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
                 });
                 session = tokenResult.session;
                 tokenReason = tokenResult.reason;
-              }
-
-              if (!session) {
-                if (hasSignature && signature && nonce && timestamp) {
-                  const deviceResult = await remoteSessionService.findActiveSessionForDevice({
-                    userEmail,
-                    userAgent,
-                    clientInstanceId,
-                    ipAddress: request.socket?.remoteAddress,
-                  });
-
-                  if (deviceResult.session) {
-                    const verification = await remoteSessionService.verifyUrlSignature(
-                      deviceResult.session.sessionId,
-                      pathname,
-                      nonce,
-                      timestamp,
-                      signature
-                    );
-                    if (verification.valid) {
-                      session = deviceResult.session;
-                    } else {
-                      console.warn(
-                        `🚫 [VoiceWS] Invalid device signature for ${pathname} (${verification.reason})`
-                      );
-                    }
-                  }
-                }
               }
 
               if (!session) {
@@ -3777,24 +3227,29 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
                 e2eEnabled,
               });
 
-              // Check if E2E encryption is requested
-              if (e2eEnabled && session.sessionId) {
-                try {
-                  const { key } = await remoteSessionService.getEncryptionContext(
-                    session.sessionId
-                  );
-                  // Attach the encryption key to the request for the voice service to use
-                  (request as any).__e2eEncryptionKey = key;
-                  logRemoteAccessInfo(
-                    `🔐 [VoiceWS] Attached encryption key for session ${session.sessionId.slice(0, 8)}`
-                  );
-                } catch {
-                  // Continue without E2E - the voice service will handle missing key
-                  console.warn(
-                    `⚠️ [VoiceWS] Failed to derive encryption key for session ${session.sessionId.slice(0, 8)}`
-                  );
-                }
+              if (!e2eEnabled || !remoteSessionToken || !hasSignature) {
+                socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+                socket.destroy();
+                return;
               }
+              const proof = await remoteSessionService.verifyUrlSignature(
+                session.sessionId, pathname, nonce!, timestamp!, signature!, {
+                  version: url.searchParams.get('_v') ?? '',
+                  timestamp: timestamp!,
+                  method: 'GET',
+                  path: request.url || pathname,
+                  sessionToken: remoteSessionToken,
+                }
+              );
+              if (!proof.valid) {
+                socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+                socket.destroy();
+                return;
+              }
+              const { key, peerSigningFingerprint } = await remoteSessionService.getEncryptionContext(session.sessionId);
+              (request as any).__e2eEncryptionKey = key;
+              (request as any).__e2eRequestNonce = nonce;
+              (request as any).__e2ePeerSigningFingerprint = peerSigningFingerprint;
             } catch (error) {
               console.error(`❌ [VoiceWS] Session validation error:`, error);
               socket.write('HTTP/1.1 500 Internal Server Error\r\n\r\n');
@@ -3811,49 +3266,9 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
           pathname ===
             `${REMOTE_ACCESS_API_PREFIX}/system/remote-desktop/realtime/publisher/presence`
         ) {
-          const isRemotePath = pathname.startsWith('/remote-access/');
-          if (isRemotePath) {
-            const workerEmail = (
-              (request.headers['x-aglit-user-email'] as string | undefined) || ''
-            ).trim();
-            (request as { originalUrl?: string; method?: string }).originalUrl =
-              `${pathname}${url.search}`;
-            (request as { method?: string }).method = 'GET';
-            const verified = workerEmail
-              ? verifyRemoteWorkerIdentity(request as never, {
-                  email: workerEmail.toLowerCase(),
-                  userId: null,
-                  authMode: 'email',
-                })
-              : { ok: false as const };
-            if (!verified.ok) {
-              socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-              socket.destroy();
-              return;
-            }
-          }
-          presenceWss.handleUpgrade(request, socket, head, ws => {
-            const streamId = url.searchParams.get('streamId')?.trim() || undefined;
-            const sendSnapshot = () => {
-              if (ws.readyState !== ws.OPEN) return;
-              ws.send(
-                JSON.stringify({
-                  type: 'snapshot',
-                  publishers: listLivePublisherPresence(streamId),
-                })
-              );
-            };
-            const unsubscribe = subscribePublisherPresence(sendSnapshot);
-            ws.on('message', message => {
-              const text = typeof message === 'string' ? message : message.toString();
-              if (text === 'ping' || text === '{"type":"ping"}') {
-                ws.send('pong');
-              }
-            });
-            ws.on('close', unsubscribe);
-            ws.on('error', unsubscribe);
-            sendSnapshot();
-          });
+          // Provider-terminated media was retired; no plaintext publisher metadata socket remains.
+          socket.write('HTTP/1.1 410 Gone\r\n\r\n');
+          socket.destroy();
         } else {
           socket.destroy();
         }

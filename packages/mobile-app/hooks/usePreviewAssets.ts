@@ -5,9 +5,8 @@ import {
   REMOTE_SURFACE_HOST_URL,
 } from '../config/mobileRuntimeConfig';
 import {
-  arrayBufferToBase64,
-  decryptPayload,
-  isEncryptedEnvelope,
+  createRemoteSessionResponseDecoder,
+  readRemoteSessionJsonResponse,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import {
   isProtectedSessionAssetUrl,
@@ -20,7 +19,7 @@ type UsePreviewAssetsProps = {
   accessTokenVersion: number;
   remoteSessionCookieResetKey: number;
   appendRemoteAccessDeviceId: (url: string, deviceIdOverride?: string | null) => string;
-  buildPreviewAssetHeaders: () => Record<string, string>;
+  buildPreviewAssetHeaders: (path: string) => Record<string, string>;
   buildProtectedAssetImageHeaders: () => Record<string, string>;
   ensurePreviewAesKey: () => Uint8Array | null;
   previewDebug: (message: string, details?: Record<string, unknown>) => void;
@@ -155,7 +154,10 @@ export function usePreviewAssets(props: UsePreviewAssetsProps) {
           return previewUrlWithDevice;
         }
       })();
-      const requestHeaders = buildPreviewAssetHeaders();
+      const requestHeaders = buildPreviewAssetHeaders(previewUrlWithRouting);
+      const aesKey = ensurePreviewAesKey();
+      if (!aesKey) return null;
+      const decodeResponse = createRemoteSessionResponseDecoder(aesKey, requestHeaders['x-aglit-request-nonce']);
 
       previewDebug('requesting preview asset', {
         url: previewUrlWithRouting,
@@ -182,100 +184,14 @@ export function usePreviewAssets(props: UsePreviewAssetsProps) {
         return null;
       }
 
-      const responseClone = response.clone();
-      const responseEncrypted = response.headers.get('x-aglit-encrypted') === '1';
-      const contentTypeHeader = response.headers.get('content-type') ?? '';
-      const normalizedContentType = contentTypeHeader.split(';')[0]?.trim() || 'image/png';
-      previewDebug('preview asset response', {
-        url: previewUrlWithRouting,
-        status: response.status,
-        encrypted: responseEncrypted,
-        contentType: contentTypeHeader || null,
-      });
-
-      if (responseEncrypted || contentTypeHeader.includes('application/json')) {
-        const payload = await response.json().catch(() => null);
-        const decryptedPayload = isEncryptedEnvelope(payload)
-          ? (() => {
-              const aesKey = ensurePreviewAesKey();
-              if (!aesKey) {
-                console.warn('[preview] Missing AES key for encrypted preview payload', {
-                  url: previewUrlWithRouting,
-                });
-                return null;
-              }
-              try {
-                return decryptPayload(aesKey, payload);
-              } catch (error) {
-                console.warn('[preview] Failed to decrypt preview image payload:', error);
-                return null;
-              }
-            })()
-          : payload;
-
-        const binaryPayload =
-          decryptedPayload && typeof decryptedPayload === 'object'
-            ? (decryptedPayload as Record<string, unknown>)
-            : null;
-        if (
-          !binaryPayload ||
-          binaryPayload._binary !== true ||
-          typeof binaryPayload.data !== 'string'
-        ) {
-          try {
-            const arrayBuffer = await responseClone.arrayBuffer();
-            if (arrayBuffer.byteLength > 0) {
-              return `data:${normalizedContentType};base64,${arrayBufferToBase64(arrayBuffer)}`;
-            }
-          } catch (fallbackError) {
-            console.warn('[preview] Binary fallback failed for preview payload:', fallbackError, {
-              url: previewUrlWithRouting,
-              responseEncrypted,
-              contentTypeHeader,
-            });
-          }
-          console.warn('[preview] Preview payload missing binary frame data', {
-            url: previewUrlWithRouting,
-            responseEncrypted,
-            contentTypeHeader,
-            hasPayload: !!payload,
-            decryptedType: decryptedPayload === null ? 'null' : typeof decryptedPayload,
-          });
-          return null;
-        }
-
-        const payloadContentType =
-          typeof binaryPayload.contentType === 'string' &&
-          binaryPayload.contentType.trim().length > 0
-            ? binaryPayload.contentType.trim()
-            : normalizedContentType;
-        const dataUrl = `data:${payloadContentType};base64,${binaryPayload.data}`;
-        previewDebug('decoded preview payload', {
-          url: previewUrlWithRouting,
-          payloadContentType,
-          dataLength: binaryPayload.data.length,
-          dataUrlLength: dataUrl.length,
-          fromEncryptedEnvelope: isEncryptedEnvelope(payload),
-        });
-        return dataUrl;
-      }
 
       try {
-        const arrayBuffer = await response.arrayBuffer();
-        if (arrayBuffer.byteLength === 0) {
-          return null;
-        }
-        const base64 = arrayBufferToBase64(arrayBuffer);
-        const dataUrl = `data:${normalizedContentType};base64,${base64}`;
-        previewDebug('decoded raw preview bytes', {
-          url: previewUrlWithRouting,
-          contentType: normalizedContentType,
-          byteLength: arrayBuffer.byteLength,
-          dataUrlLength: dataUrl.length,
-        });
-        return dataUrl;
+        const payload = await readRemoteSessionJsonResponse<Record<string, unknown>>(response, decodeResponse);
+        if (!payload || payload._binary !== true || payload.encoding !== 'base64' || typeof payload.data !== 'string') return null;
+        const contentType = typeof payload.contentType === 'string' ? payload.contentType : 'image/png';
+        return `data:${contentType};base64,${payload.data}`;
       } catch (error) {
-        console.warn('[preview] Failed to read preview image bytes:', error);
+        console.warn('[preview] Rejected unauthenticated preview response', error);
         return null;
       }
     },

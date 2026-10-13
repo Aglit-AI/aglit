@@ -38,6 +38,8 @@ export type RemoteSessionRecord = {
   sessionId: string;
   sessionToken: string;
   serverPublicKey?: string;
+  verifiedIdentityFingerprint?: string;
+  verifiedAccountId?: string;
 };
 
 export const isRemoteDesktopDeviceUnavailable = (

@@ -184,7 +184,7 @@ export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
       });
       let parsedToolSnapshot: ComputerMetricsSnapshot | null = null;
       if (response.ok) {
-        const payload = await parseRemoteJsonResponse<unknown>(response.clone());
+        const payload = await remoteRequester.parseResponse<unknown>(response);
         parsedToolSnapshot = parseToolResponse(payload);
       } else {
         console.warn('[computer-metrics] tool execution failed, trying fallback endpoint', {
@@ -204,9 +204,7 @@ export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
         });
         return null;
       }
-      const fallbackPayload = await parseRemoteJsonResponse<ComputerMetricsEndpointResponse>(
-        fallbackResponse.clone()
-      );
+      const fallbackPayload = await remoteRequester.parseResponse<ComputerMetricsEndpointResponse>(fallbackResponse);
       return toSnapshot(fallbackPayload as ComputerMetricsSnapshot | ComputerMetricsToolResult);
     }, [
       activeRemoteDeviceIdRef,

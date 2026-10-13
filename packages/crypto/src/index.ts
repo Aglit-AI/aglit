@@ -59,3 +59,11 @@ export {
 // device-keyed store on server via FileStorage + AGLIT_USER_DATA_PATH).
 // This is the centralized place for "where it's stored, algorithms supported".
 export * from './remote-session-crypto';
+
+export * from './request-proof';
+export * from './device-identity';
+
+export * from './remote-channel-binding';
+export * from './remote-http-channel';
+
+export * from './remote-voice-channel';

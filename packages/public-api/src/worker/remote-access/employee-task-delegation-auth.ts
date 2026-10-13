@@ -1,33 +1,22 @@
 import type { R2Bucket } from '@cloudflare/workers-types';
 import { createHash } from 'node:crypto';
-import {
-  parseEmployeeTaskRequest,
-  employeeTeamPublicKeys,
-  selectEmployeeTeamAssignments,
-  employeeDelegationValidationMessage,
-  parseEmployeeCapacityRequest,
-  parseEmployeeTaskDiscoveryRequest,
-  parseEmployeeTaskContinuationRequest,
-  decodeEmployeeFileTransferManifestHeader,
-  resolveEmployeeDelegationAssignments,
-  type EmployeeTaskDelegation,
-  type EmployeeCapacityScope,
-  type EmployeeTaskContinuationScope,
-} from '@aglit-ai/types/employee-task-delegation';
+import { parseManagedDeviceEnvelope } from '@aglit-ai/crypto/sealed-managed-device';
+import { employeeTeamPublicKeys, selectEmployeeTeamAssignments } from '@aglit-ai/types/employee-task-delegation';
 import workspaces from '../generated-enterprise-workspaces.json';
 import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signature-auth';
 
 const TASK_ROUTE = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/;
-const FILE_ROUTE = /^\/remote-access\/api\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/;
+const FILE_ROUTE = /^\/remote-access\/api\/session-assets\/([^/]+)\/([^/]+)\/e2ee\/([0-9a-f-]{36})$/;
 export type AuthenticatedEmployeeRequest = {
-  delegation: EmployeeTaskDelegation | EmployeeCapacityScope | EmployeeTaskContinuationScope;
-  kind: 'task' | 'file' | 'capacity' | 'continuation' | 'discovery';
+  kind: 'task' | 'file';
   targetDeviceId: string;
   rawBody: string;
   byteCount?: number;
 };
 
-/** Called by the single public pre-dispatch boundary, before resolving any target. */
+/** The relay authorizes enrolled endpoints using signed opaque envelopes.
+ * Only the destination can parse or authorize application task/file contents.
+ */
 export async function authenticateEmployeeRequest(
   request: Request,
   env: { AGLIT_ARTIFACTS?: R2Bucket }
@@ -35,146 +24,56 @@ export async function authenticateEmployeeRequest(
   const url = new URL(request.url);
   const file = request.method === 'PUT';
   const route = file ? FILE_ROUTE.exec(url.pathname) : TASK_ROUTE.exec(url.pathname);
-  if (
-    !route ||
-    (!file && request.method !== 'POST') ||
-    (!request.headers.has('x-aglit-device-id') &&
-      !request.headers.has('x-aglit-employee-file-manifest'))
-  )
-    return null;
+  const employeeHeaders = request.headers.has('x-aglit-device-id') || request.headers.has('x-aglit-employee-file-manifest');
+  if (!employeeHeaders) return null;
+  // Legacy plaintext file routes cannot fall through into ordinary viewer dispatch.
+  const isEmployeeRoute = /^\/remote-access\/api\/(?:agents\/[^/]+\/tools\/execute|session-assets\/)/.test(url.pathname);
+  if (!isEmployeeRoute) return null;
   const deny = (status: number, error: string) => Response.json({ error }, { status });
+  if (!route || (!file && request.method !== 'POST')) return deny(400, 'Encrypted employee transport required');
   try {
-    if (url.search) return deny(400, 'Employee delegation does not accept query scope');
-    let scope: EmployeeTaskDelegation | EmployeeCapacityScope | EmployeeTaskContinuationScope,
-      rawBody: string,
-      byteCount: number | undefined;
-    let capacity = false;
-    let discovery = false;
-    let continuation = false;
-    let actualSourceDeviceId: string, targetDeviceId: string, targetAgentId: string;
-    let direction: 'to_employee' | 'to_manager' = 'to_employee';
-    let parsingJson = false;
-    try {
-      if (file) {
-        const decoded = decodeEmployeeFileTransferManifestHeader(
-          request.headers.get('x-aglit-employee-file-manifest') ?? ''
-        );
-        const manifest = decoded.manifest;
-        scope = manifest.delegation;
-        rawBody = decoded.rawJson;
-        byteCount = manifest.byteCount;
-        direction = manifest.direction;
-        targetAgentId = manifest.targetAgentId;
-        if (
-          route[2] !== manifest.targetSessionId ||
-          route[3] !== manifest.assetPath ||
-          request.headers.get('content-type')?.split(';')[0] !== 'application/octet-stream' ||
-          request.headers.has('content-encoding')
-        )
-          return deny(403, 'Employee file scope mismatch');
-        const length = request.headers.get('content-length');
-        if (length && length !== String(byteCount))
-          return deny(400, 'Employee file byte count mismatch');
-      } else {
-        rawBody = await request.clone().text();
-        parsingJson = true;
-        const body = JSON.parse(rawBody);
-        parsingJson = false;
-        capacity = body?.method === 'employee/capacity';
-        discovery = body?.method === 'employee/tasks';
-        continuation = body?.method === 'employee/continuation';
-        if (continuation) {
-          scope = parseEmployeeTaskContinuationRequest(body).continuation;
-          targetAgentId = scope.agentId;
-        } else if (discovery) {
-          scope = parseEmployeeTaskDiscoveryRequest(body).delegation;
-          targetAgentId = scope.agentId;
-        } else if (capacity) {
-          scope = parseEmployeeCapacityRequest(body).delegation;
-          targetAgentId = scope.agentId;
-        } else {
-          const parsed = parseEmployeeTaskRequest(body);
-          scope = parsed.delegation;
-          direction = 'to_employee';
-          targetAgentId = scope.agentId;
-        }
-      }
-      actualSourceDeviceId =
-        direction === 'to_manager' ? scope.targetDeviceId : scope.sourceDeviceId;
-      targetDeviceId = direction === 'to_manager' ? scope.sourceDeviceId : scope.targetDeviceId;
-      if (route[1] !== targetAgentId) return deny(403, 'Employee agent scope mismatch');
-    } catch (error) {
-      // Contract-only message: no raw error, request values, headers, or signature data.
-      return Response.json(
-        {
-          error: 'Invalid employee delegation request',
-          message: employeeDelegationValidationMessage(error, parsingJson),
-        },
-        { status: 400 }
-      );
+    if (url.search || request.headers.has('content-encoding')) return deny(400, 'Invalid employee transport scope');
+    let rawBody: string, byteCount: number | undefined;
+    if (file) {
+      const header = request.headers.get('x-aglit-employee-file-manifest') ?? '';
+      if (!/^[A-Za-z0-9_-]+$/.test(header) || header.length > 32768) return deny(400, 'Invalid encrypted file manifest');
+      rawBody = Buffer.from(header, 'base64url').toString('utf8');
+      if (Buffer.from(rawBody).toString('base64url') !== header) return deny(400, 'Invalid encrypted file encoding');
+      const length = request.headers.get('content-length') ?? '';
+      if (!/^[1-9][0-9]*$/.test(length) || Number(length) < 20 || Number(length) > 1074069524 || request.headers.get('content-type')?.split(';')[0] !== 'application/octet-stream') return deny(400, 'Invalid encrypted file length');
+      byteCount = Number(length);
+    } else {
+      if (Number(request.headers.get('content-length')) > 24 * 1024 * 1024) return deny(413, 'Encrypted request too large');
+      rawBody = await request.clone().text();
+      if (rawBody.length > 24 * 1024 * 1024) return deny(413, 'Encrypted request too large');
     }
-    // Project workspaces may repeat device assignments. Select the explicit
-    // employee team; the signature below must still authenticate its enrolled device.
-    const configuredTeams = workspaces.workspaces.filter(
-      entry =>
-        'employeeTeams' in entry &&
-        entry.employeeTeams?.some(
-          team =>
-            team.managerDeviceId === actualSourceDeviceId ||
-            team.icDeviceIds.includes(actualSourceDeviceId)
-        )
+    let envelope;
+    try { envelope = parseManagedDeviceEnvelope(JSON.parse(rawBody)); }
+    catch { return deny(400, 'Encrypted employee envelope required'); }
+    if (envelope.method !== request.method || envelope.path !== url.pathname || envelope.agentId !== decodeURIComponent(route[1])) return deny(403, 'Employee routing scope mismatch');
+    const configuredTeams = workspaces.workspaces.filter(entry =>
+      'employeeTeams' in entry && entry.employeeTeams?.some(team => team.managerDeviceId === envelope.sourceDeviceId || team.icDeviceIds.includes(envelope.sourceDeviceId))
     );
     if (configuredTeams.length !== 1) return deny(403, 'Employee team assignment unavailable');
     const workspace = configuredTeams[0];
     const assignments = selectEmployeeTeamAssignments(
-      workspace && 'deviceAssignments' in workspace ? (workspace.deviceAssignments ?? []) : [],
-      workspace && 'employeeTeams' in workspace ? (workspace.employeeTeams ?? []) : [],
-      actualSourceDeviceId
+      'deviceAssignments' in workspace ? (workspace.deviceAssignments ?? []) : [],
+      'employeeTeams' in workspace ? (workspace.employeeTeams ?? []) : [],
+      envelope.sourceDeviceId
     );
     const trustedPublicKeys = employeeTeamPublicKeys(assignments);
     const signed = await verifyThirdPartyDeviceRequest({
-      request,
-      bodySha256: createHash('sha256').update(rawBody).digest('hex'),
-      expectedPath: url.pathname,
-      expectedSignatureVersion: file ? 'asset-v1' : 'v1',
-      trustedPublicKeys,
-      env: {},
+      request, bodySha256: createHash('sha256').update(rawBody).digest('hex'),
+      expectedPath: url.pathname, expectedSignatureVersion: file ? 'asset-v1' : 'v1', trustedPublicKeys, env: {},
     });
     if (!signed.ok) return deny(signed.status, signed.code);
-    if (signed.deviceId !== actualSourceDeviceId)
-      return deny(403, 'Employee signing source mismatch');
-    if (!trustedPublicKeys.has(targetDeviceId))
-      return deny(403, 'Employee destination key is not enrolled');
-    const relationship = resolveEmployeeDelegationAssignments(scope, assignments);
-    // Signature + current team registry is the authority. A destination ID is
-    // routing context, verified against that same registry, never a separate grant.
-    if (!relationship || targetAgentId !== (direction === 'to_manager'
-      ? relationship.manager.agentId : relationship.employee.agentId))
-      return deny(403, 'Employee destination assignment mismatch');
+    if (signed.deviceId !== envelope.sourceDeviceId) return deny(403, 'Employee signing source mismatch');
+    const targets = assignments.filter(entry => entry.primaryLaptopDeviceId === envelope.targetDeviceId && entry.agentId === envelope.agentId);
+    if (targets.length !== 1 || !trustedPublicKeys.has(envelope.targetDeviceId)) return deny(403, 'Employee destination is not enrolled');
     if (!env.AGLIT_ARTIFACTS) return deny(503, 'Employee replay protection unavailable');
-    const nonceKey = createHash('sha256')
-      .update(JSON.stringify([signed.deviceId, request.headers.get('x-aglit-request-nonce')]))
-      .digest('hex');
-    const claimed = await env.AGLIT_ARTIFACTS.put(`employee-delegation/nonces/${nonceKey}`, '1', {
-      onlyIf: { etagDoesNotMatch: '*' },
-    });
+    const nonceKey = createHash('sha256').update(JSON.stringify([signed.deviceId, request.headers.get('x-aglit-request-nonce')])).digest('hex');
+    const claimed = await env.AGLIT_ARTIFACTS.put(`employee-delegation/nonces/${nonceKey}`, '1', { onlyIf: { etagDoesNotMatch: '*' } });
     if (!claimed) return deny(409, 'Employee request nonce consumed');
-    return {
-      delegation: scope,
-      kind: file
-        ? 'file'
-        : continuation
-          ? 'continuation'
-          : discovery
-            ? 'discovery'
-            : capacity
-              ? 'capacity'
-              : 'task',
-      targetDeviceId,
-      rawBody,
-      ...(file ? { byteCount } : {}),
-    };
-  } catch {
-    return deny(503, 'Employee delegation authorization unavailable');
-  }
+    return { kind: file ? 'file' : 'task', targetDeviceId: envelope.targetDeviceId, rawBody, ...(file ? { byteCount } : {}) };
+  } catch { return deny(503, 'Employee delegation authorization unavailable'); }
 }

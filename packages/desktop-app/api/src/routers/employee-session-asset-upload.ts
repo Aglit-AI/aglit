@@ -1,7 +1,8 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Request, Response } from 'express';
-import type { EmployeeFileTransferManifest } from '@aglit-ai/types/employee-task-delegation';
+import { managedDeviceEncryptedByteCount } from '@aglit-ai/crypto/managed-device-request';
+import type { EmployeeAuthenticatedRequest } from '../middleware/employee-task-principal';
 import type { EmployeeFileTransferReceipt } from '@aglit-ai/types/generated/runtime-api-types';
 import { hasAuthenticatedEmployeeDelegation } from '../middleware/employee-task-delegation-auth';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
@@ -14,21 +15,19 @@ import { requireConfiguredTeamId } from '../services/tool/first-party-providers/
 export const createEmployeeSessionAssetUploadHandler =
   (storage: FileStorageManager) =>
   async (request: Request, res: Response): Promise<void> => {
-    const req = request as RemoteAccessRequest & {
-      employeeFileTransfer?: { manifest: EmployeeFileTransferManifest; claimPath: string };
-    };
+    const req = request as RemoteAccessRequest & EmployeeAuthenticatedRequest;
     if (!hasAuthenticatedEmployeeDelegation(req) || !req.employeeFileTransfer) {
       res.status(403).json({ error: 'Authenticated employee transfer required' });
       return;
     }
-    const { manifest } = req.employeeFileTransfer;
+    const { manifest, routeAssetPath, bodyStream } = req.employeeFileTransfer;
     const assetPath = Array.isArray(req.params.assetPath)
       ? req.params.assetPath.join('/')
       : req.params.assetPath;
     if (
       req.params.agentId !== manifest.targetAgentId ||
       req.params.sessionId !== manifest.targetSessionId ||
-      assetPath !== manifest.assetPath
+      assetPath !== routeAssetPath
     ) {
       res.status(403).json({ error: 'Employee asset route scope mismatch' });
       return;
@@ -37,7 +36,7 @@ export const createEmployeeSessionAssetUploadHandler =
       req.headers['content-type'] !== 'application/octet-stream' ||
       req.headers['content-encoding'] ||
       (req.headers['content-length'] !== undefined &&
-        req.headers['content-length'] !== String(manifest.byteCount))
+        req.headers['content-length'] !== String(managedDeviceEncryptedByteCount(manifest.byteCount)))
     ) {
       res.status(400).json({ error: 'Binary content type and signed byte count required' });
       return;
@@ -72,7 +71,7 @@ export const createEmployeeSessionAssetUploadHandler =
         assetName: path.posix.basename(manifest.assetPath),
         byteCount: manifest.byteCount,
         sha256: manifest.sha256,
-        stream: req,
+        stream: bodyStream,
         signal: controller.signal,
       });
       published = true;

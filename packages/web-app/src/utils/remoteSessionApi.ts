@@ -1,9 +1,6 @@
 import {
-  appendQueryParamIfMissing,
   buildRemoteSessionHeaders,
   isRemoteSessionSetupRequiredError as isRemoteSessionSetupRequiredErrorShared,
-  withRemoteSessionDecryption,
-  withRemoteSessionEncryption,
 } from '@aglit-ai/public-api-client';
 import {
   createRuntimeApiClient,
@@ -14,9 +11,9 @@ import {
   isLoopbackHostname,
 } from '@aglit-ai/types';
 import { APP_CHAT_BASE_URL } from '../config';
-import { webPublicApiSecurity } from '../lib/publicApiClient';
+import { webPublicApiSecurity, getWebRemoteAuthenticationScope } from '../lib/publicApiClient';
 import { getSigningHeaders } from './requestSigning';
-import { type EncryptedPayloadEnvelope } from '@aglit-ai/public-api-client';
+import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 export {
   clearPinnedRemoteDeviceId,
   clearRemoteSession,
@@ -37,9 +34,6 @@ export const webRemoteRuntimeClient = createRuntimeApiClient({
     });
   },
 });
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
 
 export const isRemoteSessionSetupRequiredError = (error: unknown): boolean =>
   isRemoteSessionSetupRequiredErrorShared(error);
@@ -90,118 +84,85 @@ type RemoteSessionRequestOptions<TBody> = {
   signal?: AbortSignal;
 };
 
+/** One transport adapter: all policy and reply validation live in the shared channel. */
+export async function fetchRemoteSessionResponse<TBody = unknown>(
+  path: string,
+  options: RemoteSessionRequestOptions<TBody> = {}
+): Promise<Response> {
+  const method = (options.method ?? 'GET').toUpperCase();
+  const authenticationScope = getWebRemoteAuthenticationScope();
+  const remoteSessionToken = getRemoteSessionToken();
+  const deviceId = getPinnedRemoteDeviceId();
+  if (!remoteSessionToken || !deviceId) throw new Error('Verified remote session required');
+  const baseUrl = resolveRemoteSessionBaseUrl(deviceId);
+  const target = new URL(path, baseUrl);
+  if (
+    target.origin !== new URL(baseUrl).origin ||
+    !target.pathname.startsWith('/remote-access/api/')
+  )
+    throw new Error('Protected remote API path required');
+  target.searchParams.set('deviceId', deviceId);
+  const key = await webPublicApiSecurity.getDerivedAesKeyBase64();
+  if (!key) throw new Error('Verified remote encryption key required');
+  const hasBody = !['GET', 'HEAD', 'OPTIONS', 'TRACE'].includes(method);
+  const payload = hasBody
+    ? await webPublicApiSecurity.encryptPayload(options.body ?? {})
+    : undefined;
+  const signingHeaders = await getSigningHeaders(payload ?? {}, {
+    method,
+    path: target.toString(),
+    sessionToken: remoteSessionToken,
+  });
+  const requestNonce = signingHeaders?.['x-aglit-request-nonce'];
+  if (!requestNonce) throw new Error('Authenticated request proof required');
+  const assertCurrentScope = () => {
+    if (
+      authenticationScope !== getWebRemoteAuthenticationScope() ||
+      deviceId !== getPinnedRemoteDeviceId() ||
+      remoteSessionToken !== getRemoteSessionToken()
+    )
+      throw new Error('Remote session changed before dispatch or response delivery');
+  };
+  assertCurrentScope();
+  const headers = buildRemoteSessionHeaders({
+    headers: options.headers,
+    remoteSessionToken,
+    signingHeaders,
+    payload,
+  });
+  const response = await fetch(target, {
+    method,
+    headers,
+    ...(hasBody ? { body: JSON.stringify(payload) } : {}),
+    credentials: 'include',
+    signal: options.signal,
+    redirect: 'error',
+  });
+  assertCurrentScope();
+  return decodeRemoteHttpResponse(response, {
+    requestNonce,
+    isEnvelope: webPublicApiSecurity.isEncryptedEnvelope,
+    decrypt: async (envelope) => {
+      assertCurrentScope();
+      const payload = await webPublicApiSecurity.decryptPayloadWithAesKeyBase64(envelope, key);
+      assertCurrentScope();
+      return payload;
+    },
+  });
+}
+
 export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknown>(
   path: string,
   options: RemoteSessionRequestOptions<TBody> = {}
 ): Promise<TResponse> {
-  const method = options.method ?? 'GET';
-  const remoteSessionToken = getRemoteSessionToken();
-
-  const isMutating =
-    method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && method !== 'TRACE';
-  const shouldDefaultBody = isMutating && (options.body === undefined || options.body === null);
-  const canonicalBody: unknown = shouldDefaultBody ? {} : options.body;
-  let payloadToSend: unknown = canonicalBody;
-
-  // Try to encrypt payload if we have one - encryptPayload uses the device key
-  if (payloadToSend !== undefined) {
-    payloadToSend = await withRemoteSessionEncryption({
-      payload: payloadToSend,
-      encrypt: webPublicApiSecurity.encryptPayload,
-      source: 'remote-session-api',
-    });
-  }
-
-  // Always try to add signing headers (one key per device)
-  const signingTarget =
-    payloadToSend !== undefined ? payloadToSend : canonicalBody !== undefined ? canonicalBody : {};
-  const signingHeaders = await getSigningHeaders(signingTarget ?? {});
-  const headers = buildRemoteSessionHeaders({
-    headers: {
-      ...(options.headers || {}),
-    },
-    remoteSessionToken,
-    signingHeaders,
-    payload: payloadToSend,
-  });
-
-  let body: string | undefined;
-  if (payloadToSend !== undefined && method !== 'GET' && method !== 'HEAD') {
-    if (!Object.keys(headers).some(headerName => headerName.toLowerCase() === 'content-type')) {
-      headers['Content-Type'] = 'application/json';
-    }
-    body = JSON.stringify(payloadToSend);
-  }
-
-  const pinnedDeviceId = getPinnedRemoteDeviceId();
-  const resolvedPath = appendQueryParamIfMissing(path, 'deviceId', pinnedDeviceId, {
-    pathPrefix: '/remote-access/',
-  });
-  const remoteBaseUrl = resolveRemoteSessionBaseUrl(pinnedDeviceId);
-
-  const response = await fetch(`${remoteBaseUrl}${resolvedPath}`, {
-    method,
-    headers,
-    body,
-    credentials: 'include',
-    signal: options.signal,
-  });
-
-  // NOTE: We intentionally do NOT update the server encryption public key from API responses.
-  // The key is only set during 2FA completion to avoid race conditions where old in-flight
-  // responses could overwrite the new key with a stale value.
-
-  const contentType = response.headers.get('content-type') || '';
-  const isJsonResponse = contentType.includes('application/json');
-  const isEncryptedResponse = response.headers.get('x-aglit-encrypted') === '1';
-  const responseText = await response.text();
-
-  let parsedBody: unknown = null;
-  if (isJsonResponse) {
-    if (responseText.trim().length > 0) {
-      let jsonPayload: unknown;
-      try {
-        jsonPayload = JSON.parse(responseText);
-      } catch (parseError) {
-        throw new Error('Invalid JSON response received from server');
-      }
-
-      if (isEncryptedResponse) {
-        if (!webPublicApiSecurity.isEncryptedEnvelope(jsonPayload)) {
-          throw new Error('Encrypted response payload was malformed');
-        }
-        parsedBody = await withRemoteSessionDecryption({
-          payload: jsonPayload as EncryptedPayloadEnvelope,
-          decrypt: webPublicApiSecurity.decryptPayload,
-          source: 'remote-session-api',
-        });
-      } else {
-        parsedBody = jsonPayload;
-      }
-    }
-  } else {
-    parsedBody = responseText;
-  }
-
+  const response = await fetchRemoteSessionResponse(path, options);
+  const parsed: unknown = await response.json();
   if (!response.ok) {
-    let errorMessage = `REST API error: ${response.status} ${response.statusText}`;
-    if (isRecord(parsedBody)) {
-      const errorSection = isRecord(parsedBody.error) ? parsedBody.error : undefined;
-      errorMessage =
-        (errorSection?.message as string | undefined) ||
-        (parsedBody.error as string | undefined) ||
-        (parsedBody.message as string | undefined) ||
-        errorMessage;
-    } else if (typeof parsedBody === 'string' && parsedBody.trim().length > 0) {
-      errorMessage = parsedBody.trim();
-    }
-    const error = new Error(errorMessage);
-    (error as any).status = response.status;
-    (error as any).body = parsedBody;
+    const error = new Error(`Remote API request failed (${response.status})`);
+    Object.assign(error, { status: response.status, body: parsed });
     throw error;
   }
-
-  return parsedBody as TResponse;
+  return parsed as TResponse;
 }
 
 export async function invokeRemoteRuntime<

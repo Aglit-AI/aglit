@@ -1,3 +1,4 @@
+import { DIRECT_WEBRTC_REQUIRED, isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-policy';
 import {
   attachPersistentCloudflareRealtimeViewerInput,
   bootstrapPersistentCloudflareRealtimePublisher,
@@ -683,6 +684,10 @@ const applyOrchestration = async (request: PersistentDesktopPublisherOrchestrati
 };
 
 window.persistentDesktopPublisher.onOrchestrate(request => {
+  if (!isProviderMediaFanoutEnabled()) {
+    window.persistentDesktopPublisher.reportStatus({state: 'failed', sessionId: request.sessionId, viewerSessionId: request.viewerSessionId, message: DIRECT_WEBRTC_REQUIRED});
+    return;
+  }
   rememberRequestedViewer(request);
   const publisherReady = (operationTail = operationTail
     .catch(() => undefined)

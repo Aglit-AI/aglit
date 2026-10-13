@@ -51,30 +51,10 @@ type RemoteDesktopMediaFanout = {
   playbackUrl: string;
 };
 
-const isCloudflareStreamFanoutEnabled = (target?: RemoteDesktopWebRtcSessionTarget): boolean => {
-  if (process.env.AGLIT_WEBRTC_MEDIA_FANOUT !== 'cloudflare-stream') {
-    return false;
-  }
-  // This configured playback URL belongs to the laptop publisher. A selected
-  // registered device must negotiate its own capture, never inherit that media.
-  if (target?.registeredDeviceId || target?.sendViewerMicrophoneAudio === true) {
-    return false;
-  }
-  return Boolean(
-    process.env.AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL?.trim() &&
-    process.env.AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL?.trim()
-  );
-};
-
+// All remote media uses the authenticated direct WebRTC session and ICE/TURN.
 export const getCloudflareStreamFanout = (
-  target?: RemoteDesktopWebRtcSessionTarget
-): RemoteDesktopMediaFanout | null => {
-  if (!isCloudflareStreamFanoutEnabled(target)) {
-    return null;
-  }
-  const playbackUrl = process.env.AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL?.trim();
-  return playbackUrl ? { transport: 'cloudflare-stream-whep', playbackUrl } : null;
-};
+  _target?: RemoteDesktopWebRtcSessionTarget
+): RemoteDesktopMediaFanout | null => null;
 
 export const buildRemoteDesktopWebRtcRoutePath = (
   routePrefix: string | undefined,
@@ -707,6 +687,9 @@ export function addRemoteDesktopWebRtcRoutes(
             deviceId: req.registeredDeviceTarget.primaryLaptopDeviceId,
           } : {}),
         });
+        if (requestedTarget?.fanoutOnly === true) {
+          return res.status(410).json({success: false, error: 'Direct WebRTC is required', code: 'direct_webrtc_required'});
+        }
         const hostContext = getRemoteDesktopHostService().resolveConnectContext({
           agentId: resolveWebRtcRequestAgentId(req),
           sessionId: toTrimmedString(req.body?.sessionId),
@@ -858,6 +841,9 @@ export function addRemoteDesktopWebRtcRoutes(
             deviceId: req.registeredDeviceTarget.primaryLaptopDeviceId,
           } : {}),
         });
+        if (requestedTarget?.fanoutOnly === true) {
+          return res.status(410).json({success: false, error: 'Direct WebRTC is required', code: 'direct_webrtc_required'});
+        }
         const hostContext = getRemoteDesktopHostService().resolveConnectContext({
           agentId: resolveWebRtcRequestAgentId(req),
           sessionId: chatSessionId,

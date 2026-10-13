@@ -1,3 +1,6 @@
+import { TRUSTED_MOBILE_WEB_ORIGIN } from '../config/mobileWebViewSecurity';
+import { guardMobileWebViewScript } from './mobileWebViewSecurity';
+
 type MobileWebViewTarget =
   | {
       injectJavaScript?: (script: string) => void;
@@ -7,7 +10,7 @@ type MobileWebViewTarget =
 
 export function buildSafeMobileInjectedJavaScript(script: string, label: string): string {
   const labelJson = JSON.stringify(label);
-  return `
+  return guardMobileWebViewScript(`
 (function () {
   try {
 ${script}
@@ -33,7 +36,7 @@ ${script}
   return true;
 })();
 'true';
-`;
+`, TRUSTED_MOBILE_WEB_ORIGIN);
 }
 
 export function injectSafeMobileJavaScript(

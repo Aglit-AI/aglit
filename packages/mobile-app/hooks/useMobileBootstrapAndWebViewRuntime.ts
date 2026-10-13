@@ -1,3 +1,5 @@
+import { mobileDeviceIdentityStorageKey } from '../utils/mobileDeviceIdentity';
+import { publicMobileSigningMaterial, publicMobileEncryptionMaterial } from '../utils/mobileWebViewSecurity';
 import { AppState, Platform } from 'react-native';
 import { useCallback, useEffect, useRef } from 'react';
 
@@ -7,8 +9,9 @@ import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
 import { readMobileBootstrapStorage } from './mobileBootstrapStorage';
 import {
-  arrayBufferToBase64,
   deriveECDHPublicKeyBase64,
+  generateECDHKeyPair,
+  generateEd25519KeyPair,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 
 const resolveMountedTargetDeviceId = (
@@ -29,7 +32,7 @@ const normalizeStoredEncryptionKeys = (
 ): {
   privateKeyBase64: string;
   publicKeyBase64: string;
-  serverPublicKeyBase64: string;
+  serverPublicKeyBase64?: string;
 } | null => {
   if (!value || typeof value !== 'object') {
     return null;
@@ -46,14 +49,8 @@ const normalizeStoredEncryptionKeys = (
   if (!privateKeyBase64) {
     return null;
   }
-  const serverPublicKeyBase64 =
-    typeof record.serverPublicKeyBase64 === 'string' &&
-    record.serverPublicKeyBase64.trim().length > 0
-      ? record.serverPublicKeyBase64.trim()
-      : serverPublicKeyFallback;
-  if (!serverPublicKeyBase64) {
-    return null;
-  }
+  // Only the session map restored against a verified device pin may restore a server key.
+  const serverPublicKeyBase64 = serverPublicKeyFallback ?? undefined;
   const publicKeyBase64 =
     typeof record.publicKeyBase64 === 'string' && record.publicKeyBase64.trim().length > 0
       ? record.publicKeyBase64.trim()
@@ -228,7 +225,7 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
       const normalizedSigningKeys =
         signingKeys && signingKeys.publicKeyBase64
           ? {
-              ...signingKeys,
+              ...publicMobileSigningMaterial(signingKeys),
               algorithm:
                 signingKeys.algorithm ?? inferSigningAlgorithm(signingKeys.publicKeyBase64),
             }
@@ -262,12 +259,6 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
               serverPublicKeyBase64: targetServerPublicKey,
             }
           : encryptionKeysRef.current;
-      const aesKeyBase64 =
-        derivedAesKeyRef.current &&
-        (!targetServerPublicKey ||
-          encryptionKeysRef.current?.serverPublicKeyBase64 === targetServerPublicKey)
-          ? arrayBufferToBase64(derivedAesKeyRef.current)
-          : null;
       const mobileAppState = AppState.currentState;
       const runtimeUpdateScript = `
 (function () {
@@ -320,32 +311,7 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     if (signingKeys) {
       window.__AGLIT_RESTORED_SIGNING_KEYS__ = signingKeys;
     }
-    var aesKeyBase64 = ${JSON.stringify(aesKeyBase64)};
-    var encryptionKeys = ${JSON.stringify(encryptionKeys)};
-    if (
-      aesKeyBase64 ||
-      (encryptionKeys &&
-        typeof encryptionKeys.privateKeyBase64 === 'string' &&
-        encryptionKeys.privateKeyBase64.length > 0 &&
-        typeof encryptionKeys.serverPublicKeyBase64 === 'string' &&
-        encryptionKeys.serverPublicKeyBase64.length > 0)
-    ) {
-      window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = {
-        aesKeyBase64: aesKeyBase64 || undefined,
-        privateKeyBase64:
-          encryptionKeys && encryptionKeys.privateKeyBase64
-            ? encryptionKeys.privateKeyBase64
-            : undefined,
-        serverPublicKeyBase64:
-          encryptionKeys && encryptionKeys.serverPublicKeyBase64
-            ? encryptionKeys.serverPublicKeyBase64
-            : undefined,
-        publicKeyBase64:
-          encryptionKeys && encryptionKeys.publicKeyBase64
-            ? encryptionKeys.publicKeyBase64
-            : undefined,
-      };
-    }
+    window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = ${JSON.stringify(publicMobileEncryptionMaterial(encryptionKeys))};
     var mobileAppState = ${JSON.stringify(mobileAppState)};
     window.__AGLIT_MOBILE_APP_STATE__ = mobileAppState;
     if (typeof window.dispatchEvent === 'function') {
@@ -592,8 +558,17 @@ true;
           try {
             const parsed = JSON.parse(storedSessionMap);
             if (parsed && typeof parsed === 'object') {
-              remoteSessionByDeviceRef.current = parsed;
-              setRemoteSessionByDevice(remoteSessionByDeviceRef.current);
+              const accountId = (userEmail || storedEmail || '').trim().toLowerCase();
+              const verified: Record<string, any> = {};
+              for (const [deviceId, value] of Object.entries(parsed)) {
+                const session = value as any;
+                if (!accountId || session?.verifiedAccountId !== accountId ||
+                    !/^[0-9a-f]{64}$/.test(session?.verifiedIdentityFingerprint ?? '')) continue;
+                const pin = await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(accountId, deviceId));
+                if (pin === session.verifiedIdentityFingerprint) verified[deviceId] = session;
+              }
+              remoteSessionByDeviceRef.current = verified;
+              setRemoteSessionByDevice(verified);
             }
           } catch (parseError) {
             console.warn('[auth] Failed to parse stored remote session map:', parseError);
@@ -629,16 +604,10 @@ true;
               'bootstrap-restore-active-remote-session'
             );
           }
-        } else if (storedRemoteSessionToken && !remoteSessionTokenRef.current) {
-          remoteSessionTokenRef.current = storedRemoteSessionToken;
-          if (
-            !syncMountedWebViewBridgeStateRef.current('bootstrap-restore-legacy-remote-session')
-          ) {
-            injectMobileWebViewBridgeRepair(
-              chatWebViewRef,
-              'bootstrap-restore-legacy-remote-session'
-            );
-          }
+        } else {
+          remoteSessionTokenRef.current = null;
+          remoteSessionIdRef.current = null;
+          derivedAesKeyRef.current = null;
         }
         if (storedClientInstanceId && storedClientInstanceId.trim().length > 0) {
           clientInstanceIdRef.current = storedClientInstanceId.trim();
@@ -682,10 +651,10 @@ true;
             );
             if (normalizedEncryptionKeys) {
               encryptionKeysRef.current = normalizedEncryptionKeys;
-              derivedAesKeyRef.current = deriveAESKey(
+              derivedAesKeyRef.current = normalizedEncryptionKeys.serverPublicKeyBase64 ? deriveAESKey(
                 normalizedEncryptionKeys.privateKeyBase64,
                 normalizedEncryptionKeys.serverPublicKeyBase64
-              );
+              ) : null;
               console.log('[auth] Restored device encryption keys from storage');
               hadValidSessionRef.current = true;
               if (
@@ -791,9 +760,15 @@ true;
             '[auth] Cleared unusable remote session restored without ECDH server material'
           );
         }
-        if (!remoteSessionIdRef.current && storedRemoteSessionId) {
-          remoteSessionIdRef.current = storedRemoteSessionId;
-          console.log('[auth] Restored remote session ID from legacy storage');
+        // Generate and persist client keys in the native process before the WebView can bootstrap.
+        // A first-time pairing has no server key yet; that is learned only from a pinned signed proof.
+        if (!signingKeysRef.current?.privateKeyBase64) {
+          signingKeysRef.current = { ...generateEd25519KeyPair(), algorithm: 'Ed25519' };
+          await SecureStore.setItemAsync(signingKeysStorageKey, JSON.stringify(signingKeysRef.current));
+        }
+        if (!encryptionKeysRef.current?.privateKeyBase64) {
+          encryptionKeysRef.current = generateECDHKeyPair();
+          await SecureStore.setItemAsync(encryptionKeysStorageKey, JSON.stringify(encryptionKeysRef.current));
         }
         const recoverCookieBackedSessionTransfer = async (
           publicApiClient: ReturnType<typeof createMobilePublicApiClient>,
