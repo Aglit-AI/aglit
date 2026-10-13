@@ -1,10 +1,25 @@
 import { Response } from 'express';
+import { createEncryptedSseEncoder } from './remote-sse-encryption';
 import { container } from 'tsyringe';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 
 const ENCRYPTED_HEADER = 'X-Aglit-Encrypted';
 const MAX_PENDING_SSE_BYTES = 1024 * 1024;
+const ENCRYPTED_SSE_WRAPPED = Symbol('aglitEncryptedSseWrapped');
+
+const requiresRemoteEncryption = (req: RemoteAccessRequest): boolean =>
+  Boolean(req.remoteUser || [req.originalUrl, req.baseUrl, req.url].some(
+    value => typeof value === 'string' && value.startsWith('/remote-access/')
+  ));
+
+const requireRemoteKey = (req: RemoteAccessRequest, res: Response): boolean => {
+  if (requiresRemoteEncryption(req) && !req.encryptionKey) {
+    res.destroy();
+    return false;
+  }
+  return true;
+};
 
 // A stalled client must not retain an unlimited copy of every device event. Already accepted
 // writes may drain normally; once the backlog exceeds the bound, disconnect this client so its
@@ -54,6 +69,7 @@ const flushRemoteSse = (res: Response): void => {
 };
 
 export const applyRemoteSseHeaders = (req: RemoteAccessRequest, res: Response): void => {
+  if (!requireRemoteKey(req, res)) return;
   if (!req.encryptionKey) {
     return;
   }
@@ -69,13 +85,13 @@ export const writeRemoteSseData = (
   res: Response,
   payload: unknown
 ): boolean => {
-  if (!canWriteRemoteSse(res)) {
+  if (!requireRemoteKey(req, res) || !canWriteRemoteSse(res)) {
     return false;
   }
 
   try {
     const line = (() => {
-      if (!req.encryptionKey) {
+      if (!req.encryptionKey || (res as any)[ENCRYPTED_SSE_WRAPPED]) {
         return `data: ${JSON.stringify(payload)}\n\n`;
       }
       const remoteSessionService = container.resolve(RemoteSessionService);
@@ -97,7 +113,7 @@ export const writeRemoteSseComment = (
   res: Response,
   comment = 'keep-alive'
 ): boolean => {
-  if (!canWriteRemoteSse(res)) {
+  if (!requireRemoteKey(req, res) || !canWriteRemoteSse(res)) {
     return false;
   }
 
@@ -120,48 +136,49 @@ export const writeRemoteSsePadding = (
   return writeRemoteSseComment(req, res, `open${padding}`);
 };
 
-const extractSsePayload = (chunk: string): unknown => {
-  const lines = chunk
-    .split('\n')
-    .map(line => line.trimEnd())
-    .filter(line => line.startsWith('data:'));
-  const payloadText = lines.map(line => line.slice(5).trimStart()).join('\n');
-  if (!payloadText) {
-    return null;
-  }
-  try {
-    return JSON.parse(payloadText);
-  } catch {
-    return payloadText;
-  }
-};
-
 export const wrapRemoteSseWrite = (req: RemoteAccessRequest, res: Response): void => {
-  const remoteSessionService = req.encryptionKey ? container.resolve(RemoteSessionService) : null;
+  if (!requireRemoteKey(req, res) || (res as any)[ENCRYPTED_SSE_WRAPPED]) return;
+  if (!req.encryptionKey) return;
+  const key = req.encryptionKey;
+  const remoteSessionService = container.resolve(RemoteSessionService);
+  const encoder = createEncryptedSseEncoder(payload =>
+    remoteSessionService.isEncryptedEnvelope(payload)
+      ? payload
+      : remoteSessionService.encryptPayloadWithKey(key, payload)
+  );
   const originalWrite = res.write.bind(res);
+  const originalEnd = res.end.bind(res);
+  (res as any)[ENCRYPTED_SSE_WRAPPED] = true;
 
+  const writeFrames = (frames: string[]): boolean => {
+    let ready = true;
+    for (const frame of frames) ready = originalWrite(frame) && ready;
+    return ready;
+  };
   res.write = ((chunk: any, ...args: any[]) => {
     if (!canWriteRemoteSse(res)) return false;
-    if (!remoteSessionService) return originalWrite(chunk, ...args);
     try {
-      const text =
-        typeof chunk === 'string' ? chunk : Buffer.isBuffer(chunk) ? chunk.toString('utf8') : null;
-      if (!text || !text.includes('data:')) {
-        return originalWrite(chunk, ...args);
-      }
-
-      const payload = extractSsePayload(text);
-      if (payload === null) {
-        return originalWrite(chunk, ...args);
-      }
-
-      const encrypted = remoteSessionService.encryptPayloadWithKey(req.encryptionKey!, payload);
-      return originalWrite(`data: ${JSON.stringify(encrypted)}\n\n`, ...args);
+      const ready = writeFrames(encoder.push(chunk));
+      const callback = args.find(value => typeof value === 'function');
+      if (callback) queueMicrotask(callback);
+      return ready;
     } catch (error) {
-      console.error('❌ [RemoteAccessSSE] Failed to wrap SSE write:', error);
-      // An encrypted stream must never fall back to sending the plaintext event.
+      console.error('❌ [RemoteAccessSSE] Failed to encrypt SSE write:', error);
       res.destroy();
       return false;
     }
   }) as typeof res.write;
+  res.end = ((chunk?: any, ...args: any[]) => {
+    if (res.destroyed) return res;
+    try {
+      if (chunk != null && typeof chunk !== 'function') writeFrames(encoder.push(chunk));
+      writeFrames(encoder.finish());
+      const callback = [chunk, ...args].find(value => typeof value === 'function');
+      return callback ? originalEnd(callback) : originalEnd();
+    } catch (error) {
+      console.error('❌ [RemoteAccessSSE] Failed to finish encrypted SSE:', error);
+      res.destroy();
+      return res;
+    }
+  }) as typeof res.end;
 };

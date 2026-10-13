@@ -14,10 +14,6 @@ import {
   RemoteSessionService,
 } from '../services/remote/remote-session-service';
 import type { EncryptedPayloadEnvelope } from '../services/remote/remote-session-service';
-import {
-  verifyRemoteWorkerEmailIdentity,
-  verifyRemoteWorkerIdentity,
-} from '../utils/remote-worker-identity';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
 
 /**
@@ -45,8 +41,6 @@ import { RemoteAccessAssetsServer } from './remote-access-assets-server';
 
 const AUTH_ROUTE = '/auth';
 const HEADER_REMOTE_SESSION = 'x-aglit-remote-session';
-const HEADER_CLIENT_INSTANCE = 'x-aglit-client-instance';
-const HEADER_DEVICE_LABEL = 'x-aglit-device-label';
 const HEADER_REQUEST_NONCE = 'x-aglit-request-nonce';
 const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
 const HEADER_SERVER_ENCRYPTION_KEY = 'x-aglit-server-encryption-key';
@@ -57,16 +51,6 @@ const RESPONSE_ENCRYPTION_BYPASS = Symbol('aglitResponseEncryptionBypass');
 
 type RemoteAccessEncryptedBodyRequest = RemoteAccessRequest & {
   decryptedBody?: unknown;
-};
-
-const isUnsignedSessionAssetSafeRequest = (req: Request, isSafeMethod: boolean): boolean => {
-  if (!isSafeMethod) {
-    return false;
-  }
-  const requestPath = req.path || '';
-  return (
-    requestPath.startsWith('/session-assets/') || requestPath.startsWith('/session-live-streams/')
-  );
 };
 
 const ensureExposedHeaders = (res: Response, headers: string[]): void => {
@@ -129,16 +113,6 @@ const fingerprintValueForLog = (value: unknown): string | null => {
   return createHash('sha256').update(normalized).digest('hex').slice(0, 12);
 };
 
-const getClientInstanceId = (req: RemoteAccessRequest): string | null => {
-  const header = getHeaderValue(req, HEADER_CLIENT_INSTANCE);
-  if (header) {
-    return header;
-  }
-  const queryValue =
-    typeof req.query?.clientInstanceId === 'string' ? req.query.clientInstanceId.trim() : '';
-  return queryValue.length > 0 ? queryValue : null;
-};
-
 interface SignatureInfo {
   nonce: string | null;
   signature: string | null;
@@ -197,55 +171,8 @@ const decryptRequestBodyIfNeeded = async (
     (req as RemoteAccessEncryptedBodyRequest).decryptedBody = decrypted;
     return true;
   } catch (error) {
-    const remoteUserEmail = req.remoteUser?.email;
-    if (remoteUserEmail) {
-      const originalSessionId = req.remoteSession?.sessionId ?? null;
-      const activeSessions = await sessionService.findActiveSessionsForDevice({
-        userEmail: remoteUserEmail,
-        userAgent: req.get('user-agent') ?? undefined,
-        clientInstanceId: getClientInstanceId(req),
-        ipAddress: getClientIpAddress(req as Request),
-      });
-      for (const candidate of activeSessions) {
-        if (candidate.sessionId === req.remoteSession?.sessionId) {
-          continue;
-        }
-        try {
-          const candidateEncryptionContext = await sessionService.getEncryptionContext(
-            candidate.sessionId
-          );
-          const decrypted = sessionService.decryptPayloadWithKey(
-            candidateEncryptionContext.key,
-            payload
-          );
-          req.remoteSession = candidate;
-          req.encryptionKey = candidateEncryptionContext.key;
-          req.encryptionKeyAlgorithm =
-            candidateEncryptionContext.algorithm as EncryptionKeyAlgorithm;
-          (res as unknown as Record<symbol, unknown>)[RESPONSE_ENCRYPTION_KEY] =
-            candidateEncryptionContext.key;
-          const serverPublicKey = await sessionService.getServerEncryptionPublicKey(
-            candidate.sessionId
-          );
-          if (serverPublicKey) {
-            res.setHeader(HEADER_SERVER_ENCRYPTION_KEY, serverPublicKey);
-            ensureExposedHeaders(res, [HEADER_SERVER_ENCRYPTION_KEY, 'X-Aglit-Encrypted']);
-          }
-          req.body = decrypted;
-          (req as RemoteAccessEncryptedBodyRequest).decryptedBody = decrypted;
-          console.warn('[RemoteAccess] Recovered encrypted request with alternate session key', {
-            path: req.originalUrl ?? req.url,
-            method: req.method,
-            originalSessionId,
-            recoveredSessionId: candidate.sessionId,
-          });
-          return true;
-        } catch {
-          // Try the next active session for this browser/device binding.
-        }
-      }
-    }
-
+    // A failed AEAD check must not switch the request to another device/session
+    // after its proof was verified. The client can explicitly repair the binding.
     const serverPublicKey = req.remoteSession?.sessionId
       ? await sessionService.getServerEncryptionPublicKey(req.remoteSession.sessionId)
       : null;
@@ -378,7 +305,6 @@ const validateSessionForRequest = async (
   const { token, source } = getSessionTokenDetails(req);
   const clientIp = getClientIpAddress(req as Request);
   const userAgent = req.get('user-agent') ?? undefined;
-  const clientInstanceId = getClientInstanceId(req);
 
   if (!remoteUserEmail) {
     return { session: null, reason: 'missing_session', token: null, source };
@@ -407,62 +333,6 @@ const validateSessionForRequest = async (
     }
   }
 
-  const signatureInfo = getSignatureInfo(req);
-  if (signatureInfo.signature && signatureInfo.nonce && signatureInfo.source) {
-    let signatureResult;
-    if (signatureInfo.source === 'header') {
-      signatureResult = await remoteSessionService.findSessionBySignature({
-        userEmail: remoteUserEmail,
-        nonce: signatureInfo.nonce,
-        signature: signatureInfo.signature,
-        source: 'header',
-        body: req.body ?? {},
-        userAgent,
-        ipAddress: clientIp,
-      });
-    } else {
-      if (!signatureInfo.timestamp) {
-        return { session: null, reason: 'invalid_timestamp', token: null, source: null };
-      }
-      const originalPath = req.originalUrl.split('?')[0];
-      signatureResult = await remoteSessionService.findSessionBySignature({
-        userEmail: remoteUserEmail,
-        nonce: signatureInfo.nonce,
-        signature: signatureInfo.signature,
-        source: 'query',
-        path: originalPath,
-        timestamp: signatureInfo.timestamp,
-        userAgent,
-        ipAddress: clientIp,
-      });
-    }
-
-    if (signatureResult.session) {
-      return {
-        session: signatureResult.session,
-        reason: signatureResult.reason,
-        token: null,
-        source: 'device',
-      };
-    }
-  }
-
-  const deviceResult = await remoteSessionService.findActiveSessionForDevice({
-    userEmail: remoteUserEmail,
-    userAgent,
-    clientInstanceId,
-    ipAddress: clientIp,
-  });
-
-  if (deviceResult.session) {
-    return {
-      session: deviceResult.session,
-      reason: tokenResult?.reason ?? deviceResult.reason,
-      token: null,
-      source: 'device',
-    };
-  }
-
   if (!token) {
     return { session: null, reason: 'missing_session', token: null, source };
   }
@@ -480,33 +350,17 @@ const resolveTwoFactorRequirement = async (): Promise<boolean> => {
   return systemSettingsService.isAnywhereAccessTwoFactorRequired();
 };
 
-const shouldBypassTwoFactorForRequest = (req: RemoteAccessRequest): boolean =>
-  !req.remoteUser?.email;
-
-const isDeviceLatestFrameRequest = (req: Request): boolean => {
-  if (req.method.toUpperCase() !== 'GET') {
-    return false;
-  }
-  const candidates = [req.path, req.originalUrl, req.url]
-    .filter((value): value is string => typeof value === 'string' && value.length > 0)
-    .map(value => value.split('?')[0] ?? value);
-  return candidates.some(
-    pathname =>
-      pathname.endsWith('/session-assets/sessions/device-latest-frame/desktop/latest.png') ||
-      pathname.endsWith('/session-assets/root-agent/device-latest-frame/desktop/latest.png')
-  );
-};
-
 export const requireTwoFactorSession: RequestHandler = async (req, res, next) => {
   let twoFactorRequired = false;
   try {
     const remoteReq = req as RemoteAccessRequest;
-    if (shouldBypassTwoFactorForRequest(remoteReq)) {
-      return next();
-    }
     const remoteUserEmail = remoteReq.remoteUser?.email;
     if (!remoteUserEmail) {
-      return next();
+      return res.status(401).json({
+        authenticated: false,
+        requiresTwoFactor: false,
+        reason: 'missing_session',
+      });
     }
 
     const response = res as Response;
@@ -533,39 +387,10 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       return next();
     }
 
-    // Internal public-worker control calls already carry a body-bound, path-bound
-    // worker identity. They do not (and must not need to) borrow a viewer's
-    // remote-session cookie. Verify the stronger request identity here so the
-    // consolidated auth boundary can pass the same cached verification to the
-    // route-level remote-worker gate without accidentally diverting the request
-    // into viewer 2FA/session bootstrap.
-    const workerIdentityVerification = verifyRemoteWorkerIdentity(remoteReq, {
-      email: remoteUserEmail,
-      userId: null,
-      authMode: 'email',
-    });
+    // The worker authenticates the relay hop, never the viewer's device. Internal
+    // service controls have dedicated routes before this viewer-only middleware.
+    // Every protected viewer read and mutation must establish its own E2EE context.
     const remoteSessionService = container.resolve(RemoteSessionService);
-    // Worker signatures authenticate transport, but an encrypted viewer body
-    // still requires its session key before downstream scope authorization.
-    const hasEncryptedBody = remoteSessionService.isEncryptedEnvelope(remoteReq.body);
-    if (workerIdentityVerification.ok && !hasEncryptedBody) {
-      return next();
-    }
-
-    const workerEmailIdentityVerification = verifyRemoteWorkerEmailIdentity(
-      remoteReq,
-      remoteUserEmail
-    );
-    const hasScopedPublicChatSession =
-      typeof remoteReq.headers?.['x-aglit-public-chat-session'] === 'string' &&
-      remoteReq.headers['x-aglit-public-chat-session'].trim().length > 0;
-    if (
-      workerEmailIdentityVerification.ok &&
-      !hasEncryptedBody &&
-      (hasScopedPublicChatSession || isDeviceLatestFrameRequest(req))
-    ) {
-      return next();
-    }
 
     const { session, reason, token, source } = await validateSessionForRequest(
       remoteReq,
@@ -580,13 +405,9 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         RemoteAccessAssetsServer.setRemoteSessionCookie(response, token, host);
       }
 
-      if (isUnsignedSessionAssetSafeRequest(req, isSafeMethod)) {
-        return next();
-      }
-
       // Cookie-authenticated safe reads should not require per-request signing,
       // but they still need the session encryption context for encrypted SSE/JSON.
-      if (!isSafeMethod && !isAuthPostRequest && !workerEmailIdentityVerification.ok) {
+      if (!isSafeMethod && !isAuthPostRequest) {
         const hasSigningKey = await remoteSessionService.sessionHasSigningKey(session.sessionId);
         if (!hasSigningKey) {
           return response.status(401).json({
@@ -612,7 +433,14 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
             session.sessionId,
             req.body,
             sigInfo.nonce,
-            sigInfo.signature
+            sigInfo.signature,
+            {
+              version: getHeaderValue(remoteReq, 'x-aglit-request-version') ?? '',
+              timestamp: getHeaderValue(remoteReq, 'x-aglit-request-timestamp') ?? '',
+              method: req.method,
+              path: req.originalUrl || req.url,
+              sessionToken: token ?? '',
+            }
           );
         } else {
           const originalPath = req.originalUrl.split('?')[0];
@@ -621,7 +449,14 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
             originalPath,
             sigInfo.nonce,
             sigInfo.timestamp!,
-            sigInfo.signature
+            sigInfo.signature,
+            {
+              version: getHeaderValue(remoteReq, 'x-aglit-request-version') ?? String(req.query?._v ?? ''),
+              timestamp: sigInfo.timestamp ?? '',
+              method: req.method,
+              path: req.originalUrl || req.url,
+              sessionToken: token ?? '',
+            }
           );
         }
 

@@ -8,6 +8,7 @@ import { createChatsRouter } from './chats-router';
 import { createDesktopSessionRouter } from './desktop-session-router';
 import { createTerminalSessionsRouter } from './terminal-sessions-router';
 import { createSessionAssetsRouter } from './session-assets-router';
+import { applyRemoteSseHeaders, wrapRemoteSseWrite } from './remote-access-sse';
 import { createSessionLiveStreamRouter } from './session-live-stream-router';
 import { createWorkspaceRouter } from './workspaces-router';
 import { addRemoteCameraRoutes } from './remote-camera-subrouter';
@@ -217,8 +218,13 @@ const buildProxyBody = (req: Request): BodyInit | undefined => {
 
 const forwardProxyResponse = async (
   upstream: globalThis.Response,
-  res: Response
+  res: Response,
+  remoteReq?: RemoteAccessRequest
 ): Promise<void> => {
+  if (remoteReq && !remoteReq.encryptionKey) {
+    res.status(401).json({ error: 'Encrypted remote session required' });
+    return;
+  }
   res.status(upstream.status);
   upstream.headers.forEach((value, key) => {
     const normalizedKey = key.toLowerCase();
@@ -234,6 +240,10 @@ const forwardProxyResponse = async (
 
   const contentType = upstream.headers.get('content-type') ?? '';
   if (contentType.includes('text/event-stream')) {
+    if (remoteReq) {
+      applyRemoteSseHeaders(remoteReq, res);
+      wrapRemoteSseWrite(remoteReq, res);
+    }
     if (typeof res.flushHeaders === 'function') {
       res.flushHeaders();
     }
@@ -259,7 +269,27 @@ const forwardProxyResponse = async (
     return;
   }
 
+  if (upstream.status === 204 || remoteReq?.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  if (remoteReq && contentType.includes('application/json')) {
+    res.json(await upstream.json());
+    return;
+  }
   const buffer = Buffer.from(await upstream.arrayBuffer());
+  if (remoteReq?.encryptionKey) {
+    const encrypted = container.resolve(RemoteSessionService).encryptBinaryPayload(
+      remoteReq.encryptionKey, buffer, { contentType, cacheControl: 'no-store' }
+    );
+    res.removeHeader('Content-Disposition');
+    res.removeHeader('ETag');
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Aglit-Encrypted', '1');
+    res.json(encrypted);
+    return;
+  }
   res.send(buffer);
 };
 
@@ -1496,7 +1526,7 @@ export function createRemoteAccessRouter(): RemoteAccessRouters {
         headers: buildProxyHeaders(req),
         body: buildProxyBody(req),
       });
-      await forwardProxyResponse(upstream, res);
+      await forwardProxyResponse(upstream, res, req as RemoteAccessRequest);
     } catch (error) {
       next(error);
     }

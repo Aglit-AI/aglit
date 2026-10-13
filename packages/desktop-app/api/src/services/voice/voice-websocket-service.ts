@@ -29,6 +29,7 @@
  */
 
 import { WebSocket, WebSocketServer } from 'ws';
+import { decodeVoiceJson, encodeVoiceJson, requireRemoteVoiceEncryption } from './voice-transport-security';
 import { IncomingMessage } from 'http';
 import {
   WELL_KNOWN_APP_IDS,
@@ -589,6 +590,7 @@ class VoiceWebSocketService {
   private sessions = new Map<string, VoiceSession>();
   private chatSessionIndex = new Map<string, string>();
   private connectionKeyIndex = new Map<string, string>();
+  private transportEncryption = new WeakMap<WebSocket, { enabled: boolean; key: Buffer | null }>();
   private activeTtsStreams = new Set<string>();
   private wss: WebSocketServer | null = null;
   private warmupsStarted = false;
@@ -1095,6 +1097,7 @@ class VoiceWebSocketService {
       return false;
     }
     session.encryptionKey = encryptionKey;
+    this.transportEncryption.set(session.ws, { enabled: true, key: encryptionKey });
     voiceConsoleLog(`🔐 [VoiceWS] Encryption key set for session ${voiceSessionId}`);
     return true;
   }
@@ -1146,12 +1149,10 @@ class VoiceWebSocketService {
     const clientInstanceKey = url.searchParams.get('clientInstanceId');
     const connectionKey = remoteSessionKey || clientInstanceKey || undefined;
     const e2eEnabled = url.searchParams.get('e2e') === '1';
-    const scopedWorkspaceId = url.searchParams.get('workspaceId')?.trim() || '';
 
     // Detect if this is a remote session (requires E2E encryption)
     const isRemoteSession =
       url.pathname.startsWith('/remote-access/') || url.searchParams.has('session');
-    const isScopedWorkspaceRemoteSession = isRemoteSession && scopedWorkspaceId.length > 0;
 
     // Check if encryption key was attached by remote-access-server or proxy headers
     const headerKey = req.headers['x-aglit-voice-e2e-key'];
@@ -1167,19 +1168,10 @@ class VoiceWebSocketService {
     const encryptionKey =
       ((req as any).__e2eEncryptionKey as Buffer | undefined) ?? encryptionKeyFromHeader;
 
-    // Reject remote sessions without E2E encryption
-    if (isRemoteSession && !isScopedWorkspaceRemoteSession && !e2eEnabled) {
-      console.warn(`🚫 [VoiceWS] Rejecting remote session ${sessionId}: E2E encryption required`);
-      ws.close(4401, 'E2E encryption required for remote voice sessions');
-      return;
-    }
-
-    // Reject remote sessions with E2E enabled but no encryption key
-    if (isRemoteSession && !isScopedWorkspaceRemoteSession && e2eEnabled && !encryptionKey) {
-      console.warn(
-        `🚫 [VoiceWS] Rejecting remote session ${sessionId}: encryption key not provided`
-      );
-      ws.close(4401, 'Encryption key required for remote voice sessions');
+    try {
+      requireRemoteVoiceEncryption(isRemoteSession, e2eEnabled, encryptionKey);
+    } catch {
+      ws.close(4401, 'End-to-end encryption required for remote voice');
       return;
     }
 
@@ -1279,6 +1271,7 @@ class VoiceWebSocketService {
       `🔑 [VoiceWS] Request-scoped public auth ${session.requestScopedPublicApiToken ? 'present' : 'missing'} for voice session ${sessionId}`
     );
 
+    this.transportEncryption.set(ws, { enabled: e2eEnabled, key: encryptionKey ?? null });
     this.sessions.set(sessionId, session);
 
     ws.on('message', (data: Buffer | ArrayBuffer | Buffer[] | string, isBinary: boolean) => {
@@ -1332,10 +1325,11 @@ class VoiceWebSocketService {
     // JSON message (config or control)
     if (typeof data === 'string') {
       try {
-        const msg = JSON.parse(data);
-        void this.handleJsonMessage(session, msg);
+        const msg = decodeVoiceJson(data, session.e2eEnabled, session.encryptionKey);
+        void this.handleJsonMessage(session, msg as any);
       } catch (e) {
-        console.error('❌ [VoiceWS] Invalid JSON message:', e);
+        console.error('❌ [VoiceWS] Invalid encrypted voice message:', e);
+        if (session.e2eEnabled) session.ws.close(4402, 'Voice message authentication failed');
       }
       return;
     }
@@ -1346,7 +1340,7 @@ class VoiceWebSocketService {
         // Ignore audio until we receive a valid config payload.
         return;
       }
-      const jsonMessage = this.tryParseBinaryJsonMessage(data);
+      const jsonMessage = session.e2eEnabled ? null : this.tryParseBinaryJsonMessage(data);
       if (jsonMessage) {
         void this.handleJsonMessage(session, jsonMessage);
         return;
@@ -3652,7 +3646,12 @@ class VoiceWebSocketService {
           payload = { ...data, sessionId: fallbackSessionId };
         }
       }
-      ws.send(JSON.stringify(payload));
+      const encryption = this.transportEncryption.get(ws);
+      try {
+        ws.send(encodeVoiceJson(payload, encryption?.enabled ?? false, encryption?.key ?? null));
+      } catch {
+        ws.close(4402, 'Voice message encryption failed');
+      }
     }
   }
 

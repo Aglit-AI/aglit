@@ -19,6 +19,7 @@ import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 import { CARTESIA_VOICE_AGENT_VOICE_IDS } from '@aglit-ai/types';
 import { runtimeAPI } from '../api/runtime-api';
+import { encryptVoiceSocketMessages } from '../utils/encrypted-voice-socket';
 import {
   getRemoteSessionClientId, getRemoteSessionToken, getAccessTokenFromCookie, getRemoteUserToken, } from '../config/api';
 import { useProviderSettingsStore } from './providerSettingsStore';
@@ -746,7 +747,7 @@ async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<stri
   }
 
   const unsignedUrl = baseUrl.toString();
-  const signedUrl = runtimeAPI.isUserRemoteContext()
+  const signedUrl = runtimeAPI.isRemote()
     ? await runtimeAPI.signSecurityUrl(unsignedUrl)
     : unsignedUrl;
   return signedUrl.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
@@ -950,7 +951,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             source: 'voice-service',
           });
           if (!isCurrentConnection()) return;
-          if (!encryptionStatus.ready) {
+          if (!encryptionStatus.ready || !encryptionStatus.e2eEnabled) {
             set({
               error:
                 encryptionStatus.reason === 'client_key_mismatch'
@@ -966,10 +967,20 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
         const wsUrl = await getWebSocketUrl({ e2eEnabled });
         if (!isCurrentConnection()) return;
-        console.log('🎤 [VoiceService] Connecting to:', wsUrl);
+        console.log('🎤 [VoiceService] Connecting encrypted voice transport');
 
         const ws = new WebSocket(wsUrl);
         ws.binaryType = 'arraybuffer';
+        if (e2eEnabled) {
+          encryptVoiceSocketMessages(ws, async payload => {
+            const encrypted = await runtimeAPI.encryptSecurityPayload(payload);
+            if (!runtimeAPI.isSecurityEncryptedEnvelope(encrypted)) throw new Error('Voice encryption unavailable');
+            return encrypted;
+          }, error => {
+            console.warn('🎤 [VoiceService] Voice control encryption failed:', error);
+            set({ error: 'Voice encryption failed. Please reconnect.', connectionState: 'error' });
+          });
+        }
         // Publish pending ownership so native handoff/End can retire it before open.
         set({ _ws: ws });
 
@@ -1040,83 +1051,92 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           }
         }
 
+        let receivedVoiceMessages = Promise.resolve();
         ws.onmessage = event => {
-          const currentState = get();
-          if (currentState._ws !== ws) {
-            return;
-          }
-
-          // Binary = TTS audio
-          if (event.data instanceof ArrayBuffer || event.data instanceof Blob) {
-            const processAudio = async (buffer: ArrayBuffer) => {
-              let audioData = buffer;
-              if (currentState._e2eEnabled) {
-                try {
-                  audioData = await runtimeAPI.decryptSecurityBinary(buffer);
-                } catch (err) {
-                  console.warn(
-                    `⚠️ [VoiceService] TTS audio decrypt failed (${buffer.byteLength} bytes, first byte: 0x${new Uint8Array(buffer)[0]?.toString(16) ?? '??'}):`,
-                    err
-                  );
-                  // Decrypt failed — the server may have sent unencrypted audio
-                  // (e.g. encryption key was not available on the server side).
-                  // Fall back to playing raw data rather than silently dropping it.
-                  audioData = buffer;
-                }
-              }
-
-              // Forward TTS audio to overlay via IPC (main window only)
-              const latestState = get();
-              const forwardSessionId = resolveVoiceForwardSessionId(latestState);
-              if (!isInOverlayWindow() && forwardSessionId) {
-                const avatarModeAPI = getElectronAvatarModeAPI();
-                if (avatarModeAPI) {
-                  // Convert ArrayBuffer to base64 for IPC transfer
-                  // Use chunked conversion to avoid stack overflow with large audio buffers
-                  const uint8Array = new Uint8Array(audioData);
-                  let base64 = '';
-                  const chunkSize = 0x8000; // 32KB chunks to stay well under stack limit
-                  for (let i = 0; i < uint8Array.length; i += chunkSize) {
-                    const chunk = uint8Array.subarray(
-                      i,
-                      Math.min(i + chunkSize, uint8Array.length)
-                    );
-                    base64 += String.fromCharCode.apply(null, chunk as unknown as number[]);
-                  }
-                  base64 = btoa(base64);
-                  avatarModeAPI.forwardSessionEvent(
-                    forwardSessionId,
-                    'voice-audio',
-                    { base64, byteLength: audioData.byteLength },
-                    false
-                  );
-                }
-              }
-
-              const routingState = get();
-              const sub = resolveVoiceEventSubscription(
-                routingState,
-                forwardSessionId,
-                routingState.activeAgentId
-              );
-              sub?.onTTSAudio?.(audioData);
-            };
-
-            if (event.data instanceof Blob) {
-              event.data.arrayBuffer().then(processAudio);
-            } else {
-              processAudio(event.data);
+          receivedVoiceMessages = receivedVoiceMessages.then(async () => {
+            const currentState = get();
+            if (currentState._ws !== ws) {
+              return;
             }
-            return;
-          }
 
-          // JSON message
-          try {
-            const msg = JSON.parse(event.data) as VoiceEvent;
-            get()._handleVoiceEvent(msg);
-          } catch (e) {
-            console.warn('🎤 [VoiceService] Failed to parse message:', e);
-          }
+            // Binary = TTS audio
+            if (event.data instanceof ArrayBuffer || event.data instanceof Blob) {
+              const processAudio = async (buffer: ArrayBuffer) => {
+                let audioData = buffer;
+                if (e2eEnabled) {
+                  try {
+                    audioData = await runtimeAPI.decryptSecurityBinary(buffer);
+                  } catch (err) {
+                    console.warn(
+                      `⚠️ [VoiceService] TTS audio decrypt failed (${buffer.byteLength} bytes, first byte: 0x${new Uint8Array(buffer)[0]?.toString(16) ?? '??'}):`,
+                      err
+                    );
+                    ws.close(4402, 'Voice audio authentication failed');
+                    throw err;
+                  }
+                }
+
+                // Forward TTS audio to overlay via IPC (main window only)
+                const latestState = get();
+                const forwardSessionId = resolveVoiceForwardSessionId(latestState);
+                if (!isInOverlayWindow() && forwardSessionId) {
+                  const avatarModeAPI = getElectronAvatarModeAPI();
+                  if (avatarModeAPI) {
+                    // Convert ArrayBuffer to base64 for IPC transfer
+                    // Use chunked conversion to avoid stack overflow with large audio buffers
+                    const uint8Array = new Uint8Array(audioData);
+                    let base64 = '';
+                    const chunkSize = 0x8000; // 32KB chunks to stay well under stack limit
+                    for (let i = 0; i < uint8Array.length; i += chunkSize) {
+                      const chunk = uint8Array.subarray(
+                        i,
+                        Math.min(i + chunkSize, uint8Array.length)
+                      );
+                      base64 += String.fromCharCode.apply(null, chunk as unknown as number[]);
+                    }
+                    base64 = btoa(base64);
+                    avatarModeAPI.forwardSessionEvent(
+                      forwardSessionId,
+                      'voice-audio',
+                      { base64, byteLength: audioData.byteLength },
+                      false
+                    );
+                  }
+                }
+
+                const routingState = get();
+                const sub = resolveVoiceEventSubscription(
+                  routingState,
+                  forwardSessionId,
+                  routingState.activeAgentId
+                );
+                sub?.onTTSAudio?.(audioData);
+              };
+
+              if (event.data instanceof Blob) {
+                await processAudio(await event.data.arrayBuffer());
+              } else {
+                await processAudio(event.data);
+              }
+              return;
+            }
+
+            // JSON message
+            try {
+              const payload = JSON.parse(event.data);
+              if (e2eEnabled && !runtimeAPI.isSecurityEncryptedEnvelope(payload)) {
+                throw new Error('Unencrypted remote voice message');
+              }
+              const msg = e2eEnabled ? await runtimeAPI.decryptSecurityPayload(payload) : payload;
+              get()._handleVoiceEvent(msg as VoiceEvent);
+            } catch (e) {
+              ws.close(4402, 'Voice message authentication failed');
+              throw e;
+            }
+          }).catch(error => {
+            console.warn('🎤 [VoiceService] Voice message rejected:', error);
+            set({ error: 'Voice encryption failed. Please reconnect.', connectionState: 'error' });
+          });
         };
 
         ws.onclose = event => {
@@ -1435,7 +1455,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               source: 'voice-service-native',
             });
             if (!isCurrentTransport()) return;
-            if (!encryptionStatus.ready) {
+            if (!encryptionStatus.ready || !encryptionStatus.e2eEnabled) {
               set({
                 error:
                   encryptionStatus.reason === 'client_key_mismatch'

@@ -3686,10 +3686,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
         const pathname = url.pathname;
 
         // Voice WebSocket endpoint
-        if (
-          pathname === '/voice/ws' ||
-          pathname.startsWith(REMOTE_ACCESS_API_PREFIX + '/voice/ws')
-        ) {
+        if (pathname === REMOTE_ACCESS_API_PREFIX + '/voice/ws') {
           // For remote access paths, validate the remote session token
           const isRemotePath = pathname.startsWith('/remote-access/');
           if (isRemotePath) {
@@ -3704,7 +3701,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
             const hasSignature = Boolean(signature && nonce && timestamp);
             const e2eEnabled = url.searchParams.get('e2e') === '1';
 
-            // Validate the session token (or fall back to device fingerprint + URL signature)
+            // Bind the encrypted voice handshake to a valid endpoint token and device proof.
             try {
               const remoteSessionService = container.resolve(RemoteSessionService);
               // Get user email from headers (forwarded by worker) or query param (local dev WebSocket)
@@ -3716,7 +3713,6 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
                 (request.headers['x-aglit-client-instance'] as string | undefined)?.trim() ||
                 url.searchParams.get('clientInstanceId')?.trim() ||
                 undefined;
-              const userAgent = (request.headers['user-agent'] as string | undefined)?.trim();
 
               let session: RemoteClientSession | null = null;
               let tokenReason: string | undefined;
@@ -3728,34 +3724,6 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
                 });
                 session = tokenResult.session;
                 tokenReason = tokenResult.reason;
-              }
-
-              if (!session) {
-                if (hasSignature && signature && nonce && timestamp) {
-                  const deviceResult = await remoteSessionService.findActiveSessionForDevice({
-                    userEmail,
-                    userAgent,
-                    clientInstanceId,
-                    ipAddress: request.socket?.remoteAddress,
-                  });
-
-                  if (deviceResult.session) {
-                    const verification = await remoteSessionService.verifyUrlSignature(
-                      deviceResult.session.sessionId,
-                      pathname,
-                      nonce,
-                      timestamp,
-                      signature
-                    );
-                    if (verification.valid) {
-                      session = deviceResult.session;
-                    } else {
-                      console.warn(
-                        `🚫 [VoiceWS] Invalid device signature for ${pathname} (${verification.reason})`
-                      );
-                    }
-                  }
-                }
               }
 
               if (!session) {
@@ -3777,24 +3745,27 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
                 e2eEnabled,
               });
 
-              // Check if E2E encryption is requested
-              if (e2eEnabled && session.sessionId) {
-                try {
-                  const { key } = await remoteSessionService.getEncryptionContext(
-                    session.sessionId
-                  );
-                  // Attach the encryption key to the request for the voice service to use
-                  (request as any).__e2eEncryptionKey = key;
-                  logRemoteAccessInfo(
-                    `🔐 [VoiceWS] Attached encryption key for session ${session.sessionId.slice(0, 8)}`
-                  );
-                } catch {
-                  // Continue without E2E - the voice service will handle missing key
-                  console.warn(
-                    `⚠️ [VoiceWS] Failed to derive encryption key for session ${session.sessionId.slice(0, 8)}`
-                  );
-                }
+              if (!e2eEnabled || !remoteSessionToken || !hasSignature) {
+                socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+                socket.destroy();
+                return;
               }
+              const proof = await remoteSessionService.verifyUrlSignature(
+                session.sessionId, pathname, nonce!, timestamp!, signature!, {
+                  version: url.searchParams.get('_v') ?? '',
+                  timestamp: timestamp!,
+                  method: 'GET',
+                  path: request.url || pathname,
+                  sessionToken: remoteSessionToken,
+                }
+              );
+              if (!proof.valid) {
+                socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+                socket.destroy();
+                return;
+              }
+              const { key } = await remoteSessionService.getEncryptionContext(session.sessionId);
+              (request as any).__e2eEncryptionKey = key;
             } catch (error) {
               console.error(`❌ [VoiceWS] Session validation error:`, error);
               socket.write('HTTP/1.1 500 Internal Server Error\r\n\r\n');
