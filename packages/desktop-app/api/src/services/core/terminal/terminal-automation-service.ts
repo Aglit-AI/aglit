@@ -2,6 +2,8 @@ import type { LiveStream, LiveStreamController } from '@aglit-ai/types';
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 import { execFile } from 'child_process';
 import { getCodexNativeIoService, type NativeTerminal } from '../../provider/codex-native-io-service';
+import { issueNativeUnrestrictedProfileGrant, issueNativeUnrestrictedPatchGrant, type NativeIoPolicyGrant } from '../../provider/native-io-policy';
+import { TerminalProfileService } from '../../profile/terminal-profile-service';
 import { randomUUID } from 'crypto';
 import {
   existsSync,
@@ -117,6 +119,7 @@ export interface TerminalSession {
   displayName?: string;
   sessionId: string;
   pty?: PtyProcess;
+  nativePolicyGrant?: NativeIoPolicyGrant;
   /** True after the currently attached PTY has emitted its first non-empty chunk. */
   initialPtyOutputSeen?: boolean;
   containerSession?: ContainerSession;
@@ -361,6 +364,15 @@ export class TerminalService {
       });
     }, 60_000);
     this.idleTerminalTimer.unref();
+  }
+
+  /** Dispose this API generation's owned terminal timers/history after native shutdown. */
+  async shutdown(): Promise<void> {
+    if (this.idleTerminalTimer) { clearInterval(this.idleTerminalTimer); this.idleTerminalTimer = undefined; }
+    for (const session of this.sessions.values()) {
+      if (session.backlogPersistTimer) { clearTimeout(session.backlogPersistTimer); session.backlogPersistTimer = null; }
+      await this.flushSessionBacklog(session);
+    }
   }
 
   private idleTerminalTimer?: NodeJS.Timeout;
@@ -1157,6 +1169,7 @@ export class TerminalService {
       if (profileId && existingSession.profileId !== profileId) {
         throw new Error('Terminal security profile changed. Open a new terminal with the current profile.');
       }
+      await this.revalidateNativePolicyGrant(existingSession);
       console.log(`🔗 [TerminalService] Reusing existing terminal: ${windowId}`);
       existingSession.lastActivity = new Date();
       if (typeof options.displayName === 'string' && options.displayName.trim().length > 0) {
@@ -1400,6 +1413,8 @@ export class TerminalService {
       options.allowedReadDirectories = session.allowedReadDirectories;
       options.allowedWriteDirectories = session.allowedWriteDirectories;
       options.allowedCommands = session.allowedCommands;
+
+      session.nativePolicyGrant = await this.resolveNativePolicyGrant(session);
 
       // Store session
       this.sessions.set(windowId, session);
@@ -1956,14 +1971,64 @@ export class TerminalService {
     }
   }
 
-  /**
-   * Execute command without sandboxing (fallback)
-   */
+  /** Resolve native privileges from the current authoritative assignment. */
+  private async resolveNativePolicyGrant(session: TerminalSession): Promise<NativeIoPolicyGrant | undefined> {
+    // agentId is correlation supplied by the authenticated registry/controller caller,
+    // never an authorization claim. Load the actual agent and its configured profile;
+    // user-specified profile IDs and per-call directory overrides cannot widen it.
+    if (!session.agentId || !session.profileId || session.executionMode !== 'unrestricted') return undefined;
+    const agents = container.resolve<AgentManagementService>('AgentManagementService');
+    const agent = await agents.getAgent(session.agentId, { skipProviderHydration: true });
+    const configuredProfile = agent?.securityConfig?.terminalProfileId || agent?.security?.terminalProfileId;
+    if (!configuredProfile || configuredProfile !== session.profileId) return undefined;
+    const profiles = container.resolve<TerminalProfileService>('TerminalProfileService');
+    const profile = await profiles.getProfile(configuredProfile);
+    const settings = profile?.settings?.securitySettings;
+    if (!settings || settings.executionMode !== 'unrestricted' ||
+        !settings.allowedReadDirectories?.includes('*') || !settings.allowedWriteDirectories?.includes('*') ||
+        !settings.allowedCommands?.includes('*') || !session.allowedReadDirectories?.includes('*') ||
+        !session.allowedWriteDirectories?.includes('*') || !session.allowedCommands?.includes('*')) return undefined;
+    return issueNativeUnrestrictedProfileGrant(settings);
+  }
+
+  /** Caller scope is supplied by the authenticated registry, never selectors alone. */
+  async getNativePatchGrant(windowId: string, agentId: string, sessionId: string): Promise<NativeIoPolicyGrant | undefined> {
+    const session = this.getSession(windowId);
+    if (!agentId || !sessionId || !session || session.agentId !== agentId || session.sessionId !== sessionId) {
+      throw new Error('Native patch scope does not belong to the authenticated agent/chat');
+    }
+    const agents = container.resolve<AgentManagementService>('AgentManagementService');
+    const agent = await agents.getAgent(agentId, { skipProviderHydration: true });
+    const profileId = agent?.securityConfig?.terminalProfileId || agent?.security?.terminalProfileId;
+    if (!profileId || !session.profileId || session.profileId !== profileId) return undefined;
+    const profiles = container.resolve<TerminalProfileService>('TerminalProfileService');
+    const profile = await profiles.getProfile(profileId);
+    const settings = profile?.settings?.securitySettings;
+    if (!settings?.allowedReadDirectories?.includes('*') || !settings.allowedWriteDirectories?.includes('*')) return undefined;
+    // A patch-only receipt is rejected by arbitrary exec. FilePatchTool separately
+    // preflights every operand against this session's current path permissions.
+    return issueNativeUnrestrictedPatchGrant(settings);
+  }
+
+  private async revalidateNativePolicyGrant(session: TerminalSession): Promise<void> {
+    if (!session.nativePolicyGrant) return;
+    const current = await this.resolveNativePolicyGrant(session);
+    if (current) { session.nativePolicyGrant = current; return; }
+    session.pty?.kill(); session.pty = undefined; session.nativePolicyGrant = undefined;
+    session.isActive = false;
+    throw new Error('Terminal unrestricted profile grant was revoked. Open a new terminal with the current profile.');
+  }
+
+  private assertNativeHostReadScope(directories: string[] | undefined): void {
+    if (!directories?.includes('*')) throw new Error('Native host terminal cannot enforce this bounded read profile. Use its managed container boundary.');
+  }
+
   private nativeWritableRoots(directories: string[] | undefined): string[] {
     return (directories || []).map(directory => directory === '*' ? path.parse(process.cwd()).root : this.normalizePath(directory));
   }
 
   private async executeBasic(command: string, options: TerminalSecurityOptions): Promise<TerminalExecutionResult> {
+    this.assertNativeHostReadScope(options.allowedReadDirectories);
     const started = Date.now();
     const shell = this.getDefaultShell();
     const result = await getCodexNativeIoService().exec([shell, ...this.getShellExecArgs(command, shell)], {
@@ -1979,6 +2044,8 @@ export class TerminalService {
 
   private async executeWithStreaming(command: string, session: TerminalSession, timeoutMs: number,
     env: NodeJS.ProcessEnv, abortSignal?: AbortSignal): Promise<TerminalExecutionResult> {
+    this.assertNativeHostReadScope(session.allowedReadDirectories);
+    await this.revalidateNativePolicyGrant(session);
     const started = Date.now();
     const shell = session.shell || this.getDefaultShell();
     const result = await getCodexNativeIoService().exec([shell, ...this.getShellExecArgs(command, shell)], {
@@ -1986,6 +2053,7 @@ export class TerminalService {
       env: this.applyWindowsShellEnvironment({ ...env }),
       writableRoots: this.nativeWritableRoots(session.allowedWriteDirectories),
       timeoutMs, abortSignal, networkAccess: true,
+      policyGrant: session.nativePolicyGrant,
       onOutput: text => this.emitVirtualTerminalChunk(session, text),
     });
     return { output: result.stdout, error: result.stderr || undefined, exitCode: result.exitCode, duration: Date.now() - started };
@@ -2736,6 +2804,8 @@ This README is generated once per session and provides guidance for analyzing te
       throw new Error(`Session ${windowId} not found`);
     }
 
+    await this.revalidateNativePolicyGrant(session);
+
     if (!session.isActive || !session.pty) {
       this.ensureInteractivePty(windowId);
     }
@@ -2959,6 +3029,7 @@ This README is generated once per session and provides guidance for analyzing te
     if (session.executionMode !== 'unrestricted') {
       return undefined;
     }
+    this.assertNativeHostReadScope(session.allowedReadDirectories);
 
     if (session.pty) {
       return session.pty;
@@ -3018,6 +3089,7 @@ This README is generated once per session and provides guidance for analyzing te
           env: bootstrap ? { ...env, ...bootstrap.envOverrides } : env,
           writableRoots: this.nativeWritableRoots(session.allowedWriteDirectories),
           networkAccess: true,
+          policyGrant: session.nativePolicyGrant,
         });
         console.log('⏱️ [TerminalService] pty spawn complete', {
           sessionId: session.sessionId,
@@ -4765,11 +4837,12 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
     return { session, windowId };
   }
 
-  writeToTerminal(windowId: string, data: string): void {
+  async writeToTerminal(windowId: string, data: string): Promise<void> {
     const { session, windowId: resolvedId } = this.resolveActiveTerminalSession(windowId);
     if (!session) {
       throw new Error(`Session ${windowId} not found`);
     }
+    await this.revalidateNativePolicyGrant(session);
     const pty = this.ensurePty(session);
     if (!pty) {
       throw new Error(`Interactive terminal not available for session ${windowId}`);

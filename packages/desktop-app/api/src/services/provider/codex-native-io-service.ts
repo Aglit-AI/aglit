@@ -6,10 +6,15 @@ import path from 'path';
 import { StringDecoder } from 'string_decoder';
 import { PathManager } from '../../utils/path-manager';
 import { resolveCodexNativeCommand } from './codex-native-command';
+import { isNativeUnrestrictedProfileGrant, type NativeIoPolicyGrant } from './native-io-policy';
 
 export interface NativeExecOptions {
   cwd: string;
+  /** Opaque in-memory receipt issued only from backend-resolved profile authorization. */
+  policyGrant?: NativeIoPolicyGrant;
   env?: NodeJS.ProcessEnv;
+  /** Backend-supplied stdin bytes, sent through the native process receipt. */
+  stdin?: Buffer;
   writableRoots?: string[];
   timeoutMs?: number;
   outputBytesCap?: number;
@@ -38,9 +43,10 @@ export interface NativeIoBackend {
   removeFile(file: string): Promise<void>;
   copyFile(source: string, destination: string): Promise<void>;
   createDirectory(directory: string): Promise<void>;
-  executePatch(patch: string, cwd: string, writableRoots: string[]): Promise<NativeExecResult>;
+  executePatch(patch: string, cwd: string, writableRoots: string[], policyGrant?: NativeIoPolicyGrant): Promise<NativeExecResult>;
   execRipgrep(args: string[], options: NativeExecOptions): Promise<NativeExecResult>;
   stop(): void;
+  shutdown(): Promise<void>;
 }
 type Pending = { method: string; resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type Output = { stdout: StringDecoder; stderr: StringDecoder; capReached: boolean; deliveryFailed: boolean; callback: NonNullable<NativeExecOptions['onOutput']> };
@@ -59,8 +65,11 @@ export class CodexNativeIoService implements NativeIoBackend {
   private active = 0;
   private idle?: NodeJS.Timeout;
   private nativeCommand?: string;
+  private applyPatchAlias?: string;
+  private closing = false;
 
   private async start(): Promise<void> {
+    if (this.closing) throw new Error('Native I/O backend is shutting down');
     if (this.idle) clearTimeout(this.idle);
     if (this.startup) return this.startup;
     this.startup = this.launch();
@@ -146,11 +155,23 @@ export class CodexNativeIoService implements NativeIoBackend {
     for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(error); }
     this.pending.clear(); this.stop();
   }
+  async shutdown(): Promise<void> {
+    this.closing = true;
+    try {
+      if (this.startup) await this.startup.catch(() => {});
+      const handles = [...this.outputs.keys()];
+      await Promise.allSettled(handles.map(processId => this.request('command/exec/terminate', { processId }, 3000)));
+      const deadline = Date.now() + 2000;
+      while ([...this.pending.values()].some(pending => pending.method === 'command/exec') && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+    } finally { this.stop(); }
+  }
   stop(): void {
     const child = this.child; this.child = undefined; this.startup = undefined;
     for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(Object.assign(new Error('Native I/O runtime stopped'), { indeterminate: true })); }
     this.pending.clear();
-    this.buffer = ''; this.wireDecoder = new StringDecoder('utf8'); this.nativeCommand = undefined;
+    this.buffer = ''; this.wireDecoder = new StringDecoder('utf8'); this.nativeCommand = undefined; this.applyPatchAlias = undefined;
     if (this.idle) clearTimeout(this.idle);
     if (child && !child.killed) {
       if (process.platform !== 'win32' && child.pid) { try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill(); } }
@@ -163,8 +184,12 @@ export class CodexNativeIoService implements NativeIoBackend {
     this.active--;
     if (this.active === 0) { this.idle = setTimeout(() => this.stop(), 30000); this.idle.unref(); }
   }
-  private policy(options: NativeExecOptions): object {
+  private policy(options: NativeExecOptions, command: string[]): object {
     if (!path.isAbsolute(options.cwd)) throw new Error('Native execution requires an absolute authorized cwd');
+    if (options.policyGrant !== undefined) {
+      if (!isNativeUnrestrictedProfileGrant(options.policyGrant, (command.length === 3 && command[0] === this.nativeCommand && command[1] === '--codex-run-as-apply-patch') || (command.length === 1 && command[0] === this.applyPatchAlias))) throw new Error('Invalid native execution policy receipt');
+      return { type: 'dangerFullAccess' };
+    }
     const roots = options.writableRoots || [];
     if (roots.some(root => !path.isAbsolute(root))) throw new Error('Native writable roots must be absolute');
     if (options.externalSandbox) return { type: 'externalSandbox', networkAccess: options.networkAccess ? 'enabled' : 'restricted' };
@@ -172,7 +197,7 @@ export class CodexNativeIoService implements NativeIoBackend {
       excludeSlashTmp: true, excludeTmpdirEnvVar: true } : { type: 'readOnly', networkAccess: options.networkAccess === true };
   }
   private async run(command: string[], options: NativeExecOptions, processId: string, tty?: { cols: number; rows: number }, onDispatch?: () => void): Promise<NativeExecResult> {
-    const policy = this.policy(options);
+    let policy = this.policy(options, command);
     if (!command.length || command.some(arg => typeof arg !== 'string' || arg.includes('\0'))) throw new Error('Invalid native command argv');
     if (options.abortSignal?.aborted) throw new Error('Command aborted');
     this.active++;
@@ -180,6 +205,8 @@ export class CodexNativeIoService implements NativeIoBackend {
     let stdout = ''; let stderr = '';
     try {
       await this.start();
+      if (this.closing) throw new Error('Native I/O backend is shutting down');
+      policy = this.policy(options, command);
       if (options.abortSignal?.aborted) throw new Error('Command aborted');
       this.outputs.set(processId, { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8'), capReached: false, deliveryFailed: false, callback: (text, stream) => { if (!tty) { if (stream === 'stdout') stdout += text; else stderr += text; } options.onOutput?.(text, stream); } });
       abort = () => { void this.request('command/exec/terminate', { processId }).catch(() => {}); };
@@ -191,16 +218,20 @@ export class CodexNativeIoService implements NativeIoBackend {
       env.CODEX_HOME = this.home!;
       const response = this.request('command/exec', {
         command, cwd: options.cwd, env, processId, sandboxPolicy: policy,
+        ...(options.stdin ? { streamStdin: true } : {}),
         ...(tty ? { tty: true, size: tty, disableTimeout: true, disableOutputCap: true }
           : { timeoutMs: options.timeoutMs ?? 120000, outputBytesCap: options.outputBytesCap ?? 10 * 1024 * 1024,
             streamStdoutStderr: true }),
       }, tty ? 2147483647 : (options.timeoutMs ?? 120000) + 15000);
+      response.catch(() => {});
       onDispatch?.();
+      if (options.stdin) await this.request('command/exec/write', { processId, deltaBase64: options.stdin.toString('base64'), closeStdin: true });
       const result = await response;
       const output = this.outputs.get(processId);
       if (output) for (const stream of ['stdout', 'stderr'] as const) { const tail = output[stream].end(); if (tail) this.deliver(output, tail, stream); }
       return { exitCode: result.exitCode, stdout: result.stdout || stdout, stderr: result.stderr || stderr, outputTruncated: output?.capReached === true, outputDeliveryFailed: output?.deliveryFailed === true };
     } catch (error) {
+      if (options.stdin) Object.assign(error as object, { indeterminate: true });
       if ((error as Error & { indeterminate?: boolean }).indeterminate && this.child) {
         try { await this.request('command/exec/terminate', { processId }, 3000); } catch { this.stop(); }
       }
@@ -255,7 +286,7 @@ export class CodexNativeIoService implements NativeIoBackend {
   }
   private async fileRequest(method: string, params: object): Promise<any> {
     this.active++;
-    try { await this.start(); return await this.request(method, params); } finally { this.release(); }
+    try { await this.start(); if (this.closing) throw new Error('Native I/O backend is shutting down'); return await this.request(method, params); } finally { this.release(); }
   }
   async readFile(file: string): Promise<Buffer> {
     if (!path.isAbsolute(file)) throw new Error('Native file path must be absolute');
@@ -289,11 +320,19 @@ export class CodexNativeIoService implements NativeIoBackend {
       return await this.exec([executable, ...args], options);
     } finally { this.release(); }
   }
-  async executePatch(patch: string, cwd: string, writableRoots: string[]): Promise<NativeExecResult> {
+  async executePatch(patch: string, cwd: string, writableRoots: string[], policyGrant?: NativeIoPolicyGrant): Promise<NativeExecResult> {
     this.active++;
     try {
       await this.start();
-      return await this.exec([this.nativeCommand!, '--codex-run-as-apply-patch', patch], { cwd, writableRoots });
+      if (!this.applyPatchAlias) {
+        const alias = path.join(this.home!, process.platform === 'win32' ? 'apply_patch.exe' : 'apply_patch');
+        if (process.platform === 'win32') fs.linkSync(this.nativeCommand!, alias);
+        else fs.symlinkSync(this.nativeCommand!, alias);
+        this.applyPatchAlias = alias;
+      }
+      const aliasStat = fs.statSync(this.applyPatchAlias); const nativeStat = fs.statSync(this.nativeCommand!);
+      if (aliasStat.dev !== nativeStat.dev || aliasStat.ino !== nativeStat.ino) throw new Error('Native apply-patch alias was replaced');
+      return await this.exec([this.applyPatchAlias!], { cwd, writableRoots, policyGrant, stdin: Buffer.from(patch) });
     } finally { this.release(); }
   }
 
@@ -301,4 +340,13 @@ export class CodexNativeIoService implements NativeIoBackend {
 let singleton: NativeIoBackend | undefined;
 // Selection is backend-owned. No request, tool argument or stream receipt can replace it.
 const createNativeIoBackend = (): NativeIoBackend => new CodexNativeIoService();
-export const getCodexNativeIoService = (): NativeIoBackend => singleton ??= createNativeIoBackend();
+let exitCleanupRegistered = false;
+export const getCodexNativeIoService = (): NativeIoBackend => {
+  if (!exitCleanupRegistered) { exitCleanupRegistered = true; process.once('exit', () => singleton?.stop()); }
+  return singleton ??= createNativeIoBackend();
+};
+export async function shutdownNativeIoBackend(): Promise<void> {
+  const current = singleton;
+  if (!current) return;
+  try { await current.shutdown(); } finally { if (singleton === current) singleton = undefined; }
+}

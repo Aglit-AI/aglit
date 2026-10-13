@@ -1,0 +1,37 @@
+/** Private backend policy receipts. A JSON tool input or persisted ID cannot mint
+ * one: only backend code after canonical profile authorization calls this issuer. */
+const grantBrand = Symbol('native-io-policy');
+export type NativeIoPolicyGrant = Readonly<{ [grantBrand]: true }>;
+const issuedGrants = new WeakMap<object, { purpose: 'terminal' | 'patch'; expiresAt: number }>();
+
+export function issueNativeUnrestrictedProfileGrant(profile: {
+  executionMode?: string;
+  allowedReadDirectories?: string[];
+  allowedWriteDirectories?: string[];
+  allowedCommands?: string[];
+}): NativeIoPolicyGrant {
+  if (profile.executionMode !== 'unrestricted' || !profile.allowedReadDirectories?.includes('*') ||
+      !profile.allowedWriteDirectories?.includes('*') || !profile.allowedCommands?.includes('*')) {
+    throw new Error('Native unrestricted execution requires an explicit backend profile grant');
+  }
+  const grant = Object.freeze({ [grantBrand]: true as const });
+  issuedGrants.set(grant, { purpose: 'terminal', expiresAt: Date.now() + 60000 });
+  return grant;
+}
+export function issueNativeUnrestrictedPatchGrant(profile: {
+  allowedReadDirectories?: string[];
+  allowedWriteDirectories?: string[];
+}): NativeIoPolicyGrant {
+  if (!profile.allowedReadDirectories?.includes('*') || !profile.allowedWriteDirectories?.includes('*')) {
+    throw new Error('Native unrestricted patching requires an explicit backend file profile grant');
+  }
+  const grant = Object.freeze({ [grantBrand]: true as const });
+  issuedGrants.set(grant, { purpose: 'patch', expiresAt: Date.now() + 60000 });
+  return grant;
+}
+export function isNativeUnrestrictedProfileGrant(grant: unknown, patchOnlyCommand = false): grant is NativeIoPolicyGrant {
+  if (typeof grant !== 'object' || grant === null) return false;
+  const receipt = issuedGrants.get(grant);
+  if (!receipt || receipt.expiresAt <= Date.now()) return false;
+  return receipt.purpose === 'terminal' || (receipt.purpose === 'patch' && patchOnlyCommand);
+}

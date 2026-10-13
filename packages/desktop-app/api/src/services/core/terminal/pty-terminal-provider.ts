@@ -88,7 +88,7 @@ export class PtyTerminalProvider implements ITerminalProvider {
       }
 
       // Write to terminal
-      this.terminalService.writeToTerminal(session.windowId, text);
+      await this.terminalService.writeToTerminal(session.windowId, text);
 
       return { success: true, typedText: text };
     } catch (error) {
