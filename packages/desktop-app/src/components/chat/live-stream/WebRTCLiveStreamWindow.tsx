@@ -28,6 +28,8 @@ import {
 import { PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { WebRTCLiveStreamPlayer } from './WebRTCLiveStreamPlayer';
 import { WebRtcLiveStreamHeaderControls } from './WebRtcLiveStreamHeaderControls';
+import { DesktopWebAuthnPanel } from './DesktopWebAuthnPanel';
+import { useDesktopWebAuthnViewer } from './useDesktopWebAuthnViewer';
 import {
   PREVIEW_HEIGHT_BORDERLESS,
   PREVIEW_HEIGHT_SIDE,
@@ -266,6 +268,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const selectedPeripheral = Boolean(
     registeredDeviceId && assignedDevices.selected?.kind !== 'laptop'
   );
+  const desktopWebAuthn = useDesktopWebAuthnViewer(JSON.stringify([
+    mediaScopeKey, webrtcStreamId, agentId, streamType, selectedPeripheral,
+  ]));
   useEffect(() => {
     setStreamRotationEnabled(false);
   }, [streamId, registeredDeviceId]);
@@ -797,6 +802,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     desktopDisplayId,
     speakerAudioEnabled: selectedPeripheral ? false : speakerAudioEnabled,
     viewerMicrophoneEnabled: selectedPeripheral ? false : viewerMicrophoneEnabled,
+    webAuthnEnabled: streamType === 'desktop' && !registeredDeviceId && desktopWebAuthn.enabled,
+    attachWebAuthnPeer: desktopWebAuthn.attachPeer,
     restartNonce,
     remoteRuntimeAuthReady,
     sessionId: webRtcSignalingSessionId,
@@ -1314,6 +1321,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
           selectedPeripheral ? undefined : () => setViewerMicrophoneEnabled(value => !value)
         }
         onToggleSpeaker={selectedPeripheral ? undefined : handleToggleSpeakerAudio}
+        onOpenPasskeys={streamType === 'desktop' && !registeredDeviceId ? desktopWebAuthn.openPanel : undefined}
+        passkeysEnabled={desktopWebAuthn.enabled}
         onToggleFramesVisible={
           canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined
         }
@@ -1398,6 +1407,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         showControls={showControls}
         stream={selectedMediaEvent}
         floatingRightContent={floatingRightContent}
+        webAuthnPanel={streamType === 'desktop' && !registeredDeviceId ? <DesktopWebAuthnPanel controls={desktopWebAuthn} /> : undefined}
         onBack={onBack}
         className={className}
         borderless={borderless}

@@ -13,6 +13,7 @@ import {
   History,
   Home,
   Keyboard,
+  KeyRound,
   Maximize,
   MessageCircle,
   Mic,
@@ -59,6 +60,8 @@ type WebRtcLiveStreamHeaderControlsProps = {
   onToggleFramesVisible?: () => void;
   onToggleMicrophone?: () => void;
   onToggleSpeaker?: () => void;
+  onOpenPasskeys?: () => void;
+  passkeysEnabled?: boolean;
   pendingModifier: string | null;
   pendingModifierLabel: string | null;
   panelPlacement?: 'header' | 'dock-left';
@@ -108,6 +111,8 @@ export function WebRtcLiveStreamHeaderControls({
   onToggleFramesVisible,
   onToggleMicrophone,
   onToggleSpeaker,
+  onOpenPasskeys,
+  passkeysEnabled = false,
   pendingModifier,
   pendingModifierLabel,
   panelPlacement = 'header',
@@ -321,6 +326,7 @@ export function WebRtcLiveStreamHeaderControls({
     !onToggleFullscreen &&
     !onToggleMicrophone &&
     !onToggleSpeaker &&
+    !onOpenPasskeys &&
     !onCaptureScreenshot &&
     !(deviceHardwareButtons && deviceHardwareButtons.length > 0)
   ) {
@@ -563,6 +569,21 @@ export function WebRtcLiveStreamHeaderControls({
         aria-label={button.label}
       >
         {renderActionContent(button.label, icon)}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && onOpenPasskeys) {
+    pushAction(
+      'passkeys',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onOpenPasskeys)}
+        className={actionButtonClass(passkeysEnabled)}
+        title="Use this device’s passkeys"
+        aria-label="Use this device’s passkeys"
+        aria-pressed={passkeysEnabled}
+      >
+        {renderActionContent('Passkeys', <KeyRound className="h-4 w-4" aria-hidden="true" />)}
       </button>
     );
   }
