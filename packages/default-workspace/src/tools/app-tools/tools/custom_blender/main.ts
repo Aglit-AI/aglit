@@ -630,8 +630,8 @@ const viewFile = async (input: NormalizedInput): Promise<BlenderToolOutput['file
     args: {
       action: 'view',
       file_path: input.filePath,
-      ...(input.lineRangeStart !== undefined ? { line_range_start: input.lineRangeStart } : {}),
-      ...(input.lineRangeEnd !== undefined ? { line_range_end: input.lineRangeEnd } : {}),
+      ...(input.lineRangeStart !== undefined ? { start_line: input.lineRangeStart } : {}),
+      ...(input.lineRangeEnd !== undefined ? { end_line: input.lineRangeEnd } : {}),
     },
     reason: 'View Blender file',
   });

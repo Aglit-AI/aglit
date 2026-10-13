@@ -36,6 +36,10 @@ export async function ensureTerminalSessionForFileOps(
   requestedTerminalId?: string
 ): Promise<TerminalResolutionResult> {
   const conversationSessionId = context?.sessionId?.trim();
+  const agentId = context?.agentId?.trim();
+  if (!agentId || !conversationSessionId) {
+    throw new Error('File access requires an authenticated agent and chat execution context.');
+  }
   let sessionId: string | undefined = conversationSessionId;
   let contextTerminalId: string | undefined;
   let resolvedTerminalId: string | undefined;
@@ -54,6 +58,11 @@ export async function ensureTerminalSessionForFileOps(
     contextTerminalId,
     conversationSessionId,
   });
+
+  const existingScope = resolvedTerminalId ? terminalService.getSession(resolvedTerminalId) : undefined;
+  if (existingScope && (existingScope.agentId !== agentId || existingScope.sessionId !== conversationSessionId)) {
+    throw new Error('File permission scope belongs to another agent or chat.');
+  }
 
   if (!resolvedTerminalId) {
     const autoTerminalId = terminalService.generateTerminalId();
@@ -88,8 +97,13 @@ export async function ensureTerminalSessionForFileOps(
     await terminalService.getOrCreateSession(
       resolvedSessionId,
       securityOptions,
-      context?.agentId || 'default'
+      agentId
     );
+  }
+
+  const scope = terminalService.getSession(resolvedTerminalId);
+  if (!scope || scope.agentId !== agentId || scope.sessionId !== conversationSessionId) {
+    throw new Error('File permission scope is not bound to the current authenticated agent and chat.');
   }
 
   return {
@@ -332,13 +346,19 @@ export async function ensureSessionReadLink(params: {
   const fileName = `${safeBase}-${hash}${ext}`;
   const linkPath = path.join(mirrorDir, fileName);
 
-  // A session-owned snapshot avoids symlink/hardlink lifecycle state and uses
-  // the same native filesystem transport as agent file operations.
-  if (fs.existsSync(linkPath) && fs.lstatSync(linkPath).isSymbolicLink()) {
-    await getCodexNativeIoService().removeFile(linkPath);
+  // Copy to a new inode before atomic publication. Historical mirrors may be
+  // hardlinks to the source: copying over them would mutate the source itself.
+  const stagingPath = path.join(mirrorDir, `.snapshot-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  try {
+    await getCodexNativeIoService().copyFile(normalizedSource, stagingPath);
+    assertReadableFile(stagingPath);
+    // Publication is Aglit's managed-asset lifecycle, not an agent file action.
+    // Rename replaces only this deterministic owned mirror; prior evidence stays
+    // intact if native copy or readability verification fails.
+    fs.renameSync(stagingPath, linkPath);
+  } finally {
+    if (fs.existsSync(stagingPath)) await getCodexNativeIoService().removeFile(stagingPath);
   }
-  await getCodexNativeIoService().copyFile(normalizedSource, linkPath);
-  assertReadableFile(linkPath);
   return { sessionReadPath: linkPath, linkType: 'copy' };
 }
 

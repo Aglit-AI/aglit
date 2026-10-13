@@ -25,6 +25,8 @@ export class FilePatchTool {
       throw new Error('Patch requires Begin Patch and End Patch delimiters.');
     }
     const paths = new Map<string, 'add' | 'delete' | 'update' | 'move'>();
+    const moveSources = new Map<string, string>();
+    let updateSource: string | undefined;
     let operations = 0;
     let previousOperation: string | undefined;
     const rewritten = lines.map((line, index) => {
@@ -49,11 +51,13 @@ export class FilePatchTool {
       if (fs.existsSync(absolute) && !fs.statSync(absolute).isFile()) throw new Error('Patch targets must be files.');
       if ((kind === 'add' || kind === 'move') && fs.existsSync(absolute)) throw new Error('Patch destination already exists.');
       if (paths.has(absolute)) throw new Error('Each patch path may be targeted only once.');
+      if (kind === 'move' && updateSource) moveSources.set(absolute, updateSource);
+      if (kind === 'update') updateSource = absolute;
       paths.set(absolute, kind);
       return `*** ${match[1]}: ${absolute}`;
     });
     if (!operations) throw new Error('Patch has no file operations.');
-    return { patch: rewritten.join('\n'), paths, operations };
+    return { patch: rewritten.join('\n'), paths, operations, moveSources };
   }
 
   async execute(terminal: TerminalService, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
@@ -79,10 +83,38 @@ export class FilePatchTool {
       }
       const cwd = terminal.getSession(windowId)?.workingDirectory;
       if (!cwd) throw new Error('Patch permission scope has no working directory.');
-      const writableRoots = [...new Set([...prepared.paths.keys()].map(filePath => path.dirname(filePath)))];
+      const writableRoots = [...new Set([...prepared.paths.keys()].map(filePath => {
+        // Native sandbox grants must name an existing directory; a missing nested
+        // parent cannot authorize creation of that parent on its own.
+        let directory = path.dirname(filePath);
+        while (!fs.existsSync(directory) || !fs.statSync(directory).isDirectory()) {
+          const parent = path.dirname(directory);
+          if (parent === directory) throw new Error('Cannot resolve native patch write root.');
+          directory = parent;
+        }
+        assertPathAllowedForWrite(terminal, windowId, directory);
+        return directory;
+      }))];
       try {
         const result = await io.executePatch(prepared.patch, cwd, writableRoots);
         if (result.exitCode !== 0) throw new Error(result.stderr || result.stdout || 'Native patch failed.');
+        // Codex may produce mixed newlines when replacement lines are LF in a
+        // CRLF file. Preserve Aglit's existing-file newline contract after the
+        // native engine computes the edit (including moved existing files).
+        for (const [filePath, kind] of prepared.paths) {
+          if (kind !== 'update' && kind !== 'move') continue;
+          if (!fs.existsSync(filePath)) continue;
+          const original = before.get(prepared.moveSources.get(filePath) ?? filePath);
+          if (!original) continue;
+          const oldText = original.toString('utf8');
+          const nativeText = (await io.readFile(filePath)).toString('utf8');
+          let restored = oldText.includes('\r\n') ? nativeText.replace(/\r?\n/g, '\r\n') : nativeText;
+          if (!oldText.endsWith('\n')) restored = restored.replace(/\r?\n$/, '');
+          if (restored !== nativeText) {
+            assertPathAllowedForWrite(terminal, windowId, filePath);
+            await io.writeFile(filePath, Buffer.from(restored, 'utf8'));
+          }
+        }
       } catch (error: any) {
         if (error?.indeterminate === true) {
           throw new Error(`Native patch completion is unknown; no retry or rollback was attempted. Inspect these paths and backups before continuing: ${[...backups.entries()].map(([source, backup]) => `${source} -> ${backup}`).join(', ')}`);
