@@ -38,7 +38,12 @@ subprocess arguments. Its prepared replacement uses Security.framework directly
 with private stdin and fixed status output. The shared notarization hook and
 customer packaging now require a Keychain profile and reject password-based
 command/environment fallback. No new unlock or profile operation has run;
-the existing keychain permission question remains pending.
+the existing keychain permission question remains pending. A credential-free
+Security.framework status check found both fixed existing signing keychains
+locked; an already-unlocked signing path is unavailable. The amended native
+unlock helper passed an independent static review for FIFO input, bounded
+supervision, fixed-path custody, closed output and mutable-buffer cleanup. It
+has never been executed or given a credential.
 
 Joe's updated sourceea55 per-user NSIS installation retained its actual zero
 exit code. The registry-derived installed target has the matching customer
@@ -58,7 +63,14 @@ three owned Electron frames with one visible and none minimized. In the correct
 session the candidate's `MainWindowHandle` is nonzero. Installation and native
 window startup pass; rendered content, fresh VM setup, account reuse and browser
 control remain unaccepted. The exact observer task/context/output were removed
-in its finally cleanup. The original
+in its finally cleanup. After the check the exact candidate process tree was
+stopped and independently read back: all four pinned processes are absent,
+candidate-path process count and owned listening-socket count are zero, and
+temporary task/helper counts are zero. The installed candidate and protected
+profile remain. A cleanup helper's original-state cast was made explicit before
+any stop; its later closed CIM exception was consistent with an exiting child.
+The final native identity, installed hashes, profile and original-state checks
+all passed. The original
 production executable hash and original Joe VM identity/running state remain
 unchanged; no remote-access, hypervisor or VM setup operation was performed.
 
