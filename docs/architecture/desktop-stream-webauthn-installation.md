@@ -223,3 +223,23 @@ shared validator; the retry indexes only `packages/desktop-app/shared`. Android
 reviewed (`chmod u+x ffmpeg`) and individually allowed. Android 64 was cancelled
 because its source had the same confirmed Metro indexing defect. These latest
 IDs supersede the earlier mobile candidates; no Store release is yet verified.
+
+### Current release jobs
+
+Only these mobile candidates are current; earlier IDs above are failed or cancelled.
+
+- Android: build `5337fc65-02d4-40a5-bbac-89a65ac2f635`, version code **66**, source
+  `03ca4eea47`. Its previous native compilation failed on React Native activity
+  access; the correction uses the existing keyboard bridge’s React-context API.
+- iPhone: build `ea1c5737-5f39-44c1-a6ed-7c2032ed3f32`, build **379**, source
+  `a1ecb29303`. Three manual Store profiles now cover the already-enabled app
+  capabilities and preserve the existing distribution certificate. Each profile
+  was independently checked before updating only the EAS Store binding.
+- Both are in progress. Installation, contract generation and JavaScript bundling
+  have progressed; final native compilation and release artifact acceptance remain open.
+- Google Play publisher `allen@aglit.ai` requires interactive reauthentication.
+  Its refresh failed and the password prompt was cancelled without credential entry.
+  No replacement account was selected.
+- Canonical iOS upload tooling now derives identity/version/build from the verified
+  IPA and uses that metadata for upload and review, preserving cloud build numbers.
+- Agle notarization is still In Progress; no duplicate submission or activation.
