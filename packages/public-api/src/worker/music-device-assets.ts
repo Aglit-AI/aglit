@@ -27,12 +27,18 @@ export async function musicDeviceAsset(
   const digest = createHash('sha256').update(bytes ?? new Uint8Array()).digest('hex');
   const signature = createHmac('sha256', env.MUSIC_ASSET_STORE_SECRET)
     .update([method, path, timestamp, nonce, digest].join('\n')).digest('hex');
-  return fetch(new URL(path, origin), {
+  const response = await fetch(new URL(path, origin), {
     method,
     headers: { 'Content-Type': 'application/octet-stream', 'X-Music-Time': timestamp,
       'X-Music-Nonce': nonce, 'X-Music-Body-SHA256': digest, 'X-Music-Signature': signature },
     ...(bytes ? { body: bytes } : {}),
-    redirect: 'error',
+    // Workers supports manual/follow only. Never forward signed credentials
+    // to a redirect target or accept a redirect as a successful asset write.
+    redirect: 'manual',
     signal: AbortSignal.timeout(45_000),
   });
+  if (response.status >= 300 && response.status < 400) {
+    throw new Error('Music device asset storage redirected unexpectedly');
+  }
+  return response;
 }
