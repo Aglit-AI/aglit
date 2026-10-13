@@ -20,10 +20,12 @@ export function CustomerLocalSetupPage() {
   const [error, setError] = useState<string | null>(null);
   const [instructions, setInstructions] = useState<{ command: string; instructions: string } | null>(null);
   const [sshUser, setSshUser] = useState('');
+  const [selectedStep, setSelectedStep] = useState<number | null>(null);
   const live = useRef(true);
   const actionBusy = useRef(false);
   const stopBusy = useRef(false);
   const actionCancelled = useRef(false);
+  useEffect(() => setSelectedStep(null), [state?.vm.state]);
 
   async function readState() {
     if (!bridge) throw new Error('Local setup unavailable');
@@ -105,13 +107,34 @@ export function CustomerLocalSetupPage() {
   const busy = Boolean(pending || stopping);
   const editable = state?.configurationAvailable && state.vm.runtime?.state === 'stopped' && !busy;
   const models = draft.primaryProvider ? PROVIDER_MODELS[draft.primaryProvider].map(model => model.id) : [];
+  const currentStep = state?.vm.state === 'enrolled' ? 2 : state?.vm.state === 'setup' ? 1 : 0;
+  const step = selectedStep !== null && selectedStep <= (state?.vm.state === 'enrolled' ? 3 : currentStep)
+    ? selectedStep : currentStep;
+  const steps = ['Create VM', 'Set up VM', 'Accounts & apps', 'Connect anywhere'];
   return (
-    <main className="mx-auto max-w-3xl space-y-6 px-6 py-10 text-neutral-950">
+    <main className="mx-auto min-h-screen max-w-3xl space-y-6 bg-white px-6 py-10 text-neutral-950">
       <header className="space-y-2">
         <h1 className="text-3xl font-semibold">Set up your virtual employee</h1>
         <p className="text-neutral-600">Create an isolated VM on this Mac. No Aglit account is required. Anywhere Access starts off.</p>
       </header>
-      <section className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5" aria-label="VM setup">
+      <nav aria-label="Setup progress">
+        <ol className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {steps.map((label, index) => {
+            const accessible = index <= (state?.vm.state === 'enrolled' ? 3 : currentStep);
+            const complete = index < currentStep;
+            return <li key={label}><button type="button" disabled={!accessible || busy}
+              aria-current={step === index ? 'step' : undefined}
+              onClick={() => setSelectedStep(index)}
+              className={`flex w-full items-center gap-2 rounded-xl border p-3 text-left text-sm transition-colors ${step === index
+                ? 'border-neutral-950 bg-neutral-950 text-white'
+                : 'border-neutral-200 bg-white text-neutral-600 enabled:hover:bg-neutral-50 disabled:opacity-50'}`}>
+              <span aria-hidden="true" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-current text-xs">{complete ? '✓' : index + 1}</span>
+              <span>{label}{index === 3 && <span className="block text-xs opacity-70">Optional</span>}</span>
+            </button></li>;
+          })}
+        </ol>
+      </nav>
+      <section hidden={step === 3} className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5" aria-label="VM setup">
         <h2 className="text-lg font-semibold">Your virtual machine</h2>
         {(!state || state.vm.state === 'new') && <button className={`${button} bg-neutral-950 text-white hover:bg-neutral-800`}
           disabled={!bridge || busy} onClick={() => bridge && void run('Creating VM…', () => bridge.createVm())}>Create VM</button>}
@@ -146,7 +169,7 @@ export function CustomerLocalSetupPage() {
         {(state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error') && <p role="alert">
           {state.vm.runtime?.state === 'stopped' ? 'Setup failed. Choose Activate VM to retry.' : 'Setup failed. Stop the runtime, then activate again to retry.'}</p>}
       </section>
-      <section className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5" aria-label="Optional employee configuration">
+      <section hidden={step !== 2} className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5" aria-label="Optional employee configuration">
         <h2 className="text-lg font-semibold">Model accounts and employee configuration <span className="font-normal text-neutral-500">(optional)</span></h2>
         <p className="text-sm text-neutral-600">Supported local CLI logins are detected on this computer. Select which accounts to copy securely into your owned VM. No credential values are displayed here.</p>
         <button className={button} disabled={!bridge || busy} onClick={() => bridge && void run('Detecting model accounts…', () => bridge.detectAccounts())}>Detect accounts again</button>
@@ -179,7 +202,8 @@ export function CustomerLocalSetupPage() {
         </fieldset>
         {state && !editable && !busy && <p className="text-xs text-neutral-600">Stop the VM runtime before changing configuration.</p>}
       </section>
-      {state?.vm.state === 'enrolled' && <section className="space-y-3 rounded-xl border border-neutral-200 bg-white p-5">
+      {step === 2 && <button className={button} disabled={busy} onClick={() => setSelectedStep(3)}>Continue to optional remote access</button>}
+      {state?.vm.state === 'enrolled' && <section hidden={step !== 3} className="space-y-3 rounded-xl border border-neutral-200 bg-white p-5">
         <h2 className="text-lg font-semibold">Aglit account and remote access <span className="font-normal text-neutral-500">(optional)</span></h2>
         <p className="text-sm text-neutral-600">Local VM setup does not require Aglit sign-in. Sign in to access your other devices. Anywhere Access remains off until you separately enable it for the VM.</p>
         <button className={button} disabled={busy || !bridge} onClick={() => bridge && void run('Opening my devices…', () => bridge.openDevices())}>

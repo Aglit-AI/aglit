@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { API_BASE_URL } from "../config";
+import { detectCustomerDownloadPlatform, type CustomerDownloadPlatform } from "../lib/customerPlatform";
 import {
   customerReleaseUrl,
   readCustomerInstaller,
@@ -14,7 +15,10 @@ type DownloadState =
 export function DownloadPage() {
   const [state, setState] = useState<DownloadState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const [platform, setPlatform] = useState<CustomerDownloadPlatform | null>(null);
+  useEffect(() => setPlatform(detectCustomerDownloadPlatform()), []);
   useEffect(() => {
+    if (platform !== 'mac-arm64') return;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 15000);
     let active = true;
@@ -88,7 +92,7 @@ export function DownloadPage() {
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [attempt]);
+  }, [attempt, platform]);
 
   return (
     <main className="min-h-screen px-6 py-16 text-slate-900 bg-white">
@@ -99,9 +103,27 @@ export function DownloadPage() {
         <h1 className="mt-10 text-4xl font-semibold">Download Aglit</h1>
         <p className="mt-4 text-lg">
           Give your AI employee its own virtual machine. Download without an
-          account, then open Aglit and sign in to create your VM and access your
-          devices. Your employee works inside the VM.
+          account, then follow setup to create your VM and reuse your existing
+          model accounts. Sign in later if you want Anywhere Access or your other devices.
+          Your employee works inside the VM.
         </p>
+        {platform === null && <p className="mt-8" role="status">Checking your operating system…</p>}
+        {platform === 'unsupported' && <section className="mt-10 rounded-xl border border-slate-200 p-6">
+          <h2 className="text-xl font-semibold">Unavailable for this operating system</h2>
+          <p className="mt-3">Aglit VM setup supports Apple silicon Macs using Tart and Windows Pro using Hyper-V. Linux, Intel Macs, and Windows Home are unsupported.</p>
+        </section>}
+        {platform === 'mac-unconfirmed' && <section className="mt-10 rounded-xl border border-slate-200 p-6">
+          <h2 className="text-xl font-semibold">Check your Mac’s chip</h2>
+          <p className="mt-3">Your browser cannot identify your Mac’s chip. Check Apple menu → About This Mac. VM setup requires Apple silicon; Intel Macs are unsupported.</p>
+          <button className="mt-5 rounded bg-black px-5 py-3 text-white" onClick={() => setPlatform('mac-arm64')}>My Mac has Apple silicon</button>
+          <button className="ml-4 mt-5 underline" onClick={() => setPlatform('unsupported')}>My Mac has an Intel chip</button>
+        </section>}
+        {platform === 'windows' && <section className="mt-10 rounded-xl border border-slate-200 p-6">
+          <h2 className="text-xl font-semibold">Windows · Pro required</h2>
+          <p className="mt-3">VM setup uses Hyper-V. Windows Home is unsupported; upgrade to Windows Pro to use this installer. Check your edition in Settings → System → About.</p>
+          <p className="mt-3">The Windows customer installer is not available yet. Your browser cannot verify your Windows edition.</p>
+        </section>}
+        {platform === 'mac-arm64' && <>
         <section
           className="mt-10 rounded-xl border border-slate-200 p-6"
           aria-labelledby="mac-download"
@@ -142,8 +164,9 @@ export function DownloadPage() {
                 </a>
                 <ol className="mt-5 list-decimal space-y-2 pl-5">
                   <li>Open the download and drag Aglit AI to Applications.</li>
-                  <li>Open Aglit AI from Applications and sign in.</li>
-                  <li>Follow setup to create your VM, then open it in Aglit.</li>
+                  <li>Open Aglit AI and follow the setup steps. No sign-in is required.</li>
+                  <li>Create your macOS VM with Tart, then set up apps and model accounts inside it.</li>
+                  <li>Optionally sign in afterward for remote access and your other devices.</li>
                 </ol>
                 <details className="mt-5">
                   <summary>Verify your download</summary>
@@ -165,9 +188,8 @@ export function DownloadPage() {
             </button>
           )}
         </section>
-        <p className="mt-6 text-sm text-slate-600">
-          Windows and Intel Mac installers are not available on this page yet.
-        </p>
+        <p className="mt-6 text-sm text-slate-600">VM setup requires an Apple silicon Mac. Linux and Intel Macs are unsupported. Windows requires Pro and Hyper-V.</p>
+        </>}
       </div>
     </main>
   );

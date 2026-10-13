@@ -1,5 +1,32 @@
 # Shared customer installers and managed VM rollout
 
+### Local-first setup revision — October 12, 2026
+
+The user superseded OAuth-first setup: the desktop must create and bootstrap its
+local VM before Aglit sign-in, then offer optional authenticated Anywhere Access
+and other devices. Native OS ownership and the exact enrolled VM scope local
+operations; these never grant backend membership or remote access. The UI now
+has four steps: Create VM → Set up VM → Accounts & apps → Connect anywhere
+(optional). Local-first main/preload and guest authorization integration is still
+in progress; this UI is not yet accepted in a signed installer.
+
+Platform policy is Apple silicon Mac → Tart, Windows Pro → Hyper-V. Linux,
+Intel Macs and non-Pro Windows are unavailable. Browser hints only choose download
+presentation. Masked Mac architecture requires chip confirmation; browsers cannot
+verify Windows edition. A native read-only OS SKU probe admits only Pro/Pro N/Pro
+for Workstations and rejects failed verification. That probe still needs wiring
+into Windows setup; the customer release manifest/feed remains Mac-only. No
+Windows customer download is advertised as ready.
+
+Actual source2ac / 5.0.84 native launch on the authorized current Mac rendered
+setup successfully after Finder installation, strict signature and Gatekeeper
+checks. It displayed the old sign-in modal; no login/import/VM operation followed.
+Sourcec2's important-usage capacity probe returned 179,849,591,729 bytes versus
+34,600,673,280 immediately free. Its signed/notarized app packaging completed,
+but it predates local-first and neutral-style changes and is not the final
+customer artifact. No new final DMG, public download, E2E recording or merge has
+been accepted.
+
 ### Local native first-launch failure — October 12, 2026
 
 The actual source-692 DMG was opened in Finder and its app copied to /Applications/Aglit AI.app on the explicitly authorized current Mac. The installed bundle ai.aglit.desktop / 5.0.84 passed deep strict signature verification and Gatekeeper Notarized Developer ID admission. Normal native launch then rendered **Aglit couldn't finish loading** before sign-in. Earlier HTTP/asset startup checks did not establish rendered-page acceptance; source-692 must not be published as ready.
@@ -43,11 +70,11 @@ A subsequent bundled-CLI probe enabled both computer_use and plugins, matching C
 
 ## Current customer acceptance status — October 12, 2026
 
-The last signed app artifact is **692e2777a5044f4396c4ba4f5f10cb6d134e1ec0 / 5.0.84**. It fails actual fresh native UI startup, as recorded above, and requires replacement before acceptance. Later review-branch commits are not the archive source. Claude uses the guest Claude Code CLI harness by explicit user decision; other configured providers use guest Codex. Historical 5.0.83 managed acceptance below does not prove this newer customer/OAuth flow.
+The latest signed app candidate is **c2e97635c6d1d234c7828866063a0a993dcef575 / 5.0.84**, but it predates the local-first revision. The last DMG/shared ZIP remains source692 and fails actual fresh native UI startup. Neither is final customer acceptance. Claude uses the guest Claude Code CLI harness by explicit user decision; other configured providers use guest Codex. Historical 5.0.83 managed acceptance below does not prove this newer customer flow.
 
 | Requirement | Current evidence | Status |
 | --- | --- | --- |
-| Signed/notarized Mac app | Source692 passed source/version, hardened signature, Gatekeeper and stapled ticket, but its actual native UI failed | Replacement pending |
+| Signed/notarized Mac app | Sourcec2 signed/notarized app packaging passed; source2ac rendered native setup, but both predate local-first setup | Local-first replacement pending |
 | Final DMG/shared ZIP | Source692 archive checksums/source/version passed; these archives contain the first-render defect | Replacement pending |
 | Original Miki installation/startup | Source692 installed and passed admission, CLI/SDK, setup HTTP/assets and host-route denial checks; original profile restored | Rendered onboarding and full setup unverified |
 | Fresh VM/bootstrap/viewing | Native owner/restore/enrollment/activation implementation compiled; current customer guest install does not provision the native Codex plugin/browser prerequisites; real fresh macOS setup walkthrough missing | Pending; bootstrap dependency open |
