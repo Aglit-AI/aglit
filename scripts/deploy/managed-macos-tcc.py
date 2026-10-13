@@ -477,7 +477,7 @@ def dismiss_stale_permission_dialogs(ignore_pids=None, settle_seconds=2.0, term_
     }
 
 
-def resolve_managed_capture_prompts(include_native_codex=False, native_only=False):
+def resolve_managed_capture_prompts(include_native_codex=False, native_only=False, probe_only=False):
     """Resolve exact verified capture consent windows; never kill UNC."""
     names = [] if native_only else ["Aglit AI"]
     if include_native_codex:
@@ -501,6 +501,7 @@ def resolve_managed_capture_prompts(include_native_codex=False, native_only=Fals
                 end if
             end repeat
             if matchedWindow is missing value then return resolvedCount as text
+            if __PROBE_ONLY__ then return "1"
             if not (exists button "Allow" of matchedWindow) then error "Matching managed capture consent has no Allow button"
             click button "Allow" of matchedWindow
             set resolvedCount to resolvedCount + 1
@@ -509,12 +510,12 @@ def resolve_managed_capture_prompts(include_native_codex=False, native_only=Fals
         error "Managed capture consent did not settle after bounded cleanup"
         return resolvedCount as text
     end tell
-end tell'''.replace("__MANAGED_CAPTURE_PROMPTS__", predicate)
+end tell'''.replace("__MANAGED_CAPTURE_PROMPTS__", predicate).replace("__PROBE_ONLY__", "true" if probe_only else "false")
     result = subprocess.run(["/usr/bin/osascript", "-e", script],
                             capture_output=True, text=True, timeout=20)
     if result.returncode:
         raise RuntimeError("managed capture consent resolution failed: " + result.stderr.strip())
-    return {"allowedCaptureDialogs": int(result.stdout.strip())}
+    return {"pendingCaptureDialogs" if probe_only else "allowedCaptureDialogs": int(result.stdout.strip())}
 
 
 def verify_permissions(tcc_db, grants):
@@ -580,6 +581,21 @@ print(str(target))
     return result.stdout.decode().strip()
 
 
+def verify_native_capture_consent_identity(tcc_db):
+    # The prompt belongs to this helper, not its much larger parent app. The
+    # complete parent signature and both clients remain a bootstrap requirement.
+    relative = "Contents/Resources/cua_node/lib/node_modules/@oai/sky/Codex Computer Use.app"
+    candidates = (Path.home() / ".codex/computer-use/Codex Computer Use.app",
+                  Path("/Applications/ChatGPT.app") / relative,
+                  Path("/Applications/Codex.app") / relative)
+    helper = next((p for p in candidates if p.is_dir()), None)
+    if helper is None:
+        raise RuntimeError("Native Codex capture helper is missing")
+    run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(helper)], timeout=15)
+    _, requirement = signing_details(helper, "com.openai.sky.CUAService", "2DC432GLL2")
+    verify_permissions(tcc_db, [("kTCCServiceScreenCapture", "com.openai.sky.CUAService", requirement)])
+
+
 def watch_native_capture_prompts(tcc_db, max_wait_seconds):
     """Watch only for the duration of an already-authorized native request."""
     class WatchStopped(Exception):
@@ -593,12 +609,15 @@ def watch_native_capture_prompts(tcc_db, max_wait_seconds):
     signal.setitimer(signal.ITIMER_REAL, max_wait_seconds)
     status = {"success": False, "mode": "watch-native-capture-prompts", "allowedCaptureDialogs": 0}
     try:
-        grants = native_codex_grants(required=True)
-        verify_permissions(tcc_db, [g for g in grants if g[0] == "kTCCServiceScreenCapture"])
         status["success"] = True
         while True:
-            result = resolve_managed_capture_prompts(include_native_codex=True, native_only=True)
-            status["allowedCaptureDialogs"] += result["allowedCaptureDialogs"]
+            # Ordinary video frames should never repeatedly hash the app bundle.
+            # Probe without input, then verify before re-finding the exact dialog.
+            pending = resolve_managed_capture_prompts(include_native_codex=True, native_only=True, probe_only=True)
+            if pending["pendingCaptureDialogs"]:
+                verify_native_capture_consent_identity(tcc_db)
+                result = resolve_managed_capture_prompts(include_native_codex=True, native_only=True)
+                status["allowedCaptureDialogs"] += result["allowedCaptureDialogs"]
             time.sleep(0.5)
     except WatchStopped as exc:
         status["status"] = str(exc)
