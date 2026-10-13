@@ -168,6 +168,10 @@ export class DesktopWebAuthnBridge {
   }
 
   private async start(): Promise<void> {
+    // An idle bridge can reopen after an update. Derive identity afresh rather
+    // than retaining managed metadata that may have been removed or replaced.
+    this.extensionId = DEVELOPMENT_EXTENSION_ID;
+    this.expectedVersion = '1.2.67';
     const root = path.join(this.userDataPath, 'deploy', 'chrome-extension-managed');
     const metadataPath = path.join(root, 'metadata.json');
     let metadataExists = true;
