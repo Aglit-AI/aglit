@@ -541,6 +541,9 @@ export class RemoteAccessService extends EventEmitter {
   private userRemoteAccessRegistrationAt: number | null = null;
   private userRemoteAccessRegistrationRetryAt: number | null = null;
   private userRemoteAccessRegistrationFailureCount = 0;
+  // Successful registration receipts only: access decisions remain on each request.
+  // Registrations expire after seven days; hourly renewal leaves ample recovery margin.
+  private readonly sharedAgentRegistrations = new Map<string, { signature: string; registeredAt: number }>();
   private userRemoteAccessMonitorRunning = false;
   private userRemoteAccessFailureCount = 0;
   private userRemoteAccessPendingReachabilityVerification = false;
@@ -4673,6 +4676,10 @@ export class RemoteAccessService extends EventEmitter {
         status: string;
       }>('subdomains/register-chat', registrationPayload);
 
+      this.sharedAgentRegistrations.set(agentId, {
+        signature: JSON.stringify([appRSAKeypair.publicKey, tunnelUrl, this.getRemoteAccessServerPort()]),
+        registeredAt: Date.now(),
+      });
       // Logging handled by caller (monitorAgentTunnel)
 
       return {
@@ -4699,6 +4706,7 @@ export class RemoteAccessService extends EventEmitter {
     _appRSAKeypair: RSAKeypairType,
     subdomainHash: string
   ): Promise<RegistrationResult> {
+    this.sharedAgentRegistrations.delete(agentId);
     try {
       const domain = this.buildStableDomain(subdomainHash);
       this.log(`🔐 [RSA] Unregistering agent ${agentId} from subdomain: ${domain}`);
@@ -5485,12 +5493,18 @@ export class RemoteAccessService extends EventEmitter {
         !this.requiresDedicatedAgentTunnel(mapping)
     );
 
-    if (relevantMappings.length === 0) {
-      return;
+    const relevantIds = new Set(relevantMappings.map(mapping => mapping.agentId));
+    for (const agentId of this.sharedAgentRegistrations.keys()) {
+      if (!relevantIds.has(agentId)) this.sharedAgentRegistrations.delete(agentId);
     }
+    if (relevantMappings.length === 0) return;
 
     const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
+    const signature = JSON.stringify([appRSAKeypair.publicKey, sharedTunnelUrl, this.getRemoteAccessServerPort()]);
     for (const mapping of relevantMappings) {
+      const receipt = this.sharedAgentRegistrations.get(mapping.agentId);
+      if (mapping.isActive && receipt?.signature === signature &&
+          Date.now() - receipt.registeredAt < 60 * 60 * 1000) continue;
       try {
         const registrationResult = await this.registerAgentWithCloudflare(
           mapping.agentId,
@@ -7467,6 +7481,9 @@ export class RemoteAccessService extends EventEmitter {
       }
       if (!tunnelHealthCheckFailed) {
         await this.reconcileSharedTunnelMappings(tunnelUrl);
+      } else {
+        // The next healthy monitor republishes immediately after recovery.
+        this.sharedAgentRegistrations.clear();
       }
     } catch (error) {
       console.error('❌ [UserRemoteAccess] Heartbeat error:', error);

@@ -1,0 +1,63 @@
+openapi: 3.1.0
+info:
+  title: Private device telemetry state
+  version: 1.0.0
+  description: Internal Worker binding only. The public signature and ownership boundaries authorize callers before dispatch. Device IDs never grant access.
+paths:
+  /telemetry/read:
+    post:
+      operationId: readDeviceTelemetrySamples
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [deviceIds]
+              properties:
+                deviceIds:
+                  type: array
+                  maxItems: 50
+                  uniqueItems: true
+                  items: {type: string, minLength: 1, maxLength: 256}
+      responses:
+        '200':
+          description: Latest samples for the already authorized device IDs; missing samples are omitted.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [samples]
+                properties:
+                  samples:
+                    type: array
+                    items: {$ref: '#/components/schemas/Sample'}
+        '400': {description: Invalid or unknown inputs}
+  /telemetry/sample:
+    put:
+      operationId: recordSignedDeviceTelemetrySample
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Sample'}
+      responses:
+        '204': {description: Sample accepted; older or duplicate signed times are no-ops.}
+        '400': {description: Invalid or unknown inputs}
+components:
+  schemas:
+    Sample:
+      type: object
+      additionalProperties: false
+      required: [deviceId, platform, specs, lastSeen]
+      properties:
+        deviceId: {type: string, minLength: 1, maxLength: 256}
+        platform: {type: string, enum: [mac, win, linux]}
+        specs:
+          $ref: './public-api.openapi.yaml#/components/schemas/PublicApiDeviceSpecs'
+        lastSeen:
+          type: string
+          format: date-time
+          description: Exact timestamp covered by the verified device signature, never the receipt time.

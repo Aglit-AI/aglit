@@ -11,7 +11,8 @@ import { acceptedTeamNotificationRecipient } from './team-notification-recipient
 import { buildFcmData } from './fcm-notification-data';
 import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
-import { loadDeviceTelemetry, mergeDeviceTelemetry } from './device-telemetry';
+import { mergeDeviceTelemetry } from './device-telemetry';
+import { loadCurrentDeviceTelemetries } from './device-telemetry-store';
 import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './remote-access/managed-device-viewer-access';
 import {
   isFixedReviewLoginCode,
@@ -150,6 +151,7 @@ type Variables = {
 };
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
+  REALTIME_SESSION_STATE?: DurableObjectNamespace;
   USER_CHAT_STARS?: DurableObjectNamespace;
   USER_OPENED_CHATS?: KVNamespace;
   TEAM_ACCESS_STATE?: DurableObjectNamespace;
@@ -6924,20 +6926,25 @@ app.get('/me/devices', requireAuth, async c => {
       return [];
     });
     const managedDevices = await listManagedRegistryDevicesForUser(c.env, acting.subject);
-    const managedLiveRowsList = await Promise.all(
-      managedDevices.map(async device => {
-        const [live, telemetry] = await Promise.all([
-          loadGlobalRemoteDeviceByDeviceId(c.env, device.deviceId),
-          loadDeviceTelemetry(c.env.SCOPED_REMOTE_DEVICES, device.deviceId),
-        ]).catch(error => {
+    const [telemetry, liveDevices] = await Promise.all([
+      loadCurrentDeviceTelemetries(c.env, managedDevices.map(device => device.deviceId)).catch(error => {
+        console.warn('[UserManagement] Managed-device telemetry unavailable', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return new Map();
+      }),
+      Promise.all(managedDevices.map(device =>
+        loadGlobalRemoteDeviceByDeviceId(c.env, device.deviceId).catch(error => {
           console.warn('[UserManagement] Live managed-device KV lookup unavailable', {
             deviceId: device.deviceId,
             error: error instanceof Error ? error.message : String(error),
           });
-          return [null, null] as const;
-        });
-        return [device.deviceId, mergeDeviceTelemetry(device, [live, telemetry])] as const;
-      })
+          return null;
+        })
+      )),
+    ]);
+    const managedLiveRowsList = managedDevices.map((device, index) =>
+      [device.deviceId, mergeDeviceTelemetry(device, [liveDevices[index], telemetry.get(device.deviceId)])] as const
     );
     const managedLiveRows = new Map(
       managedLiveRowsList.flatMap(([deviceId, live]) =>

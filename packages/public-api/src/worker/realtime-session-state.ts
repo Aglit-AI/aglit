@@ -1,4 +1,5 @@
-import type { DurableObjectNamespace, DurableObjectState } from '@cloudflare/workers-types';
+import type { DurableObjectNamespace, DurableObjectState, KVNamespace } from '@cloudflare/workers-types';
+import { handleDeviceTelemetryState } from './device-telemetry-state';
 import type { CloudflareRealtimeSessionRecord } from './cloudflare-realtime-sfu';
 import { mergeCloudflareRealtimeDataChannels } from './remote-access/realtime-datachannel-ids';
 
@@ -22,7 +23,7 @@ export type RealtimeSessionStateEnv = {
 
 /** Private binding only; public authentication and scope checks remain in the worker. */
 export class RealtimeSessionState {
-  constructor(private readonly ctx: DurableObjectState) {}
+  constructor(private readonly ctx: DurableObjectState, private readonly env: { SCOPED_REMOTE_DEVICES?: KVNamespace } = {}) {}
 
   async fetch(request: Request): Promise<Response> {
     // Serialize read/modify/write across awaits, including close versus an in-flight allocation.
@@ -30,6 +31,11 @@ export class RealtimeSessionState {
   }
 
   private async handleRequest(request: Request): Promise<Response> {
+    // Owner-partitioned telemetry objects use a separate name prefix and SQL
+    // table; existing session objects and their lifecycle remain unchanged.
+    if (new URL(request.url).pathname.startsWith('/telemetry/')) {
+      return handleDeviceTelemetryState(this.ctx, this.env, request);
+    }
     if (request.method === 'GET') {
       const state = await this.ctx.storage.get<SessionState>(STATE_KEY);
       return Response.json({
