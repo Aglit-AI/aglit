@@ -42,6 +42,7 @@ export interface CustomerLocalSetupState {
     phase?: string;
     downloadedBytes?: number;
     renewalRequired?: boolean;
+    guidedSteps?: readonly string[];
     runtime?: { state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; error?: string };
     configuration?: {
       state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error';

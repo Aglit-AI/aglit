@@ -37,6 +37,7 @@ export function mountCustomerSetup(deps: {
   status(): LocalMacGuestStatus;
   startGuest(options: LocalMacGuestOptions): Promise<unknown>;
   stopGuest(): Promise<unknown>;
+  focusGuestWindow?(): Promise<boolean>;
 }) {
   if (process.platform === 'win32') return mountCustomerWindowsFirstPartySetup(deps);
   const entry = new URL('/setup/local-employee', deps.origin).href;
@@ -45,6 +46,7 @@ export function mountCustomerSetup(deps: {
   let vmOperationPending = false;
   let detectedAccounts: CustomerAccountDetection[] = [];
   const active = new Set<AbortController>();
+  const nativeGuidance = new Map<string, readonly string[]>();
   const assertRuntime = () => {
     if (closed || !isCustomerHostRuntime()) throw new Error('Packaged customer setup required');
   };
@@ -88,6 +90,11 @@ export function mountCustomerSetup(deps: {
             buttons: ['Cancel', 'Install apps'], defaultId: 0, cancelId: 0, noLink: true });
           await assertLive(); if (decision.response !== 1 || signal.aborted) throw new Error('App setup cancelled');
         } });
+      await assertLive();
+      if (signal.aborted) throw new Error('Native setup cancelled');
+      if (native.guidedSteps.length > 10 || native.guidedSteps.some(step => typeof step !== 'string' || !step.trim() || step.length > 1000))
+        throw new Error('Native setup guidance unavailable');
+      nativeGuidance.set(enrollment.options.vmId, Object.freeze([...native.guidedSteps]));
       if (!setup?.primaryProvider || !setup.model) return {
         close: async () => {}, configuration: Promise.resolve({ readiness: 'installed' as const }),
       };
@@ -143,7 +150,9 @@ export function mountCustomerSetup(deps: {
     };
     if (fields.action === 'state') {
       const draft = await configuration.read();
-      const vm = { ...await custody.current(), runtime: deps.status() };
+      const current = await custody.current();
+      const vm = { ...current, runtime: deps.status(),
+        ...(current.vmId && nativeGuidance.has(current.vmId) ? { guidedSteps: nativeGuidance.get(current.vmId) } : {}) };
       const platform = await inspectCustomerHostPlatform();
       await assertOwner();
       return { localSetupAvailable: true, configurationAvailable: true, detectedAccounts, draft, vm, platform };
@@ -170,6 +179,18 @@ export function mountCustomerSetup(deps: {
     }
     if (fields.action === 'vm-instructions') return custody.setupInstructions();
     if (fields.action === 'open-vm-setup') {
+      if (configurationSaving || vmOperationPending)
+        throw new Error('Finish the current VM operation before opening its window');
+      if (deps.status().state !== 'stopped') {
+        const current = await custody.current();
+        const runtime = deps.status();
+        await assertOwner();
+        if (!current.vmId || current.state !== 'enrolled' || runtime.vmId !== current.vmId ||
+            !deps.focusGuestWindow || !(await deps.focusGuestWindow()))
+          throw new Error('Active mini computer window unavailable; stop setup and try again');
+        await assertOwner();
+        return { vmId: current.vmId };
+      }
       if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
         throw new Error('Finish the current VM operation before opening its setup window');
       vmOperationPending = true;
@@ -208,6 +229,7 @@ export function mountCustomerSetup(deps: {
     closed = true;
     for (const controller of active) controller.abort();
     active.clear();
+    nativeGuidance.clear();
     custody.dispose();
     ipcMain.removeHandler('customer-first-party-setup');
   };
