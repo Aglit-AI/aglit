@@ -37,3 +37,27 @@ export function getCustomerSetupBridge(): CustomerSetupBridge | null {
     typeof bridge.saveConfiguration === 'function' &&
     typeof bridge.connectProvider === 'function' ? bridge : null;
 }
+
+
+import type { CustomerLocalDraft, CustomerLocalSetupState } from '../../../shared/customer-local-setup-contract';
+export type { CustomerLocalDraft, CustomerLocalSetupState, CustomerLocalDetection, CustomerLocalProvider } from '../../../shared/customer-local-setup-contract';
+
+export type CustomerLocalSetupBridge = {
+  getState(): Promise<CustomerLocalSetupState>;
+  detectAccounts(): Promise<unknown>;
+  saveConfiguration(input: CustomerLocalDraft): Promise<unknown>;
+  createVm(): Promise<unknown>;
+  openVmSetup(): Promise<{ vmId: string }>;
+  getVmInstructions(): Promise<{ publicKey: string; command: string; instructions: string }>;
+  enrollVm(input: { sshUser: string }): Promise<unknown>;
+  activateVm(): Promise<unknown>;
+  stopVm(): Promise<unknown>;
+  openDevices(): Promise<unknown>;
+};
+
+export function getCustomerLocalSetupBridge(): CustomerLocalSetupBridge | null {
+  const bridge = (window as unknown as { electronAPI?: { customerSetup?: CustomerLocalSetupBridge } }).electronAPI?.customerSetup;
+  return bridge && ['getState', 'detectAccounts', 'saveConfiguration', 'createVm', 'openVmSetup',
+    'getVmInstructions', 'enrollVm', 'activateVm', 'stopVm', 'openDevices']
+    .every(method => typeof bridge[method as keyof CustomerLocalSetupBridge] === 'function') ? bridge : null;
+}
