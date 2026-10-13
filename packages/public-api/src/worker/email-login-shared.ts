@@ -36,6 +36,7 @@ export type EmailLoginEnv = {
   AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
   AGLIT_APP_REVIEW_LOGIN_EMAILS?: string;
   AGLIT_APP_REVIEW_LOGIN_CODE?: string;
+  AGLIT_INVITE_QA_LOGIN_ACCOUNTS?: string;
   ENVIRONMENT?: string;
 };
 
@@ -294,11 +295,6 @@ export const verifyEmailLoginChallengeCode = async (
     });
   }
 
-  if (isFixedReviewLoginCode(env, normalizedEmail, normalizedCode)) {
-    return;
-  }
-
-  const signingSecret = getSigningSecret(env);
   const verifyIpCount = await incrementRateLimit(
     env.USER_SESSIONS,
     rateLimitKey('verify_ip', clientIp, EMAIL_LOGIN_VERIFY_WINDOW_SECONDS),
@@ -312,6 +308,11 @@ export const verifyEmailLoginChallengeCode = async (
     });
   }
 
+  if (isFixedReviewLoginCode(env, normalizedEmail, normalizedCode)) {
+    return;
+  }
+
+  const signingSecret = getSigningSecret(env);
   const challengeKey = challengeKeyForEmail(normalizedEmail);
   const challengeRaw = await env.USER_SESSIONS.get(challengeKey, 'text');
   if (!challengeRaw) {
