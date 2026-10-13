@@ -92,9 +92,9 @@ export async function bootstrapCustomerGuestNative(deps: {
   if (!result || Object.keys(result).sort().join(',') !== 'chrome,codex,state' || result.state !== 'installed' ||
       !vendor(result.chrome) || !vendor(result.codex)) throw new Error('Invalid native prerequisite receipt');
   return { ...result, runtimeHandoff: 'unverified', guidedSteps: [
-    'Inside the VM, install and enable the OpenAI Computer Use plugin and its server/skill switches.',
-    'Approve Screen Recording and Accessibility for the verified OpenAI app/helper when macOS asks inside the VM.',
-    'In the OpenAI app Computer Use settings, install the Chrome extension, review its permissions, and confirm the browser connection.',
-    'Verify the native tool catalog and a real computer/browser action in the exact Aglit agent CLI profile before declaring setup ready.',
+    'Open Codex inside your mini computer and follow its Computer Use setup.',
+    'When asked, allow screen recording and computer control inside your mini computer.',
+    'Follow the Chrome extension setup in Codex and allow it to connect to your browser.',
+    'Start a chat with your AI in Aglit inside your mini computer, then select Check again.',
   ] };
 }

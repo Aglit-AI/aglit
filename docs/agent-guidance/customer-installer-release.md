@@ -1,5 +1,49 @@
 # Shared customer installers and managed VM rollout
 
+### Current build and SSH validation checkpoint — October 13, 2026
+
+The frozen source-be45 Mac package is not eligible for fresh VM acceptance:
+its signed restore helper lacked Apple's required virtualization entitlement.
+The correction scopes that entitlement to the restore helper while retaining the
+installed Electron signer's other file options. A separately compiled helper
+from source `e074183738919a1507f016e19590655f49527a02` passed strict Developer ID
+verification with exactly `com.apple.security.virtualization=true`. Its SHA-256
+is `83449be8d4fc0e9d5cb741e52ef464e68a826133ada6a5406942f0a2386f9877`.
+On the original authorized M3 Mac, the real Virtualization.framework catalog
+call exited zero and returned a supported Apple macOS 26.6.2 restore image.
+This prerequisite check did not create a VM or download the restore image.
+The corrected source still needs a new signed/notarized complete package.
+
+Trusted allens-windows packaging passed for source
+`8a69939e05674ab9a206b7be0c130490ac385a3e`. The private NSIS installer is
+920,313,041 bytes, SHA-256
+`9b02e5ea117685a93e7b5838533896eadbb4a4a03c3e59416f49e31ecfed3e40`.
+Windows remains unsigned by the user's explicit decision. Actual packaged
+Node 22.18.0, Codex 0.159.2 and Claude Code 2.1.241 each exited zero on
+version-only checks with disposable empty profiles. No model request or
+account credential was used. These checks do not establish installation or UI
+acceptance. Newer Windows source preserves vendor-owned Claude refreshes using
+a native file-custody check and an initial-import audit, without returning the
+current Claude credential to the host or reseeding it on retry.
+
+Reviewed master `9f26bce61` was merged normally into this isolated task branch,
+including post-validation blank-frame rejection and native window ID handling.
+New upstream automated test recreations were omitted per the explicit user
+policy. Browser-only guest transport now has a closed descriptor purpose and
+does not export inference settings. Setup exposes guest-only remaining steps
+and can focus its exact existing mini-computer window. Native readiness must
+still be tied to an actual approved browser action in the same live AI chat.
+
+The user questioned the viewer setup and asked why SSH could not be used.
+SSH remains the installation/check path. The Microsoft viewer download was
+explicitly denied, and no alternative download or viewer workaround was used.
+Joe's RDP, firewall and remote-access settings have not been changed; no
+restoration is necessary. A loopback-only verified-artifact preview helper now
+allows the real Download UI to be exercised before production promotion, with
+a visible private-preview label and bounded lifetime. It has not been started.
+Live aglit.ai download, fresh installation, account reuse, guest browser control,
+the requested video and merge remain unaccepted.
+
 ### End-to-end acceptance held — October 13, 2026
 
 Current candidate source is `be45b0f24e08523feeebc91725152146775c4579`.

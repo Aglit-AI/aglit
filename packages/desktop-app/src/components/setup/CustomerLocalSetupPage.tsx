@@ -180,7 +180,7 @@ export function CustomerLocalSetupPage() {
           {state.vm.runtime?.state !== 'stopped' && <button className={`${button} ml-3`} disabled={stopping}
             onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Stop setup'}</button>}
         {state?.vm.configuration?.state === 'installed' && <div className="space-y-3">
-          <p role="status">Apps are installed. Finish the remaining steps inside your mini computer. Installation alone does not confirm computer or browser access.</p>
+          <p role="status">Apps are installed. Finish browser access inside your mini computer.</p>
           {state.vm.guidedSteps?.length ? <ol className="list-decimal space-y-2 pl-5 text-sm text-neutral-600">
             {state.vm.guidedSteps.map((instruction, index) => <li key={index}>{instruction}</li>)}
           </ol> : <p className="text-sm text-neutral-600">Open your mini computer to review the native app’s remaining setup steps. Permissions apply inside the mini computer.</p>}

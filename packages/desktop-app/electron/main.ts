@@ -8434,6 +8434,18 @@ async function initializeServices() {
               const window = localGuestWindow; localGuestWindow = null; window?.close();
               return status;
             },
+            focusGuestWindow: async (): Promise<boolean> => {
+              if (!customerSetup || !('custody' in customerSetup)) return false;
+              const enrolled = await customerSetup.custody.current();
+              const status = localMacGuest.getStatus();
+              const window = localGuestWindow;
+              if (enrolled.state !== 'enrolled' || !enrolled.vmId || status.vmId !== enrolled.vmId ||
+                  status.state === 'stopped' || !window || window.isDestroyed() ||
+                  window.webContents.isDestroyed()) return false;
+              window.show();
+              window.focus();
+              return true;
+            },
           })
         : undefined;
       if (customerSetup && 'authority' in customerSetup) {
