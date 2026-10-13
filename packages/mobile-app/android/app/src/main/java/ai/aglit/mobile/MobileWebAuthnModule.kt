@@ -18,7 +18,7 @@ import org.json.JSONObject
 import java.net.URI
 
 /** Provider approval is enforced by Android/provider; origin is never replaced with the app. */
-class MobileWebAuthnModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
+class MobileWebAuthnModule(private val reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
   private var owner: String? = null
   private var cancellation: CancellationSignal? = null
   override fun getName() = "MobileWebAuthnModule"
@@ -40,7 +40,7 @@ class MobileWebAuthnModule(context: ReactApplicationContext) : ReactContextBaseJ
     UiThreadUtil.runOnUiThread {
       if (Build.VERSION.SDK_INT < 34) { promise.reject("NotSupportedError", "Android 14 is required."); return@runOnUiThread }
       if (owner != null) { promise.reject("InvalidStateError", "Another credential request is active."); return@runOnUiThread }
-      val activity = currentActivity
+      val activity = reactContext.currentActivity
       if (activity == null || activity.isFinishing) { promise.reject("AbortError", "The app is not active."); return@runOnUiThread }
       try {
         require(id.matches(Regex("[a-zA-Z0-9-]{1,100}")) && operation in listOf("get", "create"))
