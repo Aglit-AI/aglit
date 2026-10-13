@@ -3468,6 +3468,83 @@ function ResolvedRemoteChatPage({
           return;
         }
 
+        if (response.ok && payload?.requiresKeyEnrollment === true && !payload?.authenticated) {
+          // Account access does not imply an encrypted runtime session. Enroll the client
+          // keys and verify the returned device identity before accepting authentication.
+          if (isMobileEmbed) {
+            await runtimeAPI.requestMobileRemoteSessionMaterial({ timeoutMs: 15000 });
+            const enrolledToken = getRemoteSessionToken();
+            if (enrolledToken) {
+              headers['X-Aglit-Remote-Session'] = enrolledToken;
+            }
+            delete headers['x-aglit-request-nonce'];
+            delete headers['x-aglit-request-signature'];
+            const enrollmentSigningHeaders = await runtimeAPI.getSecuritySigningHeaders({});
+            if (enrollmentSigningHeaders) {
+              Object.assign(headers, enrollmentSigningHeaders);
+            }
+            response = await fetch(authUrl, {
+              credentials: 'include',
+              headers,
+              signal: AbortSignal.timeout(15000),
+            });
+            payload = await response.json();
+          } else {
+            const enrollmentClientId = clientInstanceIdRef.current ?? getRemoteSessionClientId();
+            const enrollmentHeaders: Record<string, string> = {
+              ...headers,
+              'Content-Type': 'application/json',
+              ...(isPublicChat ? getRemotePublicApiAuthHeaders() : getRemoteUserAuthHeaders()),
+              'X-Requested-With': 'XMLHttpRequest',
+              'X-Aglit-Device-Label': resolvedLabel,
+            };
+            const enrollmentCsrf = getRemotePublicApiAuthHeaders()['X-AGLIT-CSRF'];
+            if (enrollmentCsrf) {
+              enrollmentHeaders['X-AGLIT-CSRF'] = enrollmentCsrf;
+            }
+            delete enrollmentHeaders['x-aglit-request-nonce'];
+            delete enrollmentHeaders['x-aglit-request-signature'];
+            if (enrollmentClientId) {
+              enrollmentHeaders['X-Aglit-Client-Instance'] = enrollmentClientId;
+            }
+            const enrolled = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
+              clientInstanceId: enrollmentClientId,
+              logPrefix: '[RemoteChat enrollment]',
+              request: async authBody => {
+                response = await fetch(remoteChatAuthPath, {
+                  method: 'POST',
+                  credentials: 'include',
+                  headers: enrollmentHeaders,
+                  signal: AbortSignal.timeout(15000),
+                  body: JSON.stringify({
+                    clientInstanceId: enrollmentClientId ?? undefined,
+                    deviceLabel: resolvedLabel,
+                    signingPublicKey: authBody.signingPublicKey,
+                    signingKeyAlgorithm: authBody.signingKeyAlgorithm ?? undefined,
+                    encryptionPublicKey: authBody.encryptionPublicKey,
+                  }),
+                });
+                payload = await response.json();
+                return response.ok && payload?.authenticated === true ? payload : null;
+              },
+            });
+            if (payload?.authenticated === true && !enrolled) {
+              throw new Error('Device identity verification did not complete');
+            }
+          }
+        }
+
+        if (response.ok && payload?.requiresKeyEnrollment === true && !payload?.authenticated) {
+          setIsAuthenticated(false);
+          setRequiresTwoFactor(false);
+          setShowLoginDialog(false);
+          setConnectionNotice('Establishing a secure device session...');
+          if (!scheduleValidationRetry({ reason: 'key-enrollment-pending' })) {
+            setError('Unable to establish a secure device session. Reload to try again.');
+          }
+          return;
+        }
+
         if (payload?.authenticated) {
           if (isPublicChat) {
             lastSuccessfulWorkspaceValidationRef.current = {
