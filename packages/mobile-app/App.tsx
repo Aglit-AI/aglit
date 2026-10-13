@@ -1327,6 +1327,7 @@ function AppContent(): React.JSX.Element {
         accountId: scope.accountId,
         expected: {
           deviceId: snapshot.deviceId, sessionId: snapshot.sessionId, sessionToken: snapshot.sessionToken,
+          authenticatedEmail: scope.accountId,
           clientEncryptionPublicKey: keys.publicKeyBase64, clientSigningPublicKey: signingKeys.publicKeyBase64,
           serverEncryptionPublicKey: snapshot.serverPublicKey,
         },
@@ -1544,6 +1545,7 @@ function AppContent(): React.JSX.Element {
           accountId: nativeSessionScopeRef.current.accountId!,
           expected: {
             deviceId, sessionId: session.sessionId, sessionToken: session.sessionToken,
+            authenticatedEmail: nativeSessionScopeRef.current.accountId!,
             clientEncryptionPublicKey: encryptionPublicKey, clientSigningPublicKey: signingPublicKey,
             serverEncryptionPublicKey: session.serverPublicKey,
           },

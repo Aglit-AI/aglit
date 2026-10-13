@@ -105,7 +105,7 @@ test('native parser rejects plaintext success, strips failure metadata and never
 const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const publicKey = rsa.publicKey.export({ type: 'spki', format: 'der' });
 const fingerprint = createHash('sha256').update(publicKey).digest('hex');
-const expected = { deviceId: 'device-a', sessionId: 'session-a', sessionToken: 'synthetic-token', clientEncryptionPublicKey: 'client-ecdh', clientSigningPublicKey: 'client-signing', serverEncryptionPublicKey: 'server-ecdh' };
+const expected = { deviceId: 'device-a', authenticatedEmail: 'account@example.invalid', sessionId: 'session-a', sessionToken: 'synthetic-token', clientEncryptionPublicKey: 'client-ecdh', clientSigningPublicKey: 'client-signing', serverEncryptionPublicKey: 'server-ecdh' };
 function makeProof(overrides = {}) {
   const transcript = { protocol: 'aglit-bootstrap-v2', ...expected, sessionToken: undefined,
     sessionTokenHash: createHash('sha256').update(expected.sessionToken).digest('hex'), issuedAt: Date.now(), expiresAt: Date.now() + 120_000, ...overrides };
@@ -137,6 +137,11 @@ test('native identity rejects unknown trust, accepts explicit full fingerprint, 
   await assert.rejects(() => verify({ ...input, proof: { ...input.proof, signature: Buffer.alloc(256).toString('base64') } }), /Invalid remote device identity signature/);
   await assert.rejects(() => verify({ ...input, proof: makeProof({ expiresAt: Date.now() - 1 }) }), /verification failed/);
   await assert.rejects(() => verify({ ...input, accountId: 'other-account@example.invalid' }), /fingerprint verification/);
+  // Explicitly trusting the same target fingerprint in another account cannot
+  // replay its previous bootstrap, even when native client keys are unchanged.
+  await assert.rejects(() => verify({ ...input, accountId: 'other-account@example.invalid',
+    identityVerifiedByUser: true, verifiedIdentityFingerprint: fingerprint }), /verification failed/);
+  await assert.rejects(() => verify({ ...input, proof: makeProof({ authenticatedEmail: 'other-account@example.invalid' }) }), /verification failed/);
 });
 
 test('native identity never persists trust after account/device scope changes while verification is pending', async () => {

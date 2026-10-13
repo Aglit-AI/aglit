@@ -1,4 +1,5 @@
 import { sha256 } from '@noble/hashes/sha256';
+// @ts-ignore -- node-forge has no bundled declarations in the mobile workspace.
 import forge from 'node-forge';
 import * as SecureStore from 'expo-secure-store';
 import {
@@ -64,7 +65,10 @@ export function createMobileDeviceIdentityVerifier(
       const existingPin = await storage.getItemAsync(storageKey);
       const candidate = input.identityVerifiedByUser === true
         ? normalizeDeviceFingerprint(input.verifiedIdentityFingerprint ?? '') : (existingPin ?? '');
-      await verify(input.proof, input.expected, candidate, nativeIdentityCrypto);
+      await verify(input.proof, {
+        ...input.expected,
+        authenticatedEmail: input.accountId.trim().toLowerCase(),
+      }, candidate, nativeIdentityCrypto);
       if (!input.isScopeCurrent()) throw new Error('native_crypto_scope_mismatch');
       // Replacement requires the trusted pairing UI to collect the full target-local fingerprint again.
       if (candidate !== existingPin) await storage.setItemAsync(storageKey, candidate);
