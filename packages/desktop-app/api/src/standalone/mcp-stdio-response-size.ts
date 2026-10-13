@@ -382,6 +382,7 @@ export const materializeLocalImageResourceLinks = async (
       ? result._meta.localScreenshotPath
       : undefined;
   const nextContent: any[] = [];
+  const hasLiveImage = result.content.some(item => item.type === 'image' && typeof item.data === 'string');
   const newestLocalImageIndex = result.content.reduce<number>((latest, item, index) => {
     if (item.type !== 'resource_link') return latest;
     const meta = (item as { _meta?: Record<string, unknown> })._meta;
@@ -403,7 +404,7 @@ export const materializeLocalImageResourceLinks = async (
       continue;
     }
 
-    if (index !== newestLocalImageIndex) continue;
+    if (hasLiveImage || index !== newestLocalImageIndex) continue;
 
     const metaPath = typeof meta?.screenshotPath === 'string' ? meta.screenshotPath : undefined;
     const uriPath = path.isAbsolute(uri) ? uri : undefined;
@@ -483,11 +484,16 @@ export class McpStdioResponseSizeLimiter {
     result: CallToolResult,
     context: McpStdioResponseLimitContext = {}
   ): Promise<CallToolResult> {
-    const limited = await this.applyBusinessResult(result, context);
+    // Image bytes have their own validated 256KiB/1280px bound. Applying the
+    // text/metadata serialized limit to them would silently discard usable proof.
+    const images = await restoreLiveImages({ content: [] }, result);
+    const textResult = { ...result, content: result.content?.filter(item => item.type !== 'image') };
+    const limited = await this.applyBusinessResult(textResult, context);
     // Business previews may be truncated; queued user messages and runtime guidance
     // must reach the model intact even when the preview consumes the byte budget.
     const sanitized = sanitizeToolResponseForStorage(result);
-    return appendMcpControlMessages(limited, sanitized._meta);
+    const withMessages = appendMcpControlMessages(limited, sanitized._meta);
+    return { ...withMessages, content: [...(withMessages.content ?? []), ...(images.content ?? [])] };
   }
 
   private async applyBusinessResult(
@@ -507,7 +513,7 @@ export class McpStdioResponseSizeLimiter {
     // copy would contradict it and cause the agent to abandon the login.
     const modelInput = liveCredentialResult
       ? { ...storedResult, content: result.content, structuredContent: undefined }
-      : await restoreLiveImages(storedResult, result);
+      : storedResult;
     const modelResult = compactToolResultForModel(modelInput, context);
     if (context.maxToolResponseSize === null) {
       return modelResult;
