@@ -11,6 +11,7 @@ import * as path from 'path';
 import { PathManager } from '../../../utils/path-manager';
 import { prepareCodexBrowserAuthRelay } from '../../core/browser/codex-browser-auth-relay';
 import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession } from '../../core/browser/customer-native-browser-client';
+import { resolveCustomerGuestNativePluginAssets } from '../../core/browser/customer-native-plugin-assets';
 import {
   materializeCodexValidationSkillsAsync,
   refreshCodexAgentSkills,
@@ -1259,11 +1260,16 @@ ${aglitModelProviderConfig}`;
         // Plugin assets are independent of provider accounts. Managed home discovery
         // intentionally excludes the user's account; provision an explicit asset source
         // rather than importing authentication/configuration from that home.
-        const nativePluginSource = process.env.AGLIT_CODEX_NATIVE_PLUGIN_SOURCE?.trim();
+        const guestNativePluginSource = codexComputerUseEnabled && process.env.AGLIT_LOCAL_GUEST === '1'
+          ? resolveCustomerGuestNativePluginAssets() : undefined;
+        if (codexComputerUseEnabled && process.env.AGLIT_LOCAL_GUEST === '1' && !guestNativePluginSource)
+          throw new Error('Complete Computer Use onboarding in the installed OpenAI app inside this VM');
+        const nativePluginSource = process.env.AGLIT_LOCAL_GUEST === '1' ? guestNativePluginSource
+          : process.env.AGLIT_CODEX_NATIVE_PLUGIN_SOURCE?.trim();
         if (nativePluginSource && !path.isAbsolute(nativePluginSource)) {
           throw new Error('AGLIT_CODEX_NATIVE_PLUGIN_SOURCE requires an absolute asset directory.');
         }
-        const nativePluginSources = nativePluginSource
+        const nativePluginSources = guestNativePluginSource ? [guestNativePluginSource] : nativePluginSource
           ? [nativePluginSource, ...seedSourceDirs]
           : seedSourceDirs;
         if (codexComputerUseEnabled && !nativePluginSources.some(source => {

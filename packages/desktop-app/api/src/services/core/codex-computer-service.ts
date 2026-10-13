@@ -8,6 +8,7 @@ import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import type { NativeRecord } from './browser/codex-browser-extension-service';
 import { prepareCodexBrowserAuthRelay } from './browser/codex-browser-auth-relay';
 import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession } from './browser/customer-native-browser-client';
+import { resolveCustomerGuestNativePluginAssets } from './browser/customer-native-plugin-assets';
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type Runtime = {
@@ -205,7 +206,10 @@ export class CodexComputerService {
   }
 
   private async start(agentId: string, sessionId: string): Promise<Runtime> {
-    const configured = process.env.AGLIT_CODEX_NATIVE_PLUGIN_SOURCE?.trim();
+    const configured = process.env.AGLIT_LOCAL_GUEST === '1' ? resolveCustomerGuestNativePluginAssets()
+      : process.env.AGLIT_CODEX_NATIVE_PLUGIN_SOURCE?.trim();
+    if (process.env.AGLIT_LOCAL_GUEST === '1' && !configured)
+      throw new Error('Complete Computer Use onboarding in the installed OpenAI app inside this VM');
     const source = configured || [PathManager.getCodexConfigDir(), path.join(os.homedir(), '.codex')]
       .find(directory => fs.existsSync(path.join(directory, '.tmp', 'bundled-marketplaces', 'openai-bundled')));
     if (!source) throw new Error('Preinstalled native Codex plugin assets unavailable.');
