@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private clean customer Mac factory preparation input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "toolingSourceCommit", "outputDirectory", "appleRestoreImage", "appleRestoreSha256", "appleRestoreVerifier", "appleRestoreVerifierSha256", "tartApplication", "tartExecutableSha256"],
+  "properties": {
+    "kind": {"const": "aglit-customer-mac-factory-input-v1"},
+    "toolingSourceCommit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "outputDirectory": {"type": "string", "pattern": "^/[^\\u0000-\\u001f]+$"},
+    "appleRestoreImage": {"type": "string", "pattern": "^/[^\\u0000-\\u001f]+\\.ipsw$"},
+    "appleRestoreSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "appleRestoreVerifier": {"type": "string", "pattern": "^/[^\\u0000-\\u001f]+/customer-restore-image$"},
+    "appleRestoreVerifierSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "tartApplication": {"type": "string", "pattern": "^/[^\\u0000-\\u001f]+/tart\\.app$"},
+    "tartExecutableSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}
