@@ -12,13 +12,24 @@ export function createEncryptedSseEncoder(
       throw new Error('Encrypted SSE event exceeds the pending byte limit');
     }
     const lines = event.split(/\r?\n/);
-    const data = lines.filter(line => line.startsWith('data:'));
-    if (data.length === 0) return `${event}\n\n`;
-    const text = data.map(line => line.slice(5).replace(/^ /, '')).join('\n');
-    let payload: unknown;
-    try { payload = JSON.parse(text); } catch { payload = text; }
-    const metadata = lines.filter(line => !line.startsWith('data:')).join('\n');
-    return `${metadata ? `${metadata}\n` : ''}data: ${JSON.stringify(encrypt(payload))}\n\n`;
+    const payload: { _aglitSse: 2; data?: unknown; event?: string; id?: string; retry?: number } = { _aglitSse: 2 };
+    const data: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith(':')) continue;
+      const separator = line.indexOf(':');
+      const field = separator < 0 ? line : line.slice(0, separator);
+      const value = separator < 0 ? '' : line.slice(separator + 1).replace(/^ /, '');
+      if (field === 'data') data.push(value);
+      else if (field === 'event') payload.event = value;
+      else if (field === 'id' && !value.includes('\0')) payload.id = value;
+      else if (field === 'retry' && /^\d+$/.test(value) && Number.isSafeInteger(Number(value))) payload.retry = Number(value);
+    }
+    if (data.length) {
+      const text = data.join('\n');
+      try { payload.data = JSON.parse(text); } catch { payload.data = text; }
+    }
+    if (Object.keys(payload).length === 1) return `:${' '.repeat(Math.min(event.length, maximumPendingBytes))}\n\n`;
+    return `data: ${JSON.stringify(encrypt(payload))}\n\n`;
   };
   const drain = (): string[] => {
     const output: string[] = [];
@@ -35,7 +46,7 @@ export function createEncryptedSseEncoder(
   };
   return {
     push(chunk: string | Uint8Array): string[] {
-      pending += typeof chunk === 'string' ? chunk : decoder.write(Buffer.from(chunk));
+      pending += decoder.write(Buffer.from(chunk));
       return drain();
     },
     finish(): string[] {

@@ -1,3 +1,4 @@
+import { prepareRemoteChannelResponse, admitPreparedRemoteChannel } from './remote-channel-principal';
 import type { Request, Response } from 'express';
 import { createHash, createPublicKey } from 'node:crypto';
 import { promises as fs } from 'node:fs';
@@ -109,19 +110,11 @@ export async function authenticateEmployeeTaskDelegation(
     const targetDer = createPublicKey(targetKey).export({ format: 'der', type: 'spki' });
     if (!localDer.equals(targetDer)) return deny(403, 'Employee destination identity mismatch');
     const opened = openManagedDeviceEnvelope(envelope, privateKey, { method: req.method, path: routePath });
-    // From this point even authorization failures and continuation replies contain only ciphertext.
-    const json = res.json.bind(res);
-    res.json = ((value: unknown) => {
-      try {
-        const encrypted = opened.response(value, res.statusCode);
-        res.setHeader('Cache-Control', 'no-store');
-        res.setHeader('X-Aglit-Encrypted', '1');
-        return json(encrypted);
-      } catch {
-        res.destroy();
-        return res;
-      }
-    }) as typeof res.json;
+    // The shared responder also seals authorization failures and immediate continuation replies.
+    prepareRemoteChannelResponse(req, res, {
+      kind: 'managed-device', requestNonce: envelope.requestId,
+      sealResponse: (payload, status) => opened.response(payload, status),
+    });
     req.body = opened.payload;
     const manifest = file ? parseEmployeeFileTransferManifest(opened.payload) : null;
     const continuation =
@@ -224,6 +217,7 @@ export async function authenticateEmployeeTaskDelegation(
       }
       if (discovery) (req as EmployeeAuthenticatedRequest).employeeTaskDiscovery = discovery;
       else (req as EmployeeAuthenticatedRequest).employeeCapacity = capacity!.delegation;
+      admitPreparedRemoteChannel(req);
       authenticated.add(req);
       return true;
     }
@@ -330,6 +324,7 @@ export async function authenticateEmployeeTaskDelegation(
         },
       };
     }
+    admitPreparedRemoteChannel(req);
     authenticated.add(req);
     return true;
   } catch (error) {

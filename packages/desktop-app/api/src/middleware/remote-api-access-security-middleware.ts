@@ -1,4 +1,4 @@
-import { authenticateEmployeeTaskDelegation } from './employee-task-delegation-auth';
+import { authenticateManagedDeviceChannel, requireAuthenticatedRemoteChannel } from './remote-channel-admission';
 import { assertCanonicalChatScope } from './canonical-chat-scope';
 import type { Buffer } from 'node:buffer';
 import { NextFunction, Response } from 'express';
@@ -71,7 +71,6 @@ import {
  * concerns) that caused inconsistent bindings, post-repair decrypt failures (ghash tag),
  * and flakiness on scoped workspace desktop live streams / init / execute.
  */
-import { requireTwoFactorSession } from '../routers/remote-access-two-factor-middleware';
 
 /**
  * Canonical security modes for remote access endpoints.
@@ -1099,8 +1098,8 @@ export async function registeredDeviceScopeMiddleware(
 
 export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityMode) {
   return async (req: RemoteAccessRequest, res: Response, next: NextFunction) => {
-    if (await authenticateEmployeeTaskDelegation(req, res)) {
-      if (!res.headersSent && !res.writableEnded && !res.destroyed) next();
+    if (await authenticateManagedDeviceChannel(req, res)) {
+      await requireAuthenticatedRemoteChannel(req, res, next);
       return;
     }
     const requestId = (req as any).requestId || Math.random().toString(36).substr(2, 9);
@@ -2150,18 +2149,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const assetReadRequest = normalizedSecurityPath.replace(/\/$/, '') === '/assets/read';
         const assetReadWasEncrypted = remoteSessions.isEncryptedEnvelope(req.body) ||
           (req as RemoteAccessRequest & { decryptedBody?: unknown }).decryptedBody !== undefined;
-        if (remoteSessions.isEncryptedEnvelope(req.body)) {
-          if (!req.encryptionKey) {
-            res.status(400).json({ error: 'Encrypted request scope is unavailable' });
-            return;
-          }
-          try {
-            req.body = remoteSessions.decryptPayloadWithKey(req.encryptionKey, req.body);
-          } catch {
-            res.status(400).json({ error: 'Encrypted payload could not be decrypted' });
-            return;
-          }
-        }
         if (assetReadRequest) {
           if (!assetReadWasEncrypted || !req.encryptionKey) {
             res.status(401).json({ error: 'Encrypted asset request required' });
@@ -2356,7 +2343,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       };
       if (mode === 'remote' && !isRemoteAccessAuthPath(req.path || req.originalUrl || '')) {
         // Validate the full session/signing/2FA boundary before checking registry routing.
-        return requireTwoFactorSession(req, res, nextWithRegisteredDeviceScope);
+        return requireAuthenticatedRemoteChannel(req, res, nextWithRegisteredDeviceScope);
       }
 
       nextWithRegisteredDeviceScope();

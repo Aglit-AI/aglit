@@ -1,3 +1,4 @@
+import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
 import { NextFunction, Request, RequestHandler, Response, Router } from 'express';
 import { container } from 'tsyringe';
 import {
@@ -85,7 +86,6 @@ export type RemoteAccessRouters = {
 
 const REMOTE_PAGE_FALLBACK_AGENT_ID =
   (process.env.REMOTE_DEMO_AGENT_ID || 'root-agent').trim() || 'root-agent';
-const SAFE_REMOTE_BODY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const shouldLogRemoteAccessInfo = (): boolean => process.env.AGLIT_REMOTE_ACCESS_INFO_LOGS === '1';
 
 const logRemoteAccessInfo = (...args: Parameters<typeof console.log>): void => {
@@ -221,7 +221,7 @@ const forwardProxyResponse = async (
   res: Response,
   remoteReq?: RemoteAccessRequest
 ): Promise<void> => {
-  if (remoteReq && !remoteReq.encryptionKey) {
+  if (remoteReq && !getAuthenticatedRemoteChannel(remoteReq)) {
     res.status(401).json({ error: 'Encrypted remote session required' });
     return;
   }
@@ -278,18 +278,6 @@ const forwardProxyResponse = async (
     return;
   }
   const buffer = Buffer.from(await upstream.arrayBuffer());
-  if (remoteReq?.encryptionKey) {
-    const encrypted = container.resolve(RemoteSessionService).encryptBinaryPayload(
-      remoteReq.encryptionKey, buffer, { contentType, cacheControl: 'no-store' }
-    );
-    res.removeHeader('Content-Disposition');
-    res.removeHeader('ETag');
-    res.setHeader('Content-Type', 'application/json');
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Aglit-Encrypted', '1');
-    res.json(encrypted);
-    return;
-  }
   res.send(buffer);
 };
 
@@ -548,20 +536,6 @@ const decryptRemoteBodyIfNeeded = async (req: Request, res: Response): Promise<b
     });
     return false;
   }
-};
-
-const decryptRemoteMutationBodyMiddleware = async (
-  req: Request,
-  res: Response,
-  next: NextFunction
-) => {
-  if (SAFE_REMOTE_BODY_METHODS.has(req.method.toUpperCase())) {
-    return next();
-  }
-  if (!(await decryptRemoteBodyIfNeeded(req, res))) {
-    return;
-  }
-  return next();
 };
 
 const decryptRemoteAuthBodyMiddleware = async (req: Request, res: Response, next: NextFunction) => {
@@ -1037,6 +1011,19 @@ const createSurfaceApiRouter = (): Router => {
   const router = Router();
   const sharedChatsRouter = lazyMount(() => createChatsRouter());
   const alreadyAuthenticated: RequestHandler = (_req, _res, next) => next();
+  router.post('/auth', remoteAccessSecurity, decryptRemoteAuthBodyMiddleware);
+  router.all('/chats/auth', (_req, res) => {
+    res.status(410).json({
+      error: 'route_gone',
+      message: 'Use /remote-access/api/auth for remote access authentication.',
+    });
+  });
+  router.post('/auth', async (req, res) => {
+    await handleCreatePublicRouteAuthSession(req as RemoteAccessRequest, res);
+  });
+  router.get('/auth', remoteAccessSecurity, async (req, res) => {
+    await handleGetPublicRouteAuthState(req as RemoteAccessRequest, res);
+  });
   router.use(remoteAccessSecurity);
   router.post(
     '/invitation-conversations',
@@ -1069,19 +1056,6 @@ const createSurfaceApiRouter = (): Router => {
     }
     return next();
   });
-  router.post('/auth', decryptRemoteAuthBodyMiddleware);
-  router.all('/chats/auth', (_req, res) => {
-    res.status(410).json({
-      error: 'route_gone',
-      message: 'Use /remote-access/api/auth for remote access authentication.',
-    });
-  });
-  router.post('/auth', async (req, res) => {
-    await handleCreatePublicRouteAuthSession(req as RemoteAccessRequest, res);
-  });
-  router.get('/auth', async (req, res) => {
-    await handleGetPublicRouteAuthState(req as RemoteAccessRequest, res);
-  });
   // NOTE: No separate two-factor middleware. The consolidated remoteAccessSecurity
   // (applied above on the surface router and here for the API surface) handles
   // the full auth + 2FA requirement + E2E context for all protected paths.
@@ -1095,7 +1069,6 @@ const createSurfaceApiRouter = (): Router => {
     }
     return next();
   });
-  router.use(decryptRemoteMutationBodyMiddleware);
   router.use((req, _res, next) => {
     if (req.path === '/chats/init') {
       logRemoteAccessInfo('[RemoteAccessRouter] chats/init:after-decrypt', {

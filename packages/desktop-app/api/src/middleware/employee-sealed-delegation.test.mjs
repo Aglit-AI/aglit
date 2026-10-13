@@ -5,6 +5,7 @@ import * as crypto from 'node:crypto';
 import { stripTypeScriptTypes } from 'node:module';
 import { Readable } from 'node:stream';
 import test from 'node:test';
+import { StringDecoder } from 'node:string_decoder';
 
 // Actual middleware, strict parsers, signature verifier and sealed crypto; service storage is synthetic.
 function loadSource(relative, dependencies, names) {
@@ -14,7 +15,10 @@ function loadSource(relative, dependencies, names) {
     .replace(/\bexport\s+(?=(?:async\s+)?(?:const|function|class))/g, '');
   return new Function(...Object.keys(dependencies), `${source}\nreturn {${names.join(',')}};`)(...Object.values(dependencies));
 }
-const sealed = loadSource('../../../../crypto/src/sealed-managed-device.ts', {constants:crypto.constants,createCipheriv:crypto.createCipheriv,createDecipheriv:crypto.createDecipheriv,createHash:crypto.createHash,createPublicKey:crypto.createPublicKey,hkdfSync:crypto.hkdfSync,privateDecrypt:crypto.privateDecrypt,publicEncrypt:crypto.publicEncrypt,randomBytes:crypto.randomBytes,randomUUID:crypto.randomUUID,Buffer},
+const {createEncryptedSseEncoder}=loadSource('../routers/remote-sse-encryption.ts',{StringDecoder},['createEncryptedSseEncoder']);
+const principal=loadSource('./remote-channel-principal.ts',{createEncryptedSseEncoder},['prepareRemoteChannelResponse','admitPreparedRemoteChannel','getAuthenticatedRemoteChannel']);
+const binding=loadSource('../../../../crypto/src/remote-channel-binding.ts',{},['createRemoteFrameEncoder','createRemoteFrameDecoder']);
+const sealed = loadSource('../../../../crypto/src/sealed-managed-device.ts', {...binding,constants:crypto.constants,createCipheriv:crypto.createCipheriv,createDecipheriv:crypto.createDecipheriv,createHash:crypto.createHash,createPublicKey:crypto.createPublicKey,hkdfSync:crypto.hkdfSync,privateDecrypt:crypto.privateDecrypt,publicEncrypt:crypto.publicEncrypt,randomBytes:crypto.randomBytes,randomUUID:crypto.randomUUID,Buffer},
   ['sealManagedDeviceEnvelope','openManagedDeviceEnvelope','parseManagedDeviceEnvelope','managedDeviceEncryptedByteCount']);
 const contractNames = ['employeeTeamPublicKeys','parseEmployeeCapacityRequest','parseEmployeeTaskRequest','parseEmployeeTaskDiscoveryRequest','parseEmployeeTaskContinuationRequest','parseEmployeeFileTransferManifest','resolveEmployeeDelegationAssignments'];
 const contract = loadSource('../../../../types/src/employee-task-delegation.ts', {}, contractNames);
@@ -29,14 +33,14 @@ const baseScope={version:1,managerEmployeeId:'manager',employeeId:'employee',sou
 const capacity=()=>({method:'employee/capacity',delegation:{...baseScope}});
 const postPath=`/remote-access/api/agents/${agentId}/tools/execute`;
 const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
-function response(){return {statusCode:200,headersSent:false,writableEnded:false,destroyed:false,body:null,headers:{},status(code){this.statusCode=code;return this;},setHeader(name,value){this.headers[name]=value;},json(value){this.body=value;this.headersSent=true;this.writableEnded=true;return this;},destroy(){this.destroyed=true;}};}
+function response(){return {statusCode:200,headersSent:false,writableEnded:false,destroyed:false,body:null,headers:{},status(code){this.statusCode=code;return this;},setHeader(name,value){this.headers[name]=value;},json(value){this.body=value;this.headersSent=true;this.writableEnded=true;return this;},send(value){return this.json(value);},write(){return true;},end(){this.writableEnded=true;return this;},getHeader(name){return this.headers[name];},removeHeader(name){delete this.headers[name];},destroy(){this.destroyed=true;}};}
 function fixture({responseFails=false}={}){
   const authenticated=new WeakSet(), claims=new Set(); let keyReads=0, published=null;
   const storage={userDataPath:'/synthetic'};
   const fs={readFile:async()=>{keyReads++;return targetKeys.privateKey;},mkdir:async()=>{},writeFile:async(file)=>{if(claims.has(file))throw Object.assign(Error('exists'),{code:'EEXIST'});claims.add(file);}};
   const FileStorageManager=Symbol(),TaskService=Symbol();
   const tasks={getTaskForLifecycle:async()=>({sequence:{tool:{config:{metadata:{employeeTaskDelegation:{private:'continuation details'}}}}}}),listTaskRuns:async()=>[{id:'run',sessionId:'session'}]};
-  const deps={...contract,...sealed,Buffer,createHash:crypto.createHash,createPublicKey:crypto.createPublicKey,path,fs,authenticated,FileStorageManager,TaskService,
+  const deps={...contract,...sealed,...principal,Buffer,createHash:crypto.createHash,createPublicKey:crypto.createPublicKey,path,fs,authenticated,FileStorageManager,TaskService,
     container:{resolve:token=>token===FileStorageManager?storage:tasks},
     require:()=>({verifyThirdPartyDeviceRequest:signature.verifyThirdPartyDeviceRequest}),
     resolveWorkspaceScope:async()=>({workspaceId:'team'}),getManagedWorkspaceDeviceAssignments:async()=>assignments,
@@ -81,8 +85,8 @@ test('continuation encrypts its immediate answer; failed encryption never advanc
   const f=fixture(),{req,client}=request(continuation),res=response();await f.authenticate(req,res);
   assert.equal(res.writableEnded,true);assert.deepEqual(client.openResponse(res.body,200),{result:{delegation:{private:'continuation details'}}});
   const failed=fixture({responseFails:true}),nextRequest=request(continuation),closed=response();let next=false;
-  const {createRemoteWorkerApiGate}=loadSource('../routers/remote-worker-api-gate.ts',{},['createRemoteWorkerApiGate']);
-  await createRemoteWorkerApiGate(()=>{throw Error('worker should not run');},failed.authenticate)(nextRequest.req,closed,()=>{next=true;});
+  const {createRemoteWorkerApiGate}=loadSource('../routers/remote-worker-api-gate.ts',{authenticateManagedDeviceChannel:failed.authenticate},['createRemoteWorkerApiGate']);
+  await createRemoteWorkerApiGate(()=>{throw Error('worker should not run');})(nextRequest.req,closed,()=>{next=true;});
   assert.equal(closed.destroyed,true);assert.equal(closed.body,null);assert.equal(next,false);
 });
 test('file receiver binds opaque route and publishes only authenticated decrypted bytes',async()=>{

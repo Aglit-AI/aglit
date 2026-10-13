@@ -1,5 +1,4 @@
 import {
-  authenticateEmployeeTaskDelegation,
   hasAuthenticatedEmployeeTaskDelegation,
 } from './middleware/employee-task-delegation-auth';
 /**
@@ -1876,8 +1875,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // both are client-controlled on a public tunnel and would turn `Host: localhost`
   // into an authentication bypass.
   const requireRemoteWorkerIdentity = createRemoteWorkerApiGate(
-    verifyIncomingRemoteWorkerRequest,
-    authenticateEmployeeTaskDelegation
+    verifyIncomingRemoteWorkerRequest
   );
 
   // API Key authentication middleware for published agents

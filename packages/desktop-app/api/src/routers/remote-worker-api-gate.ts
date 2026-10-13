@@ -1,3 +1,4 @@
+import { authenticateManagedDeviceChannel } from '../middleware/remote-channel-admission';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 
 type WorkerIdentityResult =
@@ -31,8 +32,7 @@ export function isPublicRemoteHealthProbe(req: Pick<Request, 'method' | 'path'>)
  * headers can be supplied by a client reaching a public tunnel.
  */
 export function createRemoteWorkerApiGate(
-  verifyRequest: RemoteWorkerIdentityVerifier,
-  verifyEmployee?: (req: Request, res: Response) => Promise<boolean>
+  verifyRequest: RemoteWorkerIdentityVerifier
 ): RequestHandler {
   return async (req: Request, res: Response, next: NextFunction) => {
     if (isPublicRemoteHealthProbe(req)) {
@@ -40,7 +40,7 @@ export function createRemoteWorkerApiGate(
       return;
     }
 
-    if (verifyEmployee && await verifyEmployee(req, res)) {
+    if (await authenticateManagedDeviceChannel(req, res)) {
       if (!res.headersSent && !res.writableEnded && !res.destroyed) next();
       return;
     }
