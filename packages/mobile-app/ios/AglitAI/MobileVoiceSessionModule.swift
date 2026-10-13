@@ -215,6 +215,11 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
                     isSpeaking: false
                 )
                 self.aesKey = self.resolveAesKey(options)
+                guard self.aesKey != nil,
+                      URLComponents(url: wsUrl, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "e2e" && $0.value == "1" }) == true else {
+                    throw NSError(domain: "AglitVoiceEncryption", code: 1, userInfo: [NSLocalizedDescriptionKey: "Encrypted native voice requires a session key"])
+                }
+                let encryptedConfig = try self.encryptJson(configJson)
 
                 let session = URLSession(configuration: .default)
                 var request = URLRequest(url: wsUrl)
@@ -234,7 +239,7 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
                 self.sentAudioFrameCount = 0
                 self.logNative("voice transport starting sessionId=\(sessionId ?? "unknown") appState=\(UIApplication.shared.applicationState.rawValue)")
                 task.resume()
-                task.send(.string(configJson)) { [weak self] error in
+                task.send(.string(encryptedConfig)) { [weak self] error in
                     guard let self else {
                         return
                     }
@@ -298,7 +303,12 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
             resolver(false)
             return
         }
-        task.send(.string(messageJson as String)) { error in
+        guard let encryptedMessage = try? encryptJson(messageJson as String) else {
+            rejectUnencryptedFrame(task)
+            rejecter("VOICE_ENCRYPTION_REQUIRED", "Voice message encryption failed", nil)
+            return
+        }
+        task.send(.string(encryptedMessage)) { error in
             if let error {
                 self.handleTransportFailure("message send", error: error, task: task)
                 resolver(false)
@@ -415,7 +425,10 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
                 samples: byteCount / MemoryLayout<Int16>.size
             )
             self.emitAudioLevelIfNeeded(energy)
-            let payload = self.encryptIfNeeded(pcm) ?? pcm
+            guard let payload = self.encryptIfNeeded(pcm) else {
+                self.rejectUnencryptedFrame(task)
+                return
+            }
             queuedSend = true
             task.send(.data(payload)) { [weak self] error in
                 self?.transportQueue.async {
@@ -469,9 +482,16 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
                 case .success(let message):
                     switch message {
                     case .string(let text):
-                        self.emitJson(text)
+                        guard let plaintext = self.decryptJson(text) else {
+                            self.rejectUnencryptedFrame(task)
+                            return
+                        }
+                        self.emitJson(plaintext)
                     case .data(let data):
-                        let audioData = self.decryptIfNeeded(data) ?? data
+                        guard let audioData = self.decryptIfNeeded(data) else {
+                            self.rejectUnencryptedFrame(task)
+                            return
+                        }
                         self.logNative("tts audio received bytes=\(audioData.count) appState=\(UIApplication.shared.applicationState.rawValue)")
                         self.updateVoiceLiveActivity(
                             status: "Speaking",
@@ -598,6 +618,11 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
                 isSpeaking: false
             )
             aesKey = resolveAesKey(options)
+            guard aesKey != nil,
+                  URLComponents(url: wsUrl, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "e2e" && $0.value == "1" }) == true else {
+                throw NSError(domain: "AglitVoiceEncryption", code: 1, userInfo: [NSLocalizedDescriptionKey: "Encrypted native voice requires a session key"])
+            }
+            let encryptedConfig = try encryptJson(configJson)
 
             let session = URLSession(configuration: .default)
             var request = URLRequest(url: wsUrl)
@@ -617,7 +642,7 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
             sentAudioFrameCount = 0
             logNative("voice transport reconnecting sessionId=\(sessionId ?? "unknown") attempt=\(reconnectAttemptCount) appState=\(UIApplication.shared.applicationState.rawValue)")
             task.resume()
-            task.send(.string(configJson)) { [weak self] error in
+            task.send(.string(encryptedConfig)) { [weak self] error in
                 guard let self else {
                     return
                 }
@@ -817,10 +842,50 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
     private func resolveAesKey(_ options: NSDictionary) -> SymmetricKey? {
         guard let keyBase64 = options["aesKeyBase64"] as? String,
               !keyBase64.isEmpty,
-              let data = Data(base64Encoded: keyBase64) else {
+              let data = Data(base64Encoded: keyBase64), data.count == 32 else {
             return nil
         }
         return SymmetricKey(data: data)
+    }
+
+    private func rejectUnencryptedFrame(_ task: URLSessionWebSocketTask) {
+        DispatchQueue.main.async {
+            guard self.webSocketTask === task else { return }
+            self.transportStoppedExplicitly = true
+            self.emitError("Voice encryption verification failed; reconnect the secure session")
+            self.stopTransportInternal()
+        }
+    }
+
+    private func encryptJson(_ text: String) throws -> String {
+        guard let plaintext = text.data(using: .utf8),
+              let encrypted = encryptIfNeeded(plaintext) else {
+            throw NSError(domain: "AglitVoiceEncryption", code: 2)
+        }
+        let envelope: [String: Any] = [
+            "_aglitEncrypted": true,
+            "algorithm": "AES-256-GCM",
+            "nonce": encrypted.prefix(12).base64EncodedString(),
+            "ciphertext": encrypted.dropFirst(12).base64EncodedString()
+        ]
+        let data = try JSONSerialization.data(withJSONObject: envelope)
+        guard let json = String(data: data, encoding: .utf8) else {
+            throw NSError(domain: "AglitVoiceEncryption", code: 3)
+        }
+        return json
+    }
+
+    private func decryptJson(_ text: String) -> String? {
+        guard let data = text.data(using: .utf8),
+              let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              envelope["_aglitEncrypted"] as? Bool == true,
+              envelope["algorithm"] as? String == "AES-256-GCM",
+              let nonceText = envelope["nonce"] as? String,
+              let ciphertextText = envelope["ciphertext"] as? String,
+              let nonce = Data(base64Encoded: nonceText), nonce.count == 12,
+              let ciphertext = Data(base64Encoded: ciphertextText), ciphertext.count >= 16,
+              let plaintext = decryptIfNeeded(nonce + ciphertext) else { return nil }
+        return String(data: plaintext, encoding: .utf8)
     }
 
     private func encryptIfNeeded(_ data: Data) -> Data? {
@@ -842,10 +907,10 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
 
     private func decryptIfNeeded(_ data: Data) -> Data? {
         guard let aesKey else {
-            return data
+            return nil
         }
         do {
-            guard data.count > 28 else {
+            guard data.count >= 28 else {
                 return nil
             }
             let nonce = try AES.GCM.Nonce(data: data.prefix(12))

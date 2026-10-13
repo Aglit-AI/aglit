@@ -205,3 +205,37 @@ test('native crypto handles cannot outlive their account, device, token or sessi
   context = { ...context, accountId: null };
   assert.throws(() => manager.request({ ...scope, operation: 'getKeyHandle' }), /scope_mismatch/);
 });
+
+test('native bootstrap acknowledges only after scoped verification and ignores legacy key adoption', async () => {
+  const replies = [];
+  const ref = current => ({ current });
+  const store = selector => selector(new Proxy({}, { get: () => noop }));
+  let resolveVerification;
+  let attempts = 0;
+  const scope = ref({ scopeId: 'scope-a', deviceId: 'device-a', accountId: 'account-a' });
+  const signingKeys = ref({ privateKeyBase64: 'native-private', publicKeyBase64: 'native-public' });
+  const hook = load('../hooks/useMobileChatWebViewBridge.ts', {
+    useCallback: fn => fn, useRef: ref, useEffect: noop, Platform: { OS: 'ios' },
+    useAnywhereAccessStore: store, useMobileActiveSessionsStore: store,
+    TRUSTED_MOBILE_WEB_ORIGIN: trusted, isTrustedMobileWebUrl: security.isTrustedMobileWebUrl,
+    createMobileNativeCrypto: () => ({}), deliverMobileEmployeeRouteTarget: () => false,
+    injectSafeMobileJavaScript: (_view, _label, script) => replies.push(script),
+  });
+  const { handleWebViewMessage } = hook.useMobileChatWebViewBridge({
+    runtime: { signingKeysRef: signingKeys }, chatWebViewRef: ref({}), nativeSessionScopeRef: scope,
+    acceptWebSessionSnapshot: () => { attempts++; return new Promise(resolve => { resolveVerification = resolve; }); },
+  });
+  const event = payload => ({ nativeEvent: { url: trusted, data: JSON.stringify(payload) } });
+  const request = { type: 'remoteSessionCrypto', operation: 'commitBootstrap', id: 'commit-1', scopeId: 'scope-a', deviceId: 'device-a', payload: { scopeId: 'scope-a', deviceId: 'device-a', sessionId: 'new-session' } };
+  const pending = handleWebViewMessage(event(request));
+  assert.equal(attempts, 1);
+  assert.equal(replies.length, 0);
+  resolveVerification(true);
+  await pending;
+  assert.match(replies[0], /"result":true/);
+  await handleWebViewMessage(event({ ...request, deviceId: 'other' }));
+  assert.equal(attempts, 1);
+  assert.match(replies[1], /scope_mismatch/);
+  await handleWebViewMessage(event({ type: 'signingKeys', privateKeyBase64: 'attacker', publicKeyBase64: 'attacker' }));
+  assert.equal(signingKeys.current.privateKeyBase64, 'native-private');
+});

@@ -3,6 +3,7 @@ import { p256 } from '@noble/curves/p256';
 import { sha256 } from '@noble/hashes/sha256';
 
 import { buildRemoteSessionHeaders } from './remote-session-client';
+import { buildRemoteRequestProof } from './request-proof';
 
 const ENCRYPTED_PAYLOAD_ALGORITHM = 'AES-256-GCM';
 const AES_GCM_NONCE_LENGTH = 12;
@@ -28,6 +29,7 @@ export type RemoteSessionCryptoProvider = {
   signing?: RemoteSessionSigningMaterial | null;
   encryption?: RemoteSessionEcdhMaterial | null;
   remoteSessionToken?: string | null;
+  requestContext?: { method: string; path: string; timestamp?: string };
   bearerToken?: string | null;
   headers?: Record<string, string>;
   randomBytes: (length: number) => Uint8Array;
@@ -36,6 +38,7 @@ export type RemoteSessionCryptoProvider = {
     privateKeyBase64: string;
     body: unknown;
     nonce: string;
+    dataToSign: string;
     algorithm: 'Ed25519' | 'RSA-SHA256';
   }) => string;
   getCachedAesKey?: () => Uint8Array | ArrayBuffer | null | undefined;
@@ -44,7 +47,7 @@ export type RemoteSessionCryptoProvider = {
 
 export type RemoteSessionSigningProvider = Pick<
   RemoteSessionCryptoProvider,
-  'signing' | 'remoteSessionToken' | 'bearerToken' | 'headers' | 'generateNonce' | 'signRequest'
+  'signing' | 'remoteSessionToken' | 'requestContext' | 'bearerToken' | 'headers' | 'generateNonce' | 'signRequest'
 >;
 
 const normalizeSigningAlgorithm = (
@@ -260,21 +263,30 @@ export const isRemoteSessionEncryptedPayload = (
 const buildRemoteSessionSigningHeaders = (
   body: unknown,
   provider: RemoteSessionSigningProvider
-): Record<string, string> | null => {
+): Record<string, string> => {
   const signing = provider.signing ?? null;
   const privateKeyBase64 =
     typeof signing?.privateKeyBase64 === 'string' ? signing.privateKeyBase64.trim() : '';
-  if (!privateKeyBase64) {
-    return null;
+  if (!privateKeyBase64) throw new Error('Remote request signing key is missing');
+  const context = provider.requestContext;
+  const sessionToken = provider.remoteSessionToken;
+  if (!context?.method || !context.path || !sessionToken) {
+    throw new Error('Remote request proof requires method, path and session token');
   }
-
   const nonce = provider.generateNonce();
+  const timestamp = context.timestamp ?? String(Date.now());
+  const hashHex = (value: string): string => Array.from(sha256(remoteSessionEncodeUtf8(value)))
+    .map(byte => byte.toString(16).padStart(2, '0')).join('');
+  const dataToSign = buildRemoteRequestProof(
+    { version: '2', timestamp, method: context.method, path: context.path, sessionToken },
+    nonce, hashHex(JSON.stringify(body ?? {})), hashHex(sessionToken)
+  );
   return {
+    'x-aglit-request-version': '2',
+    'x-aglit-request-timestamp': timestamp,
     'x-aglit-request-nonce': nonce,
     'x-aglit-request-signature': provider.signRequest({
-      privateKeyBase64,
-      body,
-      nonce,
+      privateKeyBase64, body, nonce, dataToSign,
       algorithm: normalizeSigningAlgorithm(signing?.algorithm),
     }),
   };

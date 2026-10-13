@@ -43,7 +43,7 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
       prepareRemoteSessionRequest: (body, options) => {
         assertAccount();
         const credentials = dependencies.resolveCredentials(scope);
-        const provider = credentials.provider;
+        const provider = { ...credentials.provider, requestContext: options?.requestContext };
         if (
           credentials.accountId !== accountId ||
           !provider.signing?.privateKeyBase64 ||
@@ -61,7 +61,10 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
       parseRemoteJsonResponse: async <T>(response: Response): Promise<T> => {
         assertAccount();
         const payload: unknown = await response.json();
-        if (!isRemoteSessionEncryptedPayload(payload)) return payload as T;
+        if (!isRemoteSessionEncryptedPayload(payload)) {
+          if (!response.ok) return { success: false, reason: 'remote_session_required' } as T;
+          throw failure('Encrypted Voice response required.', 401);
+        }
         if (!responseProvider?.encryption)
           throw failure('Voice response encryption is unavailable.', 401);
         // Use the keys captured for the actual request, never another selected device's AES cache.

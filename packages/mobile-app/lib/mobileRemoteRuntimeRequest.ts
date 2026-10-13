@@ -2,7 +2,7 @@ import { isRemoteSessionSetupRequiredReason } from '@aglit-ai/public-api-client'
 
 type PrepareRemoteSessionRequest = (
   body: unknown,
-  options?: { encrypt?: boolean; remoteSessionToken?: string | null }
+  options?: { encrypt?: boolean; remoteSessionToken?: string | null; requestContext?: { method: string; path: string } }
 ) => { headers: Record<string, string>; jsonBody: unknown };
 
 type ParseRemoteJsonResponse = <T>(response: Response) => Promise<T>;
@@ -154,7 +154,8 @@ export const createMobileRemoteRuntimeRequester = ({
       let prepared: { headers: Record<string, string>; jsonBody: unknown };
       try {
         prepared = prepareRemoteSessionRequest(payload, {
-          encrypt: options.encrypt === true && !isSafeMethod(method),
+          encrypt: !isSafeMethod(method),
+          requestContext: { method, path: url },
           ...(Object.prototype.hasOwnProperty.call(options, 'remoteSessionToken')
             ? { remoteSessionToken: options.remoteSessionToken ?? null }
             : {}),
@@ -170,8 +171,8 @@ export const createMobileRemoteRuntimeRequester = ({
         throw error;
       }
       const headers: Record<string, string> = {
-        ...prepared.headers,
         ...(options.extraHeaders ?? {}),
+        ...prepared.headers,
       };
 
       if (isSafeMethod(method)) {

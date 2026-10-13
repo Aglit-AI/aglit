@@ -25,6 +25,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+import org.json.JSONObject
 import java.io.File
 import java.lang.ref.WeakReference
 import java.security.SecureRandom
@@ -188,6 +189,9 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
       aesKey = options.getStringOrNull("aesKeyBase64")?.takeIf { it.isNotBlank() }?.let {
         Base64.decode(it, Base64.DEFAULT)
       }
+      require(aesKey?.size == 32 && android.net.Uri.parse(wsUrl).getQueryParameter("e2e") == "1") {
+        "Encrypted native voice requires a 256-bit session key"
+      }
       if (!agentId.isNullOrBlank() && !sessionId.isNullOrBlank()) {
         startForegroundSession(agentId, sessionId, options.getStringOrNull("title"))
       }
@@ -209,19 +213,32 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
       webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
         override fun onOpen(ws: WebSocket, response: Response) {
           Log.i(TAG, "voice websocket opened sessionId=${sessionId ?: "unknown"}")
-          ws.send(configJson)
+          val encryptedConfig = encryptJson(configJson)
+          if (encryptedConfig == null || !ws.send(encryptedConfig)) {
+            rejectUnencryptedFrame(ws)
+            return
+          }
           startAudioCapture(ws)
         }
 
         override fun onMessage(ws: WebSocket, text: String) {
+          val plaintext = decryptJson(text)
+          if (plaintext == null) {
+            rejectUnencryptedFrame(ws)
+            return
+          }
           emitEvent(Arguments.createMap().apply {
             putString("type", "json")
-            putString("payloadJson", text)
+            putString("payloadJson", plaintext)
           })
         }
 
         override fun onMessage(ws: WebSocket, bytes: ByteString) {
-          val data = decryptIfNeeded(bytes.toByteArray()) ?: bytes.toByteArray()
+          val data = decryptIfNeeded(bytes.toByteArray())
+          if (data == null) {
+            rejectUnencryptedFrame(ws)
+            return
+          }
           Log.i(TAG, "tts audio received bytes=${data.size}")
           playAudio(data)
           emitEvent(Arguments.createMap().apply {
@@ -268,7 +285,8 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
 
   @ReactMethod
   fun sendVoiceTransportMessage(messageJson: String, promise: Promise) {
-    val sent = webSocket?.send(messageJson) == true
+    val encrypted = encryptJson(messageJson)
+    val sent = encrypted != null && webSocket?.send(encrypted) == true
     if (!sent) {
       handleTransportFailure("message send", RuntimeException("websocket not accepting message"))
     }
@@ -347,7 +365,11 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
         }
         emitAudioLevel(buffer, read)
         val pcm = buffer.copyOf(read)
-        val payload = encryptIfNeeded(pcm) ?: pcm
+        val payload = encryptIfNeeded(pcm)
+        if (payload == null) {
+          rejectUnencryptedFrame(ws)
+          break
+        }
         if (!ws.send(ByteString.of(*payload))) {
           handleTransportFailure("audio send", RuntimeException("websocket not accepting audio"))
           break
@@ -402,6 +424,9 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
       aesKey = options.getStringOrNull("aesKeyBase64")?.takeIf { it.isNotBlank() }?.let {
         Base64.decode(it, Base64.DEFAULT)
       }
+      require(aesKey?.size == 32 && android.net.Uri.parse(wsUrl).getQueryParameter("e2e") == "1") {
+        "Encrypted native voice requires a 256-bit session key"
+      }
       val requestBuilder = Request.Builder().url(wsUrl)
       if (options.hasKey("headers")) {
         options.getMap("headers")?.let { headers ->
@@ -420,19 +445,32 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
         override fun onOpen(ws: WebSocket, response: Response) {
           Log.i(TAG, "voice websocket reconnected sessionId=${sessionId ?: "unknown"} attempt=$reconnectAttemptCount")
           reconnectAttemptCount = 0
-          ws.send(configJson)
+          val encryptedConfig = encryptJson(configJson)
+          if (encryptedConfig == null || !ws.send(encryptedConfig)) {
+            rejectUnencryptedFrame(ws)
+            return
+          }
           startAudioCapture(ws)
         }
 
         override fun onMessage(ws: WebSocket, text: String) {
+          val plaintext = decryptJson(text)
+          if (plaintext == null) {
+            rejectUnencryptedFrame(ws)
+            return
+          }
           emitEvent(Arguments.createMap().apply {
             putString("type", "json")
-            putString("payloadJson", text)
+            putString("payloadJson", plaintext)
           })
         }
 
         override fun onMessage(ws: WebSocket, bytes: ByteString) {
-          val data = decryptIfNeeded(bytes.toByteArray()) ?: bytes.toByteArray()
+          val data = decryptIfNeeded(bytes.toByteArray())
+          if (data == null) {
+            rejectUnencryptedFrame(ws)
+            return
+          }
           Log.i(TAG, "tts audio received bytes=${data.size}")
           playAudio(data)
           emitEvent(Arguments.createMap().apply {
@@ -505,6 +543,36 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
     }
   }
 
+  private fun rejectUnencryptedFrame(ws: WebSocket) {
+    if (ws !== webSocket) return
+    transportStoppedExplicitly = true
+    emitError("Voice encryption verification failed; reconnect the secure session")
+    stopVoiceTransportInternal()
+  }
+
+  private fun encryptJson(text: String): String? {
+    val encrypted = encryptIfNeeded(text.toByteArray(Charsets.UTF_8)) ?: return null
+    return JSONObject().apply {
+      put("_aglitEncrypted", true)
+      put("algorithm", "AES-256-GCM")
+      put("nonce", Base64.encodeToString(encrypted.copyOfRange(0, 12), Base64.NO_WRAP))
+      put("ciphertext", Base64.encodeToString(encrypted.copyOfRange(12, encrypted.size), Base64.NO_WRAP))
+    }.toString()
+  }
+
+  private fun decryptJson(text: String): String? {
+    return try {
+      val envelope = JSONObject(text)
+      if (!envelope.optBoolean("_aglitEncrypted") || envelope.optString("algorithm") != "AES-256-GCM") return null
+      val nonce = Base64.decode(envelope.getString("nonce"), Base64.DEFAULT)
+      val ciphertext = Base64.decode(envelope.getString("ciphertext"), Base64.DEFAULT)
+      if (nonce.size != 12 || ciphertext.size < 16) return null
+      decryptIfNeeded(nonce + ciphertext)?.toString(Charsets.UTF_8)
+    } catch (_: Exception) {
+      null
+    }
+  }
+
   private fun encryptIfNeeded(data: ByteArray): ByteArray? {
     val key = aesKey ?: return null
     return try {
@@ -520,8 +588,8 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
   }
 
   private fun decryptIfNeeded(data: ByteArray): ByteArray? {
-    val key = aesKey ?: return data
-    if (data.size <= 28) return null
+    val key = aesKey ?: return null
+    if (data.size < 28) return null
     return try {
       val nonce = data.copyOfRange(0, 12)
       val encrypted = data.copyOfRange(12, data.size)

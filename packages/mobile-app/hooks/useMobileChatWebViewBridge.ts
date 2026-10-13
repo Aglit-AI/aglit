@@ -1,3 +1,4 @@
+import { assertMobileRequestProof } from '../utils/mobileRequestProof';
 import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
 import { NativeEventEmitter, Platform } from 'react-native';
 import type { WebViewMessageEvent } from 'react-native-webview';
@@ -339,7 +340,19 @@ export function useMobileChatWebViewBridge(props: any) {
         let result: unknown = null;
         let error: string | null = null;
         try {
-          result = nativeCryptoRef.current!.request(parsed);
+          if (parsed.operation === 'commitBootstrap') {
+            const scope = nativeSessionScopeRef?.current;
+            if (!scope?.accountId || parsed.scopeId !== scope.scopeId || parsed.deviceId !== scope.deviceId ||
+                parsed.payload?.scopeId !== scope.scopeId || parsed.payload?.deviceId !== scope.deviceId) {
+              throw new Error('native_crypto_scope_mismatch');
+            }
+            if (!acceptWebSessionSnapshot || !await acceptWebSessionSnapshot(parsed.payload)) {
+              throw new Error('native_crypto_bootstrap_rejected');
+            }
+            result = true;
+          } else {
+            result = nativeCryptoRef.current!.request(parsed);
+          }
         } catch (failure) {
           error = failure instanceof Error ? failure.message : 'native_crypto_failed';
         }
@@ -705,6 +718,7 @@ export function useMobileChatWebViewBridge(props: any) {
             : null;
         const targetRemoteDeviceId =
           requestedRemoteDeviceId ?? resolveTargetDeviceId(mountedChatTarget, activeRemoteDeviceId);
+        if (!nativeSessionScopeRef?.current?.accountId || targetRemoteDeviceId !== nativeSessionScopeRef.current.deviceId) return;
         let deviceRemoteSession =
           targetRemoteDeviceId && runtime.remoteSessionByDeviceRef?.current
             ? runtime.remoteSessionByDeviceRef.current[targetRemoteDeviceId]
@@ -1174,59 +1188,15 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'remoteSessionCommitted') {
-        acceptWebSessionSnapshot?.(parsed);
+        // Legacy one-way commits cannot establish a session; the awaited crypto operation does.
         return;
       }
       if (parsed.type === 'remoteSessionRepairResult') {
         onWebSessionRepairResult?.(parsed);
         return;
       }
-      if (
-        acceptWebSessionSnapshot &&
-        (parsed.type === 'remoteSessionToken' ||
-          parsed.type === 'remoteSessionId' ||
-          parsed.type === 'serverEncryptionPublicKey')
-      ) {
-        // The shared manager sends one authenticated commit after these legacy
-        // notifications. Never publish a mixed token/session/key to native Voice.
-        return;
-      }
-      if (parsed.type === 'remoteSessionToken') {
-        const token = typeof parsed.token === 'string' ? parsed.token.trim() : null;
-        if (token && token.length > 0) {
-          console.log('[2FA] Received remote session token from WebView');
-          remoteSessionTokenRef.current = token;
-          void SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, token).catch(err =>
-            console.warn('[2FA] Failed to persist remote session token:', err)
-          );
-          syncRemoteSessionMapForActiveDevice(undefined, token);
-        }
-        return;
-      }
-
-      if (parsed.type === 'publicAuthSessionId') {
-        const authSessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : '';
-        if (authSessionId && typeof transferPublicAuthSession === 'function') {
-          await transferPublicAuthSession(authSessionId);
-        }
-        return;
-      }
-
-      if (parsed.type === 'remoteSessionId') {
-        const sessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : null;
-        if (sessionId && sessionId.length > 0) {
-          console.log('[2FA] Received remote session id from WebView');
-          remoteSessionIdRef.current = sessionId;
-          void SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, sessionId).catch(err =>
-            console.warn('[2FA] Failed to persist remote session id:', err)
-          );
-          syncRemoteSessionMapForActiveDevice(sessionId, undefined);
-        }
-        return;
-      }
-
-      if (parsed.type === 'serverEncryptionPublicKey') {
-        // A page-supplied key alone is not an authenticated device rotation.
+      if (['remoteSessionToken', 'remoteSessionId', 'serverEncryptionPublicKey', 'signingKeys'].includes(parsed.type)) {
+        // Session/key adoption only happens through the verified, awaited commitBootstrap operation.
         return;
       }
 
@@ -1322,29 +1292,10 @@ export function useMobileChatWebViewBridge(props: any) {
           errorMessage = 'missing_signing_keys';
         } else {
           try {
-            if (dataToSign) {
-              signature = signRawWithKey(
-                signingKeys.privateKeyBase64,
-                dataToSign,
-                signingKeys.algorithm ?? 'Ed25519'
-              );
-            } else {
-              if (!nonce) {
-                throw new Error('missing_nonce');
-              }
-              let body: unknown = {};
-              try {
-                body = bodyJson ? JSON.parse(bodyJson) : {};
-              } catch {
-                body = bodyJson;
-              }
-              signature = signRequestWithKey(
-                signingKeys.privateKeyBase64,
-                body,
-                nonce,
-                signingKeys.algorithm ?? 'Ed25519'
-              );
-            }
+            const currentSession = remoteSessionByDeviceRef?.current?.[signingScope.deviceId];
+            if (!dataToSign || !nonce || !currentSession?.sessionToken) throw new Error('native_request_proof_required');
+            assertMobileRequestProof(dataToSign, nonce, currentSession.sessionToken, signingScope.deviceId, bodyJson);
+            signature = signRawWithKey(signingKeys.privateKeyBase64, dataToSign, signingKeys.algorithm ?? 'Ed25519');
           } catch (error) {
             errorMessage = String(error);
           }
@@ -1362,37 +1313,6 @@ export function useMobileChatWebViewBridge(props: any) {
             `window.__AGLIT_HANDLE_SIGN_RESPONSE__ && window.__AGLIT_HANDLE_SIGN_RESPONSE__(${payload}); true;`
           );
         }
-        return;
-      }
-
-      if (parsed.type === 'signingKeys') {
-        const sessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : null;
-        const privateKeyBase64 =
-          typeof parsed.privateKeyBase64 === 'string' ? parsed.privateKeyBase64.trim() : null;
-        const publicKeyBase64 =
-          typeof parsed.publicKeyBase64 === 'string' ? parsed.publicKeyBase64.trim() : null;
-        const algorithm =
-          parsed.algorithm === 'RSA-SHA256'
-            ? 'RSA-SHA256'
-            : parsed.algorithm === 'Ed25519'
-              ? 'Ed25519'
-              : inferSigningAlgorithm(publicKeyBase64);
-
-        if (privateKeyBase64 && publicKeyBase64) {
-          console.log('[2FA] Received signing keys from WebView');
-          signingKeysRef.current = { privateKeyBase64, publicKeyBase64, algorithm };
-          void SecureStore.setItemAsync(
-            SIGNING_KEYS_STORAGE_KEY,
-            JSON.stringify({ privateKeyBase64, publicKeyBase64, algorithm })
-          ).catch(err => console.warn('[2FA] Failed to persist signing keys:', err));
-        }
-        if (sessionId) {
-          remoteSessionIdRef.current = sessionId;
-          void SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, sessionId).catch(err =>
-            console.warn('[2FA] Failed to persist remote session id:', err)
-          );
-        }
-        syncRemoteSessionMapForActiveDevice(sessionId, undefined);
         return;
       }
 

@@ -1,3 +1,4 @@
+import { mobileDeviceIdentityStorageKey } from '../utils/mobileDeviceIdentity';
 import { publicMobileSigningMaterial, publicMobileEncryptionMaterial } from '../utils/mobileWebViewSecurity';
 import { AppState, Platform } from 'react-native';
 import { useCallback, useEffect, useRef } from 'react';
@@ -9,6 +10,8 @@ import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRep
 import { readMobileBootstrapStorage } from './mobileBootstrapStorage';
 import {
   deriveECDHPublicKeyBase64,
+  generateECDHKeyPair,
+  generateEd25519KeyPair,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 
 const resolveMountedTargetDeviceId = (
@@ -29,7 +32,7 @@ const normalizeStoredEncryptionKeys = (
 ): {
   privateKeyBase64: string;
   publicKeyBase64: string;
-  serverPublicKeyBase64: string;
+  serverPublicKeyBase64?: string;
 } | null => {
   if (!value || typeof value !== 'object') {
     return null;
@@ -46,14 +49,8 @@ const normalizeStoredEncryptionKeys = (
   if (!privateKeyBase64) {
     return null;
   }
-  const serverPublicKeyBase64 =
-    typeof record.serverPublicKeyBase64 === 'string' &&
-    record.serverPublicKeyBase64.trim().length > 0
-      ? record.serverPublicKeyBase64.trim()
-      : serverPublicKeyFallback;
-  if (!serverPublicKeyBase64) {
-    return null;
-  }
+  // Only the session map restored against a verified device pin may restore a server key.
+  const serverPublicKeyBase64 = serverPublicKeyFallback ?? undefined;
   const publicKeyBase64 =
     typeof record.publicKeyBase64 === 'string' && record.publicKeyBase64.trim().length > 0
       ? record.publicKeyBase64.trim()
@@ -561,8 +558,17 @@ true;
           try {
             const parsed = JSON.parse(storedSessionMap);
             if (parsed && typeof parsed === 'object') {
-              remoteSessionByDeviceRef.current = parsed;
-              setRemoteSessionByDevice(remoteSessionByDeviceRef.current);
+              const accountId = (userEmail || storedEmail || '').trim().toLowerCase();
+              const verified: Record<string, any> = {};
+              for (const [deviceId, value] of Object.entries(parsed)) {
+                const session = value as any;
+                if (!accountId || session?.verifiedAccountId !== accountId ||
+                    !/^[0-9a-f]{64}$/.test(session?.verifiedIdentityFingerprint ?? '')) continue;
+                const pin = await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(accountId, deviceId));
+                if (pin === session.verifiedIdentityFingerprint) verified[deviceId] = session;
+              }
+              remoteSessionByDeviceRef.current = verified;
+              setRemoteSessionByDevice(verified);
             }
           } catch (parseError) {
             console.warn('[auth] Failed to parse stored remote session map:', parseError);
@@ -598,16 +604,10 @@ true;
               'bootstrap-restore-active-remote-session'
             );
           }
-        } else if (storedRemoteSessionToken && !remoteSessionTokenRef.current) {
-          remoteSessionTokenRef.current = storedRemoteSessionToken;
-          if (
-            !syncMountedWebViewBridgeStateRef.current('bootstrap-restore-legacy-remote-session')
-          ) {
-            injectMobileWebViewBridgeRepair(
-              chatWebViewRef,
-              'bootstrap-restore-legacy-remote-session'
-            );
-          }
+        } else {
+          remoteSessionTokenRef.current = null;
+          remoteSessionIdRef.current = null;
+          derivedAesKeyRef.current = null;
         }
         if (storedClientInstanceId && storedClientInstanceId.trim().length > 0) {
           clientInstanceIdRef.current = storedClientInstanceId.trim();
@@ -651,10 +651,10 @@ true;
             );
             if (normalizedEncryptionKeys) {
               encryptionKeysRef.current = normalizedEncryptionKeys;
-              derivedAesKeyRef.current = deriveAESKey(
+              derivedAesKeyRef.current = normalizedEncryptionKeys.serverPublicKeyBase64 ? deriveAESKey(
                 normalizedEncryptionKeys.privateKeyBase64,
                 normalizedEncryptionKeys.serverPublicKeyBase64
-              );
+              ) : null;
               console.log('[auth] Restored device encryption keys from storage');
               hadValidSessionRef.current = true;
               if (
@@ -760,9 +760,15 @@ true;
             '[auth] Cleared unusable remote session restored without ECDH server material'
           );
         }
-        if (!remoteSessionIdRef.current && storedRemoteSessionId) {
-          remoteSessionIdRef.current = storedRemoteSessionId;
-          console.log('[auth] Restored remote session ID from legacy storage');
+        // Generate and persist client keys in the native process before the WebView can bootstrap.
+        // A first-time pairing has no server key yet; that is learned only from a pinned signed proof.
+        if (!signingKeysRef.current?.privateKeyBase64) {
+          signingKeysRef.current = { ...generateEd25519KeyPair(), algorithm: 'Ed25519' };
+          await SecureStore.setItemAsync(signingKeysStorageKey, JSON.stringify(signingKeysRef.current));
+        }
+        if (!encryptionKeysRef.current?.privateKeyBase64) {
+          encryptionKeysRef.current = generateECDHKeyPair();
+          await SecureStore.setItemAsync(encryptionKeysStorageKey, JSON.stringify(encryptionKeysRef.current));
         }
         const recoverCookieBackedSessionTransfer = async (
           publicApiClient: ReturnType<typeof createMobilePublicApiClient>,

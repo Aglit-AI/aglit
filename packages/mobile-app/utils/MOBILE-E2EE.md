@@ -38,3 +38,29 @@ Run the bounded dependency-free behavioral coverage with a Node version supporti
 
 The tests exercise the generated bridge, actual navigation/message callbacks and
 native crypto scoping. Physical-device validation remains necessary before release.
+
+`commitBootstrap` is the only session adoption operation. It awaits native
+verification of the device's signed bootstrap transcript, local client keys,
+active account/device scope, and a SecureStore fingerprint pin. First pairing
+and explicit replacement require the trusted pairing UI's full target-local
+fingerprint input. Background repair cannot introduce a pin. Legacy cached
+sessions without verified account and fingerprint metadata are discarded while
+client private keys remain native. The app generates initial client keys before
+loading the authenticated WebView.
+
+Native HTTP proofs bind the method, canonical route/query, session token hash,
+timestamp, nonce and encrypted request bytes. The native signer validates this
+context before signing. Successful remote JSON and preview responses must be
+encrypted; unsigned server-key headers cannot replace paired keys. Native Voice
+requires E2EE and encrypts config, control and transcript JSON in addition to
+binary audio.
+
+Additional focused checks:
+
+- `node --test packages/mobile-app/utils/mobileE2eeProtocol.test.mjs`
+- On macOS, `node --test packages/mobile-app/utils/mobileNativeVoiceEncryption.test.mjs`
+
+The protocol tests execute the production TypeScript functions with real RSA and
+AES-GCM test data. The voice test extracts the actual Swift crypto helpers and
+runs them with CryptoKit, checking interoperability, tampering and fail-closed
+behavior. It does not build the iOS app or Android application.

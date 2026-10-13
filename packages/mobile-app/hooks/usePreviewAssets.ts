@@ -155,7 +155,7 @@ export function usePreviewAssets(props: UsePreviewAssetsProps) {
           return previewUrlWithDevice;
         }
       })();
-      const requestHeaders = buildPreviewAssetHeaders();
+      const requestHeaders = buildPreviewAssetHeaders(previewUrlWithRouting);
 
       previewDebug('requesting preview asset', {
         url: previewUrlWithRouting,
@@ -182,7 +182,7 @@ export function usePreviewAssets(props: UsePreviewAssetsProps) {
         return null;
       }
 
-      const responseClone = response.clone();
+
       const responseEncrypted = response.headers.get('x-aglit-encrypted') === '1';
       const contentTypeHeader = response.headers.get('content-type') ?? '';
       const normalizedContentType = contentTypeHeader.split(';')[0]?.trim() || 'image/png';
@@ -211,7 +211,7 @@ export function usePreviewAssets(props: UsePreviewAssetsProps) {
                 return null;
               }
             })()
-          : payload;
+          : null;
 
         const binaryPayload =
           decryptedPayload && typeof decryptedPayload === 'object'
@@ -222,18 +222,6 @@ export function usePreviewAssets(props: UsePreviewAssetsProps) {
           binaryPayload._binary !== true ||
           typeof binaryPayload.data !== 'string'
         ) {
-          try {
-            const arrayBuffer = await responseClone.arrayBuffer();
-            if (arrayBuffer.byteLength > 0) {
-              return `data:${normalizedContentType};base64,${arrayBufferToBase64(arrayBuffer)}`;
-            }
-          } catch (fallbackError) {
-            console.warn('[preview] Binary fallback failed for preview payload:', fallbackError, {
-              url: previewUrlWithRouting,
-              responseEncrypted,
-              contentTypeHeader,
-            });
-          }
           console.warn('[preview] Preview payload missing binary frame data', {
             url: previewUrlWithRouting,
             responseEncrypted,
@@ -260,24 +248,8 @@ export function usePreviewAssets(props: UsePreviewAssetsProps) {
         return dataUrl;
       }
 
-      try {
-        const arrayBuffer = await response.arrayBuffer();
-        if (arrayBuffer.byteLength === 0) {
-          return null;
-        }
-        const base64 = arrayBufferToBase64(arrayBuffer);
-        const dataUrl = `data:${normalizedContentType};base64,${base64}`;
-        previewDebug('decoded raw preview bytes', {
-          url: previewUrlWithRouting,
-          contentType: normalizedContentType,
-          byteLength: arrayBuffer.byteLength,
-          dataUrlLength: dataUrl.length,
-        });
-        return dataUrl;
-      } catch (error) {
-        console.warn('[preview] Failed to read preview image bytes:', error);
-        return null;
-      }
+      console.warn('[preview] Rejected unencrypted preview response');
+      return null;
     },
     [appendRemoteAccessDeviceId, buildPreviewAssetHeaders, ensurePreviewAesKey, previewDebug]
   );

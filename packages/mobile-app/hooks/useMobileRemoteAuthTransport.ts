@@ -7,6 +7,7 @@ import {
   encryptRemoteSessionPayload,
   prepareEncryptedRemoteSessionRequest,
   prepareSignedRemoteSessionRequest,
+  signRaw,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import * as ExpoCrypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
@@ -129,24 +130,6 @@ export function useMobileRemoteAuthTransport(props: any) {
         ...buildRemoteAccessMetadataHeaders(),
       };
 
-      try {
-        return prepareSignedRemoteSessionRequest(body ?? {}, {
-          signing: signingKeysRef.current,
-          remoteSessionToken,
-          bearerToken,
-          headers,
-          generateNonce,
-          signRequest: ({ privateKeyBase64, body: requestBody, nonce, algorithm }) =>
-            signRequestWithKey(privateKeyBase64, requestBody, nonce, algorithm),
-        }).headers;
-      } catch (error) {
-        console.warn(
-          '[buildAuthHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
-          error
-        );
-        resetRemoteAccessCredentials?.('signing_failed');
-      }
-
       return buildRemoteSessionHeaders({
         headers,
         bearerToken,
@@ -178,42 +161,15 @@ export function useMobileRemoteAuthTransport(props: any) {
     [activeRemoteDeviceIdRef]
   );
 
-  const getSigningHeaders = useCallback(
-    (body: unknown): Record<string, string> => {
-      const signingKeys = signingKeysRef.current;
-      if (!signingKeys?.privateKeyBase64) {
-        return {};
-      }
-
-      try {
-        const nonce = generateNonce();
-        const signature = signRequestWithKey(
-          signingKeys.privateKeyBase64,
-          body,
-          nonce,
-          signingKeys.algorithm ?? 'Ed25519'
-        );
-        return {
-          'x-aglit-request-nonce': nonce,
-          'x-aglit-request-signature': signature,
-        };
-      } catch (error) {
-        console.warn(
-          '[getSigningHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
-          error
-        );
-        resetRemoteAccessCredentials?.('signing_failed');
-        return {};
-      }
-    },
-    [generateNonce, resetRemoteAccessCredentials, signRequestWithKey, signingKeysRef]
-  );
+  const getSigningHeaders = useCallback((): never => {
+    throw new Error('Use prepareRemoteSessionRequest with explicit method/path context');
+  }, []);
 
   const encryptRequestBody = useCallback(
     (body: unknown): unknown => {
       const encKeys = encryptionKeysRef.current;
       if (!encKeys?.privateKeyBase64 || !encKeys?.serverPublicKeyBase64) {
-        return body;
+        throw handleRemoteSessionEncryptionFailure(new Error('Remote session ECDH material is missing'), 'no_encryption_key');
       }
 
       try {
@@ -224,69 +180,16 @@ export function useMobileRemoteAuthTransport(props: any) {
         derivedAesKeyRef.current = aesKey;
         return encryptRemoteSessionPayload(body, aesKey, ExpoCrypto.getRandomBytes);
       } catch (error) {
-        console.warn('[encryptRequestBody] Failed to encrypt body:', error);
-        return body;
+        throw handleRemoteSessionEncryptionFailure(error, 'encryption_required');
       }
     },
-    [derivedAesKeyRef, encryptionKeysRef]
-  );
-
-  const applyServerEncryptionPublicKey = useCallback(
-    (serverPublicKeyBase64: string | null | undefined): boolean => {
-      const normalizedServerKey =
-        typeof serverPublicKeyBase64 === 'string' && serverPublicKeyBase64.trim().length > 0
-          ? serverPublicKeyBase64.trim()
-          : null;
-      if (!normalizedServerKey) {
-        return false;
-      }
-
-      const currentEncryptionKeys = encryptionKeysRef.current;
-      if (!currentEncryptionKeys?.privateKeyBase64) {
-        return false;
-      }
-
-      const nextEncryptionKeys = {
-        ...currentEncryptionKeys,
-        publicKeyBase64:
-          currentEncryptionKeys.publicKeyBase64 ||
-          deriveECDHPublicKeyBase64(currentEncryptionKeys.privateKeyBase64),
-        serverPublicKeyBase64: normalizedServerKey,
-      };
-      encryptionKeysRef.current = nextEncryptionKeys;
-      try {
-        derivedAesKeyRef.current = deriveRemoteSessionAesKeyFromEcdh({
-          privateKeyBase64: currentEncryptionKeys.privateKeyBase64,
-          serverPublicKeyBase64: normalizedServerKey,
-        });
-      } catch (error) {
-        derivedAesKeyRef.current = null;
-        console.warn('[remote-auth] Failed to derive AES key from server header:', error);
-      }
-
-      if (typeof encryptionKeysStorageKey === 'string' && encryptionKeysStorageKey.length > 0) {
-        void SecureStore.setItemAsync(
-          encryptionKeysStorageKey,
-          JSON.stringify(nextEncryptionKeys)
-        ).catch(error =>
-          console.warn('[remote-auth] Failed to persist server encryption key:', error)
-        );
-      }
-      syncRemoteSessionMapForActiveDevice?.(undefined, undefined, normalizedServerKey);
-      return true;
-    },
-    [
-      derivedAesKeyRef,
-      encryptionKeysRef,
-      encryptionKeysStorageKey,
-      syncRemoteSessionMapForActiveDevice,
-    ]
+    [derivedAesKeyRef, encryptionKeysRef, handleRemoteSessionEncryptionFailure]
   );
 
   const decryptResponseData = useCallback(
     <T>(data: unknown): T => {
       if (!isEncryptedEnvelope(data)) {
-        return data as T;
+        throw handleRemoteSessionEncryptionFailure(new Error('Encrypted remote response required'), 'encryption_required');
       }
 
       let aesKey = derivedAesKeyRef.current;
@@ -341,57 +244,8 @@ export function useMobileRemoteAuthTransport(props: any) {
     [decryptPayload, derivedAesKeyRef, handleRemoteSessionEncryptionFailure, isEncryptedEnvelope]
   );
 
-  const decryptResponseDataWithServerKeyCandidate = useCallback(
-    <T>(data: unknown, serverPublicKeyBase64: string | null | undefined): T => {
-      if (!isEncryptedEnvelope(data)) {
-        applyServerEncryptionPublicKey(serverPublicKeyBase64);
-        return data as T;
-      }
-
-      try {
-        return decryptResponseData<T>(data);
-      } catch (initialError) {
-        const normalizedServerKey =
-          typeof serverPublicKeyBase64 === 'string' && serverPublicKeyBase64.trim().length > 0
-            ? serverPublicKeyBase64.trim()
-            : null;
-        const currentEncryptionKeys = encryptionKeysRef.current;
-        if (!normalizedServerKey || !currentEncryptionKeys?.privateKeyBase64) {
-          throw initialError;
-        }
-
-        try {
-          const candidateAesKey = deriveRemoteSessionAesKeyFromEcdh({
-            privateKeyBase64: currentEncryptionKeys.privateKeyBase64,
-            serverPublicKeyBase64: normalizedServerKey,
-          });
-          const decrypted = decryptPayload(candidateAesKey, data) as T;
-          applyServerEncryptionPublicKey(normalizedServerKey);
-          return decrypted;
-        } catch (candidateError) {
-          console.warn('[remote-auth] Server encryption header did not decrypt response', {
-            initialError:
-              initialError instanceof Error ? initialError.message : String(initialError),
-            candidateError:
-              candidateError instanceof Error ? candidateError.message : String(candidateError),
-          });
-          throw initialError;
-        }
-      }
-    },
-    [
-      applyServerEncryptionPublicKey,
-      decryptPayload,
-      decryptResponseData,
-      encryptionKeysRef,
-      isEncryptedEnvelope,
-    ]
-  );
-
   const parseRemoteJsonResponse = useCallback(
     async <T>(response: Response): Promise<T> => {
-      const serverEncryptionPublicKey = response.headers.get('x-aglit-server-encryption-key');
-
       const contentType = response.headers.get('content-type') || '';
       if (contentType.toLowerCase().includes('text/html')) {
         throw handleRemoteSessionEncryptionFailure(
@@ -414,7 +268,7 @@ export function useMobileRemoteAuthTransport(props: any) {
       }
 
       if (!trimmed) {
-        return {} as T;
+        throw handleRemoteSessionEncryptionFailure(new Error('Encrypted remote response required'), 'encryption_required');
       }
 
       let parsed: unknown;
@@ -424,9 +278,14 @@ export function useMobileRemoteAuthTransport(props: any) {
         throw new Error('Invalid JSON response');
       }
 
-      return decryptResponseDataWithServerKeyCandidate<T>(parsed, serverEncryptionPublicKey);
+      if (!response.ok && !isEncryptedEnvelope(parsed)) {
+        // Plain failures can request repair, but never supply metadata or replacement keys.
+        const record = parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : {};
+        return { success: false, reason: typeof record.reason === 'string' ? record.reason : 'remote_session_required' } as T;
+      }
+      return decryptResponseData<T>(parsed);
     },
-    [decryptResponseDataWithServerKeyCandidate, handleRemoteSessionEncryptionFailure]
+    [decryptResponseData, handleRemoteSessionEncryptionFailure, isEncryptedEnvelope]
   );
 
   const ensurePreviewAesKey = useCallback((): Uint8Array | null => {
@@ -450,42 +309,13 @@ export function useMobileRemoteAuthTransport(props: any) {
     }
   }, [derivedAesKeyRef, encryptionKeysRef]);
 
-  const buildPreviewAssetHeaders = useCallback((): Record<string, string> => {
-    const remoteSessionToken = remoteSessionTokenRef.current;
-    const signingKeys = signingKeysRef.current;
-    let signingHeaders: Record<string, string> | null = null;
-    if (signingKeys?.privateKeyBase64) {
-      try {
-        const nonce = generateNonce();
-        const signature = signRequestWithKey(
-          signingKeys.privateKeyBase64,
-          {},
-          nonce,
-          signingKeys.algorithm ?? 'Ed25519'
-        );
-        signingHeaders = {
-          'x-aglit-request-nonce': nonce,
-          'x-aglit-request-signature': signature,
-        };
-      } catch (error) {
-        console.warn('[preview] Failed to sign preview image request:', error);
-      }
-    }
-
-    return buildRemoteSessionHeaders({
-      headers: {
-        ...buildBearerAuthHeaders(),
-      },
-      remoteSessionToken,
-      signingHeaders,
-    });
-  }, [
-    buildBearerAuthHeaders,
-    generateNonce,
-    remoteSessionTokenRef,
-    signRequestWithKey,
-    signingKeysRef,
-  ]);
+  const buildPreviewAssetHeaders = useCallback((path: string): Record<string, string> =>
+    prepareSignedRemoteSessionRequest({}, {
+      signing: signingKeysRef.current, remoteSessionToken: remoteSessionTokenRef.current,
+      headers: buildBearerAuthHeaders(), requestContext: { method: 'GET', path }, generateNonce,
+      signRequest: ({ privateKeyBase64, dataToSign, algorithm }) => signRaw(privateKeyBase64, dataToSign, algorithm),
+    }).headers,
+  [buildBearerAuthHeaders, generateNonce, remoteSessionTokenRef, signingKeysRef]);
 
   const buildProtectedAssetImageHeaders = useCallback(
     (): Record<string, string> =>
@@ -498,30 +328,14 @@ export function useMobileRemoteAuthTransport(props: any) {
     [buildBearerAuthHeaders, remoteSessionTokenRef]
   );
 
-  const buildSignedRequest = useCallback(
-    (
-      method: 'POST' | 'PUT' | 'DELETE' | 'PATCH',
-      body: unknown,
-      options?: { encrypt?: boolean }
-    ): { headers: Record<string, string>; body: string } => {
-      void method;
-      const finalBody = options?.encrypt ? encryptRequestBody(body) : body;
-
-      return {
-        headers: {
-          'Content-Type': 'application/json',
-          ...buildAuthHeaders(finalBody),
-        },
-        body: JSON.stringify(finalBody),
-      };
-    },
-    [buildAuthHeaders, encryptRequestBody]
-  );
+  const buildSignedRequest = useCallback((): never => {
+    throw new Error('Use prepareRemoteSessionRequest with explicit method/path context');
+  }, []);
 
   const prepareRemoteSessionRequest = useCallback(
     (
       body: unknown,
-      options?: { encrypt?: boolean; remoteSessionToken?: string | null }
+      options?: { encrypt?: boolean; remoteSessionToken?: string | null; requestContext?: { method: string; path: string } }
     ): { headers: Record<string, string>; jsonBody: unknown } => {
       const remoteSessionToken =
         options && Object.prototype.hasOwnProperty.call(options, 'remoteSessionToken')
@@ -531,6 +345,7 @@ export function useMobileRemoteAuthTransport(props: any) {
         try {
           return prepareEncryptedRemoteSessionRequest(body, {
             signing: signingKeysRef.current,
+            requestContext: options?.requestContext,
             encryption: encryptionKeysRef.current,
             remoteSessionToken,
             bearerToken: spoofTokenRef.current || accessTokenRef.current,
@@ -540,8 +355,8 @@ export function useMobileRemoteAuthTransport(props: any) {
             },
             randomBytes: ExpoCrypto.getRandomBytes,
             generateNonce,
-            signRequest: ({ privateKeyBase64, body: requestBody, nonce, algorithm }) =>
-              signRequestWithKey(privateKeyBase64, requestBody, nonce, algorithm),
+            signRequest: ({ privateKeyBase64, dataToSign, algorithm }) =>
+              signRaw(privateKeyBase64, dataToSign, algorithm),
             getCachedAesKey: () => null,
             setCachedAesKey: key => {
               derivedAesKeyRef.current = key;
@@ -554,6 +369,7 @@ export function useMobileRemoteAuthTransport(props: any) {
       try {
         return prepareSignedRemoteSessionRequest(body ?? {}, {
           signing: signingKeysRef.current,
+          requestContext: options?.requestContext,
           remoteSessionToken,
           bearerToken: spoofTokenRef.current || accessTokenRef.current,
           headers: {
@@ -561,27 +377,11 @@ export function useMobileRemoteAuthTransport(props: any) {
             ...buildRemoteAccessMetadataHeaders(),
           },
           generateNonce,
-          signRequest: ({ privateKeyBase64, body: requestBody, nonce, algorithm }) =>
-            signRequestWithKey(privateKeyBase64, requestBody, nonce, algorithm),
+          signRequest: ({ privateKeyBase64, dataToSign, algorithm }) =>
+            signRaw(privateKeyBase64, dataToSign, algorithm),
         });
       } catch (error) {
-        console.warn(
-          '[prepareRemoteSessionRequest] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
-          error
-        );
-        resetRemoteAccessCredentials?.('signing_failed');
-        return {
-          headers: buildRemoteSessionHeaders({
-            headers: {
-              ...buildBearerAuthHeaders(),
-              ...buildRemoteAccessMetadataHeaders(),
-            },
-            bearerToken: spoofTokenRef.current || accessTokenRef.current,
-            remoteSessionToken,
-            payload: body,
-          }),
-          jsonBody: body ?? {},
-        };
+        throw handleRemoteSessionEncryptionFailure(error, 'request_proof_required');
       }
     },
     [
