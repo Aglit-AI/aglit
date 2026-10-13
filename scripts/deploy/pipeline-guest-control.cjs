@@ -2,8 +2,9 @@
 // Executed on the registered guest over existing SSH. Credentials never leave it.
 async function control(input) {
   if(!input||typeof input!=='object'||Array.isArray(input)||!['inventory','metrics','sanity','rollback','permission-reset','verify-legacy-controller','maintenance','maintenance-status'].includes(input.action)||!/^([a-f0-9]{16})$/.test(input.deviceId)||!/^([a-f0-9]{64})$/.test(input.fingerprint))throw Error('Invalid guest control input');
-  const keys=['action','deviceId','fingerprint',...(input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:['maintenance','maintenance-status'].includes(input.action)?['jobId']:[])];
+  const keys=['action','deviceId','fingerprint',...(input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:input.action==='maintenance'?['jobId','buildsOnly']:input.action==='maintenance-status'?['jobId']:[])];
   if(Object.keys(input).some(key=>!keys.includes(key)))throw Error('Unknown guest control input');
+  if(input.buildsOnly!==undefined&&typeof input.buildsOnly!=='boolean')throw Error('Invalid build cleanup scope');
   const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
   const userData=process.platform==='win32'?path.join(process.env.APPDATA,'Aglit AI'):path.join(os.homedir(),'Library','Application Support','Aglit AI');
   const der=crypto.createPublicKey(fs.readFileSync(path.join(userData,'app-rsa-key.pem'))).export({type:'spki',format:'der'});
@@ -98,7 +99,10 @@ async function control(input) {
       const tool=async args=>{
         const response=await fetch(new URL('/agents/root-agent/tools/execute',origin),{method:'POST',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:JSON.stringify({params:{name:'p1_task',arguments:{...args,x_aglit_ai_tool_reason:'Run the operator-requested Pipeline cleanup workflow on this verified device'}}}),signal:AbortSignal.timeout(30000)});
         const output=await response.json();const value=output.result?._meta?.result;
-        if(!response.ok||output.result?.isError||value?.success!==true)throw Error('Device cleanup task request failed');
+        if(!response.ok||output.result?.isError||value?.success!==true){
+          const phase=['list','get','get_run','create','run','continue'].includes(args.action)?args.action:'request';
+          throw Error('Device cleanup task '+phase+' failed ('+response.status+')');
+        }
         return value;
       };
       const key='pipeline-device-maintenance:'+input.deviceId;
@@ -107,6 +111,7 @@ async function control(input) {
       const matches=(listed.tasks||[]).filter(task=>task.isSystemTask===true&&task.systemTaskKey===key);
       if(matches.length>1)throw Error('Multiple Pipeline cleanup tasks require inspection');
       const objective='Run guarded maintenance on this original device only. Target at least 50 GB free disk (50,000,000,000 bytes). Use the aglit-computer-cleanup skill and existing supported worktree, committed-source and installed-generation collectors. Preserve serving and rollback installs, active providers, sessions, worktrees with dirty or unmerged work, recent checkouts, pinned generations, unknown owners and active build/deploy locks. Never access or relocate the physical host, reset OS permissions, purge user data, kill unrelated processes, or create recurring schedules. Measure guest disk, RAM, CPU/load and TCP sockets before and after. Record each removed and protected resource with its reason, observed free-space delta and remaining shortfall. A requested cleanup is not a completed cleanup; finish only after fresh capacity readback, or report the exact protected blockers.';
+      const buildObjective='The operator explicitly requests deletion of all disposable build scratch, compiled outputs and build caches on this original device. Use the aglit-computer-cleanup skill and supported collectors. Inventory exact known build roots and current native process/open-file, lease and release pins before deletion; recheck ownership immediately before each mutation. Preserve source edits and source checkouts, serving applications, installed rollback generations, credentials, user data, active employee providers, unknown owners and pinned release archives. Checkpoint or stop only proven superseded build attempts owned by this cleanup scope, retaining recovery refs and submission metadata; never kill unrelated processes or bypass native approvals. Do not access or move the physical host, reset permissions, create schedules, or run removed test/formatting tooling. Include ~/.aglit-ai/builds/pipeline if present, configured legacy deploy workspaces, and verified inactive compiler outputs through their supported collector. Measure free disk, RAM pressure/swap and CPU before and after. Record removed/protected paths and actual recovered bytes. Finish only after verifying deletion; report every protected or unavailable build rather than claiming everything was purged.';
       let task=matches[0];
       if(!task){
         const created=await tool({action:'create',status:'active',name:'Pipeline Device Cleanup',description:'Manual Pipeline maintenance for device '+input.deviceId,source:'system',isSystemTask:true,systemTaskKey:key,complexity:'low',priority:'p2',trigger:[],sequence:{tool:{id:'pipeline-device-cleanup',type:'call-tool',label:'Clean this device',config:{toolId:'p1_chat',agentId:'root-agent',arguments:{action:'send_message',message:objective,create_session_id:'{{workflow.sessionId}}'},metadata:{taskExecution:{autoApproveTools:false}}}}}});
@@ -133,18 +138,24 @@ async function control(input) {
         if(value.taskId!==task.id||value.run?.id!==prior.receipt.runId||value.run.taskId!==task.id)throw Error('Existing cleanup run binding changed');
         if(value.run.status==='paused')throw Error('Existing cleanup run is paused; preserve it');
         if(value.run.status==='running'&&value.durable_state?.status==='running'&&value.activity?.provider_owner_present===true){
+          if(input.buildsOnly){
+            const sessionId=prior.receipt.sessionId;
+            if(!sessionId)throw Error('Existing cleanup session is unavailable; preserve the run');
+            const continued=await tool({action:'continue',objective:buildObjective,employee_instructions:buildObjective,task_id:task.id,run_id:prior.receipt.runId,session_id:sessionId,send_follow_up:true,focus:false});
+            if(continued.decision!=='continued'||continued.selectedTaskId!==task.id||continued.selectedChatSessionId!==sessionId||continued.followUpQueued!==true)throw Error('Build cleanup follow-up was not confirmed');
+          }
           const metrics=await computerMetrics();const receipt={...prior.receipt,requestedAt:Date.now(),diskFreeBytesBefore:metrics.diskFreeBytes};
-          writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,reusedFromJobId:prior.jobId,receipt});return receipt;
+          writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,scope:input.buildsOnly?'builds':'capacity',reusedFromJobId:prior.jobId,receipt});return receipt;
         }
         if(!['completed','succeeded','failed','cancelled','canceled'].includes(value.run.status))throw Error('Existing cleanup owner is unconfirmed; preserve it');
       }
       if(['pending','queued','running','starting','waiting'].includes(task.latestRunStatus)||task.latestRunId&&!task.latestRunStatus)throw Error('Existing cleanup run is busy or unconfirmed');
       const metrics=await computerMetrics();
       writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,phase:'requesting',requestedAt:Date.now()});
-      const launched=await tool({action:'run',taskId:task.id,triggerSource:'manual'});
+      const launched=await tool({action:'run',taskId:task.id,triggerSource:'manual',...(input.buildsOnly?{arguments:{message:buildObjective}}:{})});
       if(launched.taskId!==task.id||typeof launched.runId!=='string'||! /^[A-Za-z0-9._-]{1,128}$/.test(launched.runId)||launched.status!=='started')throw Error('Device cleanup task launch was not confirmed');
       const receipt={deviceId:input.deviceId,taskId:task.id,runId:launched.runId,...(launched.sessionId?{sessionId:launched.sessionId}:{}),requestedAt:Date.now(),state:'requested',diskFreeBytesBefore:metrics.diskFreeBytes,minimumFreeBytes:50e9};
-      writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,receipt});
+      writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,scope:input.buildsOnly?'builds':'capacity',receipt});
       return receipt;
     }finally{fs.closeSync(lockFd);fs.unlinkSync(lock);}
   }

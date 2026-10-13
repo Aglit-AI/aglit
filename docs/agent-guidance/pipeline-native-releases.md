@@ -13,6 +13,15 @@ that its standard archive was verified, not authorization to delete a release.
 Heavy build leases share one machine lock root regardless of scratch folder;
 changing an output directory must never admit a second simultaneous heavy build.
 
+Manual **Clean builds** requests use the existing device-bound Pipeline cleanup
+task with a per-run build-only objective. Automatic pre-deploy maintenance retains
+the capacity objective. A verified active cleanup run receives an exact task/run/chat
+follow-up instead of a duplicate run; paused or unknown runs remain protected.
+Quarantined deployment commands do not prevent independent scratch cleanup, but
+running device operations, concurrent maintenance and all native release pins remain
+protected. Cancelled deployments keep their history without showing failed gates as
+current deployment blockers.
+
 Build selects a registered Staging device and produces its native platform without deploying it. A native runner claims only jobs for its platform; legacy claims default to macOS. The ingress and generated API contract accept the same platform enum and reject unknown inputs.
 
 A sealed candidate targets only devices for its admitted platforms. An explicit incompatible device is rejected. Demo promotion requires every Squad device on those platforms to have served that exact candidate and passed post-deploy sanity. Independent native candidates never borrow another candidate’s canary proof.
