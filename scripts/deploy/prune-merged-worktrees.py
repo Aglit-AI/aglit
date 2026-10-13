@@ -313,8 +313,11 @@ def install_launch_agent(repo, allowed_roots):
         "StartInterval": 3600,
         "StandardOutPath": str(log_dir / "prune-merged-worktrees.log"),
         "StandardErrorPath": str(log_dir / "prune-merged-worktrees.err"),
-        "ProcessType": "Background",
-        "LowPriorityIO": True,
+        # Background I/O throttling can make Git/lsof miss the safety deadlines
+        # during ordinary deploy writes. Lower CPU priority without starving the
+        # bounded reference inventory or weakening any admission check.
+        "ProcessType": "Standard",
+        "Nice": 15,
     }
     temporary = plist.with_suffix(".plist.tmp")
     temporary.write_bytes(plistlib.dumps(config))

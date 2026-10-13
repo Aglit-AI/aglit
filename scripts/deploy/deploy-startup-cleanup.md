@@ -55,6 +55,10 @@ Existing legacy LaunchAgents must be reinstalled from the reviewed collector whe
 updating it; their saved script paths are pinned to the installation checkout. The
 installer supplies Homebrew and system binary directories explicitly because
 launchd does not load shell profiles and HTTPS Git credentials depend on `gh`.
+Use standard launchd I/O scheduling with CPU nice level 15. Whole-job background
+I/O throttling can starve Git and native-reference inventory until their bounded
+safety deadlines expire, preserving every tree even while direct collection works.
+Keep the existing fetch, native-check, age, and removal limits unchanged.
 Inspect the latest ledger for actual deletions or deferred reasons; a zero process
 exit code alone does not establish that any space was reclaimed. Do not add a new
 maintenance schedule alongside the device-bound daily task.
