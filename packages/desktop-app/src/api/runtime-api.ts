@@ -202,7 +202,8 @@ function dispatchRemoteSessionAuthRequired(source: string, reason: string): void
 }
 
 function requestMobileRemoteSessionMaterial(
-  expectedDeviceId = getCurrentRemoteDeviceId()
+  expectedDeviceId = getCurrentRemoteDeviceId(),
+  timeoutMs = 1200
 ): Promise<void> {
   if (!isMobileRemoteEmbedContext() || typeof window === 'undefined') {
     return Promise.resolve();
@@ -223,7 +224,7 @@ function requestMobileRemoteSessionMaterial(
       window.clearTimeout(timeoutId);
       resolve();
     };
-    const timeoutId = window.setTimeout(finish, 1200);
+    const timeoutId = window.setTimeout(finish, timeoutMs);
     window.addEventListener('aglitMobileBridgeRuntimeUpdated', finish, { once: true });
     try {
       rn.postMessage?.(
@@ -4771,6 +4772,10 @@ export const runtimeAPI = {
     options: publicApiClient.PublicApiSecurityAuthenticateAndCommitOptions
   ): Promise<publicApiClient.PublicApiSecurityAuthenticationResult | null> {
     return requireRuntimePublicApiSecurity().authenticateAndCommitBootstrap(options);
+  },
+
+  requestMobileRemoteSessionMaterial(options?: { timeoutMs?: number }): Promise<void> {
+    return requestMobileRemoteSessionMaterial(getCurrentRemoteDeviceId(), options?.timeoutMs);
   },
 
   hasSecuritySigningKey(): Promise<boolean> {
