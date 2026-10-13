@@ -1,3 +1,4 @@
+import { getCodexNativeIoService } from '../../../../provider/codex-native-io-service';
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -5,6 +6,7 @@ import * as path from 'path';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import {
   buildSessionPath,
+  canonicalizeFileAccessPath,
   createTextAssetEventMetadata,
   ensureParentDirectoryExists,
   inferTextFormatFromPath,
@@ -79,7 +81,7 @@ export class SessionWriteTool {
       const absolutePath = path.resolve(sessionDir, filePath);
 
       // Validate the resolved path is still within the session directory (prevent traversal)
-      const relative = path.relative(sessionDir, absolutePath);
+      const relative = path.relative(canonicalizeFileAccessPath(sessionDir), canonicalizeFileAccessPath(absolutePath));
       if (relative.startsWith('..') || path.isAbsolute(relative)) {
         throw new Error(
           'file_path must resolve to a location within the session folder. ' +
@@ -95,12 +97,12 @@ export class SessionWriteTool {
         }
       }
 
-      ensureParentDirectoryExists(absolutePath);
+      await ensureParentDirectoryExists(absolutePath);
 
       const content = args.content;
       const existing = fs.existsSync(absolutePath);
 
-      fs.writeFileSync(absolutePath, content, 'utf8');
+      await getCodexNativeIoService().writeFile(absolutePath, Buffer.from(content, 'utf8'));
       const bytesWritten = Buffer.byteLength(content, 'utf8');
       const formatHint = inferTextFormatFromPath(absolutePath);
       const statusLine = existing

@@ -1,3 +1,5 @@
+import { Readable } from 'stream';
+import { getCodexNativeIoService } from '../../../../provider/codex-native-io-service';
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -88,7 +90,7 @@ export class ViewFileTool {
 
   private async extractPdfText(filePath: string): Promise<PdfExtractionResult> {
     const pdfParse: (dataBuffer: Buffer) => Promise<any> = require('pdf-parse');
-    const fileBuffer = fs.readFileSync(filePath);
+    const fileBuffer = await getCodexNativeIoService().readFile(filePath);
     const parsed = await pdfParse(fileBuffer);
     const extractedText =
       typeof parsed?.text === 'string' ? parsed.text.replace(/\u0000/g, '').trim() : '';
@@ -509,7 +511,7 @@ export class ViewFileTool {
         );
       }
       const endLine = startLine + maxLines - 1;
-      const input = fs.createReadStream(absolutePath, { encoding: 'utf8' });
+      const input = Readable.from([(await getCodexNativeIoService().readFile(absolutePath)).toString('utf8')]);
       const selectedLines: string[] = [];
       let observedLine = 0;
       let hasMore = false;

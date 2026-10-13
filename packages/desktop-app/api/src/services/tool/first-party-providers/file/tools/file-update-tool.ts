@@ -1,3 +1,4 @@
+import { getCodexNativeIoService } from '../../../../provider/codex-native-io-service';
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 
@@ -195,7 +196,7 @@ export class FileUpdateTool {
         throw new Error(`Cannot update a directory: ${absolutePath}`);
       }
 
-      const originalRaw = fs.readFileSync(absolutePath, 'utf8');
+      const originalRaw = (await getCodexNativeIoService().readFile(absolutePath)).toString('utf8');
       const newlineKind = originalRaw.includes('\r\n') ? '\r\n' : '\n';
       const normalizedOriginal = originalRaw.replace(/\r\n/g, '\n');
       let updatedNormalized = normalizedOriginal;
@@ -383,16 +384,18 @@ export class FileUpdateTool {
       }
 
       const agentId = context?.agentId ?? 'default';
-      const backupPath = createSessionFileBackup({
+      const backupPath = await createSessionFileBackup({
         sourcePath: absolutePath,
         agentId,
         sessionId,
       });
+      if (!backupPath) throw new Error('Cannot preserve a backup before update.');
       try {
-        fs.writeFileSync(absolutePath, finalOutput, 'utf8');
-        assertWrittenTextMatches(fs.readFileSync(absolutePath, 'utf8'), finalOutput);
-      } catch (error) {
-        if (backupPath) fs.copyFileSync(backupPath, absolutePath);
+        await getCodexNativeIoService().writeFile(absolutePath, Buffer.from(finalOutput, 'utf8'));
+        assertWrittenTextMatches((await getCodexNativeIoService().readFile(absolutePath)).toString('utf8'), finalOutput);
+      } catch (error: any) {
+        if (error?.indeterminate === true) throw error;
+        if (backupPath) await getCodexNativeIoService().writeFile(absolutePath, await getCodexNativeIoService().readFile(backupPath));
         throw error;
       }
 
