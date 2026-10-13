@@ -21,6 +21,27 @@ type Runtime = {
   deniedRequest?: { method: string; connector?: string; tool?: string };
 };
 
+export type CustomerRegistryNativeObservation = {
+  agentId: string; sessionId: string; threadId: string; nativeSessionId: string;
+  invocationId: string; completedAt: number; browserOnly: boolean;
+};
+const customerRegistryExecutions = new Map<string, {
+  runtime: Runtime; observation: CustomerRegistryNativeObservation;
+}>();
+/** Native composition only. Observes an existing approved execution; starts nothing. */
+export async function inspectExecutedCustomerNativeRuntime(agentId: string, sessionId: string,
+  assertAuthorized: () => Promise<void>): Promise<CustomerRegistryNativeObservation | undefined> {
+  if (process.env.AGLIT_LOCAL_GUEST !== '1') throw new Error('Native customer guest required');
+  await assertAuthorized();
+  await assertCustomerNativeBrowserSession(PathManager.getUserDataPath(), sessionId, AbortSignal.timeout(8000));
+  const key = `${agentId}/${sessionId}`, entry = customerRegistryExecutions.get(key);
+  if (!entry || entry.runtime.closed || entry.runtime.child.exitCode !== null || entry.runtime.child.signalCode !== null) return;
+  await entry.runtime.customerBrowser?.assertLive();
+  await assertAuthorized();
+  if (customerRegistryExecutions.get(key) !== entry || entry.runtime.closed) return;
+  return Object.freeze({ ...entry.observation });
+}
+
 type ManagedCaptureConsent = {
   status: 'completed' | 'stopped' | 'failed'; allowedCaptureDialogs?: number; error?: string;
 };
@@ -214,6 +235,7 @@ export class CodexComputerService {
   private terminate(runtime: Runtime): void {
     if (runtime.closed) return;
     runtime.closed = true;
+    for (const [key, entry] of customerRegistryExecutions) if (entry.runtime === runtime) customerRegistryExecutions.delete(key);
     runtime.customerBrowser?.cancellation.abort();
     if (runtime.idle) clearTimeout(runtime.idle);
     for (const pending of runtime.pending.values()) {
@@ -485,6 +507,12 @@ export class CodexComputerService {
         const consent = await captureConsent?.stop();
         if (consent) result._meta = { ...result._meta, managedNativeCaptureConsent: consent };
         if (runtime.deniedRequest) result._meta = { ...result._meta, nativeApprovalDenied: runtime.deniedRequest };
+        if (process.env.AGLIT_LOCAL_GUEST === '1' && !result.isError && !runtime.deniedRequest && !signal?.aborted && !runtime.closed) {
+          await assertCustomerNativeBrowserSession(PathManager.getUserDataPath(), sessionId, signal ?? AbortSignal.timeout(8000));
+          customerRegistryExecutions.set(key, { runtime, observation: { agentId, sessionId,
+            threadId: runtime.threadId, nativeSessionId: runtime.nativeSessionId,
+            invocationId, completedAt: Date.now(), browserOnly: runtime.browserOnly } });
+        }
         return { result, invocationId };
       } finally {
         await captureConsent?.stop();
