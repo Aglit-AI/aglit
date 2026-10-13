@@ -37,7 +37,7 @@ export function mountCustomerSetup(deps: {
   let owner: Readonly<CustomerHostPrincipal> | undefined;
   let closed = false;
   let configurationSaving = false;
-  let activationPending = false;
+  let vmOperationPending = false;
   const active = new Set<AbortController>();
   const principal = async (): Promise<Readonly<CustomerHostPrincipal>> => {
     if (closed || !isCustomerHostRuntime()) throw new Error('Customer setup unavailable');
@@ -135,14 +135,16 @@ export function mountCustomerSetup(deps: {
     }
     if (fields.action === 'vm-instructions') return custody.setupInstructions();
     if (fields.action === 'open-vm-setup') {
-      if (deps.status().state !== 'stopped') throw new Error('Stop the VM runtime before opening its setup window');
+      if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
+        throw new Error('Finish the current VM operation before opening its setup window');
+      vmOperationPending = true;
       const controller = new AbortController();
       const abort = () => controller.abort();
       active.add(controller);
       window.webContents.once('destroyed', abort);
       try { const result = await custody.openSetup(controller.signal); await assertOwner(); return result; }
       catch (error) { controller.abort(); throw error; }
-      finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); }
+      finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); vmOperationPending = false; }
     }
     if (fields.action === 'enroll-vm') {
       if (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
@@ -152,14 +154,14 @@ export function mountCustomerSetup(deps: {
       return custody.enroll((fields.input as { sshUser: string }).sshUser);
     }
     if (fields.action === 'activate-vm') {
-      if (configurationSaving || activationPending) throw new Error('Wait for the current VM operation to finish');
-      activationPending = true;
+      if (configurationSaving || vmOperationPending) throw new Error('Wait for the current VM operation to finish');
+      vmOperationPending = true;
       try { return await deps.startGuest(await custody.options()); }
-      finally { activationPending = false; }
+      finally { vmOperationPending = false; }
     }
     if (fields.action === 'stop-vm') return deps.stopGuest();
     if (fields.action === 'save') {
-      if (configurationSaving || activationPending || deps.status().state !== 'stopped')
+      if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
         throw new Error('Stop the VM runtime before changing its configuration');
       const input = fields.input as Record<string, unknown> | null;
       if (!input || input.executionTarget !== 'vm' ||
