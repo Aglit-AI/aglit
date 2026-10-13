@@ -3762,8 +3762,10 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
                 socket.destroy();
                 return;
               }
-              const { key } = await remoteSessionService.getEncryptionContext(session.sessionId);
+              const { key, peerSigningFingerprint } = await remoteSessionService.getEncryptionContext(session.sessionId);
               (request as any).__e2eEncryptionKey = key;
+              (request as any).__e2eRequestNonce = nonce;
+              (request as any).__e2ePeerSigningFingerprint = peerSigningFingerprint;
             } catch (error) {
               console.error(`❌ [VoiceWS] Session validation error:`, error);
               socket.write('HTTP/1.1 500 Internal Server Error\r\n\r\n');

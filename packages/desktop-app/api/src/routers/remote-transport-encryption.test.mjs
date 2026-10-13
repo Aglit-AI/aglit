@@ -17,7 +17,7 @@ function loadSource(relativePath, dependencies, exports) {
     .replace(/\bexport\s+(?=(?:async\s+)?(?:const|function|class))/g, '');
   return new Function(...Object.keys(dependencies), `${source}\nreturn {${exports.join(',')}};`)(...Object.values(dependencies));
 }
-const binding = loadSource('../../../../crypto/src/remote-channel-binding.ts', {}, ['bindRemoteResponse','unwrapRemoteResponse','createRemoteFrameEncoder','createRemoteFrameDecoder']);
+const binding = loadSource('../../../../crypto/src/remote-channel-binding.ts', {}, ['bindRemoteResponse','unwrapRemoteResponse','createRemoteFrameEncoder','createRemoteFrameDecoder','createAuthenticatedRemoteChannel']);
 const key = randomBytes(32);
 const nonce = 'request-nonce-0123456789';
 const decodeResponse = (res, requestNonce=nonce) => binding.unwrapRemoteResponse(decryptRemoteSessionPayload(key,res.body),requestNonce,res.statusCode);
@@ -158,28 +158,60 @@ test('SSE write helper and wrapper encrypt once and preserve local SSE',()=>{
   const local=response(); sse.writeRemoteSseData({},local,{text:'local'});
   assert.equal(local.bytes[0],'data: {"text":"local"}\n\n');
 });
+const voiceCodec=loadSource('../../../../crypto/src/remote-voice-channel.ts',{
+ ...binding,remoteSessionBytesToBase64:value=>Buffer.from(value).toString('base64'),remoteSessionBase64ToBytes:value=>new Uint8Array(Buffer.from(value,'base64')),
+},['createRemoteVoiceChannel']);
 const voice=loadSource('../services/voice/voice-transport-security.ts',{
-  randomBytes, encryptRemoteSessionPayload, decryptRemoteSessionPayload,isRemoteSessionEncryptedPayload,
-},['requireRemoteVoiceEncryption','encodeVoiceJson','decodeVoiceJson']);
-test('all remote voice requires encryption and every JSON control/transcript is authenticated',()=>{
-  assert.throws(()=>voice.requireRemoteVoiceEncryption(true,false,key),/required/);
-  assert.throws(()=>voice.requireRemoteVoiceEncryption(true,true,null),/required/);
-  voice.requireRemoteVoiceEncryption(true,true,key);
-  const encoded=voice.encodeVoiceJson({type:'transcription',text:'private words'},true,key);
-  assert.ok(!encoded.includes('private words'));
-  assert.deepEqual(voice.decodeVoiceJson(encoded,true,key),{type:'transcription',text:'private words'});
-  assert.throws(()=>voice.decodeVoiceJson('{"type":"config"}',true,key),/Encrypted/);
-  const bad=JSON.parse(encoded); bad.ciphertext=Buffer.alloc(32).toString('base64');
-  assert.throws(()=>voice.decodeVoiceJson(JSON.stringify(bad),true,key));
+ randomBytes,encryptRemoteSessionPayload,decryptRemoteSessionPayload,...voiceCodec,
+},['requireRemoteVoiceEncryption','createEndpointVoiceChannel']);
+const identity='a'.repeat(64);
+const clientVoice=(requestNonce=nonce)=>voiceCodec.createRemoteVoiceChannel({verifiedIdentityFingerprint:identity,requestNonce,role:'initiator',crypto:{encrypt:value=>encryptRemoteSessionPayload(value,key),decrypt:value=>decryptRemoteSessionPayload(key,value)}});
+test('remote voice audio/control share bound sequence and require both authenticated terminals',async()=>{
+ assert.throws(()=>voice.requireRemoteVoiceEncryption(true,false,key),/required/);
+ assert.throws(()=>voice.requireRemoteVoiceEncryption(true,true,null),/required/);
+ const server=voice.createEndpointVoiceChannel(key,nonce,identity),client=clientVoice();
+ const config=await client.sealJson({type:'config',text:'private words'});
+ const audio=await client.sealAudio(new Uint8Array([1,2,3]));
+ assert.ok(!config.includes('private words'));assert.ok(!Buffer.from(audio).includes(Buffer.from('AQID')));
+ assert.deepEqual(await server.open(config),{done:false,payload:{type:'config',text:'private words'}});
+ assert.deepEqual(await server.open(audio),{done:false,audio:new Uint8Array([1,2,3])});
+ assert.deepEqual(await client.open(await server.sealJson({type:'transcription',text:'private'})),{done:false,payload:{type:'transcription',text:'private'}});
+ assert.deepEqual(await client.open(await server.sealAudio(new Uint8Array([4,5]))),{done:false,audio:new Uint8Array([4,5])});
+ await server.open(await client.closeSend());server.assertReceiveComplete();
+ await client.open(await server.closeSend());client.assertReceiveComplete();
 });
-const browser=loadSource('../../../src/utils/encrypted-voice-socket.ts',{},['encryptVoiceSocketMessages']);
-test('browser voice encrypts controls before sending subsequent binary frames',async()=>{
-  const sent=[]; const socket={readyState:1,send:value=>sent.push(value),close(){this.readyState=3;}};
-  browser.encryptVoiceSocketMessages(socket,async value=>encryptRemoteSessionPayload(value,key),error=>{throw error;});
-  socket.send(JSON.stringify({type:'config',text:'private'})); socket.send(new Uint8Array([1,2]));
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(sent.length,2); assert.deepEqual(decryptRemoteSessionPayload(key,JSON.parse(sent[0])),{type:'config',text:'private'});
-  assert.deepEqual(sent[1],new Uint8Array([1,2]));
+test('voice rejects plaintext, reflection, cross-handshake, replay and reordering then fails permanently',async()=>{
+ for(const attack of ['plaintext','reflection','nonce','replay','order']){
+  const client=clientVoice(),server=voice.createEndpointVoiceChannel(key,nonce,identity);
+  const first=await client.sealJson({type:'config'}),second=await client.sealAudio(new Uint8Array([1]));
+  let bad=first;
+  if(attack==='plaintext')bad='{"type":"config"}';
+  if(attack==='reflection')bad=await server.sealAudio(new Uint8Array([1]));
+  if(attack==='nonce')bad=await clientVoice('different-nonce-0123456789').sealJson({type:'config'});
+  if(attack==='replay')await server.open(first);
+  if(attack==='order')bad=second;
+  await assert.rejects(server.open(bad));
+  await assert.rejects(server.open(first));await assert.rejects(server.sealJson({type:'pong'}));
+ }
+ const client=clientVoice();assert.throws(()=>client.assertReceiveComplete(),/authentication failed/);
+});
+test('voice tampering cannot resume, and endpoint key is immutable after connection',async()=>{
+ const captured=Buffer.from(key),server=voice.createEndpointVoiceChannel(captured,nonce,identity),client=clientVoice();captured.fill(0);
+ assert.equal((await server.open(await client.sealJson({type:'ping'}))).payload.type,'ping');
+ const wire=await client.sealAudio(new Uint8Array([9]));wire[wire.length-1]^=1;
+ await assert.rejects(server.open(wire));await assert.rejects(server.sealAudio(new Uint8Array([1])));
+});
+const browser=loadSource('../../../src/utils/encrypted-voice-socket.ts',voiceCodec,['encryptVoiceSocketMessages']);
+test('browser socket serializes control/audio/terminal encryption and verifies response channel',async()=>{
+ const sent=[];const socket={readyState:1,send:value=>sent.push(value),close(){this.readyState=3;}};
+ const adapter=browser.encryptVoiceSocketMessages(socket,{verifiedIdentityFingerprint:identity,requestNonce:nonce,role:'initiator',crypto:{encrypt:async value=>{await new Promise(resolve=>setImmediate(resolve));return encryptRemoteSessionPayload(value,key);},decrypt:value=>decryptRemoteSessionPayload(key,value)}},error=>{throw error;});
+ socket.send(JSON.stringify({type:'config',text:'private'}));socket.send(new Uint8Array([1,2]));socket.close(1000);
+ for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));
+ const server=voice.createEndpointVoiceChannel(key,nonce,identity);
+ assert.equal(sent.length,3);assert.equal((await server.open(sent[0])).payload.type,'config');
+ assert.deepEqual((await server.open(sent[1])).audio,new Uint8Array([1,2]));assert.deepEqual(await server.open(sent[2]),{done:true});server.assertReceiveComplete();
+ assert.equal((await adapter.open(await server.sealJson({type:'transcription'}))).payload.type,'transcription');
+ await adapter.open(await server.closeSend());adapter.assertReceiveComplete();
 });
 
 test('relay-visible bearer token alone cannot authorize a protected read',async()=>{
@@ -247,4 +279,31 @@ test('SSE event names, ids and retry values are private authenticated fields',()
  const output=e.push('event: metric\nid: private-id\nretry: 2500\ndata: {"value":17}\n\nid: cursor-only\n\n').join('');
  assert.deepEqual(seen,[{_aglitSse:2,event:'metric',id:'private-id',retry:2500,data:{value:17}},{_aglitSse:2,id:'cursor-only'}]);
  assert.ok(!output.includes('metric'));assert.ok(!output.includes('private-id'));assert.ok(!output.includes('2500'));
+});
+
+function voiceServiceMethods(start,end) {
+ const source=readFileSync(new URL('../services/voice/voice-websocket-service.ts',import.meta.url),'utf8');
+ const methods=source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)));
+ return new Function('WebSocket',`${stripTypeScriptTypes(`class Service {${methods}}`)};return Service;`)({OPEN:1});
+}
+test('actual voice dispatch consumes muted/unconfigured audio and closes on subsequent replay',async()=>{
+ const Dispatch=voiceServiceMethods('  private async handleMessage(', '  private tryParseBinaryJsonMessage(');
+ const dispatch=new Dispatch();const server=voice.createEndpointVoiceChannel(key,nonce,identity),client=clientVoice();
+ const closes=[],events=[],audio=[];const ws={close:(...args)=>closes.push(args)};
+ dispatch.voiceChannels=new WeakMap([[ws,server]]);dispatch.handleJsonMessage=async(_,value)=>events.push(value);dispatch.handleAudioData=(_,value)=>audio.push(value);dispatch.closeVoiceSocket=()=>{};
+ const session={ws,e2eEnabled:true,isConfigured:false,micMuted:true};
+ await dispatch.handleMessage(session,Buffer.from(await client.sealAudio(new Uint8Array([1]))));
+ const control=await client.sealJson({type:'config'});await dispatch.handleMessage(session,control);
+ assert.equal(events.length,1);assert.equal(audio.length,0);assert.equal(closes.length,0);
+ await dispatch.handleMessage(session,control);assert.equal(closes[0][0],4402);assert.equal(events.length,1);
+ const unverified={ws:{close:(...args)=>closes.push(args)},e2eEnabled:true,isConfigured:true};
+ await dispatch.handleMessage(unverified,'{"type":"config"}');assert.equal(closes.length,2);
+});
+test('actual voice sender retains channel after session teardown and orders audio with control',async()=>{
+ const Sender=voiceServiceMethods('  private sendJson(', '  private clearProviderSubscription(');
+ const sender=new Sender(),sent=[],ws={readyState:1,send:value=>sent.push(value),close(){this.readyState=3;}};
+ sender.sessions=new Map();sender.voiceChannels=new WeakMap([[ws,voice.createEndpointVoiceChannel(key,nonce,identity)]]);
+ sender.sendJson(ws,{type:'transcription',text:'private'});sender.sendAudio({ws,e2eEnabled:true},Buffer.from([2]));sender.closeVoiceSocket(ws,1000,'Done');
+ for(let i=0;i<6;i++)await new Promise(resolve=>setImmediate(resolve));
+ const client=clientVoice();assert.equal(sent.length,3);assert.equal((await client.open(sent[0])).payload.text,'private');assert.equal((await client.open(sent[1])).audio[0],2);assert.deepEqual(await client.open(sent[2]),{done:true});client.assertReceiveComplete();
 });

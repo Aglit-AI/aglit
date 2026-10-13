@@ -29,7 +29,7 @@
  */
 
 import { WebSocket, WebSocketServer } from 'ws';
-import { decodeVoiceJson, encodeVoiceJson, requireRemoteVoiceEncryption } from './voice-transport-security';
+import { createEndpointVoiceChannel, requireRemoteVoiceEncryption } from './voice-transport-security';
 import { IncomingMessage } from 'http';
 import {
   WELL_KNOWN_APP_IDS,
@@ -50,7 +50,7 @@ import {
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { randomUUID, createCipheriv, createDecipheriv, randomBytes, createHash } from 'crypto';
+import { randomUUID } from 'crypto';
 import {
   stripNamespaceMarkers,
   substituteVariables,
@@ -296,10 +296,6 @@ const WAKE_WORD_UTTERANCE_DEDUPE_MS =
   Number(process.env.AGLIT_WAKE_WORD_UTTERANCE_DEDUPE_MS) || 1500;
 
 // E2E encryption constants (must match client)
-const AES_GCM_NONCE_LENGTH = 12;
-const AES_GCM_TAG_LENGTH = 16;
-const E2E_DECRYPT_FAILURE_WINDOW_MS = 3000;
-const E2E_DECRYPT_FAILURE_THRESHOLD = 2;
 const BINARY_JSON_MAX_BYTES = 8192;
 
 function buildWavFromPCM(pcm: Buffer, sampleRate: number): Buffer {
@@ -441,12 +437,6 @@ interface VoiceSession {
   isFromInterrupt?: boolean;
   /** Whether E2E encryption is enabled for this session */
   e2eEnabled: boolean;
-  /** Derived AES key for E2E encryption/decryption */
-  encryptionKey: Buffer | null;
-  /** Track consecutive decrypt failures to trigger key repair */
-  decryptFailureCount?: number;
-  decryptFailureWindowStart?: number | null;
-  decryptFailureTriggered?: boolean;
   /** Active provider stream ID for server-side loop */
   activeStreamId?: string;
   /** Active subscriber for provider events */
@@ -590,7 +580,7 @@ class VoiceWebSocketService {
   private sessions = new Map<string, VoiceSession>();
   private chatSessionIndex = new Map<string, string>();
   private connectionKeyIndex = new Map<string, string>();
-  private transportEncryption = new WeakMap<WebSocket, { enabled: boolean; key: Buffer | null }>();
+  private voiceChannels = new WeakMap<WebSocket, ReturnType<typeof createEndpointVoiceChannel>>();
   private activeTtsStreams = new Set<string>();
   private wss: WebSocketServer | null = null;
   private warmupsStarted = false;
@@ -1081,61 +1071,6 @@ class VoiceWebSocketService {
   }
 
   /**
-   * Set the encryption key for a voice session.
-   * Called by remote-access-server after validating the remote session.
-   */
-  setSessionEncryptionKey(voiceSessionId: string, encryptionKey: Buffer): boolean {
-    const session = this.sessions.get(voiceSessionId);
-    if (!session) {
-      console.warn(`⚠️ [VoiceWS] Cannot set encryption key: session ${voiceSessionId} not found`);
-      return false;
-    }
-    if (!session.e2eEnabled) {
-      console.warn(
-        `⚠️ [VoiceWS] Cannot set encryption key: E2E not enabled for session ${voiceSessionId}`
-      );
-      return false;
-    }
-    session.encryptionKey = encryptionKey;
-    this.transportEncryption.set(session.ws, { enabled: true, key: encryptionKey });
-    voiceConsoleLog(`🔐 [VoiceWS] Encryption key set for session ${voiceSessionId}`);
-    return true;
-  }
-
-  /**
-   * Encrypt binary data for WebSocket transmission.
-   * Returns: [12-byte nonce][ciphertext with GCM tag]
-   */
-  private encryptBinary(key: Buffer, data: Buffer): Buffer {
-    const nonce = randomBytes(AES_GCM_NONCE_LENGTH);
-    const cipher = createCipheriv('aes-256-gcm', key, nonce);
-    const ciphertext = Buffer.concat([cipher.update(data), cipher.final()]);
-    const tag = cipher.getAuthTag();
-    return Buffer.concat([nonce, ciphertext, tag]);
-  }
-
-  /**
-   * Decrypt binary data from WebSocket.
-   * Expects: [12-byte nonce][ciphertext with GCM tag]
-   */
-  private decryptBinary(key: Buffer, encryptedData: Buffer): Buffer {
-    if (encryptedData.length < AES_GCM_NONCE_LENGTH + AES_GCM_TAG_LENGTH + 1) {
-      throw new Error('Encrypted data too short');
-    }
-
-    const nonce = encryptedData.subarray(0, AES_GCM_NONCE_LENGTH);
-    const ciphertext = encryptedData.subarray(
-      AES_GCM_NONCE_LENGTH,
-      encryptedData.length - AES_GCM_TAG_LENGTH
-    );
-    const tag = encryptedData.subarray(encryptedData.length - AES_GCM_TAG_LENGTH);
-
-    const decipher = createDecipheriv('aes-256-gcm', key, nonce);
-    decipher.setAuthTag(tag);
-    return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-  }
-
-  /**
    * Handle new WebSocket connection
    */
   private handleConnection(ws: WebSocket, req: IncomingMessage): void {
@@ -1154,24 +1089,17 @@ class VoiceWebSocketService {
     const isRemoteSession =
       url.pathname.startsWith('/remote-access/') || url.searchParams.has('session');
 
-    // Check if encryption key was attached by remote-access-server or proxy headers
-    const headerKey = req.headers['x-aglit-voice-e2e-key'];
-    const headerKeyValue = Array.isArray(headerKey) ? headerKey[0] : headerKey;
-    let encryptionKeyFromHeader: Buffer | undefined;
-    if (typeof headerKeyValue === 'string' && headerKeyValue.trim()) {
-      try {
-        encryptionKeyFromHeader = Buffer.from(headerKeyValue, 'base64');
-      } catch (error) {
-        console.warn('⚠️ [VoiceWS] Invalid E2E key header:', error);
-      }
-    }
-    const encryptionKey =
-      ((req as any).__e2eEncryptionKey as Buffer | undefined) ?? encryptionKeyFromHeader;
-
+    // Only the endpoint upgrade verifier may install these process-local credentials.
+    const encryptionKey = (req as any).__e2eEncryptionKey as Buffer | undefined;
     try {
       requireRemoteVoiceEncryption(isRemoteSession, e2eEnabled, encryptionKey);
+      if (e2eEnabled) {
+        if (!encryptionKey) throw new Error('Voice channel key unavailable');
+        this.voiceChannels.set(ws, createEndpointVoiceChannel(encryptionKey,
+          (req as any).__e2eRequestNonce, (req as any).__e2ePeerSigningFingerprint));
+      }
     } catch {
-      ws.close(4401, 'End-to-end encryption required for remote voice');
+      ws.close(4401, 'Authenticated encrypted voice channel required');
       return;
     }
 
@@ -1184,7 +1112,7 @@ class VoiceWebSocketService {
         voiceConsoleLog(
           `🎤 [VoiceWS] Replacing active connection for "${connectionKey}" (${existingConnection} -> ${sessionId})`
         );
-        existingSession.ws.close(4000, 'Replaced by new voice connection');
+        this.closeVoiceSocket(existingSession.ws, 4000, 'Replaced by new voice connection');
       } else if (existingSession) {
         this.sessions.delete(existingConnection);
       }
@@ -1218,10 +1146,6 @@ class VoiceWebSocketService {
       peakEnergy: 0,
       energyDropStart: null,
       e2eEnabled,
-      encryptionKey: encryptionKey ?? null,
-      decryptFailureCount: 0,
-      decryptFailureWindowStart: null,
-      decryptFailureTriggered: false,
       ttsBuffer: '',
       ttsQueue: [],
       ttsActive: false,
@@ -1258,20 +1182,6 @@ class VoiceWebSocketService {
       // NOTE: Speech queue is managed by voiceTTSService (initialized in handleConfigMessage)
     };
 
-    if (e2eEnabled) {
-      // Log key fingerprint (SHA-256 hash of key, first 8 hex chars) for debugging key mismatches
-      const keyFingerprint = encryptionKey
-        ? createHash('sha256').update(encryptionKey).digest('hex').slice(0, 8)
-        : 'none';
-      voiceConsoleLog(
-        `🔐 [VoiceWS] E2E encryption enabled for session ${sessionId}, key: ${encryptionKey ? 'present' : 'missing'}, fingerprint: ${keyFingerprint}`
-      );
-    }
-    voiceLog(
-      `🔑 [VoiceWS] Request-scoped public auth ${session.requestScopedPublicApiToken ? 'present' : 'missing'} for voice session ${sessionId}`
-    );
-
-    this.transportEncryption.set(ws, { enabled: e2eEnabled, key: encryptionKey ?? null });
     this.sessions.set(sessionId, session);
 
     ws.on('message', (data: Buffer | ArrayBuffer | Buffer[] | string, isBinary: boolean) => {
@@ -1291,10 +1201,12 @@ class VoiceWebSocketService {
       } else {
         processedData = data.toString();
       }
-      this.handleMessage(session, processedData);
+      void this.handleMessage(session, processedData);
     });
 
     ws.on('close', (code: number, reasonBuffer: Buffer) => {
+      try { this.voiceChannels.get(ws)?.assertReceiveComplete(); }
+      catch { code = 4402; reasonBuffer = Buffer.from('Voice channel ended without authenticated completion'); }
       this.handleDisconnect(session, {
         source: 'close',
         code,
@@ -1321,41 +1233,27 @@ class VoiceWebSocketService {
   /**
    * Handle incoming message (binary audio or JSON config)
    */
-  private handleMessage(session: VoiceSession, data: Buffer | string): void {
-    // JSON message (config or control)
-    if (typeof data === 'string') {
-      try {
-        const msg = decodeVoiceJson(data, session.e2eEnabled, session.encryptionKey);
-        void this.handleJsonMessage(session, msg as any);
-      } catch (e) {
-        console.error('❌ [VoiceWS] Invalid encrypted voice message:', e);
-        if (session.e2eEnabled) session.ws.close(4402, 'Voice message authentication failed');
-      }
-      return;
-    }
-
-    // Binary message (audio data)
-    if (Buffer.isBuffer(data)) {
-      if (!session.isConfigured) {
-        // Ignore audio until we receive a valid config payload.
+  private async handleMessage(session: VoiceSession, data: Buffer | string): Promise<void> {
+    try {
+      const channel = this.voiceChannels.get(session.ws);
+      if (session.e2eEnabled) {
+        if (!channel) throw new Error('Voice channel unavailable');
+        // Consume and verify all audio, including muted/unconfigured frames, before dispatch.
+        const opened = await channel.open(data);
+        if (opened.done) { this.closeVoiceSocket(session.ws, 1000, 'Voice channel complete'); return; }
+        if (opened.audio) {
+          if (session.isConfigured) this.handleAudioData(session, Buffer.from(opened.audio));
+        } else {
+          void this.handleJsonMessage(session, opened.payload as any);
+        }
         return;
       }
-      const jsonMessage = session.e2eEnabled ? null : this.tryParseBinaryJsonMessage(data);
-      if (jsonMessage) {
-        void this.handleJsonMessage(session, jsonMessage);
-        return;
-      }
-      // Log first few binary messages to verify audio is arriving (skip if muted).
-      // Ongoing frame heartbeats are emitted after decryption in handleAudioData.
-      if (!session.micMuted && (!session.frameCount || session.frameCount < 3)) {
-        voiceConsoleLog(`🎤 [VoiceWS] Received binary audio: ${data.length} bytes`);
-        voiceLog(
-          `🎤 [VoiceWS] Received binary audio: ${data.length} bytes, sessionId=${session.config.sessionId}, frame=${session.frameCount ?? 0}`
-        );
-      }
-      this.handleAudioData(session, data);
-    } else {
-      console.warn(`⚠️ [VoiceWS] Unknown message type: ${typeof data}`);
+      if (typeof data === 'string') { void this.handleJsonMessage(session, JSON.parse(data)); return; }
+      const message = this.tryParseBinaryJsonMessage(data);
+      if (message) { void this.handleJsonMessage(session, message); return; }
+      if (session.isConfigured) this.handleAudioData(session, data);
+    } catch {
+      session.ws.close(4402, 'Voice message authentication failed');
     }
   }
 
@@ -1391,40 +1289,6 @@ class VoiceWebSocketService {
         return parsed;
       default:
         return null;
-    }
-  }
-
-  private handleDecryptFailure(session: VoiceSession, error: unknown): void {
-    const now = Date.now();
-    const windowStart = session.decryptFailureWindowStart ?? 0;
-    if (!windowStart || now - windowStart > E2E_DECRYPT_FAILURE_WINDOW_MS) {
-      session.decryptFailureWindowStart = now;
-      session.decryptFailureCount = 0;
-    }
-    session.decryptFailureCount = (session.decryptFailureCount ?? 0) + 1;
-
-    console.error(`❌ [VoiceWS] Failed to decrypt audio:`, error);
-
-    if (
-      session.decryptFailureTriggered ||
-      (session.decryptFailureCount ?? 0) < E2E_DECRYPT_FAILURE_THRESHOLD
-    ) {
-      return;
-    }
-
-    session.decryptFailureTriggered = true;
-    console.warn(
-      `⚠️ [VoiceWS] E2E decrypt failed ${session.decryptFailureCount} times in ${
-        now - (session.decryptFailureWindowStart ?? now)
-      }ms - closing connection`
-    );
-    if (session.ws.readyState === WebSocket.OPEN) {
-      this.sendJson(session.ws, {
-        type: 'error',
-        code: 'e2e_decrypt_failed',
-        message: 'Voice encryption failed. Please re-authenticate to continue.',
-      });
-      session.ws.close(4402, 'E2E decryption failed');
     }
   }
 
@@ -1557,7 +1421,7 @@ class VoiceWebSocketService {
                 type: 'session_replaced',
                 message: 'Voice session moved to another window.',
               });
-              existingSession.ws.close(4001, 'Session replaced by new connection');
+              this.closeVoiceSocket(existingSession.ws, 4001, 'Session replaced by new connection');
             }
             this.sessions.delete(existingVoiceSessionId);
           }
@@ -1592,7 +1456,7 @@ class VoiceWebSocketService {
                 unsubscribeFromGlobalSessionEvents(listenerSession.globalSessionSubscriber);
                 listenerSession.globalSessionSubscriber = undefined;
               }
-              listenerSession.ws.close(4001, 'Voice session taking priority');
+              this.closeVoiceSocket(listenerSession.ws, 4001, 'Voice session taking priority');
               this.sessions.delete(listenerSessionId);
             }
             this.chatSessionIndex.delete('wake-word-summon-listener');
@@ -2483,26 +2347,7 @@ class VoiceWebSocketService {
       return;
     }
 
-    // Decrypt audio if E2E encryption is enabled
-    let decryptedData = audioData;
-    if (session.e2eEnabled && session.encryptionKey) {
-      try {
-        decryptedData = this.decryptBinary(session.encryptionKey, audioData);
-      } catch (err) {
-        this.handleDecryptFailure(session, err);
-        return; // Skip corrupted frame
-      }
-    } else if (session.e2eEnabled && !session.encryptionKey) {
-      // E2E enabled but no key yet - wait for it
-      console.warn(`⚠️ [VoiceWS] E2E enabled but no encryption key yet, dropping frame`);
-      return;
-    }
-
-    if (session.decryptFailureCount) {
-      session.decryptFailureCount = 0;
-      session.decryptFailureWindowStart = null;
-      session.decryptFailureTriggered = false;
-    }
+    const decryptedData = audioData;
 
     // Track frames received for debugging
     if (!session.frameCount) session.frameCount = 0;
@@ -3646,13 +3491,36 @@ class VoiceWebSocketService {
           payload = { ...data, sessionId: fallbackSessionId };
         }
       }
-      const encryption = this.transportEncryption.get(ws);
-      try {
-        ws.send(encodeVoiceJson(payload, encryption?.enabled ?? false, encryption?.key ?? null));
-      } catch {
-        ws.close(4402, 'Voice message encryption failed');
+      const channel = this.voiceChannels.get(ws);
+      if (channel) {
+        void channel.sealJson(payload).then(wire => { if (ws.readyState === WebSocket.OPEN) ws.send(wire); })
+          .catch(() => ws.close(4402, 'Voice message encryption failed'));
+      } else {
+        ws.send(JSON.stringify(payload));
       }
     }
+  }
+
+  private sendAudio(session: VoiceSession, audio: Buffer): void {
+    const channel = this.voiceChannels.get(session.ws);
+    if (channel) {
+      void channel.sealAudio(audio).then(wire => {
+        if (session.ws.readyState === WebSocket.OPEN) session.ws.send(wire);
+      }).catch(() => session.ws.close(4402, 'Voice audio encryption failed'));
+    } else if (!session.e2eEnabled) {
+      session.ws.send(audio);
+    } else {
+      session.ws.close(4402, 'Voice channel unavailable');
+    }
+  }
+
+  private closeVoiceSocket(ws: WebSocket, code: number, reason: string): void {
+    const channel = this.voiceChannels.get(ws);
+    if (!channel) { ws.close(code, reason); return; }
+    void channel.closeSend().then(wire => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(wire);
+      ws.close(code, reason);
+    }).catch(() => ws.close(4402, 'Voice channel completion failed'));
   }
 
   private clearProviderSubscription(session: VoiceSession): void {
@@ -4991,11 +4859,7 @@ class VoiceWebSocketService {
 
     this.sendJson(session.ws, { type: 'tts_start', format });
     // Encrypt audio if E2E is enabled
-    const dataToSend =
-      session.e2eEnabled && session.encryptionKey
-        ? this.encryptBinary(session.encryptionKey, audioData)
-        : audioData;
-    session.ws.send(dataToSend);
+    this.sendAudio(session, audioData);
     this.sendJson(session.ws, { type: 'tts_end', format });
     return true;
   }
@@ -5044,11 +4908,7 @@ class VoiceWebSocketService {
     this.sendJson(session.ws, { type: 'tts_start', format, chunks: chunks.length });
     for (const chunk of chunks) {
       // Encrypt chunk if E2E is enabled
-      const dataToSend =
-        session.e2eEnabled && session.encryptionKey
-          ? this.encryptBinary(session.encryptionKey, chunk)
-          : chunk;
-      session.ws.send(dataToSend);
+      this.sendAudio(session, chunk);
     }
     this.sendJson(session.ws, { type: 'tts_end', format });
     return true;
@@ -5094,11 +4954,7 @@ class VoiceWebSocketService {
       return false;
     }
     // Encrypt chunk if E2E is enabled
-    const dataToSend =
-      session.e2eEnabled && session.encryptionKey
-        ? this.encryptBinary(session.encryptionKey, chunk)
-        : chunk;
-    session.ws.send(dataToSend);
+    this.sendAudio(session, chunk);
     return true;
   }
 

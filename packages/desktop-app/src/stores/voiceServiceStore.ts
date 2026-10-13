@@ -969,18 +969,19 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         if (!isCurrentConnection()) return;
         console.log('🎤 [VoiceService] Connecting encrypted voice transport');
 
+        const capturedCrypto = e2eEnabled ? await runtimeAPI.captureRemoteChannelCrypto() : null;
+        if (!isCurrentConnection()) return;
+        if (e2eEnabled && !capturedCrypto) throw new Error('Voice encryption context unavailable');
         const ws = new WebSocket(wsUrl);
         ws.binaryType = 'arraybuffer';
-        if (e2eEnabled) {
-          encryptVoiceSocketMessages(ws, async payload => {
-            const encrypted = await runtimeAPI.encryptSecurityPayload(payload);
-            if (!runtimeAPI.isSecurityEncryptedEnvelope(encrypted)) throw new Error('Voice encryption unavailable');
-            return encrypted;
-          }, error => {
-            console.warn('🎤 [VoiceService] Voice control encryption failed:', error);
-            set({ error: 'Voice encryption failed. Please reconnect.', connectionState: 'error' });
-          });
-        }
+        const voiceChannel = capturedCrypto ? encryptVoiceSocketMessages(ws, {
+          verifiedIdentityFingerprint: capturedCrypto.verifiedIdentityFingerprint,
+          requestNonce: new URL(wsUrl).searchParams.get('_nonce') ?? '', role: 'initiator',
+          crypto: { encrypt: capturedCrypto.encrypt, decrypt: capturedCrypto.decrypt },
+        }, error => {
+          console.warn('🎤 [VoiceService] Voice channel failed:', error);
+          set({ error: 'Voice encryption failed. Please reconnect.', connectionState: 'error' });
+        }) : null;
         // Publish pending ownership so native handoff/End can retire it before open.
         set({ _ws: ws });
 
@@ -1059,23 +1060,11 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               return;
             }
 
-            // Binary = TTS audio
-            if (event.data instanceof ArrayBuffer || event.data instanceof Blob) {
-              const processAudio = async (buffer: ArrayBuffer) => {
-                let audioData = buffer;
-                if (e2eEnabled) {
-                  try {
-                    audioData = await runtimeAPI.decryptSecurityBinary(buffer);
-                  } catch (err) {
-                    console.warn(
-                      `⚠️ [VoiceService] TTS audio decrypt failed (${buffer.byteLength} bytes, first byte: 0x${new Uint8Array(buffer)[0]?.toString(16) ?? '??'}):`,
-                      err
-                    );
-                    ws.close(4402, 'Voice audio authentication failed');
-                    throw err;
-                  }
-                }
-
+            const opened = voiceChannel ? await voiceChannel.open(event.data) : null;
+            if (opened?.done) { ws.close(1000, 'Voice channel complete'); return; }
+            // Only authenticated audio reaches playback and IPC.
+            if (opened?.audio || (!voiceChannel && (event.data instanceof ArrayBuffer || event.data instanceof Blob))) {
+              const processAudio = async (audioData: ArrayBuffer) => {
                 // Forward TTS audio to overlay via IPC (main window only)
                 const latestState = get();
                 const forwardSessionId = resolveVoiceForwardSessionId(latestState);
@@ -1113,26 +1102,17 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
                 sub?.onTTSAudio?.(audioData);
               };
 
-              if (event.data instanceof Blob) {
+              if (opened?.audio) {
+                await processAudio(Uint8Array.from(opened.audio).buffer);
+              } else if (event.data instanceof Blob) {
                 await processAudio(await event.data.arrayBuffer());
               } else {
                 await processAudio(event.data);
               }
               return;
             }
-
-            // JSON message
-            try {
-              const payload = JSON.parse(event.data);
-              if (e2eEnabled && !runtimeAPI.isSecurityEncryptedEnvelope(payload)) {
-                throw new Error('Unencrypted remote voice message');
-              }
-              const msg = e2eEnabled ? await runtimeAPI.decryptSecurityPayload(payload) : payload;
-              get()._handleVoiceEvent(msg as VoiceEvent);
-            } catch (e) {
-              ws.close(4402, 'Voice message authentication failed');
-              throw e;
-            }
+            const msg = voiceChannel ? opened?.payload : JSON.parse(event.data);
+            get()._handleVoiceEvent(msg as VoiceEvent);
           }).catch(error => {
             console.warn('🎤 [VoiceService] Voice message rejected:', error);
             set({ error: 'Voice encryption failed. Please reconnect.', connectionState: 'error' });
@@ -1140,6 +1120,12 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         };
 
         ws.onclose = event => {
+          // Wait for queued receive verification before treating a transport close as clean.
+          if (voiceChannel) void receivedVoiceMessages.then(() => {
+            try { voiceChannel.assertReceiveComplete(); } catch {
+              set({ error: 'Voice connection ended before authenticated completion. Reconnect to continue.' });
+            }
+          });
           const latest = get();
           console.log('🎤 [VoiceService] WebSocket closed:', {
             code: event.code,
@@ -1809,26 +1795,10 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             return;
           }
 
-          // Send audio
-          if (currentState._e2eEnabled) {
-            runtimeAPI
-              .encryptSecurityBinary(pcmData.buffer)
-              .then(encrypted => {
-                if (currentWs.readyState === WebSocket.OPEN) {
-                  currentWs.send(encrypted);
-                  framesSent++;
-                }
-              })
-              .catch(() => {
-                framesDropped++;
-              });
-          } else {
-            currentWs.send(pcmData.buffer);
-            framesSent++;
-            if (currentState.isTTSPlaying) {
-              framesSentDuringTTS++;
-            }
-          }
+          // The socket's captured channel serializes and encrypts audio with controls.
+          currentWs.send(pcmData.buffer);
+          framesSent++;
+          if (currentState.isTTSPlaying) framesSentDuringTTS++;
 
           // Update lastLogTime for internal tracking
           if (now - lastLogTime > LOG_INTERVAL_MS) {
