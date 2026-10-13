@@ -22,5 +22,5 @@ export function CustomerSetupEntry() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  return <CustomerLocalSetupPage />;
+  return <div className="min-h-screen bg-white"><CustomerLocalSetupPage /></div>;
 }

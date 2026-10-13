@@ -7,9 +7,11 @@ const providers: { id: CustomerLocalProvider; label: string }[] = [
   { id: 'codex', label: 'ChatGPT / Codex' }, { id: 'claude', label: 'Claude' },
   { id: 'grok', label: 'Grok' }, { id: 'gemini', label: 'Gemini' },
 ];
-const initialDraft: CustomerLocalDraft = { employeeName: 'My employee', providers: [],
+const initialDraft: CustomerLocalDraft = { employeeName: 'My AI', providers: [],
   primaryProvider: null, model: null, systemPrompt: '' };
-const button = 'rounded-lg border border-neutral-200 bg-white px-4 py-2 text-sm font-medium text-neutral-950 hover:bg-neutral-50 disabled:opacity-50';
+const buttonLayout = 'rounded-lg border border-neutral-200 px-4 py-2 text-sm font-medium disabled:opacity-50';
+const button = `${buttonLayout} bg-white text-neutral-950 hover:bg-neutral-50`;
+const primaryButton = `${buttonLayout} bg-neutral-950 text-white hover:bg-neutral-800`;
 
 export function CustomerLocalSetupPage() {
   const bridge = getCustomerLocalSetupBridge();
@@ -139,7 +141,7 @@ export function CustomerLocalSetupPage() {
       </nav>
       <section hidden={step !== 0} className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5" aria-label="Mini computer setup">
         <h2 className="text-lg font-semibold">Set up your mini computer</h2>
-        {(!state || state.vm.state === 'new') && <button className={`${button} bg-neutral-950 text-white hover:bg-neutral-800`}
+        {(!state || state.vm.state === 'new') && <button className={primaryButton}
           disabled={!bridge || busy} onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.createVm())}>Set up mini computer</button>}
         {state?.vm.state === 'creating' && <p role="status">Preparing your mini computer…
           {typeof state.vm.downloadedBytes === 'number' ? ` · ${Math.max(0, Math.floor(state.vm.downloadedBytes / 1024 / 1024))} MB downloaded` : ''}</p>}
@@ -163,7 +165,7 @@ export function CustomerLocalSetupPage() {
       {state?.vm.state === 'enrolled' && <section hidden={step !== 2} className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5" aria-label="Finish setup">
           <h2 className="text-lg font-semibold">Finish setup</h2>
           <p>Aglit will install the apps your AI needs inside your mini computer.</p>
-          <button className={button} disabled={busy || state.vm.runtime?.state === 'ready'}
+          <button className={primaryButton} disabled={busy || state.vm.runtime?.state === 'ready'}
             onClick={() => bridge && void run('Setting up apps…', () => bridge.activateVm())}>Finish setup</button>
           {state.vm.runtime?.state !== 'stopped' && <button className={`${button} ml-3`} disabled={stopping}
             onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Stop setup'}</button>}
@@ -192,7 +194,7 @@ export function CustomerLocalSetupPage() {
               {provider.label} · {detected?.status === 'available' ? 'Detected' : detected?.status === 'unavailable' ? 'Detection unavailable' : 'Not detected'}
             </label>;
           })}
-          <label className="block text-sm">Employee name<input className="mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2"
+          <label className="block text-sm">Name your AI<input className="mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2"
             value={draft.employeeName} maxLength={100} onChange={event => setDraft({ ...draft, employeeName: event.target.value })} /></label>
           <label className="block text-sm">Use by default<select className="mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2"
             value={draft.primaryProvider ?? ''} onChange={event => {
@@ -211,7 +213,7 @@ export function CustomerLocalSetupPage() {
           <label className="block text-sm">Instructions<textarea className="mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2"
             rows={4} maxLength={16000} value={draft.systemPrompt} onChange={event => setDraft({ ...draft, systemPrompt: event.target.value })} /></label>
           </div></details>
-          <button className={button} disabled={!draft.employeeName.trim()} onClick={() => bridge && void run('Saving your choices…', async () => {
+          <button className={primaryButton} disabled={!draft.employeeName.trim()} onClick={() => bridge && void run('Saving your choices…', async () => {
             await bridge.saveConfiguration({ ...draft, employeeName: draft.employeeName.trim() });
             if (live.current) setSelectedStep(2);
           })}>Continue</button>
