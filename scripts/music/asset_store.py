@@ -5,11 +5,11 @@ The shared signing secret is a separate, ACL-protected file, never the RSA key.
 """
 import hashlib
 import hmac
+import json
 import http.server
 import os
 import pathlib
 import re
-import sqlite3
 import tempfile
 import threading
 import time
@@ -28,18 +28,35 @@ class AssetStore:
         self.secret = secret.encode()
         if len(self.secret) < 32:
             raise ValueError('Asset signing secret must be at least 32 bytes')
-        self.db_path = self.root / 'assets.sqlite'
-        if self.db_path.is_symlink():
-            raise ValueError('Asset index must not be a symlink')
         self.lock = threading.Lock()
-        with self.db() as db:
-            db.execute('CREATE TABLE IF NOT EXISTS assets (name TEXT PRIMARY KEY, expires INTEGER NOT NULL)')
-            db.execute('CREATE INDEX IF NOT EXISTS asset_expiry ON assets(expires)')
-            db.execute('CREATE TABLE IF NOT EXISTS nonces (id TEXT PRIMARY KEY, expires INTEGER NOT NULL)')
-        os.chmod(self.db_path, 0o600)
 
-    def db(self):
-        return sqlite3.connect(self.db_path)
+    def metadata_path(self, name):
+        result = self.root / (name + '.asset.json')
+        if result.is_symlink():
+            raise ValueError('Asset metadata must not be a symlink')
+        return result
+
+    def expiry(self, name):
+        try:
+            value = json.loads(self.metadata_path(name).read_text())['expires']
+            if type(value) is not int:
+                raise ValueError('Invalid asset expiry')
+            return value
+        except FileNotFoundError:
+            return None
+
+    def set_expiry(self, name, expires):
+        # Used by the stopped-service migration to preserve the original TTL.
+        target = self.metadata_path(name)
+        fd, temporary = tempfile.mkstemp(prefix='.upload-', dir=self.root)
+        try:
+            with os.fdopen(fd, 'w') as file:
+                json.dump({'expires': int(expires)}, file)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(temporary, target)
+        finally:
+            pathlib.Path(temporary).unlink(missing_ok=True)
 
     def path(self, name):
         result = self.root / (name + '.asset')
@@ -61,17 +78,19 @@ class AssetStore:
             expected = hmac.new(self.secret, canonical, hashlib.sha256).hexdigest()
             if not hmac.compare_digest(expected, signature):
                 return False
-            with self.db() as db:
-                db.execute('DELETE FROM nonces WHERE expires < ?', (int(time.time()),))
-                db.execute('INSERT INTO nonces VALUES (?, ?)', (nonce, int(time.time()) + 120))
+            # Exclusive filesystem creation is atomic across processes/restarts.
+            claim = self.root / ('.nonce-' + nonce)
+            with claim.open('x') as file:
+                file.write(str(int(time.time()) + 120))
+            os.chmod(claim, 0o600)
             return True
-        except (TypeError, ValueError, sqlite3.IntegrityError):
+        except (TypeError, ValueError, OSError):
             return False
 
     def put(self, name, data):
-        with self.lock, self.db() as db:
+        with self.lock:
             target = self.path(name)
-            if target.exists() or db.execute('SELECT 1 FROM assets WHERE name=?', (name,)).fetchone():
+            if target.exists() or self.metadata_path(name).exists():
                 return 409
             fd, temp = tempfile.mkstemp(prefix='.upload-', dir=self.root)
             try:
@@ -79,16 +98,19 @@ class AssetStore:
                     file.write(data)
                     file.flush()
                     os.fsync(file.fileno())
-                os.replace(temp, target)
-                db.execute('INSERT INTO assets VALUES (?, ?)', (name, int(time.time()) + RETENTION))
+                try:
+                    os.link(temp, target)
+                except FileExistsError:
+                    return 409
+                self.set_expiry(name, int(time.time()) + RETENTION)
             finally:
                 pathlib.Path(temp).unlink(missing_ok=True)
             return 201
 
     def get(self, name):
-        with self.lock, self.db() as db:
-            row = db.execute('SELECT expires FROM assets WHERE name=?', (name,)).fetchone()
-            if not row or row[0] <= time.time():
+        with self.lock:
+            expires = self.expiry(name)
+            if expires is None or expires <= time.time():
                 return None
             try:
                 target = self.path(name)
@@ -99,26 +121,29 @@ class AssetStore:
                 return None
 
     def delete(self, name):
-        with self.lock, self.db() as db:
+        with self.lock:
             self.path(name).unlink(missing_ok=True)
-            db.execute('DELETE FROM assets WHERE name=?', (name,))
+            self.metadata_path(name).unlink(missing_ok=True)
 
     def cleanup(self):
         # Only this dedicated directory; includes files orphaned by interrupted writes.
-        with self.lock, self.db() as db:
+        with self.lock:
             for file in self.root.iterdir():
                 if file.is_symlink():
                     continue
                 if file.name.endswith('.asset'):
                     name = file.name[:-6]
-                    row = db.execute('SELECT expires FROM assets WHERE name=?', (name,)).fetchone()
-                    if (row and row[0] <= time.time()) or (not row and file.stat().st_mtime < time.time() - RETENTION):
+                    expires = self.expiry(name)
+                    if (expires is not None and expires <= time.time()) or (expires is None and file.stat().st_mtime < time.time() - RETENTION):
                         file.unlink()
-                        db.execute('DELETE FROM assets WHERE name=?', (name,))
+                        self.metadata_path(name).unlink(missing_ok=True)
                 elif file.name.startswith('.upload-') and file.stat().st_mtime < time.time() - 3600:
                     file.unlink()
-            db.execute('DELETE FROM assets WHERE expires <= ?', (int(time.time()),))
-            db.execute('DELETE FROM nonces WHERE expires < ?', (int(time.time()),))
+                elif file.name.startswith('.nonce-') and file.stat().st_mtime < time.time() - 120:
+                    file.unlink()
+                elif file.name.endswith('.asset.json') and not self.path(file.name[:-11]).exists():
+                    if file.stat().st_mtime < time.time() - RETENTION:
+                        file.unlink()
 
 
 def start_asset_server(config):
@@ -161,7 +186,7 @@ def start_asset_server(config):
                     return self.respond(204)
                 data = store.get(name)
                 return self.respond(404 if data is None else 200, data or b'')
-            except (OSError, ValueError, sqlite3.Error):
+            except (OSError, ValueError):
                 return self.respond(503)
 
         do_GET = do_PUT = do_DELETE = handle_asset
@@ -174,7 +199,7 @@ def start_asset_server(config):
         while not stop.is_set():
             try:
                 store.cleanup()
-            except (OSError, sqlite3.Error):
+            except (OSError, ValueError):
                 print('Music asset cleanup failed; will retry', flush=True)
             stop.wait(3600)
 
