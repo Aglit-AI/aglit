@@ -238,8 +238,10 @@ Earlier cloud IDs above are superseded. Do not rebuild or resubmit completed rel
   Apple upload succeeded, delivery `27b30bc4-dc72-42c0-9021-d2310ce21dff`.
   App Review submission `bb2bdb09-b795-4fc9-adbd-789c0611a950` is
   **WAITING_FOR_REVIEW**. External TestFlight beta review is also waiting;
-  the build was added to the existing external Developers group. The internal
-  Developers group was validated. Public Store availability is not yet verified.
+  the build was added to the existing external Developers group. Authenticated
+  readback at 2026-10-13 09:29 UTC confirmed build processing **VALID**, internal
+  TestFlight **IN_BETA_TESTING**, and external TestFlight **WAITING_FOR_BETA_REVIEW**.
+  The internal Developers group was validated. Public Store availability is not yet verified.
 - **Android:** EAS `5337fc65-02d4-40a5-bbac-89a65ac2f635`, source `03ca4eea47`,
   version **1.0.270 (66)**, finished. The compiled manifest and native FIDO
   module were verified. EAS's old upload key was rejected; the existing local
