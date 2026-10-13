@@ -3,20 +3,23 @@ import { execFile } from 'node:child_process';
 import { inspectCustomerHostPlatform, type CustomerHostPlatform } from './customer-host-platform';
 import { CustomerWindowsGuestCustody, runCustomerWindowsVerification } from './customer-windows-guest-custody';
 import { readCustomerWindowsNativeFacts, openCustomerWindowsFeatures } from './customer-windows-native';
+import {CustomerWindowsGuestRuntime,type CustomerWindowsProtectedStorage} from './customer-windows-guest-runtime';
 import {createCustomerWindowsAccounts} from './customer-windows-accounts';
 import { acquireCustomerWindowsEngine, CUSTOMER_WINDOWS_DOWNLOAD_URL, CUSTOMER_WINDOWS_ISO_SHA256, CUSTOMER_VBOX_WINDOWS } from './customer-windows-acquisition';
 
 export interface CustomerWindowsSetupState {
   platform: CustomerHostPlatform;
   engine: 'missing' | 'ready' | 'verification-unavailable';
-  vm: {state:'new'|'creating'|'setup';vmId?:string;runtime?:'running'|'stopped'};
-  configurationAvailable: false;
+  vm: {state:'new'|'creating'|'setup'|'enrolled';vmId?:string;phase?:'installing-windows';runtime?:{state:'stopped'|'starting'|'ready'|'error';error?:string};configuration?:{state:'installed'|'bootstrapping'|'ready'|'error';agentId?:string}};
+  configurationAvailable:boolean;
 }
 export interface CustomerWindowsSetupDependencies {
   profile: string;
+  protectedStorage:CustomerWindowsProtectedStorage;
+  configureGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<{agentId:string}>;
   accounts?:ReturnType<typeof createCustomerWindowsAccounts>;
   assertRuntime(): void;
-  assertConsent(action:'install-mini-computer-engine'|'prepare-windows'|'create-mini-computer'|'open-mini-computer'|'stop-mini-computer',vmId?:string):Promise<void>;
+  assertConsent(action:'install-mini-computer-engine'|'prepare-windows'|'create-mini-computer'|'open-mini-computer'|'stop-mini-computer'|'install-windows-in-mini-computer'|'bootstrap-mini-computer',vmId?:string):Promise<void>;
   selectWindowsIso(): Promise<string|null>;
   /** Native shell.openPath, called solely with a publisher/hash-verified target. */
   launchVendorInstaller(file:string):Promise<void>;
@@ -51,6 +54,8 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       const file = await deps.selectWindowsIso();
       return file ? {path:file,sha256:CUSTOMER_WINDOWS_ISO_SHA256} : null;
     }});
+  const runtime=new CustomerWindowsGuestRuntime({custody,storage:deps.protectedStorage,assertRuntime:() => {deps.assertRuntime();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');}});
+  let configuration:CustomerWindowsSetupState['vm']['configuration'];
   const engineState = async ():Promise<CustomerWindowsSetupState['engine']> => {
     try {
       const facts = await live();
@@ -75,7 +80,12 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       const platform = await inspectCustomerHostPlatform();
       const engine = await engineState();
       const admitted = platform.supported && platform.os === 'windows' && platform.preparation === 'ready' && engine === 'ready';
-      return {platform,engine,vm:admitted ? await custody.inspect() : await custody.savedState(),configurationAvailable:false};
+      const saved=admitted ? await custody.inspect() : await custody.savedState();
+      const guestState=saved.state==='setup' ? await runtime.state() : 'unprepared';
+      const vm:CustomerWindowsSetupState['vm']={state:guestState==='enrolled'?'enrolled':saved.state,vmId:saved.vmId,
+        ...(guestState==='installing-windows'?{phase:'installing-windows' as const}:{}),
+        ...('runtime' in saved?{runtime:{state:saved.runtime==='running'?'ready' as const:'stopped' as const}}:{}),...(configuration?{configuration}: {})};
+      return {platform,engine,vm,configurationAvailable:typeof deps.configureGuest==='function'};
     },
     detectAccounts:async () => {
       await live();
@@ -99,7 +109,23 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       // The OS/vendor installer owns visible UAC/driver prompts. This is not an installation receipt.
     }),
     openWindowsDownload: async () => { await live(); await deps.openExternal(CUSTOMER_WINDOWS_DOWNLOAD_URL); },
-    createVm:() => exclusive(async () => { if (await engineState() !== 'ready') throw new Error('Install the verified mini computer engine first'); return custody.create(); }),
+    createVm:() => exclusive(async signal => {
+      if(await engineState()!=='ready')throw new Error('Install the verified mini computer engine first');
+      const created=await custody.create();if(!created)return null;
+      await deps.assertConsent('install-windows-in-mini-computer',created.vmId);
+      await runtime.prepare(signal);await custody.open();return {vmId:created.vmId,state:'setup' as const};
+    }),
+    enrollVm:() => exclusive(async signal => {await runtime.enroll(signal);return {state:'enrolled' as const};}),
+    assertEnrolledVm:(vmId:string) => runtime.assertEnrolledVm(vmId),
+    getConnection:() => runtime.getConnection(),
+    activateVm:() => exclusive(async signal => {
+      if(!deps.configureGuest)throw new Error('Native guest configuration unavailable');
+      configuration={state:'bootstrapping'};
+      try{const connection=await runtime.getConnection();const result=await deps.configureGuest(connection,signal);
+        if(!/^[a-f0-9-]{36}$/.test(result.agentId))throw new Error('Native configured agent unavailable');
+        configuration={state:'installed',agentId:result.agentId};return result;
+      }catch{configuration={state:'error'};throw new Error('Mini computer setup could not finish; open it and retry');}
+    }),
     openVm:() => exclusive(async () => custody.open()),
     stopVm:() => exclusive(async () => custody.stop()),
     cancel:() => { operation?.abort(); },

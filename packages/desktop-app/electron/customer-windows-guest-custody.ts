@@ -71,12 +71,13 @@ foreach ($node in $m.SelectNodes('.//*[local-name()="RemoteDisplay"]')) {
 $adapters=@($m.SelectNodes('.//*[local-name()="Network"]/*[local-name()="Adapter"]') | Where-Object {$_.enabled -eq 'true'})
 if ($adapters.Count -ne 1 -or $adapters[0].slot -ne '0' -or !$adapters[0].SelectSingleNode('./*[local-name()="NAT"]')) { throw 'Private NAT required' }
 $media=@($m.SelectNodes('.//*[local-name()="MediaRegistry"]//*[local-name()="HardDisk" or local-name()="Image"]'))
-if ($media.Count -ne 2) { throw 'Exact local guest media required' }
+if ($media.Count -lt 2 -or $media.Count -gt 6) { throw 'Exact local guest media required' }
 $seen=@{}
 foreach ($node in $media) {
  $resolved=[IO.Path]::GetFullPath([IO.Path]::Combine([IO.Path]::GetDirectoryName($r.config),[string]$node.location))
  if ($resolved -ieq $r.disk -and $node.format -eq 'VDI') { $seen.disk=$true }
  elseif ($resolved -ieq $r.image) { $seen.image=$true }
+ elseif (@($r.auxiliary) -icontains $resolved) { }
  else { throw 'Foreign guest media preserved' }
 }
 if (!$seen.disk -or !$seen.image) { throw 'Local media binding changed' }
@@ -142,7 +143,7 @@ export class CustomerWindowsGuestCustody {
     if (facts.whpState !== 1 || !facts.hypervisorPresent || !facts.whpUsable) throw new Error('Enable Windows Hypervisor Platform and restart Windows before setup');
     return facts;
   }
-  private async run(args: string[], timeout = 30000): Promise<string> {
+  private async run(args: string[], timeout = 30000, input?:Buffer, signal?:AbortSignal): Promise<string> {
     const facts = await this.ready();
     const executable = await runCustomerWindowsVerification(executableScript);
     if (executable.toLowerCase() !== path.win32.join(facts.programFiles, 'Oracle','VirtualBox','VBoxManage.exe').toLowerCase())
@@ -152,9 +153,11 @@ export class CustomerWindowsGuestCustody {
       if (process.env[name]) env[name] = process.env[name];
     env.PATH = path.win32.dirname(executable) + ';' + path.win32.join(process.env.SystemRoot!, 'System32');
     env.VBOX_USER_HOME = path.win32.join(this.root, 'engine');
-    return new Promise((resolve, reject) => execFile(executable, args,
-      { timeout, maxBuffer: 65536, windowsHide: true, env }, (error, stdout) => error
-        ? reject(new Error('Mini computer operation failed; existing machines preserved')) : resolve(String(stdout).trim())));
+    return new Promise((resolve, reject) => {
+      const child=execFile(executable, args, { timeout, maxBuffer: 65536, windowsHide: true, env, signal }, (error, stdout) => error
+        ? reject(new Error('Mini computer operation failed; existing machines preserved')) : resolve(String(stdout).trim()));
+      child.stdin?.on('error',()=>{});child.stdin?.end(input);
+    });
   }
   private async record(): Promise<CustomerWindowsGuestRecord | null> {
     const facts = await this.privateProfile();
@@ -175,6 +178,53 @@ export class CustomerWindowsGuestCustody {
     const temp = path.win32.join(this.root, randomUUID() + '.tmp');
     await fs.promises.writeFile(temp, JSON.stringify(v), { flag: 'wx' });
     await fs.promises.rename(temp, path.win32.join(this.root, 'current.json'));
+  }
+  async prepareUnattended(passwordFile:string,signal?:AbortSignal):Promise<void>{
+    const record=await this.ownerRecord();const state=await this.verifyVm(record);
+    if(state!=='poweroff')throw new Error('Stopped new mini computer required');
+    const folder=path.win32.join(this.root,'machines','aglit-'+record.vmId);
+    const disk=await fs.promises.lstat(path.win32.join(folder,'system.vdi'));
+    if(disk.size>32*1024**2)throw new Error('Existing guest installation preserved');
+    if(path.win32.dirname(passwordFile).toLowerCase()!==this.root.toLowerCase()||!/^guest-password-[a-f0-9-]{36}\.tmp$/.test(path.win32.basename(passwordFile)))throw new Error('Private generated guest password required');
+    const p=await fs.promises.lstat(passwordFile);
+    if(!p.isFile()||p.isSymbolicLink()||p.nlink!==1||p.size<16||p.size>256||(await fs.promises.realpath(passwordFile)).toLowerCase()!==passwordFile.toLowerCase())throw new Error('Canonical guest password file required');
+    const facts=await this.ready();const original=path.win32.join(facts.programFiles,'Oracle','VirtualBox','VBoxGuestAdditions.iso');
+    const hash=createHash('sha256');for await(const chunk of fs.createReadStream(original))hash.update(chunk);
+    if(hash.digest('hex')!=='4c6ba898e37b307cf9088be8ff480d9aec13bb0e395aaf31c78d564bb35916e7')throw new Error('Verified VirtualBox guest additions required');
+    const additions=path.win32.join(folder,'guest-additions.iso');
+    await fs.promises.copyFile(original,additions,fs.constants.COPYFILE_EXCL);
+    await this.run(['unattended','install',record.vmId,'--iso',path.win32.join(this.root,'installation.iso'),
+      '--user','aglit','--user-password-file',passwordFile,'--admin-password-file',passwordFile,
+      '--full-user-name','Aglit','--install-additions','--additions-iso',additions,'--no-install-txs',
+      '--hostname','aglit-'+record.vmId.slice(0,8)+'.local','--image-index','1','--locale','en_US','--language','en-US',
+      '--auxiliary-base-path',path.win32.join(folder,'Unattended-'+record.vmId+'-'),'--start-vm','none'],120000,undefined,signal);
+    const mediaScript=String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$settings=New-Object Xml.XmlReaderSettings;$settings.DtdProcessing=[Xml.DtdProcessing]::Prohibit;$settings.XmlResolver=$null;$reader=[Xml.XmlReader]::Create($r.config,$settings);try{$doc=New-Object Xml.XmlDocument;$doc.XmlResolver=$null;$doc.Load($reader)}finally{$reader.Dispose()};$items=@();foreach($node in $doc.SelectNodes('//*[local-name()="MediaRegistry"]//*[local-name()="Image"]')){$items+=[IO.Path]::GetFullPath([IO.Path]::Combine([IO.Path]::GetDirectoryName($r.config),[string]$node.location))};ConvertTo-Json -InputObject $items -Compress`;
+    const config=path.win32.join(folder,'aglit-'+record.vmId+'.vbox');
+    const media=JSON.parse(await runCustomerWindowsVerification(mediaScript,{config})) as string[];
+    if(!Array.isArray(media)||media.length>5)throw new Error('Native auxiliary media unavailable');
+    const files:string[]=[];
+    for(const item of media){
+      if(item.toLowerCase()===path.win32.join(this.root,'installation.iso').toLowerCase())continue;
+      if(path.win32.dirname(item).toLowerCase()!==folder.toLowerCase())throw new Error('Foreign installation media preserved');
+      const name=path.win32.basename(item);
+      if(name!=='guest-additions.iso'&&!new RegExp('^Unattended-'+record.vmId+'-[A-Za-z0-9._-]+\\.(viso|iso|img)$').test(name))throw new Error('Generated media scope changed');
+      files.push(name);
+    }
+    await fs.promises.writeFile(path.win32.join(folder,'native-auxiliary-media.json'),JSON.stringify({vmId:record.vmId,files}),{flag:'wx'});
+    await this.verifyVm(record);
+  }
+  async ownerRecord():Promise<Readonly<CustomerWindowsGuestRecord>> {
+    const record=await this.record();if(!record||record.phase!=='setup')throw new Error('Owned Windows mini computer required');
+    await this.verifyVm(record);return Object.freeze({...record});
+  }
+  async ownedPaths():Promise<{root:string;machine:string;image:string}> {
+    const record=await this.ownerRecord();return{root:this.root,machine:path.win32.join(this.root,'machines','aglit-'+record.vmId),image:path.win32.join(this.root,'installation.iso')};
+  }
+  /** Private native adapter only; main IPC never exposes command/arguments. */
+  async guestControl(args:readonly string[],input?:Buffer,timeout=30000,signal?:AbortSignal):Promise<string> {
+    const record=await this.ownerRecord();
+    if(args.length<1||!['run','start','copyto','mkdir','rm'].includes(args[0]))throw new Error('Fixed guest operation required');
+    return this.run(['--nologo','guestcontrol',record.vmId,...args],timeout,input,signal);
   }
   async savedState(): Promise<{state:'new'|'creating'|'setup';vmId?:string}> {
     const record = await this.record();
@@ -204,7 +254,16 @@ export class CustomerWindowsGuestCustody {
       if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || (await fs.promises.realpath(file)).toLowerCase() !== file.toLowerCase())
         throw new Error('Canonical private VM files required');
     }
-    if (await runCustomerWindowsVerification(vmBoundaryScript, { config:expected, vmId:record.vmId, disk:path.win32.join(folder,'system.vdi'),
+    let auxiliary:string[]=[];
+    const auxiliaryFile=path.win32.join(folder,'native-auxiliary-media.json');
+    if(fs.existsSync(auxiliaryFile)){
+      const stat=await fs.promises.lstat(auxiliaryFile);if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>4096)throw new Error('Private auxiliary media record required');
+      const list=JSON.parse(await fs.promises.readFile(auxiliaryFile,'utf8'));
+      if(!list||Object.keys(list).sort().join(',')!=='files,vmId'||list.vmId!==record.vmId||!Array.isArray(list.files)||list.files.length>4||list.files.some((name:unknown)=>typeof name!=='string'||!(/^(guest-additions\.iso|Unattended-[a-f0-9-]{36}-[A-Za-z0-9._-]+\.(viso|iso|img))$/).test(name)))throw new Error('Invalid auxiliary media');
+      auxiliary=list.files.map((name:string)=>path.win32.join(folder,name));
+      for(const file of auxiliary){const stat=await fs.promises.lstat(file);if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||(await fs.promises.realpath(file)).toLowerCase()!==file.toLowerCase())throw new Error('Canonical auxiliary media required');}
+    }
+    if (await runCustomerWindowsVerification(vmBoundaryScript, { config:expected, vmId:record.vmId, disk:path.win32.join(folder,'system.vdi'), auxiliary,
       image:path.win32.join(this.root,'installation.iso') }) !== 'bound') throw new Error('Local VM boundary changed');
     const state = fields.get('VMState');
     if (!state || !['poweroff','running','saved','paused','aborted','stuck','starting','stopping','saving','restoring'].includes(state))
@@ -247,7 +306,7 @@ export class CustomerWindowsGuestCustody {
       const folder = path.win32.join(this.root,'machines',name);
       await this.run(['createvm','--name',name,'--uuid',record.vmId,'--basefolder',path.win32.join(this.root,'machines'),'--ostype','Windows11_64','--register']);
       await this.directory(folder);
-      await this.run(['modifyvm',record.vmId,'--memory',memoryMiB,'--cpus',cpuCount,'--firmware','efi','--tpm-type','2.0',
+      await this.run(['modifyvm',record.vmId,'--memory',memoryMiB,'--cpus',cpuCount,'--hardware-uuid',record.vmId,'--system-uuid-le','on','--firmware','efi','--tpm-type','2.0',
         '--vm-execution-engine','native-api','--graphicscontroller','vboxsvga','--vram','128','--accelerate-3d','off',
         '--nic1','nat','--nic2','none','--clipboard-mode','disabled','--drag-and-drop','disabled','--vrde','off','--usb','off',
         '--boot1','dvd','--boot2','disk','--boot3','none','--boot4','none']);

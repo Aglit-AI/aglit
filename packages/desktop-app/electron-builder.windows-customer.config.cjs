@@ -22,7 +22,8 @@ const entry=validate(schema,JSON.parse(fs.readFileSync(entryPath,'utf8')));
 if(git(['rev-parse','HEAD'])!==entry.sourceCommit||git(['status','--porcelain','--untracked-files=no'])||entry.version!==require('./package.json').version) throw new Error('Clean reviewed frozen release source required');
 // Do not produce a customer artifact while Windows is merely an unmounted leaf.
 const main=fs.readFileSync(path.join(__dirname,'electron/customer-setup-main.ts'),'utf8');
-if(!/createCustomerWindowsSetup/.test(main)||!/customer-windows-setup/.test(main)) throw new Error('Windows native setup composition must be mounted and reviewed before packaging');
+const windowsMain=fs.readFileSync(path.join(__dirname,'electron/customer-windows-setup-main.ts'),'utf8');
+if(!/mountCustomerWindowsFirstPartySetup/.test(main)||!/customer-windows-setup-main/.test(main)||!/createCustomerWindowsSetup/.test(windowsMain)||!/customer-windows-setup/.test(windowsMain)) throw new Error('Windows native setup dispatcher and factory must be mounted and reviewed before packaging');
 const exclusions=JSON.parse(fs.readFileSync(exclusionsPath,'utf8'));
 if(fs.statSync(exclusionsPath).size>256*1024||!exclusions||Object.keys(exclusions).sort().join(',')!=='kind,publicKeys'||exclusions.kind!=='aglit-fleet-public-key-exclusions-v1'||!Array.isArray(exclusions.publicKeys)||exclusions.publicKeys.length<1||exclusions.publicKeys.length>100||new Set(exclusions.publicKeys).size!==exclusions.publicKeys.length) throw new Error('Reviewed fleet public-key exclusions required');
 for(const key of exclusions.publicKeys) if(typeof key!=='string'||key.length>16384||!key.startsWith('-----BEGIN PUBLIC KEY-----')||createPublicKey(key).asymmetricKeyType!=='rsa') throw new Error('Public RSA inventory only');

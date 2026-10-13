@@ -67,6 +67,7 @@ export function readCustomerWindowsGuestLocalOwner():Readonly<CustomerWindowsGue
     const owner=JSON.parse(bytes.toString('utf8')) as CustomerWindowsGuestLocalOwner;
     if(!owner||typeof owner!=='object'||Array.isArray(owner)||Object.keys(owner).sort().join(',')!=='enrollmentRevision,guestHardwareId,guestSid,hostBinding,installationId,kind,vmId'||
       owner.kind!=='customer-windows-local-guest-owner-v1'||owner.guestSid!==facts.sid||owner.guestHardwareId!==facts.hardware||
+      typeof owner.installationId!=='string'||typeof owner.enrollmentRevision!=='string'||typeof owner.hostBinding!=='string'||
       !uuid.test(owner.installationId)||!uuid.test(owner.enrollmentRevision)||owner.vmId!=='aglit-'+facts.hardware||!/^customer-windows:[a-f0-9]{64}$/.test(owner.hostBinding))
       throw new Error('Invalid native Windows guest ownership');
     return Object.freeze({...owner});
