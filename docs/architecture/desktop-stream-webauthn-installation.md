@@ -213,3 +213,13 @@ Android version code 63, build `d28adb46-2584-4b58-926d-5de44f223aa4`;
 iPhone build 377, build `5d221ce1-8d8f-42e5-9693-0332030f648f`. Both use frozen
 existing credentials and verified lifecycle/helper closure. Neither has yet
 produced an accepted release artifact. The previous iPhone build 376 was cancelled.
+
+Current mobile retries use source `a1ecb29303`: Android version code 65,
+build `11094d09-b5e9-49fb-9ace-665d8f2af9c9`; iPhone build 378, build
+`308d6b75-b858-45e0-aa03-282f9f829896`. iPhone 377 passed dependency and
+signing setup but failed JavaScript bundling because Metro did not index the
+shared validator; the retry indexes only `packages/desktop-app/shared`. Android
+63 hit the locked Linux ffmpeg lifecycle allowlist; its exact postinstall was
+reviewed (`chmod u+x ffmpeg`) and individually allowed. Android 64 was cancelled
+because its source had the same confirmed Metro indexing defect. These latest
+IDs supersede the earlier mobile candidates; no Store release is yet verified.
