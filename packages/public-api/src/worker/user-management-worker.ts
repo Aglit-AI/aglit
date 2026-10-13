@@ -1,3 +1,4 @@
+import { extractBearerCredential } from './bearer-credential';
 /**
  * Public API - Cloudflare Worker for User Management Service
  *
@@ -2777,17 +2778,7 @@ app.use('*', async (c, next) => {
   });
 });
 
-const extractBearerToken = (c: WorkerContext): string | null => {
-  const authHeader =
-    c.req.header('x-aglit-authorization') ??
-    c.req.header('Authorization') ??
-    c.req.header('authorization');
-  if (!authHeader?.startsWith('Bearer ')) {
-    return null;
-  }
-  const token = authHeader.substring(7).trim();
-  return token || null;
-};
+const extractBearerToken = (c: WorkerContext): string | null => extractBearerCredential(c.req.raw.headers);
 
 const setAuthenticatedContext = (
   c: WorkerContext,

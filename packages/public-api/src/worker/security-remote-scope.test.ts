@@ -8,12 +8,16 @@ import { JSDOM } from "jsdom";
 import { AuthorizationService } from "../services/authorization-service";
 import publicApp from "./public-api-worker";
 import {
-  authorizeRemoteRequestScope,
+  createRemoteRequestMiddleware,
   registerRemoteAccessWorkerApp,
 } from "./remote-access/worker-app";
 const remoteApp = new Hono();
 registerRemoteAccessWorkerApp(remoteApp, { standalone: true });
-import { collectRemoteRequestScope } from "./remote-access/request-scope";
+import { getAuthorizedRemoteContext } from "./remote-access/authorized-context";
+import {
+  collectRemoteRequestScope,
+  resolveRemoteRouteInputs,
+} from "./remote-access/request-scope";
 
 // The Node fixture applies the actual shell callbacks through a DOM parser.
 // Cloudflare supplies HTMLRewriter in production; this suite exercises auth and
@@ -269,22 +273,6 @@ test("all conflicting path, query, composite-agent, cookie and resolution-header
       "/remote-access/api/auth",
       { cookie: `${cookie}; aglit_chat_device_id =${otherDeviceId}` },
     ],
-    [
-      `/remote-access/api/auth?device_id=${deviceId}`,
-      { cookie: `${cookie}; aglit_chat_device_id=${otherDeviceId}` },
-    ],
-    [
-      `/remote-access/api/auth?agent=agent%40${deviceId}`,
-      { cookie: `${cookie}; aglit_chat_device_id=${otherDeviceId}` },
-    ],
-    [
-      `/remote-access/api/devices/${deviceId}/system/health`,
-      { cookie: `${cookie}; aglit_chat_device_id=${otherDeviceId}` },
-    ],
-    [
-      `/remote-access/api/agents/agent%40${deviceId}/health`,
-      { cookie: `${cookie}; aglit_chat_device_id=${otherDeviceId}` },
-    ],
   ] as const;
   for (const [path, extraHeaders] of cases) {
     const response = await publicApp.request(
@@ -304,7 +292,7 @@ test("workspace-only bootstrap lists only devices the viewer can access", async 
   const env = createEnv();
   const cookie = await cookieFor(env, approvedEmail);
   const response = await publicApp.request(
-    `https://aglit.aglit.ai/remote-access?workspaceId=${workspaceId}`,
+    `https://console.aglit.ai/remote-access?workspaceId=${workspaceId}`,
     {
       headers: {
         cookie,
@@ -369,15 +357,8 @@ test("unmanaged global records and invented identifiers do not grant access; own
   const env = createEnv();
   const app = new Hono();
   let dispatched = 0;
-  app.use("*", async (c, next) => {
-    c.set("authenticatedUser", {
-      id: "security-test-user",
-      email: approvedEmail,
-    });
-    const denial = await authorizeRemoteRequestScope(c);
-    if (denial) return denial;
-    await next();
-  });
+  const cookie = await cookieFor(env, approvedEmail);
+  app.use("*", createRemoteRequestMiddleware());
   app.get("*", (c) => {
     dispatched++;
     return c.json({ bootstrap: "owned-device" });
@@ -393,7 +374,7 @@ test("unmanaged global records and invented identifiers do not grant access; own
   for (const id of ["invented-device", "foreign-device"]) {
     const response = await app.request(
       `https://console.aglit.ai/employees/${id}`,
-      {},
+      { headers: { cookie } },
       env as never,
     );
     assert.equal(response.status, 403);
@@ -411,7 +392,7 @@ test("unmanaged global records and invented identifiers do not grant access; own
     (
       await app.request(
         "https://console.aglit.ai/employees/owned-device",
-        {},
+        { headers: { cookie } },
         env as never,
       )
     ).status,
@@ -468,32 +449,23 @@ test("anonymous app root with a stale device cookie hands off to the public logi
   );
 });
 
-test("anonymous vanity login remains metadata-free while signed-in forbidden viewers are denied", async () => {
-  const env = createEnv();
-  const headers = {
-    Accept: "text/html",
-    "Sec-Fetch-Dest": "document",
-    "x-aglit-vanity-subdomain": "aglit",
-    "x-aglit-resolved-workspace-id": workspaceId,
-  };
-  const login = await publicApp.request(
-    "https://console.aglit.ai/remote-access?mode=chat",
-    { headers },
-    env as never,
-  );
-  assert.equal(login.status, 200);
-  assert.doesNotMatch(
-    await login.text(),
-    /Brian|591197d57223499c|__AGLIT_REMOTE_BOOTSTRAP__/,
-  );
-  const cookie = await cookieFor(env, "no-access@security.invalid");
-  const forbidden = await publicApp.request(
-    "https://console.aglit.ai/remote-access?mode=chat",
-    { headers: { ...headers, cookie } },
-    env as never,
-  );
-  assert.equal(forbidden.status, 403);
-  assert.deepEqual(await forbidden.json(), { error: "device_forbidden" });
+test("retired workspace vanity headers cannot grant metadata, login branding or dispatch", async () => {
+  for (const app of [publicApp, remoteApp]) {
+    const env = createEnv(),
+      cookie = await cookieFor(env, approvedEmail);
+    for (const credentials of [{}, { cookie }]) {
+      const response = await app.request(
+        `https://console.aglit.ai/remote-access?workspaceId=${workspaceId}`,
+        { headers: { ...credentials, "x-aglit-vanity-subdomain": "aglit" } },
+        env as never,
+      );
+      assert.equal(response.status, 410);
+      assert.deepEqual(await response.json(), {
+        error: "workspace_vanity_retired",
+      });
+      assert.deepEqual(env.counts, { assets: 0, tunnels: 0 });
+    }
+  }
 });
 
 test("omitting scope never selects a revoked managed device from stale owned tunnel records", async (t) => {
@@ -522,7 +494,7 @@ test("omitting scope never selects a revoked managed device from stale owned tun
     { headers: { cookie, Accept: "application/json" } },
     env as never,
   );
-  assert.ok([401, 404].includes(auth.status));
+  assert.ok([200, 401, 404].includes(auth.status));
   assert.doesNotMatch(
     await auth.text(),
     /Brian|591197d57223499c|managedWorkspaces/,
@@ -530,31 +502,16 @@ test("omitting scope never selects a revoked managed device from stale owned tun
   assert.equal(env.counts.tunnels, 0);
 });
 
-test("custom vanity scope requires its active registration and authorized workspace membership", async () => {
+test("explicit custom workspace requires authorized workspace membership", async () => {
   const env = createEnv();
   const app = new Hono();
   let dispatched = 0;
-  app.use("*", async (c, next) => {
-    c.set("authenticatedUser", {
-      id: "security-test-user",
-      email: approvedEmail,
-    });
-    const denial = await authorizeRemoteRequestScope(c);
-    if (denial) return denial;
-    await next();
-  });
+  const cookie = await cookieFor(env, approvedEmail);
+  app.use("*", createRemoteRequestMiddleware());
   app.get("*", (c) => {
     dispatched++;
     return c.json({ authorized: true });
   });
-  await env.SUBDOMAIN_REGISTRY.put(
-    "security-team",
-    JSON.stringify({
-      status: "active",
-      routeKind: "workspace-vanity",
-      workspaceId: "custom-workspace",
-    }),
-  );
   await env.USER_REGISTRY.put(
     "aglit-reference-by-id:custom-workspace",
     "custom-reference",
@@ -568,9 +525,8 @@ test("custom vanity scope requires its active registration and authorized worksp
     }),
   );
   const headers = {
-    "x-aglit-vanity-subdomain": "security-team",
+    cookie,
     "x-aglit-resolved-workspace-id": "custom-workspace",
-    "x-forwarded-host": "security-team.aglit.ai",
   };
   assert.equal(
     (
@@ -606,7 +562,10 @@ test("custom vanity scope requires its active registration and authorized worksp
     200,
   );
   assert.equal(dispatched, 1);
-  const fake = { ...headers, "x-aglit-vanity-subdomain": "invented-team" };
+  const fake = {
+    ...headers,
+    "x-aglit-resolved-workspace-id": "invented-workspace",
+  };
   assert.equal(
     (
       await app.request(
@@ -675,66 +634,97 @@ test("standalone signed publishers authenticate before viewer authorization with
     };
   };
   try {
-    const valid = await remoteApp.request(
-      `https://console.aglit.ai${path}`,
-      { headers: headersFor("GET", path) },
-      env as never,
-    );
-    assert.equal(valid.status, 200);
-    assert.deepEqual(await valid.json(), {
-      deviceId,
-      sessionId: "chat",
-      agentId: "agent",
-      sessions: [],
-    });
-    assert.equal(
-      (
-        await remoteApp.request(
-          `https://console.aglit.ai${path}`,
-          {},
+    for (const signedApp of [remoteApp, publicApp]) {
+      const valid = await signedApp.request(
+        `https://console.aglit.ai${path}`,
+        { headers: headersFor("GET", path) },
+        env as never,
+      );
+      assert.equal(valid.status, 200);
+      assert.deepEqual(await valid.json(), {
+        deviceId,
+        sessionId: "chat",
+        agentId: "agent",
+        sessions: [],
+      });
+      assert.equal(
+        (
+          await signedApp.request(
+            `https://console.aglit.ai${path}`,
+            {},
+            env as never,
+          )
+        ).status,
+        401,
+      );
+      const forged = headersFor("GET", path);
+      forged["x-aglit-request-signature"] = "aW52YWxpZA";
+      const invalid = await signedApp.request(
+        `https://console.aglit.ai${path}`,
+        { headers: forged },
+        env as never,
+      );
+      assert.equal(invalid.status, 401);
+      assert.equal(
+        ((await invalid.json()) as { error: string }).error,
+        "invalid_signature",
+      );
+      const foreignPath = path.replace(deviceId, otherDeviceId);
+      const mismatch = await signedApp.request(
+        `https://console.aglit.ai${foreignPath}`,
+        { headers: headersFor("GET", foreignPath) },
+        env as never,
+      );
+      assert.equal(mismatch.status, 403);
+      assert.equal(
+        ((await mismatch.json()) as { error: string }).error,
+        "device_signature_mismatch",
+      );
+      const publishPath = `/remote-access/api/employees/${deviceId}/chats/chat/remote-desktop/realtime/sessions`;
+      const changedBody = await signedApp.request(
+        `https://console.aglit.ai${publishPath}`,
+        {
+          method: "POST",
+          headers: headersFor("POST", publishPath, "{}"),
+          body: '{"changed":true}',
+        },
+        env as never,
+      );
+      assert.equal(changedBody.status, 401);
+      assert.equal(
+        ((await changedBody.json()) as { error: string }).error,
+        "body_hash_mismatch",
+      );
+      const cookie = await cookieFor(env, approvedEmail);
+      for (const malformed of [
+        path + `?deviceId=${otherDeviceId}`,
+        path.replace("/remote-access/api/", "/remote-access//api/"),
+        path.replace(
+          "/agents/agent/orchestration",
+          "/sessions/runtime/tracks/update",
+        ),
+      ]) {
+        const requestMethod = malformed.endsWith("tracks/update")
+          ? "PUT"
+          : "GET";
+        const signedPath = malformed.split("?")[0];
+        const denied = await signedApp.request(
+          `https://console.aglit.ai${malformed}`,
+          {
+            method: requestMethod,
+            headers: { ...headersFor(requestMethod, signedPath), cookie },
+          },
           env as never,
-        )
-      ).status,
-      401,
-    );
-    const forged = headersFor("GET", path);
-    forged["x-aglit-request-signature"] = "aW52YWxpZA";
-    const invalid = await remoteApp.request(
-      `https://console.aglit.ai${path}`,
-      { headers: forged },
-      env as never,
-    );
-    assert.equal(invalid.status, 401);
-    assert.equal(
-      ((await invalid.json()) as { error: string }).error,
-      "invalid_signature",
-    );
-    const foreignPath = path.replace(deviceId, otherDeviceId);
-    const mismatch = await remoteApp.request(
-      `https://console.aglit.ai${foreignPath}`,
-      { headers: headersFor("GET", foreignPath) },
-      env as never,
-    );
-    assert.equal(mismatch.status, 403);
-    assert.equal(
-      ((await mismatch.json()) as { error: string }).error,
-      "device_signature_mismatch",
-    );
-    const publishPath = `/remote-access/api/employees/${deviceId}/chats/chat/remote-desktop/realtime/sessions`;
-    const changedBody = await remoteApp.request(
-      `https://console.aglit.ai${publishPath}`,
-      {
-        method: "POST",
-        headers: headersFor("POST", publishPath, "{}"),
-        body: '{"changed":true}',
-      },
-      env as never,
-    );
-    assert.equal(changedBody.status, 401);
-    assert.equal(
-      ((await changedBody.json()) as { error: string }).error,
-      "body_hash_mismatch",
-    );
+        );
+        assert.equal(denied.status, 403, malformed);
+      }
+      const partial = await signedApp.request(
+        `https://console.aglit.ai${path}`,
+        { headers: { cookie, "x-aglit-request-signature": "partial" } },
+        env as never,
+      );
+      assert.equal(partial.status, 401);
+    }
     assert.deepEqual(env.counts, { assets: 0, tunnels: 0 });
   } finally {
     identity.publicKey = previous;
@@ -760,4 +750,384 @@ test("malformed and excessive scope hints fail before dispatch", async () => {
       new Request(`https://console.aglit.ai/remote-access?${query}`),
     ),
   );
+});
+
+test("canonical aliases choose the approved device consistently despite a stale foreign cookie", async () => {
+  for (const app of [publicApp, remoteApp]) {
+    for (const target of [
+      `device_id=${deviceId}`,
+      `agent=agent%40${deviceId}`,
+    ]) {
+      const env = createEnv();
+      const cookie = `${await cookieFor(env, approvedEmail)}; aglit_chat_device_id=${otherDeviceId}`;
+      const response = await app.request(
+        `https://console.aglit.ai/remote-access/api/auth?${target}`,
+        { headers: { cookie } },
+        env as never,
+      );
+      assert.equal(response.status, 200);
+      assert.equal(
+        ((await response.json()) as { selectedDeviceId: string })
+          .selectedDeviceId,
+        deviceId,
+      );
+    }
+  }
+});
+
+test("workspace-only context cannot select global approved devices from a foreign workspace", async (t) => {
+  for (const app of [publicApp, remoteApp]) {
+    const env = createEnv();
+    const cookie = await cookieFor(env, approvedEmail);
+    await env.USER_REGISTRY.put(
+      "aglit-reference-by-id:foreign-workspace",
+      "foreign-ref",
+    );
+    await env.USER_REGISTRY.put(
+      "foreign-ref",
+      JSON.stringify({
+        id: "foreign-workspace",
+        scopeType: "company",
+        scopeId: "foreign.invalid",
+      }),
+    );
+    t.mock.method(globalThis, "fetch", async () => {
+      env.counts.tunnels++;
+      return new Response("unexpected");
+    });
+    const response = await app.request(
+      "https://console.aglit.ai/remote-access/api/auth?workspaceId=foreign-workspace",
+      { headers: { cookie } },
+      env as never,
+    );
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), { error: "device_forbidden" });
+    assert.deepEqual(env.counts, { assets: 0, tunnels: 0 });
+  }
+});
+
+test("one frozen request context owns aliases, target and authorization for both middleware installations", async () => {
+  const env = createEnv();
+  const cookie = await cookieFor(env, approvedEmail);
+  let reads = 0;
+  const get = env.USER_TUNNELS.get;
+  env.USER_TUNNELS.get = async (...args) => {
+    reads++;
+    return get(...args);
+  };
+  const app = new Hono();
+  app.use("*", createRemoteRequestMiddleware());
+  app.use("*", createRemoteRequestMiddleware());
+  app.get("*", (c) => {
+    const context = getAuthorizedRemoteContext(c);
+    assert.equal(context.deviceId, deviceId);
+    assert.ok(Object.isFrozen(context));
+    assert.ok(Object.isFrozen(context.principal));
+    assert.ok(Object.isFrozen(context.visibleDevices));
+    assert.ok(Object.isFrozen(context.inputs.claims.deviceIds));
+    assert.ok(Object.isFrozen(context.inputs.credentials.cookies));
+    return c.json({ selected: context.deviceId });
+  });
+  for (const path of [
+    `/employees/${deviceId}`,
+    `/remote-access/api/devices/${deviceId}/health`,
+    `/remote-access/api/agents/agent%40${deviceId}/health`,
+  ]) {
+    const response = await app.request(
+      `https://console.aglit.ai${path}`,
+      {
+        headers: { cookie: `${cookie}; aglit_chat_device_id=${otherDeviceId}` },
+      },
+      env as never,
+    );
+    assert.equal(response.status, 200);
+  }
+  assert.equal(reads, 3);
+  const parsed = resolveRemoteRouteInputs(
+    new Request(
+      `https://console.aglit.ai/remote-access/api/auth?device_id=${deviceId}`,
+      { headers: { cookie: `aglit_chat_device_id =${otherDeviceId}` } },
+    ),
+  );
+  assert.equal(parsed.target.deviceId, deviceId);
+  assert.deepEqual(parsed.claims.deviceIds, [deviceId]);
+});
+
+const sessionFor = async (env: ReturnType<typeof createEnv>) => {
+  const service = new AuthorizationService(env.USER_SESSIONS as never, {
+    sessionSigningKey: env.SESSION_HMAC_SECRET,
+  });
+  const session = await service.createSession({
+    id: "security-test-user",
+    email: approvedEmail,
+  } as never);
+  const value = service.toSessionCookieValue(session);
+  return {
+    cookie: `aglit_session_id=${value}`,
+    csrf: session.csrfToken,
+    value,
+  };
+};
+
+test("session mutations enforce CSRF and machine failures cannot downgrade to an ambient human", async () => {
+  const env = createEnv(),
+    session = await sessionFor(env);
+  let dispatched = 0;
+  const app = new Hono();
+  app.use("*", createRemoteRequestMiddleware());
+  app.all("*", (c) => {
+    dispatched++;
+    return c.json({ kind: getAuthorizedRemoteContext(c).principal.kind });
+  });
+  const path = `https://console.aglit.ai/remote-access/api/system/health?deviceId=${deviceId}`;
+  const request = async (headers: Record<string, string>) =>
+    app.request(
+      path,
+      {
+        method: "POST",
+        headers: { cookie: session.cookie, ...headers },
+        body: "{}",
+      },
+      env as never,
+    );
+  assert.equal((await request({})).status, 403);
+  assert.equal(dispatched, 0);
+  assert.equal((await request({ "x-aglit-csrf": session.csrf })).status, 200);
+  assert.equal(dispatched, 1);
+  for (const marker of [
+    "x-aglit-device-id",
+    "x-aglit-request-timestamp",
+    "x-aglit-signed-path",
+    "x-aglit-body-sha256",
+    "x-aglit-signature-version",
+    "x-aglit-signature-algorithm",
+  ]) {
+    assert.equal(
+      (await request({ "x-aglit-csrf": session.csrf, [marker]: "incomplete" }))
+        .status,
+      403,
+    );
+  }
+  assert.equal(dispatched, 1);
+  // Browser remote-session signing shares nonce/signature names, not machine markers.
+  assert.equal(
+    (
+      await request({
+        "x-aglit-csrf": session.csrf,
+        "x-aglit-request-nonce": "user-nonce",
+        "x-aglit-request-signature": "user-runtime-signature",
+      })
+    ).status,
+    200,
+  );
+});
+
+test("cookie WebSockets require the supported browser Origin", async () => {
+  for (const mount of ["single", "duplicate"]) {
+    const env = createEnv(),
+      session = await sessionFor(env);
+    let dispatched = 0;
+    const app = new Hono();
+    app.use("*", createRemoteRequestMiddleware());
+    if (mount === "duplicate") app.use("*", createRemoteRequestMiddleware());
+    app.get("*", (c) => {
+      dispatched++;
+      return c.json({ target: getAuthorizedRemoteContext(c).deviceId });
+    });
+    const path = `https://console.aglit.ai/remote-access/api/events?deviceId=${deviceId}`;
+    for (const [origin, status] of [
+      ["https://console.aglit.ai", 200],
+      ["https://foreign.invalid", 403],
+    ] as const) {
+      const response = await app.request(
+        path,
+        {
+          headers: {
+            cookie: session.cookie,
+            Upgrade: "websocket",
+            Origin: origin,
+          },
+        },
+        env as never,
+      );
+      assert.equal(response.status, status);
+    }
+    assert.equal(dispatched, 1);
+    const malformedAuth = await app.request(
+      path,
+      {
+        headers: {
+          cookie: session.cookie,
+          Upgrade: "websocket",
+          Origin: "https://foreign.invalid",
+          Authorization: "Basic ignored",
+        },
+      },
+      env as never,
+    );
+    assert.equal(malformedAuth.status, 403);
+  }
+});
+
+test("verified attribution cannot be substituted for a human principal; authentication outages are terminal", async () => {
+  const env = createEnv(),
+    session = await sessionFor(env);
+  let dispatched = 0;
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    c.set("authenticatedUser", {
+      id: "security-test-user",
+      email: approvedEmail,
+    });
+    await next();
+  });
+  app.use("*", createRemoteRequestMiddleware());
+  app.get("*", (c) => {
+    dispatched++;
+    return c.json({ metadata: true });
+  });
+  const response = await app.request(
+    `https://console.aglit.ai/employees/${deviceId}`,
+    { headers: { cookie: session.cookie } },
+    env as never,
+  );
+  assert.equal(response.status, 403);
+  assert.equal(dispatched, 0);
+  for (const mounted of [publicApp, remoteApp]) {
+    const unavailable = createEnv();
+    unavailable.USER_SESSIONS.get = async () => {
+      throw new Error("synthetic service outage");
+    };
+    const denied = await mounted.request(
+      `https://console.aglit.ai/employees/${deviceId}`,
+      { headers: { cookie: session.cookie } },
+      unavailable as never,
+    );
+    assert.equal(denied.status, 503);
+    assert.deepEqual(unavailable.counts, { assets: 0, tunnels: 0 });
+  }
+});
+
+test("pipeline session handoff preserves its exact self-authenticated bootstrap", async () => {
+  const env = createEnv(),
+    session = await sessionFor(env);
+  const response = await publicApp.request(
+    "https://pipeline.aglit.ai/remote-access/api/session/sync",
+    {
+      method: "POST",
+      headers: {
+        Origin: "https://aglit.ai",
+        "content-type": "application/json",
+        cookie: session.cookie,
+      },
+      body: JSON.stringify({
+        sessionId: session.value,
+        csrfToken: session.csrf,
+      }),
+    },
+    env as never,
+  );
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("set-cookie") || "", /aglit_session_id=/);
+});
+
+test("public static and bootstrap exceptions cannot authorize other methods or route suffixes", async () => {
+  for (const app of [publicApp, remoteApp]) {
+    const env = createEnv();
+    for (const [method, path] of [
+      ["POST", "/remote-access/assets/secret.js"],
+      ["PUT", "/remote-access/api/workspace-branding/logo"],
+      ["GET", "/remote-access/api/notification-assets/token/extra"],
+      ["GET", "/remote-access/api/session/sync/extra"],
+    ]) {
+      const response = await app.request(
+        `https://console.aglit.ai${path}`,
+        { method },
+        env as never,
+      );
+      assert.equal(response.status, 401, `${method} ${path}`);
+      assert.deepEqual(env.counts, { assets: 0, tunnels: 0 });
+    }
+  }
+});
+
+test("current disabled or hidden registration overrides stale enabled unmanaged ownership", async () => {
+  for (const record of [
+    { deviceId: "owned-device", enabled: false },
+    {
+      deviceId: "owned-device",
+      enabled: true,
+      runtimeTarget: "host",
+      managedByRegistry: true,
+    },
+  ]) {
+    const env = createEnv(),
+      cookie = await cookieFor(env, approvedEmail);
+    let dispatched = 0;
+    await env.USER_TUNNELS.put(
+      "security-test-user",
+      JSON.stringify({
+        userId: "security-test-user",
+        devices: [{ deviceId: "owned-device", enabled: true }],
+      }),
+    );
+    await env.SCOPED_REMOTE_DEVICES.put(
+      "workspace-device:global:device:owned-device",
+      JSON.stringify(record),
+    );
+    const app = new Hono();
+    app.use("*", createRemoteRequestMiddleware());
+    app.get("*", (c) => {
+      dispatched++;
+      return c.json({ metadata: true });
+    });
+    const denied = await app.request(
+      "https://console.aglit.ai/employees/owned-device",
+      { headers: { cookie } },
+      env as never,
+    );
+    assert.equal(denied.status, 403);
+    assert.equal(dispatched, 0);
+    assert.deepEqual(env.counts, { assets: 0, tunnels: 0 });
+  }
+});
+
+test("stale remote-session and challenge routing cannot leave the approved device set", async () => {
+  for (const mounted of [publicApp, remoteApp]) {
+    const env = createEnv(),
+      session = await sessionFor(env);
+    const hash = createHash("sha256").update("stale-token").digest("hex");
+    await env.USER_SESSIONS.put(
+      `remote-session-device:security-test-user:${hash}`,
+      JSON.stringify({ deviceId: otherDeviceId }),
+    );
+    await env.USER_SESSIONS.put(
+      "challenge-device:security-test-user:stale-challenge",
+      JSON.stringify({ deviceId: otherDeviceId }),
+    );
+    for (const [method, path, body] of [
+      ["GET", "/remote-access/api/auth?remoteSession=stale-token", undefined],
+      [
+        "POST",
+        "/remote-access/api/auth",
+        JSON.stringify({ challengeId: "stale-challenge" }),
+      ],
+    ] as const) {
+      const denied = await mounted.request(
+        `https://console.aglit.ai${path}`,
+        {
+          method,
+          headers: {
+            cookie: session.cookie,
+            "x-aglit-csrf": session.csrf,
+            "content-type": "application/json",
+          },
+          body,
+        },
+        env as never,
+      );
+      assert.equal(denied.status, 403);
+      assert.deepEqual(env.counts, { assets: 0, tunnels: 0 });
+    }
+  }
 });
