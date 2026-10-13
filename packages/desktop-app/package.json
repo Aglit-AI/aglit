@@ -321,6 +321,13 @@
     ],
     "extraResources": [
       {
+        "from": "resources/webauthn-proxy",
+        "to": "webauthn-proxy",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
         "from": "resources/assets",
         "to": "assets",
         "filter": [

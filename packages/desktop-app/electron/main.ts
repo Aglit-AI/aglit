@@ -1,6 +1,7 @@
 import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './listener-ports';
 import { protectConsoleOutput } from '../shared/console-output';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
+import { registerDesktopWebAuthnIpc } from './desktop-webauthn-ipc';
 import {
   CUSTOMER_HOST_PROFILE_NAME,
   assertFreshCustomerProfileEnvironment,
@@ -4315,6 +4316,8 @@ if (runtimeMode === 'bundled') {
 // Global variables
 let mainWindow: any = null;
 let remoteDesktopHostWindow: any = null;
+let remoteDesktopHostDocumentUrl: string | null = null;
+let disposeDesktopWebAuthn: (() => void) | null = null;
 const collectRemoteDesktopHostWindows = (): any[] => {
   const windows: any[] = [];
   const consider = (win: any) => {
@@ -4469,6 +4472,7 @@ const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => 
     console.warn('[RemoteDesktopWebRtc] Failed to configure isolated host renderer:', error);
   }
   const hostUrl = buildRemoteDesktopHostUrl(baseUrl);
+  remoteDesktopHostDocumentUrl = new URL(hostUrl).href;
   let lastProbe: RemoteDesktopHostRendererBootProbe | null = null;
   for (let attempt = 1; attempt <= REMOTE_DESKTOP_HOST_RENDERER_LOAD_ATTEMPTS; attempt += 1) {
     console.log('[RemoteDesktopWebRtc] Loading isolated host renderer', { hostUrl, attempt });
@@ -6438,6 +6442,19 @@ const registerAppLevelIpcHandlers = () => {
       }
     }
   );
+
+  disposeDesktopWebAuthn?.();
+  disposeDesktopWebAuthn = registerDesktopWebAuthnIpc({
+    ipcMain,
+    userDataPath: app.getPath('userData'),
+    isTrustedHost: event => Boolean(
+      remoteDesktopHostWindow && !remoteDesktopHostWindow.isDestroyed() &&
+      event.sender === remoteDesktopHostWindow.webContents &&
+      event.senderFrame === event.sender.mainFrame &&
+      remoteDesktopHostDocumentUrl && event.senderFrame?.url === remoteDesktopHostDocumentUrl
+    ),
+    getSession: sessionId => container.resolve(RemoteDesktopWebRtcService).getSession(sessionId),
+  });
 
   +ipcMain.removeHandler('remote-desktop:webrtc-list-pending-sessions');
   ipcMain.handle(
@@ -8525,6 +8542,8 @@ async function initializeServices() {
       // Electron invokes before-quit listeners in registration order, so doing this work there
       // stopped the scheduler before the later generation guard could reject an incidental quit.
       app?.on?.('will-quit', async () => {
+        disposeDesktopWebAuthn?.();
+        disposeDesktopWebAuthn = null;
         if (customerHostSession) await customerHostSession.dispose();
         workspaceStartStreamHeartbeatService.stop();
         if (proactiveIdlePollInterval) {
