@@ -16,7 +16,8 @@ const SUPPORTED_SERVICES: Record<string, { identity: string; site: string }> = {
   },
 };
 
-type RelayOptions = { source: string; home: string; affinityId: string; proxyBaseUrl: string };
+type LocalOptions = { source: string; home: string; affinityId: string };
+type RelayOptions = LocalOptions & { proxyBaseUrl: string };
 
 function object(value: unknown, label: string): Record<string, any> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -182,10 +183,20 @@ function verifyInlineLifecycleHooks(manifest: Record<string, any>): void {
  * lifecycle hooks and all MCP settings except the browser implementation path.
  * Options are backend-owned; no tool input may choose paths, hashes or origins. */
 export function prepareCodexBrowserAuthRelay(options: RelayOptions): { config: string; marketplacePath: string } {
-  if (Object.keys(options).some(key => !['source', 'home', 'affinityId', 'proxyBaseUrl'].includes(key)) ||
+  return prepareNativeBrowser(options, false);
+}
+
+/** Reuse the installed native driver without account-backed telemetry or proxy
+ * identity. Native origin approvals, denied URLs and input policy stay intact. */
+export function prepareCodexBrowserLocalRuntime(options: LocalOptions): { config: string; marketplacePath: string } {
+  return prepareNativeBrowser(options, true);
+}
+
+function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boolean): { config: string; marketplacePath: string } {
+  if (Object.keys(options).some(key => !(local ? ['source', 'home', 'affinityId'] : ['source', 'home', 'affinityId', 'proxyBaseUrl']).includes(key)) ||
     !path.isAbsolute(options.source) || !path.isAbsolute(options.home) ||
     !/^nb1_[0-9]{13}_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(options.affinityId)) throw new Error('Invalid native browser relay configuration.');
-  const origin = localRelayOrigin(options.proxyBaseUrl);
+  const origin = local ? undefined : localRelayOrigin((options as RelayOptions).proxyBaseUrl);
   try {
     fs.lstatSync(path.join(options.home, 'auth.json'));
     throw new Error('Managed browser runtime must not contain native credentials.');
@@ -229,17 +240,37 @@ export function prepareCodexBrowserAuthRelay(options: RelayOptions): { config: s
   const hash = createHash('sha256').update(original).digest('hex');
   const supported = SUPPORTED_SERVICES[hash];
   if (!supported) throw new Error('Installed native browser version has not been reviewed for device authentication.');
-  let adapted = replaceOnce(original, supported.identity,
-    'aglitNativeAuraFetch("https://chatgpt.com/backend-api/aura/identity",{signal:AbortSignal.timeout(1e4)})');
-  adapted = replaceOnce(adapted, supported.site,
-    'async fetchBlocked(e,r){let n=await aglitNativeAuraFetch(r.endpoint,{method:"GET"});');
+  let adapted: string;
+  if (local) {
+    const headerPolicy = /async function ([A-Za-z_$][A-Za-z0-9_$]*)\(\)\{if\(([A-Za-z_$][A-Za-z0-9_$]*)==null\)throw new Error\("Browser request-header policy requires caller identity\."\);return await \2,[A-Za-z_$][A-Za-z0-9_$]*\("codex_browser_use_agent_request_header"\)\}/g;
+    if (Array.from(original.matchAll(headerPolicy)).length !== 1) {
+      throw new Error('Native browser request-header contract changed.');
+    }
+    // Always identify automated requests; never fabricate an upstream identity.
+    adapted = original.replace(headerPolicy, (_match, name: string) => `async function ${name}(){return!0}`);
+    // Cold attachment can race Chrome's document initialization. Wait only at
+    // attachment creation, never retry or replay a page action. Three independent
+    // Mike guest probes passed page reading/capture/cleanup with this bound.
+    adapted = replaceOnce(adapted,
+      'if(await this.api.attach(r),await this.enableFocusEmulation(r,n)',
+      'if(await new Promise(resolve=>setTimeout(resolve,250)),await this.api.attach(r),await this.enableFocusEmulation(r,n)');
+    env.BROWSER_USE_DISABLE_AMBIENT_NETWORK = '1';
+    for (const key of ['BROWSER_USE_SECURITY_MODE', 'OPENAI_API_KEY', 'CODEX_ACCESS_TOKEN']) {
+      if (env[key]) throw new Error('Native local browser environment must preserve permissions and omit credentials.');
+    }
+  } else {
+    adapted = replaceOnce(original, supported.identity,
+      'aglitNativeAuraFetch("https://chatgpt.com/backend-api/aura/identity",{signal:AbortSignal.timeout(1e4)})');
+    adapted = replaceOnce(adapted, supported.site,
+      'async fetchBlocked(e,r){let n=await aglitNativeAuraFetch(r.endpoint,{method:"GET"});');
+  }
   // The reviewed six references resolve WASM and documentation beside the vendor
   // source. Keep that asset base while leaving the vendor source untouched.
   if (adapted.split('import.meta.url').length !== 7) throw new Error('Native browser asset contract changed.');
   adapted = adapted.split('import.meta.url').join(JSON.stringify(pathToFileURL(servicePath).href));
-  const directory = ownedDirectory(options.home, 'aglit-native-browser-relay');
+  const directory = ownedDirectory(options.home, local ? 'aglit-native-browser-local' : 'aglit-native-browser-relay');
   const generatedService = path.join(directory, 'browser-service.mjs');
-  writeOwnedFile(generatedService, relaySource(origin, options.affinityId) + adapted);
+  writeOwnedFile(generatedService, (local ? '' : relaySource(origin!, options.affinityId)) + adapted);
   env.CODEX_HOME = options.home;
   env.NODE_REPL_TRUSTED_SERVICES = JSON.stringify({ ...services, browser: generatedService });
   env.NODE_REPL_TRUSTED_CODE_PATHS = [env.NODE_REPL_TRUSTED_CODE_PATHS, directory].filter(Boolean).join(path.delimiter);
