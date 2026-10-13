@@ -74,11 +74,11 @@ export class CustomerWindowsInferenceCustody {
   const root=this.directory(this.profile,'windows-model-inference');const home=path.win32.join(root,'account-'+randomUUID());
   this.assertOwner();this.prove(root,true);fs.mkdirSync(home);const created=fs.lstatSync(home);
   try{this.prove(home,true,true);}catch(error){const current=fs.lstatSync(home);if(current.ino===created.ino&&current.dev===created.dev&&current.isDirectory()&&!current.isSymbolicLink()&&fs.readdirSync(home).length===0)fs.rmdirSync(home);throw error;}
-  const auth=path.win32.join(home,'auth.json');
-  // This random directory was created in this invocation; never adopt or sweep
-  // an existing account home when initialization fails.
-  try{this.writeNew(auth,credential);this.homes.add(home.toLowerCase());return home;}
-  catch(error){this.assertOwner();this.prove(home,true);const current=fs.lstatSync(home);if(current.ino!==created.ino||current.dev!==created.dev)throw error;const entries=fs.readdirSync(home);if(entries.length===0){fs.rmdirSync(home);}else if(entries.length===1&&entries[0]==='auth.json'){const st=fs.lstatSync(auth);if(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&fs.realpathSync(auth).toLowerCase()===auth.toLowerCase()){fs.unlinkSync(auth);fs.rmdirSync(home);}}throw error;}
+  const auth=path.win32.join(home,'auth.json');let fd:number|undefined;let owned:fs.Stats|undefined;
+  // Capture the exclusive file handle's identity before writing. A failed write
+  // retires only that file, never a later replacement at the same pathname.
+  try{fd=fs.openSync(auth,'wx');owned=fs.fstatSync(fd);fs.writeFileSync(fd,credential);fs.closeSync(fd);fd=undefined;this.prove(auth,false,true);this.homes.add(home.toLowerCase());return home;}
+  catch(error){if(fd!==undefined){try{fs.closeSync(fd);}catch{}fd=undefined;}this.assertOwner();this.prove(home,true);const current=fs.lstatSync(home);if(current.ino!==created.ino||current.dev!==created.dev)throw error;const entries=fs.readdirSync(home);if(entries.length===0){fs.rmdirSync(home);}else if(owned&&entries.length===1&&entries[0]==='auth.json'){const st=fs.lstatSync(auth);if(st.ino===owned.ino&&st.dev===owned.dev&&st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&fs.realpathSync(auth).toLowerCase()===auth.toLowerCase()){fs.unlinkSync(auth);fs.rmdirSync(home);}}throw error;}
  }
  verifyProtectedLocalAccountHome=(home:string):string|null=>{
   try{this.assertOwner();if(!this.homes.has(home.toLowerCase()))return null;this.prove(path.win32.dirname(home),true);this.prove(home,true);this.prove(path.win32.join(home,'auth.json'),false);return home;}catch{return null;}
