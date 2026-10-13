@@ -9,6 +9,8 @@ allowBuilds:
   '@aglit-ai/public-api-client': false
   '@anthropic-ai/claude-code': true
   '@ffmpeg-installer/darwin-arm64': true
+  # Linux EAS workers install the locked binary; its postinstall only sets u+x.
+  '@ffmpeg-installer/linux-x64': true
   '@firebase/util': true
   '@github/keytar': true
   '@hurdlegroup/robotjs': true
