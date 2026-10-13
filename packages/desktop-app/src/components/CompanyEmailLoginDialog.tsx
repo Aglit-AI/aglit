@@ -234,7 +234,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
   }, [userGlobal]);
   const remoteResolvedContext = useRemoteScopeStore(state => state.activeContext);
   const publicLoginHint = useMemo(() => {
-    if (typeof window === 'undefined') {
+    if (userGlobal || typeof window === 'undefined') {
       return null;
     }
     const injected = (window as any).__AGLIT_PUBLIC_LOGIN_HINT__;
@@ -244,8 +244,9 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
           'companyLogoUrl' | 'remoteAccessAllowedEmailPatterns' | 'websiteBranding'
         >)
       : null;
-  }, []);
+  }, [userGlobal]);
   const workspaceAccessHint = useMemo(() => {
+    if (userGlobal) return null;
     const activeAccess = activeWorkspaceAccess;
     const fallbackAccess =
       remoteResolvedContext
@@ -269,13 +270,13 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
           } as Partial<WorkspaceAccessPayload>)
         : null;
     return activeAccess ?? fallbackAccess;
-  }, [activeWorkspaceAccess, remoteResolvedContext]);
+  }, [activeWorkspaceAccess, remoteResolvedContext, userGlobal]);
   const vanityBrandingHint = useMemo(() => {
-    if (typeof window === 'undefined') {
+    if (userGlobal || typeof window === 'undefined') {
       return null;
     }
     return getVanityBrandingForHostname(window.location.hostname);
-  }, []);
+  }, [userGlobal]);
   const resolvedCompanyName = useMemo(() => {
     if (typeof vanityBrandingHint?.companyName === 'string' && vanityBrandingHint.companyName) {
       return vanityBrandingHint.companyName;
@@ -317,8 +318,8 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     return [];
   }, [publicLoginHint, vanityBrandingHint, workspaceAccessHint]);
   const isRemoteScopedLink = useMemo(
-    () => Boolean(remoteResolvedContext || vanityBrandingHint),
-    [vanityBrandingHint, remoteResolvedContext]
+    () => !userGlobal && Boolean(remoteResolvedContext || vanityBrandingHint),
+    [vanityBrandingHint, remoteResolvedContext, userGlobal]
   );
   const companyScopedEmailDomainHint = useMemo(() => {
     const explicitDomainPattern = resolvedAllowedEmailPatterns
@@ -369,6 +370,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     [companyScopedEmailDomainHint, resolvedAllowedEmailPatterns, userGlobal]
   );
   const companyLogoSrc = useMemo(() => {
+    if (userGlobal) return '/favicon.png';
     let raw: string | null = null;
     if (
       typeof vanityBrandingHint?.companyLogoUrl === 'string' &&
@@ -417,7 +419,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       );
     }
     return DEFAULT_REMOTE_COMPANY_LOGO_SRC;
-  }, [publicLoginHint, vanityBrandingHint, workspaceAccessHint]);
+  }, [publicLoginHint, vanityBrandingHint, workspaceAccessHint, userGlobal]);
 
   const requestEmailCode = useCallback(
     async (rawEmail: string): Promise<EmailLoginDialogRequestCodeResult> => {
