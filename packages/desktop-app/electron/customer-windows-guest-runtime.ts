@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {customerWindowsGuestSignIn,type CustomerWindowsGuestSignInChoice} from './customer-windows-guest-sign-in';
 import path from 'node:path';
 import {randomBytes,randomUUID,createHash} from 'node:crypto';
 import type {CustomerWindowsGuestLocalOwner} from '../api/src/services/user/customer-windows-guest-local-owner';
@@ -10,7 +11,8 @@ export interface CustomerWindowsProtectedStorage {
   isEncryptionAvailable():boolean;encryptString(value:string):Buffer;decryptString(value:Buffer):string;
 }
 type SecretRecord={kind:'customer-windows-provisioning-v1';sid:string;hostBinding:string;installationId:string;vmId:string;
-  user:'aglit';password:string;state:'prepared'|'enrolled';enrollment?:CustomerWindowsGuestLocalOwner};
+  user:'aglit';password:string;state:'prepared'|'enrolled';enrollment?:CustomerWindowsGuestLocalOwner;signInMode?:'automatic'|'password';pendingPassword?:string};
+const validGuestPassword=(value:string)=>typeof value==='string'&&value.length>=12&&value.length<=128&&!/[\x00-\x1f\x7f]/.test(value);
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const guestIdentityScript=String.raw`
 $ErrorActionPreference='Stop'
@@ -124,9 +126,9 @@ export class CustomerWindowsGuestRuntime {
   if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>16384||(await fs.promises.realpath(file)).toLowerCase()!==file.toLowerCase())throw new Error('Private guest provisioning record required');
   const encrypted=await fs.promises.readFile(file);try{
    const v=JSON.parse(this.deps.storage.decryptString(encrypted)) as SecretRecord;const owner=await this.deps.custody.ownerRecord();
-   if(!v||v.kind!=='customer-windows-provisioning-v1'||v.sid!==owner.sid||v.hostBinding!==owner.hostBinding||v.installationId!==owner.installationId||v.vmId!==owner.vmId||v.user!=='aglit'||typeof v.password!=='string'||!/^[-_A-Za-z0-9]{43}A1!$/.test(v.password)||!['prepared','enrolled'].includes(v.state))throw new Error('Original protected guest provisioning required');
-   const keys=Object.keys(v).sort().join(',');
-   if(keys!== (v.enrollment?'enrollment,hostBinding,installationId,kind,password,sid,state,user,vmId':'hostBinding,installationId,kind,password,sid,state,user,vmId'))throw new Error('Closed private provisioning record required');
+   if(!v||v.kind!=='customer-windows-provisioning-v1'||v.sid!==owner.sid||v.hostBinding!==owner.hostBinding||v.installationId!==owner.installationId||v.vmId!==owner.vmId||v.user!=='aglit'||typeof v.password!=='string'||!validGuestPassword(v.password)||!['prepared','enrolled'].includes(v.state))throw new Error('Original protected guest provisioning required');
+   const allowed=new Set(['kind','sid','hostBinding','installationId','vmId','user','password','state','enrollment','signInMode','pendingPassword']);
+   if(Object.keys(v).some(key=>!allowed.has(key))||(v.signInMode!==undefined&&!['automatic','password'].includes(v.signInMode))||(v.pendingPassword!==undefined&&!validGuestPassword(v.pendingPassword)))throw new Error('Closed private provisioning record required');
    if(v.state==='enrolled'&&!v.enrollment)throw new Error('Actual native enrollment required');
    if(v.enrollment){const e=v.enrollment;if(Object.keys(e).sort().join(',')!=='enrollmentRevision,guestHardwareId,guestSid,hostBinding,installationId,kind,vmId'||e.kind!=='customer-windows-local-guest-owner-v1'||e.installationId!==v.installationId||e.hostBinding!==v.hostBinding||e.vmId!=='aglit-'+v.vmId||e.guestHardwareId!==v.vmId||typeof e.guestSid!=='string'||!/^S-1-5-21-(\d+-){3}\d+$/.test(e.guestSid)||typeof e.enrollmentRevision!=='string'||!uuid.test(e.enrollmentRevision))throw new Error('Original native enrollment required');}
    return v;
@@ -144,6 +146,9 @@ export class CustomerWindowsGuestRuntime {
  }
  private async run(source:string,data:object,signal?:AbortSignal,timeout=30000):Promise<string>{
   const v=await this.load();if(!v)throw new Error('Private guest provisioning unavailable');
+  return this.runRecord(v,source,data,signal,timeout);
+ }
+ private async runRecord(v:SecretRecord,source:string,data:object,signal?:AbortSignal,timeout=30000):Promise<string>{
   const input=Buffer.from(JSON.stringify(data));if(input.length>4*1024**2){input.fill(0);throw new Error('Guest input too large');}
   try{return await this.password(v,file=>this.deps.custody.guestControl(['run','--exe','C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe','--username',v.user,'--passwordfile',file,'--profile','--wait-stdout','--wait-stderr','--timeout',String(timeout),'--','-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(source,'utf16le').toString('base64')],input,timeout+5000,signal));}
   finally{input.fill(0);}
@@ -167,6 +172,27 @@ export class CustomerWindowsGuestRuntime {
   const result=JSON.parse(await this.run(guestIdentityScript,{hardwareId:v.vmId}));
   if(result.guestSid!==v.enrollment.guestSid||result.guestHardwareId!==v.enrollment.guestHardwareId)throw new Error('Native enrolled Windows guest changed');
   if(await this.run(guestOwnerAssertion,v.enrollment)!=='enrolled')throw new Error('Existing private native guest enrollment required');
+ }
+ async signInConfigured():Promise<boolean>{const v=await this.load();return !!v?.signInMode&&!v.pendingPassword;}
+ async configureSignIn(choose:(vmId:string)=>Promise<CustomerWindowsGuestSignInChoice>,signal:AbortSignal):Promise<void>{
+  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw new Error('Enrolled native guest required');
+  if(v.signInMode&&!v.pendingPassword){await this.assertEnrolledVm(v.vmId);return;}
+  // Recover only this native owner's saved transition, never a guessed account.
+  let newPasswordActive=false;
+  if(v.pendingPassword){
+   try{const identity=JSON.parse(await this.runRecord({...v,password:v.pendingPassword},guestIdentityScript,{hardwareId:v.vmId},signal));if(identity.guestSid!==v.enrollment.guestSid||identity.guestHardwareId!==v.vmId)throw Error();newPasswordActive=true;}catch{await this.assertEnrolledVm(v.vmId);}
+  }else await this.assertEnrolledVm(v.vmId);
+  let choice:CustomerWindowsGuestSignInChoice|undefined;
+  try{
+   if(!v.pendingPassword){choice=await choose(v.vmId);if(signal.aborted)throw new Error('Guest sign-in cancelled');if(choice.mode==='password'){const value=choice.password.toString('utf8');if(!validGuestPassword(value)||!Buffer.from(value).equals(choice.password))throw new Error('Native guest password required');v.pendingPassword=value;await this.save(v);}}
+   const mode=v.pendingPassword?'password':choice?.mode;
+   if(mode!=='automatic'&&mode!=='password')throw new Error('Explicit native guest sign-in choice required');
+   const record=newPasswordActive?{...v,password:v.pendingPassword!}:v;
+   const output=await this.runRecord(record,customerWindowsGuestSignIn,{owner:v.enrollment,mode,password:v.password,oldPassword:v.password,newPassword:v.pendingPassword,changePassword:mode==='password'&&!newPasswordActive},signal);
+   if(output!=='configured')throw new Error('Guest sign-in choice unavailable');
+   if(v.pendingPassword)v.password=v.pendingPassword;
+   delete v.pendingPassword;v.signInMode=mode;await this.save(v);await this.assertEnrolledVm(v.vmId);
+  }finally{if(choice?.mode==='password')choice.password.fill(0);}
  }
  async installSharedApplication(signal:AbortSignal):Promise<{state:'installed';sourceCommit:string;version:string;chromeVersion:string;nativeRuntimeHandoff:'unverified'}>{
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw new Error('Enrolled native Windows guest required');await this.assertEnrolledVm(v.vmId);

@@ -71,8 +71,14 @@ export class CustomerWindowsInferenceCustody {
   if(!path.win32.isAbsolute(home)||/[\r\n]/.test(home)||fs.realpathSync(home).toLowerCase()!==home.toLowerCase())throw new Error('Canonical native guest user home required');return home;
  }
  createAccountLease(credential:Buffer):string{
-  const root=this.directory(this.profile,'windows-model-inference');const home=this.directory(root,'account-'+randomUUID());
-  this.writeNew(path.win32.join(home,'auth.json'),credential);this.homes.add(home.toLowerCase());return home;
+  const root=this.directory(this.profile,'windows-model-inference');const home=path.win32.join(root,'account-'+randomUUID());
+  this.assertOwner();this.prove(root,true);fs.mkdirSync(home);const created=fs.lstatSync(home);
+  try{this.prove(home,true,true);}catch(error){const current=fs.lstatSync(home);if(current.ino===created.ino&&current.dev===created.dev&&current.isDirectory()&&!current.isSymbolicLink()&&fs.readdirSync(home).length===0)fs.rmdirSync(home);throw error;}
+  const auth=path.win32.join(home,'auth.json');
+  // This random directory was created in this invocation; never adopt or sweep
+  // an existing account home when initialization fails.
+  try{this.writeNew(auth,credential);this.homes.add(home.toLowerCase());return home;}
+  catch(error){this.assertOwner();this.prove(home,true);const current=fs.lstatSync(home);if(current.ino!==created.ino||current.dev!==created.dev)throw error;const entries=fs.readdirSync(home);if(entries.length===0){fs.rmdirSync(home);}else if(entries.length===1&&entries[0]==='auth.json'){const st=fs.lstatSync(auth);if(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&fs.realpathSync(auth).toLowerCase()===auth.toLowerCase()){fs.unlinkSync(auth);fs.rmdirSync(home);}}throw error;}
  }
  verifyProtectedLocalAccountHome=(home:string):string|null=>{
   try{this.assertOwner();if(!this.homes.has(home.toLowerCase()))return null;this.prove(path.win32.dirname(home),true);this.prove(home,true);this.prove(path.win32.join(home,'auth.json'),false);return home;}catch{return null;}

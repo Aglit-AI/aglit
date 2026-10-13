@@ -315,3 +315,11 @@ normal captured exit status. Temporary public package files were removed.
 Private registered helper access also confirmed original Joe's physical model
 and C: storage: MacBookPro16,1, 164,230,959,104 bytes free out of 349,285,904,384.
 No host mutation occurred. Its existing Hyper-V guest stays in place.
+
+### Native guest sign-in choice and retry
+
+Before the first provider/application bootstrap, Windows setup requires an actual native decision for the exact enrolled mini computer: Cancel, Open automatically, or Choose a password. Automatic sign-in is limited to the guest; its password is stored through Windows LSA private data, never the Winlogon plaintext password value. The native disclosure must explain that anyone with access to that VM console can enter its account. This source does not imply approval for any physical host or an existing employee VM.
+
+The password alternative uses a masked Windows CredUI prompt attached to the installer window. The password stays in native main memory and the host's exact DPAPI provisioning record. It is not accepted through renderer IPC, HTTP, arguments, logs, or recording. Guest ChangePassword preserves existing DPAPI material. An interrupted change saves one protected pending transition and verifies only the known original/new credential against the enrolled guest SID and hardware UUID before resuming. Recording must pause for human password entry.
+
+Trusted allens-windows verification parsed both new PowerShell programs and compiled both public CredUI/LSA interop types: two parsed, two compiled, zero errors. No prompt, LSA write, password change, automatic-login setting, reboot, or new VM was executed. Actual native UI, privilege, restart, and interactive desktop recovery remain acceptance gates.
