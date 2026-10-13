@@ -2,6 +2,30 @@
 
 ### End-to-end acceptance held — October 13, 2026
 
+Current candidate source is `be45b0f24e08523feeebc91725152146775c4579`.
+The isolated trusted Agle checkout is `customer-native-e2e-20261013`. Production
+API and UI compilation passed; Electron bundling passed with the documented
+`AGLIT_SKIP_ELECTRON_TYPE_CHECK=1` flag. An initial typo in that flag triggered the
+broad typecheck; it failed and was not used as an acceptance gate. Remaining native
+helper builds and signing passed after unlocking the existing keychains immediately
+inside the admitted build queue. No keychain permissions were changed.
+
+The first packaging admission rejected missing `install-ffmpeg.js` and its vendor
+manifest. The standard `prepare:runtime` stage passed, and a new isolated packaging
+attempt is running. Neither that build nor vendor installation alone is E2E proof.
+Windows now asks for an explicit native guest sign-in choice, propagates cancellation
+to masked password entry, mounts the native-held browser resolver, and installs
+Claude credentials in its actual harness-owned `profile/claude` directory.
+
+The user explicitly requested removal of old Aglit installs on the current Mac.
+Only the inactive source2ac app in `/Applications`, its task-owned temporary duplicate,
+and the verified source21f installer download were removed. Profiles, accounts and
+VMs were preserved. Measured free bytes rose from 24,275,148,800 to 28,051,681,280;
+the private ledger is `/private/tmp/aglit-local-obsolete-installs-20261013.json`.
+Native Foundation capacity for important usage reports 173,161,556,913 bytes, enough
+for the existing installer reserve; immediate free space alone had understated usable
+capacity. No fresh VM installation or successful recording has occurred yet.
+
 The user requires an actual Download-button installation recording, native account
 reuse, and an AI browser action inside the fresh VM before merge. PR754 remains
 draft and unmerged. The current physical Mac is authorized for the Mac journey;
