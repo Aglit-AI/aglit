@@ -47,6 +47,11 @@ Chrome 136+ needs the exact HTTPS Console origin in
 `WebAuthenticationRemoteDesktopAllowedOrigins`. A website cannot silently install
 this OS-managed policy. Existing authorized setup installed a profile on the
 tester's Mac, but effective Chrome behavior still needs a real ceremony.
+The policy is platform-only and requires an affiliated managed Chrome user;
+installing a configuration profile does not establish that affiliation. The
+[Chromium policy definition](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/components/policy/resources/templates/policy_definitions/Miscellaneous/WebAuthenticationRemoteDesktopAllowedOrigins.yaml)
+also lists Android support beginning at Chrome 136. That managed-browser route
+does not grant the native mobile app privileged credential-provider access.
 
 For production, use the supported application/managed-policy installation path
 and surface an actionable setup state. A toolbar button alone does not establish
@@ -140,21 +145,33 @@ The earlier Store path was an unnecessary detour for managed VM upgrades. The
 user explicitly selected the existing unpacked bootstrap/upgrade workflow. Its
 publication permission error is not a blocker for that workflow.
 
-Console publication from the earlier frozen candidate stopped before upload on
-two existing public-worker type errors. Focused source fixes copy the music asset
-body into an ordinary ArrayBuffer and insert pipeline labels with an unambiguous
-DOM API. They require the updated candidate's public compilation/release check.
-A failed extraction of the superseded candidate was removed only after its process
-and lock were absent. The source extractor now applies the checked-in task profile
-exclusions before materializing proof/media and generated output. The healthy
-serving Agle generation has not yet been promoted to this branch.
+Console production publication succeeded from candidate
+`7b1f3589de800c84cad41586cae775c1d221e55f`, including reviewed master changes
+through `c4450a5d0e4eaf12e738b212d65cca2d7c70678e`. Worker version
+`04551840-f4f6-4ca1-a258-94cd61cee94d` was deployed; the release verifier matched
+all six built entry assets to production. Earlier attempts stopped before upload
+on the production source guard. That guard remains enabled.
 
-The frozen runtime candidate at `934e4a6afa4459ef362b9848d3ef338bfd9617bb`
-passed packaged storage/native launch checks and strict Developer ID verification.
-Its fingerprint is `dbe0be4cfaac1a14e40c2952bc97ca5847e2058cc9d65632732ac34d1bea3ec9`.
-Mac activation now consumes a verified shared release ZIP; the retired source/delta
-activation command rejected this candidate without changing the serving app.
-Apple notarization upload was explicitly approved after automatic approval review
-rejected the initial upload. Archive preparation and Console publication are queued
-behind a verified live guest packaging lease. A signed prepared app and a queued
-release are not production delivery or ChatGPT hardware-key acceptance.
+Runtime candidate `9a3b71f7c7d0b59fe0c34913d16e01d6711fb3b5` passed packaged
+storage/native launch checks and strict Developer ID verification. Its fingerprint
+is `8ca98e4f5c27a66c99340fcd43e5a6cc3c514c8e09445a5748485988b1cb3404`.
+The owned release stage was signed with secure timestamps and verified strictly.
+Apple notarization was explicitly approved. Submission
+`1db542e0-efe8-4426-a4e1-bf465787083b`, created at
+`2026-10-13T06:27:27.708Z`, remains **In Progress** in authenticated Apple history
+and info queries. The waiting client's empty-output error did not establish an
+upload failure; no duplicate submission was made.
+
+Mac activation requires a verified shared release ZIP. The guarded finalizer
+requires the existing submission's acceptance, exact app provenance, stapling,
+and Gatekeeper assessment before writing an archive receipt. No archive receipt,
+Agle activation, extension acceptance, Tampermonkey retirement, or ChatGPT
+hardware-key ceremony has been verified. A signed prepared app is not delivery.
+
+The user identified both authorized physical phones as USB-connected to Agle's
+VM and declined physical-host access. Guest hostname `Dev-Box` was verified;
+its USB inventory has zero root entries, its existing Android SDK reports no
+attached devices, and Apple's device inventory reports no devices. Physical
+phone validation requires those phones to become visible in this original guest.
+Do not substitute the physical host or another device, launch a simulator, or
+claim that responsive web validation proves native forwarding.
