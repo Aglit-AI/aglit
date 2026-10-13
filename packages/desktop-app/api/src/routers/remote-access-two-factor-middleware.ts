@@ -405,9 +405,9 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         RemoteAccessAssetsServer.setRemoteSessionCookie(response, token, host);
       }
 
-      // Cookie-authenticated safe reads should not require per-request signing,
-      // but they still need the session encryption context for encrypted SSE/JSON.
-      if (!isSafeMethod && !isAuthPostRequest) {
+      // A relay-visible bearer token does not prove possession of the paired device key.
+      // Reads, including SSE, require the same fresh endpoint-bound proof as mutations.
+      {
         const hasSigningKey = await remoteSessionService.sessionHasSigningKey(session.sessionId);
         if (!hasSigningKey) {
           return response.status(401).json({
@@ -431,7 +431,7 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         if (sigInfo.source === 'header') {
           verificationResult = await remoteSessionService.verifyRequestSignature(
             session.sessionId,
-            req.body,
+            req.body ?? {},
             sigInfo.nonce,
             sigInfo.signature,
             {

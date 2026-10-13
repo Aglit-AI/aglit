@@ -72,7 +72,7 @@ function middlewareFixture() {
   const request = (overrides={}) => ({
     remoteUser: {email: session.userEmail}, method:'GET', path:'/chats/private',
     originalUrl:'/remote-access/api/chats/private?deviceId=device', url:'/chats/private',
-    query:{}, headers:{'x-aglit-remote-session':'valid-token','x-aglit-worker-identity-signature':'trusted-relay'},
+    query:{}, headers:{'x-aglit-remote-session':'valid-token','x-aglit-worker-identity-signature':'trusted-relay','x-aglit-request-nonce':'read-nonce','x-aglit-request-signature':'valid-proof','x-aglit-request-version':'2','x-aglit-request-timestamp':'123'},
     get(name) { return this.headers[name.toLowerCase()]; }, ...overrides,
   });
   return {requireTwoFactorSession, request, calls};
@@ -93,7 +93,7 @@ test('relay signature alone cannot authorize a viewer GET or plaintext mutation'
   await f.requireTwoFactorSession(f.request({headers:{'x-aglit-worker-identity-signature':'trusted-relay'}}),missing,()=>{next=true;});
   assert.equal(missing.statusCode,401); assert.equal(next,false);
   const unsigned = response();
-  await f.requireTwoFactorSession(f.request({method:'POST',body:{command:'private'}}),unsigned,()=>{next=true;});
+  await f.requireTwoFactorSession(f.request({method:'POST',body:{command:'private'},headers:{'x-aglit-remote-session':'valid-token'}}),unsigned,()=>{next=true;});
   assert.equal(unsigned.statusCode,401); assert.equal(unsigned.body.reason,'signature_required');
   const clear = response();
   await f.requireTwoFactorSession(f.request({method:'POST',body:{command:'private'},headers:{'x-aglit-remote-session':'valid-token','x-aglit-request-nonce':'n','x-aglit-request-signature':'valid-proof'}}),clear,()=>{next=true;});
@@ -164,4 +164,10 @@ test('browser voice encrypts controls before sending subsequent binary frames',a
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(sent.length,2); assert.deepEqual(decryptRemoteSessionPayload(key,JSON.parse(sent[0])),{type:'config',text:'private'});
   assert.deepEqual(sent[1],new Uint8Array([1,2]));
+});
+
+test('relay-visible bearer token alone cannot authorize a protected read',async()=>{
+  const f=middlewareFixture(),res=response();let next=false;
+  await f.requireTwoFactorSession(f.request({headers:{'x-aglit-remote-session':'valid-token'}}),res,()=>{next=true;});
+  assert.equal(res.statusCode,401);assert.equal(res.body.reason,'signature_required');assert.equal(next,false);
 });
