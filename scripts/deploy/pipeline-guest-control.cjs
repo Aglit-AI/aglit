@@ -74,9 +74,10 @@ async function control(input) {
     const metrics=await computerMetrics(),status=value.run.status;
     let state='pending',reason=value.activity?.blocker?.kind==='approval'?'approval-required':'running';
     if(['failed','cancelled','canceled'].includes(status)){state='failed';reason=status==='failed'?'task-failed':'cancelled';}
-    else if(['completed','succeeded'].includes(status)){
-      state='failed';reason=metrics.diskFreeBytes===null?'capacity-unavailable':metrics.diskFreeBytes<50e9?'disk-below-minimum':'none';
-      if(reason==='none')state='succeeded';
+    else if(['completed','succeeded'].includes(status)&&value.activity?.status==='available'&&!value.activity.blocker){
+      const measured=Number.isSafeInteger(metrics.diskFreeBytes)&&metrics.diskFreeBytes>=0&&
+        metrics.sampledAt<=Date.now()&&Date.now()-metrics.sampledAt<=120000;
+      state=measured?'succeeded':'failed';reason=measured?'none':'capacity-unavailable';
     }
     return {deviceId:input.deviceId,taskId:receipt.taskId,runId:receipt.runId,checkedAt:Date.now(),state,reason,diskFreeBytes:metrics.diskFreeBytes,minimumFreeBytes:50e9};
   }

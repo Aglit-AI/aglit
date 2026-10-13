@@ -67,6 +67,12 @@ function copyArchive(source, target, expected) {
   const input = openFile(source, MAX_ARCHIVE_BYTES);
   let output;
   try {
+    // Admission retains its ZIP before the shared validator makes a second,
+    // temporary copy. Check this first allocation before writing any bytes.
+    const disk = fs.statfsSync(path.dirname(target));
+    if (disk.bavail * disk.bsize < fs.fstatSync(input).size + 2 * 1024 ** 3) {
+      throw Error('Insufficient disk headroom for admitted release archive');
+    }
     output = fs.openSync(target, 'wx', 0o600);
     const hash = crypto.createHash('sha256'), buffer = Buffer.alloc(1024 * 1024);
     let size = 0, count;
@@ -87,15 +93,18 @@ function sealedCandidate(state, releaseId, platform) {
   const filename = path.join(payload, 'receipt.json');
   const receipt = readReceipt(filename), value = receipt.value;
   fields(value, ['version', 'sha', 'payloads']);
-  if (Object.keys(value).length !== 3 || value.version !== 1 || !/^[a-f0-9]{40}$/.test(value.sha || '') ||
+  if (Object.keys(value).length !== 3 || ![1, 2].includes(value.version) || !/^[a-f0-9]{40}$/.test(value.sha || '') ||
       !value.payloads || typeof value.payloads !== 'object' || Array.isArray(value.payloads) ||
       Object.keys(value.payloads).some(key => !['mac', 'win', 'linux'].includes(key)) || !value.payloads[platform]) {
     throw Error('A sealed candidate for this platform and exact source is required');
   }
   // Verify the original sealed platform payload before binding a new installer to it.
-  require('./pipeline-artifacts.cjs').readCandidate(payload, value.sha, [platform]);
+  const archive = value.version === 2
+    ? require('./pipeline-archive-candidate.cjs').readArchiveCandidate(payload, value.sha, platform)
+    : null;
+  if (value.version === 1) require('./pipeline-artifacts.cjs').readCandidate(payload, value.sha, [platform]);
   if (readReceipt(filename).digest !== receipt.digest) throw Error('Candidate receipt changed during verification');
-  return { filename, source: value.sha, parentReceiptDigest: receipt.digest };
+  return { filename, source: value.sha, parentReceiptDigest: receipt.digest, archive };
 }
 function nativeCommand(program, args, label, options = {}) {
   const result = spawnSync(program, args, { encoding: 'utf8', timeout: 120000, maxBuffer: 1024 * 1024, ...options });
@@ -157,6 +166,7 @@ function admitRelease(options) {
   if (options.platform === 'mac' && (process.platform !== 'darwin' || process.arch !== 'arm64') ||
       options.platform === 'win' && process.platform !== 'win32') throw Error('Admission requires native ' + (options.platform === 'mac' ? 'Apple silicon macOS' : 'Windows') + ' validation');
   const candidate = sealedCandidate(state, options.releaseId, options.platform);
+  if (candidate.archive && candidate.archive.sha256 !== options.sha256) throw Error('Archive differs from sealed candidate');
   const root = path.join(state, 'admitted-releases'), release = path.join(root, options.releaseId), target = path.join(release, options.platform);
   let staging, lock, prepared;
   try {

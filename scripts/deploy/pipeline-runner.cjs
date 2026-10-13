@@ -281,12 +281,22 @@ async function execute(job){
     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-cleanup-'+job.id,'--wait-ms','240000','--',process.execPath,'packages/desktop-app/scripts/deploy.js','--cleanup-only'],{env:{AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo}});
    }
    const c=await candidate(job);await authorize();
-   const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-unpacked-runtime-only','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy'];
+   const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--pipeline-standard-archive','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy'];
    const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1'};
    if(job.action==='build'){
-    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-dependencies-'+job.id,'--wait-ms','7200000','--','pnpm','install','--filter','@aglit-ai/desktop-app...','--frozen-lockfile','--ignore-scripts'],{cwd:c.source,env});
-    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-build-'+job.id,'--wait-ms','7200000','--',process.execPath,...args,'--build-only',...job.deviceIds.flatMap(id=>['--managed-device',id])],{cwd:c.source,env});
-    if(!fs.existsSync(c.receipt))throw Error('Build did not seal a candidate receipt');
+    const platforms=[...new Set(job.deviceIds.map(id=>registered[id].platform))];
+    const nativePlatform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
+    if(platforms.length!==1||platforms[0]!==nativePlatform)throw Error('Standard archive Build requires a native builder for every selected platform');
+    if(nativePlatform==='win'&&config.allowUnsignedWindows!==true)throw Error('Windows standard archive Build requires an explicit installer signing policy');
+    if(!fs.existsSync(path.join(c.source,'scripts/deploy/pipeline-archive-candidate.cjs')))throw Error('Selected source predates standard archive Build support');
+    env.AGLIT_RELEASE_DIR=path.join(path.dirname(c.payload),'build-artifacts');
+    // The committed-source launcher installs the exact filtered dependency tree once.
+    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-build-'+job.id,'--wait-ms','7200000','--',process.execPath,...args,'--build-only','--os',nativePlatform,...(nativePlatform==='mac'?['--sign']:['--no-sign'])],{cwd:c.source,env});
+    if(!fs.existsSync(c.receipt))throw Error('Build did not seal a standard archive candidate');
+    await authorize();
+    // Native admission ran inside the frozen child with its exact build dependencies.
+    // Its asynchronous archive read keeps this runner's lease heartbeats live.
+    await readAdmittedRelease({stateDirectory:config.stateDirectory,releaseId:job.id,platform:nativePlatform,source:job.sha,parentReceiptDigest:crypto.createHash('sha256').update(fs.readFileSync(c.receipt)).digest('hex'),allowUnsignedWindows:nativePlatform==='win'&&config.allowUnsignedWindows===true});
     const baselinePath=path.join(config.stateDirectory,'last-build-sha');const baseline=fs.existsSync(baselinePath)?fs.readFileSync(baselinePath,'utf8').trim():null;
     const files=baseline&&/^[a-f0-9]{40}$/.test(baseline)?git(['diff','--name-only',baseline,job.sha,'--','packages']):git(['ls-tree','--name-only',job.sha+':packages']);
     const packages=[...new Set(files.split('\n').filter(Boolean).map(file=>file.startsWith('packages/')?file.split('/')[1]:file))].filter(name=>{try{git(['rev-parse',job.sha+':packages/'+name]);return true;}catch{return false;}});

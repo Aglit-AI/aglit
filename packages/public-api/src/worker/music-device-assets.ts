@@ -31,7 +31,7 @@ export async function musicDeviceAsset(
     method,
     headers: { 'Content-Type': 'application/octet-stream', 'Accept-Encoding': 'gzip', 'X-Music-Time': timestamp,
       'X-Music-Nonce': nonce, 'X-Music-Body-SHA256': digest, 'X-Music-Signature': signature },
-    ...(bytes ? { body: bytes } : {}),
+    ...(bytes ? { body: new Uint8Array(bytes).buffer } : {}),
     // Workers supports manual/follow only. Never forward signed credentials
     // to a redirect target or accept a redirect as a successful asset write.
     redirect: 'manual',

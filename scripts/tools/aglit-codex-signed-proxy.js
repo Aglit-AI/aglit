@@ -219,6 +219,7 @@ function resolveConfig() {
     responsesBodyCacheDir:
       get('AGLIT_CODEX_SIGNED_PROXY_RESPONSES_CACHE_DIR') || DEFAULT_RESPONSES_BODY_CACHE_DIR,
     targetBaseUrl: (get('MODEL_WORKER_BASE_URL') || DEFAULT_TARGET_BASE_URL).replace(/\/+$/, ''),
+    targetIsPublicApi: get('AGLIT_CODEX_SIGNED_PROXY_TARGET_IS_PUBLIC_API') === '1',
     forceHttp2: get('AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2') === '1',
     workerId: get('AGLIT_CODEX_SIGNED_PROXY_WORKER_ID') || DEFAULT_WORKER_ID,
   };
@@ -1078,8 +1079,10 @@ function isAglitPublicModelOrigin(targetBaseUrl) {
   }
 }
 
-function rewriteResponsesRequestPathForUpstream(requestPath, method, targetBaseUrl) {
-  if (isAglitPublicModelOrigin(targetBaseUrl)) {
+function rewriteResponsesRequestPathForUpstream(requestPath, method, targetBaseUrl, targetIsPublicApi = false) {
+  // An isolated staging gateway has a different origin. This flag is owned by
+  // backend configuration; caller headers and tool inputs cannot select it.
+  if (targetIsPublicApi || isAglitPublicModelOrigin(targetBaseUrl)) {
     // Codex discovery consumes the native { models: [...] } contract. The generic
     // /v1/models catalog has { object, data } and cannot be substituted for it.
     const pathname = requestPath.split('?')[0];
@@ -1326,6 +1329,7 @@ async function handleRequest(req, res, config, sharedTransport) {
         authMode: config.authMode,
         deviceId: config.deviceId,
         targetBaseUrl: config.targetBaseUrl,
+        publicApiTarget: config.targetIsPublicApi || isAglitPublicModelOrigin(config.targetBaseUrl),
         workerId: config.workerId,
         upstreamProtocol: sharedTransport.http2Pools ? 'h2' : 'http/1.1',
         upstreamSessionConnected: connectedHttp2Stats.length > 0,
@@ -1355,7 +1359,8 @@ async function handleRequest(req, res, config, sharedTransport) {
   const upstreamRequestPath = rewriteResponsesRequestPathForUpstream(
     requestPath,
     method,
-    config.targetBaseUrl
+    config.targetBaseUrl,
+    config.targetIsPublicApi
   );
 
   if (sharedTransport.http2Pools && config.authMode !== 'managed-device') {

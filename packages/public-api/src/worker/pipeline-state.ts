@@ -4,7 +4,7 @@ import { PipelinePolicies, parseControl, PipelinePolicyConflict } from './pipeli
 import { pipelineFlows } from './pipeline-catalog';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import { pipelineTargets } from './pipeline-targets';
-import { parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCompletion, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineJob } from './pipeline-contract';
+import { parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCompletion, pipelineCleanupCompleted, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineObservation, type PipelineJob } from './pipeline-contract';
 export type PipelineEnv = {
   PIPELINE_STATE?: import('@cloudflare/workers-types').DurableObjectNamespace;
   PIPELINE_INGRESS_TOKEN?: string; PIPELINE_GITHUB_TOKEN?: string; PIPELINE_RUNNER_TOKEN?: string; PIPELINE_BUILD_TOKEN?: string;
@@ -61,8 +61,19 @@ export class PipelineState {
     if(required.length!==job.deviceIds.length*2)return 'Automatic workflows have not been prepared';
     for(const step of required){
       if(job.workflowBypasses?.some(b=>b.workflowId===step.id))continue;
-      if(step.state==='failed'||step.maintenanceCompletion&&Object.values(step.maintenanceCompletion).some(c=>c.state==='failed'))return 'Workflow failed: '+step.action+' · '+step.deviceIds.join(', ');
-      if(step.state!=='succeeded'||step.action==='maintenance'&&!step.deviceIds.every(id=>step.maintenanceCompletion?.[id]?.state==='succeeded'))return 'Waiting for workflow: '+step.action;
+      if(step.state==='failed'||step.deviceIds.some(id=>step.maintenanceCompletion?.[id]?.state==='failed'&&!pipelineCleanupCompleted(step,id)))return 'Workflow failed: '+step.action+' · '+step.deviceIds.join(', ');
+      if(step.state!=='succeeded'||step.action==='maintenance'&&!step.deviceIds.every(id=>pipelineCleanupCompleted(step,id)))return 'Waiting for workflow: '+step.action;
+    }
+    // Cleanup completion is historical. Check current guest capacity again at both
+    // claim and authorize; native adapters retain their measured action-specific gates.
+    const now=Date.now();
+    for(const deviceId of job.deviceIds){
+      const stored=this.inventory(deviceId)?.computerMetrics;
+      const row=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM observations WHERE device_id = ?',deviceId)][0];
+      const observed=row?(JSON.parse(row.data) as PipelineObservation).computerMetrics:undefined;
+      const metrics=observed&&(!stored||observed.sampledAt>stored.sampledAt)?observed:stored;
+      if(!metrics||metrics.sampledAt>now||now-metrics.sampledAt>120000||metrics.diskFreeBytes===null||
+        !Number.isSafeInteger(metrics.diskFreeBytes)||metrics.diskFreeBytes<0)return 'Waiting for fresh disk capacity: '+deviceId;
     }
     return null;
   }
