@@ -16,6 +16,110 @@ type Runtime = {
   deniedRequest?: { method: string; connector?: string; tool?: string };
 };
 
+type ManagedCaptureConsent = {
+  status: 'completed' | 'stopped' | 'failed'; allowedCaptureDialogs?: number; error?: string;
+};
+type CaptureConsentWatch = { stop: () => Promise<ManagedCaptureConsent> };
+// Only consent handlers share this queue. Native browser/desktop calls stay concurrent.
+let managedCaptureConsentQueue: Promise<void> = Promise.resolve();
+
+function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
+  if (process.platform !== 'darwin' || process.env.AGLIT_MANAGED_DEVICE !== '1') return;
+  const helper = '/Library/Application Support/Aglit AI/managed/native-capture-consent.py';
+  // Installing this protected helper is the managed bootstrap's explicit opt-in.
+  // A caller-controlled environment path or device ID must never enable it.
+  for (const candidate of ['/Library', '/Library/Application Support',
+    '/Library/Application Support/Aglit AI', path.dirname(helper), helper]) {
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(candidate); }
+    catch { throw new Error('Managed native capture consent setup is missing; rerun device bootstrap.'); }
+    if (stat.isSymbolicLink() || stat.uid !== 0 || (stat.mode & 0o022) !== 0 ||
+      (candidate === helper ? !stat.isFile() : !stat.isDirectory())) {
+      throw new Error('Managed native capture consent setup is not protected; rerun device bootstrap.');
+    }
+  }
+  const pythonHome = PathManager.getBundledPythonHomePath();
+  if (!pythonHome) throw new Error('Managed native capture consent requires the bundled Python runtime.');
+  const env: NodeJS.ProcessEnv = { ...process.env, PYTHONHOME: pythonHome, PYTHONNOUSERSITE: '1' };
+  delete env.PYTHONPATH;
+  let stopped = false, finished = false;
+  let child: ChildProcessWithoutNullStreams | undefined;
+  let deadline: NodeJS.Timeout | undefined, killTimer: NodeJS.Timeout | undefined;
+  let failure: string | undefined;
+  let resolveDone!: (result: ManagedCaptureConsent) => void;
+  const done = new Promise<ManagedCaptureConsent>(resolve => { resolveDone = resolve; });
+  const finish = (result: ManagedCaptureConsent) => {
+    if (finished) return;
+    finished = true;
+    if (deadline) clearTimeout(deadline);
+    if (killTimer) clearTimeout(killTimer);
+    resolveDone(result);
+  };
+  const signalOwnedGroup = (signal: NodeJS.Signals) => {
+    // close, rather than Python's exit, confirms inherited pipes/children settled.
+    if (child?.pid && !finished) {
+      try { process.kill(-child.pid, signal); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') failure = 'Consent helper cleanup failed.'; }
+    }
+  };
+  const stop = () => {
+    stopped = true;
+    if (!child) finish({ status: 'stopped' });
+    else if (!finished && !killTimer) {
+      signalOwnedGroup('SIGTERM');
+      killTimer = setTimeout(() => signalOwnedGroup('SIGKILL'), 2000);
+    }
+    return done;
+  };
+  const run = async () => {
+    if (stopped) return;
+    let output = '';
+    try {
+      child = spawn(path.join(pythonHome, 'bin', 'python3.11'),
+        ['-s', '-B', helper, '--watch-native-capture-prompts', '--max-wait-seconds', '35'],
+        // Own a process group so cleanup includes only this helper and its osascript.
+        { env, stdio: 'pipe', detached: true, windowsHide: true });
+      child.stdin.end();
+      child.stderr.resume(); // Never expose system dialog contents in logs or results.
+      child.stdout.on('data', data => {
+        if (failure) return;
+        output += data.toString();
+        if (output.length > 16_384) {
+          failure = 'Consent helper returned an oversized response.';
+          void stop();
+        }
+      });
+      child.on('error', () => { failure = 'Managed native capture consent helper could not start.'; });
+      child.on('close', (code, signal) => {
+        let result: any;
+        try { result = JSON.parse(output); } catch { /* Interrupted helpers may have no output. */ }
+        if (failure) finish({ status: 'failed', error: failure });
+        else if (stopped && code === 0 && result?.status === 'cancelled') {
+          // A fast native call may finish before signature verification does.
+          // Cancellation is not evidence that grants were verified or changed.
+          finish({ status: 'stopped', ...(result.success === true &&
+            Number.isSafeInteger(result.allowedCaptureDialogs) && result.allowedCaptureDialogs >= 0
+            ? { allowedCaptureDialogs: result.allowedCaptureDialogs } : {}) });
+        } else if (code === 0 && result?.success === true &&
+          Number.isSafeInteger(result.allowedCaptureDialogs) && result.allowedCaptureDialogs >= 0) {
+          finish({ status: 'completed', allowedCaptureDialogs: result.allowedCaptureDialogs });
+        } else if (stopped && ((code === 0 && !output.trim()) || signal === 'SIGTERM' || signal === 'SIGKILL')) {
+          finish({ status: 'stopped' });
+        } else finish({ status: 'failed', error: 'Managed native capture consent verification failed.' });
+      });
+      deadline = setTimeout(() => {
+        failure = 'Managed native capture consent handler exceeded its bounded lifetime.';
+        void stop();
+      }, 35_000);
+      await done;
+    } catch {
+      finish({ status: 'failed', error: 'Managed native capture consent helper could not start.' });
+    }
+  };
+  managedCaptureConsentQueue = managedCaptureConsentQueue.then(run, run);
+  return { stop };
+}
+
 /** Native execution only. The registry owns authentication, approval and audit;
  * this service neither invokes a model nor imports a user's Codex credentials. */
 export class CodexComputerService {
@@ -195,20 +299,26 @@ export class CodexComputerService {
       // Audit/proof invocation IDs remain unique for each approved registry call.
       const invocationId = randomUUID(); runtime.activeTurn = runtime.nativeTurnId; runtime.lastTurn = runtime.nativeTurnId;
       runtime.deniedRequest = undefined;
+      let captureConsent: CaptureConsentWatch | undefined;
       const cancel = () => {
         // A bounded screenshot has no input side effect. Drain it without
         // publishing a late frame; killing it would strand the native debugger.
         if (!captureOnly) { this.runtimes.delete(key); this.terminate(runtime); }
+        void captureConsent?.stop();
       };
       signal?.addEventListener('abort', cancel, { once: true });
       try {
+        captureConsent = watchManagedCaptureConsent();
         const result = await this.request(runtime, 'mcpServer/tool/call', {
           threadId: runtime.threadId, server: 'cua_repl', tool: 'js', arguments: { code, title },
           _meta: { 'x-codex-turn-metadata': JSON.stringify({ session_id: runtime.nativeSessionId, turn_id: runtime.nativeTurnId }) },
         });
+        const consent = await captureConsent?.stop();
+        if (consent) result._meta = { ...result._meta, managedNativeCaptureConsent: consent };
         if (runtime.deniedRequest) result._meta = { ...result._meta, nativeApprovalDenied: runtime.deniedRequest };
         return { result, invocationId };
       } finally {
+        await captureConsent?.stop();
         runtime.activeTurn = undefined; signal?.removeEventListener('abort', cancel);
         if (runtime.closed) this.runtimes.delete(key);
         else {
