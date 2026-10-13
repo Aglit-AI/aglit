@@ -254,6 +254,10 @@ Earlier cloud IDs above are superseded. Do not rebuild or resubmit completed rel
   API readback confirmed production release `v1.0.270 (66)` and the exact accepted
   bundle hash; the temporary verification edit was deleted (204). Public Store
   rollout/review completion is not established by track status `completed`.
+  Public Google Play readback at 2026-10-13 10:06 UTC returned HTTP 200 and
+  identified **1.0.270** in the app-version field, with an October 13 update date.
+  This establishes public listing availability; native provider eligibility and
+  a real hardware-key/passkey ceremony remain unverified.
 - **Publisher:** user explicitly selected another configured publisher credential.
   Existing Play deployer service account access was verified and used; the active
   human Google account was preserved. No password or private key was disclosed,
