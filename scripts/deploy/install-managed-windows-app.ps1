@@ -361,14 +361,26 @@ function Install-ManagedChromeFileUrlPolicy {
     # NopeCHA identity/source/permissions: docs/managed-default-chrome-extensions.md.
     $defaultStoreExtensions = @(
       'hehggadaopoacecdllhhajmbjkdcmajg',
-      'dknlfmjaanfblgfdfebhijalfmhmjjjo',
-      'dhdgffkkebhmkfjojejmpbldmpobfkfo'
+      'dknlfmjaanfblgfdfebhijalfmhmjjjo'
     )
+    $replacementReady = $false
+    try {
+      $support = Join-Path $env:APPDATA 'Aglit AI'
+      $receiptPath = Join-Path $support 'webauthn-proxy\replacement-accepted.json'
+      $metadataPath = Join-Path $support 'deploy\chrome-extension-managed\metadata.json'
+      $receipt = Get-Content -LiteralPath $receiptPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+      $metadata = Get-Content -LiteralPath $metadataPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+      $replacementReady = $receipt.version -ceq $metadata.version -and $receipt.extensionId -ceq $metadata.extensionId -and ($receipt.features -join ',') -ceq 'userScripts,webAuthenticationProxy'
+    } catch { $replacementReady = $false }
     $existingForceList = Get-ItemProperty -Path $forceListPath -ErrorAction Stop
     $occupiedNames = [System.Collections.Generic.HashSet[string]]::new()
     $installedIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($property in $existingForceList.PSObject.Properties) {
       if ($property.Name -notmatch '^\d+$') { continue }
+      if ($replacementReady -and [string]$property.Value -ceq 'dhdgffkkebhmkfjojejmpbldmpobfkfo;https://clients2.google.com/service/update2/crx') {
+        Remove-ItemProperty -Path $forceListPath -Name $property.Name -ErrorAction Stop
+        continue
+      }
       [void]$occupiedNames.Add($property.Name)
       [void]$installedIds.Add(([string]$property.Value).Split(';')[0])
     }
@@ -2685,6 +2697,24 @@ requires_openai_auth = false
         -Source $incomingActionTools `
         -Destination $targetActionTools `
         -Description 'action-tools resources'
+    }
+
+    $incomingWebAuthnProxy = $null
+    foreach ($candidate in @(
+      (Join-Path $PayloadRoot 'chrome-extension'),
+      (Join-Path $PayloadRoot 'resources\chrome-extension')
+    )) {
+      if (Test-Path -LiteralPath $candidate) {
+        $incomingWebAuthnProxy = $candidate
+        break
+      }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($incomingWebAuthnProxy)) {
+      $targetWebAuthnProxy = Join-Path $appResourcesDir 'chrome-extension'
+      Move-ManagedDirectoryReplacingTarget `
+        -Source $incomingWebAuthnProxy `
+        -Destination $targetWebAuthnProxy `
+        -Description 'chrome-extension resources'
     }
 
   }

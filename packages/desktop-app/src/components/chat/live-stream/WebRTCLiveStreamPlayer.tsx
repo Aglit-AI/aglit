@@ -74,6 +74,7 @@ type WebRTCLiveStreamPlayerProps = {
   /** Exact owner and registered target of media; independent of the displayed stream ID. */
   mediaScopeKey?: string;
   floatingRightContent?: ReactNode;
+  webAuthnPanel?: ReactNode;
   onBack?: () => void;
   className?: string;
   borderless?: boolean;
@@ -289,6 +290,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   stream,
   mediaScopeKey,
   floatingRightContent,
+  webAuthnPanel,
   deviceSelector,
   onBack,
   className,
@@ -1781,6 +1783,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       }}
     >
       {floatingDesktopControls}
+      {webAuthnPanel}
       {!isPreview && !floatingDesktopControls && (
         <button
           type="button"

@@ -54,6 +54,7 @@ function buildHostIphoneVideoUrl(baseUrl, udid) {
   return url;
 }
 `;
+fs.mkdirSync(path.join(root, 'packages/desktop-app/scripts/iphone'), { recursive: true });
 fs.writeFileSync(path.join(root, 'packages/desktop-app/scripts/iphone/host-ios-bridge-contract.js'),
   banner + core + '\nmodule.exports = { operation, validateHostIphoneVideoQuery, buildHostIphoneVideoUrl };\n');
 const client = `${banner}export const hostIphoneVideoOperation = ${JSON.stringify(video, null, 2)} as const;

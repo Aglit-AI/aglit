@@ -1335,6 +1335,12 @@ function assertExportedIpaApnsEnvironment(ipaPath) {
     if (verified.status !== 0) {
       throw new Error('Exported IPA Notification Service signature verification failed');
     }
+    const artifactBundleId = readPlistValue(infoPlistPath, 'CFBundleIdentifier');
+    const version = readPlistValue(infoPlistPath, 'CFBundleShortVersionString');
+    if (artifactBundleId !== bundleId || !/^\d+\.\d+\.\d+$/.test(version) || !/^\d+$/.test(appVersion)) {
+      throw new Error('Exported IPA app identity or version is invalid');
+    }
+    return { bundleId: artifactBundleId, version, build: appVersion };
   } finally {
     fs.rmSync(inspectRoot, { recursive: true, force: true });
   }
@@ -1342,14 +1348,13 @@ function assertExportedIpaApnsEnvironment(ipaPath) {
 
 function uploadToAppStore(ipaPath) {
   // Also validate upload-only artifacts, including externally re-signed IPAs.
-  assertExportedIpaApnsEnvironment(ipaPath);
+  const artifact = assertExportedIpaApnsEnvironment(ipaPath);
   log('Uploading to App Store Connect...');
 
   const ascUploadConfig = resolveAppStoreConnectUploadConfig();
   const appStoreConnectAppId = process.env.ASC_APP_ID || process.env.APP_STORE_CONNECT_APP_ID;
-  const bundleId = process.env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
-  const version = getCurrentVersion();
-  const build = getCurrentBuildNumber();
+  // Cloud builds may advance their build number without rewriting this checkout.
+  const { bundleId, version, build } = artifact;
   if (ascUploadConfig) {
     log(`Using App Store Connect API key upload auth (key=${ascUploadConfig.keyId})`);
     if (appStoreConnectAppId) {
@@ -1386,7 +1391,7 @@ function uploadToAppStore(ipaPath) {
     }
 
     success('Upload complete! Build will appear in App Store Connect shortly.');
-    return;
+    return artifact;
   }
 
   // Fallback to Apple ID credentials for environments without an ASC API key file.
@@ -1410,6 +1415,7 @@ function uploadToAppStore(ipaPath) {
   );
 
   success('Upload complete! Build will appear in App Store Connect shortly.');
+  return artifact;
 }
 
 function securityScanReleaseArtifact(ipaPath) {
@@ -3186,7 +3192,9 @@ async function main() {
       // Upload and Apple processing must not occupy the shared CPU build slot.
       requestHeavyDeployLeaseRelease('local heavy work complete');
       if (!submitOnly) {
-        uploadToAppStore(ipaPath);
+        const uploadedArtifact = uploadToAppStore(ipaPath);
+        newVersion = uploadedArtifact.version;
+        newBuild = uploadedArtifact.build;
       }
       if (submitToTestFlight) {
         await submitBuildToTestFlight({

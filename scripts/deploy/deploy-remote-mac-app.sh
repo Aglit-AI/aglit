@@ -1363,6 +1363,7 @@ else
     delta_entry_suffix="${delta_entry_suffix//[^A-Za-z0-9._-]/-}"
     bundled_workspace_delta_entry="__aglit_bundled_workspaces-${delta_entry_suffix}"
     bundled_action_tools_delta_entry="__aglit_action_tools-${delta_entry_suffix}"
+    bundled_webauthn_proxy_delta_entry="__aglit_chrome_extension-${delta_entry_suffix}"
     runtime_delta_stage_root="$(mktemp -d "${TMPDIR:-/tmp}/aglit-managed-runtime-delta.${delta_entry_suffix}.XXXXXX")"
     runtime_delta_tar_args=(-C "$source_runtime_root" "${runtime_delta_entries[@]}")
     bundled_workspace_resources="$SOURCE_APP/Contents/Resources/workspaces"
@@ -1374,6 +1375,11 @@ else
     if [[ -d "$bundled_action_tools_resources" ]]; then
       cp -R "$bundled_action_tools_resources" "$runtime_delta_stage_root/$bundled_action_tools_delta_entry"
       runtime_delta_tar_args+=(-C "$runtime_delta_stage_root" "$bundled_action_tools_delta_entry")
+    fi
+    bundled_webauthn_proxy_resources="$SOURCE_APP/Contents/Resources/chrome-extension"
+    if [[ -d "$bundled_webauthn_proxy_resources" ]]; then
+      cp -R "$bundled_webauthn_proxy_resources" "$runtime_delta_stage_root/$bundled_webauthn_proxy_delta_entry"
+      runtime_delta_tar_args+=(-C "$runtime_delta_stage_root" "$bundled_webauthn_proxy_delta_entry")
     fi
     (
       trap 'rm -rf "$runtime_delta_stage_root"' EXIT INT TERM
@@ -1434,6 +1440,11 @@ else
         if [ -n \"\$action_tools_delta_dir\" ]; then
           rm -rf \"\$target_resources/action-tools\"
           mv \"\$action_tools_delta_dir\" \"\$target_resources/action-tools\"
+        fi
+        webauthn_proxy_delta_dir=\$(find \"\$incoming_dir\" -maxdepth 1 -type d -name '__aglit_chrome_extension*' -print -quit)
+        if [ -n \"\$webauthn_proxy_delta_dir\" ]; then
+          rm -rf \"\$target_resources/chrome-extension\"
+          mv \"\$webauthn_proxy_delta_dir\" \"\$target_resources/chrome-extension\"
         fi
         rmdir \"\$incoming_dir\" || true
         "
@@ -3085,6 +3096,7 @@ def build_http_payload():
     for source_name, wire_prefix in (
         ('workspaces', '__aglit_bundled_workspaces'),
         ('action-tools', '__aglit_action_tools'),
+        ('chrome-extension', '__aglit_chrome_extension'),
     ):
         if not os.path.isdir(os.path.join(resources_root, source_name)):
             continue
@@ -4255,6 +4267,16 @@ done
 if [ -n "$action_tools_delta_dir" ]; then
   rm -rf "$target_resources_dir/action-tools"
   mv "$action_tools_delta_dir" "$target_resources_dir/action-tools"
+fi
+webauthn_proxy_delta_dir=""
+for candidate_dir in "$temp_unpack_root"/__aglit_chrome_extension*; do
+  [ -d "$candidate_dir" ] || continue
+  webauthn_proxy_delta_dir="$candidate_dir"
+  break
+done
+if [ -n "$webauthn_proxy_delta_dir" ]; then
+  rm -rf "$target_resources_dir/chrome-extension"
+  mv "$webauthn_proxy_delta_dir" "$target_resources_dir/chrome-extension"
 fi
 if [ -d "$plain_runtime_parent" ]; then
   rm -rf "$plain_runtime_parent/dist-electron"
@@ -6190,10 +6212,25 @@ for extension_id in extension_ids:
 payload["ExtensionSettings"] = settings
 # Default Store install; deliberately separate from Aglit file URL grants.
 # Official identity/permission review: docs/managed-default-chrome-extensions.md.
-default_store_ids = ["hehggadaopoacecdllhhajmbjkdcmajg", "dknlfmjaanfblgfdfebhijalfmhmjjjo", "dhdgffkkebhmkfjojejmpbldmpobfkfo"]
+replacement_ready = False
+try:
+    support = "Library/Application Support/Aglit AI" if sys.platform == "darwin" else ".config/Aglit AI"
+    user_root = os.path.join(os.environ.get("AGLIT_POLICY_USER_HOME") or os.path.expanduser("~"), support)
+    receipt_path = os.path.join(user_root, "webauthn-proxy", "replacement-accepted.json")
+    metadata_path = os.path.join(user_root, "deploy", "chrome-extension-managed", "metadata.json")
+    if not os.path.islink(receipt_path) and os.path.getsize(receipt_path) <= 4096:
+        with open(receipt_path, "r", encoding="utf-8") as handle:
+            receipt = json.load(handle)
+        with open(metadata_path, "r", encoding="utf-8") as handle:
+            metadata = json.load(handle)
+        replacement_ready = isinstance(receipt, dict) and isinstance(metadata, dict) and receipt.get("version") == metadata.get("version") and receipt.get("extensionId") == metadata.get("extensionId") and receipt.get("features") == ["userScripts", "webAuthenticationProxy"]
+except (OSError, ValueError):
+    pass
+default_store_ids = ["hehggadaopoacecdllhhajmbjkdcmajg", "dknlfmjaanfblgfdfebhijalfmhmjjjo"]
 force_list = payload.get("ExtensionInstallForcelist", [])
 if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
     raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
+force_list[:] = [entry for entry in force_list if not replacement_ready or entry != "dhdgffkkebhmkfjojejmpbldmpobfkfo;https://clients2.google.com/service/update2/crx"]
 for default_store_id in default_store_ids:
     if not any(entry.split(";", 1)[0] == default_store_id for entry in force_list):
         force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
@@ -6212,6 +6249,7 @@ managed_before = plistlib.dumps(managed_payload, sort_keys=True)
 managed_force_list = managed_payload.setdefault("ExtensionInstallForcelist", [])
 if not isinstance(managed_force_list, list) or not all(isinstance(entry, str) for entry in managed_force_list):
     raise ValueError("Existing managed ExtensionInstallForcelist must be a list of strings")
+managed_force_list[:] = [entry for entry in managed_force_list if not replacement_ready or entry != "dhdgffkkebhmkfjojejmpbldmpobfkfo;https://clients2.google.com/service/update2/crx"]
 for default_store_id in default_store_ids:
     if not any(entry.split(";", 1)[0] == default_store_id for entry in managed_force_list):
         managed_force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
@@ -6231,41 +6269,44 @@ subprocess.run(["sudo", "-n", "chmod", "644", managed_policy_path], check=True)
 subprocess.run(["sudo", "-n", "chown", "root:wheel", managed_policy_path], check=False)
 
 # A previously managed profile can override machine-level extension policy.
-# Update that same per-user layer rather than replacing its unrelated settings.
+# Create the per-user mandatory layer on fresh installs and preserve existing settings.
 import pwd
 import tempfile
 policy_user = pwd.getpwuid(os.getuid()).pw_name
 policy_changed = managed_before != plistlib.dumps(managed_payload, sort_keys=True)
 user_policy_path = os.path.join("/Library/Managed Preferences", policy_user, "com.google.Chrome.plist")
+user_payload = {}
 if os.path.isfile(user_policy_path):
     with open(user_policy_path, "rb") as handle:
         user_payload = plistlib.load(handle)
-    if not isinstance(user_payload, dict):
-        raise ValueError("Existing per-user Chrome preferences must be an object")
-    user_before = plistlib.dumps(user_payload, sort_keys=True)
-    user_force = user_payload.setdefault("ExtensionInstallForcelist", [])
-    if not isinstance(user_force, list) or not all(isinstance(entry, str) for entry in user_force):
-        raise ValueError("Existing per-user force-install policy must be a list of strings")
-    for default_store_id in default_store_ids:
-        if not any(entry.split(";", 1)[0] == default_store_id for entry in user_force):
-            user_force.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
-    user_settings = user_payload.setdefault("ExtensionSettings", {})
-    if not isinstance(user_settings, dict):
-        raise ValueError("Existing per-user ExtensionSettings must be an object")
-    user_native = user_settings.setdefault("hehggadaopoacecdllhhajmbjkdcmajg", {})
-    if not isinstance(user_native, dict):
-        raise ValueError("Existing per-user Codex setting must be an object")
-    user_native.update(installation_mode="force_installed", update_url="https://clients2.google.com/service/update2/crx")
-    with tempfile.NamedTemporaryFile(prefix="aglit-chrome-user-policy-", suffix=".plist") as temporary:
-        plistlib.dump(user_payload, temporary)
-        temporary.flush()
-        subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "wheel", "-m", "644", temporary.name, user_policy_path], check=True)
-    policy_changed = policy_changed or user_before != plistlib.dumps(user_payload, sort_keys=True)
-if policy_changed:
+if not isinstance(user_payload, dict):
+    raise ValueError("Existing per-user Chrome preferences must be an object")
+user_before = plistlib.dumps(user_payload, sort_keys=True)
+user_force = user_payload.setdefault("ExtensionInstallForcelist", [])
+if not isinstance(user_force, list) or not all(isinstance(entry, str) for entry in user_force):
+    raise ValueError("Existing per-user force-install policy must be a list of strings")
+for default_store_id in default_store_ids:
+    if not any(entry.split(";", 1)[0] == default_store_id for entry in user_force):
+        user_force.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
+user_settings = user_payload.setdefault("ExtensionSettings", {})
+if not isinstance(user_settings, dict):
+    raise ValueError("Existing per-user ExtensionSettings must be an object")
+user_native = user_settings.setdefault("hehggadaopoacecdllhhajmbjkdcmajg", {})
+if not isinstance(user_native, dict):
+    raise ValueError("Existing per-user Codex setting must be an object")
+user_native.update(installation_mode="force_installed", update_url="https://clients2.google.com/service/update2/crx")
+subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(user_policy_path)], check=True)
+with tempfile.NamedTemporaryFile(prefix="aglit-chrome-user-policy-", suffix=".plist") as temporary:
+    plistlib.dump(user_payload, temporary)
+    temporary.flush()
+    subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "wheel", "-m", "644", temporary.name, user_policy_path], check=True)
+policy_changed = policy_changed or user_before != plistlib.dumps(user_payload, sort_keys=True)
+if policy_changed and os.environ.get("AGLIT_CHROME_REFRESH_PREFERENCE_CACHE", "1") != "0":
     for command in (["/usr/bin/killall", "-u", policy_user, "cfprefsd"], ["sudo", "-n", "/usr/bin/killall", "-u", "root", "cfprefsd"]):
         result = subprocess.run(command, capture_output=True, timeout=10)
         if result.returncode not in (0, 1):
             raise RuntimeError("Managed Chrome preference cache refresh failed")
+
 
 
 tmp_path = "/tmp/com.google.Chrome.aglit-file-url-policy.plist"
@@ -8398,6 +8439,7 @@ def build_http_payload():
     for source_name, wire_prefix in (
         ('workspaces', '__aglit_bundled_workspaces'),
         ('action-tools', '__aglit_action_tools'),
+        ('chrome-extension', '__aglit_chrome_extension'),
     ):
         if not os.path.isdir(os.path.join(resources_root, source_name)):
             continue
@@ -9566,6 +9608,16 @@ done
 if [ -n "$action_tools_delta_dir" ]; then
   rm -rf "$target_resources_dir/action-tools"
   mv "$action_tools_delta_dir" "$target_resources_dir/action-tools"
+fi
+webauthn_proxy_delta_dir=""
+for candidate_dir in "$temp_unpack_root"/__aglit_chrome_extension*; do
+  [ -d "$candidate_dir" ] || continue
+  webauthn_proxy_delta_dir="$candidate_dir"
+  break
+done
+if [ -n "$webauthn_proxy_delta_dir" ]; then
+  rm -rf "$target_resources_dir/chrome-extension"
+  mv "$webauthn_proxy_delta_dir" "$target_resources_dir/chrome-extension"
 fi
 if [ -d "$plain_runtime_parent" ]; then
   rm -rf "$plain_runtime_parent/dist-electron"
@@ -11494,10 +11546,25 @@ for extension_id in extension_ids:
 payload["ExtensionSettings"] = settings
 # Default Store install; deliberately separate from Aglit file URL grants.
 # Official identity/permission review: docs/managed-default-chrome-extensions.md.
-default_store_ids = ["hehggadaopoacecdllhhajmbjkdcmajg", "dknlfmjaanfblgfdfebhijalfmhmjjjo", "dhdgffkkebhmkfjojejmpbldmpobfkfo"]
+replacement_ready = False
+try:
+    support = "Library/Application Support/Aglit AI" if sys.platform == "darwin" else ".config/Aglit AI"
+    user_root = os.path.join(os.environ.get("AGLIT_POLICY_USER_HOME") or os.path.expanduser("~"), support)
+    receipt_path = os.path.join(user_root, "webauthn-proxy", "replacement-accepted.json")
+    metadata_path = os.path.join(user_root, "deploy", "chrome-extension-managed", "metadata.json")
+    if not os.path.islink(receipt_path) and os.path.getsize(receipt_path) <= 4096:
+        with open(receipt_path, "r", encoding="utf-8") as handle:
+            receipt = json.load(handle)
+        with open(metadata_path, "r", encoding="utf-8") as handle:
+            metadata = json.load(handle)
+        replacement_ready = isinstance(receipt, dict) and isinstance(metadata, dict) and receipt.get("version") == metadata.get("version") and receipt.get("extensionId") == metadata.get("extensionId") and receipt.get("features") == ["userScripts", "webAuthenticationProxy"]
+except (OSError, ValueError):
+    pass
+default_store_ids = ["hehggadaopoacecdllhhajmbjkdcmajg", "dknlfmjaanfblgfdfebhijalfmhmjjjo"]
 force_list = payload.get("ExtensionInstallForcelist", [])
 if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
     raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
+force_list[:] = [entry for entry in force_list if not replacement_ready or entry != "dhdgffkkebhmkfjojejmpbldmpobfkfo;https://clients2.google.com/service/update2/crx"]
 for default_store_id in default_store_ids:
     if not any(entry.split(";", 1)[0] == default_store_id for entry in force_list):
         force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
@@ -11516,6 +11583,7 @@ managed_before = plistlib.dumps(managed_payload, sort_keys=True)
 managed_force_list = managed_payload.setdefault("ExtensionInstallForcelist", [])
 if not isinstance(managed_force_list, list) or not all(isinstance(entry, str) for entry in managed_force_list):
     raise ValueError("Existing managed ExtensionInstallForcelist must be a list of strings")
+managed_force_list[:] = [entry for entry in managed_force_list if not replacement_ready or entry != "dhdgffkkebhmkfjojejmpbldmpobfkfo;https://clients2.google.com/service/update2/crx"]
 for default_store_id in default_store_ids:
     if not any(entry.split(";", 1)[0] == default_store_id for entry in managed_force_list):
         managed_force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
@@ -11535,41 +11603,44 @@ subprocess.run(["sudo", "-n", "chmod", "644", managed_policy_path], check=True)
 subprocess.run(["sudo", "-n", "chown", "root:wheel", managed_policy_path], check=False)
 
 # A previously managed profile can override machine-level extension policy.
-# Update that same per-user layer rather than replacing its unrelated settings.
+# Create the per-user mandatory layer on fresh installs and preserve existing settings.
 import pwd
 import tempfile
 policy_user = pwd.getpwuid(os.getuid()).pw_name
 policy_changed = managed_before != plistlib.dumps(managed_payload, sort_keys=True)
 user_policy_path = os.path.join("/Library/Managed Preferences", policy_user, "com.google.Chrome.plist")
+user_payload = {}
 if os.path.isfile(user_policy_path):
     with open(user_policy_path, "rb") as handle:
         user_payload = plistlib.load(handle)
-    if not isinstance(user_payload, dict):
-        raise ValueError("Existing per-user Chrome preferences must be an object")
-    user_before = plistlib.dumps(user_payload, sort_keys=True)
-    user_force = user_payload.setdefault("ExtensionInstallForcelist", [])
-    if not isinstance(user_force, list) or not all(isinstance(entry, str) for entry in user_force):
-        raise ValueError("Existing per-user force-install policy must be a list of strings")
-    for default_store_id in default_store_ids:
-        if not any(entry.split(";", 1)[0] == default_store_id for entry in user_force):
-            user_force.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
-    user_settings = user_payload.setdefault("ExtensionSettings", {})
-    if not isinstance(user_settings, dict):
-        raise ValueError("Existing per-user ExtensionSettings must be an object")
-    user_native = user_settings.setdefault("hehggadaopoacecdllhhajmbjkdcmajg", {})
-    if not isinstance(user_native, dict):
-        raise ValueError("Existing per-user Codex setting must be an object")
-    user_native.update(installation_mode="force_installed", update_url="https://clients2.google.com/service/update2/crx")
-    with tempfile.NamedTemporaryFile(prefix="aglit-chrome-user-policy-", suffix=".plist") as temporary:
-        plistlib.dump(user_payload, temporary)
-        temporary.flush()
-        subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "wheel", "-m", "644", temporary.name, user_policy_path], check=True)
-    policy_changed = policy_changed or user_before != plistlib.dumps(user_payload, sort_keys=True)
-if policy_changed:
+if not isinstance(user_payload, dict):
+    raise ValueError("Existing per-user Chrome preferences must be an object")
+user_before = plistlib.dumps(user_payload, sort_keys=True)
+user_force = user_payload.setdefault("ExtensionInstallForcelist", [])
+if not isinstance(user_force, list) or not all(isinstance(entry, str) for entry in user_force):
+    raise ValueError("Existing per-user force-install policy must be a list of strings")
+for default_store_id in default_store_ids:
+    if not any(entry.split(";", 1)[0] == default_store_id for entry in user_force):
+        user_force.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
+user_settings = user_payload.setdefault("ExtensionSettings", {})
+if not isinstance(user_settings, dict):
+    raise ValueError("Existing per-user ExtensionSettings must be an object")
+user_native = user_settings.setdefault("hehggadaopoacecdllhhajmbjkdcmajg", {})
+if not isinstance(user_native, dict):
+    raise ValueError("Existing per-user Codex setting must be an object")
+user_native.update(installation_mode="force_installed", update_url="https://clients2.google.com/service/update2/crx")
+subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(user_policy_path)], check=True)
+with tempfile.NamedTemporaryFile(prefix="aglit-chrome-user-policy-", suffix=".plist") as temporary:
+    plistlib.dump(user_payload, temporary)
+    temporary.flush()
+    subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "wheel", "-m", "644", temporary.name, user_policy_path], check=True)
+policy_changed = policy_changed or user_before != plistlib.dumps(user_payload, sort_keys=True)
+if policy_changed and os.environ.get("AGLIT_CHROME_REFRESH_PREFERENCE_CACHE", "1") != "0":
     for command in (["/usr/bin/killall", "-u", policy_user, "cfprefsd"], ["sudo", "-n", "/usr/bin/killall", "-u", "root", "cfprefsd"]):
         result = subprocess.run(command, capture_output=True, timeout=10)
         if result.returncode not in (0, 1):
             raise RuntimeError("Managed Chrome preference cache refresh failed")
+
 
 
 tmp_path = "/tmp/com.google.Chrome.aglit-file-url-policy.plist"

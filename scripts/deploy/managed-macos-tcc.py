@@ -173,6 +173,77 @@ def capture_signing_identity(app_path):
     }
 
 
+def install_native_browser_host():
+    """Register the official signed Chrome host without native credentials or restarts."""
+    import hashlib
+    import shutil
+    app = next((p for p in (Path('/Applications/ChatGPT.app'), Path('/Applications/Codex.app'))
+                if p.is_dir() and bundle_identifier(p) == 'com.openai.codex'), None)
+    if app is None:
+        raise RuntimeError('Verified native Codex app is missing')
+    run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)], timeout=30)
+    signing_details(app, 'com.openai.codex', '2DC432GLL2')
+    source = app / 'Contents/Resources/plugins/openai-bundled/plugins/chrome'
+    expected = {
+        'scripts/installManifest.mjs': 'f7d4fc58852ecffb17d1333598a3236936610918ad311e4e48305cfb89ced973',
+        'scripts/browser-client.mjs': '9c76ccc49ffef8d9082989e5c022f50a57d189fc84f1a12ce31678bde2f85367',
+    }
+    manifest = json.loads((source / '.codex-plugin/plugin.json').read_text())
+    if manifest.get('name') != 'chrome' or manifest.get('version') != '26.930.51102':
+        raise RuntimeError('Installed native Chrome bootstrap version requires review')
+    for relative, digest in expected.items():
+        if hashlib.sha256((source / relative).read_bytes()).hexdigest() != digest:
+            raise RuntimeError('Installed native Chrome bootstrap bytes require review: ' + relative)
+    import platform
+    arch = {'arm64': 'arm64', 'x86_64': 'x64'}.get(platform.machine())
+    if not arch:
+        raise RuntimeError('Unsupported native Chrome host architecture')
+    relative_host = 'extension-host/macos/' + arch + '/ChatGPT for Chrome'
+    run(['/usr/bin/codesign', '--verify', '--strict', str(source / relative_host)], timeout=20)
+    details = run(['/usr/bin/codesign', '-dv', '--verbose=2', str(source / relative_host)])
+    signature = details.stdout + details.stderr
+    if 'Identifier=extension-host\n' not in signature or 'TeamIdentifier=2DC432GLL2\n' not in signature:
+        raise RuntimeError('Native Chrome host signing identity differs')
+    # Register persistent owned resources, never a temporary marketplace path.
+    destination = Path.home() / '.aglit-ai/native-browser-host/chrome-26.930.51102'
+    for directory in (destination.parent.parent, destination.parent, destination):
+        if directory.is_symlink():
+            raise RuntimeError('Unsafe native browser host directory')
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o022:
+            raise RuntimeError('Unprotected native browser host directory')
+    for relative in [*expected, relative_host]:
+        target = destination / relative
+        for parent in reversed(target.parents):
+            if parent == destination or destination in parent.parents:
+                if parent.is_symlink():
+                    raise RuntimeError('Unsafe native browser host resource directory')
+                parent.mkdir(mode=0o700, exist_ok=True)
+                if parent.stat().st_uid != os.getuid() or parent.stat().st_mode & 0o022:
+                    raise RuntimeError('Unprotected native browser host resource directory')
+        if target.is_symlink() or target.parent.is_symlink():
+            raise RuntimeError('Unsafe native browser host resource')
+        if target.exists():
+            if target.read_bytes() != (source / relative).read_bytes():
+                raise RuntimeError('Existing native browser host resource differs')
+        else:
+            shutil.copy2(source / relative, target)
+    resources = app / 'Contents/Resources'
+    paths = {'nodePath': str(resources / 'cua_node/bin/node'),
+             'nodeReplPath': str(resources / 'cua_node/bin/node_repl'),
+             'codexCliPath': str(resources / 'codex-cli/bin/codex')}
+    if any(not Path(value).is_file() for value in paths.values()):
+        raise RuntimeError('Native browser runtime resources are missing')
+    code = ('const {install}=await import(' + json.dumps((destination / 'scripts/installManifest.mjs').as_uri())
+            + '); await install({appServerRuntimePaths:' + json.dumps(paths) + '});')
+    run([paths['nodePath'], '--input-type=module', '-e', code], timeout=25)
+    installed = Path.home() / 'Library/Application Support/Google/Chrome/NativeMessagingHosts/com.openai.codexextension.json'
+    record = json.loads(installed.read_text())
+    if record.get('path') != str(destination / relative_host) or 'chrome-extension://hehggadaopoacecdllhhajmbjkdcmajg/' not in record.get('allowed_origins', []):
+        raise RuntimeError('Native Chrome host registration did not match')
+    return {'registered': True, 'version': manifest['version'], 'credentialFilesCreated': False}
+
+
 def native_codex_grants(required=False):
     # Trust exact installed OpenAI bundles, never a caller-supplied executable/id.
     apps = [p for p in (Path("/Applications/ChatGPT.app"), Path("/Applications/Codex.app"))
@@ -649,6 +720,7 @@ def main():
     )
     parser.add_argument("--require-native-codex", action="store_true", help="Require verified OpenAI app/helper and include native desktop grants in managed bootstrap.")
     parser.add_argument("--native-codex-only", action="store_true", help="Repair only verified native Codex grants; preserve Aglit launch identity and permission dialogs.")
+    parser.add_argument("--install-native-browser-host-only", action="store_true", help="Register the reviewed signed native Chrome transport without TCC changes or restarts.")
     parser.add_argument("--no-reload-tccd", action="store_true")
     parser.add_argument("--grant-system-services", action="store_true",
                         help="For managed Tart guests with passwordless sudo, grant capture and input to the system TCC database.")
@@ -663,6 +735,13 @@ def main():
     parser.add_argument("--install-native-consent-helper-source",
                         help="Admin bootstrap only: install this base64-encoded shared helper at the fixed root-owned runtime path after granting native permissions.")
     args = parser.parse_args()
+    if args.install_native_browser_host_only:
+        if any((args.native_codex_only, args.require_native_codex, args.verify_only, args.grant_system_services,
+                args.resolve_capture_prompts_only, args.resolve_native_capture_prompts_only,
+                args.watch_native_capture_prompts, args.install_native_consent_helper_source)):
+            parser.error('native browser host installation requires its own mode')
+        print(json.dumps({'success': True, 'nativeBrowserHost': install_native_browser_host()}))
+        return
     if args.install_native_consent_helper_source and (
             not (args.native_codex_only or args.require_native_codex) or args.verify_only
             or args.resolve_capture_prompts_only or args.resolve_native_capture_prompts_only
@@ -707,7 +786,8 @@ def main():
         helper_refresh = refresh_native_codex_helpers(native_grant_epoch) if not args.no_reload_tccd else None
         capture_prompts = resolve_managed_capture_prompts(include_native_codex=True, native_only=True)
         consent_helper = install_native_capture_consent_helper(args.install_native_consent_helper_source)
-        print(json.dumps({"success": True, "mode": "native-codex-only", "nativeCodexClients": sorted({g[1] for g in grants}), "permissionsChanged": changed, "systemGrants": system_result["grants"], "nativeHelperRefresh": helper_refresh, "capturePromptCleanup": capture_prompts, "nativeConsentHelper": consent_helper}))
+        browser_host = install_native_browser_host()
+        print(json.dumps({"success": True, "mode": "native-codex-only", "nativeCodexClients": sorted({g[1] for g in grants}), "permissionsChanged": changed, "systemGrants": system_result["grants"], "nativeHelperRefresh": helper_refresh, "capturePromptCleanup": capture_prompts, "nativeConsentHelper": consent_helper, "nativeBrowserHost": browser_host}))
         return
 
     app_path = Path(args.app)
@@ -788,6 +868,7 @@ def main():
     )
     capture_prompt_cleanup = resolve_managed_capture_prompts(include_native_codex=bool(native_grants))
     consent_helper = install_native_capture_consent_helper(args.install_native_consent_helper_source)
+    browser_host = install_native_browser_host() if native_grants else None
     print(
         json.dumps(
             {
@@ -803,6 +884,7 @@ def main():
                 "nativeCodexClients": sorted({client for _, client, _ in native_grants}),
                 "nativeHelperRefresh": native_helper_refresh,
                 "nativeConsentHelper": consent_helper,
+                "nativeBrowserHost": browser_host,
                 "inputControlClients": sorted({client for service, client, _ in grants if service in INPUT_CONTROL_SERVICES}),
                 "permissionsChanged": permissions_changed,
                 "reloadedUserTccd": reloaded_user_tccd,

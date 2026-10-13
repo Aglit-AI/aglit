@@ -1,3 +1,4 @@
+import { MOBILE_WEB_AUTHN_SCRIPT } from '../utils/mobileNativeWebAuthn';
 import { AppState, Platform } from 'react-native';
 import { useMemo } from 'react';
 import {
@@ -92,6 +93,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
 (function () {
   var embeddedDeviceId = ${JSON.stringify(embeddedDeviceId)};
   window.__AGLIT_NATIVE_SESSION_SCOPE__ = ${JSON.stringify(nativeSessionScopeId ?? null)};
+  ${MOBILE_WEB_AUTHN_SCRIPT}
   var nativeCryptoScope = function () {
     return {
       scopeId: window.__AGLIT_NATIVE_SESSION_SCOPE__,
