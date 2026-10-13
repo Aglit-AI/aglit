@@ -2078,6 +2078,7 @@ const makeRequest = async <T>(
           }
         );
         if (repaired) {
+          assertRequestScope();
           return makeRequest<T>(context, method, path, body, options, {
             publicAuthRecoveryAttempted,
             publicOwnerRecoveryAttempted,
@@ -2131,6 +2132,7 @@ const makeRequest = async <T>(
           Boolean(remoteSessionAesKeyForEncryptedPayload && aesKeyBeforeFetch) &&
           remoteSessionAesKeyForEncryptedPayload !== aesKeyBeforeFetch,
       });
+      assertRequestScope();
       return makeRequest<T>(context, method, path, body, options, {
         publicAuthRecoveryAttempted,
         publicOwnerRecoveryAttempted,
@@ -2211,6 +2213,7 @@ const makeRequest = async <T>(
         path,
       });
       await waitForStableRemoteSessionCredentials(context, path, 'stale-response-retry');
+      assertRequestScope();
       return makeRequest<T>(context, method, path, body, options, {
         publicAuthRecoveryAttempted,
         publicOwnerRecoveryAttempted,
@@ -2262,6 +2265,7 @@ const makeRequest = async <T>(
           // so the normal willEncryptRemotePayload waits were skipped, avoiding a race where the
           // retry uses a stale derived key and immediately hits ghash mismatch again.
           await waitForStableRemoteSessionCredentials(context, path, 'post-repair-retry');
+          assertRequestScope();
           return makeRequest<T>(context, method, path, body, options, {
             publicAuthRecoveryAttempted,
             publicOwnerRecoveryAttempted,
@@ -2317,6 +2321,7 @@ const makeRequest = async <T>(
     if (isInvalidPublicCsrf && !publicAuthRecoveryAttempted) {
       const repaired = await repairPublicCsrfCookie();
       if (repaired) {
+        assertRequestScope();
         return makeRequest<T>(context, method, path, body, withoutStaleCsrfHeader(options), {
           publicAuthRecoveryAttempted: true,
           publicOwnerRecoveryAttempted,
@@ -2334,6 +2339,7 @@ const makeRequest = async <T>(
     ) {
       const recovered = await ensurePublicSessionOwnerToken(requestSessionId);
       if (recovered) {
+        assertRequestScope();
         return makeRequest<T>(context, method, path, body, options, {
           publicAuthRecoveryAttempted,
           publicOwnerRecoveryAttempted: true,
@@ -2369,6 +2375,7 @@ const makeRequest = async <T>(
           path,
           sessionId: requestSessionId,
         });
+        assertRequestScope();
         return makeRequest<T>(context, method, path, body, options, {
           publicAuthRecoveryAttempted,
           publicOwnerRecoveryAttempted,
@@ -2392,6 +2399,7 @@ const makeRequest = async <T>(
           path,
           sessionId: requestSessionId,
         });
+        assertRequestScope();
         return makeRequest<T>(context, method, path, body, options, {
           publicAuthRecoveryAttempted,
           publicOwnerRecoveryAttempted,
@@ -2426,6 +2434,7 @@ const makeRequest = async <T>(
         delayMs,
       });
       await sleepForRemoteTunnelRetry(delayMs, options?.signal);
+      assertRequestScope();
       return makeRequest<T>(context, method, path, body, options, {
         publicAuthRecoveryAttempted,
         publicOwnerRecoveryAttempted,
@@ -2468,6 +2477,7 @@ const makeRequest = async <T>(
           sessionId: getRemoteSessionId() ?? null,
           hasSessionToken: Boolean(getRemoteSessionToken()),
         });
+        assertRequestScope();
         return makeRequest<T>(context, method, path, body, options, {
           publicAuthRecoveryAttempted,
           publicOwnerRecoveryAttempted,
@@ -2635,6 +2645,7 @@ const makeRawRequest = async (
           }
         );
         if (repaired) {
+          assertRequestScope();
           return makeRawRequest(context, method, path, body, options, {
             ...retryState,
             remoteDecryptRecoveryAttempted: true,
@@ -2679,6 +2690,7 @@ const makeRawRequest = async (
         '[RuntimeAPI] Remote session credentials changed before raw fetch; re-encrypting',
         { method, path }
       );
+      assertRequestScope();
       return makeRawRequest(context, method, path, body, options, {
         ...retryState,
         remoteCredentialDriftRecoveryAttempted: true,
@@ -2730,6 +2742,7 @@ const makeRawRequest = async (
         { method, path }
       );
       await waitForStableRemoteSessionCredentials(context, path, 'raw-stale-response-retry');
+      assertRequestScope();
       return makeRawRequest(context, method, path, body, options, {
         ...retryState,
         remoteCredentialDriftRecoveryAttempted: true,
@@ -2786,6 +2799,7 @@ const makeRawRequest = async (
           return false;
         });
         if (repaired) {
+          assertRequestScope();
           return makeRawRequest(context, method, path, body, options, {
             ...retryState,
             remoteDecryptRecoveryAttempted: true,
@@ -2816,6 +2830,7 @@ const makeRawRequest = async (
         delayMs,
       });
       await sleepForRemoteTunnelRetry(delayMs, options?.signal);
+      assertRequestScope();
       return makeRawRequest(context, method, path, body, options, {
         ...retryState,
         remoteTunnelRetryAttempt: remoteTunnelRetryAttempt + 1,

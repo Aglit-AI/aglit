@@ -716,6 +716,7 @@ class ApiClient {
         encryptedHeader === '1' ||
         (typeof encryptedHeader === 'string' && encryptedHeader.toLowerCase() === 'true');
       const responseText = await response.text();
+      if (isRemoteSessionMode) assertRequestScope();
       let parsedBody: unknown = null;
 
       if (this.shouldAttemptJsonParse(responseText, isJsonResponse)) {
