@@ -62,7 +62,16 @@ export function prepareCodexSkyDiagnostics(source: string, home: string): {
 import { homedir, userInfo } from 'node:os';
 let count = 0;
 export async function handleRpc(input) {
-  try { return await original(input); }
+  const stamp = fields => {
+    try {
+      const result = globalThis.nodeRepl?.setResponseMeta?.({
+        'aglit/nativeSkyDiagnosticsLoaded': true,
+        ...(fields ? { 'aglit/nativeSkyStartupDiagnostic': fields } : {}),
+      });
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+    } catch { /* Observation must never replace the native result/error. */ }
+  };
+  try { const result = await original(input); stamp(); return result; }
   catch (error) {
     if (count++ < 8) {
       const messages = []; let cursor = error; const seen = new Set();
@@ -83,6 +92,7 @@ export async function handleRpc(input) {
         homeMatchesOsUser: homedir() === userInfo().homedir,
         nestedCausePresent: messages.length > 1,
       };
+      stamp(fields);
       console.warn('[NativeSkyStartupDiagnostic] ' + JSON.stringify(fields));
     }
     throw error;

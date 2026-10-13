@@ -402,6 +402,20 @@ export class CodexComputerService {
           threadId: runtime.threadId, server: 'cua_repl', tool: 'js', arguments: { code, title },
           _meta: { 'x-codex-turn-metadata': JSON.stringify({ session_id: runtime.nativeSessionId, turn_id: runtime.nativeTurnId }) },
         });
+        if (process.env.AGLIT_NATIVE_CONTROL_DIAGNOSTICS === '1') {
+          const meta = result?._meta;
+          this.diagnostic(runtime, 'native-sky-binding', {
+            decoratorLoaded: meta?.['aglit/nativeSkyDiagnosticsLoaded'] === true,
+            causeMetadataPresent: Boolean(meta?.['aglit/nativeSkyStartupDiagnostic']),
+          });
+          const fields = meta?.['aglit/nativeSkyStartupDiagnostic'];
+          const keys = ['senderUnauthenticated', 'versionMismatch', 'pipeMissing', 'permissionDenied',
+            'pipeClosed', 'timedOut', 'bootstrapPortFailure', 'homeMatchesOsUser', 'nestedCausePresent'];
+          if (fields && Object.keys(fields).length === keys.length &&
+              keys.every(key => typeof fields[key] === 'boolean')) {
+            this.diagnostic(runtime, 'native-sky-startup', fields);
+          }
+        }
         const consent = await captureConsent?.stop();
         if (consent) result._meta = { ...result._meta, managedNativeCaptureConsent: consent };
         if (runtime.deniedRequest) result._meta = { ...result._meta, nativeApprovalDenied: runtime.deniedRequest };
