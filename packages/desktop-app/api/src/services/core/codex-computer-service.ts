@@ -13,7 +13,7 @@ type Runtime = {
   child: ChildProcessWithoutNullStreams; threadId: string; nativeSessionId: string; nextId: number;
   pending: Map<number, Pending>; buffer: string; queue: Promise<unknown>;
   activeTurn?: string; lastTurn?: string; idle?: NodeJS.Timeout; closed: boolean; browserOnly: boolean; queued: number;
-  nativeTurnId: string; browserAuthDeadline?: number;
+  nativeTurnId: string; browserAuthDeadline?: number; diagnosticEvents?: number;
   deniedRequest?: { method: string; connector?: string; tool?: string };
 };
 
@@ -133,6 +133,12 @@ export class CodexComputerService {
     return `${agentId}/${sessionId}`;
   }
 
+  private diagnostic(runtime: Runtime, stage: string, fields: Record<string, boolean | string>): void {
+    if (process.env.AGLIT_NATIVE_CONTROL_DIAGNOSTICS !== '1' || (runtime.diagnosticEvents ?? 0) >= 32) return;
+    runtime.diagnosticEvents = (runtime.diagnosticEvents ?? 0) + 1;
+    console.warn('[NativeControlDiagnostic]', { stage, ...fields });
+  }
+
   private send(runtime: Runtime, message: unknown): void {
     if (runtime.closed) throw new Error('Native computer runtime closed.');
     runtime.child.stdin.write(JSON.stringify(message) + '\n');
@@ -144,7 +150,11 @@ export class CodexComputerService {
       const timer = setTimeout(() => {
         runtime.pending.delete(id);
         this.terminate(runtime);
-        reject(new Error('Native computer request timed out; execution was not retried.'));
+        this.diagnostic(runtime, 'timeout', { requestMethod: method,
+          deniedRequestPresent: Boolean(runtime.deniedRequest) });
+        reject(new Error(runtime.deniedRequest
+          ? 'Native computer request timed out after a native request was denied; execution was not retried.'
+          : 'Native computer request timed out; execution was not retried.'));
       }, 35_000);
       runtime.pending.set(id, { resolve, reject, timer });
       try { this.send(runtime, { id, method, params }); }
@@ -170,6 +180,18 @@ export class CodexComputerService {
         params.serverName === 'cua_repl' && params.mode === 'form' &&
         params.threadId === runtime.threadId && runtime.activeTurn &&
         turn?.session_id === runtime.nativeSessionId && turn?.turn_id === runtime.activeTurn && access;
+      this.diagnostic(runtime, 'elicitation', {
+        expectedMethod: message.method === 'mcpServer/elicitation/request',
+        expectedServer: params.serverName === 'cua_repl', formMode: params.mode === 'form',
+        threadMatches: params.threadId === runtime.threadId,
+        activeTurnPresent: Boolean(runtime.activeTurn),
+        sessionMatches: turn?.session_id === runtime.nativeSessionId,
+        turnMatches: turn?.turn_id === runtime.activeTurn,
+        browserConnector: meta.connector_id === 'browser-use',
+        computerConnector: meta.connector_id === 'computer-use',
+        browserOriginTool: meta.tool_name === 'access_browser_origin',
+        computerAppStateTool: meta.tool_name === 'get_app_state', access, approved: Boolean(approved),
+      });
       if (!approved) runtime.deniedRequest = { method: String(message.method),
         connector: typeof meta.connector_id === 'string' ? meta.connector_id : undefined,
         tool: typeof meta.tool_name === 'string' ? meta.tool_name : undefined };
@@ -264,7 +286,15 @@ export class CodexComputerService {
     const runtime: Runtime = { child, threadId: '', nativeSessionId: '', nextId: 0, pending: new Map(),
       buffer: '', queue: Promise.resolve(), closed: false, browserOnly: this.browserOnly, queued: 0,
       nativeTurnId: randomUUID() };
-    child.stderr.on('data', () => {}); // Do not log native configuration or page content.
+    child.stderr.on('data', data => {
+      // Never emit native configuration, page content, paths, request IDs or credentials.
+      if (process.env.AGLIT_NATIVE_CONTROL_DIAGNOSTICS !== '1') return;
+      const text = data.toString();
+      const indicators = { sqliteError: /sqlite.*(?:error|failed)|(?:error|failed).*sqlite/i.test(text),
+        unauthorized: /401 Unauthorized/.test(text),
+        pluginStartupFailure: /(?:plugin|mcp).*(?:error|failed)/i.test(text) };
+      if (Object.values(indicators).some(Boolean)) this.diagnostic(runtime, 'stderr-indicators', indicators);
+    });
     child.on('error', () => this.terminate(runtime));
     child.on('exit', () => this.terminate(runtime));
     child.stdout.on('data', data => {
