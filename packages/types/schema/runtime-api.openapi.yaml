@@ -87,7 +87,10 @@ components:
       name: x-aglit-sdk-authorization
       description:
         Private localhost SDK credential. Routing identifiers and loopback headers do not grant
-        access.
+        access. Terminal controls preserve the authenticated local SDK operator boundary and
+        require a request-private receipt for the stored terminal owner, persisted chat and
+        current runtime. The operator principal is never an employee impersonation or a grant
+        to widen the terminal profile.
 
   schemas:
     ApprovalOversightContext:
@@ -3831,10 +3834,56 @@ paths:
   # ---------------------------------------------------------------------------
   # Terminal Sessions
   # ---------------------------------------------------------------------------
+  /terminal/sessions/{windowId}/stream:
+    get:
+      operationId: streamTerminalSessionPublic
+      summary: Stream an authorized stored terminal's live output or replay
+      description: |
+        Requires the existing authenticated local SDK operator or an authenticated remote
+        viewer admitted to this runtime/device. Consolidated middleware resolves the stored
+        terminal owner and persisted canonical chat before reconnecting any native process.
+        Window, agent and chat IDs are selectors, never authorization.
+      security: [{ localSdk: [] }, { oauth: [], twoFactor: [], requestSigning: [] }]
+      tags: [Streaming]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Authorized terminal output events
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '401': { description: Missing authenticated operator or remote viewer }
+        '403': { description: Terminal, actor, chat or runtime scope denied }
+    post:
+      operationId: streamTerminalSessionPublicPost
+      summary: Stream an authorized stored terminal through encrypted POST transport
+      description: Same consolidated stored-terminal ownership admission as the GET stream.
+      security: [{ localSdk: [] }, { oauth: [], twoFactor: [], requestSigning: [] }]
+      tags: [Streaming]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Authorized terminal output events
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '401': { description: Missing authenticated operator or remote viewer }
+        '403': { description: Terminal, actor, chat or runtime scope denied }
+
   /terminal/sessions/{windowId}/input:
     post:
       operationId: sendTerminalInputPublic
       summary: Send input to a terminal session
+      description: Requires consolidated authenticated operator/viewer admission to the stored terminal owner and persisted canonical chat on this runtime. Routing IDs never grant authority.
+      security: [{ localSdk: [] }, { oauth: [], twoFactor: [], requestSigning: [] }]
       tags: [Session]
       parameters:
         - name: windowId
@@ -3868,6 +3917,8 @@ paths:
     post:
       operationId: resizeTerminalSessionPublic
       summary: Resize a terminal session
+      description: Requires consolidated authenticated operator/viewer admission to the stored terminal owner and persisted canonical chat on this runtime. Routing IDs never grant authority.
+      security: [{ localSdk: [] }, { oauth: [], twoFactor: [], requestSigning: [] }]
       tags: [Session]
       parameters:
         - name: windowId

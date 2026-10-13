@@ -1,3 +1,4 @@
+import { requireTerminalOperation } from '../middleware/terminal-operation-admission';
 import { Request, Response } from 'express';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
@@ -118,14 +119,16 @@ export function createTerminalSessionsRouter(
   // If PTY is dead: sends persisted history as single chunk then closes
   const streamOutputHandler = async (req: Request, res: Response) => {
     const { windowId } = req.params;
-    const conversationSessionId =
-      typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined;
     const remoteReq = req as RemoteAccessRequest;
 
     if (!windowId) {
       res.status(400).json({ error: 'windowId is required' });
       return;
     }
+
+    let receipt;
+    try { receipt = requireTerminalOperation(req, deps.terminalService, windowId, 'stream'); }
+    catch { res.status(403).json({ error: 'terminal_scope_denied' }); return; }
 
     // Check if this is a live session
     let session = deps.terminalService.getSession(windowId);
@@ -175,7 +178,7 @@ export function createTerminalSessionsRouter(
     // This handles both live (PTY alive) and replay (PTY dead) cases
     unsubscribe = deps.terminalService.addStreamSubscriber(
       windowId,
-      conversationSessionId,
+      receipt.sessionId,
       payload => {
         if (closed || res.writableEnded) {
           cleanup();
@@ -225,6 +228,9 @@ export function createTerminalSessionsRouter(
         return res.status(400).json({ error: 'input is required' });
       }
 
+      let receipt;
+      try { receipt = requireTerminalOperation(req, deps.terminalService, windowId, 'input'); }
+      catch { return res.status(403).json({ error: 'terminal_scope_denied' }); }
       const session = deps.terminalService.getSession(windowId);
       if (!session) {
         return res.status(404).json({ error: 'Session not found' });
@@ -234,7 +240,7 @@ export function createTerminalSessionsRouter(
         windowId,
         input,
         req.body?.waitForOutput === true,
-        typeof req.body?.sessionId === 'string' ? req.body.sessionId : undefined
+        receipt.sessionId
       );
       return res.json({ success: true, windowId, ...result });
     } catch (error) {
@@ -259,6 +265,8 @@ export function createTerminalSessionsRouter(
         return res.status(400).json({ error: 'Valid cols and rows are required' });
       }
 
+      try { requireTerminalOperation(req, deps.terminalService, windowId, 'resize'); }
+      catch { return res.status(403).json({ error: 'terminal_scope_denied' }); }
       const session = deps.terminalService.getSession(windowId);
       if (!session) {
         return res.status(404).json({ error: 'Session not found' });

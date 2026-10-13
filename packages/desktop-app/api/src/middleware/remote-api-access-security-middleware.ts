@@ -1,3 +1,4 @@
+import { admitRemoteTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
 import { authenticateManagedDeviceChannel, requireAuthenticatedRemoteChannel } from './remote-channel-admission';
 import { assertCanonicalChatScope } from './canonical-chat-scope';
 import type { Buffer } from 'node:buffer';
@@ -2284,7 +2285,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             participantEmail,
           });
         }
-        await registeredDeviceScopeMiddleware(req, res, scopeError => {
+        await registeredDeviceScopeMiddleware(req, res, async scopeError => {
           if (scopeError) return next(scopeError);
           if (
             mode === 'remote' &&
@@ -2337,6 +2338,23 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               deviceId: requestedDeviceId, workspaceId: requestedWorkspaceId,
               agentId, sessionId, actorEmail: req.remoteUser.email.toLowerCase(),
             });
+          }
+          const terminalOperation = getTerminalOperation(req.method, normalizedSecurityPath);
+          if (terminalOperation) {
+            try {
+              const terminalWorkspace = await resolveWorkspaceScope(attentionStorage, {});
+              if (terminalWorkspace.workspaceIdSource !== 'device' || !terminalWorkspace.workspaceId ||
+                  !getWorkspaceReferenceIdAliases(requestedWorkspaceId).has(terminalWorkspace.workspaceId)) {
+                throw new Error('Canonical terminal runtime workspace denied');
+              }
+              await admitRemoteTerminalOperation(req, terminalOperation, {
+                deviceId: requestedDeviceId ?? '', workspaceId: terminalWorkspace.workspaceId,
+                authorizedAgentId: req.agentId ?? '', actorEmail: req.remoteUser?.email ?? '',
+              });
+            } catch {
+              res.status(403).json({ error: 'terminal_scope_denied' });
+              return;
+            }
           }
           next();
         });
