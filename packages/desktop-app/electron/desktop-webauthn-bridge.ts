@@ -96,9 +96,11 @@ export class DesktopWebAuthnBridge {
     if (this.queuedOperations >= 32) return Promise.resolve({ success: false, error: 'FIDO2 bridge is busy.' });
     this.queuedOperations += 1;
     const next = this.operations.then(async (): Promise<Result> => {
-      if (this.closing) await this.closing;
-      if (this.disposed) return { success: false, error: 'FIDO2 bridge is closed.' };
-      try { return await this.run(command); }
+      try {
+        if (this.closing) await this.closing;
+        if (this.disposed) return { success: false, error: 'FIDO2 bridge is closed.' };
+        return await this.run(command);
+      }
       catch (error) {
         return { success: false, error: error instanceof Error ? error.message : 'FIDO2 bridge failed.' };
       }
@@ -260,7 +262,8 @@ export class DesktopWebAuthnBridge {
       // Retained chat runtimes must not pin the global browser transport after
       // the viewer disables authentication. Never interrupt a lease or command.
       if (!this.lease && this.queuedOperations === 0 && this.commands.size === 0 && !this.closing) {
-        this.closing = this.closeIdleTransport().finally(() => { this.closing = null; });
+        this.closing = this.closeIdleTransport().catch(() => undefined)
+          .finally(() => { this.closing = null; });
       }
     }, 1000);
     this.watchdog.unref();
