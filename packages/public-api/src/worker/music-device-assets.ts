@@ -29,7 +29,7 @@ export async function musicDeviceAsset(
     .update([method, path, timestamp, nonce, digest].join('\n')).digest('hex');
   const response = await fetch(new URL(path, origin), {
     method,
-    headers: { 'Content-Type': 'application/octet-stream', 'X-Music-Time': timestamp,
+    headers: { 'Content-Type': 'application/octet-stream', 'Accept-Encoding': 'gzip', 'X-Music-Time': timestamp,
       'X-Music-Nonce': nonce, 'X-Music-Body-SHA256': digest, 'X-Music-Signature': signature },
     ...(bytes ? { body: bytes } : {}),
     // Workers supports manual/follow only. Never forward signed credentials
