@@ -360,6 +360,7 @@ function Install-ManagedChromeFileUrlPolicy {
     # grants Aglit's file:// navigation permission, not installation defaults.
     # NopeCHA identity/source/permissions: docs/managed-default-chrome-extensions.md.
     $defaultStoreExtensions = @(
+      'hehggadaopoacecdllhhajmbjkdcmajg',
       'dknlfmjaanfblgfdfebhijalfmhmjjjo',
       'dhdgffkkebhmkfjojejmpbldmpobfkfo'
     )

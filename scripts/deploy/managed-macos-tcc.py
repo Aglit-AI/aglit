@@ -168,6 +168,33 @@ def capture_signing_identity(app_path):
     }
 
 
+def native_codex_grants(required=False):
+    # Trust exact installed OpenAI bundles, never a caller-supplied executable/id.
+    apps = [p for p in (Path("/Applications/ChatGPT.app"), Path("/Applications/Codex.app")) if p.is_dir()]
+    if not apps:
+        if required:
+            raise RuntimeError("Native Codex app is missing; install its verified signed bundle before permission bootstrap")
+        return []
+    grants = []
+    requirements = {}
+    for app in apps:
+        run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)], timeout=30)
+        _, app_requirement = signing_details(app, "com.openai.codex", "2DC432GLL2")
+        helper = app / "Contents/Resources/cua_node/lib/node_modules/@oai/sky/Codex Computer Use.app"
+        if not helper.is_dir():
+            raise RuntimeError("Native Codex computer helper is missing from verified app: " + str(app))
+        _, helper_requirement = signing_details(helper, "com.openai.sky.CUAService", "2DC432GLL2")
+        for client, requirement in (("com.openai.codex", app_requirement), ("com.openai.sky.CUAService", helper_requirement)):
+            if client in requirements and requirements[client] != requirement:
+                raise RuntimeError("Conflicting installed native Codex signing requirements for " + client)
+            requirements[client] = requirement
+            for service in ("kTCCServiceScreenCapture", *INPUT_CONTROL_SERVICES):
+                grant = (service, client, requirement)
+                if grant not in grants:
+                    grants.append(grant)
+    return grants
+
+
 def verify_capture_signing_continuity(app_path, candidate_path):
     current_team, current_requirements = capture_signing_identity(app_path)
     candidate_team, candidate_requirements = capture_signing_identity(candidate_path)
@@ -444,6 +471,8 @@ def main():
         "--launch-agent-plist",
         default=str(Path.home() / "Library/LaunchAgents/ai.aglit.desktop.managed.plist"),
     )
+    parser.add_argument("--require-native-codex", action="store_true", help="Require verified OpenAI app/helper and include native desktop grants in managed bootstrap.")
+    parser.add_argument("--native-codex-only", action="store_true", help="Repair only verified native Codex grants; preserve Aglit launch identity and permission dialogs.")
     parser.add_argument("--no-reload-tccd", action="store_true")
     parser.add_argument("--grant-system-services", action="store_true",
                         help="For managed Tart guests with passwordless sudo, grant capture and input to the system TCC database.")
@@ -453,6 +482,26 @@ def main():
     args = parser.parse_args()
     if args.verify_only and args.resolve_capture_prompts_only:
         parser.error("verification and consent resolution modes are mutually exclusive")
+
+    if args.native_codex_only:
+        if args.verify_only or args.resolve_capture_prompts_only:
+            parser.error("native-only repair cannot be combined with deployment verification or prompt resolution")
+        grants = native_codex_grants(required=True)
+        tcc_db = Path(args.tcc_db)
+        system_tcc_db = Path(args.system_tcc_db)
+        if not tcc_db.is_file() or (args.grant_system_services and not system_tcc_db.is_file()):
+            raise RuntimeError("Native Codex permission database is missing")
+        user_grants = [g for g in grants if g[0] == "kTCCServiceScreenCapture"] if args.grant_system_services else grants
+        user_changed = grant_permissions(tcc_db, user_grants)
+        system_result = grant_system_permissions(system_tcc_db, grants) if args.grant_system_services else {"changed": False, "grants": 0}
+        changed = user_changed or system_result["changed"]
+        if changed and not args.no_reload_tccd:
+            if args.grant_system_services:
+                subprocess.run(["sudo", "-n", "/usr/bin/pkill", "-TERM", "-x", "tccd"], capture_output=True, check=False, timeout=10)
+            reload_user_tccd()
+        verify_permissions(tcc_db, user_grants)
+        print(json.dumps({"success": True, "mode": "native-codex-only", "nativeCodexClients": sorted({g[1] for g in grants}), "permissionsChanged": changed, "systemGrants": system_result["grants"]}))
+        return
 
     app_path = Path(args.app)
     signing_app_path = Path(args.signing_app) if args.signing_app else app_path
@@ -467,6 +516,8 @@ def main():
         raise RuntimeError(f"managed signing app is missing: {signing_app_path}")
     if args.verify_only:
         team_id = verify_capture_signing_continuity(app_path, signing_app_path)
+        if args.require_native_codex:
+            native_codex_grants(required=True)
         print(json.dumps({"success": True, "mode": "verify-only", "teamId": team_id,
                           "app": str(app_path), "signingApp": str(signing_app_path)}))
         return
@@ -494,7 +545,8 @@ def main():
         HELPER_BUNDLE_ID: helper_csreq,
         RENDERER_HELPER_BUNDLE_ID: renderer_helper_csreq,
     }
-    grants = build_grants(requirements_by_client)
+    native_grants = native_codex_grants(required=True) if args.require_native_codex else []
+    grants = build_grants(requirements_by_client) + native_grants
     capture_grants = [grant for grant in grants if grant[0] in CAPTURE_SERVICES]
 
     if args.resolve_capture_prompts_only:
@@ -537,8 +589,9 @@ def main():
                 "services": list(CAPTURE_SERVICES + INPUT_CONTROL_SERVICES),
                 "systemGrants": system_result['grants'],
                 "expectedSystemGrants": len(grants) if args.grant_system_services else 0,
-                "clients": list(CAPTURE_CLIENT_IDS),
-                "inputControlClients": list(INPUT_CONTROL_CLIENT_IDS),
+                "clients": sorted({client for service, client, _ in capture_grants}),
+                "nativeCodexClients": sorted({client for _, client, _ in native_grants}),
+                "inputControlClients": sorted({client for service, client, _ in grants if service in INPUT_CONTROL_SERVICES}),
                 "permissionsChanged": permissions_changed,
                 "reloadedUserTccd": reloaded_user_tccd,
                 "dismissedStalePermissionDialog": stale_permission_dialog_cleanup["dismissed"],

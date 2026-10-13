@@ -4711,7 +4711,7 @@ def verify_guest_managed_capture_identity(vm_name, signing_app_path=None):
 def ensure_guest_managed_permissions(vm_name, remote_port):
     result = tart_python(
         vm_name,
-        ['--app', target_app, '--grant-system-services'],
+        ['--app', target_app, '--grant-system-services', '--require-native-codex'],
         managed_macos_tcc_script_bytes,
         timeout=90,
     )
@@ -6101,7 +6101,7 @@ for extension_id in extension_ids:
 payload["ExtensionSettings"] = settings
 # Default Store install; deliberately separate from Aglit file URL grants.
 # Official identity/permission review: docs/managed-default-chrome-extensions.md.
-default_store_ids = ["dknlfmjaanfblgfdfebhijalfmhmjjjo", "dhdgffkkebhmkfjojejmpbldmpobfkfo"]
+default_store_ids = ["hehggadaopoacecdllhhajmbjkdcmajg", "dknlfmjaanfblgfdfebhijalfmhmjjjo", "dhdgffkkebhmkfjojejmpbldmpobfkfo"]
 force_list = payload.get("ExtensionInstallForcelist", [])
 if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
     raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
@@ -6125,6 +6125,13 @@ if not isinstance(managed_force_list, list) or not all(isinstance(entry, str) fo
 for default_store_id in default_store_ids:
     if not any(entry.split(";", 1)[0] == default_store_id for entry in managed_force_list):
         managed_force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
+native_settings = managed_payload.setdefault("ExtensionSettings", {})
+if not isinstance(native_settings, dict):
+    raise ValueError("Existing mandatory ExtensionSettings must be an object")
+native_record = native_settings.setdefault("hehggadaopoacecdllhhajmbjkdcmajg", {})
+if not isinstance(native_record, dict):
+    raise ValueError("Existing native Codex extension setting must be an object")
+native_record.update(installation_mode="force_installed", update_url="https://clients2.google.com/service/update2/crx")
 managed_tmp_path = "/tmp/com.google.Chrome.aglit-nopecha-policy.plist"
 with open(managed_tmp_path, "wb") as handle:
     plistlib.dump(managed_payload, handle, sort_keys=True)
@@ -9885,7 +9892,7 @@ def verify_guest_managed_capture_identity(vm_name, signing_app_path=None):
 def ensure_guest_managed_permissions(vm_name, remote_port):
     result = tart_python(
         vm_name,
-        ['--app', target_app, '--grant-system-services'],
+        ['--app', target_app, '--grant-system-services', '--require-native-codex'],
         managed_macos_tcc_script_bytes,
         timeout=90,
     )
@@ -11266,7 +11273,7 @@ for extension_id in extension_ids:
 payload["ExtensionSettings"] = settings
 # Default Store install; deliberately separate from Aglit file URL grants.
 # Official identity/permission review: docs/managed-default-chrome-extensions.md.
-default_store_ids = ["dknlfmjaanfblgfdfebhijalfmhmjjjo", "dhdgffkkebhmkfjojejmpbldmpobfkfo"]
+default_store_ids = ["hehggadaopoacecdllhhajmbjkdcmajg", "dknlfmjaanfblgfdfebhijalfmhmjjjo", "dhdgffkkebhmkfjojejmpbldmpobfkfo"]
 force_list = payload.get("ExtensionInstallForcelist", [])
 if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
     raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
@@ -11290,6 +11297,13 @@ if not isinstance(managed_force_list, list) or not all(isinstance(entry, str) fo
 for default_store_id in default_store_ids:
     if not any(entry.split(";", 1)[0] == default_store_id for entry in managed_force_list):
         managed_force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
+native_settings = managed_payload.setdefault("ExtensionSettings", {})
+if not isinstance(native_settings, dict):
+    raise ValueError("Existing mandatory ExtensionSettings must be an object")
+native_record = native_settings.setdefault("hehggadaopoacecdllhhajmbjkdcmajg", {})
+if not isinstance(native_record, dict):
+    raise ValueError("Existing native Codex extension setting must be an object")
+native_record.update(installation_mode="force_installed", update_url="https://clients2.google.com/service/update2/crx")
 managed_tmp_path = "/tmp/com.google.Chrome.aglit-nopecha-policy.plist"
 with open(managed_tmp_path, "wb") as handle:
     plistlib.dump(managed_payload, handle, sort_keys=True)
