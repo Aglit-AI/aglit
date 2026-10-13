@@ -1,6 +1,51 @@
 # Shared customer installers and managed VM rollout
 
-### Current build and SSH validation checkpoint — October 13, 2026
+### Current acceptance checkpoint — October 13, 2026
+
+The public website change now restores a direct Download CTA on Home. It selects
+the matching verified, versioned customer installer without sign-in; the legacy
+`/download` route redirects Home. Unsupported or unidentified platforms show a
+grey disabled button with `Only Available on Apple Silicon and Windows 11`.
+Browser hints must identify Apple silicon or Windows 11 x64; generic WebKit
+`Apple GPU` is insufficient because Intel Macs can return it. Browsers that
+withhold usable architecture/version hints therefore remain disabled. The five
+changed modules passed focused syntax compilation and independent source review;
+rendered validation is being prepared. This change is on the isolated task
+branch only, with no public deployment or merge.
+
+The Mac runtime source is frozen at
+`1814e6a878777e00f21d9d538049e17e3aac3678`; the delta from sourceea55 is the
+generated restore-compiler ignore rule and guidance, not runtime code. The
+corrected normal customer packaging reached Apple notarization at approximately
+19:03 UTC. At 20:12 UTC it was still waiting. No duplicate submission or unsigned
+Mac fallback was started. A held-file read of the actual sealed app reports
+entry source/version matches, build source1814, `dirty: false` and final build ID
+`3c61bc24e5eb`. The prepared build ID was `35bdcb977582`; native signing can change
+the aggregate fingerprint. Exact signed artifact hashes, Apple acceptance,
+stapling, Gatekeeper and the DMG remain separate required gates. A first read-only
+history query did not establish status; profile use needs further diagnosis.
+
+Three exact obsolete native notarization wait processes from earlier owned
+attempts were stopped after native identity guards; their parent processes also
+exited. This cancels local waiting, not Apple's server submissions. Four exact
+obsolete expanded apps, including the failed sourceea55 output, were removed
+after owner/inode/closed-handle guards. Source checkouts, dependency trees and
+archives were preserved. Free space then measured 12,340,789,248 bytes. A later
+read-only check found all eight expanded apps in the older
+`shared-installers-20261011/release` checkout already absent and free space at
+33,174,085,632 bytes; this task does not claim those other removals. The current
+source1814 candidate and its live queues are protected.
+
+The real Windows NSIS candidate below passed the new closed Windows artifact
+inspector against its exact executable and manifest. The shared private Download
+preview now supports either the real Windows candidate or an admitted Mac DMG.
+Reviewed Windows staging/publication tooling pins source, version and SHA-256,
+performs storage readback, and retains the explicit unsigned-Windows decision.
+It has not published anything. Actual download-click, fresh VM setup, account
+reuse, AI browser control and recording remain unaccepted on both platforms.
+PR 754 stays draft and unmerged until those checks succeed.
+
+### Earlier build and SSH validation findings — October 13, 2026
 
 The integrated runtime is frozen at
 `ea55bf2fd51f40eb6578aed5ab7b032df85d80f3`. Reviewed upstream `322607899`
