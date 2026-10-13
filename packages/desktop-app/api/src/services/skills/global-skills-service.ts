@@ -9,6 +9,11 @@ import { getManagedResourcesSnapshot, isManagedSkillId } from '../workspace/work
 import { container } from 'tsyringe';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { SEED_SKILL_PRESETS } from './seed-skill-presets';
+import {
+  getCodeManagedRootSkills,
+  isCodeManagedRootSkillId,
+  withRootWorkspaceSkills,
+} from '@aglit-ai/root-workspace';
 
 export type GlobalSkillKind = 'website' | 'app' | 'general';
 
@@ -740,6 +745,20 @@ const serializeWrite = async <T>(writer: () => Promise<T>): Promise<T> => {
   return resultPromise;
 };
 
+/** Root procedures are code-owned knowledge, independent of workspace assignments. */
+function inheritCodeManagedRootSkills(
+  skills: GlobalSkillRecord[],
+  agentId?: string
+): GlobalSkillRecord[] {
+  const custom = withRootWorkspaceSkills(skills).filter(
+    (skill): skill is GlobalSkillRecord => !isCodeManagedRootSkillId(skill.id)
+  );
+  const roots = getCodeManagedRootSkills(agentId).map(skill =>
+    enrichSkillDisplay({ ...skill, actions: skill.actions ?? [] })
+  );
+  return [...custom, ...roots].sort((a, b) => a.name.localeCompare(b.name));
+}
+
 export async function listGlobalSkills(): Promise<GlobalSkillRecord[]> {
   const store = await readStore();
   const mergedById = new Map<string, GlobalSkillRecord>();
@@ -753,13 +772,17 @@ export async function listGlobalSkills(): Promise<GlobalSkillRecord[]> {
     mergedById.set(managedSkill.id, managedSkill);
   });
 
-  return Array.from(mergedById.values()).sort((a, b) => a.name.localeCompare(b.name));
+  return inheritCodeManagedRootSkills(Array.from(mergedById.values()));
 }
 
 export async function getGlobalSkill(skillId: string): Promise<GlobalSkillRecord | null> {
   const normalizedId = normalizeString(skillId);
   if (!normalizedId) {
     return null;
+  }
+  const root = getCodeManagedRootSkills().find(skill => skill.id === normalizedId);
+  if (root) {
+    return enrichSkillDisplay({ ...root, actions: root.actions ?? [] });
   }
   const snapshot = await getManagedResourcesSnapshot(getStorageManager());
   const managed = snapshot.skills.find(entry => entry.id === normalizedId);
@@ -820,6 +843,9 @@ export async function updateGlobalSkill(
   const normalizedId = normalizeString(skillId);
   if (!normalizedId) {
     return null;
+  }
+  if (isCodeManagedRootSkillId(normalizedId)) {
+    throw new Error(`Skill "${normalizedId}" is code-managed and cannot be edited locally.`);
   }
   if (await isManagedSkillId(getStorageManager(), normalizedId)) {
     throw new Error(
@@ -891,6 +917,9 @@ export async function deleteGlobalSkill(skillId: string): Promise<boolean> {
   if (!normalizedId) {
     return false;
   }
+  if (isCodeManagedRootSkillId(normalizedId)) {
+    throw new Error(`Skill "${normalizedId}" is code-managed and cannot be deleted locally.`);
+  }
   if (await isManagedSkillId(getStorageManager(), normalizedId)) {
     throw new Error(
       `Skill "${normalizedId}" is managed by an Aglit pointer reference and cannot be deleted locally.`
@@ -918,7 +947,10 @@ export async function listGlobalSkillsForAgent(agentId: string): Promise<GlobalS
     return listGlobalSkills();
   }
   const skills = await listGlobalSkills();
-  return skills.filter(skill => skill.agentIds.includes(normalizedAgentId));
+  return inheritCodeManagedRootSkills(
+    skills.filter(skill => skill.agentIds.includes(normalizedAgentId)),
+    normalizedAgentId
+  );
 }
 
 export async function addGlobalSkillsToAgent(
@@ -944,6 +976,7 @@ export async function addGlobalSkillsToAgent(
     const now = new Date().toISOString();
 
     store.skills = store.skills.map(skill => {
+      if (isCodeManagedRootSkillId(skill.id)) return skill;
       if (!desiredIds.has(skill.id) || skill.agentIds.includes(normalizedAgentId)) {
         return skill;
       }
@@ -960,9 +993,10 @@ export async function addGlobalSkillsToAgent(
       await writeStore(store);
     }
 
-    return store.skills
-      .filter(skill => skill.agentIds.includes(normalizedAgentId))
-      .map(enrichSkillDisplay);
+    return inheritCodeManagedRootSkills(
+      store.skills.filter(skill => skill.agentIds.includes(normalizedAgentId)).map(enrichSkillDisplay),
+      normalizedAgentId
+    );
   });
 }
 
@@ -982,6 +1016,7 @@ export async function replaceGlobalSkillsForAgent(
   return serializeWrite(async () => {
     const store = await readStore();
     store.skills = store.skills.map(skill => {
+      if (isCodeManagedRootSkillId(skill.id)) return skill;
       const hasAgent = skill.agentIds.includes(normalizedAgentId);
       const shouldHaveAgent = desiredIds.has(skill.id);
       if (hasAgent === shouldHaveAgent) {
@@ -1000,9 +1035,10 @@ export async function replaceGlobalSkillsForAgent(
     });
 
     await writeStore(store);
-    return store.skills
-      .filter(skill => skill.agentIds.includes(normalizedAgentId))
-      .map(enrichSkillDisplay);
+    return inheritCodeManagedRootSkills(
+      store.skills.filter(skill => skill.agentIds.includes(normalizedAgentId)).map(enrichSkillDisplay),
+      normalizedAgentId
+    );
   });
 }
 

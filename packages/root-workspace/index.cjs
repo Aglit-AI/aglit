@@ -29,3 +29,8 @@ exports.ROOT_COMPLETION_PROOF_SKILL = skills.ROOT_COMPLETION_PROOF_SKILL;
 exports.ROOT_MUSIC_CREATION_SKILL = skills.ROOT_MUSIC_CREATION_SKILL;
 exports.ROOT_TASK_EXPERIMENT_SKILL = skills.ROOT_TASK_EXPERIMENT_SKILL;
 exports.ROOT_TASK_EXPERIMENT_GUIDANCE = guidance.ROOT_TASK_EXPERIMENT_GUIDANCE;
+
+const codeManagedSkills = require('./code-managed-skills.cjs');
+exports.getCodeManagedRootSkills = codeManagedSkills.getCodeManagedRootSkills;
+exports.isCodeManagedRootSkillId = codeManagedSkills.isCodeManagedRootSkillId;
+exports.withRootWorkspaceSkills = codeManagedSkills.withRootWorkspaceSkills;

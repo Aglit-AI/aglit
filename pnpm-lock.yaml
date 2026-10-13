@@ -918,6 +918,9 @@ importers:
 
   packages/enterprise-workspace:
     dependencies:
+      '@aglit-ai/root-workspace':
+        specifier: workspace:*
+        version: link:../root-workspace
       '@aglit-ai/types':
         specifier: workspace:*
         version: link:../types
