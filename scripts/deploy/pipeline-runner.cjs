@@ -194,6 +194,23 @@ async function watchDevices(){
  ]);
 }
 function git(args){return execFileSync('git',args,{cwd:config.repo,encoding:'utf8',maxBuffer:2000000}).trim();}
+function removeAdmittedBuildOutputs(workspace,job){
+ // The standard archive has already been copied to the separately pinned
+ // Pipeline candidate and admitted. Only this job's reproducible installer
+ // staging tree is disposable; keep its source, receipt and admitted archive.
+ const expected=buildWorkspace(config,job.id);
+ if(workspace.root!==expected.root||workspace.outputs!==expected.outputs||
+    path.dirname(workspace.outputs)!==workspace.root||!fs.existsSync(workspace.outputs))
+  throw Error('Build output cleanup path mismatch');
+ const rootStat=fs.lstatSync(workspace.root),outputStat=fs.lstatSync(workspace.outputs);
+ const manifest=JSON.parse(fs.readFileSync(workspace.manifest,'utf8'));
+ if(!rootStat.isDirectory()||rootStat.isSymbolicLink()||!outputStat.isDirectory()||outputStat.isSymbolicLink()||
+    fs.realpathSync(workspace.outputs)!==workspace.outputs||manifest.jobId!==job.id||manifest.source!==job.sha||
+    manifest.state!=='admitted'||manifest.outputs!==workspace.outputs||
+    !fs.existsSync(path.join(config.stateDirectory,'candidates',job.id,'receipt.json')))
+  throw Error('Build output cleanup path is not a private directory');
+ fs.rmSync(workspace.outputs,{recursive:true});
+}
 async function candidate(job){
  const releaseId=job.action==='build'?job.id:job.releaseId;
  if(!/^[A-Za-z0-9._-]+$/.test(releaseId)||! /^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid candidate');
@@ -311,6 +328,7 @@ async function execute(job){
     // Keep failed/unfinished outputs for the guarded collector; only a fully
     // admitted build can release its exact owned unpacked output directory.
     fs.writeFileSync(c.workspace.manifest,JSON.stringify({version:1,jobId:job.id,source:job.sha,state:'admitted',outputs:c.workspace.outputs,retainedCandidate:c.payload,admittedAt:Date.now()})+'\n',{mode:0o600});
+    removeAdmittedBuildOutputs(c.workspace,job);
     const baselinePath=path.join(config.stateDirectory,'last-build-sha');const baseline=fs.existsSync(baselinePath)?fs.readFileSync(baselinePath,'utf8').trim():null;
     const files=baseline&&/^[a-f0-9]{40}$/.test(baseline)?git(['diff','--name-only',baseline,job.sha,'--','packages']):git(['ls-tree','--name-only',job.sha+':packages']);
     const packages=[...new Set(files.split('\n').filter(Boolean).map(file=>file.startsWith('packages/')?file.split('/')[1]:file))].filter(name=>{try{git(['rev-parse',job.sha+':packages/'+name]);return true;}catch{return false;}});

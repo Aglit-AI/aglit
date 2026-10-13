@@ -7,9 +7,12 @@ may set an absolute `buildDirectory`. Legacy candidates remain readable in place
 new builds do not write generated output into employee source worktrees.
 
 Sealed candidates and admitted release archives remain in Pipeline state, outside
-the scratch folder. Cleanup must preserve active builds, source edits, release
-pins and installed rollback generations. An `admitted` build manifest is evidence
-that its standard archive was verified, not authorization to delete a release.
+the scratch folder. After native archive admission succeeds, the runner removes
+only that job's isolated `outputs` directory. It retains the source checkout,
+job manifest, sealed candidate and admitted archive. Cleanup must preserve active
+builds, source edits, release pins and installed rollback generations. An `admitted`
+build manifest is evidence that its standard archive was verified, not
+authorization to delete a release.
 Heavy build leases share one machine lock root regardless of scratch folder;
 changing an output directory must never admit a second simultaneous heavy build.
 
