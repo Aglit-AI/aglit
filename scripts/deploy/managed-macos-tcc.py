@@ -177,7 +177,13 @@ def install_native_browser_host():
     """Register the official signed Chrome host without native credentials or restarts."""
     import hashlib
     import shutil
-    source = Path.home() / '.codex/.tmp/bundled-marketplaces/openai-bundled/plugins/chrome'
+    app = next((p for p in (Path('/Applications/ChatGPT.app'), Path('/Applications/Codex.app'))
+                if p.is_dir() and bundle_identifier(p) == 'com.openai.codex'), None)
+    if app is None:
+        raise RuntimeError('Verified native Codex app is missing')
+    run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)], timeout=30)
+    signing_details(app, 'com.openai.codex', '2DC432GLL2')
+    source = app / 'Contents/Resources/plugins/openai-bundled/plugins/chrome'
     expected = {
         'scripts/installManifest.mjs': 'f7d4fc58852ecffb17d1333598a3236936610918ad311e4e48305cfb89ced973',
         'scripts/browser-client.mjs': '9c76ccc49ffef8d9082989e5c022f50a57d189fc84f1a12ce31678bde2f85367',
@@ -188,12 +194,6 @@ def install_native_browser_host():
     for relative, digest in expected.items():
         if hashlib.sha256((source / relative).read_bytes()).hexdigest() != digest:
             raise RuntimeError('Installed native Chrome bootstrap bytes require review: ' + relative)
-    app = next((p for p in (Path('/Applications/ChatGPT.app'), Path('/Applications/Codex.app'))
-                if p.is_dir() and bundle_identifier(p) == 'com.openai.codex'), None)
-    if app is None:
-        raise RuntimeError('Verified native Codex app is missing')
-    run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)], timeout=30)
-    signing_details(app, 'com.openai.codex', '2DC432GLL2')
     import platform
     arch = {'arm64': 'arm64', 'x86_64': 'x64'}.get(platform.machine())
     if not arch:
