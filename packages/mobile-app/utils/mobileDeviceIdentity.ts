@@ -12,15 +12,41 @@ const hex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).p
 export const mobileDeviceIdentityStorageKey = (accountId: string, deviceId: string) =>
   `aglit_verified_device_identity_${hex(sha256(JSON.stringify([accountId.trim().toLowerCase(), deviceId])))}`;
 
-const nativeIdentityCrypto = {
-  sha256: (bytes: Uint8Array) => hex(sha256(bytes)),
-  verifyRsa(publicKeyBase64: string, data: string, signatureBase64: string): boolean {
+export function verifyMobileDeviceIdentitySignature(
+  publicKeyBase64: string,
+  data: string,
+  signatureBase64: string
+): boolean {
+  try {
     const publicKey = forge.pki.publicKeyFromAsn1(forge.asn1.fromDer(forge.util.decode64(publicKeyBase64)));
     if (publicKey.n.bitLength() < 2048) throw new Error('Weak device identity key');
-    const digest = forge.md.sha256.create();
-    digest.update(data, 'utf8');
-    return publicKey.verify(digest.digest().bytes(), forge.util.decode64(signatureBase64));
-  },
+    const digest = String.fromCharCode(...sha256(data));
+    // RFC 8017 EMSA-PKCS1-v1_5 SHA-256 DigestInfo, including the required NULL.
+    // Compare the entire encoded block, bypassing Forge's permissive DigestInfo
+    // parser (GHSA-86w9-cpqp-85rv), including all padding and nested DER bytes.
+    const digestInfo = forge.util.hexToBytes('3031300d060960864801650304020105000420') + digest;
+    const modulusBytes = Math.ceil(publicKey.n.bitLength() / 8);
+    const paddingLength = modulusBytes - digestInfo.length - 3;
+    if (paddingLength < 8) return false;
+    const expected = '\x00\x01' + '\xff'.repeat(paddingLength) + '\x00' + digestInfo;
+    return publicKey.verify(digest, forge.util.decode64(signatureBase64), {
+      verify(_digest: string, encoded: string): boolean {
+        if (encoded.length !== expected.length) return false;
+        let difference = 0;
+        for (let index = 0; index < expected.length; index += 1) {
+          difference |= encoded.charCodeAt(index) ^ expected.charCodeAt(index);
+        }
+        return difference === 0;
+      },
+    });
+  } catch {
+    return false;
+  }
+}
+
+const nativeIdentityCrypto = {
+  sha256: (bytes: Uint8Array) => hex(sha256(bytes)),
+  verifyRsa: verifyMobileDeviceIdentitySignature,
 };
 
 export function createMobileDeviceIdentityVerifier(

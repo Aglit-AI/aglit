@@ -844,6 +844,10 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
               let ciphertext = Data(base64Encoded: ciphertextText), ciphertext.count >= 16,
               let plaintext = openVoiceBytes(nonce + ciphertext), let payload = decodeVoiceFrame(plaintext),
               let json = try? JSONSerialization.data(withJSONObject: payload, options: [.fragmentsAllowed]) else { voiceChannelFailed = true; return nil }
+        if let object = payload as? [String: Any], object["_binary"] != nil {
+            voiceChannelFailed = true
+            return nil
+        }
         return String(data: json, encoding: .utf8)
     }
 
@@ -856,8 +860,9 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
     private func decryptIfNeeded(_ data: Data) -> Data? {
         guard let plaintext = openVoiceBytes(data), let payload = decodeVoiceFrame(plaintext) as? [String: Any],
               payload["_binary"] as? Bool == true, payload["encoding"] as? String == "base64",
-              let encoded = payload["data"] as? String else { voiceChannelFailed = true; return nil }
-        return Data(base64Encoded: encoded)
+              let encoded = payload["data"] as? String,
+              let audio = Data(base64Encoded: encoded), audio.base64EncodedString() == encoded else { voiceChannelFailed = true; return nil }
+        return audio
     }
 
     private func sealVoiceBytes(_ data: Data) -> Data? {

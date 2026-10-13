@@ -548,6 +548,7 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
       if (nonce.size != 12 || ciphertext.size < 16) return null
       val decrypted = openVoiceBytes(nonce + ciphertext) ?: return null
       val payload = decodeVoiceFrame(decrypted) ?: return null
+      if (payload is JSONObject && payload.has("_binary")) { voiceChannelFailed = true; return null }
       if (voiceReceiveClosed) "null" else (payload as? JSONObject)?.toString()
     } catch (_: Exception) { null }
   }
@@ -564,7 +565,11 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
     val decrypted = openVoiceBytes(data) ?: return null
     val payload = decodeVoiceFrame(decrypted) as? JSONObject ?: return null
     if (payload.opt("_binary") != true || payload.optString("encoding") != "base64") return null
-    return try { Base64.decode(payload.getString("data"), Base64.DEFAULT) } catch (_: Exception) { null }
+    return try {
+      val encoded = payload.getString("data")
+      val audio = Base64.decode(encoded, Base64.DEFAULT)
+      if (Base64.encodeToString(audio, Base64.NO_WRAP) != encoded) { voiceChannelFailed = true; null } else audio
+    } catch (_: Exception) { voiceChannelFailed = true; null }
   }
 
   private fun sealVoiceBytes(data: ByteArray): ByteArray? {

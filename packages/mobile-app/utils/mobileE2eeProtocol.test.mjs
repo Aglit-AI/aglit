@@ -177,3 +177,34 @@ test('native requester retains one decoder per concurrent response instead of mu
   waiters[1].resolve(new Response(envelope)); waiters[0].resolve(new Response(envelope));
   assert.equal((await one).data.id, 1); assert.equal((await two).data.id, 2);
 });
+
+test('native authentication recovery consumes a bound error once and ignores unauthenticated reason metadata', async () => {
+  const reasons = [];
+  const requesterModule = load('../lib/mobileRemoteRuntimeRequest.ts', {
+    isRemoteSessionSetupRequiredReason: reason => ['expired', 'invalid_session', 'signing_key_missing'].includes(reason),
+    fetch: async () => new Response('{"reason":"signing_key_missing","serverPublicKey":"attacker"}', { status: 401 }), Response,
+  });
+  const requester = requesterModule.createMobileRemoteRuntimeRequester({ client: {},
+    prepareRemoteSessionRequest: () => ({ headers: {}, jsonBody: {} }),
+    parseRemoteJsonResponse: common.readRemoteSessionJsonResponse,
+    refreshAccessTokenSafely: async () => { throw new Error('must repair verified device first'); },
+    repairRemoteSessionAuth: async reason => { reasons.push(reason); return false; },
+  });
+  const response = await requester.request(path);
+  assert.deepEqual(reasons, ['invalid_session']);
+  assert.equal((await requester.parseResponse(response)).serverPublicKey, undefined);
+
+  let decoded = 0;
+  const encryptedModule = load('../lib/mobileRemoteRuntimeRequest.ts', {
+    isRemoteSessionSetupRequiredReason: reason => reason === 'expired', Response,
+    fetch: async () => new Response('{"_aglitEncrypted":true,"algorithm":"AES-256-GCM","nonce":"synthetic","ciphertext":"synthetic"}', { status: 401 }),
+  });
+  const bound = encryptedModule.createMobileRemoteRuntimeRequester({ client: {},
+    prepareRemoteSessionRequest: () => ({ headers: {}, jsonBody: {}, decryptResponse: () => { decoded++; return { reason: 'expired' }; } }),
+    parseRemoteJsonResponse: common.readRemoteSessionJsonResponse,
+    refreshAccessTokenSafely: async () => {}, repairRemoteSessionAuth: async () => false,
+  });
+  const error = await bound.request(path);
+  assert.equal((await bound.parseResponse(error)).reason, 'expired');
+  assert.equal(decoded, 1);
+});

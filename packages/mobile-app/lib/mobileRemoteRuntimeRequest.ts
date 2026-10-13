@@ -39,6 +39,9 @@ const readReasonFromPayload = (payload: unknown): string | null => {
     return null;
   }
   const record = payload as Record<string, unknown>;
+  // The shared decoder uses this fixed value for untrusted authentication
+  // errors. Retry only the current verified session; never adopt relay reasons.
+  if (record.reason === 'remote_session_required') return 'invalid_session';
   const values = [record.reason, record.code, record.error, record.message];
   for (const value of values) {
     const reason = normalizeRemoteAuthRepairReason(value);
@@ -75,17 +78,6 @@ const readResponseReason = async (
     if (normalizeRemoteAuthRepairReason(code)) {
       return code;
     }
-    // Fall back to raw JSON below.
-  }
-
-  try {
-    const payload = (await response.clone().json()) as Record<string, unknown> | null;
-    const parsedReason = readReasonFromPayload(payload);
-    if (parsedReason) {
-      return parsedReason;
-    }
-  } catch {
-    // Fall through.
   }
   return null;
 };
@@ -145,7 +137,7 @@ export const createMobileRemoteRuntimeRequester = ({
     return parsed as Promise<T>;
   };
   const boundReason = (response: Response) => readResponseReason(response,
-    clone => parseRemoteJsonResponse(clone, responseDecoders.get(response)));
+    () => parseBoundResponse(response));
   let remoteSessionRepairInflight: Promise<boolean> | null = null;
   const repairAuth = async (reason: string): Promise<boolean> => {
     if (!repairRemoteSessionAuth) return false;
