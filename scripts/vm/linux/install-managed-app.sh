@@ -1286,28 +1286,12 @@ for directory in (
             raise ValueError("Existing extension settings must be an object")
         record["file_url_navigation_allowed"] = True
     # Default Store install stays outside Aglit's file URL permission set.
-    default_store_ids = ["dknlfmjaanfblgfdfebhijalfmhmjjjo", "bbobmchijgohbkajmidhccpdgmdfinno"]
+    nopecha_id = "dknlfmjaanfblgfdfebhijalfmhmjjjo"
     force_list = policy.setdefault("ExtensionInstallForcelist", [])
     if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
         raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
-    # Existing Tampermonkey stays until this guest has replacement acceptance.
-    receipt_path = os.path.expanduser("~/.config/Aglit AI/webauthn-proxy/replacement-accepted.json")
-    replacement_ready = False
-    try:
-        if not os.path.islink(receipt_path) and os.path.getsize(receipt_path) <= 4096:
-            with open(receipt_path, "r", encoding="utf-8") as handle:
-                receipt = json.load(handle)
-            replacement_ready = isinstance(receipt, dict) and receipt.get("version") == "1.2.67" and receipt.get("features") == ["userScripts", "webAuthenticationProxy"]
-    except (OSError, ValueError):
-        pass
-    force_list[:] = [entry for entry in force_list if not replacement_ready or entry != "dhdgffkkebhmkfjojejmpbldmpobfkfo;https://clients2.google.com/service/update2/crx"]
-    aglit_record = settings.setdefault("bbobmchijgohbkajmidhccpdgmdfinno", {})
-    if not isinstance(aglit_record, dict):
-        raise ValueError("Existing Aglit extension settings must be an object")
-    aglit_record.update({"installation_mode": "force_installed", "update_url": "https://clients2.google.com/service/update2/crx", "minimum_version_required": "1.2.67"})
-    for extension_id in default_store_ids:
-        if not any(entry.split(";", 1)[0] == extension_id for entry in force_list):
-            force_list.append(extension_id + ";https://clients2.google.com/service/update2/crx")
+    if not any(entry.split(";", 1)[0] == nopecha_id for entry in force_list):
+        force_list.append(nopecha_id + ";https://clients2.google.com/service/update2/crx")
     policy_json = json.dumps(policy, indent=2, sort_keys=True) + "\n"
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(policy_json)

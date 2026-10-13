@@ -22,6 +22,7 @@ const {
   assertGeneratedOutputsExcludedFromGit,
   knownDeployDeveloperCaches,
 } = require('./utils/generated-output-git-guard.cjs');
+const { extensionRevisionCount, stageManagedExtension } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
 const { validateMainFile } = require('./validate-electron-main-bundle');
 const { resolveManagedHostConcurrency } = require('./utils/managed-host-concurrency.cjs');
 const {
@@ -727,7 +728,8 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/index.html',
     'packages/desktop-app/preview-capture.html',
     'packages/desktop-app/vite.config.',
-    'packages/shared-ui/',
+    'packages/chrome-extension/',
+  'packages/shared-ui/',
     'packages/public-api-client/',
     'packages/crypto/',
     'packages/types/',
@@ -851,6 +853,7 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'packages/desktop-app/scripts/fix-node-pty-debug.test.js',
   'packages/desktop-app/scripts/sync-public-company-assets.js',
   'packages/desktop-app/scripts/deploy.js',
+  'packages/chrome-extension/',
   'scripts/deploy/deploy-remote-mac-app.sh',
   'scripts/deploy/deploy-remote-windows-app.sh',
   'scripts/deploy/deploy-remote-linux-app.sh',
@@ -5603,16 +5606,16 @@ function syncManagedActionToolsResources(resourcesDir) {
 
 function syncManagedWebAuthnResources(resourcesDir) {
   const source = path.join(REPO_ROOT, 'packages', 'chrome-extension');
-  const target = path.join(resourcesDir, 'webauthn-proxy');
-  for (const file of ['manifest.json', 'background.js', 'native-host.cjs', 'install.cjs', 'popup.html', 'popup.js', 'scripts.html', 'scripts.js', 'user-scripts.js']) {
+  const target = path.join(resourcesDir, 'chrome-extension');
+  for (const file of ['manifest.json', 'background.js', 'native-host.cjs', 'install.cjs', 'popup.html', 'popup.js', 'scripts.html', 'scripts.js', 'user-scripts.js', 'managed-update.html', 'managed-update.js', 'managed-unpacked.cjs']) {
     const sourceFile = path.join(source, file);
     if (!fs.existsSync(sourceFile) || !fs.statSync(sourceFile).isFile()) {
       throw new Error(`Managed FIDO2 proxy resource is missing: ${sourceFile}`);
     }
   }
-  fs.rmSync(target, { recursive: true, force: true });
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.cpSync(source, target, { recursive: true, dereference: true });
+  fs.rmSync(path.join(resourcesDir, 'webauthn-proxy'), { recursive: true, force: true });
+  const version = stageManagedExtension({ repoRoot: REPO_ROOT, destination: target });
+  log(`Prepared managed scripts/FIDO2 extension ${version}.`);
 }
 
 function prepareManagedPlatformBuildSources(platform) {
@@ -10352,6 +10355,15 @@ function extractCommittedSource(sourceCommit, sourceRoot) {
       .split(/\r?\n/u)
       .map(entry => entry.trim())
       .filter(entry => entry && !excludedTopLevelEntries.has(entry));
+    const profile = JSON.parse(execFileSync('git', ['show', `${sourceCommit}:scripts/dev/task-worktree-profile.json`], {
+      cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 65536,
+    }));
+    if (profile.version !== 1 || !Array.isArray(profile.alwaysExcludes) || !Array.isArray(profile.mediaExcludes) ||
+        ![...profile.alwaysExcludes, ...profile.mediaExcludes].every(value => typeof value === 'string' && value.length <= 4096 && !/[\r\n\0]/.test(value))) {
+      throw new Error('Committed task source exclusion profile is invalid.');
+    }
+    const exclusions = [...new Set([...profile.alwaysExcludes, ...profile.mediaExcludes]
+      .flatMap(pattern => pattern.startsWith('**/') ? [pattern, pattern.slice(3)] : [pattern]))];
     const archive = spawn(
       'git',
       ['archive', '--format=tar', sourceCommit, '--', ...committedTopLevelEntries],
@@ -10360,7 +10372,7 @@ function extractCommittedSource(sourceCommit, sourceRoot) {
         stdio: ['ignore', 'pipe', 'pipe'],
       }
     );
-    const extract = spawn('tar', ['-xf', '-', '-C', sourceRoot], {
+    const extract = spawn('tar', [...exclusions.flatMap(pattern => ['--exclude', pattern]), '-xf', '-', '-C', sourceRoot], {
       stdio: ['pipe', 'inherit', 'pipe'],
     });
     let archiveExitCode = null;
@@ -10370,10 +10382,10 @@ function extractCommittedSource(sourceCommit, sourceRoot) {
     let settled = false;
 
     archive.stderr.on('data', chunk => {
-      archiveStderr += chunk.toString();
+      archiveStderr = (archiveStderr + chunk.toString()).slice(0, 16384);
     });
     extract.stderr.on('data', chunk => {
-      extractStderr += chunk.toString();
+      extractStderr = (extractStderr + chunk.toString()).slice(0, 16384);
     });
     extract.stdin.on('error', error => {
       if (error?.code !== 'EPIPE' && !settled) {
@@ -10970,6 +10982,7 @@ function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
   return [
     'packages/desktop-app/scripts/utils/generated-output-git-guard.cjs',
     'scripts/deploy/managed-macos-tcc.py',
+    'scripts/deploy/managed-chrome-extension-version.cjs',
     'scripts/deploy/release-artifact-retention.cjs',
     ...(spawnSync('git', ['cat-file', '-e', `${revision}:scripts/deploy/deploy-startup-cleanup.cjs`], { cwd: repoRoot, stdio: 'ignore' }).status === 0
       ? ['scripts/deploy/deploy-startup-cleanup.cjs'] : []),
@@ -11356,6 +11369,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       // an explicit request from the outer caller disables exact-artifact reuse.
       AGLIT_DEPLOY_ALLOW_PREPARED_REUSE: args.includes('--force-rebuild-managed') ? '0' : '1',
       AGLIT_DEPLOY_SOURCE_COMMIT: sourceCommit,
+      AGLIT_MANAGED_EXTENSION_REVISION_COUNT: extensionRevisionCount(REPO_ROOT, sourceCommit),
       AGLIT_DEPLOY_SOURCE_BRANCH: sourceBranch,
       AGLIT_DEPLOY_SOURCE_MANIFEST: manifestPath,
       AGLIT_DEPLOY_SOURCE_GIT_ROOT: REPO_ROOT,

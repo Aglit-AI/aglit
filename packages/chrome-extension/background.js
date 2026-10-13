@@ -64,7 +64,11 @@ function renew(milliseconds) {
 
 async function handleCommand(message) {
   if (!record(message) || typeof message.type !== 'string') throw new Error('Invalid message');
-  if (message.type === 'ready' && keys(message, ['type'])) {
+  if (message.type === 'ready' && keys(message, ['type', 'expectedVersion']) &&
+      typeof message.expectedVersion === 'string' && /^\d+(\.\d+){2,3}$/.test(message.expectedVersion)) {
+    if (chrome.runtime.getManifest().version !== message.expectedVersion) {
+      await detach(false); chrome.runtime.reload(); return;
+    }
     connected = true;
     lastError = '';
     return;
@@ -179,7 +183,7 @@ function connect() {
       lastError = 'Install the native host, open Aglit, then choose Connect.';
       enqueue(() => detach(false));
     });
-    nextPort.postMessage({ type: 'hello', version: 1, extensionId: chrome.runtime.id, supported });
+    nextPort.postMessage({ type: 'hello', version: 1, extensionId: chrome.runtime.id, extensionVersion: chrome.runtime.getManifest().version, supported });
   } catch {
     port = null;
     lastError = 'The native host could not be started.';

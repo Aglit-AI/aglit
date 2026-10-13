@@ -7427,7 +7427,7 @@ const scheduleActiveRuntimeStartup = (): void => {
 // separate browser readiness gate.
 function installManagedChromeExtensionResources(): void {
   if (!app?.isPackaged || process.env.AGLIT_MANAGED_DEVICE !== '1') return;
-  const resources = path.join(process.resourcesPath, 'webauthn-proxy');
+  const resources = path.join(process.resourcesPath, 'chrome-extension');
   const installer = path.join(resources, 'install.cjs');
   const node = path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime',
     process.platform === 'win32' ? 'node.exe' : 'node');
@@ -7436,7 +7436,7 @@ function installManagedChromeExtensionResources(): void {
     return;
   }
   const result = spawnSync(node, [installer, '--user-data', app.getPath('userData'),
-    '--browser', 'chrome', '--node', node], { timeout: 10_000, stdio: 'ignore' });
+    '--browser', 'chrome', '--node', node, '--managed', '1', '--update', '1'], { timeout: 10_000, stdio: 'ignore' });
   if (result.status !== 0) console.warn('[ChromeExtension] Native host registration failed.');
   else console.log('[ChromeExtension] Managed scripts and FIDO2 resources registered.');
 }

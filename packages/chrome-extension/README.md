@@ -4,9 +4,18 @@ This minimal extension restores the existing Aglit identity with only website us
 
 Open **Manage website scripts** in the popup to add, edit, enable, or delete JavaScript. Choose HTTP/HTTPS match patterns and grant access on save. Scripts run in Chrome's isolated USER_SCRIPT world, without extension messaging or native-host access. Changes apply on the next page load. This basic manager does not implement Tampermonkey GM_* functions, metadata import, or @require. Chrome 138+ requires **Allow User Scripts** in extension details; Chrome 136–137 requires Developer mode. Stored scripts use local Chrome storage and do not leave the profile.
 
-The unpacked identity is `iofbnhmcehcinljmjnjgmneadmpjchag`. The existing Chrome Web Store identity is `bbobmchijgohbkajmidhccpdgmdfinno`; the Store signs the browser-only ZIP. Both are explicitly recognized by the native host. The managed Store policy requires at least 1.2.67, so retired automation releases cannot satisfy the new default.
+Managed VM upgrades preserve the existing key, derived extension ID, Chrome
+profile, and prepared unpacked directory. Canonical standalone development uses
+`iofbnhmcehcinljmjnjgmneadmpjchag`. The native host registers only the prepared
+identity. Managed versions add the deterministic extension commit count as their
+fourth component. Store publishing is not required for managed unpacked updates.
 
-Packaged managed runtimes register the native host and stable extension files only after promotion. Chrome Store installation and updates use the guest's managed policy; publishing and Store approval are separate release gates. Do not remove the existing script manager on a live guest before replacement acceptance.
+Promoted managed runtimes prepare the resources, register the native host, and
+open the private updater in the existing installed profile. The updater verifies
+the development installation, exact ID and version before reload. A missing
+initial installation remains explicit; file preparation alone does not prove
+seamless first-time setup.
+
 
 # FIDO2 over desktop streams
 
@@ -91,7 +100,7 @@ node scripts/dev/install-webauthn-proxy.cjs `
 Use the actual Electron `userData` directory for the target runtime; development
 and production runtimes must not share it. `--node <absolute executable>` selects
 Node explicitly. `--resources <absolute directory>` allows installation from the
-packaged `webauthn-proxy` resources instead of this source checkout. The installer
+packaged `chrome-extension` resources instead of this source checkout. The installer
 copies a stable extension/helper into the specified userData directory and
 registers only `com.aglit.desktop_webauthn` for the selected browser. It does not
 open Chrome, force-install extensions, edit enterprise policy or enable forwarding.

@@ -5,13 +5,15 @@
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
-const EXTENSION_IDS = ['iofbnhmcehcinljmjnjgmneadmpjchag', 'bbobmchijgohbkajmidhccpdgmdfinno'];
+
 const MAX_BYTES = 262144;
 const args = process.argv.slice(2);
 const configIndex = args.indexOf('--config');
 const configPath = configIndex >= 0 ? args[configIndex + 1] : null;
+const extensionIndex = args.indexOf('--extension-id');
+const extensionId = extensionIndex >= 0 ? args[extensionIndex + 1] : null;
 const origin = args.find(arg => arg.startsWith('chrome-extension://'));
-if (!configPath || !path.isAbsolute(configPath) || !EXTENSION_IDS.some(id => origin === `chrome-extension://${id}/`)) process.exit(1);
+if (!configPath || !path.isAbsolute(configPath) || typeof extensionId !== 'string' || !/^[a-p]{32}$/.test(extensionId) || origin !== `chrome-extension://${extensionId}/`) process.exit(1);
 let input = Buffer.alloc(0);
 let socket = null;
 let handshake = null;
@@ -89,8 +91,9 @@ function connect() {
 function receive(message) {
   if (!record(message)) { stop(); return; }
   if (!handshake) {
-    if (Object.keys(message).some(key => !['type', 'version', 'extensionId', 'supported'].includes(key)) ||
-        message.type !== 'hello' || message.version !== 1 || origin !== `chrome-extension://${message.extensionId}/` || message.supported !== true) {
+    if (Object.keys(message).some(key => !['type', 'version', 'extensionId', 'extensionVersion', 'supported'].includes(key)) ||
+        message.type !== 'hello' || message.version !== 1 || origin !== `chrome-extension://${message.extensionId}/` ||
+        typeof message.extensionVersion !== 'string' || !/^\d+(\.\d+){2,3}$/.test(message.extensionVersion) || message.supported !== true) {
       stop(); return;
     }
     handshake = message;

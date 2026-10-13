@@ -13,25 +13,33 @@ employee runtimes are outside the deployment scope.
 
 ## Guest setup
 
-The canonical browser component is `packages/chrome-extension`. The existing
-Store item is `bbobmchijgohbkajmidhccpdgmdfinno`; unpacked development uses
-`iofbnhmcehcinljmjnjgmneadmpjchag`. Native-host registration recognizes only these
-explicit identities. The Store ZIP includes browser code only, not Node helpers
-or user data. Publication and review use `scripts/deploy/chrome-extension-release.cjs`.
+The canonical minimal extension is `packages/chrome-extension`. Managed VM
+installation and upgrades reuse the existing unpacked directory under
+`deploy/chrome-extension-managed/unpacked`, preserving the original managed key
+and derived extension ID. `managed-unpacked.cjs` stages browser-only resources and
+publishes the manifest last (an atomic directory exchange on Mac). It updates
+metadata only after complete preparation. Native registration allows only that
+verified identity. Missing or mismatched existing key material fails in place.
 
-Default policies require the new minimal extension version. Never force-enable
-the retired automation version as a fallback. Remove Aglit's Tampermonkey
-provisioning only after the replacement is published and script/FIDO2 acceptance
-passes on the target. The release owner then records the inspected version with
-`install.cjs --replacement-accepted <version>`; ordinary runtime startup cannot
-create that receipt. Existing Tampermonkey provisioning remains until the receipt
-is present. Preserve unrelated extensions and user script data.
+Managed versions use the existing three-part base plus the deterministic count of
+extension commits. The immutable app carries `Resources/chrome-extension` in
+full and delta payloads. Promoted runtime startup registers the native host and
+opens the private, development-install-only updater in the existing Chrome
+profile. A current updater closes its own tab; the worker reloads if its version
+is behind the prepared version. No Store publication, enrollment, private CRX
+server, general browser automation service, or new browser profile is needed for
+an existing installed unpacked extension.
 
-Managed runtime startup registers stable extension resources and the native host
-only after active-generation confirmation. A staged/prewarmed runtime must not
-change the active guest's browser integration. Verify the loaded browser version,
-native connection, a disposable userscript on an owned page, and a real approved
-WebAuthn ceremony separately from app signing and HTTP health.
+A fresh guest without an installed unpacked extension still needs first-time
+setup. The current updater detects that state rather than claiming installation.
+Seamless first-time VM setup remains an acceptance gate; inspect the VM installer's
+seeded profile and validate its actual bootstrap journey. Chrome's userscript
+permission remains a separate capability requirement.
+
+No new Tampermonkey provisioning is added. Existing provisioned entries remain
+until the inspected extension identity/version has a script/FIDO2 acceptance
+receipt, after which only the exact old Aglit-provisioned entry is removed.
+Unrelated extensions and user script data remain intact.
 
 ## Web viewer setup
 
@@ -74,22 +82,17 @@ Use physical authorized phones; no simulators. A responsive web screenshot is
 not native-mobile acceptance. Keep unsupported platforms explicit until their
 credential path and installation are verified.
 
-## Publisher recovery evidence
+## Release evidence
 
-History commits `e96401684` and `27608362b` identify existing Store item
-`bbobmchijgohbkajmidhccpdgmdfinno`, publisher
-`7767c08c-ee13-44ac-b013-7a20d8f9511b`, and unattended service-account credentials
-in the ignored owner-readable root `.env.local`. The earlier Store-assets guide
-identifies publisher account `allen@aglit.ai`. The current Agle release account is
-`allen@aglit.ai`; its status read
-returned HTTP 403 PERMISSION_DENIED. No credential values were printed or copied.
-The local checkout has no configured Store credentials. Developer-dashboard UI
-access was denied by the browser tool; do not retry it through another surface.
-A browser-only ZIP was prepared and integrity-checked locally, but has not been
-uploaded or submitted. Source/package validation does not establish publication.
+The earlier Store path was an unnecessary detour for managed VM upgrades. The
+user explicitly selected the existing unpacked bootstrap/upgrade workflow. Its
+publication permission error is not a blocker for that workflow.
 
 Console publication from the earlier frozen candidate stopped before upload on
 two existing public-worker type errors. Focused source fixes copy the music asset
 body into an ordinary ArrayBuffer and insert pipeline labels with an unambiguous
-DOM API. They still require the new candidate's public compilation/release check.
-The healthy serving Agle generation has not been promoted to this revision.
+DOM API. They require the updated candidate's public compilation/release check.
+A failed extraction of the superseded candidate was removed only after its process
+and lock were absent. The source extractor now applies the checked-in task profile
+exclusions before materializing proof/media and generated output. The healthy
+serving Agle generation has not yet been promoted to this branch.

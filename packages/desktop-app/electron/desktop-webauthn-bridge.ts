@@ -4,7 +4,7 @@ import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-const EXTENSION_IDS = new Set(['iofbnhmcehcinljmjnjgmneadmpjchag', 'bbobmchijgohbkajmidhccpdgmdfinno']);
+const DEVELOPMENT_EXTENSION_ID = 'iofbnhmcehcinljmjnjgmneadmpjchag';
 const LEASE_MS = 12_000;
 const MAX_BYTES = 262_144;
 const MAX_PENDING = 8;
@@ -70,6 +70,8 @@ export class DesktopWebAuthnBridge {
   private disposed = false;
   private readonly secret = crypto.randomBytes(32).toString('hex');
   private readonly configPath: string;
+  private extensionId = DEVELOPMENT_EXTENSION_ID;
+  private expectedVersion = '1.2.67';
   private socketDirectory: string | null = null;
   private lease: { id: string; expiresAt: number; isUvpaa: boolean } | null = null;
   private watchdog: ReturnType<typeof setInterval> | null = null;
@@ -82,7 +84,7 @@ export class DesktopWebAuthnBridge {
     timer: ReturnType<typeof setTimeout>;
   }>();
 
-  constructor(userDataPath: string) {
+  constructor(private readonly userDataPath: string) {
     this.configPath = path.join(userDataPath, 'ipc', 'desktop-webauthn.json');
   }
 
@@ -163,6 +165,26 @@ export class DesktopWebAuthnBridge {
   }
 
   private async start(): Promise<void> {
+    const root = path.join(this.userDataPath, 'deploy', 'chrome-extension-managed');
+    const metadataPath = path.join(root, 'metadata.json');
+    let metadataExists = true;
+    try { await fs.access(metadataPath); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') metadataExists = false; else throw error; }
+    if (metadataExists) {
+      const stat = await fs.lstat(metadataPath);
+      const keyPath = path.join(root, 'managed-extension.pem');
+      const keyStat = await fs.lstat(keyPath);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4096 ||
+          !keyStat.isFile() || keyStat.isSymbolicLink() || keyStat.size > 16384) throw new Error('Managed extension identity needs recovery.');
+      const metadata: unknown = JSON.parse(await fs.readFile(metadataPath, 'utf8'));
+      const der = crypto.createPublicKey(crypto.createPrivateKey(await fs.readFile(keyPath))).export({ type: 'spki', format: 'der' });
+      const id = [...crypto.createHash('sha256').update(der).digest().subarray(0, 16)]
+        .map(byte => String.fromCharCode(97 + (byte >> 4), 97 + (byte & 15))).join('');
+      if (!record(metadata) || metadata.extensionId !== id || typeof metadata.version !== 'string' ||
+          !/^\d+(\.\d+){2,3}$/.test(metadata.version)) throw new Error('Managed extension identity does not match its original key.');
+      this.extensionId = id;
+      this.expectedVersion = metadata.version;
+    }
     await fs.mkdir(path.dirname(this.configPath), { recursive: true, mode: 0o700 });
     // Serialize generation startup. A live predecessor retains its descriptor and socket.
     // A crash during this brief critical section leaves a lock for explicit recovery.
@@ -250,9 +272,10 @@ export class DesktopWebAuthnBridge {
         try { message = JSON.parse(frame.toString('utf8')); }
         catch { socket.destroy(); return; }
         if (!authenticated) {
-          if (!record(message) || !keys(message, ['type', 'version', 'extensionId', 'secret', 'supported']) ||
+          if (!record(message) || !keys(message, ['type', 'version', 'extensionId', 'extensionVersion', 'secret', 'supported']) ||
               message.type !== 'hello' || message.version !== 1 || message.supported !== true ||
-              typeof message.extensionId !== 'string' || !EXTENSION_IDS.has(message.extensionId) || typeof message.secret !== 'string' ||
+              message.extensionId !== this.extensionId || typeof message.extensionVersion !== 'string' ||
+              !/^\d+(\.\d+){2,3}$/.test(message.extensionVersion) || typeof message.secret !== 'string' ||
               !/^[0-9a-f]{64}$/.test(message.secret) ||
               !crypto.timingSafeEqual(Buffer.from(message.secret), Buffer.from(this.secret)) || this.socket) {
             socket.destroy(); return;
@@ -260,7 +283,7 @@ export class DesktopWebAuthnBridge {
           authenticated = true;
           clearTimeout(timer);
           this.socket = socket;
-          this.write({ type: 'ready' });
+          this.write({ type: 'ready', expectedVersion: this.expectedVersion });
         } else if (!this.receive(message)) { socket.destroy(); return; }
       }
     });

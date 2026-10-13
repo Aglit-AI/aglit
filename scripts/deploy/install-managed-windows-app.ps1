@@ -360,20 +360,17 @@ function Install-ManagedChromeFileUrlPolicy {
     # grants Aglit's file:// navigation permission, not installation defaults.
     # NopeCHA identity/source/permissions: docs/managed-default-chrome-extensions.md.
     $defaultStoreExtensions = @(
-      'dknlfmjaanfblgfdfebhijalfmhmjjjo',
-      'bbobmchijgohbkajmidhccpdgmdfinno'
+      'dknlfmjaanfblgfdfebhijalfmhmjjjo'
     )
     $replacementReady = $false
-    $receiptPath = Join-Path $env:APPDATA 'Aglit AI\webauthn-proxy\replacement-accepted.json'
-    if (Test-Path -LiteralPath $receiptPath -PathType Leaf) {
-      try {
-        $receiptFile = Get-Item -LiteralPath $receiptPath
-        if ($receiptFile.Length -le 4096 -and -not ($receiptFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-          $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json -ErrorAction Stop
-          $replacementReady = $receipt.version -ceq '1.2.67' -and ($receipt.features -join ',') -ceq 'userScripts,webAuthenticationProxy'
-        }
-      } catch { $replacementReady = $false }
-    }
+    try {
+      $support = Join-Path $env:APPDATA 'Aglit AI'
+      $receiptPath = Join-Path $support 'webauthn-proxy\replacement-accepted.json'
+      $metadataPath = Join-Path $support 'deploy\chrome-extension-managed\metadata.json'
+      $receipt = Get-Content -LiteralPath $receiptPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+      $metadata = Get-Content -LiteralPath $metadataPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+      $replacementReady = $receipt.version -ceq $metadata.version -and $receipt.extensionId -ceq $metadata.extensionId -and ($receipt.features -join ',') -ceq 'userScripts,webAuthenticationProxy'
+    } catch { $replacementReady = $false }
     $existingForceList = Get-ItemProperty -Path $forceListPath -ErrorAction Stop
     $occupiedNames = [System.Collections.Generic.HashSet[string]]::new()
     $installedIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -417,17 +414,6 @@ function Install-ManagedChromeFileUrlPolicy {
       $settings[$id] = $record
     }
 
-    $aglitStoreId = 'bbobmchijgohbkajmidhccpdgmdfinno'
-    $aglitStoreRecord = @{}
-    if ($settings.ContainsKey($aglitStoreId) -and $null -ne $settings[$aglitStoreId]) {
-      foreach ($property in $settings[$aglitStoreId].PSObject.Properties) {
-        $aglitStoreRecord[$property.Name] = $property.Value
-      }
-    }
-    $aglitStoreRecord['installation_mode'] = 'force_installed'
-    $aglitStoreRecord['update_url'] = 'https://clients2.google.com/service/update2/crx'
-    $aglitStoreRecord['minimum_version_required'] = '1.2.67'
-    $settings[$aglitStoreId] = $aglitStoreRecord
     Set-ItemProperty -Path $policyPath -Name ExtensionSettings -Type String -Value ($settings | ConvertTo-Json -Depth 20 -Compress)
     Write-Output ("Installed Chrome file URL policy for extension ids: {0}" -f (($ids.GetEnumerator() | Sort-Object) -join ', '))
   } -MaxAttempts 3 | Out-Null
@@ -2701,8 +2687,8 @@ requires_openai_auth = false
 
     $incomingWebAuthnProxy = $null
     foreach ($candidate in @(
-      (Join-Path $PayloadRoot 'webauthn-proxy'),
-      (Join-Path $PayloadRoot 'resources\webauthn-proxy')
+      (Join-Path $PayloadRoot 'chrome-extension'),
+      (Join-Path $PayloadRoot 'resources\chrome-extension')
     )) {
       if (Test-Path -LiteralPath $candidate) {
         $incomingWebAuthnProxy = $candidate
@@ -2710,11 +2696,11 @@ requires_openai_auth = false
       }
     }
     if (-not [string]::IsNullOrWhiteSpace($incomingWebAuthnProxy)) {
-      $targetWebAuthnProxy = Join-Path $appResourcesDir 'webauthn-proxy'
+      $targetWebAuthnProxy = Join-Path $appResourcesDir 'chrome-extension'
       Move-ManagedDirectoryReplacingTarget `
         -Source $incomingWebAuthnProxy `
         -Destination $targetWebAuthnProxy `
-        -Description 'webauthn-proxy resources'
+        -Description 'chrome-extension resources'
     }
 
   }

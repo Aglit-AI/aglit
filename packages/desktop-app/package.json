@@ -322,7 +322,7 @@
     "extraResources": [
       {
         "from": "../chrome-extension",
-        "to": "webauthn-proxy",
+        "to": "chrome-extension",
         "filter": [
           "**/*"
         ]
