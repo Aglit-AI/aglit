@@ -1,7 +1,25 @@
 # Shared customer installers and managed VM rollout
 
 
-## Accepted shared VM packages — October 12, 2026
+## Current customer acceptance status — October 12, 2026
+
+The current fixed app candidate is **692e2777a5044f4396c4ba4f5f10cb6d134e1ec0 / 5.0.84**. Later review-branch commits include documentation and reviewed master integration; they are not the archive source. Claude uses the guest Claude Code CLI harness by explicit user decision; other configured providers use guest Codex. Historical 5.0.83 managed acceptance below does not prove this newer customer/OAuth flow.
+
+| Requirement | Current evidence | Status |
+| --- | --- | --- |
+| Signed/notarized Mac app | Actual app verifier passed source/version, hardened signature, Gatekeeper and stapled ticket | Passed for fixed app |
+| Final DMG/shared ZIP | Separate DMG notarization process 87905 remains live; ZIP/manifest/final hashes not yet complete | Pending |
+| Original Miki installation/startup | fe7 candidate installed and fresh native startup passed; latest preflight reconfirmed MacBookAir10,1, 111,222,546,432 free bytes, private profile metadata, no task app live, absent new install directory | Latest candidate pending |
+| Fresh VM/bootstrap/viewing | Native owner/restore/enrollment/activation implementation compiled; real fresh macOS setup walkthrough missing | Pending |
+| Existing OAuth and guest actions | Native consent/import/refresh and actual model/computer execution for latest provider flows are unverified | Pending |
+| Joe/current Windows | Original exact Joe VM is running and PowerShell Direct reports JOE-VM / Windows 11 Evaluation build 26300; old shared-install proof remains historical | Latest customer checks pending; Windows unsigned by user decision |
+| Public download/CTA | Source removes download login requirement and replaces Hire Employee with Download/Console; no public artifact/traffic promotion performed | Pending authorized delivery |
+| Genuine recording | Native desktop access route requested; SSH checks do not substitute for visible download/setup video | Pending |
+| Merge | Reviewed current master integrated cleanly; PR754 mergeable, still draft | Acceptance and protections pending |
+
+No employee account/profile was copied, no host Screen Sharing enabled, and no current Joe deployment lease acquired by the read-only check. Current packaging runs only on the trusted build VM; original Joe/Miki physical assignments remain unchanged.
+
+## Historical accepted shared VM packages — October 12, 2026
 
 Managed rollout consumes the same standard release archive used for customer distribution, with reviewed source and archive hash pinned. It retains managed identity, VM preparation and readiness checks around that artifact; it does not build or repair a separate managed app payload. Final macOS source is 2fc2f165540e82dd4ae2a64094ccc7f034e44fe7; final Windows packaging source is a09237e666b6025c8c34b5075a178d11779fc6f6. The corrected Windows hashes below supersede the earlier 2fc Windows candidate. Apple signing/notarization passed. Windows remains unsigned by the user's explicit decision. Packages were installed and validated privately on Miki and Joe's assigned VMs; this work does not publish the public download feed.
 
