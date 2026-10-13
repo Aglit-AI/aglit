@@ -2,12 +2,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { createRequire } = require('node:module');
 
 // electron-builder 26.15.3 passes its complete SignOptions and per-file callback
 // to mac.sign. Keep its signer/retry implementation, identity, keychain, runtime
 // flags and all ordinary per-file options; change only the standalone VZ helper.
 module.exports = async function signCustomerRestoreHelper(options) {
-  const { sign } = require('app-builder-lib/out/codeSign/macCodeSign');
+  const builderRequire = createRequire(require.resolve('electron-builder/package.json'));
+  const { sign } = builderRequire('app-builder-lib/out/codeSign/macCodeSign');
   if (!options || typeof options.app !== 'string' || !path.isAbsolute(options.app) ||
       options.platform !== 'darwin' || !options.identity || typeof options.optionsForFile !== 'function') {
     throw new Error('Complete production Mac signing options required');
