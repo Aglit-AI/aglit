@@ -4,6 +4,7 @@ import { sha256 } from '@noble/hashes/sha256';
 
 import { buildRemoteSessionHeaders } from './remote-session-client';
 import { buildRemoteRequestProof } from './request-proof';
+import { unwrapRemoteResponse } from './remote-channel-binding';
 
 const ENCRYPTED_PAYLOAD_ALGORITHM = 'AES-256-GCM';
 const AES_GCM_NONCE_LENGTH = 12;
@@ -47,7 +48,7 @@ export type RemoteSessionCryptoProvider = {
 
 export type RemoteSessionSigningProvider = Pick<
   RemoteSessionCryptoProvider,
-  'signing' | 'remoteSessionToken' | 'requestContext' | 'bearerToken' | 'headers' | 'generateNonce' | 'signRequest'
+  'signing' | 'encryption' | 'remoteSessionToken' | 'requestContext' | 'bearerToken' | 'headers' | 'generateNonce' | 'signRequest'
 >;
 
 const normalizeSigningAlgorithm = (
@@ -292,10 +293,49 @@ const buildRemoteSessionSigningHeaders = (
   };
 };
 
+export type RemoteSessionResponseDecoder = (envelope: unknown, httpStatus?: number) => unknown;
+export type PreparedRemoteSessionRequest = {
+  headers: Record<string, string>; jsonBody: unknown; decryptResponse?: RemoteSessionResponseDecoder;
+};
+
+/** Capture the request's own key and nonce so concurrent device switches cannot rebind a response. */
+export function createRemoteSessionResponseDecoder(
+  material: RemoteSessionEcdhMaterial | Uint8Array | ArrayBuffer,
+  requestNonce: string
+): RemoteSessionResponseDecoder {
+  const key = material instanceof Uint8Array || material instanceof ArrayBuffer
+    ? new Uint8Array(normalizeBytes(material)) : deriveRemoteSessionAesKeyFromEcdh(material);
+  let consumed = false;
+  return (envelope, httpStatus = 200) => {
+    if (consumed) throw new Error('Remote response already consumed');
+    consumed = true;
+    try {
+      if (!isRemoteSessionEncryptedPayload(envelope)) throw new Error('Encrypted remote response required');
+      return unwrapRemoteResponse(decryptRemoteSessionPayload(key, envelope), requestNonce, httpStatus);
+    } finally { key.fill(0); }
+  };
+}
+
+/** Plain authentication errors cannot provide success data, keys, or metadata. */
+export async function readRemoteSessionJsonResponse<T>(
+  response: { ok: boolean; status: number; text(): Promise<string> },
+  decoder?: RemoteSessionResponseDecoder
+): Promise<T> {
+  const text = await response.text();
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); }
+  catch { throw new Error('Encrypted remote response required'); }
+  if (!response.ok && !isRemoteSessionEncryptedPayload(parsed)) {
+    return { success: false, reason: 'remote_session_required' } as T;
+  }
+  if (!decoder) throw new Error('Remote response request binding is missing');
+  return decoder(parsed, response.status) as T;
+}
+
 export const prepareSignedRemoteSessionRequest = (
   body: unknown,
   provider: RemoteSessionSigningProvider
-): { headers: Record<string, string>; jsonBody: unknown } => {
+): PreparedRemoteSessionRequest => {
   const jsonBody = body ?? {};
   const signingHeaders = buildRemoteSessionSigningHeaders(jsonBody, provider);
 
@@ -308,13 +348,14 @@ export const prepareSignedRemoteSessionRequest = (
       payload: jsonBody,
     }),
     jsonBody,
+    ...(provider.encryption ? { decryptResponse: createRemoteSessionResponseDecoder(provider.encryption, signingHeaders['x-aglit-request-nonce']) } : {}),
   };
 };
 
 export const prepareEncryptedRemoteSessionRequest = (
   body: unknown,
   provider: RemoteSessionCryptoProvider
-): { headers: Record<string, string>; jsonBody: unknown } => {
+): PreparedRemoteSessionRequest => {
   const cachedKey = provider.getCachedAesKey?.();
   const aesKey = cachedKey
     ? normalizeBytes(cachedKey)
@@ -336,5 +377,6 @@ export const prepareEncryptedRemoteSessionRequest = (
       payload: jsonBody,
     }),
     jsonBody,
+    decryptResponse: createRemoteSessionResponseDecoder(aesKey, signingHeaders['x-aglit-request-nonce']),
   };
 };

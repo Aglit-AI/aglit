@@ -26,6 +26,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.File
 import java.lang.ref.WeakReference
 import java.security.SecureRandom
@@ -44,6 +45,13 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
   @Volatile private var audioRecord: AudioRecord? = null
   @Volatile private var captureThread: Thread? = null
   @Volatile private var aesKey: ByteArray? = null
+  private var voiceChannelNonce: String? = null
+  private var voiceSendSequence = 0L
+  private var voiceSendClosed = false
+  private var voiceReceiveSequence = 0L
+  private var voiceReceiveClosed = false
+  private var voiceChannelFailed = false
+  private val voiceWriteLock = Any()
   @Volatile private var lastAudioLevelEventAtMs: Long = 0
   @Volatile private var sentAudioFrameCount: Long = 0
   @Volatile private var lastNativeLogAtMs: Long = 0
@@ -192,6 +200,13 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
       require(aesKey?.size == 32 && android.net.Uri.parse(wsUrl).getQueryParameter("e2e") == "1") {
         "Encrypted native voice requires a 256-bit session key"
       }
+      voiceChannelNonce = android.net.Uri.parse(wsUrl).getQueryParameter("_nonce")
+      require(voiceChannelNonce?.matches(Regex("^[A-Za-z0-9+/_=-]{16,128}$")) == true) { "Signed voice channel required" }
+      voiceSendSequence = 0L
+      voiceSendClosed = false
+      voiceReceiveSequence = 0L
+      voiceReceiveClosed = false
+      voiceChannelFailed = false
       if (!agentId.isNullOrBlank() && !sessionId.isNullOrBlank()) {
         startForegroundSession(agentId, sessionId, options.getStringOrNull("title"))
       }
@@ -213,8 +228,10 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
       webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
         override fun onOpen(ws: WebSocket, response: Response) {
           Log.i(TAG, "voice websocket opened sessionId=${sessionId ?: "unknown"}")
-          val encryptedConfig = encryptJson(configJson)
-          if (encryptedConfig == null || !ws.send(encryptedConfig)) {
+          val sent = synchronized(voiceWriteLock) {
+            encryptJson(configJson)?.let { ws.send(it) } == true
+          }
+          if (!sent) {
             rejectUnencryptedFrame(ws)
             return
           }
@@ -222,9 +239,15 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
         }
 
         override fun onMessage(ws: WebSocket, text: String) {
+          if (ws !== webSocket || transportStoppedExplicitly) return
           val plaintext = decryptJson(text)
           if (plaintext == null) {
             rejectUnencryptedFrame(ws)
+            return
+          }
+          if (voiceReceiveClosed) {
+            transportStoppedExplicitly = true
+            stopVoiceTransportInternal()
             return
           }
           emitEvent(Arguments.createMap().apply {
@@ -234,6 +257,7 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
         }
 
         override fun onMessage(ws: WebSocket, bytes: ByteString) {
+          if (ws !== webSocket || transportStoppedExplicitly) return
           val data = decryptIfNeeded(bytes.toByteArray())
           if (data == null) {
             rejectUnencryptedFrame(ws)
@@ -285,8 +309,9 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
 
   @ReactMethod
   fun sendVoiceTransportMessage(messageJson: String, promise: Promise) {
-    val encrypted = encryptJson(messageJson)
-    val sent = encrypted != null && webSocket?.send(encrypted) == true
+    val sent = synchronized(voiceWriteLock) {
+      encryptJson(messageJson)?.let { webSocket?.send(it) } == true
+    }
     if (!sent) {
       handleTransportFailure("message send", RuntimeException("websocket not accepting message"))
     }
@@ -365,16 +390,18 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
         }
         emitAudioLevel(buffer, read)
         val pcm = buffer.copyOf(read)
-        val payload = encryptIfNeeded(pcm)
-        if (payload == null) {
+        val sent = synchronized(voiceWriteLock) {
+          if (ws !== webSocket || transportStoppedExplicitly) false
+          else encryptIfNeeded(pcm)?.let { payload ->
+            val accepted = ws.send(ByteString.of(*payload))
+            if (accepted) noteAudioFrameSent(payload.size)
+            accepted
+          } ?: false
+        }
+        if (!sent) {
           rejectUnencryptedFrame(ws)
           break
         }
-        if (!ws.send(ByteString.of(*payload))) {
-          handleTransportFailure("audio send", RuntimeException("websocket not accepting audio"))
-          break
-        }
-        noteAudioFrameSent(payload.size)
       }
     }.apply {
       name = "AglitVoiceCapture"
@@ -384,124 +411,26 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
 
   private fun handleTransportFailure(stage: String, error: Throwable) {
     if (transportStoppedExplicitly) return
-    val options = lastTransportOptions ?: run {
-      emitError("Voice WebSocket error: ${error.message ?: "unknown"}")
-      return
-    }
-    if (reconnectAttemptCount >= MAX_RECONNECT_ATTEMPTS) {
-      emitError("Voice WebSocket error: ${error.message ?: "unknown"}")
-      return
-    }
-    if (reconnectScheduled) return
-    reconnectAttemptCount += 1
-    reconnectScheduled = true
-    val attempt = reconnectAttemptCount
-    val delayMs = minOf(3000L, 750L * attempt)
-    Log.i(TAG, "voice transport reconnect scheduled stage=$stage attempt=$attempt delayMs=$delayMs")
-    Thread {
-      try {
-        Thread.sleep(delayMs)
-      } catch (_: InterruptedException) {
-      }
-      reconnectScheduled = false
-      restartVoiceTransport(options)
-    }.apply {
-      name = "AglitVoiceReconnect"
-      start()
-    }
-  }
-
-  private fun restartVoiceTransport(options: ReadableMap) {
-    if (transportStoppedExplicitly) return
-    val wsUrl = options.getStringOrNull("wsUrl")
-    val configJson = options.getStringOrNull("configJson")
-    if (wsUrl.isNullOrBlank() || configJson.isNullOrBlank()) {
-      emitError("Voice WebSocket error: missing reconnect options")
-      return
-    }
-    try {
-      stopVoiceTransportInternal(clearStoredOptions = false)
-      aesKey = options.getStringOrNull("aesKeyBase64")?.takeIf { it.isNotBlank() }?.let {
-        Base64.decode(it, Base64.DEFAULT)
-      }
-      require(aesKey?.size == 32 && android.net.Uri.parse(wsUrl).getQueryParameter("e2e") == "1") {
-        "Encrypted native voice requires a 256-bit session key"
-      }
-      val requestBuilder = Request.Builder().url(wsUrl)
-      if (options.hasKey("headers")) {
-        options.getMap("headers")?.let { headers ->
-          val iterator = headers.keySetIterator()
-          while (iterator.hasNextKey()) {
-            val key = iterator.nextKey()
-            val value = headers.getStringOrNull(key)
-            if (key.isNotBlank() && !value.isNullOrBlank()) {
-              requestBuilder.header(key, value)
-            }
-          }
-        }
-      }
-      val sessionId = options.getStringOrNull("sessionId")
-      webSocket = okHttpClient.newWebSocket(requestBuilder.build(), object : WebSocketListener() {
-        override fun onOpen(ws: WebSocket, response: Response) {
-          Log.i(TAG, "voice websocket reconnected sessionId=${sessionId ?: "unknown"} attempt=$reconnectAttemptCount")
-          reconnectAttemptCount = 0
-          val encryptedConfig = encryptJson(configJson)
-          if (encryptedConfig == null || !ws.send(encryptedConfig)) {
-            rejectUnencryptedFrame(ws)
-            return
-          }
-          startAudioCapture(ws)
-        }
-
-        override fun onMessage(ws: WebSocket, text: String) {
-          val plaintext = decryptJson(text)
-          if (plaintext == null) {
-            rejectUnencryptedFrame(ws)
-            return
-          }
-          emitEvent(Arguments.createMap().apply {
-            putString("type", "json")
-            putString("payloadJson", plaintext)
-          })
-        }
-
-        override fun onMessage(ws: WebSocket, bytes: ByteString) {
-          val data = decryptIfNeeded(bytes.toByteArray())
-          if (data == null) {
-            rejectUnencryptedFrame(ws)
-            return
-          }
-          Log.i(TAG, "tts audio received bytes=${data.size}")
-          playAudio(data)
-          emitEvent(Arguments.createMap().apply {
-            putString("type", "tts_audio")
-            putInt("byteLength", data.size)
-          })
-        }
-
-        override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-          Log.w(TAG, "voice websocket reconnect failed: ${t.message ?: "unknown"}")
-          handleTransportFailure("websocket reconnect failure", t)
-        }
-
-        override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-          Log.i(TAG, "voice websocket reconnected socket closed code=$code reason=$reason")
-          stopAudioCapture()
-          if (!transportStoppedExplicitly) {
-            handleTransportFailure("websocket reconnect closed", RuntimeException(reason.ifBlank { "closed" }))
-          }
-        }
-      })
-    } catch (error: Exception) {
-      handleTransportFailure("reconnect", error)
-    }
+    transportStoppedExplicitly = true
+    stopVoiceTransportInternal()
+    // Request proofs are single use; the caller must provide a fresh signed WebSocket URL.
+    emitError("Voice disconnected; reconnect with a fresh secure session")
   }
 
   private fun stopVoiceTransportInternal(clearStoredOptions: Boolean = true) {
+    if (transportStoppedExplicitly && !voiceChannelFailed) synchronized(voiceWriteLock) {
+      closeVoiceJson()?.let { webSocket?.send(it) }
+    }
     stopAudioCapture()
     webSocket?.close(1000, "native voice transport stopped")
     webSocket = null
     aesKey = null
+    voiceChannelNonce = null
+    voiceSendSequence = 0L
+    voiceSendClosed = false
+    voiceReceiveSequence = 0L
+    voiceReceiveClosed = false
+    voiceChannelFailed = false
     reconnectScheduled = false
     if (clearStoredOptions) {
       lastTransportOptions = null
@@ -550,11 +479,61 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
     stopVoiceTransportInternal()
   }
 
+  // Wire-compatible native adapter for packages/crypto remote-channel-binding.
+  private fun encodeVoiceFrame(payload: Any): ByteArray? {
+    val channel = voiceChannelNonce ?: return null
+    if (voiceSendClosed || voiceSendSequence >= 9007199254740991L) return null
+    val encoded = JSONObject().apply {
+      put("_aglitFrame", 2); put("channel", "voice"); put("direction", "request")
+      put("requestNonce", channel); put("sequence", voiceSendSequence); put("done", false); put("payload", payload)
+    }.toString().toByteArray(Charsets.UTF_8)
+    voiceSendSequence += 1
+    return encoded
+  }
+
+  private fun decodeVoiceFrame(data: ByteArray): Any? {
+    if (voiceChannelFailed || voiceReceiveClosed) { voiceChannelFailed = true; return null }
+    val channel = voiceChannelNonce ?: return null
+    return try {
+      val frame = JSONObject(data.toString(Charsets.UTF_8))
+      val sequence = frame.opt("sequence") as? Number
+      val done = frame.opt("done") as? Boolean
+      if (frame.opt("_aglitFrame") != 2 || frame.optString("channel") != "voice" || frame.has("httpStatus") ||
+          frame.optString("direction") != "response" || frame.optString("requestNonce") != channel ||
+          sequence?.toDouble() != voiceReceiveSequence.toDouble() || done == null ||
+          (if (done) frame.has("payload") else !frame.has("payload"))) {
+        voiceChannelFailed = true
+        return null
+      }
+      voiceReceiveSequence += 1
+      voiceReceiveClosed = done
+      if (done) JSONObject.NULL else frame.get("payload")
+    } catch (_: Exception) { voiceChannelFailed = true; null }
+  }
+
   private fun encryptJson(text: String): String? {
-    val encrypted = encryptIfNeeded(text.toByteArray(Charsets.UTF_8)) ?: return null
+    return try {
+      val frame = encodeVoiceFrame(JSONTokener(text).nextValue()) ?: return null
+      val encrypted = sealVoiceBytes(frame) ?: return null
+      JSONObject().apply {
+        put("_aglitEncrypted", true); put("algorithm", "AES-256-GCM")
+        put("nonce", Base64.encodeToString(encrypted.copyOfRange(0, 12), Base64.NO_WRAP))
+        put("ciphertext", Base64.encodeToString(encrypted.copyOfRange(12, encrypted.size), Base64.NO_WRAP))
+      }.toString()
+    } catch (_: Exception) { null }
+  }
+
+  private fun closeVoiceJson(): String? {
+    val channel = voiceChannelNonce ?: return null
+    if (voiceSendClosed || voiceSendSequence >= 9007199254740991L) return null
+    voiceSendClosed = true
+    val record = JSONObject().apply {
+      put("_aglitFrame", 2); put("channel", "voice"); put("direction", "request")
+      put("requestNonce", channel); put("sequence", voiceSendSequence); put("done", true)
+    }
+    val encrypted = sealVoiceBytes(record.toString().toByteArray(Charsets.UTF_8)) ?: return null
     return JSONObject().apply {
-      put("_aglitEncrypted", true)
-      put("algorithm", "AES-256-GCM")
+      put("_aglitEncrypted", true); put("algorithm", "AES-256-GCM")
       put("nonce", Base64.encodeToString(encrypted.copyOfRange(0, 12), Base64.NO_WRAP))
       put("ciphertext", Base64.encodeToString(encrypted.copyOfRange(12, encrypted.size), Base64.NO_WRAP))
     }.toString()
@@ -563,17 +542,32 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
   private fun decryptJson(text: String): String? {
     return try {
       val envelope = JSONObject(text)
-      if (!envelope.optBoolean("_aglitEncrypted") || envelope.optString("algorithm") != "AES-256-GCM") return null
+      if (envelope.opt("_aglitEncrypted") != true || envelope.optString("algorithm") != "AES-256-GCM") return null
       val nonce = Base64.decode(envelope.getString("nonce"), Base64.DEFAULT)
       val ciphertext = Base64.decode(envelope.getString("ciphertext"), Base64.DEFAULT)
       if (nonce.size != 12 || ciphertext.size < 16) return null
-      decryptIfNeeded(nonce + ciphertext)?.toString(Charsets.UTF_8)
-    } catch (_: Exception) {
-      null
-    }
+      val decrypted = openVoiceBytes(nonce + ciphertext) ?: return null
+      val payload = decodeVoiceFrame(decrypted) ?: return null
+      if (voiceReceiveClosed) "null" else (payload as? JSONObject)?.toString()
+    } catch (_: Exception) { null }
   }
 
   private fun encryptIfNeeded(data: ByteArray): ByteArray? {
+    if (aesKey == null) return null
+    val payload = JSONObject().apply {
+      put("_binary", true); put("encoding", "base64"); put("data", Base64.encodeToString(data, Base64.NO_WRAP))
+    }
+    return encodeVoiceFrame(payload)?.let { sealVoiceBytes(it) }
+  }
+
+  private fun decryptIfNeeded(data: ByteArray): ByteArray? {
+    val decrypted = openVoiceBytes(data) ?: return null
+    val payload = decodeVoiceFrame(decrypted) as? JSONObject ?: return null
+    if (payload.opt("_binary") != true || payload.optString("encoding") != "base64") return null
+    return try { Base64.decode(payload.getString("data"), Base64.DEFAULT) } catch (_: Exception) { null }
+  }
+
+  private fun sealVoiceBytes(data: ByteArray): ByteArray? {
     val key = aesKey ?: return null
     return try {
       val nonce = ByteArray(12)
@@ -581,24 +575,17 @@ class MobileVoiceSessionModule(private val reactContext: ReactApplicationContext
       val cipher = Cipher.getInstance("AES/GCM/NoPadding")
       cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
       nonce + cipher.doFinal(data)
-    } catch (error: Exception) {
-      emitError("Failed to encrypt voice audio: ${error.message ?: "unknown"}")
-      null
-    }
+    } catch (_: Exception) { null }
   }
 
-  private fun decryptIfNeeded(data: ByteArray): ByteArray? {
+  private fun openVoiceBytes(data: ByteArray): ByteArray? {
     val key = aesKey ?: return null
     if (data.size < 28) return null
     return try {
-      val nonce = data.copyOfRange(0, 12)
-      val encrypted = data.copyOfRange(12, data.size)
       val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-      cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
-      cipher.doFinal(encrypted)
-    } catch (_: Exception) {
-      null
-    }
+      cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, data.copyOfRange(0, 12)))
+      cipher.doFinal(data.copyOfRange(12, data.size))
+    } catch (_: Exception) { null }
   }
 
   private fun playAudio(data: ByteArray) {

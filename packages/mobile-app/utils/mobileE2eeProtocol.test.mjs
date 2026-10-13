@@ -17,6 +17,7 @@ function load(path, bindings = {}) {
   return context;
 }
 const proof = load('../../crypto/src/request-proof.ts');
+const channel = load('../../crypto/src/remote-channel-binding.ts');
 const identity = load('../../crypto/src/device-identity.ts');
 const signing = load('./mobileRequestProof.ts', { sha256: hash, buildRemoteRequestProof: proof.buildRemoteRequestProof, requestProofExpiry: proof.requestProofExpiry });
 const aes = (key, nonce) => ({
@@ -24,7 +25,7 @@ const aes = (key, nonce) => ({
   decrypt(data) { const c = createDecipheriv('aes-256-gcm', key, nonce); c.setAuthTag(data.slice(-16)); return new Uint8Array(Buffer.concat([c.update(data.slice(0, -16)), c.final()])); },
 });
 const common = load('../../crypto/src/remote-session-crypto.ts', {
-  sha256: hash, gcm: aes, buildRemoteRequestProof: proof.buildRemoteRequestProof,
+  sha256: hash, gcm: aes, buildRemoteRequestProof: proof.buildRemoteRequestProof, unwrapRemoteResponse: channel.unwrapRemoteResponse,
   buildRemoteSessionHeaders: args => ({ ...args.headers, ...args.signingHeaders, 'X-Aglit-Remote-Session': args.remoteSessionToken }),
 });
 const body = { _aglitEncrypted: true, algorithm: 'AES-256-GCM', nonce: 'synthetic', ciphertext: 'ciphertext' };
@@ -67,11 +68,12 @@ test('native requester always encrypts mutations, supplies full proof context an
     prepareRemoteSessionRequest: (payload, value) => { options = value; return { headers: { 'x-aglit-request-signature': 'actual' }, jsonBody: body }; },
     parseRemoteJsonResponse: async response => response.json(), refreshAccessTokenSafely: async () => {},
   });
-  await requester.request(path, { method: 'POST', body: { private: 'content' }, encrypt: false, extraHeaders: { 'x-aglit-request-signature': 'forged' } });
+  await requester.request(path, { method: 'POST', body: { private: 'content' }, encrypt: false, extraHeaders: { 'X-Aglit-Request-Signature': 'forged' } });
   assert.equal(options.encrypt, true);
   assert.equal(options.requestContext.path, path);
   assert.equal(options.requestContext.method, 'POST');
   assert.equal(seen[0].init.headers['x-aglit-request-signature'], 'actual');
+  assert.equal(seen[0].init.headers['X-Aglit-Request-Signature'], undefined);
   assert.equal(JSON.parse(seen[0].init.body)._aglitEncrypted, true);
   await requester.request(path);
   assert.equal(options.encrypt, false);
@@ -83,21 +85,21 @@ test('native parser rejects plaintext success, strips failure metadata and never
   const key = new Uint8Array(32).fill(7);
   const encryption = ref({ privateKeyBase64: 'client-private', serverPublicKeyBase64: 'verified-server' });
   const hook = load('../hooks/useMobileRemoteAuthTransport.ts', { useCallback: fn => fn,
-    deriveRemoteSessionAesKeyFromEcdh: () => key, ExpoCrypto: {}, SecureStore: {}, signRaw() {} });
+    deriveRemoteSessionAesKeyFromEcdh: () => key, ExpoCrypto: {}, SecureStore: {}, signRaw() {}, readRemoteSessionJsonResponse: common.readRemoteSessionJsonResponse });
   const transport = hook.useMobileRemoteAuthTransport({ encryptionKeysRef: encryption, derivedAesKeyRef: ref(key),
     isEncryptedEnvelope: common.isRemoteSessionEncryptedPayload,
     decryptPayload: common.decryptRemoteSessionPayload,
   });
   const fake = new Response('{"secret":"relay supplied"}', { headers: { 'x-aglit-server-encryption-public-key': 'attacker' } });
-  await assert.rejects(() => transport.parseRemoteJsonResponse(fake), /Encrypted remote response required/);
+  await assert.rejects(() => transport.parseRemoteJsonResponse(fake, common.createRemoteSessionResponseDecoder(key, nonce)), /Encrypted remote response required/);
   assert.equal(encryption.current.serverPublicKeyBase64, 'verified-server');
   const failure = await transport.parseRemoteJsonResponse(new Response('{"reason":"no_encryption_key","secret":"forged","serverPublicKey":"attacker"}', { status: 401 }));
   assert.equal(failure.success, false);
   assert.equal(failure.secret, undefined);
-  const envelope = common.encryptRemoteSessionPayload({ success: true, private: 'synthetic' }, key, n => new Uint8Array(n).fill(2));
-  assert.equal((await transport.parseRemoteJsonResponse(new Response(JSON.stringify(envelope)))).private, 'synthetic');
+  const envelope = common.encryptRemoteSessionPayload(channel.bindRemoteResponse({ success: true, private: 'synthetic' }, nonce), key, n => new Uint8Array(n).fill(2));
+  assert.equal((await transport.parseRemoteJsonResponse(new Response(JSON.stringify(envelope)), common.createRemoteSessionResponseDecoder(key, nonce))).private, 'synthetic');
   envelope.ciphertext = envelope.ciphertext.slice(0, -4) + 'AAAA';
-  await assert.rejects(() => transport.parseRemoteJsonResponse(new Response(JSON.stringify(envelope))), /Decryption failed/);
+  await assert.rejects(() => transport.parseRemoteJsonResponse(new Response(JSON.stringify(envelope)), common.createRemoteSessionResponseDecoder(key, nonce)));
 });
 
 const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -142,4 +144,36 @@ test('native identity never persists trust after account/device scope changes wh
   await assert.rejects(() => verify({ accountId: 'account@example.invalid', expected, proof: makeProof(),
     identityVerifiedByUser: true, verifiedIdentityFingerprint: fingerprint, isScopeCurrent: () => false }), /scope_mismatch/);
   assert.equal(store.size, 0);
+});
+
+
+test('shared native response decoder rejects reflected requests, other request nonces, forged status and reuse', async () => {
+  const key = new Uint8Array(32).fill(5);
+  const seal = frame => common.encryptRemoteSessionPayload(frame, key, n => new Uint8Array(n).fill(4));
+  const response = seal(channel.bindRemoteResponse({ success: true }, nonce));
+  const decoder = common.createRemoteSessionResponseDecoder(key, nonce);
+  assert.equal(decoder(response).success, true);
+  assert.throws(() => decoder(response), /already consumed/);
+  assert.throws(() => common.createRemoteSessionResponseDecoder(key, 'different_nonce_12345')(response), /authentication failed/);
+  assert.throws(() => common.createRemoteSessionResponseDecoder(key, nonce)(response, 401), /authentication failed/);
+  const reflected = seal({ ...channel.bindRemoteResponse({ success: true }, nonce), direction: 'request' });
+  assert.throws(() => common.createRemoteSessionResponseDecoder(key, nonce)(reflected), /authentication failed/);
+  const oldResponse = seal({ success: true });
+  assert.throws(() => common.createRemoteSessionResponseDecoder(key, nonce)(oldResponse), /authentication failed/);
+  await assert.rejects(() => common.readRemoteSessionJsonResponse(new Response(null, { status: 204 }), common.createRemoteSessionResponseDecoder(key, nonce)), /Encrypted remote response required/);
+});
+
+test('native requester retains one decoder per concurrent response instead of mutable current key state', async () => {
+  const waiters = [];
+  const requesterModule = load('../lib/mobileRemoteRuntimeRequest.ts', { isRemoteSessionSetupRequiredReason: () => false,
+    fetch: (url, init) => new Promise(resolve => waiters.push({ url, init, resolve })), Response });
+  let number = 0;
+  const requester = requesterModule.createMobileRemoteRuntimeRequester({ client: {},
+    prepareRemoteSessionRequest() { const id = ++number; return { headers: {}, jsonBody: {}, decryptResponse: () => ({ id }) }; },
+    parseRemoteJsonResponse: common.readRemoteSessionJsonResponse, refreshAccessTokenSafely: async () => {},
+  });
+  const one = requester.requestJson(path), two = requester.requestJson(path);
+  const envelope = JSON.stringify({ _aglitEncrypted: true, algorithm: 'AES-256-GCM', nonce: 'test', ciphertext: 'test' });
+  waiters[1].resolve(new Response(envelope)); waiters[0].resolve(new Response(envelope));
+  assert.equal((await one).data.id, 1); assert.equal((await two).data.id, 2);
 });

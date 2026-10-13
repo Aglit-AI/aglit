@@ -1,11 +1,12 @@
+import type { RemoteSessionResponseDecoder, PreparedRemoteSessionRequest } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import { isRemoteSessionSetupRequiredReason } from '@aglit-ai/public-api-client';
 
 type PrepareRemoteSessionRequest = (
   body: unknown,
   options?: { encrypt?: boolean; remoteSessionToken?: string | null; requestContext?: { method: string; path: string } }
-) => { headers: Record<string, string>; jsonBody: unknown };
+) => PreparedRemoteSessionRequest;
 
-type ParseRemoteJsonResponse = <T>(response: Response) => Promise<T>;
+type ParseRemoteJsonResponse = <T>(response: Response, decoder?: RemoteSessionResponseDecoder) => Promise<T>;
 
 type RuntimeRequestOptions = {
   method?: string;
@@ -133,6 +134,18 @@ export const createMobileRemoteRuntimeRequester = ({
   refreshAccessTokenSafely,
   repairRemoteSessionAuth,
 }: CreateMobileRemoteRuntimeRequesterOptions) => {
+  const responseDecoders = new WeakMap<Response, RemoteSessionResponseDecoder>();
+  const responsePayloads = new WeakMap<Response, Promise<unknown>>();
+  const parseBoundResponse = <T>(response: Response): Promise<T> => {
+    let parsed = responsePayloads.get(response);
+    if (!parsed) {
+      parsed = parseRemoteJsonResponse(response.clone(), responseDecoders.get(response));
+      responsePayloads.set(response, parsed);
+    }
+    return parsed as Promise<T>;
+  };
+  const boundReason = (response: Response) => readResponseReason(response,
+    clone => parseRemoteJsonResponse(clone, responseDecoders.get(response)));
   let remoteSessionRepairInflight: Promise<boolean> | null = null;
   const repairAuth = async (reason: string): Promise<boolean> => {
     if (!repairRemoteSessionAuth) return false;
@@ -151,7 +164,7 @@ export const createMobileRemoteRuntimeRequester = ({
     const method = (options.method ?? 'GET').toUpperCase();
     const payload = options.body ?? {};
     const execute = async (allowPrepareRepair = true): Promise<Response> => {
-      let prepared: { headers: Record<string, string>; jsonBody: unknown };
+      let prepared: PreparedRemoteSessionRequest;
       try {
         prepared = prepareRemoteSessionRequest(payload, {
           encrypt: !isSafeMethod(method),
@@ -170,10 +183,13 @@ export const createMobileRemoteRuntimeRequester = ({
         }
         throw error;
       }
-      const headers: Record<string, string> = {
-        ...(options.extraHeaders ?? {}),
-        ...prepared.headers,
-      };
+      const headers: Record<string, string> = { ...(options.extraHeaders ?? {}) };
+      for (const [name, value] of Object.entries(prepared.headers)) {
+        for (const existing of Object.keys(headers)) {
+          if (existing.toLowerCase() === name.toLowerCase()) delete headers[existing];
+        }
+        headers[name] = value;
+      }
 
       if (isSafeMethod(method)) {
         delete headers['Content-Type'];
@@ -182,13 +198,15 @@ export const createMobileRemoteRuntimeRequester = ({
         headers['Content-Type'] = 'application/json';
       }
 
-      return fetch(url, {
+      const response = await fetch(url, {
         method,
         headers,
         credentials: options.credentials ?? 'include',
         ...(isSafeMethod(method) ? {} : { body: JSON.stringify(prepared.jsonBody) }),
         ...(options.signal ? { signal: options.signal } : {}),
       });
+      if (prepared.decryptResponse) responseDecoders.set(response, prepared.decryptResponse);
+      return response;
     };
 
     let response = await execute();
@@ -196,7 +214,7 @@ export const createMobileRemoteRuntimeRequester = ({
     // device binding before an unrelated token refresh can abort recovery.
     const hasRemoteRepairReason =
       response.status === 401 && repairRemoteSessionAuth
-        ? await readResponseReason(response, parseRemoteJsonResponse)
+        ? await boundReason(response)
         : null;
     if (response.status === 401 && !hasRemoteRepairReason) {
       await refreshAccessTokenSafely();
@@ -207,7 +225,7 @@ export const createMobileRemoteRuntimeRequester = ({
       repairRemoteSessionAuth
     ) {
       const reason =
-        hasRemoteRepairReason ?? (await readResponseReason(response, parseRemoteJsonResponse));
+        hasRemoteRepairReason ?? (await boundReason(response));
       if (reason) {
         const repaired = await repairAuth(reason);
         if (repaired) {
@@ -215,6 +233,8 @@ export const createMobileRemoteRuntimeRequester = ({
         }
       }
     }
+    // Even callers that inspect only HTTP status must authenticate a successful acknowledgement.
+    if (response.ok) await parseBoundResponse(response);
     return response;
   };
 
@@ -227,7 +247,7 @@ export const createMobileRemoteRuntimeRequester = ({
       return { response, data: null };
     }
     try {
-      const data = await parseRemoteJsonResponse<T>(response);
+      const data = await parseBoundResponse<T>(response);
       return { response, data };
     } catch (error) {
       const reason = readRemoteAuthRepairReasonFromError(error);
@@ -242,7 +262,7 @@ export const createMobileRemoteRuntimeRequester = ({
       if (!response.ok) {
         return { response, data: null };
       }
-      const data = await parseRemoteJsonResponse<T>(response);
+      const data = await parseBoundResponse<T>(response);
       return { response, data };
     }
   };
@@ -251,6 +271,7 @@ export const createMobileRemoteRuntimeRequester = ({
     client,
     request,
     requestJson,
+    parseResponse: parseBoundResponse,
   };
 };
 

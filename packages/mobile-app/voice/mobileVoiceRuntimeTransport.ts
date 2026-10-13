@@ -1,8 +1,7 @@
 import { RuntimeApiEndpoint, type SessionConversation, type ToolInput } from '@aglit-ai/types';
 import {
-  decryptRemoteSessionPayload,
-  deriveRemoteSessionAesKeyFromEcdh,
-  isRemoteSessionEncryptedPayload,
+  readRemoteSessionJsonResponse,
+  type RemoteSessionResponseDecoder,
   prepareEncryptedRemoteSessionRequest,
   prepareSignedRemoteSessionRequest,
   type RemoteSessionCryptoProvider,
@@ -32,7 +31,6 @@ const failure = (message: string, status: number) => Object.assign(new Error(mes
 
 export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
   const requester = (scope: MobileVoiceScope, accountId: string) => {
-    let responseProvider: RemoteSessionCryptoProvider | null = null;
     const assertAccount = () => {
       if (!accountId || dependencies.getAccountId() !== accountId) {
         throw failure('Voice account changed. Reopen this chat to reconnect.', 401);
@@ -53,32 +51,13 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
         ) {
           throw failure('Native Voice requires this device’s existing authenticated keys.', 401);
         }
-        responseProvider = provider;
         return options?.encrypt
           ? prepareEncryptedRemoteSessionRequest(body, provider)
           : prepareSignedRemoteSessionRequest(body, provider);
       },
-      parseRemoteJsonResponse: async <T>(response: Response): Promise<T> => {
+      parseRemoteJsonResponse: async <T>(response: Response, decoder?: RemoteSessionResponseDecoder): Promise<T> => {
         assertAccount();
-        const payload: unknown = await response.json();
-        if (!isRemoteSessionEncryptedPayload(payload)) {
-          if (!response.ok) return { success: false, reason: 'remote_session_required' } as T;
-          throw failure('Encrypted Voice response required.', 401);
-        }
-        if (!responseProvider?.encryption)
-          throw failure('Voice response encryption is unavailable.', 401);
-        // Use the keys captured for the actual request, never another selected device's AES cache.
-        try {
-          const aesKey = deriveRemoteSessionAesKeyFromEcdh(responseProvider.encryption);
-          return decryptRemoteSessionPayload(aesKey, payload) as T;
-        } catch (error) {
-          // Native crypto errors have no remote-auth code. Preserve the repair
-          // contract so the requester can bootstrap and retry with native keys.
-          throw Object.assign(failure('Unable to decrypt this Voice response.', 401), {
-            code: 'e2e_decrypt_failed',
-            cause: error,
-          });
-        }
+        return readRemoteSessionJsonResponse<T>(response, decoder);
       },
       refreshAccessTokenSafely: async () => {
         assertAccount();

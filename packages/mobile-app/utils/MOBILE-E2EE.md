@@ -64,3 +64,19 @@ The protocol tests execute the production TypeScript functions with real RSA and
 AES-GCM test data. The voice test extracts the actual Swift crypto helpers and
 runs them with CryptoKit, checking interoperability, tampering and fail-closed
 behavior. It does not build the iOS app or Android application.
+
+All native HTTP callers now use the shared response decoder from
+`packages/crypto/src/remote-session-crypto.ts`, which captures the request's own
+key and nonce. Responses pass through the shared authenticated-channel record
+codec with request nonce, response direction, sequence zero, and HTTP status.
+A decoder is single-use. The native requester retains it with the actual
+Response object, including concurrent requests; status-only callers also verify
+successful acknowledgements before returning.
+
+Swift and Kotlin are native adapters to the same `remote-channel-binding` wire
+format. Voice JSON and audio share a monotonically ordered counter per direction;
+audio remains in binary AES-GCM envelopes, with a bound JSON record containing
+base64 audio inside the ciphertext. Authenticated terminal records close the
+channel. Missing, repeated, reflected, reordered and foreign-channel frames fail
+closed. Native modules do not reuse a consumed WebSocket URL proof for reconnect;
+the caller must obtain a fresh signed connection.

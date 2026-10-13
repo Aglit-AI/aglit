@@ -23,6 +23,7 @@ import {
   generateNonce,
   isEncryptedEnvelope,
   prepareEncryptedRemoteSessionRequest,
+  readRemoteSessionJsonResponse,
   signRaw as signRawWithKey,
   signRequest as signRequestWithKey,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
@@ -1801,6 +1802,8 @@ function AppContent(): React.JSX.Element {
         let encryptionKeys = encryptionKeysRef.current;
         if (
           !remoteSession?.sessionToken ||
+          remoteSession.verifiedAccountId !== nativeSessionScopeRef.current.accountId ||
+          !/^[0-9a-f]{64}$/.test(remoteSession.verifiedIdentityFingerprint ?? '') ||
           !remoteSession.serverPublicKey ||
           !signingKeys?.privateKeyBase64 ||
           !encryptionKeys?.privateKeyBase64
@@ -1815,6 +1818,8 @@ function AppContent(): React.JSX.Element {
         }
         if (
           !remoteSession?.sessionToken ||
+          remoteSession.verifiedAccountId !== nativeSessionScopeRef.current.accountId ||
+          !/^[0-9a-f]{64}$/.test(remoteSession.verifiedIdentityFingerprint ?? '') ||
           !remoteSession.serverPublicKey ||
           !signingKeys?.privateKeyBase64 ||
           !encryptionKeys?.privateKeyBase64
@@ -1822,7 +1827,6 @@ function AppContent(): React.JSX.Element {
           throw new Error('Notification action credentials are incomplete after repair');
         }
 
-        const responseKey = deriveAESKey(encryptionKeys.privateKeyBase64, remoteSession.serverPublicKey);
         const prepared = prepareEncryptedRemoteSessionRequest(body, {
           requestContext: { method: 'POST', path },
           signing: signingKeys,
@@ -1839,11 +1843,9 @@ function AppContent(): React.JSX.Element {
             signRawWithKey(privateKeyBase64, dataToSign, algorithm),
           getCachedAesKey: () => null,
         });
-        return { ...prepared, readResponse: async (response: Response) => {
-          const envelope = await response.json();
-          if (!isEncryptedEnvelope(envelope)) throw new Error('Encrypted notification response required');
-          return decryptPayload(responseKey, envelope) as { success?: boolean; sessionId?: string };
-        } };
+        return { ...prepared, readResponse: (response: Response) =>
+          readRemoteSessionJsonResponse<{ success?: boolean; sessionId?: string }>(response, prepared.decryptResponse) };
+
       };
 
       if (actionIdentifier === 'approve' || actionIdentifier === 'reject') {
@@ -2220,6 +2222,8 @@ function AppContent(): React.JSX.Element {
       if (
         !accountId ||
         !session?.sessionToken ||
+        session.verifiedAccountId !== accountId ||
+        !/^[0-9a-f]{64}$/.test(session.verifiedIdentityFingerprint ?? '') ||
         !session.serverPublicKey ||
         !signing?.privateKeyBase64 ||
         !encryption?.privateKeyBase64

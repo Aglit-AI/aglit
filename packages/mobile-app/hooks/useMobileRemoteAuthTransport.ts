@@ -8,6 +8,9 @@ import {
   prepareEncryptedRemoteSessionRequest,
   prepareSignedRemoteSessionRequest,
   signRaw,
+  readRemoteSessionJsonResponse,
+  type RemoteSessionResponseDecoder,
+  type PreparedRemoteSessionRequest,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import * as ExpoCrypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
@@ -245,47 +248,8 @@ export function useMobileRemoteAuthTransport(props: any) {
   );
 
   const parseRemoteJsonResponse = useCallback(
-    async <T>(response: Response): Promise<T> => {
-      const contentType = response.headers.get('content-type') || '';
-      if (contentType.toLowerCase().includes('text/html')) {
-        throw handleRemoteSessionEncryptionFailure(
-          new Error('Remote session authentication required'),
-          'remote_session_required'
-        );
-      }
-
-      const rawText = await response.text();
-      const trimmed = rawText.trim();
-      if (
-        trimmed.startsWith('<!DOCTYPE') ||
-        trimmed.startsWith('<html') ||
-        trimmed.startsWith('<')
-      ) {
-        throw handleRemoteSessionEncryptionFailure(
-          new Error('Remote session authentication required'),
-          'remote_session_required'
-        );
-      }
-
-      if (!trimmed) {
-        throw handleRemoteSessionEncryptionFailure(new Error('Encrypted remote response required'), 'encryption_required');
-      }
-
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(trimmed);
-      } catch {
-        throw new Error('Invalid JSON response');
-      }
-
-      if (!response.ok && !isEncryptedEnvelope(parsed)) {
-        // Plain failures can request repair, but never supply metadata or replacement keys.
-        const record = parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : {};
-        return { success: false, reason: typeof record.reason === 'string' ? record.reason : 'remote_session_required' } as T;
-      }
-      return decryptResponseData<T>(parsed);
-    },
-    [decryptResponseData, handleRemoteSessionEncryptionFailure, isEncryptedEnvelope]
+    <T>(response: Response, decoder?: RemoteSessionResponseDecoder): Promise<T> =>
+      readRemoteSessionJsonResponse<T>(response, decoder), []
   );
 
   const ensurePreviewAesKey = useCallback((): Uint8Array | null => {
@@ -336,7 +300,7 @@ export function useMobileRemoteAuthTransport(props: any) {
     (
       body: unknown,
       options?: { encrypt?: boolean; remoteSessionToken?: string | null; requestContext?: { method: string; path: string } }
-    ): { headers: Record<string, string>; jsonBody: unknown } => {
+    ): PreparedRemoteSessionRequest => {
       const remoteSessionToken =
         options && Object.prototype.hasOwnProperty.call(options, 'remoteSessionToken')
           ? (options.remoteSessionToken ?? null)
@@ -368,6 +332,7 @@ export function useMobileRemoteAuthTransport(props: any) {
       }
       try {
         return prepareSignedRemoteSessionRequest(body ?? {}, {
+          encryption: encryptionKeysRef.current,
           signing: signingKeysRef.current,
           requestContext: options?.requestContext,
           remoteSessionToken,

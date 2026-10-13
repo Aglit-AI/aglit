@@ -193,7 +193,9 @@ export function useMobileChatWebViewBridge(props: any) {
   const nativeCryptoContextRef = useRef<any>(null);
   nativeCryptoContextRef.current = () => {
     const scope = nativeSessionScopeRef?.current;
-    const session = scope?.deviceId ? remoteSessionByDeviceRef?.current?.[scope.deviceId] : null;
+    const candidate = scope?.deviceId ? remoteSessionByDeviceRef?.current?.[scope.deviceId] : null;
+    const session = candidate?.verifiedAccountId === scope?.accountId &&
+      /^[0-9a-f]{64}$/.test(candidate?.verifiedIdentityFingerprint ?? '') ? candidate : null;
     return {
       scopeId: scope?.scopeId ?? '', accountId: scope?.accountId ?? null,
       deviceId: scope?.deviceId ?? null, sessionId: session?.sessionId ?? null,
@@ -725,6 +727,8 @@ export function useMobileChatWebViewBridge(props: any) {
             : null;
         let hasCompleteDeviceRemoteSession = Boolean(
           deviceRemoteSession &&
+          deviceRemoteSession.verifiedAccountId === nativeSessionScopeRef.current.accountId &&
+          /^[0-9a-f]{64}$/.test(deviceRemoteSession.verifiedIdentityFingerprint ?? '') &&
           typeof deviceRemoteSession.sessionId === 'string' &&
           deviceRemoteSession.sessionId.trim().length > 0 &&
           typeof deviceRemoteSession.sessionToken === 'string' &&
@@ -1293,7 +1297,9 @@ export function useMobileChatWebViewBridge(props: any) {
         } else {
           try {
             const currentSession = remoteSessionByDeviceRef?.current?.[signingScope.deviceId];
-            if (!dataToSign || !nonce || !currentSession?.sessionToken) throw new Error('native_request_proof_required');
+            if (!dataToSign || !nonce || !currentSession?.sessionToken ||
+                currentSession.verifiedAccountId !== signingScope.accountId ||
+                !/^[0-9a-f]{64}$/.test(currentSession.verifiedIdentityFingerprint ?? '')) throw new Error('native_request_proof_required');
             assertMobileRequestProof(dataToSign, nonce, currentSession.sessionToken, signingScope.deviceId, bodyJson);
             signature = signRawWithKey(signingKeys.privateKeyBase64, dataToSign, signingKeys.algorithm ?? 'Ed25519');
           } catch (error) {
