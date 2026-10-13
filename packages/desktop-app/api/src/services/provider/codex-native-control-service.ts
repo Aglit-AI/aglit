@@ -195,8 +195,10 @@ export class CodexNativeControlService {
     if (target.streamType === 'app') {
       const stats = await sharp(bytes).stats();
       const channels = stats.channels.slice(0, 3);
-      if (channels.length === 3 && channels.every(channel => channel.min >= 254 && channel.stdev <= 0.25)) {
-        throw new Error('Native app capture returned an entirely white image; no verified frame was published.');
+      const white = channels.length === 3 && channels.every(channel => channel.min >= 254 && channel.stdev <= 0.25);
+      const black = channels.length === 3 && channels.every(channel => channel.max <= 1 && channel.stdev <= 0.25);
+      if (white || black) {
+        throw new Error(`Native app capture returned an entirely ${white ? 'white' : 'black'} image; no verified frame was published.`);
       }
     }
     const name = crypto.createHash('sha256').update(`${itemId}:${target.key}`).digest('hex');
