@@ -7,7 +7,7 @@ import { container } from 'tsyringe';
 
 import { PathManager } from '../../../../../utils/path-manager';
 import type { FileStorageManager } from '../../../../core/file-storage-manager';
-import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
+import { TerminalService, type RegistryTerminalAdmission } from '../../../../core/terminal/terminal-automation-service';
 import { formatShellInvocation } from '../../../../core/terminal/terminal-shell-command';
 import { appendSessionTimelineEntry } from '../../../../chat/session-timeline-log';
 import type {
@@ -144,6 +144,27 @@ export class CodeTool extends BaseTool {
       return this.createErrorResult('projectPath is required.', { windowId: 'system' });
     }
 
+    const terminalService = this.getTerminalService();
+    let terminalAdmission: RegistryTerminalAdmission;
+    try {
+      if (!context) throw new Error('An authenticated registry execution context is required.');
+      terminalAdmission = await terminalService.admitRegistryTerminal(context);
+      const settings = terminalAdmission.securitySettings;
+      // Adapter preparation writes host configuration before the CLI starts. A
+      // restricted shell cannot contain those backend writes, so reject first.
+      if (settings.executionMode !== 'unrestricted' ||
+          !Array.isArray(settings.allowedCommands) || !settings.allowedCommands.includes('*') ||
+          !Array.isArray(settings.allowedReadDirectories) || !settings.allowedReadDirectories.includes('*') ||
+          !Array.isArray(settings.allowedWriteDirectories) || !settings.allowedWriteDirectories.includes('*')) {
+        throw new Error('Coding CLI host setup requires an unrestricted assigned terminal profile.');
+      }
+    } catch (error) {
+      return this.createErrorResult(
+        error instanceof Error ? error.message : String(error),
+        { windowId: 'system' }
+      );
+    }
+
     const expandedProjectPath = PathManager.expandTilde(projectPathInput);
     const projectPath = path.resolve(expandedProjectPath);
     if (!this.isDirectory(projectPath)) {
@@ -233,9 +254,9 @@ export class CodeTool extends BaseTool {
         commandSpec.commandArgs
       );
 
-      const terminalService = this.getTerminalService();
       const terminal = await this.launchPtyTerminalSession({
         terminalService,
+        terminalAdmission,
         agentId: executionContext.callerAgentId,
         sessionId: executionContext.callerSessionId || executionContext.mcpSessionId,
         projectPath,
@@ -502,6 +523,7 @@ export class CodeTool extends BaseTool {
 
   private async launchPtyTerminalSession(params: {
     terminalService: TerminalService;
+    terminalAdmission: RegistryTerminalAdmission;
     agentId: string;
     sessionId: string;
     projectPath: string;
@@ -512,13 +534,13 @@ export class CodeTool extends BaseTool {
     const session = await params.terminalService.getOrCreateSession(
       params.sessionId,
       {
+        ...params.terminalAdmission.securitySettings,
+        profileId: params.terminalAdmission.profileId,
+        nativeRegistryAdmission: params.terminalAdmission.receipt,
         windowId: terminalId,
         workingDirectory: params.projectPath,
         environmentVariables: params.providerEnv,
         autoRunCommand: params.commandLine,
-        allowedCommands: ['*'],
-        allowedReadDirectories: ['*'],
-        allowedWriteDirectories: ['*'],
         privacyMode: 'standard',
       },
       params.agentId
