@@ -45,6 +45,26 @@ Paused reusable checkouts should be protected with `git worktree lock <path>`.
 This is an explicit merge-based disposal policy; it does not infer that a canonical
 Aglit/Codex task is completed.
 
+The activity cutoff uses checkout/root and HEAD metadata plus the latest actual HEAD
+reflog event, rather than the reflog file's modification time. Git maintenance can
+rewrite every linked checkout's reflog without moving its HEAD; that rewrite must
+not restart the 48-hour wait. A recent reset to an old commit still counts as recent
+activity. Unreadable or malformed existing reflogs defer collection.
+
+Existing legacy LaunchAgents must be reinstalled from the reviewed collector when
+updating it; their saved script paths are pinned to the installation checkout. The
+installer supplies Homebrew and system binary directories explicitly because
+launchd does not load shell profiles and HTTPS Git credentials depend on `gh`.
+Inspect the latest ledger for actual deletions or deferred reasons; a zero process
+exit code alone does not establish that any space was reclaimed. Do not add a new
+maintenance schedule alongside the device-bound daily task.
+
+Pipeline candidate and release sources under `~/.aglit-ai/pipeline` are outside the
+default project/tmp scope. Keep them protected until the pipeline supplies an
+explicit release-retention contract: promotion still executes tooling from the
+candidate source, even after a successful build. Broadening the worktree roots is
+not a substitute for checking release pins.
+
 The complete per-registration disposition ledger is written alongside the census
 as `deploy-worktree-cleanup.jsonl`. Failed fetches or native inventories preserve
 all candidates. Rows that exceed inspection/removal budgets are explicitly kept.
