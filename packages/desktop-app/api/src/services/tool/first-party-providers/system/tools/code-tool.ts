@@ -18,13 +18,12 @@ import type {
 } from '../../../../provider/adapters/base-adapter';
 import { ClaudeAdapter } from '../../../../provider/adapters/claude-adapter';
 import { CodexAdapter } from '../../../../provider/adapters/codex-adapter';
-import { GeminiAdapter } from '../../../../provider/adapters/gemini-adapter';
 import { mirrorCodexNativeSearchJsonl } from '../../../../provider/adapters/provider-native-search-mirror';
 import { resolveAglitPublicModelProxyAccessToken } from '../../../../provider/model-proxy-token';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 
-type SupportedCodeProvider = 'claude' | 'codex' | 'gemini';
+type SupportedCodeProvider = 'claude' | 'codex';
 
 interface CodeLaunchArgs {
   action?: string;
@@ -134,7 +133,7 @@ export class CodeTool extends BaseTool {
     const provider = this.parseProvider(parsed.provider);
     if (!provider) {
       return this.createErrorResult(
-        'provider is required and must be one of: claude, codex, gemini',
+        'provider is required and must be one of: claude, codex',
         { windowId: 'system' }
       );
     }
@@ -475,13 +474,6 @@ export class CodeTool extends BaseTool {
           appIcon: '/openai-favicon.png',
           appId: 'codex',
         };
-      case 'gemini':
-        return {
-          provider,
-          displayName: 'Gemini',
-          appIcon: '/gemini.png',
-          appId: 'gemini',
-        };
     }
   }
 
@@ -540,7 +532,7 @@ export class CodeTool extends BaseTool {
 
   private parseProvider(value: string | undefined): SupportedCodeProvider | null {
     const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
-    if (normalized === 'claude' || normalized === 'codex' || normalized === 'gemini') {
+    if (normalized === 'claude' || normalized === 'codex') {
       return normalized;
     }
     return null;
@@ -552,8 +544,6 @@ export class CodeTool extends BaseTool {
         return new ClaudeAdapter();
       case 'codex':
         return new CodexAdapter();
-      case 'gemini':
-        return new GeminiAdapter();
     }
   }
 

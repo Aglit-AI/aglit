@@ -342,8 +342,6 @@ module.exports = async function beforePack(context) {
     { name: 'better-sqlite3', required: true },
     { name: 'node-pty', required: true },
     { name: 'ws', required: process.platform === 'win32' },
-    { name: '@google/gemini-cli', required: true },
-    { name: '@google/gemini-cli-core', required: true },
     { name: '@ffmpeg-installer/ffmpeg', required: true },
     { name: '@xenova/transformers', required: true },
     { name: '@anthropic-ai/claude-code', required: true },

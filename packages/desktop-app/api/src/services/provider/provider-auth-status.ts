@@ -289,58 +289,6 @@ const determineClaudeCodeLoginStatus = (): LoggedInStatus => {
   };
 };
 
-const ensureGeminiSettings = (configDir: string): void => {
-  try {
-    const settingsPath = path.join(configDir, 'settings.json');
-    let settings: Record<string, unknown> = {};
-    if (fs.existsSync(settingsPath)) {
-      settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-    }
-    const selectedType = (settings as any)?.security?.auth?.selectedType;
-    if (!selectedType) {
-      const nextSettings = {
-        ...settings,
-        security: {
-          ...((settings as any).security ?? {}),
-          auth: {
-            ...((settings as any).security?.auth ?? {}),
-            selectedType: 'oauth-personal',
-          },
-        },
-      };
-      fs.writeFileSync(settingsPath, JSON.stringify(nextSettings, null, 2));
-    }
-  } catch {
-    // Ignore best-effort settings writes during auth checks.
-  }
-};
-
-const determineGeminiLoginStatus = (): LoggedInStatus => {
-  const evidencePaths: string[] = [];
-  const geminiConfigDir = PathManager.getGeminiConfigDir();
-  const oauthPath = path.join(geminiConfigDir, 'oauth_creds.json');
-
-  if (fs.existsSync(oauthPath)) {
-    try {
-      const raw = fs.readFileSync(oauthPath, 'utf8');
-      const parsed = raw ? JSON.parse(raw) : null;
-      const tokenLike =
-        parsed?.refresh_token || parsed?.access_token || parsed?.token || parsed?.id_token;
-      if (tokenLike) {
-        ensureGeminiSettings(geminiConfigDir);
-        evidencePaths.push(`oauth_creds.json in ${geminiConfigDir}`);
-      }
-    } catch {
-      // Ignore parse failures for auth detection.
-    }
-  }
-
-  return {
-    loggedIn: evidencePaths.length > 0,
-    evidencePaths,
-  };
-};
-
 const determineQwenLoginStatus = (): LoggedInStatus => {
   const authEvidencePaths: string[] = [];
   const runtimeHints: string[] = [];
@@ -598,7 +546,7 @@ export const getProviderCliStatusSnapshot = async (): Promise<CliStatusSnapshot>
   const snapshot: CliStatusSnapshot = {
     codex: determineCodexLoginStatus(),
     claude: determineClaudeCodeLoginStatus(),
-    gemini: determineGeminiLoginStatus(),
+    gemini: { loggedIn: false, evidencePaths: [] },
     qwen: determineQwenLoginStatus(),
     grok: determineGrokLoginStatus(),
     copilot: determineCopilotLoginStatus(),

@@ -10,7 +10,6 @@ import { ThirdPartyMcpToolsProviderService } from '../services/tool/third-party-
 import { ProviderDescriptor, normalizeProviderId } from '../services/tool/tool-provider-types';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { stripAnsi } from '../services/provider/support/ansi-service';
-import { isGeminiAccountVerificationPrompt } from '../services/provider/support/gemini-auth-prompt';
 import { PathManager } from '../utils/path-manager';
 import { buildPathEnv, withWindowsHideSpawn } from '../utils/subprocess';
 import { RouteRegistry } from '../utils/route-registry';
@@ -34,8 +33,6 @@ const CODEX_IPV6_HOST = '::1';
 const CODEX_IPV4_HOST = '127.0.0.1';
 const CODEX_PROXY_TTL_MS = 10 * 60 * 1000;
 const SETUP_AUTH_DEBUG_TTL_MS = 5 * 60 * 1000;
-const PROVIDER_OAUTH_CANARY_TIMEOUT_MS = 25_000;
-const PROVIDER_OAUTH_CANARY_DEFAULT_PROMPT = 'hi';
 
 function parseOptionalBoolean(value: string | undefined): boolean | null {
   if (value === undefined) {
@@ -233,10 +230,6 @@ const attachSetupAuthDebugLogger = ({
   mode: string | null;
 }): (() => void) => {
   let chunkCount = 0;
-  let geminiVerificationPromptBuffer = '';
-  let geminiVerificationEnterSent = false;
-  const isGeminiProvider = providerId === 'google' || providerId === 'gemini';
-  const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
 
   const unsubscribe = terminalService.addRawStreamSubscriber(
     windowId,
@@ -259,31 +252,7 @@ const attachSetupAuthDebugLogger = ({
       };
       console.info('[Setup][AuthDebug] Raw terminal chunk', payload);
 
-      if (!isGeminiProvider || geminiVerificationEnterSent) {
-        return;
-      }
-      geminiVerificationPromptBuffer = `${geminiVerificationPromptBuffer}\n${plainText}`.slice(
-        -8000
-      );
-      if (!isGeminiAccountVerificationPrompt(geminiVerificationPromptBuffer)) {
-        return;
-      }
 
-      geminiVerificationEnterSent = true;
-      try {
-        terminalService.writeToTerminal(windowId, lineBreak);
-        console.info('[Setup] Auto-confirmed Gemini account verification prompt in setup login', {
-          providerId,
-          mode: mode ?? 'login',
-          windowId,
-          streamId,
-        });
-      } catch (error) {
-        console.warn(
-          '[WARN] [Setup] Failed to auto-confirm Gemini account verification prompt:',
-          error
-        );
-      }
     },
     { replayBacklog: true }
   );
@@ -319,28 +288,6 @@ const applyProviderAuthEnvironment = (
   providerId: string,
   environmentVars: Record<string, string>
 ) => {
-  if (providerId === 'google' || providerId === 'gemini') {
-    const geminiConfigDir = PathManager.getGeminiConfigDir();
-    const geminiHomeDir = path.dirname(geminiConfigDir);
-
-    environmentVars.GEMINI_CONFIG_DIR = geminiConfigDir;
-    environmentVars.GEMINI_HOST_CONFIG_DIR = geminiConfigDir;
-    // Keep Gemini auth defaults pinned to Google OAuth during setup/login flows.
-    environmentVars.GEMINI_DEFAULT_AUTH_TYPE = 'oauth-personal';
-    // Keep auth material scoped to userData instead of global OS keychain entries.
-    environmentVars.GEMINI_FORCE_FILE_STORAGE = 'true';
-    environmentVars.HOME = geminiHomeDir;
-    environmentVars.GEMINI_CLI_HOME = geminiHomeDir;
-    if (process.platform === 'win32') {
-      environmentVars.USERPROFILE = geminiHomeDir;
-      if (geminiHomeDir.length >= 2 && geminiHomeDir[1] === ':') {
-        environmentVars.HOMEDRIVE = geminiHomeDir.slice(0, 2);
-        environmentVars.HOMEPATH = geminiHomeDir.slice(2) || '\\';
-      }
-    }
-    return;
-  }
-
   if (providerId === 'anthropic' || providerId === 'claude') {
     const claudeConfigDir = PathManager.getClaudeConfigDir();
     environmentVars.CLAUDE_CONFIG_DIR = claudeConfigDir;
@@ -398,326 +345,6 @@ const applyProviderAuthEnvironment = (
   }
 };
 
-const getGeminiConfigDirs = (): string[] => {
-  return [path.resolve(PathManager.getGeminiConfigDir())];
-};
-
-const clearGeminiReloginArtifacts = () => {
-  const authArtifacts = ['oauth_creds.json', 'google_accounts.json'];
-  const removedArtifacts: string[] = [];
-
-  for (const configDir of getGeminiConfigDirs()) {
-    for (const artifact of authArtifacts) {
-      const artifactPath = path.join(configDir, artifact);
-      try {
-        if (!fs.existsSync(artifactPath)) {
-          continue;
-        }
-        fs.unlinkSync(artifactPath);
-        removedArtifacts.push(artifactPath);
-      } catch (error) {
-        console.warn(`⚠️ [Setup] Failed to clear Gemini relogin artifact ${artifactPath}:`, error);
-      }
-    }
-  }
-
-  if (removedArtifacts.length > 0) {
-    console.info('[Setup] Cleared Gemini auth artifacts for relogin', {
-      configDirs: getGeminiConfigDirs(),
-      removedArtifacts,
-    });
-  }
-};
-
-const ensureGeminiAuthAndUpdateSettings = () => {
-  try {
-    for (const configDir of getGeminiConfigDirs()) {
-      fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
-      const settingsPath = path.join(configDir, 'settings.json');
-      let settings: Record<string, any> = {};
-      if (fs.existsSync(settingsPath)) {
-        settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-      }
-
-      let changed = false;
-      if (settings?.security?.auth?.selectedType !== 'oauth-personal') {
-        settings.security = {
-          ...(settings.security ?? {}),
-          auth: {
-            ...(settings.security?.auth ?? {}),
-            selectedType: 'oauth-personal',
-          },
-        };
-        changed = true;
-      }
-
-      // Gemini CLI must not self-update from customer machines; we ship the bundled runtime.
-      if (settings?.general?.enableAutoUpdate !== false) {
-        settings.general = {
-          ...(settings.general ?? {}),
-          enableAutoUpdate: false,
-        };
-        changed = true;
-      }
-
-      if (settings?.general?.enableAutoUpdateNotification !== false) {
-        settings.general = {
-          ...(settings.general ?? {}),
-          enableAutoUpdateNotification: false,
-        };
-        changed = true;
-      }
-
-      if (changed) {
-        fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
-      }
-    }
-  } catch (error) {
-    console.warn('⚠️ [Setup] Failed to ensure Gemini auth/update settings:', error);
-  }
-};
-
-type ProviderOAuthCanaryErrorType =
-  | 'ineligible_tier'
-  | 'auth_required'
-  | 'quota_exceeded'
-  | 'timeout'
-  | 'provider_error';
-
-interface ProviderOAuthCanaryResult {
-  ok: boolean;
-  provider: 'gemini';
-  message?: string;
-  errorType?: ProviderOAuthCanaryErrorType;
-  detail?: string;
-  verificationUrl?: string;
-  exitCode?: number | null;
-  signal?: NodeJS.Signals | null;
-}
-
-const buildProviderAuthCanaryEnvironment = (providerId: string): Record<string, string> => {
-  const nodeExecutable = PathManager.getNodeExecutablePath();
-  const nodeBinaryDir = path.dirname(nodeExecutable);
-  const envPath = buildPathEnv(
-    [nodeBinaryDir, path.join(PathManager.getUserDataPath(), 'bin')],
-    process.env.PATH ?? process.env.Path
-  );
-  const environmentVars: Record<string, string> = {
-    PATH: envPath,
-    Path: envPath,
-    NODE_NO_WARNINGS: '1',
-  };
-
-  try {
-    const appInstallPath = PathManager.getAppInstallationPath();
-    const nodePathCandidates = [
-      path.join(appInstallPath, 'node_modules'),
-      path.join(process.cwd(), 'node_modules'),
-      ...(process.env.NODE_PATH ? process.env.NODE_PATH.split(path.delimiter) : []),
-    ].filter(candidate => typeof candidate === 'string' && candidate.trim().length > 0);
-    const existingEntries = nodePathCandidates.filter(entry => fs.existsSync(entry));
-    if (existingEntries.length > 0) {
-      environmentVars.NODE_PATH = Array.from(new Set(existingEntries)).join(path.delimiter);
-    }
-  } catch (error) {
-    console.warn('[WARN] [Setup] Failed to resolve NODE_PATH entries for OAuth canary:', error);
-  }
-
-  // Keep browser-launch behavior aligned with login-terminal setup.
-  if (process.platform === 'darwin') {
-    const macOpenBinary = '/usr/bin/open';
-    environmentVars.BROWSER = fs.existsSync(macOpenBinary) ? macOpenBinary : 'open';
-  }
-  if (process.platform === 'win32' && !process.env.HOME && process.env.USERPROFILE) {
-    environmentVars.HOME = process.env.USERPROFILE;
-  }
-
-  applyProviderAuthEnvironment(providerId, environmentVars);
-  return environmentVars;
-};
-
-const classifyGeminiOauthCanaryFailure = (
-  detail: string,
-  timedOut: boolean
-): Pick<ProviderOAuthCanaryResult, 'errorType' | 'message'> => {
-  if (timedOut) {
-    return {
-      errorType: 'timeout',
-      message:
-        'Signed in, but Gemini did not return a response to a quick canary check. Please retry.',
-    };
-  }
-
-  const lower = detail.toLowerCase();
-  if (
-    lower.includes('ineligibletiererror') ||
-    lower.includes('ineligible tier') ||
-    lower.includes('ineligible for code assist') ||
-    lower.includes('code assist is not available for your account')
-  ) {
-    return {
-      errorType: 'ineligible_tier',
-      message:
-        'Signed in, but this Google account is not eligible for Gemini Code Assist. Switch to an eligible account and retry.',
-    };
-  }
-
-  if (
-    lower.includes('login required') ||
-    lower.includes('code assist login required') ||
-    lower.includes('verify your account to continue') ||
-    lower.includes('validationrequirederror') ||
-    lower.includes('support.google.com/accounts?p=al_alert') ||
-    lower.includes('validation_required') ||
-    lower.includes('permission_denied') ||
-    lower.includes('status 403') ||
-    lower.includes('http 403') ||
-    lower.includes('forbidden')
-  ) {
-    return {
-      errorType: 'auth_required',
-      message:
-        'Signed in, but this Google account still needs verification. Complete Google account verification (support.google.com/accounts?p=al_alert), then retry.',
-    };
-  }
-
-  if (
-    lower.includes('status 429') ||
-    lower.includes('http 429') ||
-    lower.includes('too many requests') ||
-    lower.includes('resource exhausted') ||
-    lower.includes('resource_exhausted') ||
-    lower.includes('quota exceeded') ||
-    lower.includes('usage limit')
-  ) {
-    return {
-      errorType: 'quota_exceeded',
-      message:
-        'Signed in, but Gemini is currently rate limited or out of capacity. Retry shortly or switch models.',
-    };
-  }
-
-  return {
-    errorType: 'provider_error',
-    message: 'Signed in, but Gemini failed a quick canary prompt.',
-  };
-};
-
-const extractGeminiValidationLink = (detail: string): string | null => {
-  if (!detail) {
-    return null;
-  }
-
-  const quotedMatch = detail.match(
-    /validationLink:\s*['"](https:\/\/accounts\.google\.com\/signin\/continue[^'"\s]*)['"]/i
-  );
-  if (quotedMatch?.[1]) {
-    return quotedMatch[1];
-  }
-
-  const inlineMatch = detail.match(/https:\/\/accounts\.google\.com\/signin\/continue[^\s'"]*/i);
-  if (inlineMatch?.[0]) {
-    return inlineMatch[0];
-  }
-
-  return null;
-};
-
-const runGeminiOauthCanary = async (
-  promptText: string
-): Promise<{
-  stdout: string;
-  stderr: string;
-  exitCode: number | null;
-  signal: NodeJS.Signals | null;
-  timedOut: boolean;
-}> => {
-  ensureGeminiAuthAndUpdateSettings();
-
-  const nodeExecutable = PathManager.getNodeExecutablePath();
-  const geminiCliPath = PathManager.getGeminiCliPath();
-  const env = {
-    ...process.env,
-    ...buildProviderAuthCanaryEnvironment('gemini'),
-  };
-  const args = [
-    geminiCliPath,
-    '--output-format',
-    'stream-json',
-    '--approval-mode',
-    'yolo',
-    promptText,
-  ];
-
-  return new Promise(resolve => {
-    let stdout = '';
-    let stderr = '';
-    let resolved = false;
-    let timedOut = false;
-    const child = spawn(
-      nodeExecutable,
-      args,
-      withWindowsHideSpawn({
-        cwd: os.homedir(),
-        env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      })
-    );
-
-    const finalize = (payload: {
-      stdout: string;
-      stderr: string;
-      exitCode: number | null;
-      signal: NodeJS.Signals | null;
-      timedOut: boolean;
-    }) => {
-      if (resolved) {
-        return;
-      }
-      resolved = true;
-      clearTimeout(timeout);
-      resolve(payload);
-    };
-
-    const timeout = setTimeout(() => {
-      timedOut = true;
-      try {
-        child.kill();
-      } catch {
-        // Best-effort kill
-      }
-    }, PROVIDER_OAUTH_CANARY_TIMEOUT_MS);
-    timeout.unref?.();
-
-    child.stdout?.on('data', chunk => {
-      stdout += chunk.toString();
-    });
-    child.stderr?.on('data', chunk => {
-      stderr += chunk.toString();
-    });
-    child.on('error', error => {
-      stderr += `\n${error instanceof Error ? error.stack || error.message : String(error)}`;
-      finalize({
-        stdout,
-        stderr,
-        exitCode: 1,
-        signal: null,
-        timedOut,
-      });
-    });
-    child.on('close', (code, signal) => {
-      finalize({
-        stdout,
-        stderr,
-        exitCode: code,
-        signal,
-        timedOut,
-      });
-    });
-  });
-};
-
-// System dependencies management
 function resolveInstallerScript(scriptName: string): string | null {
   const resolved = PathManager.getRuntimeScriptPath(scriptName);
   if (resolved) {
@@ -992,6 +619,14 @@ async function startSetupTerminalSession(params: {
 
 export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
   const router = Router();
+  // Keep stale setup clients from writing auth state or launching a retired provider.
+  router.use('/providers/:providerId', (req, res, next) => {
+    if (['google', 'gemini', 'gemini-code'].includes(req.params.providerId.toLowerCase())) {
+      res.status(410).json({ success: false, error: 'Gemini CLI has been retired.' });
+      return;
+    }
+    next();
+  });
   const routeRegistry = RouteRegistry.getInstance();
 
   let toolsProviderService: ToolsProviderService;
@@ -1641,12 +1276,6 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         commandTokens = wrapWithNode(cliPath);
         directShellBinary = nodeExecutable;
         directShellArgs = [cliPath];
-      } else if (providerId === 'google' || providerId === 'gemini') {
-        ensureGeminiAuthAndUpdateSettings();
-        const cliPath = PathManager.getGeminiCliPath();
-        commandTokens = wrapWithNode(cliPath);
-        directShellBinary = nodeExecutable;
-        directShellArgs = [cliPath];
       } else if (providerId === 'qwen') {
         const cliPath = PathManager.getQwenCliPath();
         commandTokens = wrapWithNode(cliPath);
@@ -1674,10 +1303,6 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
           error: `Provider '${providerId}' is not supported by the setup helper`,
         });
         return;
-      }
-
-      if ((providerId === 'google' || providerId === 'gemini') && requestedMode === 'relogin') {
-        clearGeminiReloginArtifacts();
       }
 
       const pathEntries = [nodeBinaryDir, path.join(PathManager.getUserDataPath(), 'bin')];
@@ -1745,7 +1370,6 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         ensureCodexIpv6Proxy();
       }
 
-      const isGeminiProvider = providerId === 'google' || providerId === 'gemini';
       const isClaudeProvider = providerId === 'anthropic' || providerId === 'claude';
       const isCodexProvider = providerId === 'openai' || providerId === 'codex';
       const isCopilotProvider =
@@ -1753,8 +1377,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       const isGrokProvider = providerId === 'grok' || providerId === 'xai';
       const shouldStartCliDirectly =
         !!directShellBinary &&
-        (isGeminiProvider ||
-          isClaudeProvider ||
+        (isClaudeProvider ||
           providerId === 'qwen' ||
           isGrokProvider ||
           ((isCodexProvider || isCopilotProvider) && requestedMode === 'login'));
@@ -1844,77 +1467,8 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
   router.post('/providers/:providerId/login-terminal', launchProviderLoginHandler);
   registerRoute('POST', '/providers/:providerId/login-terminal', launchProviderLoginHandler);
 
-  const providerOauthCanaryHandler = async (req: Request, res: Response) => {
-    try {
-      const providerId = normalizeProviderId(req.params.providerId);
-      if (!providerId) {
-        res.status(400).json({ success: false, error: 'Invalid provider id' });
-        return;
-      }
-
-      if (providerId !== 'google' && providerId !== 'gemini') {
-        res.status(400).json({
-          success: false,
-          error: `Provider '${providerId}' does not support OAuth canary checks`,
-        });
-        return;
-      }
-
-      const prompt =
-        typeof req.body?.prompt === 'string' && req.body.prompt.trim().length > 0
-          ? req.body.prompt.trim().slice(0, 280)
-          : PROVIDER_OAUTH_CANARY_DEFAULT_PROMPT;
-      const invocation = await runGeminiOauthCanary(prompt);
-      const stdout = invocation.stdout.trim();
-      const stderr = invocation.stderr.trim();
-      const combined = [stderr, stdout].filter(Boolean).join('\n').trim();
-      const hasJsonResponseEvent = /"type"\s*:\s*"(content|message|result)"/.test(stdout);
-      const verificationUrl = extractGeminiValidationLink(combined);
-
-      if (!invocation.timedOut && invocation.exitCode === 0 && hasJsonResponseEvent) {
-        console.info('[Setup] Gemini OAuth canary succeeded', {
-          providerId,
-          promptLength: prompt.length,
-          exitCode: invocation.exitCode,
-          signal: invocation.signal,
-        });
-        res.json({
-          success: true,
-          data: {
-            ok: true,
-            provider: 'gemini',
-          },
-        });
-        return;
-      }
-
-      const classification = classifyGeminiOauthCanaryFailure(combined, invocation.timedOut);
-      console.error(
-        `[Setup] Gemini OAuth canary failed (type=${classification.errorType}, exitCode=${String(invocation.exitCode)}, signal=${String(invocation.signal)})\n${combined}`
-      );
-      res.json({
-        success: true,
-        data: {
-          ok: false,
-          provider: 'gemini',
-          errorType: classification.errorType,
-          message:
-            classification.errorType === 'auth_required' && verificationUrl
-              ? `${classification.message} Complete verification here: ${verificationUrl}`
-              : classification.message,
-          detail: combined,
-          verificationUrl,
-          exitCode: invocation.exitCode,
-          signal: invocation.signal,
-        },
-      });
-    } catch (error) {
-      console.error('[ERROR] [Setup] OAuth canary failed unexpectedly:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to run OAuth canary',
-      });
-    }
+  const providerOauthCanaryHandler = async (_req: Request, res: Response) => {
+    res.status(410).json({ success: false, error: 'Gemini CLI OAuth canary has been retired.' });
   };
   router.post('/providers/:providerId/oauth-canary', providerOauthCanaryHandler);
   registerRoute('POST', '/providers/:providerId/oauth-canary', providerOauthCanaryHandler);

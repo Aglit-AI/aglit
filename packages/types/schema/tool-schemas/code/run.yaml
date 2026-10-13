@@ -10,7 +10,6 @@ $defs:
         enum:
           - claude
           - codex
-          - gemini
       projectPath:
         type: string
       task:

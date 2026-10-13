@@ -48,8 +48,6 @@
     "@fontsource/parisienne": "^5.2.8",
     "@fontsource/sora": "^5.2.8",
     "@github/copilot": "^1.0.80",
-    "@google/gemini-cli": "^0.56.0",
-    "@google/gemini-cli-core": "^0.56.0",
     "@headlessui/react": "^2.2.9",
     "@img/colour": "^1.0.0",
     "@jrichman/ink": "6.4.7",

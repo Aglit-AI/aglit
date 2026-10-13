@@ -45,7 +45,6 @@ import { createBugReportRouter } from './routers/bug-report-router';
 import { createSessionAssetsRouter } from './routers/session-assets-router';
 import { createSessionLiveStreamRouter } from './routers/session-live-stream-router';
 import { createTerminalSessionsRouter } from './routers/terminal-sessions-router';
-import { createGeminiRouter } from './routers/gemini-router';
 import { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
 import { createSkillsRouter } from './routers/skills-router';
 import {
@@ -194,7 +193,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
       { prefix: 'session-live-streams' }
     );
   const buildTerminalSessionsRouter = () => createTerminalSessionsRouter({ terminalService });
-  const buildGeminiRouter = () => createGeminiRouter();
   const buildPerformanceMetricsRouter = () => createPerformanceMetricsRouter();
   const buildSkillsRouter = () => createSkillsRouter();
   const buildWorkspaceRouter = () => createWorkspaceRouter(undefined, { prefix: 'workspaces' });
@@ -225,7 +223,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
       build: buildSessionLiveStreamRouter,
     },
     { path: '/tool-providers', name: 'Tool Providers', build: buildToolProvidersRouter },
-    { path: '/gemini', name: 'Gemini', build: buildGeminiRouter },
     { path: '/terminal/sessions', name: 'Terminal Sessions', build: buildTerminalSessionsRouter },
     { path: '/performance', name: 'Performance Metrics', build: buildPerformanceMetricsRouter },
     { path: '/skills', name: 'Skills', aliases: ['/api/skills'], build: buildSkillsRouter },
