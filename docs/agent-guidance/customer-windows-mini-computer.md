@@ -89,3 +89,75 @@ recovery; they never overwrite or silently adopt another VM. Existing Joe's
 Hyper-V VM stays on its original physical host and original registry. No managed
 app payload fork, Hyper-V migration, account cloning or physical-host substitution
 is part of this change.
+
+## Windows package and setup composition
+
+The Windows package/profile selector now admits the normal `Aglit AI.exe` beside
+its own canonical `resources` and reviewed customer entry marker. Native Windows
+ACLs, not POSIX mode bits, establish its private customer profile. New profiles
+receive only the current OS user and SYSTEM access; existing profiles are checked
+without permission repair. Managed guest environments still bypass the customer
+host entry. The marker grants no account or VM authority, including in unsigned
+Windows builds.
+
+`createCustomerWindowsSetup()` is the main-process integration factory. It exposes
+`getState`, `prepareWindows`, `installEngine`, `openWindowsDownload`, `createVm`,
+`openVm`, `stopVm`, `cancel`, optional native `detectAccounts` and
+`importSelectedProviders`. The root-owned first-party IPC dispatcher must
+mount these operations with its existing frame/window and closed-input checks.
+`getState` retains existing VM records even when an engine/feature is unavailable;
+it does not quietly present another existing computer as a fresh install.
+
+Engine acquisition pins Oracle base package **7.2.20 revision 175154**, its official
+HTTPS URL and SHA-256 from
+[Oracle's published manifest](https://download.virtualbox.org/virtualbox/7.2.20/SHA256SUMS).
+Downloads reject redirects, enforce length/byte limits and deadlines, write unique
+private temporary files, check Authenticode and Oracle publisher identity, then
+provide only a verified path to the native installer launcher. Failed owned
+partials are removed. The vendor's visible installer owns UAC and driver prompts;
+launching it is not a success receipt. Extension Pack acquisition is absent.
+
+Windows media uses a native ISO picker and the pinned Microsoft **26H2 English x64**
+digest from [Microsoft's download verification table](https://www.microsoft.com/en-us/software-download/windows11).
+The normal Microsoft download page opens for obtaining that file. Other language
+or release files are rejected until their publisher metadata is reviewed and
+added; user-supplied hash values and arbitrary download URLs cannot authorize
+media. An expiring browser download URL is not hardcoded or synthesized. There is
+no install of Microsoft's host-upgrade assistant, no host-disk media mount, no
+Windows requirement bypass and no automatic license acceptance.
+
+`electron-builder.windows-customer.config.cjs` prepares per-user one-click NSIS
+and shared ZIP artifacts with the same production app identity, ASAR/runtime,
+package hooks and fleet-key exclusions. The Aglit package is unsigned, matching
+the user's signing decision; Oracle's installer signature remains mandatory.
+This config refuses inherited signing secrets and refuses to package until the
+root native Windows setup factory is actually mounted. Mac packaging/signing is
+unchanged. This wrapper has syntax validation, not a completed Windows package or
+release acceptance receipt. Root's public installer metadata/publishing contract
+still needs Windows integration before any public download can be offered.
+
+The pinned Oracle installer was downloaded for signature inspection on the trusted
+Windows builder, without execution. Actual SHA-256 matched the publisher manifest,
+Authenticode status was `Valid`, size was 178,192,488 bytes, and the publisher was
+Oracle America, Inc. The publisher check accepts that exact organization (plus
+legacy Oracle Corporation), rather than incorrectly requiring the older name.
+The inspected installer was removed after verification. This proves artifact
+verification only, not engine installation or VM operation.
+
+`createCustomerWindowsAccounts()` supplies an independent native Windows DPAPI
+account path. It detects metadata only at the current OS user's fixed Codex,
+Claude Code, Grok and Gemini default files. Explicit native consent plus actual
+enrolled-guest custody is required for reading selected OAuth credentials.
+Normalization rejects API keys and exports only the admitted provider OAuth
+fields. Imports are encrypted with Electron's native `safeStorage` (Windows
+DPAPI) in private SID/host/VM-bound records. Private `credential()` is for native
+inference or guest-copy composition only; exposing it on renderer IPC or changing
+the protected HTTP account API is forbidden. The guest-custody callback must
+verify a real enrolled guest, not only an existing VM UUID. No such ready receipt
+is manufactured here. Windows Credential Manager/custom-provider homes and
+actual guest import/runtime consumers remain unimplemented acceptance gates.
+
+Native Windows ACL guards were also executed against a newly created empty
+task-owned temporary directory: creation and existing-directory recheck passed,
+the native owner matched and inherited access was protected. That temporary
+directory was removed; no existing customer or employee profile was changed.

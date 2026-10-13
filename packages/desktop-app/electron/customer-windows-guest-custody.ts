@@ -47,7 +47,7 @@ $exe=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Oracle\VirtualBox
 $item=Get-Item -LiteralPath $exe -Force
 if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Installed executable required' }
 $sig=Get-AuthenticodeSignature -LiteralPath $exe
-if ($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Oracle Corporation(,|$)') { throw 'Verified Oracle publisher required' }
+if ($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=(Oracle Corporation|"Oracle America, Inc\.")(,|$)') { throw 'Verified Oracle publisher required' }
 [Console]::Write($exe)
 `;
 const vmBoundaryScript = String.raw`
@@ -82,7 +82,7 @@ foreach ($node in $media) {
 if (!$seen.disk -or !$seen.image) { throw 'Local media binding changed' }
 [Console]::Write('bound')
 `;
-async function powerShell(script: string, input?: unknown): Promise<string> {
+export async function runCustomerWindowsVerification(script: string, input?: unknown): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(customerWindowsPowerShell(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
       { windowsHide: true, stdio: ['pipe','pipe','pipe'] });
@@ -96,6 +96,16 @@ async function powerShell(script: string, input?: unknown): Promise<string> {
     child.stdin.on('error', () => {});
     child.stdin.end(input === undefined ? '' : JSON.stringify(input));
   });
+}
+
+export async function ensureCustomerWindowsPrivateDirectory(directory: string): Promise<void> {
+    let created = false;
+    try { await fs.promises.mkdir(directory); created = true; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+    const st = await fs.promises.lstat(directory);
+    if (!st.isDirectory() || st.isSymbolicLink() || (await fs.promises.realpath(directory)).toLowerCase() !== directory.toLowerCase())
+      throw new Error('Canonical private Windows directory required');
+    if (await runCustomerWindowsVerification(privateDirectoryScript, { path: directory, created }) !== 'private') throw new Error('Private custody directory required');
 }
 
 /** Independent local custody. Does not import global VBox VMs or modify Hyper-V. */
@@ -117,18 +127,9 @@ export class CustomerWindowsGuestCustody {
     this.adopted = facts;
     return facts;
   }
-  private async directory(directory: string): Promise<void> {
-    let created = false;
-    try { await fs.promises.mkdir(directory); created = true; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
-    const st = await fs.promises.lstat(directory);
-    if (!st.isDirectory() || st.isSymbolicLink() || (await fs.promises.realpath(directory)).toLowerCase() !== directory.toLowerCase())
-      throw new Error('Canonical private Windows directory required');
-    if (await powerShell(privateDirectoryScript, { path: directory, created }) !== 'private') throw new Error('Private custody directory required');
-  }
-  private async ready(): Promise<CustomerWindowsNativeFacts> {
+  private async directory(directory: string): Promise<void> { await ensureCustomerWindowsPrivateDirectory(directory); }
+  private async privateProfile(): Promise<CustomerWindowsNativeFacts> {
     const facts = await this.native();
-    if (facts.whpState !== 1 || !facts.hypervisorPresent || !facts.whpUsable) throw new Error('Enable Windows Hypervisor Platform and restart Windows before setup');
     const profile = await fs.promises.realpath(this.deps.profile);
     if (profile.toLowerCase() !== this.deps.profile.toLowerCase()) throw new Error('Canonical native profile required');
     await this.directory(this.root);
@@ -136,9 +137,14 @@ export class CustomerWindowsGuestCustody {
     await this.directory(path.win32.join(this.root, 'machines'));
     return facts;
   }
+  private async ready(): Promise<CustomerWindowsNativeFacts> {
+    const facts = await this.privateProfile();
+    if (facts.whpState !== 1 || !facts.hypervisorPresent || !facts.whpUsable) throw new Error('Enable Windows Hypervisor Platform and restart Windows before setup');
+    return facts;
+  }
   private async run(args: string[], timeout = 30000): Promise<string> {
     const facts = await this.ready();
-    const executable = await powerShell(executableScript);
+    const executable = await runCustomerWindowsVerification(executableScript);
     if (executable.toLowerCase() !== path.win32.join(facts.programFiles, 'Oracle','VirtualBox','VBoxManage.exe').toLowerCase())
       throw new Error('System-installed VirtualBox required');
     const env: NodeJS.ProcessEnv = {};
@@ -151,7 +157,7 @@ export class CustomerWindowsGuestCustody {
         ? reject(new Error('Mini computer operation failed; existing machines preserved')) : resolve(String(stdout).trim())));
   }
   private async record(): Promise<CustomerWindowsGuestRecord | null> {
-    const facts = await this.ready();
+    const facts = await this.privateProfile();
     const file = path.win32.join(this.root, 'current.json');
     let st: fs.Stats;
     try { st = await fs.promises.lstat(file); }
@@ -169,6 +175,10 @@ export class CustomerWindowsGuestCustody {
     const temp = path.win32.join(this.root, randomUUID() + '.tmp');
     await fs.promises.writeFile(temp, JSON.stringify(v), { flag: 'wx' });
     await fs.promises.rename(temp, path.win32.join(this.root, 'current.json'));
+  }
+  async savedState(): Promise<{state:'new'|'creating'|'setup';vmId?:string}> {
+    const record = await this.record();
+    return record ? {state:record.phase,vmId:record.vmId} : {state:'new'};
   }
   async inspect(): Promise<{ state: 'new' | 'creating' | 'setup'; vmId?: string; runtime?: 'running' | 'stopped' }> {
     const record = await this.record();
@@ -194,7 +204,7 @@ export class CustomerWindowsGuestCustody {
       if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || (await fs.promises.realpath(file)).toLowerCase() !== file.toLowerCase())
         throw new Error('Canonical private VM files required');
     }
-    if (await powerShell(vmBoundaryScript, { config:expected, vmId:record.vmId, disk:path.win32.join(folder,'system.vdi'),
+    if (await runCustomerWindowsVerification(vmBoundaryScript, { config:expected, vmId:record.vmId, disk:path.win32.join(folder,'system.vdi'),
       image:path.win32.join(this.root,'installation.iso') }) !== 'bound') throw new Error('Local VM boundary changed');
     const state = fields.get('VMState');
     if (!state || !['poweroff','running','saved','paused','aborted','stuck','starting','stopping','saving','restoring'].includes(state))
