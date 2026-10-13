@@ -43,11 +43,7 @@ function command(program, args, timeout = 120000) {
     maxBuffer: 1024 * 1024,
   });
   if (result.error || result.status !== 0)
-    throw new Error(
-      program +
-        " failed: " +
-        (result.error?.message || result.stderr || result.stdout),
-    );
+    throw new Error(program + " failed (command-rejected)");
   return result.stdout.trim();
 }
 
@@ -55,6 +51,15 @@ async function digest(file, algorithm) {
   const hash = crypto.createHash(algorithm);
   for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
   return hash.digest(algorithm === "sha512" ? "base64" : "hex");
+}
+
+function validateNotaryOptions(options) {
+  if (Object.hasOwn(options, "notary-environment"))
+    throw new Error("Password-based notarization is unsupported; use --notary-profile");
+  if (!options["verify-only"] &&
+      (typeof options["notary-profile"] !== "string" ||
+       !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(options["notary-profile"])))
+    throw new Error("A valid --notary-profile is required");
 }
 
 async function packageCustomerMac(options) {
@@ -70,10 +75,7 @@ async function packageCustomerMac(options) {
   ];
   if (Object.keys(options).some((name) => !allowed.includes(name)))
     throw new Error("Unknown packaging option");
-  if (options["notary-environment"] !== undefined && options["notary-environment"] !== true)
-    throw new Error("--notary-environment must be a switch");
-  if (options["notary-profile"] && options["notary-environment"])
-    throw new Error("Choose one notarization credential source");
+  validateNotaryOptions(options);
   if (process.platform !== "darwin" || process.arch !== "arm64")
     throw new Error("Mac Apple silicon packaging required");
   for (const name of ["app", "version", "source"])
@@ -144,19 +146,7 @@ async function packageCustomerMac(options) {
   for (const name of ["output", "identity"])
     if (typeof options[name] !== "string" || !options[name])
       throw new Error("Required option: --" + name);
-  let notaryCredentials;
-  if (options["notary-environment"]) {
-    // Reuse the signer's existing environment, without creating a keychain
-    // credential profile or copying credentials into a release checkout.
-    for (const name of ["APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID"])
-      if (!process.env[name]?.trim()) throw new Error("Missing notarization setting: " + name);
-    notaryCredentials = ["--apple-id", process.env.APPLE_ID, "--password",
-      process.env.APPLE_APP_SPECIFIC_PASSWORD, "--team-id", process.env.APPLE_TEAM_ID];
-  } else {
-    if (typeof options["notary-profile"] !== "string" || !options["notary-profile"])
-      throw new Error("Required option: --notary-profile or --notary-environment");
-    notaryCredentials = ["--keychain-profile", options["notary-profile"]];
-  }
+  const notaryCredentials = ["--keychain-profile", options["notary-profile"]];
   if (!options.identity.startsWith("Developer ID Application:"))
     throw new Error("Developer ID signing identity required");
   const output = path.resolve(options.output);
@@ -300,6 +290,7 @@ function parseOptions(argv) {
       options[name] = value;
     }
   }
+  validateNotaryOptions(options);
   return options;
 }
 if (require.main === module) {

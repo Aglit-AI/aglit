@@ -470,12 +470,23 @@ node scripts/deploy/package-customer-mac.cjs \
 ```
 
 Use the actual reviewed app version and source, not these example values.
-When the configured signer already uses `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`
-and `APPLE_TEAM_ID` in its environment, use `--notary-environment` instead of
-`--notary-profile`. The two modes are mutually exclusive. This reuses the existing
-Apple credentials in memory; it creates no keychain profile and copies no secrets
-into the release checkout or artifacts. Never put credential values in CLI options
-or recorded evidence.
+Both the shared after-sign hook and customer DMG packaging require an existing
+Keychain notarization profile. Set only its public name in `APPLE_NOTARY_PROFILE`
+for the shared hook; pass that same name as `--notary-profile` for DMG packaging.
+Profile names use 1–128 letters, digits, dots, underscores or hyphens and start
+with a letter or digit. Password environment fallback and `--notary-environment`
+are rejected before packaging admission.
+
+An authorized operator can create a profile with native interactive prompts:
+
+```sh
+xcrun notarytool store-credentials <profile-name>
+```
+
+Enter the Apple account, app-specific password and team in that private terminal
+prompt. Never provide a password through command flags, environment variables,
+recordings or source. This source change does not create or inspect a profile.
+Notarization failures report bounded categories rather than raw tool exceptions.
 The packaging command automatically takes the existing shared heavy-build lease
 with a bounded one-minute admission wait. It verifies app signature, hardened
 runtime, Gatekeeper and stapled notarization; stages a private copy; signs and
