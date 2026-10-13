@@ -174,7 +174,7 @@ export class CustomerWindowsGuestRuntime {
   if(await this.run(guestOwnerAssertion,v.enrollment)!=='enrolled')throw new Error('Existing private native guest enrollment required');
  }
  async signInConfigured():Promise<boolean>{const v=await this.load();return !!v?.signInMode&&!v.pendingPassword;}
- async configureSignIn(choose:(vmId:string)=>Promise<CustomerWindowsGuestSignInChoice>,signal:AbortSignal):Promise<void>{
+ async configureSignIn(choose:(vmId:string,signal:AbortSignal)=>Promise<CustomerWindowsGuestSignInChoice>,signal:AbortSignal):Promise<void>{
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw new Error('Enrolled native guest required');
   if(v.signInMode&&!v.pendingPassword){await this.assertEnrolledVm(v.vmId);return;}
   // Recover only this native owner's saved transition, never a guessed account.
@@ -184,7 +184,7 @@ export class CustomerWindowsGuestRuntime {
   }else await this.assertEnrolledVm(v.vmId);
   let choice:CustomerWindowsGuestSignInChoice|undefined;
   try{
-   if(!v.pendingPassword){choice=await choose(v.vmId);if(signal.aborted)throw new Error('Guest sign-in cancelled');if(choice.mode==='password'){const value=choice.password.toString('utf8');if(!validGuestPassword(value)||!Buffer.from(value).equals(choice.password))throw new Error('Native guest password required');v.pendingPassword=value;await this.save(v);}}
+   if(!v.pendingPassword){choice=await choose(v.vmId,signal);if(signal.aborted)throw new Error('Guest sign-in cancelled');if(choice.mode==='password'){const value=choice.password.toString('utf8');if(!validGuestPassword(value)||!Buffer.from(value).equals(choice.password))throw new Error('Native guest password required');v.pendingPassword=value;await this.save(v);}}
    const mode=v.pendingPassword?'password':choice?.mode;
    if(mode!=='automatic'&&mode!=='password')throw new Error('Explicit native guest sign-in choice required');
    const record=newPasswordActive?{...v,password:v.pendingPassword!}:v;

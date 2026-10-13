@@ -5,6 +5,7 @@ import { isCustomerHostRuntime } from './customer-host-session';
 import { parseCustomerLocalDraft } from './customer-local-setup-storage';
 import { createCustomerWindowsAccounts } from './customer-windows-accounts';
 import { openCustomerDeviceConsole } from './customer-device-console';
+import { requestCustomerWindowsGuestPassword } from './customer-windows-secure-input';
 
 const actions = ['state', 'save', 'detect-accounts', 'prepare-windows', 'install-vm-engine',
   'open-windows-download', 'create-vm', 'open-vm-setup', 'enroll-windows-vm', 'activate-vm', 'stop-vm', 'open-devices'] as const;
@@ -42,6 +43,20 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   });
   setup = createCustomerWindowsSetup({
     profile: app.getPath('userData'), assertRuntime, protectedStorage: safeStorage, accounts,
+    chooseGuestSignIn: async (vmId, signal) => {
+      const window = assertWindow();
+      const result = await dialog.showMessageBox(window, { type: 'question', title: 'Open your mini computer',
+        message: 'How would you like to open your mini computer?',
+        detail: 'Open automatically signs in only inside this mini computer. Anyone with access to its window can use it. Its password stays protected in Windows. Use a password lets you choose a password for this mini computer instead. Your physical computer’s sign-in stays unchanged.',
+        buttons: ['Cancel', 'Open automatically', 'Use a password'], defaultId: 0, cancelId: 0, noLink: true });
+      assertWindow();
+      if (signal.aborted || result.response === 0) throw new Error('Mini computer sign-in cancelled');
+      if (result.response === 1) return { mode: 'automatic' };
+      if (result.response !== 2) throw new Error('Mini computer sign-in unavailable');
+      const password = await requestCustomerWindowsGuestPassword({ vmId, signal,
+        parentWindowHandle: window.getNativeWindowHandle(), assertLive: async () => { assertWindow(); } });
+      return { mode: 'password', password };
+    },
     prepareGuest: async (connection, signal) => {
       const draft = await choices.read();
       assertWindow();
@@ -50,10 +65,12 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       await setup.assertEnrolledVm(vmId);
       const references = await accounts.importSelected(draft.providers, vmId, signal);
       await connection.copyProviderAccounts(references, reference => accounts.credential(reference), signal);
-      if (draft.primaryProvider !== 'claude') {
+      {
         const selected = references.find(reference => reference.provider === draft.primaryProvider);
         if (!selected) throw new Error('Selected AI account unavailable');
-        await connection.configureModelWorker({ provider: draft.primaryProvider, accountId: selected.accountId, model: draft.model }, signal);
+        const browserAccount = references.find(reference => reference.provider === 'codex');
+        await connection.configureModelWorker({ provider: draft.primaryProvider, accountId: selected.accountId, model: draft.model,
+          ...(browserAccount ? { browserAccountId: browserAccount.accountId } : {}) }, signal);
       }
     },
     configureGuest: async (connection, signal) => {

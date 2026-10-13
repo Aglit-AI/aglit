@@ -18,7 +18,7 @@ export interface CustomerWindowsSetupDependencies {
   profile: string;
   protectedStorage:CustomerWindowsProtectedStorage;
   /** Actual native human choice; cancel rejects. No renderer password input. */
-  chooseGuestSignIn(vmId:string):Promise<CustomerWindowsGuestSignInChoice>;
+  chooseGuestSignIn(vmId:string,signal:AbortSignal):Promise<CustomerWindowsGuestSignInChoice>;
   prepareGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<void>;
   configureGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<{agentId?:string}>;
   accounts?:ReturnType<typeof createCustomerWindowsAccounts>;

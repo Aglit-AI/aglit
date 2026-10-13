@@ -7741,7 +7741,13 @@ async function initializeServices() {
           geminiWorkerPath: path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'electron', 'customer-gemini-worker.js') });
         if (models) {
           Object.assign(process.env, models.environment);
-          app.once('will-quit', () => { void models.close(); });
+          const { registerCustomerWindowsNativeBrowserResolver } = await import('../api/src/services/core/browser/customer-native-browser-client');
+          let unregister: () => void;
+          try {
+            unregister = registerCustomerWindowsNativeBrowserResolver({
+              assertGuestSession: models.assertBrowserGuestSession, resolveBrowserClient: models.resolveBrowserClient });
+          } catch (error) { await models.close(); throw error; }
+          app.once('will-quit', () => { unregister(); void models.close(); });
         }
       }
 
