@@ -4,9 +4,10 @@ import { createCustomerWindowsSetupStorage } from './customer-windows-setup-stor
 import { isCustomerHostRuntime } from './customer-host-session';
 import { parseCustomerLocalDraft } from './customer-local-setup-storage';
 import { createCustomerWindowsAccounts } from './customer-windows-accounts';
+import { openCustomerDeviceConsole } from './customer-device-console';
 
 const actions = ['state', 'save', 'detect-accounts', 'prepare-windows', 'install-vm-engine',
-  'open-windows-download', 'create-vm', 'open-vm-setup', 'enroll-windows-vm', 'activate-vm', 'stop-vm'] as const;
+  'open-windows-download', 'create-vm', 'open-vm-setup', 'enroll-windows-vm', 'activate-vm', 'stop-vm', 'open-devices'] as const;
 
 /** OS-owned Windows setup, exposed only to the app's fixed first-party main frame. */
 export function mountCustomerWindowsFirstPartySetup(deps: {
@@ -122,6 +123,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     }
     if (fields.action === 'save') return choices.save(fields.input);
     if (fields.action === 'detect-accounts') { detectedAccounts = await setup.detectAccounts(); assertWindow(); return { success: true }; }
+    if (fields.action === 'open-devices') return openCustomerDeviceConsole(assertWindow);
     if (fields.action === 'prepare-windows') return setup.prepareWindows();
     if (fields.action === 'install-vm-engine') return setup.installEngine();
     if (fields.action === 'open-windows-download') return setup.openWindowsDownload();

@@ -18,6 +18,7 @@ import { installCustomerGuestLocalOwner } from './customer-guest-local-owner';
 import { bootstrapCustomerGuestNative } from './customer-guest-native-bootstrap';
 import { inspectCustomerHostPlatform } from './customer-host-platform';
 import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
+import { openCustomerDeviceConsole } from './customer-device-console';
 
 // Internal first-party IPC contract. The read-only task inspection preload does
 // not expose this channel. No principals, file paths or launch commands are inputs.
@@ -155,18 +156,7 @@ export function mountCustomerSetup(deps: {
       } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); }
     }
     if (fields.action === 'open-devices') {
-      await assertOwner();
-      const devices = new BrowserWindow({ title: 'Aglit AI — My devices', width: 1100, height: 800,
-        webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } });
-      const consoleOrigin = 'https://console.aglit.ai';
-      devices.webContents.on('will-navigate', (navigation, target) => {
-        try { if (new URL(target).origin !== consoleOrigin) navigation.preventDefault(); }
-        catch { navigation.preventDefault(); }
-      });
-      devices.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-      try { await devices.loadURL(consoleOrigin + '/'); devices.show(); }
-      catch { devices.destroy(); throw new Error('My devices unavailable'); }
-      return { success: true };
+      return openCustomerDeviceConsole(assertOwner);
     }
     if (fields.action === 'create-vm') {
       if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')

@@ -30,6 +30,14 @@ reports the source9e app submission as In Progress (`ef27444e-d04f-4b95-ab81-a24
 and the earlier sourced9 submission as In Progress (`ccc5357e-74b1-43a2-af8d-a28ae367a113`).
 These pending submissions are preserved. There is no successful E2E recording.
 
+Builder headroom was recovered only from this task's obsolete private source2ac
+and sourcec2 app outputs, after exact provenance, Git recovery and native open-file
+checks were repeated before removal. Pending source9e/sourced9 app packages and
+source692/2d92 rollback archives remain. Observed free bytes rose from 8,520,982,528
+to 13,838,102,528; this is the measured delta, not an estimate from directory size.
+The private cleanup ledger is `/private/tmp/aglit-obsolete-customer-app-outputs-20261013.json`
+on Agle. No worktree, source, user profile or active package was removed.
+
 Bounded in-memory TypeScript/TSX syntax checks passed for the changed installer
 entrypoints, setup UI and download worker/client/page. Full latest-source compilation,
 signed artifact admission, fresh VM bootstrap, OAuth reuse and real browser execution

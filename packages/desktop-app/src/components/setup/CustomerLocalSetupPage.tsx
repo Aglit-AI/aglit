@@ -235,7 +235,7 @@ export function CustomerLocalSetupPage() {
         </fieldset>
         {state && !editable && !busy && <p className="text-xs text-neutral-600">Stop setup before changing your AI accounts.</p>}
       </section>
-      {state?.vm.configuration?.state === 'ready' && <section hidden={step !== 2} className="space-y-3 rounded-xl border border-neutral-200 bg-white p-5">
+      {(state?.vm.configuration?.state === 'ready' || state?.vm.configuration?.state === 'installed') && <section hidden={step !== 2} className="space-y-3 rounded-xl border border-neutral-200 bg-white p-5">
         <h2 className="text-lg font-semibold">Use Aglit from anywhere <span className="font-normal text-neutral-500">(optional)</span></h2>
         <p className="text-sm text-neutral-600">Sign in to see your other devices and set up Anywhere Access. You can keep using this mini computer without an Aglit account.</p>
         <button className={button} disabled={busy || !bridge} onClick={() => bridge && void run('Opening my devices…', () => bridge.openDevices())}>
