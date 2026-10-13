@@ -50,6 +50,31 @@ Remote screen media uses direct peer WebRTC with TURN fallback and signaling thr
 
 Push notifications are generic wakeups on every platform. The allowlisted outer envelope contains routing identifiers and the existing authorization audience, but no task names, messages, arguments, screenshots, proof URLs, or approval controls. The application loads details and actions through its verified channel. Relay-provided notification encryption keys are not trusted to authorize private push content.
 
+## Account and key restoration
+
+The authenticated public/native account must be available before account-scoped key lookup and device verification. The shared remote shell reads `/api/users/me` on employee/chat routes as well as the root route; public login publishes that principal before consumers run. A device bootstrap response cannot select the account.
+
+Refreshing endpoint keys clears only endpoint-session credentials. Public-login credentials remain owned by the public authority and survive device-session refresh. Explicit credential clearing/sign-out still removes them.
+
+A cookie session alone does not make a client ready. When local client keys are absent, the two-factor page uses the existing shared bootstrap coordinator to bind them. Otherwise it verifies and applies the restored bootstrap. Completion callbacks run only after verification and credential storage have finished; verification failure cannot acknowledge completion.
+
+```mermaid
+sequenceDiagram
+  participant UI as Shared web/mobile UI
+  participant Public as Public account authority
+  participant Client as Client security manager
+  participant Device as Device endpoint
+  UI->>Public: Read authenticated account
+  Public-->>UI: Account identity
+  UI->>Client: Publish account, load scoped client keys
+  Client->>Device: Restore or establish endpoint session
+  Device-->>Client: Account-bound signed bootstrap
+  Client->>Client: Verify identity, await native acknowledgement and key storage
+  Client->>Client: Replace endpoint credentials, preserve public login
+  Client-->>UI: Verified session ready
+  UI->>Device: Encrypted protected requests
+```
+
 ## Migration and verification
 
 This is a coordinated protocol change. Deploy compatible endpoint, relay, browser, and native builds together; old clients fail closed. Users must re-pair legacy sessions using the desktop fingerprint. Generic push previews and direct media are intentional behavior changes. This commit does not itself constitute a mobile store release or device rollout.

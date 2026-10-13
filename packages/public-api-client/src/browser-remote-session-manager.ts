@@ -346,7 +346,8 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
   const clearSessionState = (): void => {
     bindings.clearRemoteSessionToken();
     bindings.clearRemoteSessionId();
-    bindings.clearPublicChatAuthSessionId();
+    // Replacing the endpoint session must preserve the separate public login.
+    // Its authority is not supplied again by the signed device bootstrap.
   };
 
   const getReusableEncryptionKeyPair = async (
@@ -540,6 +541,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
     authenticateAndCommitBootstrap,
     clearCredentialState: async (): Promise<void> => {
       clearSessionState();
+      bindings.clearPublicChatAuthSessionId();
       clearDerivedKeyCache();
       await Promise.all([deleteSigningKey(), clearEncryptionKey()]);
     },
