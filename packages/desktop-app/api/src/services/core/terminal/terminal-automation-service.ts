@@ -136,6 +136,9 @@ export interface TerminalSession {
   nativePolicyGrant?: NativeIoPolicyGrant;
   nativeRegistryAdmission?: NativeRegistryTerminalAdmission;
   streamDeliveryFailures?: number;
+  /** Canonical policy intersected with a stricter backend operation request. */
+  enableNetworking?: boolean;
+  networkAccess?: 'proxy' | 'host' | 'none';
   /** True after the currently attached PTY has emitted its first non-empty chunk. */
   initialPtyOutputSeen?: boolean;
   containerSession?: ContainerSession;
@@ -1166,8 +1169,8 @@ export class TerminalService {
       options.allowedWriteDirectories = restrict(admission.settings.allowedWriteDirectories, options.allowedWriteDirectories);
       options.allowedCommands = restrict(admission.settings.allowedCommands, options.allowedCommands);
       options.executionMode = admission.settings.executionMode;
-      options.enableNetworking = admission.settings.enableNetworking;
-      options.networkAccess = admission.settings.networkAccess;
+      options.enableNetworking = options.enableNetworking === false ? false : admission.settings.enableNetworking;
+      options.networkAccess = admission.settings.networkAccess === 'none' || options.networkAccess === 'none' ? 'none' : admission.settings.networkAccess === 'proxy' || options.networkAccess === 'proxy' ? 'proxy' : admission.settings.networkAccess;
       options.profileId = admission.profileId;
     }
     const { executionMode: requestedExecutionMode, profileId } = options;
@@ -1420,6 +1423,8 @@ export class TerminalService {
         agentVersion: resolvedAgentVersion ?? null,
         profileId,
         nativeRegistryAdmission: options.nativeRegistryAdmission,
+        enableNetworking: options.enableNetworking,
+        networkAccess: options.networkAccess,
         createdAt: new Date(),
         lastActivity: new Date(),
         isActive: true,
@@ -1967,7 +1972,8 @@ export class TerminalService {
         !settings.allowedReadDirectories?.includes('*') || !settings.allowedWriteDirectories?.includes('*') ||
         !settings.allowedCommands?.includes('*') || !session.allowedReadDirectories?.includes('*') ||
         !session.allowedWriteDirectories?.includes('*') || !session.allowedCommands?.includes('*') ||
-        settings.enableNetworking === false || settings.networkAccess === 'none' || settings.networkAccess === 'proxy') return undefined;
+        settings.enableNetworking === false || settings.networkAccess === 'none' || settings.networkAccess === 'proxy' ||
+        session.enableNetworking === false || session.networkAccess === 'none' || session.networkAccess === 'proxy') return undefined;
     return issueNativeUnrestrictedProfileGrant(settings);
   }
 
@@ -2020,7 +2026,8 @@ export class TerminalService {
     const admission = this.getRegistryAdmission(session.nativeRegistryAdmission, session.agentId, session.sessionId);
     if (!admission) throw new Error('Native network policy requires current registry admission');
     if (admission.settings.networkAccess === 'proxy') throw new Error('Proxy-only networking requires the managed container boundary');
-    return admission.settings.enableNetworking !== false && admission.settings.networkAccess !== 'none';
+    return admission.settings.enableNetworking !== false && admission.settings.networkAccess !== 'none' &&
+      session.enableNetworking !== false && session.networkAccess !== 'none';
   }
 
   private nativeWritableRoots(directories: string[] | undefined): string[] {
