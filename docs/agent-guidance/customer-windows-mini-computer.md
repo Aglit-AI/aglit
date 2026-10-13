@@ -276,3 +276,42 @@ actual extension-store permissions, and a browser showing Manage. Bundled CLI or
 Chrome installation alone does not establish the native app/plugin/MCP transport.
 Windows vendor application acquisition, package trust verification and native
 plugin/extension admission still need implementation and actual guest proof.
+
+Retry now uses a fixed VM-bound DPAPI account index, so each provider keeps its
+original native account reference. Existing guest accounts are reused only when
+their exact SID/VM/provider/account receipt and current hash still match; tokens
+rotated by the guest worker are preserved instead of replaced by a stale host
+copy. Software copy reserves an exact source/version/manifest receipt, verifies
+all existing files, and fills only missing approved files. Foreign/modified
+payloads block retry. Every model constructor/startup stage is enclosed in an
+owned-resource cleanup scope.
+
+The guest model worker additionally returns held `assertBrowserGuestSession`
+and `resolveBrowserClient` capabilities. Native main registers them before API
+startup with the core browser resolver; no environment/JSON registration grants
+browser authority. The selection can contain a separately approved Codex browser
+account, verified against its genuine private copy receipt. Aura identity/site
+requests use that account and authenticated SDK sessions; the bridge keeps exact
+bound session/affinity headers and a private delegation token inside the guest.
+Actual vendor permission rejection is preserved.
+
+Windows native app bootstrap opens only the officially documented Store product
+`9PLM9XGG6VKS` when its OS-registered OpenAI package is missing. It uses the logged-in
+guest's Limited InteractiveToken desktop, then blocks completion until the real
+`OpenAI.Codex` package reports `SignatureKind=Store`. Retry launches that genuine
+package's actual registered app entry. Store installation, app account setup,
+plugin/extension expansion and permissions still require real guest interaction;
+they are not inferred from opening Store or from the Chrome/CLI receipt.
+
+Exact Codex 0.159.2 Windows x64 package ownership was inspected on the trusted
+builder from official registry artifacts, verifying both SHA-512 integrities.
+The launcher SHA-256 matches the reviewed resolver and the alias is
+`npm:@openai/codex@0.159.2-win32-x64`; the native binary is
+`vendor/x86_64-pc-windows-msvc/bin/codex.exe`. The isolated launcher produced
+`codex-cli 0.159.2` without inference/account access. PowerShell's process object
+did not provide an exit-code value; final packaged native preflight still needs
+normal captured exit status. Temporary public package files were removed.
+
+Private registered helper access also confirmed original Joe's physical model
+and C: storage: MacBookPro16,1, 164,230,959,104 bytes free out of 349,285,904,384.
+No host mutation occurred. Its existing Hyper-V guest stays in place.

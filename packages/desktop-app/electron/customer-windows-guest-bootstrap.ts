@@ -42,6 +42,35 @@ if(!(Test-Path -LiteralPath $chrome)){
 }
 $sig=Get-AuthenticodeSignature -LiteralPath $chrome
 if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Google LLC(,|$)'){throw 'Verified guest Chrome required'}
+# Official Store application is a separate prerequisite from the bundled CLI.
+# Attest the OS-registered Store package; an app-name claim/file is insufficient.
+$vendor=@(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContinue)
+if($vendor.Count -ne 1 -or $vendor[0].SignatureKind -ne 'Store'){
+ $taskName='Aglit Browser Setup '+$r.owner.installationId
+ $storeUri='ms-windows-store://pdp/?ProductId=9PLM9XGG6VKS'
+ $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+ if($task){if($task.Principal.UserId -ne $sid.Value -or $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $env:SystemRoot 'explorer.exe') -or $task.Actions[0].Arguments -ne $storeUri){throw 'Existing Store onboarding preserved'}}else{
+  $action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'explorer.exe') -Argument $storeUri
+  $principal=New-ScheduledTaskPrincipal -UserId $sid.Value -LogonType Interactive -RunLevel Limited
+  Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal|Out-Null
+ }
+ Start-ScheduledTask -TaskName $taskName
+ throw 'Install the official OpenAI app in this mini computer, then retry setup'
+}
+$vendorPackage=$vendor[0]
+if($vendorPackage.Name -ne 'OpenAI.Codex' -or !$vendorPackage.PackageFamilyName -or !$vendorPackage.InstallLocation){throw 'Actual OpenAI Store package required'}
+$vendorManifest=Get-AppxPackageManifest -Package $vendorPackage
+$vendorApps=@($vendorManifest.Package.Applications.Application)
+if(!$vendorApps.Count -or $vendorApps[0].Id -notmatch '^[A-Za-z0-9._-]{1,128}$'){throw 'Actual OpenAI application entry required'}
+$vendorTaskName='Aglit Browser App '+$r.owner.installationId
+$vendorTarget='shell:AppsFolder\'+$vendorPackage.PackageFamilyName+'!'+$vendorApps[0].Id
+$vendorTask=Get-ScheduledTask -TaskName $vendorTaskName -ErrorAction SilentlyContinue
+if($vendorTask){if($vendorTask.Principal.UserId -ne $sid.Value -or $vendorTask.Principal.LogonType -ne 'Interactive' -or $vendorTask.Principal.RunLevel -ne 'Limited' -or @($vendorTask.Actions).Count -ne 1 -or $vendorTask.Actions[0].Execute -ne (Join-Path $env:SystemRoot 'explorer.exe') -or $vendorTask.Actions[0].Arguments -ne $vendorTarget){throw 'Existing native app task preserved'}}else{
+ $action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'explorer.exe') -Argument $vendorTarget
+ $principal=New-ScheduledTaskPrincipal -UserId $sid.Value -LogonType Interactive -RunLevel Limited
+ Register-ScheduledTask -TaskName $vendorTaskName -Action $action -Principal $principal|Out-Null
+}
+Start-ScheduledTask -TaskName $vendorTaskName
 # Only this exact new guest gets startup composition; no host policies or Screen Sharing.
 $launcher=Join-Path $parent 'start-local-guest.cmd'
 $lines=@('@echo off','set "AGLIT_LOCAL_GUEST=1"','set "AGLIT_USER_DATA_PATH='+$profile+'"','set "AGLIT_ELECTRON_USER_DATA_PATH='+$profile+'"','set "AGLIT_SDK_IPC_DIR='+$profile+'\ipc"','set "AGLIT_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"','set "AGLIT_API_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"','start "" "'+$exe+'"')
@@ -70,7 +99,7 @@ if($existing.Count -eq 0){
  }
  Start-ScheduledTask -TaskName $taskName
 }
-[pscustomobject]@{state='installed';sourceCommit=$entry.sourceCommit;version=$entry.version;chromeVersion=(Get-Item -LiteralPath $chrome).VersionInfo.ProductVersion;chromeInstalledByBootstrap=$chromeInstalled;nativeRuntimeHandoff='unverified'}|ConvertTo-Json -Compress
+[pscustomobject]@{state='installed';sourceCommit=$entry.sourceCommit;version=$entry.version;chromeVersion=(Get-Item -LiteralPath $chrome).VersionInfo.ProductVersion;chromeInstalledByBootstrap=$chromeInstalled;vendorAppVersion=$vendorPackage.Version.ToString();vendorAppSignatureKind='Store';nativeRuntimeHandoff='unverified'}|ConvertTo-Json -Compress
 `;
 
 export const customerWindowsProviderCopy=String.raw`
@@ -120,7 +149,7 @@ try{
   $prior=Get-Content -LiteralPath $receiptPath -Raw|ConvertFrom-Json
   if((($prior.PSObject.Properties.Name|Sort-Object)-join ',') -ne 'accountId,guestSid,installationId,kind,provider,sha256,vmId' -or $prior.kind -ne 'customer-windows-provider-copy-v1' -or $prior.accountId -ne $r.accountId){throw 'Existing provider receipt preserved'}
   $st=Get-Item -LiteralPath $file -Force
-  if(($st.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $prior.installationId -ne $owner.installationId -or $prior.vmId -ne $owner.vmId -or $prior.guestSid -ne $sid.Value -or $prior.provider -ne $r.provider -or $prior.sha256 -ne $digest -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $digest){throw 'Existing provider account preserved'}
+  if(($st.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $prior.installationId -ne $owner.installationId -or $prior.vmId -ne $owner.vmId -or $prior.guestSid -ne $sid.Value -or $prior.provider -ne $r.provider -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $prior.sha256){throw 'Existing provider account preserved'}
  }else{
   New-Item -ItemType File -Path $file|Out-Null;Private $file $false;[IO.File]::WriteAllBytes($file,$bytes)
   $receipt=[pscustomobject]@{kind='customer-windows-provider-copy-v1';installationId=$owner.installationId;vmId=$owner.vmId;guestSid=$sid.Value;provider=$r.provider;accountId=$r.accountId;sha256=$digest}
@@ -128,4 +157,54 @@ try{
  }
  [pscustomobject]@{provider=$r.provider;accountId=$r.accountId;state='copied'}|ConvertTo-Json -Compress
 }finally{[Array]::Clear($bytes,0,$bytes.Length)}
+`;
+
+/** Resume only this exact guest's reserved source/hash software copy. */
+export const customerWindowsApplicationCopyPlan=String.raw`
+$ErrorActionPreference='Stop'
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+if((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.owner.guestHardwareId -or $sid.Value -ne $r.owner.guestSid){throw 'Original guest required'}
+$profile=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\profile'
+$application=Join-Path (Split-Path -Parent $profile) 'application'
+$recordFile=Join-Path $profile 'application-copy.json'
+$record=[pscustomobject]@{kind='customer-windows-application-copy-v1';installationId=$r.owner.installationId;vmId=$r.owner.vmId;guestSid=$sid.Value;sourceCommit=$r.sourceCommit;version=$r.version;manifestSha256=$r.manifestSha256}
+$json=$record|ConvertTo-Json -Compress
+if(Test-Path -LiteralPath $recordFile){
+ $st=Get-Item -LiteralPath $recordFile -Force;$acl=Get-Acl -LiteralPath $recordFile
+ if(($st.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $st.Length -gt 4096 -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or !$acl.AreAccessRulesProtected -or (Get-Content -LiteralPath $recordFile -Raw).Trim() -ne $json){throw 'Existing software copy preserved'}
+ foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Existing software copy preserved'}}
+}else{
+ if(@(Get-ChildItem -LiteralPath $application -Force).Count){throw 'Foreign existing software preserved'}
+ New-Item -ItemType File -Path $recordFile|Out-Null;$acl=New-Object Security.AccessControl.FileSecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
+ foreach($who in @($sid,(New-Object Security.Principal.SecurityIdentifier('S-1-5-18')))){$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who,'FullControl','Allow')))}
+ Set-Acl -LiteralPath $recordFile -AclObject $acl;[IO.File]::WriteAllText($recordFile,$json,[Text.UTF8Encoding]::new($false))
+}
+$expected=New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
+foreach($item in @($r.files)){
+ if($item.name -match '^([A-Za-z]:|\\|/)' -or $item.name -match '(^|[/\\])\.\.([/\\]|$)' -or $item.sha256 -notmatch '^[a-f0-9]{64}$' -or $expected.ContainsKey($item.name)){throw 'Closed software manifest required'}
+ $expected.Add($item.name,$item.sha256)
+}
+function InspectTree($directory){
+ foreach($st in Get-ChildItem -LiteralPath $directory -Force){
+  if($st.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Foreign software path preserved'}
+  if($st.PSIsContainer){InspectTree $st.FullName}else{
+   $name=$st.FullName.Substring($application.Length+1)
+   if(!$expected.ContainsKey($name) -or (Get-FileHash -LiteralPath $st.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected[$name]){throw 'Modified software preserved'}
+  }
+ }
+}
+InspectTree $application
+$fresh=@(Get-ChildItem -LiteralPath $application -Force).Count -eq 0
+$missing=@()
+if(!$fresh){
+ foreach($name in $expected.Keys){
+  $file=Join-Path $application $name
+  if(Test-Path -LiteralPath $file){continue}
+  $relative=Split-Path -Parent $name;$current=$application
+  if($relative){foreach($part in $relative.Split('\')){if(!$part -or $part -in @('.','..')){throw 'Software directory scope changed'};$current=Join-Path $current $part;if(!(Test-Path -LiteralPath $current)){New-Item -ItemType Directory -Path $current|Out-Null};$st=Get-Item -LiteralPath $current -Force;if(!$st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Foreign software directory preserved'}}}
+  $missing+=$name
+ }
+}
+[pscustomobject]@{fresh=$fresh;missing=$missing}|ConvertTo-Json -Compress -Depth 3
 `;

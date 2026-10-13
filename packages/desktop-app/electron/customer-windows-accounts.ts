@@ -85,7 +85,23 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
       await runCustomerWindowsVerification(accountFileScript,{directory:parent,file:target})!=='owned')throw new Error('Provider account unavailable');
     return target;
   };
-  return {
+  type AccountIndex={kind:'customer-windows-account-index-v1';sid:string;hostBinding:string;vmId:string;accounts:Partial<Record<Provider,string>>};
+  const readIndex=async(vmId:string):Promise<AccountIndex>=>{
+    const owner=await live();const target=path.win32.join(directory,'index-'+vmId+'.dpapi');
+    const empty:AccountIndex={kind:'customer-windows-account-index-v1',...owner,vmId,accounts:{}};
+    let st:fs.Stats;try{st=await fs.promises.lstat(target);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return empty;throw error;}
+    if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>32768||(await fs.promises.realpath(target)).toLowerCase()!==target.toLowerCase())throw new Error('Private fixed account index required');
+    const fd=await fs.promises.open(target,'r');let bytes:Buffer|undefined;
+    try{const before=await fd.stat();if(before.ino!==st.ino||before.dev!==st.dev||before.size!==st.size)throw Error();bytes=Buffer.alloc(before.size);let offset=0;while(offset<bytes.length){const read=await fd.read(bytes,offset,bytes.length-offset,offset);if(!read.bytesRead)throw Error();offset+=read.bytesRead;}const after=await fd.stat();const current=await fs.promises.lstat(target);if(after.size!==before.size||after.mtimeMs!==before.mtimeMs||after.ctimeMs!==before.ctimeMs||current.ino!==before.ino||current.dev!==before.dev)throw Error();
+     const value=JSON.parse(deps.protectedStorage.decryptString(bytes));if(!value||Object.keys(value).sort().join(',')!=='accounts,hostBinding,kind,sid,vmId'||value.kind!==empty.kind||value.sid!==owner.sid||value.hostBinding!==owner.hostBinding||value.vmId!==vmId||!value.accounts||typeof value.accounts!=='object'||Array.isArray(value.accounts)||Object.entries(value.accounts).some(([provider,id])=>!providers.includes(provider as Provider)||typeof id!=='string'||!uuid.test(id)))throw Error();return value;
+    }catch{throw new Error('Original native account index required');}finally{bytes?.fill(0);await fd.close();}
+  };
+  const writeIndex=async(index:AccountIndex)=>{
+    const owner=await live();await deps.assertEnrolledVm(index.vmId);if(index.sid!==owner.sid||index.hostBinding!==owner.hostBinding)throw new Error('Original native account index required');
+    const target=path.win32.join(directory,'index-'+index.vmId+'.dpapi');const temp=path.win32.join(directory,'index-'+randomUUID()+'.tmp');const bytes=deps.protectedStorage.encryptString(JSON.stringify(index));
+    try{await fs.promises.writeFile(temp,bytes,{flag:'wx'});await fs.promises.rename(temp,target);}finally{bytes.fill(0);const st=await fs.promises.lstat(temp).catch(()=>null);if(st?.isFile()&&!st.isSymbolicLink()&&st.nlink===1)await fs.promises.unlink(temp);}
+  };
+  const api={
     async detect(){
       await live();
       return Promise.all(providers.map(async provider=>{try{await file(provider);return{provider,status:'available' as const,source:'default-file' as const};}
@@ -97,9 +113,10 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
       await live();await deps.assertEnrolledVm(vmId);await deps.assertImportConsent(selected,vmId);
       if(signal?.aborted)throw new Error('Provider import cancelled');
       await ensureCustomerWindowsPrivateDirectory(directory);
-      const result:CustomerWindowsAccountReference[]=[];
+      const index=await readIndex(vmId);const result:CustomerWindowsAccountReference[]=[];
       for(const provider of selected){
         if(signal?.aborted)throw new Error('Provider import cancelled');
+        const existing=index.accounts[provider];if(existing){const reference={provider,accountId:existing,vmId};const verified=await api.credential(reference);verified.fill(0);result.push(reference);continue;}
         const target=await file(provider);const pathStat=await fs.promises.lstat(target);const handle=await fs.promises.open(target,'r');let input:Buffer|undefined;let normalized:Buffer|undefined;
         try{
           const before=await handle.stat();if(!before.isFile()||before.size>65536||before.nlink!==1||before.ino!==pathStat.ino||before.dev!==pathStat.dev)throw new Error('Provider account unavailable');
@@ -113,7 +130,7 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
           const accountId=randomUUID();
           const encrypted=deps.protectedStorage.encryptString(JSON.stringify({kind:'customer-windows-account-v1',...owner,provider,accountId,vmId,credential:normalized.toString('base64')}));
           try{await fs.promises.writeFile(path.win32.join(directory,accountId+'.dpapi'),encrypted,{flag:'wx'});}finally{encrypted.fill(0);}
-          result.push({provider,accountId,vmId});
+          index.accounts[provider]=accountId;await writeIndex(index);result.push({provider,accountId,vmId});
         }finally{input?.fill(0);normalized?.fill(0);await handle.close();}
       }
       return result;
@@ -136,5 +153,5 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
         original=Buffer.from(v.credential,'base64');await live();await deps.assertEnrolledVm(reference.vmId);return normalize(reference.provider,original);
       }finally{encrypted?.fill(0);original?.fill(0);await handle.close();}
     },
-  };
+  };return api;
 }
