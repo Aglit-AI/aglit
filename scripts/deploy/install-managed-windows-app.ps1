@@ -2673,6 +2673,24 @@ requires_openai_auth = false
         -Description 'action-tools resources'
     }
 
+    $incomingWebAuthnProxy = $null
+    foreach ($candidate in @(
+      (Join-Path $PayloadRoot 'webauthn-proxy'),
+      (Join-Path $PayloadRoot 'resources\webauthn-proxy')
+    )) {
+      if (Test-Path -LiteralPath $candidate) {
+        $incomingWebAuthnProxy = $candidate
+        break
+      }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($incomingWebAuthnProxy)) {
+      $targetWebAuthnProxy = Join-Path $appResourcesDir 'webauthn-proxy'
+      Move-ManagedDirectoryReplacingTarget `
+        -Source $incomingWebAuthnProxy `
+        -Destination $targetWebAuthnProxy `
+        -Description 'webauthn-proxy resources'
+    }
+
   }
 
   function Install-ManagedRootNodeModulesRepairPayload {

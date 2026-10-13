@@ -5601,6 +5601,20 @@ function syncManagedActionToolsResources(resourcesDir) {
   actionToolsArtifactCache.publish({ cacheRoot, key, source: actionToolsResourcesDir, log });
 }
 
+function syncManagedWebAuthnResources(resourcesDir) {
+  const source = path.join(DESKTOP_APP_DIR, 'resources', 'webauthn-proxy');
+  const target = path.join(resourcesDir, 'webauthn-proxy');
+  for (const file of ['manifest.json', 'background.js', 'native-host.cjs', 'popup.html', 'popup.js']) {
+    const sourceFile = path.join(source, file);
+    if (!fs.existsSync(sourceFile) || !fs.statSync(sourceFile).isFile()) {
+      throw new Error(`Managed FIDO2 proxy resource is missing: ${sourceFile}`);
+    }
+  }
+  fs.rmSync(target, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.cpSync(source, target, { recursive: true, dereference: true });
+}
+
 function prepareManagedPlatformBuildSources(platform) {
   const platformBuildRoot = path.join(MANAGED_FAST_PLATFORM_BUILD_ROOT, platform);
   const distElectronTarget = path.join(platformBuildRoot, 'dist-electron');
@@ -5838,6 +5852,7 @@ function patchManagedResourcesTree({ resourcesDir, mode = 'full', buildSources =
   const plainAppDir = path.join(resourcesDir, 'app');
   if (mode === 'unpacked-runtime-only') {
     syncManagedActionToolsResources(resourcesDir);
+    syncManagedWebAuthnResources(resourcesDir);
 
     if (fs.existsSync(path.join(plainAppDir, 'package.json'))) {
       const plainDistElectronDir = path.join(plainAppDir, 'dist-electron');
@@ -5878,6 +5893,7 @@ function patchManagedResourcesTree({ resourcesDir, mode = 'full', buildSources =
   }
 
   syncManagedActionToolsResources(resourcesDir);
+  syncManagedWebAuthnResources(resourcesDir);
 
   if (fs.existsSync(path.join(plainAppDir, 'package.json'))) {
     const plainDesktopElectronAppDist = path.join(plainAppDir, 'dist-electron', 'desktop-app');
@@ -6278,6 +6294,7 @@ async function prepareManagedMacFastPayload({
       preserveUnchanged: true,
     });
     syncManagedActionToolsResources(resourcesDir);
+    syncManagedWebAuthnResources(resourcesDir);
     success(
       `Prepared managed macOS runtime delta in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`
     );
@@ -7528,6 +7545,7 @@ async function prepareManagedWindowsFastPayload({
       preserveUnchanged: true,
     });
     syncManagedActionToolsResources(stageDir);
+    syncManagedWebAuthnResources(stageDir);
     if (seededRuntimeRoot && !fs.existsSync(seededRuntimeRoot)) {
       throw new Error(`Managed Windows seed runtime root is missing: ${seededRuntimeRoot}`);
     }
@@ -7849,6 +7867,7 @@ function prepareManagedLinuxFastPayload() {
   validateManagedLinuxUnpackedRootNodeModules(unpackedDir);
   syncManagedWorkspaceResources(resourcesDir);
   syncManagedActionToolsResources(resourcesDir);
+  syncManagedWebAuthnResources(resourcesDir);
   assertManagedLinuxPayloadHasNoNonLinuxNativeFiles(stageDir);
   createTarArchive({
     sourceDir: stageDir,

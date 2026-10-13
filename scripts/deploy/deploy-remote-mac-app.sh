@@ -1363,6 +1363,7 @@ else
     delta_entry_suffix="${delta_entry_suffix//[^A-Za-z0-9._-]/-}"
     bundled_workspace_delta_entry="__aglit_bundled_workspaces-${delta_entry_suffix}"
     bundled_action_tools_delta_entry="__aglit_action_tools-${delta_entry_suffix}"
+    bundled_webauthn_proxy_delta_entry="__aglit_webauthn_proxy-${delta_entry_suffix}"
     runtime_delta_stage_root="$(mktemp -d "${TMPDIR:-/tmp}/aglit-managed-runtime-delta.${delta_entry_suffix}.XXXXXX")"
     runtime_delta_tar_args=(-C "$source_runtime_root" "${runtime_delta_entries[@]}")
     bundled_workspace_resources="$SOURCE_APP/Contents/Resources/workspaces"
@@ -1374,6 +1375,11 @@ else
     if [[ -d "$bundled_action_tools_resources" ]]; then
       cp -R "$bundled_action_tools_resources" "$runtime_delta_stage_root/$bundled_action_tools_delta_entry"
       runtime_delta_tar_args+=(-C "$runtime_delta_stage_root" "$bundled_action_tools_delta_entry")
+    fi
+    bundled_webauthn_proxy_resources="$SOURCE_APP/Contents/Resources/webauthn-proxy"
+    if [[ -d "$bundled_webauthn_proxy_resources" ]]; then
+      cp -R "$bundled_webauthn_proxy_resources" "$runtime_delta_stage_root/$bundled_webauthn_proxy_delta_entry"
+      runtime_delta_tar_args+=(-C "$runtime_delta_stage_root" "$bundled_webauthn_proxy_delta_entry")
     fi
     (
       trap 'rm -rf "$runtime_delta_stage_root"' EXIT INT TERM
@@ -1434,6 +1440,11 @@ else
         if [ -n \"\$action_tools_delta_dir\" ]; then
           rm -rf \"\$target_resources/action-tools\"
           mv \"\$action_tools_delta_dir\" \"\$target_resources/action-tools\"
+        fi
+        webauthn_proxy_delta_dir=\$(find \"\$incoming_dir\" -maxdepth 1 -type d -name '__aglit_webauthn_proxy*' -print -quit)
+        if [ -n \"\$webauthn_proxy_delta_dir\" ]; then
+          rm -rf \"\$target_resources/webauthn-proxy\"
+          mv \"\$webauthn_proxy_delta_dir\" \"\$target_resources/webauthn-proxy\"
         fi
         rmdir \"\$incoming_dir\" || true
         "
@@ -3085,6 +3096,7 @@ def build_http_payload():
     for source_name, wire_prefix in (
         ('workspaces', '__aglit_bundled_workspaces'),
         ('action-tools', '__aglit_action_tools'),
+        ('webauthn-proxy', '__aglit_webauthn_proxy'),
     ):
         if not os.path.isdir(os.path.join(resources_root, source_name)):
             continue
@@ -4255,6 +4267,16 @@ done
 if [ -n "$action_tools_delta_dir" ]; then
   rm -rf "$target_resources_dir/action-tools"
   mv "$action_tools_delta_dir" "$target_resources_dir/action-tools"
+fi
+webauthn_proxy_delta_dir=""
+for candidate_dir in "$temp_unpack_root"/__aglit_webauthn_proxy*; do
+  [ -d "$candidate_dir" ] || continue
+  webauthn_proxy_delta_dir="$candidate_dir"
+  break
+done
+if [ -n "$webauthn_proxy_delta_dir" ]; then
+  rm -rf "$target_resources_dir/webauthn-proxy"
+  mv "$webauthn_proxy_delta_dir" "$target_resources_dir/webauthn-proxy"
 fi
 if [ -d "$plain_runtime_parent" ]; then
   rm -rf "$plain_runtime_parent/dist-electron"
@@ -8259,6 +8281,7 @@ def build_http_payload():
     for source_name, wire_prefix in (
         ('workspaces', '__aglit_bundled_workspaces'),
         ('action-tools', '__aglit_action_tools'),
+        ('webauthn-proxy', '__aglit_webauthn_proxy'),
     ):
         if not os.path.isdir(os.path.join(resources_root, source_name)):
             continue
@@ -9427,6 +9450,16 @@ done
 if [ -n "$action_tools_delta_dir" ]; then
   rm -rf "$target_resources_dir/action-tools"
   mv "$action_tools_delta_dir" "$target_resources_dir/action-tools"
+fi
+webauthn_proxy_delta_dir=""
+for candidate_dir in "$temp_unpack_root"/__aglit_webauthn_proxy*; do
+  [ -d "$candidate_dir" ] || continue
+  webauthn_proxy_delta_dir="$candidate_dir"
+  break
+done
+if [ -n "$webauthn_proxy_delta_dir" ]; then
+  rm -rf "$target_resources_dir/webauthn-proxy"
+  mv "$webauthn_proxy_delta_dir" "$target_resources_dir/webauthn-proxy"
 fi
 if [ -d "$plain_runtime_parent" ]; then
   rm -rf "$plain_runtime_parent/dist-electron"
