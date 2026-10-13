@@ -154,7 +154,7 @@ class AssetStore:
         # Only this dedicated directory; includes files orphaned by interrupted writes.
         with self.lock:
             for file in self.root.iterdir():
-                if file.is_symlink():
+                if file.is_symlink() or not file.exists():
                     continue
                 if file.name.endswith('.asset'):
                     name = file.name[:-6]
