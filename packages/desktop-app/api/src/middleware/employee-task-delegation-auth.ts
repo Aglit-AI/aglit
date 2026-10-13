@@ -9,9 +9,14 @@ import {
   parseEmployeeCapacityRequest,
   parseEmployeeTaskDiscoveryRequest,
   parseEmployeeTaskContinuationRequest,
-  decodeEmployeeFileTransferManifestHeader,
+  parseEmployeeFileTransferManifest,
   resolveEmployeeDelegationAssignments,
 } from '@aglit-ai/types/employee-task-delegation';
+import {
+  managedDeviceEncryptedByteCount,
+  openManagedDeviceEnvelope,
+  parseManagedDeviceEnvelope,
+} from '@aglit-ai/crypto/managed-device-request';
 const { verifyThirdPartyDeviceRequest } =
   require('../../../../public-api/src/worker/third-party-api/device-signature-auth') as {
     verifyThirdPartyDeviceRequest: (input: Record<string, unknown>) => Promise<any>;
@@ -44,14 +49,15 @@ export async function authenticateEmployeeTaskDelegation(
   if (
     !req.headers['x-aglit-device-id'] &&
     !req.headers['x-aglit-employee-file-manifest'] &&
-    !req.body?.delegation
+    !req.body?.delegation &&
+    req.body?.kind !== 'aglit-device-e2ee'
   )
     return false;
   const routePath = req.originalUrl || req.url;
   const file = req.method === 'PUT';
   const route = (
     file
-      ? /^\/remote-access\/api\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/
+      ? /^\/remote-access\/api\/session-assets\/([^/]+)\/([^/]+)\/(e2ee\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/
       : /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/
   ).exec(routePath);
   const deny = (status: number, error: string) => {
@@ -61,11 +67,63 @@ export async function authenticateEmployeeTaskDelegation(
   if (!route || (!file && req.method !== 'POST'))
     return deny(403, 'Employee operation scope denied');
   try {
-    const decoded = file
-      ? decodeEmployeeFileTransferManifestHeader(
-          String(req.headers['x-aglit-employee-file-manifest'] ?? '')
-        )
-      : null;
+    // Verify the sender using only installed team keys before opening any private payload.
+    const manifestHeader = String(req.headers['x-aglit-employee-file-manifest'] ?? '');
+    if (file && (!manifestHeader || manifestHeader.length > 32768 || !/^[A-Za-z0-9_-]+$/.test(manifestHeader)))
+      return deny(400, 'Invalid sealed employee manifest');
+    const rawBody = file
+      ? new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(manifestHeader, 'base64url'))
+      : JSON.stringify(req.body);
+    if (file && Buffer.from(rawBody).toString('base64url') !== manifestHeader)
+      return deny(400, 'Invalid sealed employee manifest');
+    const envelope = parseManagedDeviceEnvelope(file ? JSON.parse(rawBody) : req.body);
+    if (JSON.stringify(envelope) !== rawBody || envelope.method !== req.method || envelope.path !== routePath || envelope.agentId !== route[1])
+      return deny(403, 'Sealed employee route mismatch');
+    const storage = container.resolve(FileStorageManager);
+    const configuredTeam = await resolveWorkspaceScope(storage, {});
+    if (!configuredTeam.workspaceId) return deny(403, 'Employee team is not configured');
+    const assignments = await getManagedWorkspaceDeviceAssignments(
+      storage, configuredTeam.workspaceId, envelope.sourceDeviceId
+    );
+    const trustedPublicKeys = employeeTeamPublicKeys(assignments);
+    const headers = new Headers();
+    for (const [key, value] of Object.entries(req.headers))
+      if (typeof value === 'string') headers.set(key, value);
+    const signed = await verifyThirdPartyDeviceRequest({
+      request: new globalThis.Request(new URL(routePath, 'https://employee.invalid'), {
+        method: req.method, headers,
+      }),
+      expectedPath: routePath,
+      bodySha256: hash(rawBody),
+      expectedSignatureVersion: file ? 'asset-v1' : 'v1',
+      trustedPublicKeys,
+      env: {},
+    });
+    if (!signed.ok) return deny(signed.status, signed.code);
+    if (signed.deviceId !== envelope.sourceDeviceId)
+      return deny(403, 'Employee signing source mismatch');
+    const targetKey = trustedPublicKeys.get(envelope.targetDeviceId);
+    if (!targetKey) return deny(403, 'Employee destination key is not enrolled');
+    const privateKey = await fs.readFile(path.join(storage.userDataPath, 'app-rsa-key.pem'), 'utf8');
+    const localDer = createPublicKey(privateKey).export({ format: 'der', type: 'spki' });
+    const targetDer = createPublicKey(targetKey).export({ format: 'der', type: 'spki' });
+    if (!localDer.equals(targetDer)) return deny(403, 'Employee destination identity mismatch');
+    const opened = openManagedDeviceEnvelope(envelope, privateKey, { method: req.method, path: routePath });
+    // From this point even authorization failures and continuation replies contain only ciphertext.
+    const json = res.json.bind(res);
+    res.json = ((value: unknown) => {
+      try {
+        const encrypted = opened.response(value, res.statusCode);
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Aglit-Encrypted', '1');
+        return json(encrypted);
+      } catch {
+        res.destroy();
+        return res;
+      }
+    }) as typeof res.json;
+    req.body = opened.payload;
+    const manifest = file ? parseEmployeeFileTransferManifest(opened.payload) : null;
     const continuation =
       !file && req.body?.method === 'employee/continuation'
         ? parseEmployeeTaskContinuationRequest(req.body)
@@ -84,10 +142,8 @@ export async function authenticateEmployeeTaskDelegation(
       continuation?.continuation ??
       discovery?.delegation ??
       capacity?.delegation ??
-      decoded?.manifest.delegation ??
+      manifest?.delegation ??
       parsed!.delegation;
-    const manifest = decoded?.manifest;
-    const rawBody = decoded?.rawJson ?? JSON.stringify(req.body);
     const args = parsed?.params.arguments;
     if (args) {
       // These two values are signed employee-handoff metadata consumed by TaskTool at runtime.
@@ -99,46 +155,11 @@ export async function authenticateEmployeeTaskDelegation(
       if (!validateGeneratedToolInput('p1_task', canonicalTaskArgs).ok)
         return deny(400, 'Invalid canonical task input');
     }
-    const storage = container.resolve(FileStorageManager);
-    // The installed, owner-controlled workspace is the device's trusted team roster.
-    // Authenticate the caller's signature directly, regardless of its transport.
-    const configuredTeam = await resolveWorkspaceScope(storage, {});
-    if (!configuredTeam.workspaceId) return deny(403, 'Employee team is not configured');
-    const assignments = await getManagedWorkspaceDeviceAssignments(
-      storage,
-      configuredTeam.workspaceId,
-      authScope.sourceDeviceId
-    );
-    const trustedPublicKeys = employeeTeamPublicKeys(assignments);
-    const headers = new Headers();
-    for (const [key, value] of Object.entries(req.headers))
-      if (typeof value === 'string') headers.set(key, value);
-    const signed = await verifyThirdPartyDeviceRequest({
-      request: new globalThis.Request(new URL(routePath, 'https://employee.invalid'), {
-        method: req.method,
-        headers,
-      }),
-      expectedPath: routePath,
-      bodySha256: hash(rawBody),
-      expectedSignatureVersion: file ? 'asset-v1' : 'v1',
-      trustedPublicKeys,
-      env: {},
-    });
-    if (!signed.ok) return deny(signed.status, signed.code);
     const reverse = manifest?.direction === 'to_manager';
+    const sourceId = reverse ? authScope.targetDeviceId : authScope.sourceDeviceId;
     const targetId = reverse ? authScope.sourceDeviceId : authScope.targetDeviceId;
-    if (signed.deviceId !== (reverse ? authScope.targetDeviceId : authScope.sourceDeviceId))
-      return deny(403, 'Employee signing source mismatch');
-    const targetKey = trustedPublicKeys.get(targetId);
-    if (!targetKey) return deny(403, 'Employee destination key is not enrolled');
-    const localDer = createPublicKey(
-      await fs.readFile(path.join(storage.userDataPath, 'app-rsa-key.pem'))
-    ).export({ format: 'der', type: 'spki' });
-    const targetDer = createPublicKey(targetKey).export({
-      format: 'der',
-      type: 'spki',
-    });
-    if (!localDer.equals(targetDer)) return deny(403, 'Employee destination identity mismatch');
+    if (envelope.sourceDeviceId !== sourceId || envelope.targetDeviceId !== targetId)
+      return deny(403, 'Employee sealed direction mismatch');
     const relationship = resolveEmployeeDelegationAssignments(authScope, assignments);
     // The verified key belongs to this registry-selected team. Resolve the destination
     // once; reporting lines and historical control-session metadata grant no access.
@@ -206,16 +227,15 @@ export async function authenticateEmployeeTaskDelegation(
       authenticated.add(req);
       return true;
     }
-    const scope = decoded?.manifest.delegation ?? parsed!.delegation;
+    const scope = manifest?.delegation ?? parsed!.delegation;
     if (manifest) {
       if (
         route[1] !== manifest.targetAgentId ||
         route[2] !== manifest.targetSessionId ||
-        route[3] !== manifest.assetPath ||
         req.headers['content-type']?.split(';')[0] !== 'application/octet-stream' ||
         req.headers['content-encoding'] ||
         (req.headers['content-length'] &&
-          req.headers['content-length'] !== String(manifest.byteCount))
+          req.headers['content-length'] !== String(managedDeviceEncryptedByteCount(manifest.byteCount)))
       )
         return deny(403, 'Employee file scope mismatch');
       await authorizeEmployeeFileTransfer(storage, manifest);
@@ -269,6 +289,8 @@ export async function authenticateEmployeeTaskDelegation(
       (req as EmployeeAuthenticatedRequest).employeeFileTransfer = {
         manifest,
         claimPath,
+        routeAssetPath: route[3],
+        bodyStream: opened.decryptStream(req, manifest.byteCount),
       };
     } else {
       // This is an audit location, not a second authorization database. Separate

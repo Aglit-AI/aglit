@@ -1100,7 +1100,7 @@ export async function registeredDeviceScopeMiddleware(
 export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityMode) {
   return async (req: RemoteAccessRequest, res: Response, next: NextFunction) => {
     if (await authenticateEmployeeTaskDelegation(req, res)) {
-      if (!res.headersSent) next();
+      if (!res.headersSent && !res.writableEnded && !res.destroyed) next();
       return;
     }
     const requestId = (req as any).requestId || Math.random().toString(36).substr(2, 9);

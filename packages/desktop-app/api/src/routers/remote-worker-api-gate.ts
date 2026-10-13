@@ -41,7 +41,7 @@ export function createRemoteWorkerApiGate(
     }
 
     if (verifyEmployee && await verifyEmployee(req, res)) {
-      if (!res.headersSent) next();
+      if (!res.headersSent && !res.writableEnded && !res.destroyed) next();
       return;
     }
     const verified = verifyRequest(req, res);
