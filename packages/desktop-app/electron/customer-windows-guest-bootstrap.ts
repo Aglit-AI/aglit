@@ -1,3 +1,4 @@
+import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
 /** Fixed guest-only programs. Inputs arrive through private guestcontrol stdin. */
 export const customerWindowsSharedAppBootstrap=String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
@@ -102,7 +103,7 @@ if($existing.Count -eq 0){
 [pscustomobject]@{state='installed';sourceCommit=$entry.sourceCommit;version=$entry.version;chromeVersion=(Get-Item -LiteralPath $chrome).VersionInfo.ProductVersion;chromeInstalledByBootstrap=$chromeInstalled;vendorAppVersion=$vendorPackage.Version.ToString();vendorAppSignatureKind='Store';nativeRuntimeHandoff='unverified'}|ConvertTo-Json -Compress
 `;
 
-export const customerWindowsProviderCopy=String.raw`
+export const customerWindowsProviderCopy=customerWindowsPrivateFilePrelude+String.raw`
 $ErrorActionPreference='Stop'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -125,10 +126,11 @@ try{
   }
   Set-Acl -LiteralPath $p -AclObject $acl
  }
- function VerifyPrivate($p,$directory,$maxLength){
+ function VerifyPrivate($p,$directory,$maxLength,$allowInherited=$false){
   $st=Get-Item -LiteralPath $p -Force;$acl=Get-Acl -LiteralPath $p
-  if($st.PSIsContainer -ne $directory -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint)-or (!$directory -and $st.Length -gt $maxLength) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or !$acl.AreAccessRulesProtected){throw 'Existing provider path preserved'}
+  if($st.PSIsContainer -ne $directory -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint)-or (!$directory -and $st.Length -gt $maxLength) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or (!$allowInherited -and !$acl.AreAccessRulesProtected)){throw 'Existing provider path preserved'}
   foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Existing provider path preserved'}}
+  if(!$directory){[AglitPrivateGuestFile]::Verify($p,$sid.Value,[bool]$allowInherited)}
  }
  $home=[Environment]::GetFolderPath('UserProfile');$config=if($r.provider -eq 'claude'){Join-Path $profile 'claude'}else{Join-Path $home ('.'+$r.provider)}
  if(Test-Path -LiteralPath $config){
@@ -145,14 +147,27 @@ try{
  $hash=[Security.Cryptography.SHA256]::Create();try{$digest=([BitConverter]::ToString($hash.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose()}
  if(Test-Path -LiteralPath $file){
   if(!(Test-Path -LiteralPath $receiptPath)){throw 'Existing provider account preserved'}
-  VerifyPrivate $file $false 65536;VerifyPrivate $receiptPath $false 4096
+  VerifyPrivate $file $false 65536 ($r.provider -eq 'claude');VerifyPrivate $receiptPath $false 4096
   $prior=Get-Content -LiteralPath $receiptPath -Raw|ConvertFrom-Json
-  if((($prior.PSObject.Properties.Name|Sort-Object)-join ',') -ne 'accountId,guestSid,installationId,kind,provider,sha256,vmId' -or $prior.kind -ne 'customer-windows-provider-copy-v1' -or $prior.accountId -ne $r.accountId){throw 'Existing provider receipt preserved'}
-  $st=Get-Item -LiteralPath $file -Force
-  if(($st.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $prior.installationId -ne $owner.installationId -or $prior.vmId -ne $owner.vmId -or $prior.guestSid -ne $sid.Value -or $prior.provider -ne $r.provider -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $prior.sha256){throw 'Existing provider account preserved'}
+  if($prior.accountId -ne $r.accountId -or $prior.installationId -ne $owner.installationId -or $prior.vmId -ne $owner.vmId -or $prior.guestSid -ne $sid.Value -or $prior.provider -ne $r.provider){throw 'Existing provider account preserved'}
+  $keys=($prior.PSObject.Properties.Name|Sort-Object)-join ','
+  if($r.provider -eq 'claude'){
+   if($prior.kind -eq 'customer-windows-claude-import-v1'){
+    if($keys -ne 'accountId,configSlot,guestSid,initialSha256,installationId,kind,provider,vmId' -or $prior.configSlot -ne 'profile-claude' -or $prior.initialSha256 -notmatch '^[a-f0-9]{64}$'){throw 'Original Claude import audit required'}
+    # Vendor CLI owns subsequent refreshes; this audit is not a current token hash.
+    # Native kernel file/parent custody above is required, never repair/adoption.
+   }elseif($prior.kind -eq 'customer-windows-provider-copy-v1' -and $keys -eq 'accountId,guestSid,installationId,kind,provider,sha256,vmId' -and $prior.sha256 -match '^[a-f0-9]{64}$' -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -eq $prior.sha256){
+    $audit=[pscustomobject]@{kind='customer-windows-claude-import-v1';installationId=$owner.installationId;vmId=$owner.vmId;guestSid=$sid.Value;provider='claude';accountId=$r.accountId;configSlot='profile-claude';initialSha256=$prior.sha256}
+    [IO.File]::WriteAllText($receiptPath,($audit|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
+   }else{throw 'Claude account requires explicit native repair'}
+  }elseif($keys -ne 'accountId,guestSid,installationId,kind,provider,sha256,vmId' -or $prior.kind -ne 'customer-windows-provider-copy-v1' -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $prior.sha256){throw 'Existing provider account preserved'}
  }else{
+  if(Test-Path -LiteralPath $receiptPath){throw 'Existing provider import audit preserved'}
   New-Item -ItemType File -Path $file|Out-Null;Private $file $false;[IO.File]::WriteAllBytes($file,$bytes)
+  VerifyPrivate $file $false 65536
+  if((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $digest){throw 'Exact initial provider copy required'}
   $receipt=[pscustomobject]@{kind='customer-windows-provider-copy-v1';installationId=$owner.installationId;vmId=$owner.vmId;guestSid=$sid.Value;provider=$r.provider;accountId=$r.accountId;sha256=$digest}
+  if($r.provider -eq 'claude'){$receipt=[pscustomobject]@{kind='customer-windows-claude-import-v1';installationId=$owner.installationId;vmId=$owner.vmId;guestSid=$sid.Value;provider='claude';accountId=$r.accountId;configSlot='profile-claude';initialSha256=$digest}}
   New-Item -ItemType File -Path $receiptPath|Out-Null;Private $receiptPath $false;[IO.File]::WriteAllText($receiptPath,($receipt|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
  }
  [pscustomobject]@{provider=$r.provider;accountId=$r.accountId;state='copied'}|ConvertTo-Json -Compress

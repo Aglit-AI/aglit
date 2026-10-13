@@ -25,16 +25,20 @@ export async function startCustomerWindowsGuestModels(deps:{profile:string;stora
  if(!selection||Object.keys(selection).sort().join(',')!==(selection.browserAccountId?'accountId,browserAccountId,enrollmentRevision,guestSid,installationId,kind,model,provider,vmId':'accountId,enrollmentRevision,guestSid,installationId,kind,model,provider,vmId')||selection.kind!=='customer-windows-model-selection-v1'||selection.installationId!==owner.installationId||selection.vmId!==owner.vmId||selection.guestSid!==owner.guestSid||selection.enrollmentRevision!==owner.enrollmentRevision||!['codex','grok','gemini','claude'].includes(selection.provider)||! /^[a-f0-9-]{36}$/.test(selection.accountId)||typeof selection.model!=='string'||! /^[A-Za-z0-9._:/-]{1,128}$/.test(selection.model)||!path.win32.isAbsolute(deps.codexCliPath)||path.win32.basename(deps.codexCliPath).toLowerCase()!=='codex.exe')throw new Error('Closed native Windows model selection required');
  for(const file of [deps.codexCliPath,deps.nodePath,deps.geminiWorkerPath]){const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||fs.realpathSync(file).toLowerCase()!==file.toLowerCase())throw new Error('Canonical bundled Windows model worker required');}
  if(path.win32.basename(deps.nodePath).toLowerCase()!=='node.exe'||path.win32.basename(deps.geminiWorkerPath)!=='customer-gemini-worker.js')throw new Error('Bundled Windows model worker required');
- const receiptFile=path.win32.join(deps.profile,'provider-account-copies',selection.provider+'.json');
- const receiptBytes=custody.read(receiptFile,4096);let receipt:Record<string,unknown>;
- try{receipt=JSON.parse(receiptBytes.toString('utf8'));}finally{receiptBytes.fill(0);}
- if(!receipt||Object.keys(receipt).sort().join(',')!=='accountId,guestSid,installationId,kind,provider,sha256,vmId'||receipt.kind!=='customer-windows-provider-copy-v1'||receipt.installationId!==owner.installationId||receipt.vmId!==owner.vmId||receipt.guestSid!==owner.guestSid||receipt.accountId!==selection.accountId||receipt.provider!==selection.provider)throw new Error('Selected guest account receipt required');
- // Resolve the genuine default native user home, not an operator-supplied HOME.
+ // Claude inference belongs to its vendor CLI. Its credential file is mutable
+ // vendor state, not authority for this browser-only worker.
  const home=custody.nativeUserHome();
- const accountFile=selection.provider==='claude'?path.win32.join(deps.profile,'claude','.credentials.json'):path.win32.join(home,'.'+selection.provider,selection.provider==='gemini'?'oauth_creds.json':'auth.json');
  const browserAccountId=selection.browserAccountId;if(browserAccountId&&! /^[a-f0-9-]{36}$/.test(browserAccountId))throw new Error('Selected native browser account required');
- const credential=custody.read(accountFile,65536);let accountHome:string|undefined;
- try{if(typeof receipt.sha256!=='string'||createHash('sha256').update(credential).digest('hex')!==receipt.sha256)throw new Error('Selected guest account changed');if(selection.provider==='codex'||selection.provider==='grok')accountHome=custody.createAccountLease(credential);}finally{credential.fill(0);}
+ let receiptFile:string|undefined;let receipt:Record<string,unknown>|undefined;let accountFile:string|undefined;let accountHome:string|undefined;
+ if(selection.provider!=='claude'){
+  receiptFile=path.win32.join(deps.profile,'provider-account-copies',selection.provider+'.json');
+  const receiptBytes=custody.read(receiptFile,4096);
+  try{receipt=JSON.parse(receiptBytes.toString('utf8'));}finally{receiptBytes.fill(0);}
+  if(!receipt||Object.keys(receipt).sort().join(',')!=='accountId,guestSid,installationId,kind,provider,sha256,vmId'||receipt.kind!=='customer-windows-provider-copy-v1'||receipt.installationId!==owner.installationId||receipt.vmId!==owner.vmId||receipt.guestSid!==owner.guestSid||receipt.accountId!==selection.accountId||receipt.provider!==selection.provider)throw new Error('Selected guest account receipt required');
+  accountFile=path.win32.join(home,'.'+selection.provider,selection.provider==='gemini'?'oauth_creds.json':'auth.json');
+  const credential=custody.read(accountFile,65536);
+  try{if(typeof receipt.sha256!=='string'||createHash('sha256').update(credential).digest('hex')!==receipt.sha256)throw new Error('Selected guest account changed');if(selection.provider==='codex'||selection.provider==='grok')accountHome=custody.createAccountLease(credential);}finally{credential.fill(0);}
+ }
  let signer:ReturnType<CustomerWindowsInferenceCustody['signer']>|undefined;
  let dispatch:LocalInferenceDispatch|undefined;
  let inference:ReturnType<typeof createModelProxyServer>|undefined;
@@ -82,9 +86,9 @@ export async function startCustomerWindowsGuestModels(deps:{profile:string;stora
   const assertLive=async()=>{await assertBrowserGuestSession(input);await input.assertGuestSession();if(input.signal.aborted||closed)throw new Error('Native Windows browser session revoked');};await assertLive();const address=bridge?.address();if(!address||typeof address==='string')throw new Error('Native Windows browser worker unavailable');
   return{proxyBaseUrl:'http://127.0.0.1:'+address.port,assertLive,headers:(affinityId:string)=>{if(closed||input.signal.aborted||! /^[A-Za-z0-9._-]{1,128}$/.test(affinityId))throw new Error('Native Windows browser affinity unavailable');custody.assertOwner();return{authorization:'Bearer '+token,'x-aglit-guest-session-id':input.sessionId,'x-aglit-session-id':affinityId};}};
  };
- const rotate=(updated:Buffer)=>{custody.assertOwner();custody.replacePrivate(accountFile,updated);const next=Buffer.from(JSON.stringify({...receipt,sha256:createHash('sha256').update(updated).digest('hex')}));try{custody.replacePrivate(receiptFile,next);}finally{next.fill(0);}};
+ const rotate=(updated:Buffer)=>{custody.assertOwner();if(!accountFile||!receiptFile||!receipt)throw new Error('Actual model credential custody required');custody.replacePrivate(accountFile,updated);const next=Buffer.from(JSON.stringify({...receipt,sha256:createHash('sha256').update(updated).digest('hex')}));try{custody.replacePrivate(receiptFile,next);}finally{next.fill(0);}};
  gemini=selection.provider==='gemini'?createCustomerWindowsGeminiInference({root:custody.directory(deps.profile,'windows-gemini-inference'),node:deps.nodePath,workerPath:deps.geminiWorkerPath,ownerId:owner.installationId,model:selection.model,custody,
-  assertOwner:async()=>{custody.assertOwner();},authorizeGuestSession:async sessionId=>{await authorize(sessionId);return{ownerId:owner.installationId,sessionId};},credential:()=>custody.read(accountFile,65536),rotateCredential:rotate}):undefined;
+  assertOwner:async()=>{custody.assertOwner();},authorizeGuestSession:async sessionId=>{await authorize(sessionId);return{ownerId:owner.installationId,sessionId};},credential:()=>{if(!accountFile)throw new Error('Actual Gemini credential required');return custody.read(accountFile,65536);},rotateCredential:rotate}):undefined;
  bridge=http.createServer((req,res)=>{const life=new AbortController();res.once('close',()=>life.abort());void(async()=>{
   custody.assertOwner();if(closed)throw Error();const count=(name:string)=>req.rawHeaders.filter((_,i)=>i%2===0&&req.rawHeaders[i].toLowerCase()===name).length;
   const supplied=typeof req.headers.authorization==='string'?Buffer.from(req.headers.authorization):Buffer.alloc(0);const expected=Buffer.from('Bearer '+token);
