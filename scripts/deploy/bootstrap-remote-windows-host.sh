@@ -56,6 +56,7 @@ let input=""; process.stdin.on("data", d => input += d); process.stdin.on("end",
   const config={HostUser:target.hostUser,WifiProfileName:process.argv[2],
     ManagedDeviceId:target.managedDeviceId,ManagedDeviceName:target.managedDeviceName,
     ManagedDevicePrivateKeyBase64:target.managedDevicePrivateKeyBase64,
+    GithubCliInstallerScriptBase64:fs.readFileSync(path.join(root,"scripts/deploy/install-managed-github-cli.ps1")).toString("base64"),
     HostHardeningScriptBase64:fs.readFileSync(path.join(root,"scripts/deploy/ensure-managed-windows-host-ssh.ps1")).toString("base64")};
   const encoded=Buffer.from(JSON.stringify(config)).toString("base64");
   process.stdout.write("$ErrorActionPreference = '\''Stop'\''\n$config = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('\''"+encoded+"'\'')))\n$params = @{}; foreach ($p in $config.PSObject.Properties) { $params[$p.Name] = $p.Value }\n& {\n");

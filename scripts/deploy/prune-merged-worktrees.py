@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import sys
 import time
@@ -109,12 +110,29 @@ def checkout_age_seconds(repo, path):
     age_path = path / ".git"
     git_dir = git(path, "rev-parse", "--absolute-git-dir").stdout.strip()
     timestamps = [path.stat().st_mtime, age_path.stat().st_mtime]
-    # Index refreshes happen during read-only status audits. Use checkout/ref
-    # changes, not those refreshes, as the activity watermark; dirty/staged work
-    # is independently protected below.
-    for metadata in (Path(git_dir) / "HEAD", Path(git_dir) / "logs" / "HEAD"):
-        if metadata.exists():
-            timestamps.append(metadata.stat().st_mtime)
+    head_file = Path(git_dir) / "HEAD"
+    if head_file.exists():
+        timestamps.append(head_file.stat().st_mtime)
+    # Git maintenance rewrites logs/HEAD even when this checkout has not moved.
+    # Its filesystem mtime therefore makes inactive trees appear perpetually
+    # recent. Read the actual newest reflog event instead; never use commit time,
+    # since a fresh reset/checkout can select an old commit. HEAD/root mtimes still
+    # protect fresh checkouts without a reflog, and dirty/staged work is checked
+    # independently below.
+    reflog = Path(git_dir) / "logs" / "HEAD"
+    if reflog.exists():
+        # Read the exact checkout log. `git reflog show HEAD` can silently fall
+        # back to a branch log when this file is malformed. Bound the tail read;
+        # an oversized/incomplete last event is unknown activity and must defer.
+        with reflog.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, handle.tell() - 65536))
+            tail = handle.read(65536)
+        event = tail.splitlines()[-1] if tail.endswith(b"\n") else b""
+        match = re.fullmatch(rb"[0-9a-f]{40,64} [0-9a-f]{40,64} .+ ([0-9]{1,12}) [+-][0-9]{4}\t[^\r\n]*", event)
+        if not match:
+            raise RuntimeError("Cannot establish latest checkout activity from HEAD reflog")
+        timestamps.append(int(match.group(1)))
     return time.time() - max(timestamps)
 
 
@@ -286,6 +304,11 @@ def install_launch_agent(repo, allowed_roots):
     config = {
         "Label": label,
         "ProgramArguments": program_args,
+        # launchd does not load the shell profile. Git's HTTPS credential helper
+        # invokes `gh`, which is installed by Homebrew on managed Macs.
+        "EnvironmentVariables": {
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        },
         "RunAtLoad": True,
         "StartInterval": 3600,
         "StandardOutPath": str(log_dir / "prune-merged-worktrees.log"),

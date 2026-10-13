@@ -55,3 +55,18 @@ Before deleting the retained R2 images, prove this sequence on a spare fresh VM
 for each platform. Script tests are useful evidence but do not prove first-run
 OS permissions, guest authentication or a live browser extension connection.
 Never reset a serving employee VM to obtain that evidence.
+
+## Default GitHub CLI
+
+Normal managed Mac and Linux guest setup, native Windows setup, and Windows guest
+setup install `gh` and verify
+`gh --version`, including source-free guests. Existing installations are reused.
+Mac uses Homebrew when available or a checksum-verified official CLI archive
+prepared on the host (no guest Python prerequisite);
+Windows uses the checksum-verified official MSI; Linux uses its distribution package
+and also includes `gh` in cloud-init. Installation does not provision GitHub credentials
+or run login. Narrow permission/browser/model-proxy recovery modes do not install tools.
+
+Background jobs must declare their tool PATH explicitly; macOS launchd does not inherit
+an interactive shell's Homebrew PATH. The merged-worktree cleaner installer includes
+Homebrew and system binary directories so Git's existing `gh` credential helper works.

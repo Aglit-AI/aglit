@@ -618,6 +618,59 @@ def ensure_guest_chrome(vm_name):
     tart_shell(vm_name, 'codesign --verify --deep --strict ' + shlex.quote(app), timeout=60)
     print(f'  Google Chrome installed and signed for {vm_name}')
 
+def ensure_guest_github_cli(vm_name):
+    # Use host Python for verified downloads: a fresh guest may not have CLT Python.
+    import hashlib, re, tempfile, urllib.request, zipfile
+    existing = tart_shell(vm_name, r"""
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+if command -v gh >/dev/null 2>&1; then
+    gh --version
+elif command -v brew >/dev/null 2>&1; then
+    HOMEBREW_NO_AUTO_UPDATE=1 brew install gh && gh --version
+else
+    exit 10
+fi
+""", timeout=300, check=False)
+    if existing.returncode == 0:
+        return
+    if existing.returncode != 10:
+        raise RuntimeError('Existing GitHub CLI or Homebrew installation failed')
+    machine = tart_shell(vm_name, 'uname -m', timeout=15).stdout.decode().strip()
+    arch = {'arm64': 'arm64', 'x86_64': 'amd64'}.get(machine)
+    if not arch:
+        raise RuntimeError('Unsupported GitHub CLI architecture')
+    request = urllib.request.Request('https://api.github.com/repos/cli/cli/releases/latest', headers={'User-Agent': 'aglit-managed-bootstrap'})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        release = json.load(response)
+    version = release.get('tag_name', '')
+    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', version):
+        raise RuntimeError('Invalid official GitHub CLI release')
+    name = 'gh_' + version[1:] + '_macOS_' + arch
+    assets = [asset for asset in release.get('assets', []) if asset.get('name') == name + '.zip']
+    if len(assets) != 1 or not re.fullmatch(r'sha256:[a-f0-9]{64}', assets[0].get('digest', '')):
+        raise RuntimeError('Official GitHub CLI checksum unavailable')
+    asset = assets[0]
+    url = 'https://github.com/cli/cli/releases/download/' + version + '/' + name + '.zip'
+    if asset.get('browser_download_url') != url:
+        raise RuntimeError('Unexpected GitHub CLI download origin')
+    with tempfile.TemporaryFile() as archive:
+        with urllib.request.urlopen(url, timeout=60) as response:
+            shutil.copyfileobj(response, archive)
+        archive.seek(0)
+        if hashlib.sha256(archive.read()).hexdigest() != asset['digest'][7:]:
+            raise RuntimeError('GitHub CLI checksum mismatch')
+        with zipfile.ZipFile(archive) as bundle:
+            binary = bundle.read(name + '/bin/gh')
+    tart_shell_input(vm_name, r"""
+set -eu
+binary=$(mktemp /tmp/aglit-gh.XXXXXX)
+trap 'rm -f "$binary"' EXIT
+cat > "$binary"
+sudo -n mkdir -p /usr/local/bin
+sudo -n install -m 755 "$binary" /usr/local/bin/gh
+/usr/local/bin/gh --version
+""", input_bytes=binary, timeout=60)
+
 def open_tart_host_ui():
     if sys.platform != 'darwin':
         return
@@ -1686,6 +1739,7 @@ for target in guest_targets:
     ensure_vm_disk_size(vm_name)
     ensure_vm_running(vm_name)
     ensure_guest_chrome(vm_name)
+    ensure_guest_github_cli(vm_name)
     if target.get('sourceAccess') == 'demo-only':
         audit_script = target.get('demoIsolationScriptBase64')
         if not audit_script:

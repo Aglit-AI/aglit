@@ -281,6 +281,9 @@ if ($MemoryPlanOnly) {
   return
 }
 
+# Both normal and development bootstrap use the same guest-local installer.
+$ensureGithubCli = [ScriptBlock]::Create((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install-managed-github-cli.ps1') -Raw))
+
 if (($InstallCandidateDependencies -or $StartCandidateApi -or $VerifyCandidateApi) -and -not $DevelopmentToolchainOnly) {
   throw 'Candidate dependency setup requires DevelopmentToolchainOnly.'
 }
@@ -300,6 +303,7 @@ if ($DevelopmentToolchainOnly) {
   $access = Resolve-WorkingGuestCredential -VmName $VmName -Candidates $candidates
   $session = New-PSSession -VMName $VmName -Credential $access.Credential
   try {
+    Invoke-Command -Session $session -ScriptBlock $ensureGithubCli
     if ($GitHubPrivateKeyPath) {
       $githubStage = Invoke-Command -Session $session -ArgumentList $RuntimeUserHome -ScriptBlock {
         param($runtimeHome)
@@ -794,6 +798,8 @@ $cred = $guestAccess.Credential
 Write-Output ("[windows-bootstrap] using guest credential candidate {0}" -f $guestAccess.User)
 # A clean OS does not contain Chrome. Install the signed enterprise MSI only
 # when Chrome is absent; preserve an existing browser and its profile.
+Write-Output "[windows-bootstrap] ensuring GitHub CLI is installed"
+Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock $ensureGithubCli
 Write-Output "[windows-bootstrap] ensuring Google Chrome is installed"
 Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   $chromePaths = @(
