@@ -19,13 +19,6 @@ export function getVerifiedRemoteWorkerEmail(req: Request): string | null {
   return typeof email === 'string' && email.trim() ? email.trim().toLowerCase() : null;
 }
 
-export function isPublicRemoteHealthProbe(req: Pick<Request, 'method' | 'path'>): boolean {
-  return (
-    (req.method === 'GET' || req.method === 'HEAD') &&
-    (req.path === '/health' || req.path === '/remote-access/api/health')
-  );
-}
-
 /**
  * Gates the canonical device remote API. In particular, this deliberately does
  * not trust Host or forwarding headers to identify a local request: those
@@ -35,11 +28,6 @@ export function createRemoteWorkerApiGate(
   verifyRequest: RemoteWorkerIdentityVerifier
 ): RequestHandler {
   return async (req: Request, res: Response, next: NextFunction) => {
-    if (isPublicRemoteHealthProbe(req)) {
-      next();
-      return;
-    }
-
     if (await authenticateManagedDeviceChannel(req, res)) {
       if (!res.headersSent && !res.writableEnded && !res.destroyed) next();
       return;
