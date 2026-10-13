@@ -1151,13 +1151,16 @@ export class TerminalService {
 
     const existingSession = this.sessions.get(windowId);
     if (existingSession && existingSession.isActive) {
+      if (existingSession.sessionId !== sessionId || existingSession.agentId !== normalizedAgentId) {
+        throw new Error('This terminal belongs to another agent or chat session. Open a new terminal.');
+      }
+      if (profileId && existingSession.profileId !== profileId) {
+        throw new Error('Terminal security profile changed. Open a new terminal with the current profile.');
+      }
       console.log(`🔗 [TerminalService] Reusing existing terminal: ${windowId}`);
       existingSession.lastActivity = new Date();
       if (typeof options.displayName === 'string' && options.displayName.trim().length > 0) {
         existingSession.displayName = options.displayName.trim();
-      }
-      if (existingSession.sessionId !== sessionId) {
-        throw new Error('This terminal belongs to another chat session. Open a new terminal.');
       }
 
       const incomingPrivacy = options.privacyMode;
@@ -1167,18 +1170,12 @@ export class TerminalService {
         existingSession.privacyMode = incomingPrivacy;
       }
 
-      if (profileId && !existingSession.profileId) {
-        existingSession.profileId = profileId;
-      }
 
       existingSession.environmentVariables = {
         ...existingSession.environmentVariables,
         ...environmentVariables,
       };
 
-      if (!existingSession.agentId) {
-        existingSession.agentId = normalizedAgentId;
-      }
 
       if (normalizedAgentId) {
         await this.applyAgentStartDirectoryIfNeeded(existingSession, normalizedAgentId, options);
