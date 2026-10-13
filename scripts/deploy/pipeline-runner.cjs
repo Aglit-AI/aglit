@@ -18,9 +18,16 @@ if(!token&&!inspecting)throw Error('Pipeline credential is unavailable');
 const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
 const ingress=inspecting?'':config.ingressCredentialPath&&fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
 if(!inspecting&&!ingress)throw Error('Private pipeline ingress credential unavailable');
-let stopping=false;const ownedChildren=new Set();
+let stopping=false;const ownedChildren=new Set(),idleWaiters=new Set();
 process.on('SIGINT',stop);process.on('SIGTERM',stop);
-function stop(){stopping=true;for(const child of ownedChildren)child.kill('SIGTERM');}
+function stop(){stopping=true;for(const resume of idleWaiters)resume();for(const child of ownedChildren)child.kill('SIGTERM');}
+function pause(ms){
+ if(stopping)return Promise.resolve();
+ return new Promise(resolve=>{
+  const resume=()=>{clearTimeout(timer);idleWaiters.delete(resume);resolve();};
+  const timer=setTimeout(resume,ms);idleWaiters.add(resume);
+ });
+}
 async function api(body){
  const response=await fetch(endpoint,{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
  const data=await response.json();if(!response.ok){const error=Error(data.error||'Pipeline request failed');error.status=response.status;throw error;}return data;
@@ -136,13 +143,14 @@ async function observeDevice(id){
  if(!inventory)console.error('Inventory '+observation.status+' for '+id+' — '+reason);
  return inventory;
 }
-async function observeMaintenance(){
+async function observeMaintenance(probe=deviceInventory){
  const {jobs}=await api({action:'maintenance-pending'});
  if(!Array.isArray(jobs)||jobs.length>20)throw Error('Invalid pending cleanup list');
  const devices=trustedDevices();
  for(const job of jobs){
+  if(stopping)break;
   if(!job||typeof job.id!=='string'||! /^[A-Za-z0-9._-]{1,128}$/.test(job.id)||!Array.isArray(job.deviceIds)||job.deviceIds.length>20||new Set(job.deviceIds).size!==job.deviceIds.length||job.deviceIds.some(id=>!devices[id]||!job.maintenance?.[id]))throw Error('Invalid pending cleanup binding');
-  const outcomes=await Promise.allSettled(job.deviceIds.map(id=>deviceInventory(id,{action:'maintenance-status',id:job.id})));
+  const outcomes=await Promise.allSettled(job.deviceIds.map(id=>probe(id,{action:'maintenance-status',id:job.id})));
   const completions=[];
   for(let i=0;i<outcomes.length;i++){
    const outcome=outcomes[i],receipt=job.maintenance[job.deviceIds[i]];
@@ -153,6 +161,29 @@ async function observeMaintenance(){
   }
   if(completions.length)await api({action:'maintenance-observe',jobId:job.id,completions});
  }
+}
+async function watchDevices(){
+ const deviceIds=Object.keys(trustedDevices());
+ const queues=new Map(deviceIds.map(id=>[id,Promise.resolve()]));
+ // Inventory and cleanup completion share one probe slot per registered device.
+ // A slow device or cleanup batch cannot delay another device's next observation.
+ const probe=async(id,action)=>{
+  if(!queues.has(id))throw Error('Restart inventory runner after changing the device catalog');
+  const pending=queues.get(id).then(()=>{if(stopping)throw Error('Runner stopped');return action();});
+  queues.set(id,pending.then(()=>undefined,()=>undefined));
+  return pending;
+ };
+ const repeat=async(action,describeError)=>{
+  while(!stopping){
+   try{await action();}catch(error){if(!stopping)console.error(describeError(error));}
+   if(process.argv.includes('--once'))break;
+   await pause(30000);
+  }
+ };
+ await Promise.all([
+  ...deviceIds.map(id=>repeat(()=>probe(id,()=>observeDevice(id)),()=> 'Inventory publication unavailable')),
+  repeat(()=>observeMaintenance((id,job)=>probe(id,()=>deviceInventory(id,job))),error=>'Cleanup completion observation unavailable'+(error.status?' ('+error.status+')':'')),
+ ]);
 }
 function git(args){return execFileSync('git',args,{cwd:config.repo,encoding:'utf8',maxBuffer:2000000}).trim();}
 async function candidate(job){
@@ -295,7 +326,8 @@ async function execute(job){
  const fd=fs.openSync(lock,'wx');fs.writeSync(fd,String(process.pid));
  try{
   if(buildMode&&!listeningBuilds){const {job}=await api({action:'claim-build',jobId:process.env.PIPELINE_JOB_ID});if(job.sha!==process.env.PIPELINE_SOURCE_SHA)throw Error('Workflow source does not match queued build');await execute(job);return;}
-  let nextObservation=0,sourceTimer;
+  if(watching){await watchDevices();return;}
+  let sourceTimer;
   const reportSource=async()=>{
    const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/commits?sha=master&per_page=20'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000});
    const commits=JSON.parse(raw).map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
@@ -305,16 +337,9 @@ async function execute(job){
   try{
   while(!stopping){
    try{
-    if(watching&&Date.now()>=nextObservation){
-      // Independent bounded probes prevent a slow device from aging every other card.
-      const outcomes=await Promise.allSettled(Object.keys(trustedDevices()).map(observeDevice));
-      for(const outcome of outcomes)if(outcome.status==='rejected')console.error('Inventory publication unavailable');
-      await observeMaintenance().catch(error=>console.error('Cleanup completion observation unavailable'+(error.status?' ('+error.status+')':'')));
-      nextObservation=Date.now()+30000;
-    }
-    if(!watching){const {job}=await api({action:listeningBuilds?'claim-build':'claim'});if(job)await execute(job).catch(error=>console.error(error.message));}
+    const {job}=await api({action:listeningBuilds?'claim-build':'claim'});if(job)await execute(job).catch(error=>console.error(error.message));
    }catch(error){console.error(String(error.message).slice(0,500));}
-   if(process.argv.includes('--once'))break;await new Promise(resolve=>setTimeout(resolve,5000));
+   if(process.argv.includes('--once'))break;await pause(5000);
   }
   }finally{clearInterval(sourceTimer);}
  }finally{fs.closeSync(fd);fs.unlinkSync(lock);}
