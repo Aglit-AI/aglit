@@ -94,7 +94,7 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
         <CompanyEmailLoginDialog userGlobal isOpen contextPanel={openInApp} onSuccess={() => void load()} />
       ) : (
         <section className="w-full max-w-md rounded-3xl bg-white p-7 shadow-lg">
-          <img src="/logo-icon.png" alt="Aglit" className="mb-5 h-11 w-11" />
+          <img src="/favicon.png" alt="Aglit" className="mb-5 h-11 w-11" />
           <div className="mb-5">{openInApp}</div>
           {invitation ? (
             <>
