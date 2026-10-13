@@ -158,8 +158,10 @@ all six built entry assets to production. Earlier attempts stopped before upload
 on the production source guard. That guard remains enabled.
 
 Runtime candidate `9a3b71f7c7d0b59fe0c34913d16e01d6711fb3b5` passed packaged
-storage/native launch checks and strict Developer ID verification. Its fingerprint
-is `8ca98e4f5c27a66c99340fcd43e5a6cc3c514c8e09445a5748485988b1cb3404`.
+storage/native launch checks and strict Developer ID verification. Its pre-signing
+fingerprint is `8ca98e4f5c27a66c99340fcd43e5a6cc3c514c8e09445a5748485988b1cb3404`.
+Native sealing after secure-timestamp signing produces the final fingerprint
+`0d66e0ef9905fcdacc41947af78764d437857333f8597a7283fb1cc1aafa2ec2`.
 The owned release stage was signed with secure timestamps and verified strictly.
 Apple notarization was explicitly approved. Submission
 `1db542e0-efe8-4426-a4e1-bf465787083b`, created at
@@ -265,6 +267,11 @@ Earlier cloud IDs above are superseded. Do not rebuild or resubmit completed rel
 - **Agle:** existing notarization `1db542e0-efe8-4426-a4e1-bf465787083b` remains
   **In Progress**. The guarded shared-archive finalizer and normal rollout remain
   required. No duplicate notarization, activation, or hardware-key ceremony.
+  The finalizer's pre-signing fingerprint expectation was corrected to the
+  verified final signed fingerprint above. All 842 manifest entries matched
+  their recorded bytes/hashes and strict code-signature verification passed.
+  The finalizer now recomputes the aggregate identity and verifies every manifest
+  entry before stapling; existing Apple-acceptance and promotion guards remain.
 
 The user explicitly approved background continuation of these exact releases.
 The existing heartbeat continues from this checkpoint, preserving build-slot
