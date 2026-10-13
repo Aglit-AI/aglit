@@ -280,5 +280,13 @@ export class CustomerWindowsGuestRuntime {
   await this.assertEnrolledVm(v.vmId);
   v.activationTracking=1;v.activation={state,...(agentId?{agentId}:{})};await this.save(v);
  }
+ async markDescriptionPending(){
+  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw new Error('Original enrolled guest required');
+  const actual=await this.deps.custody.inspect();
+  if(actual.vmId!==v.vmId||actual.runtime!=='stopped')throw new Error('Shut down the original mini computer first');
+  // A denial-only pending state can be written while the guest is off. No live
+  // guest/session grant or configured-agent claim is created by this operation.
+  v.activationTracking=1;v.activation={state:'error'};await this.save(v);
+ }
  async state():Promise<'unprepared'|'installing-windows'|'enrolled'>{const v=await this.load();return !v?'unprepared':v.state==='enrolled'?'enrolled':'installing-windows';}
 }

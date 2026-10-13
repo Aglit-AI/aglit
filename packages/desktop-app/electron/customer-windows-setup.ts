@@ -108,6 +108,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
           const sameModels=current&&JSON.stringify([[...next.providers].sort(),next.primaryProvider,next.model])===JSON.stringify([[...current.providers].sort(),current.primaryProvider,current.model]);
           if(!('runtime' in actual)||actual.runtime!=='stopped'||!sameModels)throw new Error('Keep the existing AI choices to retry; shut down the mini computer before editing its description');
           await deps.assertConsent('change-mini-computer-description',saved.vmId);
+          await runtime.markDescriptionPending();configuration={state:'error'};
         }
       }
       return save();
