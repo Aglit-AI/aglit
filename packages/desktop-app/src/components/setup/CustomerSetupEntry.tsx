@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { SettingsLoginDialog } from '../settings/SettingsLoginDialog';
 import { LocalEmployeeSetupPage } from './LocalEmployeeSetupPage';
@@ -8,6 +8,26 @@ export function CustomerSetupEntry() {
   const auth = useAuth();
   const [showSignIn, setShowSignIn] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!auth.isAuthResolved) return;
+    // This entry does not mount App, which normally owns the desktop splash.
+    // Sign-in is a ready setup surface; it must not wait for guest capabilities.
+    const startup = window as unknown as {
+      __AGLIT_HIDE_STARTUP_SPLASH__?: () => void;
+      __AGLIT_REQUEST_STARTUP_HIDE__?: () => void;
+    };
+    const requestHide = startup.__AGLIT_HIDE_STARTUP_SPLASH__ ?? startup.__AGLIT_REQUEST_STARTUP_HIDE__;
+    if (typeof requestHide === 'function') {
+      requestHide();
+      return;
+    }
+    const splash = document.getElementById('initial-startup-screen');
+    if (!splash) return;
+    splash.classList.add('startup-hidden');
+    const timer = window.setTimeout(() => splash.remove(), 900);
+    return () => window.clearTimeout(timer);
+  }, [auth.isAuthResolved]);
 
   async function signIn(action: () => Promise<void>) {
     if (auth.isSigningIn) return;
