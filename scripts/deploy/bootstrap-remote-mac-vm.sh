@@ -893,22 +893,51 @@ with policy_path.open('rb') as handle:
 record = (policy.get('ExtensionSettings') or {}).get(extension_id) or {}
 if record.get('installation_mode') != 'force_installed':
     raise RuntimeError('Native Codex mandatory extension policy is missing')
-profile = pathlib.Path.home() / 'Library/Application Support/Google/Chrome/Default'
-settings = {}
-for name in ('Preferences', 'Secure Preferences'):
-    path = profile / name
-    if path.is_file():
-        with path.open() as handle:
-            settings.update(((json.load(handle).get('extensions') or {}).get('settings')) or {})
-installed = settings.get(extension_id) or {}
-manifest_root = profile / 'Extensions' / extension_id
-manifests = list(manifest_root.glob('*/manifest.json')) if manifest_root.is_dir() else []
-disabled = installed.get('disable_reasons') or []
-ready = bool(manifests) and bool(installed) and not disabled and installed.get('state', 1) == 1
-print(json.dumps({'ready': ready, 'extensionId': extension_id, 'installed': bool(manifests),
+import subprocess
+import time
+chrome_root = pathlib.Path.home() / 'Library/Application Support/Google/Chrome'
+local_state_path = chrome_root / 'Local State'
+local_state = json.loads(local_state_path.read_text()) if local_state_path.is_file() else {}
+profile_name = (local_state.get('profile') or {}).get('last_used') or 'Default'
+if not isinstance(profile_name, str) or '/' in profile_name or profile_name in ('.', '..'):
+    raise RuntimeError('Invalid active Chrome profile')
+profile = chrome_root / profile_name
+
+def inspect_extension():
+    settings = {}
+    for name in ('Preferences', 'Secure Preferences'):
+        path = profile / name
+        if path.is_file():
+            with path.open() as handle:
+                settings.update(((json.load(handle).get('extensions') or {}).get('settings')) or {})
+    installed = settings.get(extension_id) or {}
+    manifest_root = profile / 'Extensions' / extension_id
+    manifests = list(manifest_root.glob('*/manifest.json')) if manifest_root.is_dir() else []
+    disabled = installed.get('disable_reasons') or []
+    ready = bool(manifests) and bool(installed) and not disabled and installed.get('state', 1) == 1
+    return ready, bool(manifests), disabled
+
+ready, installed, disabled = inspect_extension()
+if not ready:
+    # Use Chrome's normal restart/session restoration path; never rewrite its secure preferences.
+    # A missing installation launches Chrome so its mandatory Store policy can finish.
+    command = ['/usr/bin/open', '-a', 'Google Chrome']
+    if installed and disabled == [8192]:
+        command.append('chrome://restart')
+    subprocess.run(command, check=True, timeout=15)
+    deadline = time.monotonic() + 55
+    while time.monotonic() < deadline:
+        try:
+            ready, installed, disabled = inspect_extension()
+            if ready:
+                break
+        except (OSError, ValueError):
+            pass
+        time.sleep(1)
+print(json.dumps({'ready': ready, 'extensionId': extension_id, 'installed': installed,
                   'disabledReasons': disabled, 'controlAcceptanceRequired': True}))
 '''
-    result = tart_shell(vm_name, '/usr/bin/python3 -c ' + shlex.quote(script), timeout=30)
+    result = tart_shell(vm_name, '/usr/bin/python3 -c ' + shlex.quote(script), timeout=85)
     lines = result.stdout.decode(errors='replace').strip().splitlines()
     if not lines:
         raise RuntimeError(f'Native Chrome verification returned no status for {vm_name}')
@@ -1316,6 +1345,7 @@ if os.path.exists(managed_policy_path):
         managed_payload = plistlib.load(handle)
     if not isinstance(managed_payload, dict):
         raise ValueError("Existing managed Chrome preferences must be an object")
+managed_before = plistlib.dumps(managed_payload, sort_keys=True)
 managed_force_list = managed_payload.setdefault("ExtensionInstallForcelist", [])
 if not isinstance(managed_force_list, list) or not all(isinstance(entry, str) for entry in managed_force_list):
     raise ValueError("Existing managed ExtensionInstallForcelist must be a list of strings")
@@ -1336,6 +1366,45 @@ subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(managed_policy_path
 subprocess.run(["sudo", "-n", "cp", managed_tmp_path, managed_policy_path], check=True)
 subprocess.run(["sudo", "-n", "chmod", "644", managed_policy_path], check=True)
 subprocess.run(["sudo", "-n", "chown", "root:wheel", managed_policy_path], check=False)
+
+# A previously managed profile can override machine-level extension policy.
+# Update that same per-user layer rather than replacing its unrelated settings.
+import pwd
+import tempfile
+policy_user = pwd.getpwuid(os.getuid()).pw_name
+policy_changed = managed_before != plistlib.dumps(managed_payload, sort_keys=True)
+user_policy_path = os.path.join("/Library/Managed Preferences", policy_user, "com.google.Chrome.plist")
+if os.path.isfile(user_policy_path):
+    with open(user_policy_path, "rb") as handle:
+        user_payload = plistlib.load(handle)
+    if not isinstance(user_payload, dict):
+        raise ValueError("Existing per-user Chrome preferences must be an object")
+    user_before = plistlib.dumps(user_payload, sort_keys=True)
+    user_force = user_payload.setdefault("ExtensionInstallForcelist", [])
+    if not isinstance(user_force, list) or not all(isinstance(entry, str) for entry in user_force):
+        raise ValueError("Existing per-user force-install policy must be a list of strings")
+    for default_store_id in default_store_ids:
+        if not any(entry.split(";", 1)[0] == default_store_id for entry in user_force):
+            user_force.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
+    user_settings = user_payload.setdefault("ExtensionSettings", {})
+    if not isinstance(user_settings, dict):
+        raise ValueError("Existing per-user ExtensionSettings must be an object")
+    user_native = user_settings.setdefault("hehggadaopoacecdllhhajmbjkdcmajg", {})
+    if not isinstance(user_native, dict):
+        raise ValueError("Existing per-user Codex setting must be an object")
+    user_native.update(installation_mode="force_installed", update_url="https://clients2.google.com/service/update2/crx")
+    with tempfile.NamedTemporaryFile(prefix="aglit-chrome-user-policy-", suffix=".plist") as temporary:
+        plistlib.dump(user_payload, temporary)
+        temporary.flush()
+        subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "wheel", "-m", "644", temporary.name, user_policy_path], check=True)
+    policy_changed = policy_changed or user_before != plistlib.dumps(user_payload, sort_keys=True)
+if policy_changed:
+    for command in (["/usr/bin/killall", "-u", policy_user, "cfprefsd"], ["sudo", "-n", "/usr/bin/killall", "-u", "root", "cfprefsd"]):
+        result = subprocess.run(command, capture_output=True, timeout=10)
+        if result.returncode not in (0, 1):
+            raise RuntimeError("Managed Chrome preference cache refresh failed")
+
+
 tmp_path = "/tmp/com.google.Chrome.aglit-file-url-policy.plist"
 with open(tmp_path, "wb") as handle:
     plistlib.dump(payload, handle, sort_keys=True)
