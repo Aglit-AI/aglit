@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import plistlib
+import signal
 import sqlite3
 import subprocess
 import tempfile
@@ -52,12 +53,15 @@ try:
         now = int(time.time())
         connection.execute("insert into access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, policy_id, indirect_object_identifier_type, indirect_object_identifier, indirect_object_code_identity, flags, last_modified, boot_uuid, last_reminded) values (?, ?, 0, 2, 3, 1, ?, NULL, 0, 'UNUSED', NULL, 0, ?, 'UNUSED', ?)", (service, client, requirement, now, now))
     connection.commit()
+    native_grant_epoch = 0
     for service, client, encoded in grants:
         expected = base64.b64decode(encoded)
-        row = connection.execute("select auth_value, auth_reason, csreq from access where service=? and client=? and client_type=0 and indirect_object_identifier='UNUSED'", (service, client)).fetchone()
+        row = connection.execute("select auth_value, auth_reason, csreq, last_modified from access where service=? and client=? and client_type=0 and indirect_object_identifier='UNUSED'", (service, client)).fetchone()
         if not row or row[0] != 2 or row[1] != 3 or bytes(row[2] or b'') != expected:
             raise RuntimeError("system TCC grant failed verification for " + client + "/" + service)
-    print(json.dumps({"success": True, "changed": changed, "grants": len(grants)}))
+        if client in ('com.openai.codex', 'com.openai.sky.CUAService'):
+            native_grant_epoch = max(native_grant_epoch, int(row[3]))
+    print(json.dumps({"success": True, "changed": changed, "grants": len(grants), "nativeGrantEpoch": native_grant_epoch}))
 finally:
     connection.close()
 '''
@@ -193,6 +197,75 @@ def native_codex_grants(required=False):
                 if grant not in grants:
                     grants.append(grant)
     return grants
+
+
+def latest_native_grant_epoch(tcc_db, grants):
+    with sqlite3.connect(str(tcc_db), timeout=10) as connection:
+        epochs = [0]
+        for service, client, _ in grants:
+            if client not in ("com.openai.codex", "com.openai.sky.CUAService"):
+                continue
+            row = connection.execute(
+                "select last_modified from access where service=? and client=? "
+                "and client_type=0 and indirect_object_identifier='UNUSED'",
+                (service, client),
+            ).fetchone()
+            if row:
+                epochs.append(int(row[0]))
+        return max(epochs)
+
+
+def refresh_native_codex_helpers(grant_epoch):
+    """Retire pre-grant helpers so their next normal launch reads new TCC grants.
+
+    Do not relaunch Codex, change its saved sessions, or force-terminate a helper. The
+    native owner starts a fresh helper when it next needs computer control.
+    """
+    bundles = [Path.home() / ".codex/computer-use/Codex Computer Use.app"]
+    bundles.extend(app / "Contents/Resources/cua_node/lib/node_modules/@oai/sky/Codex Computer Use.app"
+                   for app in (Path("/Applications/ChatGPT.app"), Path("/Applications/Codex.app")))
+    executables = set()
+    for bundle in bundles:
+        if not bundle.is_dir():
+            continue
+        run(["/usr/bin/codesign", "--verify", "--strict", str(bundle)], timeout=30)
+        signing_details(bundle, "com.openai.sky.CUAService", "2DC432GLL2")
+        executables.add(str(bundle / "Contents/MacOS/SkyComputerUseService"))
+
+    def active_helpers():
+        result = subprocess.run(
+            ["/bin/ps", "-axo", "pid=,uid=,stat=,lstart=,comm="],
+            env={**os.environ, "LC_ALL": "C"}, capture_output=True, text=True,
+            check=True, timeout=15,
+        )
+        matches = {}
+        for line in result.stdout.splitlines():
+            parts = line.strip().split(None, 8)
+            if (len(parts) == 9 and parts[0].isdigit() and parts[1].isdigit()
+                    and int(parts[1]) == os.getuid() and not parts[2].startswith("Z")
+                    and parts[8] in executables):
+                started = time.mktime(time.strptime(" ".join(parts[3:8]), "%a %b %d %H:%M:%S %Y"))
+                if started <= grant_epoch:
+                    matches[int(parts[0])] = (parts[8], started)
+        return matches
+
+    previous = active_helpers()
+    for pid, executable in previous.items():
+        if active_helpers().get(pid) != executable:
+            continue
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    deadline = time.monotonic() + 30
+    remaining = {pid for pid, identity in active_helpers().items() if previous.get(pid) == identity}
+    while remaining and time.monotonic() < deadline:
+        time.sleep(0.25)
+        remaining = {pid for pid, identity in active_helpers().items() if previous.get(pid) == identity}
+    if remaining:
+        raise RuntimeError("Native Codex helper did not refresh after verified grants: "
+                           + ", ".join(str(pid) for pid in sorted(remaining)))
+    return {"retiredHelperPids": sorted(previous), "mainAppRestarted": False}
 
 
 def verify_capture_signing_continuity(app_path, candidate_path):
@@ -500,7 +573,9 @@ def main():
                 subprocess.run(["sudo", "-n", "/usr/bin/pkill", "-TERM", "-x", "tccd"], capture_output=True, check=False, timeout=10)
             reload_user_tccd()
         verify_permissions(tcc_db, user_grants)
-        print(json.dumps({"success": True, "mode": "native-codex-only", "nativeCodexClients": sorted({g[1] for g in grants}), "permissionsChanged": changed, "systemGrants": system_result["grants"]}))
+        native_grant_epoch = max(latest_native_grant_epoch(tcc_db, user_grants), system_result.get("nativeGrantEpoch", 0))
+        helper_refresh = refresh_native_codex_helpers(native_grant_epoch) if not args.no_reload_tccd else None
+        print(json.dumps({"success": True, "mode": "native-codex-only", "nativeCodexClients": sorted({g[1] for g in grants}), "permissionsChanged": changed, "systemGrants": system_result["grants"], "nativeHelperRefresh": helper_refresh}))
         return
 
     app_path = Path(args.app)
@@ -572,6 +647,8 @@ def main():
                            capture_output=True, text=True, check=False, timeout=10)
         reload_user_tccd()
     verify_permissions(tcc_db, verified_user_grants)
+    native_grant_epoch = max(latest_native_grant_epoch(tcc_db, verified_user_grants), system_result.get("nativeGrantEpoch", 0))
+    native_helper_refresh = refresh_native_codex_helpers(native_grant_epoch) if native_grants and not args.no_reload_tccd else None
     stale_permission_dialog_cleanup = (
         dismiss_stale_permission_dialogs(ignore_pids=permission_dialog_baseline)
         if reloaded_user_tccd
@@ -591,6 +668,7 @@ def main():
                 "expectedSystemGrants": len(grants) if args.grant_system_services else 0,
                 "clients": sorted({client for service, client, _ in capture_grants}),
                 "nativeCodexClients": sorted({client for _, client, _ in native_grants}),
+                "nativeHelperRefresh": native_helper_refresh,
                 "inputControlClients": sorted({client for service, client, _ in grants if service in INPUT_CONTROL_SERVICES}),
                 "permissionsChanged": permissions_changed,
                 "reloadedUserTccd": reloaded_user_tccd,

@@ -861,7 +861,7 @@ def seed_guest_permissions(vm_name):
         vm_name,
         f'/usr/bin/python3 -c {shlex.quote(python_bootstrap)} '
         f'{shlex.quote(permission_script_b64)} --app "/Applications/Aglit AI.app" --grant-system-services --require-native-codex',
-        timeout=45,
+        timeout=120,
     )
     output = result.stdout.decode(errors='replace').strip()
     if not output:

@@ -6041,7 +6041,7 @@ def ensure_guest_native_codex_permissions(vm_name):
         vm_name,
         ['--native-codex-only', '--grant-system-services'],
         managed_macos_tcc_script_bytes,
-        timeout=90,
+        timeout=120,
     )
     lines = result.stdout.decode('utf-8', errors='replace').strip().splitlines()
     if not lines:
@@ -11345,7 +11345,7 @@ def ensure_guest_native_codex_permissions(vm_name):
         vm_name,
         ['--native-codex-only', '--grant-system-services'],
         managed_macos_tcc_script_bytes,
-        timeout=90,
+        timeout=120,
     )
     lines = result.stdout.decode('utf-8', errors='replace').strip().splitlines()
     if not lines:
