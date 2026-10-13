@@ -39,6 +39,12 @@
       ],
       "request-proof": [
         "dist/request-proof.d.ts"
+      ],
+      "remote-channel-binding": [
+        "dist/remote-channel-binding.d.ts"
+      ],
+      "remote-http-channel": [
+        "dist/remote-http-channel.d.ts"
       ]
     }
   },
@@ -122,6 +128,16 @@
       "import": "./dist/esm/request-proof.js",
       "require": "./dist/request-proof.js",
       "default": "./dist/request-proof.js"
+    },
+    "./remote-channel-binding": {
+      "types": "./dist/remote-channel-binding.d.ts",
+      "react-native": "./src/remote-channel-binding.ts",
+      "default": "./dist/remote-channel-binding.js"
+    },
+    "./remote-http-channel": {
+      "types": "./dist/remote-http-channel.d.ts",
+      "react-native": "./src/remote-http-channel.ts",
+      "default": "./dist/remote-http-channel.js"
     }
   },
   "scripts": {

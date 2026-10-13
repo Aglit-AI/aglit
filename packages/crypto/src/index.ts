@@ -62,3 +62,6 @@ export * from './remote-session-crypto';
 
 export * from './request-proof';
 export * from './device-identity';
+
+export * from './remote-channel-binding';
+export * from './remote-http-channel';

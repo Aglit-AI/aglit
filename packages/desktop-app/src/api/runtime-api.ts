@@ -1,4 +1,5 @@
-import { requireEncryptedRemoteResponse } from './remote-response-policy';
+import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
+import { unwrapRemoteResponse } from '@aglit-ai/crypto/remote-channel-binding';
 import { verifyRemoteBootstrapIdentity } from './verified-device-identity';
 import type { RemoteRequestProofContext } from '@aglit-ai/crypto/request-signing';
 /* eslint-disable max-lines */
@@ -1155,7 +1156,8 @@ const parseResponsePayload = async (
   response: Response,
   publicAuthSessionId: string | null,
   remoteSessionAesKeyBase64?: string | null,
-  requireEncryptedResponse = false
+  requireEncryptedResponse = false,
+  expectedRequestNonce?: string
 ): Promise<any> => {
   // The response belongs to the credential snapshot captured for this request.
   // A concurrent session repair must not make another session's key acceptable.
@@ -1164,7 +1166,7 @@ const parseResponsePayload = async (
 
   const contentType = response.headers.get('content-type') ?? '';
   const rawText = await response.text();
-  if (requireEncryptedResponse && response.ok && response.status !== 204 && response.status !== 205) {
+  if (requireEncryptedResponse && response.ok) {
     let envelope: unknown;
     try {
       envelope = JSON.parse(rawText);
@@ -1201,7 +1203,9 @@ const parseResponsePayload = async (
   if (isEncryptedEnvelope(parsed)) {
     try {
       const decrypted = await decryptRemoteEnvelope(parsed as EncryptedPayloadEnvelope);
-      return decrypted;
+      return requireEncryptedResponse
+        ? unwrapRemoteResponse(decrypted, expectedRequestNonce ?? '', response.status)
+        : decrypted;
     } catch (decryptError) {
       if (publicAuthSessionId && isSymmetricEncryptedPayload(parsed)) {
         try {
@@ -1923,24 +1927,11 @@ const buildHeaders = async (
   let signingHeaders: Record<string, string> | null = null;
 
   if (isRemoteSessionContext && !isPublicAuthPath(_path)) {
-    try {
-      const nextSigningHeaders = await getSigningHeaders(body ?? {}, {
-        method: _method, path: buildUrlForContext(context, _path, options),
-        sessionToken: options?.remoteSessionTokenOverride ?? getRemoteSessionToken() ?? '',
-      });
-      if (nextSigningHeaders) {
-        signingHeaders = {
-          ...(signingHeaders ?? {}),
-          ...nextSigningHeaders,
-        };
-      } else {
-        console.warn('[RuntimeAPI] No signing key found for device (remote request)', {
-          path: _path,
-        });
-      }
-    } catch (err) {
-      console.warn('[RuntimeAPI] Failed to sign request:', err);
-    }
+    signingHeaders = await getSigningHeaders(body ?? {}, {
+      method: _method, path: buildUrlForContext(context, _path, options),
+      sessionToken: options?.remoteSessionTokenOverride ?? getRemoteSessionToken() ?? '',
+    });
+    if (!signingHeaders) throw new Error('Verified remote signing identity unavailable');
   }
 
   headers = buildRemoteSessionHeaders({
@@ -2270,7 +2261,8 @@ const makeRequest = async <T>(
       response,
       requestPublicAuthSessionId,
       remoteSessionAesKeyBase64,
-      isRemoteSessionContext && !isPublicAuthPath(path)
+      isRemoteSessionContext && !isPublicAuthPath(path),
+      headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce']
     );
   } catch (parseError) {
     const parseErrorCode =
@@ -2729,6 +2721,8 @@ const makeRawRequest = async (
     await waitForSharedRemoteTunnelCooldown(path, body, options?.signal);
   }
 
+  const responseKeySnapshot = isRemoteSessionContext
+    ? remoteSessionAesKeyForEncryptedPayload ?? await tryGetDerivedAesKeyBase64() : null;
   const response = await fetch(buildUrlForContext(context, path, options), {
     method,
     ...remoteRequestPriority(path),
@@ -2787,7 +2781,9 @@ const makeRawRequest = async (
       parsedBody = await parseResponsePayload(
         response.clone(),
         null,
-        remoteSessionAesKeyForEncryptedPayload ?? (await tryGetDerivedAesKeyBase64())
+        responseKeySnapshot,
+        !isPublicAuthPath(path),
+        headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce']
       );
     } catch {
       parsedBody = null;
@@ -2863,7 +2859,11 @@ const makeRawRequest = async (
   }
 
   return isRemoteSessionContext && !isPublicAuthPath(path)
-    ? requireEncryptedRemoteResponse(response, isEncryptedEnvelope) : response;
+    ? decodeRemoteHttpResponse(response, {
+      requestNonce: headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce'] ?? '',
+      isEnvelope: isEncryptedEnvelope,
+      decrypt: envelope => decryptPayloadWithAesKeyBase64(envelope, responseKeySnapshot),
+    }) : response;
 };
 
 // ============================================================================

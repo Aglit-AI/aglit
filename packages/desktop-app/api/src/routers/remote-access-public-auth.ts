@@ -15,7 +15,7 @@ import type {
   RemoteAccessChatConfig,
   PublicChatAuthMode,
 } from '../services/remote/remote-access-service';
-import { RemoteAccessService, getDeviceId } from '../services/remote/remote-access-service';
+import { RemoteAccessService } from '../services/remote/remote-access-service';
 import {
   RemoteSessionService,
   REMOTE_SESSION_COOKIE,
@@ -2283,7 +2283,14 @@ const identityProofResponse = (req: RemoteAccessRequest, res: Response): void =>
     if (typeof sessionId !== 'string' || typeof token !== 'string') {
       return res.status(503).json({ error: 'identity_proof_unavailable', authenticated: false });
     }
-    void getRemoteSessionService().createDeviceIdentityProof(sessionId, token, getDeviceId())
+    void (async () => {
+      const localDeviceId = await getRemoteAccessService().getRegisteredDeviceId();
+      const requestedDeviceId = extractExpectedDeviceId(req, req.body as PublicAuthRequestBody);
+      const installedEmployee = requestedDeviceId && requestedDeviceId !== localDeviceId
+        ? await resolveKeyBoundEmployeeScope(getStorageManager(), requestedDeviceId) : null;
+      const deviceId = installedEmployee && requestedDeviceId ? requestedDeviceId : localDeviceId;
+      return getRemoteSessionService().createDeviceIdentityProof(sessionId, token, deviceId);
+    })()
       .then(deviceIdentityProof => json({ ...body, deviceIdentityProof }))
       .catch(() => { res.status(503); json({ error: 'identity_proof_unavailable', authenticated: false }); });
     return res;

@@ -1,3 +1,5 @@
+import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
+import { unwrapRemoteResponse } from '@aglit-ai/crypto/remote-channel-binding';
 import { verifyRemoteBootstrapIdentity } from './verified-device-identity';
 import { buildRuntimeApiPath, RuntimeApiEndpoint, privateAssetRequest } from '@aglit-ai/types';
 import { generateEncryptionKeyPair } from '@aglit-ai/crypto/browser-remote-session-encryption';
@@ -6,7 +8,6 @@ import {
   decryptRemoteSessionPayload,
   encryptRemoteSessionPayload,
   isRemoteSessionEncryptedPayload,
-  remoteSessionBase64ToBytes,
 } from '@aglit-ai/crypto/remote-session-crypto';
 import { buildRemoteSessionHeaders } from '@aglit-ai/crypto/remote-session';
 import { getRemotePublicApiAuthHeaders, getRemoteUserEmail } from '../config/api-auth-storage';
@@ -258,84 +259,17 @@ async function requestScopedRemote<T>(
     if (sessions.get(key) === pending) sessions.delete(key);
     void deleteScopedConnectionCache(diskId);
   }
-  // SSE belongs to the same per-device encryption session as the request. Decode it
-  // here so consumers never borrow the currently selected desktop's key.
-  if (
-    options?.rawResponse &&
-    response.ok &&
-    response.body &&
-    response.headers.get('content-type')?.includes('text/event-stream')
-  ) {
-    const decoder = new TextDecoder();
-    const encoder = new TextEncoder();
-    let pendingLine = '';
-    const decodeLine = (line: string): string => {
-      if (!line.startsWith('data:')) return line;
-      let event: unknown;
-      try {
-        event = JSON.parse(line.slice(5).trim());
-      } catch {
-        throw new Error('Unencrypted remote event refused');
-      }
-      if (!isRemoteSessionEncryptedPayload(event)) throw new Error('Unencrypted remote event refused');
-      return isRemoteSessionEncryptedPayload(event)
-        ? 'data: ' + JSON.stringify(decryptRemoteSessionPayload(session.aesKey, event))
-        : line;
-    };
-    const stream = response.body.pipeThrough(
-      new TransformStream<Uint8Array, Uint8Array>({
-        transform(chunk, controller) {
-          pendingLine += decoder.decode(chunk, { stream: true });
-          let end: number;
-          while ((end = pendingLine.indexOf('\n')) >= 0) {
-            controller.enqueue(encoder.encode(decodeLine(pendingLine.slice(0, end)) + '\n'));
-            pendingLine = pendingLine.slice(end + 1);
-          }
-        },
-        flush(controller) {
-          pendingLine += decoder.decode();
-          if (pendingLine) controller.enqueue(encoder.encode(decodeLine(pendingLine)));
-        },
-      })
-    );
-    const headers = new Headers(response.headers);
-    headers.delete('x-aglit-encrypted');
-    headers.delete('content-length');
-    return new Response(stream, { status: response.status, headers }) as T;
-  }
-
-  if (
-    options?.rawResponse &&
-    (!response.ok ||
-      response.status === 204 ||
-      !response.headers.get('content-type')?.includes('json'))
-  )
-    return response as T;
-  const result = await responsePayload(response, session.aesKey);
-  if (response.ok && response.status !== 204 && !isRemoteSessionEncryptedPayload(result)) {
-    throw new Error('Unencrypted remote response refused');
-  }
-  const decoded = isRemoteSessionEncryptedPayload(result)
-    ? decryptRemoteSessionPayload(session.aesKey, result)
-    : result;
   if (options?.rawResponse) {
-    const binary = decoded?._binary && typeof decoded.data === 'string';
-    const headers = new Headers();
-    headers.set(
-      'Content-Type',
-      binary ? decoded.contentType || 'application/octet-stream' : 'application/json'
-    );
-    return new Response(
-      binary
-        ? Uint8Array.from(remoteSessionBase64ToBytes(decoded.data)).buffer
-        : JSON.stringify(decoded),
-      {
-        status: response.status,
-        headers,
-      }
-    ) as T;
+    return await decodeRemoteHttpResponse(response, {
+      requestNonce: nonce,
+      isEnvelope: isRemoteSessionEncryptedPayload,
+      decrypt: envelope => decryptRemoteSessionPayload(session.aesKey, envelope),
+    }) as T;
   }
-  return decoded as T;
+  const result = await responsePayload(response, session.aesKey);
+  if (!isRemoteSessionEncryptedPayload(result)) throw new Error('Unauthenticated remote response refused');
+  return unwrapRemoteResponse<T>(decryptRemoteSessionPayload(session.aesKey, result), nonce, response.status);
+
 }
 
 type ScopedRequestOptions = NonNullable<Parameters<typeof requestScopedRemote>[4]>;

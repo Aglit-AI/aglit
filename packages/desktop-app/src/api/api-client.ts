@@ -1,3 +1,4 @@
+import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 
 import {
@@ -656,8 +657,7 @@ class ApiClient {
             );
           }
         } catch (signingError) {
-          // Non-fatal: request proceeds without signing (server may reject if it requires signing)
-          console.warn('[API] Failed to sign request:', signingError);
+          throw signingError;
         }
       }
 
@@ -681,7 +681,16 @@ class ApiClient {
         fetchOptions.credentials = 'include';
       }
 
-      const response = await fetch(this.getApiUrl(resolvedPath), fetchOptions);
+      const responseKeySnapshot = isRemoteSessionMode && !isPublicAuthPath
+        ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64() : null;
+      let response = await fetch(this.getApiUrl(resolvedPath), fetchOptions);
+      if (isRemoteSessionMode && !isPublicAuthPath) {
+        response = await decodeRemoteHttpResponse(response, {
+          requestNonce: headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce'] ?? '',
+          isEnvelope: runtimeAPI.isSecurityEncryptedEnvelope,
+          decrypt: envelope => runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(envelope, responseKeySnapshot),
+        });
+      }
 
       // NOTE: We intentionally do NOT update the server encryption public key from API responses.
       // The key is only set during 2FA completion to avoid race conditions where old in-flight
@@ -698,11 +707,6 @@ class ApiClient {
         encryptedHeader === '1' ||
         (typeof encryptedHeader === 'string' && encryptedHeader.toLowerCase() === 'true');
       const responseText = await response.text();
-      if (isRemoteSessionMode && !isPublicAuthPath && response.ok && response.status !== 204 && response.status !== 205) {
-        let protectedPayload: unknown;
-        try { protectedPayload = JSON.parse(responseText); } catch { throw new Error('Unencrypted remote response refused'); }
-        if (!runtimeAPI.isSecurityEncryptedEnvelope(protectedPayload)) throw new Error('Unencrypted remote response refused');
-      }
       let parsedBody: unknown = null;
 
       if (this.shouldAttemptJsonParse(responseText, isJsonResponse)) {
