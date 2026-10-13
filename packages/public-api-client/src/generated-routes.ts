@@ -191,8 +191,8 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['PublicApiCreateUserWithOAuthResponse'];
   };
   '/users/me': {
-    input: {};
-    output: components['schemas']['GenericObject'] | components['schemas']['PublicApiUserResponse'];
+    input: {} | components['schemas']['PublicApiUpdateUserProfileRequest'];
+    output: components['schemas']['GenericObject'] | components['schemas']['PublicApiUserResponse'] | components['schemas']['PublicApiUpdateUserProfileResponse'];
   };
   '/users/me/chat-stars': {
     input: {} | components['schemas']['PublicApiChatStarChoice'];

@@ -35,7 +35,6 @@
     "deploy:worker-notification": "node ../../scripts/deploy/with-cloudflare-token.mjs -- wrangler deploy --config wrangler-notification.toml",
     "deploy:staging": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-staging -- sh -c \"pnpm run build:raw && pnpm run security-scan && node infra/scripts/deploy-hybrid.js\"",
     "deploy:production": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-production -- sh -c \"pnpm run build:raw && pnpm run security-scan && node infra/scripts/deploy-hybrid.js\"",
-    "verify:vanity-assets": "node scripts/verify-enterprise-vanity-assets.mjs",
     "verify:enterprise-runtime": "node scripts/verify-enterprise-runtime.mjs --optional",
     "tail": "wrangler tail",
     "types": "wrangler types",

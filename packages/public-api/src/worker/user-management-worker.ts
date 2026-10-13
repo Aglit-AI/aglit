@@ -1,3 +1,4 @@
+import { extractBearerCredential } from './bearer-credential';
 /**
  * Public API - Cloudflare Worker for User Management Service
  *
@@ -5,6 +6,7 @@
  * Built with Hono for optimal Cloudflare Workers performance.
  */
 
+import { handleUpdateUserProfile } from './user-profile-update-handler';
 import { acceptedTeamNotificationRecipient } from './team-notification-recipient-policy';
 import { buildFcmData } from './fcm-notification-data';
 import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
@@ -77,6 +79,7 @@ import {
 } from './managed-device-registry-types';
 import { buildManagedDeviceAgentEmailBoxes } from './managed-device-email-boxes';
 import {
+  isModelProxyAuthRoute,
   resolveModelProxyAuthenticatedIdentity,
   verifyModelProxyAuthToken,
 } from './model-proxy-auth-token';
@@ -2775,17 +2778,7 @@ app.use('*', async (c, next) => {
   });
 });
 
-const extractBearerToken = (c: WorkerContext): string | null => {
-  const authHeader =
-    c.req.header('x-aglit-authorization') ??
-    c.req.header('Authorization') ??
-    c.req.header('authorization');
-  if (!authHeader?.startsWith('Bearer ')) {
-    return null;
-  }
-  const token = authHeader.substring(7).trim();
-  return token || null;
-};
+const extractBearerToken = (c: WorkerContext): string | null => extractBearerCredential(c.req.raw.headers);
 
 const setAuthenticatedContext = (
   c: WorkerContext,
@@ -2847,6 +2840,18 @@ const resolveStoredUserByEmail = async (
 
 // Authentication middleware (for protected routes)
 export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
+  const bearerToken = extractBearerToken(c);
+  if (
+    (bearerToken?.startsWith('aglit_model_proxy_v1.') ||
+      c.get('authContext')?.source === 'model-proxy-token') &&
+    !isModelProxyAuthRoute(c.req.method, new URL(c.req.url).pathname)
+  ) {
+    return c.json(
+      { error: 'Forbidden', message: 'Model proxy token is restricted to model APIs' },
+      403
+    );
+  }
+
   if (c.get('authenticatedUser')) {
     await next();
     return;
@@ -2855,7 +2860,6 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
   const authService = c.get('authService') as AuthorizationService;
   const userService = c.get('userService') as UserInformationService;
 
-  const bearerToken = extractBearerToken(c);
   const hasBearerToken = Boolean(bearerToken);
 
   if (bearerToken?.startsWith('aglit_spoof_')) {
@@ -2966,6 +2970,50 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
   if (spoofTokenFromCookie && !hasBearerToken) {
     const spoofRecord = await authService.validateSpoofToken(spoofTokenFromCookie);
     if (spoofRecord) {
+      let actorSession: Awaited<ReturnType<typeof resolveSpoofActorSession>>;
+      if (SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())) {
+        actorSession = await resolveSpoofActorSession(authService, spoofRecord.actorSessionId);
+      } else {
+        // An impersonation cookie is ambient authority. Mutations must prove
+        // possession of the CSRF token for the token's still-valid actor session;
+        // a different browser session must never authorize the impersonation.
+        const boundActorSessionId = spoofRecord.actorSessionId?.trim();
+        const actorSessionId = authService.extractSessionFromCookie(cookieHeader) ||
+          c.req.header(PUBLIC_API_REMOTE_AUTH_SESSION_HEADER)?.trim();
+        let session;
+        try {
+          session = boundActorSessionId && actorSessionId
+            ? await authService.validateSession(actorSessionId, { throwOnUnavailable: true })
+            : null;
+        } catch {
+          c.header('Retry-After', '1');
+          return c.json(
+            {
+              error: 'Service Unavailable',
+              code: 'auth_service_unavailable',
+              message: 'Authentication is temporarily unavailable. Retry this request.',
+            },
+            503
+          );
+        }
+        if (
+          !session ||
+          (boundActorSessionId !== session.sessionId && boundActorSessionId !== actorSessionId) ||
+          session.userId !== spoofRecord.actorUserId ||
+          session.email.trim().toLowerCase() !== spoofRecord.actorEmail.trim().toLowerCase() ||
+          !authService.validateCsrfToken(session.csrfToken, c.req.header('X-AGLIT-CSRF'))
+        ) {
+          return c.json(
+            {
+              error: 'Forbidden',
+              code: 'csrf_invalid',
+              message: 'Impersonation cookie changes require a valid actor session and CSRF token.',
+            },
+            403
+          );
+        }
+        actorSession = { sessionId: actorSessionId, csrfToken: session.csrfToken };
+      }
       const actor =
         (await resolveStoredUserByEmail(
           userService,
@@ -3002,7 +3050,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
           isImpersonating: true,
           source: 'spoof-token',
         },
-        await resolveSpoofActorSession(authService, spoofRecord.actorSessionId)
+        actorSession
       );
       await next();
       return;
@@ -6040,45 +6088,7 @@ app.get('/me/demo-eligibility', requireAuth, async c => {
 });
 
 // PUT /me - Update current user's data
-app.put('/me', requireAuth, async c => {
-  try {
-    const authenticatedUser = c.get('authenticatedUser');
-    if (!authenticatedUser) {
-      return c.json(
-        {
-          error: 'Unauthorized',
-          message: 'User context missing after authentication',
-        },
-        401
-      );
-    }
-    const userService = c.get('userService');
-    const updateRequest: UpdateUserRequest = await c.req.json();
-
-    const result = await userService.updateUser(authenticatedUser.id, updateRequest);
-    return c.json(result);
-  } catch (error) {
-    console.error('Update user error:', error);
-
-    if (error instanceof Error && error.message.includes('not found')) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message: error.message,
-        },
-        404
-      );
-    }
-
-    return c.json(
-      {
-        error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      },
-      500
-    );
-  }
-});
+app.put('/me', requireAuth, handleUpdateUserProfile);
 
 // POST /telemetry - Ingest telemetry (metrics + selected logs)
 app.post('/telemetry', async c => {
