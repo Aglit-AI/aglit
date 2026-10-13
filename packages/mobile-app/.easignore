@@ -20,3 +20,22 @@ oauth-tokens.json
 *.pem
 *.key
 
+# Exclude task-local outputs when cloud-building a sparse monorepo checkout.
+**/node_modules/**
+**/dist/**
+**/dist-*/**
+**/build/**
+**/build-host-device/**
+**/Pods/**
+**/.build/**
+**/.cache/**
+**/.expo/**
+**/.wrangler/**
+**/.build-logs/**
+**/*.xcresult/**
+**/*.tsbuildinfo
+**/*.log
+**/.env
+**/.env.*
+**/keystore-backups/**
+
