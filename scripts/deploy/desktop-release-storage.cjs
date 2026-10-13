@@ -168,7 +168,7 @@ async function stageR2CustomerRelease({ releaseDir, sourceCommit, version, putOb
     tagName, manifest, metadata, staged: true, published: false,
     async publish() {
       await uploadVerified(`${root}/latest.json`, Buffer.from(JSON.stringify(metadata)), 'application/json');
-      return { published: true, tagName, url: '/api/users/me/desktop/customer-releases/mac' };
+      return { published: true, tagName, url: '/api/downloads/customer/mac' };
     },
   };
 }
