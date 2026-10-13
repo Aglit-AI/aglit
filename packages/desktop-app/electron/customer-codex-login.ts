@@ -1,17 +1,36 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 
 export type CustomerCodexCommand = { command: string; args: readonly string[] };
 
 function assertChatGPTCredential(credential: Buffer): void {
   const parsed = JSON.parse(credential.toString('utf8'));
-  if (parsed.auth_mode !== 'chatgpt' || !parsed.tokens ||
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+      (parsed.auth_mode != null && parsed.auth_mode !== 'chatgpt') || !parsed.tokens ||
       typeof parsed.tokens.access_token !== 'string' || !parsed.tokens.access_token ||
       typeof parsed.tokens.refresh_token !== 'string' || !parsed.tokens.refresh_token ||
-      typeof parsed.tokens.id_token !== 'string' || !parsed.tokens.id_token || parsed.OPENAI_API_KEY)
+      typeof parsed.tokens.id_token !== 'string' || !parsed.tokens.id_token || parsed.OPENAI_API_KEY ||
+      parsed.agent_identity != null || parsed.personal_access_token != null ||
+      parsed.bedrock_api_key != null || parsed.bedrock_access_keys != null)
     throw new Error('Provider login unavailable');
+}
+
+function normalizeCustomerCodexCredential(credential: Buffer): Buffer {
+  assertChatGPTCredential(credential);
+  const parsed = JSON.parse(credential.toString('utf8'));
+  const tokens = parsed.tokens;
+  if ([tokens.access_token, tokens.refresh_token, tokens.id_token].some(value =>
+    !value.trim() || value.length > 65536) ||
+    (tokens.account_id != null && (typeof tokens.account_id !== 'string' || !tokens.account_id || tokens.account_id.length > 256)) ||
+    (parsed.last_refresh != null && (typeof parsed.last_refresh !== 'string' || !Number.isFinite(Date.parse(parsed.last_refresh)))))
+    throw new Error('Provider login unavailable');
+  return Buffer.from(JSON.stringify({ auth_mode: 'chatgpt', tokens: {
+    access_token: tokens.access_token, refresh_token: tokens.refresh_token, id_token: tokens.id_token,
+    ...(tokens.account_id != null ? { account_id: tokens.account_id } : {}),
+  }, ...(parsed.last_refresh != null ? { last_refresh: parsed.last_refresh } : {}) }));
 }
 
 /** Only called after native user consent. Fixed path; no renderer paths or keychain enumeration. */
@@ -73,9 +92,36 @@ function assertClaudeCredential(credential: Buffer): void {
     throw new Error('Provider login unavailable');
 }
 
-export const importExistingCustomerCodex = (options: {
+export async function importExistingCustomerCodex(options: {
   home: string; assertOwner: () => Promise<unknown>; signal: AbortSignal;
-}) => importExistingProviderFile({ ...options, provider: 'codex' });
+}): Promise<Buffer> {
+  await options.assertOwner();
+  if (process.platform !== 'darwin' || !path.isAbsolute(options.home) || options.signal.aborted)
+    throw new Error('Provider login unavailable');
+  const home = fs.realpathSync(options.home);
+  const directory = path.join(home, '.codex');
+  let filePresent = false;
+  try { fs.lstatSync(path.join(directory, 'auth.json')); filePresent = true; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Provider login unavailable'); }
+  // An unreadable, malformed or symlinked file never triggers a different store.
+  // Only absence admits the exact default CLI keyring item; custom stores are not searched.
+  const original = filePresent ? await importExistingProviderFile({ ...options, provider: 'codex' }) :
+    await readDefaultProviderKeychain({ ...options, provider: 'codex' });
+  if (!original) throw new Error('Existing Codex login unavailable');
+  try {
+    if (!filePresent) {
+      try {
+        fs.lstatSync(path.join(directory, 'auth.json'));
+        throw new Error('Codex credential store changed');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Codex credential store changed');
+      }
+    }
+    await options.assertOwner();
+    if (options.signal.aborted) throw new Error('Provider login cancelled');
+    return normalizeCustomerCodexCredential(original);
+  } finally { original.fill(0); }
+}
 
 /** Only the default xAI OAuth issuer is supported; no API keys or MCP records. */
 function normalizeGrokCredential(credential: Buffer) {
@@ -140,13 +186,28 @@ export async function importExistingCustomerGemini(options: {
   finally { original.fill(0); }
 }
 
-/** Exact default Claude Code item only. No enumeration, shell or diagnostic output. */
-async function readDefaultClaudeKeychain(options: {
-  home: string; assertOwner: () => Promise<unknown>; signal: AbortSignal;
+/** Exact default CLI item only. No enumeration, shell or diagnostic output. */
+async function readDefaultProviderKeychain(options: {
+  home: string; provider: 'codex' | 'claude'; assertOwner: () => Promise<unknown>; signal: AbortSignal;
 }): Promise<Buffer | null> {
   await options.assertOwner();
   if (process.platform !== 'darwin' || !path.isAbsolute(options.home) || options.signal.aborted)
     throw new Error('Provider login unavailable');
+  const home = fs.realpathSync(options.home);
+  let service = 'Claude Code-credentials';
+  let account = os.userInfo().username;
+  if (options.provider === 'codex') {
+    const directory = path.join(home, '.codex');
+    try {
+      const stat = fs.lstatSync(directory);
+      if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() ||
+          (stat.mode & 0o022) || fs.realpathSync(directory) !== directory)
+        throw new Error('Provider login unavailable');
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Provider login unavailable'); }
+    // Codex direct keyring storage binds its account to canonical CODEX_HOME.
+    service = 'Codex Auth';
+    account = 'cli|' + createHash('sha256').update(directory).digest('hex').slice(0, 16);
+  }
   const lifetime = new AbortController();
   const abort = () => lifetime.abort();
   options.signal.addEventListener('abort', abort, { once: true });
@@ -161,10 +222,10 @@ async function readDefaultClaudeKeychain(options: {
   const chunks: Buffer[] = [];
   try {
     const credential = await new Promise<Buffer | null>((resolve, reject) => {
-      const child = spawn('/usr/bin/security', ['find-generic-password', '-s', 'Claude Code-credentials',
-        '-a', os.userInfo().username, '-w'], {
+      const child = spawn('/usr/bin/security', ['find-generic-password', '-s', service,
+        '-a', account, '-w'], {
         shell: false, stdio: ['ignore', 'pipe', 'ignore'], signal: lifetime.signal,
-        env: { HOME: options.home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8' },
+        env: { HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8' },
       });
       let size = 0; let failed = false;
       let kill: ReturnType<typeof setTimeout> | undefined;
@@ -188,7 +249,10 @@ async function readDefaultClaudeKeychain(options: {
     try {
       await options.assertOwner();
       if (lifetime.signal.aborted) throw new Error('Provider login cancelled');
-      if (credential) assertClaudeCredential(credential);
+      if (credential) {
+        if (options.provider === 'codex') assertChatGPTCredential(credential);
+        else assertClaudeCredential(credential);
+      }
       return credential;
     } catch { credential?.fill(0); throw new Error('Provider login unavailable'); }
   } finally {
@@ -201,7 +265,7 @@ async function readDefaultClaudeKeychain(options: {
 export async function importExistingCustomerClaude(options: {
   home: string; assertOwner: () => Promise<unknown>; signal: AbortSignal;
 }): Promise<Buffer> {
-  const original = await readDefaultClaudeKeychain(options) ??
+  const original = await readDefaultProviderKeychain({ ...options, provider: 'claude' }) ??
     await importExistingProviderFile({ ...options, provider: 'claude' });
   try {
     const oauth = JSON.parse(original.toString('utf8')).claudeAiOauth;
