@@ -128,7 +128,7 @@ export class CustomerWindowsGuestCustody {
   }
   private async ready(): Promise<CustomerWindowsNativeFacts> {
     const facts = await this.native();
-    if (facts.whpState !== 1 || !facts.hypervisorPresent) throw new Error('Enable Windows Hypervisor Platform and restart Windows before setup');
+    if (facts.whpState !== 1 || !facts.hypervisorPresent || !facts.whpUsable) throw new Error('Enable Windows Hypervisor Platform and restart Windows before setup');
     const profile = await fs.promises.realpath(this.deps.profile);
     if (profile.toLowerCase() !== this.deps.profile.toLowerCase()) throw new Error('Canonical native profile required');
     await this.directory(this.root);

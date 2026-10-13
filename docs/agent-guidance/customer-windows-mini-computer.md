@@ -3,7 +3,8 @@
 The customer path uses the free VirtualBox 7.2 **base package** with its Windows
 native API execution engine, rather than the Hyper-V management feature. The
 native eligibility probe checks Windows 11 x64, Windows Hypervisor Platform
-availability and hardware/hypervisor state. It does not require a Professional
+availability and hardware/hypervisor state, with a fixed System32-only
+`WHvGetCapability` query before admitting an active native VM engine. It does not require a Professional
 SKU. The Mac result remains Apple Silicon plus Tart. Windows ARM and older Windows
 releases are not enabled by this implementation.
 
@@ -66,7 +67,8 @@ flowchart LR
 
 On the trusted `allens-windows` builder, the implemented fixed read-only probe
 returned Windows 11 build 26200, client OS, Windows Hypervisor Platform **disabled**,
-a running Windows hypervisor, and **no VirtualBox installation**. No feature,
+a running Windows hypervisor, WHP not yet usable, and **no VirtualBox
+installation**. No feature,
 installer, driver, reboot, VM or host policy was changed. Node syntax checks and
 Windows PowerShell parser checks cover the new source only; they do not establish
 VM boot or native control readiness.

@@ -16,6 +16,8 @@ export async function inspectCustomerHostPlatform(): Promise<CustomerHostPlatfor
     const facts = await readCustomerWindowsNativeFacts();
     if (!facts.client || facts.build < 22000) return { supported: false, os: 'windows', reason: 'windows-11-required' };
     if (!facts.whpState) return { supported: false, os: 'windows', reason: 'windows-hypervisor-unavailable' };
+    if (facts.whpState === 1 && facts.hypervisorPresent && !facts.whpUsable)
+      return { supported: false, os: 'windows', reason: 'windows-hypervisor-unavailable' };
     return { supported: true, os: 'windows', vmEngine: 'virtualbox-whp', preparation:
       !facts.hypervisorPresent && !facts.firmwareVirtualization ? 'enable-virtualization' :
       facts.whpState !== 1 ? 'enable-windows-feature' : !facts.hypervisorPresent ? 'restart-windows' : 'ready' };
