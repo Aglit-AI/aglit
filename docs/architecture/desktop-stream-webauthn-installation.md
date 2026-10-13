@@ -233,6 +233,16 @@ Earlier cloud IDs above are superseded. Do not rebuild or resubmit completed rel
 
 - **Console:** source `fb3239626dcca9fe308a989fcf6e14c40d449fda`, worker
   `8c802156-3aa1-43fd-bb90-04e921f35818`; all six production assets matched.
+  This is historical delivery, not the current public UI. Fresh Chrome readback
+  on October 13 found entry `UJoZFq2o.js`; all 40 referenced modules returned 200
+  but none contained the FIDO channel, remote-origin override, passkey panel or
+  native bridge markers. The existing older tab's entry returned 404. A normal
+  public-only Console restoration was started from reviewed master
+  `23748255f8ec0e366ab72f6bc5f047db8338349a` in the clean owned launcher
+  `/private/tmp/aglit-fido-release-934`, with the shared build lease, source guards
+  and forced fresh UI build. Unified execution session `62291` is the current
+  restoration job; verify terminal outcome and production asset hashes before
+  reporting delivery. Agle runtime activation remains separate.
 - **iPhone:** EAS `ea1c5737-5f39-44c1-a6ed-7c2032ed3f32`, source `a1ecb29303`,
   version **1.0.270 (379)**, finished. IPA SHA-256
   `92e472c8d51105c23c8c184cf5738721d28bb87174e69c612985bbf4af1c3723`.
