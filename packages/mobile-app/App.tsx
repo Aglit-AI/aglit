@@ -1,6 +1,7 @@
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   AppState,
   type LayoutChangeEvent,
   StatusBar as NativeStatusBar,
@@ -11,6 +12,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { PublicApiClientError } from '@aglit-ai/public-api-client';
 import type WebView from 'react-native-webview';
 
 import {
@@ -433,6 +435,8 @@ function AppContent(): React.JSX.Element {
   const pendingInvitation = usePendingTeamInvitation();
   const openInvitationConversationRef = useRef<((target: ScopedMobileChatTarget) => Promise<void>) | null>(null);
   const [isPublicLoginRequired, setIsPublicLoginRequired] = useState(false);
+  const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
+  const accountSwitchInFlightRef = useRef(false);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
   const [initialLinkHydrationReady, setInitialLinkHydrationReady] = useState(false);
   const initialScopedLaunchHydratedRef = useRef(false);
@@ -2370,18 +2374,31 @@ function AppContent(): React.JSX.Element {
   }, [effectiveMobileWebChatTarget, isMobileWebViewRenderReady, mobileWebViewReadySessionId]);
 
   const handleReturnToSignIn = useCallback(() => {
-    setIsPublicLoginRequired(true);
+    if (accountSwitchInFlightRef.current) return;
+    accountSwitchInFlightRef.current = true;
+    setIsSwitchingAccount(true);
     void (async () => {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 5000);
       try {
-        await invitationClient.invoke('/users/me/logout', {}, { signal: controller.signal });
+        try {
+          await invitationClient.invoke('/users/me/logout', {}, { signal: controller.signal });
+        } catch (failure) {
+          // An expired session is already signed out. Other failures must leave
+          // the current account in place until its revocation can be confirmed.
+          if (!(failure instanceof PublicApiClientError && failure.status === 401)) throw failure;
+        } finally {
+          clearTimeout(timeout);
+        }
+        await clearAuthState();
+        setIsPublicLoginRequired(true);
       } catch {
-        console.warn('[mobile auth] Unable to revoke session while switching accounts');
+        Alert.alert('Unable to switch accounts', 'Please check your connection and try again.');
       } finally {
         clearTimeout(timeout);
+        accountSwitchInFlightRef.current = false;
+        setIsSwitchingAccount(false);
       }
-      await clearAuthState();
     })();
   }, [invitationClient, clearAuthState]);
 
@@ -2400,12 +2417,12 @@ function AppContent(): React.JSX.Element {
     pendingInvitation.clear();
   };
 
-  if (!remoteAuthBootstrapReady || !pendingInvitation.ready) {
+  if (!remoteAuthBootstrapReady || !pendingInvitation.ready || isSwitchingAccount) {
     return (
       <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
         <StatusBar style="dark" backgroundColor="#f3f4f7" />
         <ActivityIndicator color="#111827" />
-        <Text style={styles.mobileWebShellLoadingText}>Opening Aglit</Text>
+        <Text style={styles.mobileWebShellLoadingText}>{isSwitchingAccount ? 'Switching account' : 'Opening Aglit'}</Text>
       </View>
     );
   }
