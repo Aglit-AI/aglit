@@ -3765,7 +3765,7 @@ components:
     PipelineDeviceHealth:
       type: object
       additionalProperties: false
-      required: [checkedAt, supervisorReachable, guardedRollback, supervisorPid, activeGenerationId, generationId, healthCheckedAt, mainHealthy, remoteHealthy, state, reason]
+      required: [checkedAt, supervisorReachable, guardedRollback, supervisorPid, activeGenerationId, generationId, healthCheckedAt, mainHealthy, remoteHealthy, publicAliasCheckedAt, publicAliasHealthy, publicAliasGenerationId, state, reason]
       properties:
         checkedAt: { type: integer }
         supervisorReachable: { type: boolean }
@@ -3776,8 +3776,11 @@ components:
         healthCheckedAt: { type: [integer, 'null'] }
         mainHealthy: { type: [boolean, 'null'] }
         remoteHealthy: { type: [boolean, 'null'] }
+        publicAliasCheckedAt: { type: [integer, 'null'] }
+        publicAliasHealthy: { type: [boolean, 'null'] }
+        publicAliasGenerationId: { type: [string, 'null'], pattern: '^[A-Za-z0-9._-]{1,128}$' }
         state: { type: string, enum: [healthy, unhealthy, starting, unknown] }
-        reason: { type: string, enum: [none, main-unhealthy, remote-unhealthy, no-serving-generation, health-stale, probe-unavailable] }
+        reason: { type: string, enum: [none, main-unhealthy, remote-unhealthy, public-alias-unhealthy, public-alias-generation-mismatch, no-serving-generation, health-stale, probe-unavailable, public-alias-probe-failed] }
     PipelineReconciliation:
       type: object
       additionalProperties: false
