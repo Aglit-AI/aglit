@@ -1,5 +1,22 @@
 # Cloudflare cost controls
 
+Production managed devices resolve their stable device API origin from the bundled
+registry and origin template without reading `SUBDOMAIN_REGISTRY`. The production
+subdomain proxy already forwards these named-tunnel aliases directly. Development
+(including isolated localhost squads) and unmanaged devices retain registered-origin
+lookups. This is transport resolution only: session validation, signed employee
+requests, team policy and device authorization still run at their existing boundaries.
+Do not replace this with a negative cache that delays new registration discovery.
+
+```mermaid
+flowchart LR
+  A[Existing request authentication and authorization] --> B{Production managed device?}
+  B -->|Yes| C[Stable device API origin: zero routing KV reads]
+  B -->|No| D[Current registered-origin lookup]
+  C --> E[Existing signed tunnel forwarding and runtime checks]
+  D --> E
+```
+
 Production notification attention uses authenticated user-global SSE, not five-second KV polling. Preserve that path and its reconnect replay and visibility cleanup when deploying.
 
 Notification audit history shares the existing `USER_NOTIFICATION_EVENTS` Durable Object. Keep at most 100 records per authenticated user for 30 days; SSE replays only the last ten minutes. Normal sends do not duplicate the audit into `PUSH_DEVICES` or list KV records for pruning. The authenticated history endpoint imports the bounded legacy KV history once, then reads only a recovery marker from KV. An object outage writes a legacy audit and updates that marker, so the recovered object imports the missing records without repeating OS push delivery. Legacy data and the seven-day latest-notification compatibility endpoint remain available.

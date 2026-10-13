@@ -1,7 +1,8 @@
 import { namespaceDesktopViteResponse } from '../../../infra/scripts/local-vite-response-namespace';
 import { infoLog } from '../../core/info-logging';
 import type { RemoteChatEnv } from './contracts';
-import { resolveDeviceTunnelOrigin } from './device-registry';
+import { buildDeterministicDeviceApiOrigin, resolveDeviceTunnelOrigin } from './device-registry';
+import managedDeviceRegistry from '../managed-device-registry.json';
 import {
   applySecurityHeaders,
   getAppBaseUrl,
@@ -511,13 +512,27 @@ type DeviceTunnelRegistration = {
   mcpServerInfo?: { tunnelUrl?: string };
 };
 
-/** The registered device tunnel. The same record the subdomain proxy forwards to. */
+const managedDeviceIds = new Set(
+  managedDeviceRegistry
+    .map(device => device.deviceId?.trim().toLowerCase())
+    .filter((deviceId): deviceId is string => Boolean(deviceId))
+);
+
+/** Routing only. Authentication and device authorization remain caller-owned. */
 export const resolveRegisteredDeviceTunnelOrigin = async (
   deviceId: string | null | undefined,
   env: RemoteChatEnv & { SUBDOMAIN_REGISTRY?: DeviceTunnelRegistry }
 ): Promise<string | null> => {
   const normalizedDeviceId = deviceId?.trim().toLowerCase();
-  if (!normalizedDeviceId || !env.SUBDOMAIN_REGISTRY) return null;
+  if (!normalizedDeviceId) return null;
+  // Production managed devices use stable named tunnels. The subdomain proxy
+  // already forwards these aliases without registration. A missing registration
+  // must not cost a KV read on every authenticated API/employee request.
+  // Development retains registered origins, including isolated localhost squads.
+  if (env.ENVIRONMENT === 'production' && managedDeviceIds.has(normalizedDeviceId)) {
+    return buildDeterministicDeviceApiOrigin(normalizedDeviceId, env);
+  }
+  if (!env.SUBDOMAIN_REGISTRY) return null;
   const registration = await env.SUBDOMAIN_REGISTRY.get<DeviceTunnelRegistration>(
     `${normalizedDeviceId}-api`,
     'json'
