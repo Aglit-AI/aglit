@@ -1,3 +1,4 @@
+import { requireProviderMediaFanout } from '../../../../shared/remote-media-transport-policy';
 import { CloudflareRealtimePublisher } from './cloudflareRealtimePublisher';
 import type { CloudflareRealtimePublisherOptions } from './cloudflareRealtimePublisher';
 import type { CloudflareRealtimeSource } from './cloudflareRealtimeProtocol';
@@ -37,6 +38,7 @@ let startPromise: Promise<CloudflareRealtimeSource> | null = null;
 export const startPersistentCloudflareRealtimePublisher = async (
   options: PersistentCloudflareRealtimePublisherStartOptions
 ): Promise<CloudflareRealtimeSource> => {
+  requireProviderMediaFanout();
   if (startPromise) {
     return startPromise;
   }
@@ -66,6 +68,7 @@ export const bootstrapPersistentCloudflareRealtimePublisher = async (input: {
   onPublished?: CloudflareRealtimePublisherOptions['onPublished'];
   onStateChange?: CloudflareRealtimePublisherOptions['onStateChange'];
 }): Promise<PersistentCloudflareRealtimePublisherReady> => {
+  requireProviderMediaFanout();
   const { launch } = input;
   if (
     launch.managedDeviceIdentity.deviceId !== launch.scope.deviceId ||

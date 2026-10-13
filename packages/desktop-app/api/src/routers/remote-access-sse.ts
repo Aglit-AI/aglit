@@ -1,10 +1,22 @@
 import { Response } from 'express';
-import { container } from 'tsyringe';
-import { RemoteSessionService } from '../services/remote/remote-session-service';
+import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 
 const ENCRYPTED_HEADER = 'X-Aglit-Encrypted';
 const MAX_PENDING_SSE_BYTES = 1024 * 1024;
+
+const requiresRemoteEncryption = (req: RemoteAccessRequest): boolean =>
+  Boolean(req.encryptionKey || req.remoteUser || [req.originalUrl, req.baseUrl, req.url].some(
+    value => typeof value === 'string' && value.startsWith('/remote-access/')
+  ));
+
+const requireRemoteKey = (req: RemoteAccessRequest, res: Response): boolean => {
+  if (requiresRemoteEncryption(req) && !getAuthenticatedRemoteChannel(req)) {
+    res.destroy();
+    return false;
+  }
+  return true;
+};
 
 // A stalled client must not retain an unlimited copy of every device event. Already accepted
 // writes may drain normally; once the backlog exceeds the bound, disconnect this client so its
@@ -54,6 +66,7 @@ const flushRemoteSse = (res: Response): void => {
 };
 
 export const applyRemoteSseHeaders = (req: RemoteAccessRequest, res: Response): void => {
+  if (!requireRemoteKey(req, res)) return;
   if (!req.encryptionKey) {
     return;
   }
@@ -69,21 +82,12 @@ export const writeRemoteSseData = (
   res: Response,
   payload: unknown
 ): boolean => {
-  if (!canWriteRemoteSse(res)) {
+  if (!requireRemoteKey(req, res) || !canWriteRemoteSse(res)) {
     return false;
   }
 
   try {
-    const line = (() => {
-      if (!req.encryptionKey) {
-        return `data: ${JSON.stringify(payload)}\n\n`;
-      }
-      const remoteSessionService = container.resolve(RemoteSessionService);
-      const encrypted = remoteSessionService.encryptPayloadWithKey(req.encryptionKey, payload);
-      return `data: ${JSON.stringify(encrypted)}\n\n`;
-    })();
-
-    res.write(line);
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
     flushRemoteSse(res);
     return true;
   } catch (error) {
@@ -97,7 +101,7 @@ export const writeRemoteSseComment = (
   res: Response,
   comment = 'keep-alive'
 ): boolean => {
-  if (!canWriteRemoteSse(res)) {
+  if (!requireRemoteKey(req, res) || !canWriteRemoteSse(res)) {
     return false;
   }
 
@@ -120,48 +124,7 @@ export const writeRemoteSsePadding = (
   return writeRemoteSseComment(req, res, `open${padding}`);
 };
 
-const extractSsePayload = (chunk: string): unknown => {
-  const lines = chunk
-    .split('\n')
-    .map(line => line.trimEnd())
-    .filter(line => line.startsWith('data:'));
-  const payloadText = lines.map(line => line.slice(5).trimStart()).join('\n');
-  if (!payloadText) {
-    return null;
-  }
-  try {
-    return JSON.parse(payloadText);
-  } catch {
-    return payloadText;
-  }
-};
-
+/** The authenticated-channel responder wraps writes once, before any handler runs. */
 export const wrapRemoteSseWrite = (req: RemoteAccessRequest, res: Response): void => {
-  const remoteSessionService = req.encryptionKey ? container.resolve(RemoteSessionService) : null;
-  const originalWrite = res.write.bind(res);
-
-  res.write = ((chunk: any, ...args: any[]) => {
-    if (!canWriteRemoteSse(res)) return false;
-    if (!remoteSessionService) return originalWrite(chunk, ...args);
-    try {
-      const text =
-        typeof chunk === 'string' ? chunk : Buffer.isBuffer(chunk) ? chunk.toString('utf8') : null;
-      if (!text || !text.includes('data:')) {
-        return originalWrite(chunk, ...args);
-      }
-
-      const payload = extractSsePayload(text);
-      if (payload === null) {
-        return originalWrite(chunk, ...args);
-      }
-
-      const encrypted = remoteSessionService.encryptPayloadWithKey(req.encryptionKey!, payload);
-      return originalWrite(`data: ${JSON.stringify(encrypted)}\n\n`, ...args);
-    } catch (error) {
-      console.error('❌ [RemoteAccessSSE] Failed to wrap SSE write:', error);
-      // An encrypted stream must never fall back to sending the plaintext event.
-      res.destroy();
-      return false;
-    }
-  }) as typeof res.write;
+  requireRemoteKey(req, res);
 };

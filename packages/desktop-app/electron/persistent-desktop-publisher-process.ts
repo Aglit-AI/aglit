@@ -1,3 +1,4 @@
+import { requireProviderMediaFanout } from '../shared/remote-media-transport-policy';
 import * as path from 'path';
 import * as fs from 'fs';
 import type { BrowserWindow as ElectronBrowserWindow, IpcMain } from 'electron';
@@ -305,6 +306,7 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
 }): PersistentDesktopPublisherLifecycle & {
   authorizeSourceScope(request: PersistentDesktopPublisherOrchestration): Promise<void>;
 } => {
+  requireProviderMediaFanout();
   const processes = new Map<number, ElectronPublisherProcess>();
   const identity = readManagedDeviceIdentity(options.userDataPath, options.deviceId);
   const fallbackPublicApiBaseUrl = options.publicApiBaseUrl || 'https://console.aglit.ai';

@@ -1,3 +1,4 @@
+import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 
 import {
@@ -319,6 +320,7 @@ class ApiClient {
    * Respects environment mode - no fallback behavior for security
    */
   async call<T = unknown, TBody = unknown>(request: APIRequest<TBody>): Promise<T> {
+    const assertRequestScope = runtimeAPI.captureSecurityScope();
     // Use IPC in Electron environment (handle FormData conversion)
     if (this.isElectron() && !request.rawResponse) {
       const electronAPI = window.electronAPI as
@@ -644,18 +646,19 @@ class ApiClient {
           const signingHeaders =
             useSymmetricRemoteCrypto && ownerAuthSessionId
               ? await getSymmetricSigningHeaders(ownerAuthSessionId, signingTarget ?? {})
-              : await runtimeAPI.getSecuritySigningHeaders(signingTarget ?? {});
+              : await runtimeAPI.getSecuritySigningHeaders(signingTarget ?? {}, {
+                  method: request.method, path: resolvedPath,
+                  sessionToken: headers['X-Aglit-Remote-Session'] ?? headers['x-aglit-remote-session'] ?? '',
+                });
           if (signingHeaders) {
-            headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-            headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+            Object.assign(headers, signingHeaders);
           } else {
             console.warn(
               `[API] No signing key found for request (${request.method} ${resolvedPath})`
             );
           }
         } catch (signingError) {
-          // Non-fatal: request proceeds without signing (server may reject if it requires signing)
-          console.warn('[API] Failed to sign request:', signingError);
+          throw signingError;
         }
       }
 
@@ -679,7 +682,24 @@ class ApiClient {
         fetchOptions.credentials = 'include';
       }
 
-      const response = await fetch(this.getApiUrl(resolvedPath), fetchOptions);
+      const responseKeySnapshot = isRemoteSessionMode && !isPublicAuthPath
+        ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64() : null;
+      if (isRemoteSessionMode) assertRequestScope();
+      let response = await fetch(this.getApiUrl(resolvedPath), fetchOptions);
+      if (isRemoteSessionMode) assertRequestScope();
+      if (isRemoteSessionMode && !isPublicAuthPath) {
+        response = await decodeRemoteHttpResponse(response, {
+          requestNonce: headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce'] ?? '',
+          isEnvelope: runtimeAPI.isSecurityEncryptedEnvelope,
+          decrypt: async envelope => {
+            assertRequestScope();
+            const value = await runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(envelope, responseKeySnapshot);
+            assertRequestScope(); return value;
+          },
+        });
+      }
+
+      if (isRemoteSessionMode) assertRequestScope();
 
       // NOTE: We intentionally do NOT update the server encryption public key from API responses.
       // The key is only set during 2FA completion to avoid race conditions where old in-flight
@@ -696,6 +716,7 @@ class ApiClient {
         encryptedHeader === '1' ||
         (typeof encryptedHeader === 'string' && encryptedHeader.toLowerCase() === 'true');
       const responseText = await response.text();
+      if (isRemoteSessionMode) assertRequestScope();
       let parsedBody: unknown = null;
 
       if (this.shouldAttemptJsonParse(responseText, isJsonResponse)) {
@@ -713,10 +734,10 @@ class ApiClient {
           }
 
           if (jsonPayload !== undefined) {
-            const isEncryptedPayload =
+            const isEncryptedPayload = !isRemoteSessionMode && (
               isEncryptedResponse ||
               runtimeAPI.isSecurityEncryptedEnvelope(jsonPayload) ||
-              isSymmetricEncryptedPayload(jsonPayload);
+              isSymmetricEncryptedPayload(jsonPayload));
             parsedBody = isEncryptedPayload
               ? await this.parseEncryptedResponseBody(jsonPayload, useSymmetricRemoteCrypto)
               : jsonPayload;

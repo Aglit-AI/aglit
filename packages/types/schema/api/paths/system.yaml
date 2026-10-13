@@ -956,6 +956,16 @@
                 type: object
                 required: [success]
                 additionalProperties: true
+                properties:
+                  success:
+                    type: boolean
+                  status:
+                    type: object
+                    additionalProperties: true
+                    properties:
+                      deviceIdentityFingerprint:
+                        type: string
+                        description: SHA-256 fingerprint of this computer's persistent RSA identity. Display only in the local device settings as the out-of-band pairing reference.
   
   /system/enable-remote-mcp:
     post:

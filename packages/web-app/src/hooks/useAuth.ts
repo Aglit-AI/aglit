@@ -5,7 +5,7 @@ import { clearAglitCookies } from '../utils/fetchWithAuth';
 import { clearRemoteSession } from '../utils/remoteSessionApi';
 import { clearAllSigningKeys } from '../utils/requestSigning';
 import { setAnalyticsUserIdentity } from '../utils/analytics';
-import { webPublicApiClient, webPublicApiSecurity } from '../lib/publicApiClient';
+import { webPublicApiClient, webPublicApiSecurity, setWebRemoteAuthenticatedAccount } from '../lib/publicApiClient';
 import { isLocalWebAppHost, isLocalWebDevHost } from '../config';
 
 interface User {
@@ -268,6 +268,7 @@ export function useAuth(): UseAuthResult {
   const [isLoading, setIsLoading] = useState(true);
 
   const clearAuth = useCallback(() => {
+    setWebRemoteAuthenticatedAccount(null);
     setUser(null);
     setAnalyticsUserIdentity(null);
   }, []);
@@ -276,6 +277,7 @@ export function useAuth(): UseAuthResult {
     try {
       const data = (await webPublicApiClient.invoke('/users/me', {})) as PublicApiUserResponse;
       if (data.user) {
+        setWebRemoteAuthenticatedAccount(data.user.email);
         setUser(data.user);
         setAnalyticsUserIdentity(data.user.id);
         return;

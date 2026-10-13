@@ -1,3 +1,4 @@
+import { getNativeRemoteBootstrapKeys } from '@aglit-ai/public-api-client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { APP_CHAT_BASE_URL } from '../config';
@@ -5,14 +6,11 @@ import { useTypedTranslation } from '../i18n';
 import { trackEvent } from '../utils/analytics';
 import {
   getPinnedRemoteDeviceId,
-  getRemoteSessionId,
   getRemoteSessionToken,
   setPinnedRemoteDeviceId,
-  setRemoteSessionId,
-  setRemoteSessionToken,
 } from '../utils/remoteSessionApi';
 import { webPublicApiSecurity } from '../lib/publicApiClient';
-import { generateKeyPair, getSigningKeyInfo, storeKeyPair } from '../utils/requestSigning';
+import { generateKeyPair, getSigningKeyInfo } from '../utils/requestSigning';
 import { Loader2, Monitor, Shield, Wifi, WifiOff, X } from './icons';
 
 interface TwoFactorChallengePayload {
@@ -250,159 +248,34 @@ export function AnywhereAccessSetupDialog({
         return;
       }
 
-      const payload = await response.json().catch(() => null);
-      console.log('[AnywhereAccess] Initial auth response:', payload);
+      let payload = await response.json().catch(() => null);
+      const bindTarget = (value: unknown) => {
+        const candidate = extractDeviceIdFromPayload(value);
+        const expected = pinnedDeviceIdRef.current;
+        if (expected && candidate && candidate !== expected) throw new Error('Remote device identity changed');
+        if (!expected && candidate) { pinnedDeviceIdRef.current = candidate; setPinnedRemoteDeviceId(candidate); }
+      };
+      bindTarget(payload);
 
       if (payload?.authenticated) {
-        trackEvent('two_factor_challenge_authenticated', {
-          source: 'anywhere_access_dialog',
+        const token = payload.sessionToken || getRemoteSessionToken() || readRemoteSessionCookie();
+        if (token && await getSigningKeyInfo() && await webPublicApiSecurity.hasEncryptionKey()) {
+          await webPublicApiSecurity.applyBootstrapPayload({ ...payload, sessionToken: token }, {
+            logPrefix: '[AnywhereAccess]', persistServerEncryptionKey: true,
+          });
+          setChallenge(null); setTwoFactorError(null); onComplete(); onClose(); return;
+        }
+        // Old or missing credentials always re-enroll through the shared verified bootstrap.
+        const resetHeaders: Record<string,string> = { ...headers, 'X-Aglit-Force-Challenge-Reset': '1' };
+        delete resetHeaders['X-Aglit-Remote-Session'];
+        const reset = await fetch(buildRemoteChatAuthUrl(pinnedDeviceIdRef.current), {
+          method: 'GET', credentials: 'include', headers: resetHeaders,
         });
-        const payloadDeviceId = extractDeviceIdFromPayload(payload);
-        if (payloadDeviceId) {
-          pinnedDeviceIdRef.current = payloadDeviceId;
-          setPinnedRemoteDeviceId(payloadDeviceId);
-        }
-        // Before closing, verify we have both session credentials and signing keys locally
-        const serverSessionId = payload.sessionId;
-        let localSessionId = getRemoteSessionId();
-        let localSessionToken = getRemoteSessionToken();
-
-        console.log('[AnywhereAccess] Checking local credentials:', {
-          serverSessionId,
-          localSessionId,
-          hasLocalToken: !!localSessionToken,
-        });
-
-        // Check if we need to re-authenticate
-        let needsReauth =
-          !localSessionId || // No session ID in localStorage
-          !localSessionToken || // No session token in localStorage
-          (serverSessionId && serverSessionId !== localSessionId); // Session ID mismatch
-
-        // If localStorage is missing but we have valid session via cookie and valid crypto keys,
-        // try to restore localStorage from cookie instead of forcing 2FA
-        if (needsReauth && serverSessionId) {
-          const signingKeyInfo = await getSigningKeyInfo();
-          const hasEncryption = await webPublicApiSecurity.hasEncryptionKey();
-
-          if (signingKeyInfo && hasEncryption) {
-            // Try to read the session token from the cookie
-            const cookieToken = readRemoteSessionCookie();
-            if (cookieToken) {
-              console.log(
-                '[AnywhereAccess] Restoring localStorage from cookie (session valid, crypto keys present)'
-              );
-              // Restore localStorage from server response and cookie
-              setRemoteSessionId(serverSessionId);
-              setRemoteSessionToken(cookieToken);
-              localSessionId = serverSessionId;
-              localSessionToken = cookieToken;
-              needsReauth = false;
-            }
-          }
-        }
-
-        if (needsReauth) {
-          console.warn(
-            '[AnywhereAccess] Session credentials missing or mismatched, forcing re-auth'
-          );
-          // Request a new challenge
-          const resetHeaders: Record<string, string> = {
-            ...headers,
-            'X-Aglit-Force-Challenge-Reset': '1',
-          };
-          // Remove existing token to get a fresh challenge
-          delete resetHeaders['X-Aglit-Remote-Session'];
-          console.log(
-            '[AnywhereAccess] Sending reset request with headers:',
-            Object.keys(resetHeaders)
-          );
-          const resetResponse = await fetch(buildRemoteChatAuthUrl(pinnedDeviceIdRef.current), {
-            method: 'GET',
-            credentials: 'include',
-            headers: resetHeaders,
-          });
-          const resetPayload = await resetResponse.json().catch(() => null);
-          console.log('[AnywhereAccess] Reset response:', resetPayload);
-          if (resetPayload?.challenge) {
-            trackEvent('two_factor_challenge_required', {
-              source: 'anywhere_access_dialog',
-              reason: 'session_mismatch_or_missing',
-            });
-            const payloadDeviceId = extractDeviceIdFromPayload(resetPayload);
-            if (payloadDeviceId) {
-              pinnedDeviceIdRef.current = payloadDeviceId;
-              setPinnedRemoteDeviceId(payloadDeviceId);
-            }
-            setChallenge(resetPayload.challenge as TwoFactorChallengePayload);
-            setTwoFactorError('Please verify this device to continue.');
-            setStep('two-factor');
-            return;
-          }
-          setConnectionError('Unable to start verification. Please try again.');
-          trackEvent('two_factor_challenge_failed', {
-            source: 'anywhere_access_dialog',
-            reason: 'unable_to_start_verification',
-          });
-          setStep('unreachable');
-          return;
-        }
-
-        // Check signing keys
-        const signingKeyInfo = await getSigningKeyInfo();
-        if (!signingKeyInfo) {
-          console.warn(
-            '[AnywhereAccess] Session valid but local signing keys missing, forcing re-auth'
-          );
-          const resetHeaders: Record<string, string> = {
-            ...headers,
-            'X-Aglit-Force-Challenge-Reset': '1',
-          };
-          // Remove existing token to get a fresh challenge
-          delete resetHeaders['X-Aglit-Remote-Session'];
-          console.log(
-            '[AnywhereAccess] Sending reset request with headers:',
-            Object.keys(resetHeaders)
-          );
-          const resetResponse = await fetch(buildRemoteChatAuthUrl(pinnedDeviceIdRef.current), {
-            method: 'GET',
-            credentials: 'include',
-            headers: resetHeaders,
-          });
-          const resetPayload = await resetResponse.json().catch(() => null);
-          console.log('[AnywhereAccess] Reset response:', resetPayload);
-          if (resetPayload?.challenge) {
-            trackEvent('two_factor_challenge_required', {
-              source: 'anywhere_access_dialog',
-              reason: 'missing_signing_keys',
-            });
-            const payloadDeviceId = extractDeviceIdFromPayload(resetPayload);
-            if (payloadDeviceId) {
-              pinnedDeviceIdRef.current = payloadDeviceId;
-              setPinnedRemoteDeviceId(payloadDeviceId);
-            }
-            setChallenge(resetPayload.challenge as TwoFactorChallengePayload);
-            setTwoFactorError('Your signing keys need to be refreshed. Please verify again.');
-            setStep('two-factor');
-            return;
-          }
-          setConnectionError('Unable to refresh keys. Please try again.');
-          trackEvent('two_factor_challenge_failed', {
-            source: 'anywhere_access_dialog',
-            reason: 'unable_to_refresh_keys',
-          });
-          setStep('unreachable');
-          return;
-        }
-
-        setChallenge(null);
-        setTwoFactorError(null);
-        onComplete();
-        onClose();
-        return;
+        payload = await reset.json().catch(() => null);
+        bindTarget(payload);
       }
 
-      if (payload?.requiresTwoFactor && payload?.challenge) {
+      if (payload?.challenge) {
         trackEvent('two_factor_challenge_required', {
           source: 'anywhere_access_dialog',
           reason: 'requires_two_factor',
@@ -508,7 +381,8 @@ export function AnywhereAccessSetupDialog({
           ? deviceLabelRef.current.trim()
           : buildDefaultDeviceLabel();
 
-      const encryptionKeys = await webPublicApiSecurity.generateEncryptionKeyPair();
+      const nativeKeys = await getNativeRemoteBootstrapKeys();
+      const encryptionKeys = nativeKeys?.encryptionKeyPair ?? await webPublicApiSecurity.generateEncryptionKeyPair();
 
       let signingKeys: {
         privateKey: CryptoKey;
@@ -517,7 +391,7 @@ export function AnywhereAccessSetupDialog({
         algorithm: 'Ed25519' | 'RSA-SHA256';
       } | null = null;
       try {
-        signingKeys = await generateKeyPair();
+        if (!nativeKeys) signingKeys = await generateKeyPair();
       } catch (error) {
         trackEvent('two_factor_verify_failed', {
           source: 'anywhere_access_dialog',
@@ -528,14 +402,18 @@ export function AnywhereAccessSetupDialog({
         return;
       }
 
-      const signingPublicKey = signingKeys.publicKeyBase64;
-      const signingPrivateKey = signingKeys.privateKey;
-      const signingKeyAlgorithm = signingKeys.algorithm;
+      const signingPublicKey = nativeKeys?.signingKeyInfo.publicKeyBase64 ?? signingKeys!.publicKeyBase64;
+      const signingKeyAlgorithm = nativeKeys?.signingKeyInfo.algorithm ?? signingKeys!.algorithm;
 
       const targetDeviceId =
         extractDeviceIdFromPayload(challenge) ??
         extractDeviceIdFromPayload({ challenge }) ??
         pinnedDeviceIdRef.current;
+
+      if (!targetDeviceId || (pinnedDeviceIdRef.current && targetDeviceId !== pinnedDeviceIdRef.current))
+        throw new Error('Select the expected remote device before verification');
+      pinnedDeviceIdRef.current = targetDeviceId;
+      setPinnedRemoteDeviceId(targetDeviceId);
 
       const response = await fetch(buildRemoteChatAuthUrl(targetDeviceId), {
         method: 'POST',
@@ -569,40 +447,20 @@ export function AnywhereAccessSetupDialog({
         return;
       }
 
-      const sessionId = String(payload.sessionId);
-      const sessionToken = String(payload.sessionToken);
-      setRemoteSessionId(sessionId);
-      setRemoteSessionToken(sessionToken);
-
-      const payloadDeviceId = extractDeviceIdFromPayload(payload) ?? targetDeviceId;
-      if (payloadDeviceId) {
-        pinnedDeviceIdRef.current = payloadDeviceId;
-        setPinnedRemoteDeviceId(payloadDeviceId);
-      }
-
-      await storeKeyPair(userEmail, signingPrivateKey, signingPublicKey, signingKeyAlgorithm);
-
-      if (!payload.serverEncryptionPublicKey) {
-        trackEvent('two_factor_verify_failed', {
-          source: 'anywhere_access_dialog',
-          reason: 'missing_server_encryption_key',
-        });
-        setTwoFactorError('Server did not provide encryption key material.');
-        setIsVerifying(false);
-        return;
-      }
-
-      await webPublicApiSecurity.storeEncryptionKeyPair(
-        userEmail,
-        encryptionKeys.privateKey,
-        encryptionKeys.publicKeyBase64,
-        { serverPublicKeyBase64: payload.serverEncryptionPublicKey }
-      );
+      if (extractDeviceIdFromPayload(payload) && extractDeviceIdFromPayload(payload) !== targetDeviceId)
+        throw new Error('Remote device identity changed');
+      const bootstrap = await webPublicApiSecurity.commitAuthenticatedBootstrap(payload, {
+        logPrefix: '[AnywhereAccess]', authenticatedEmail: userEmail,
+        ...(signingKeys ? { signingKeyPair: { privateKey: signingKeys.privateKey, publicKeyBase64: signingPublicKey, algorithm: signingKeyAlgorithm } } : {}),
+        encryptionKeyPair: encryptionKeys,
+      });
+      const sessionId = bootstrap.sessionId;
+      const sessionToken = bootstrap.sessionToken;
 
       setTwoFactorCode('');
       setTwoFactorError(null);
 
-      // Notify mobile WebView of completion (keys stay in IndexedDB, session token for auth)
+      // The shared bootstrap has already awaited native verification; this message only updates the UI.
       if (typeof window !== 'undefined' && (window as any).ReactNativeWebView?.postMessage) {
         (window as any).ReactNativeWebView.postMessage(
           JSON.stringify({

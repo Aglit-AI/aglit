@@ -21,6 +21,9 @@ import {
   isMobileWebViewDocumentHttpError,
 } from '../../utils/mobileWebViewRuntimeRecovery';
 
+import { TRUSTED_MOBILE_WEB_ORIGIN } from '../../config/mobileWebViewSecurity';
+import { externalMobileWebUrl, guardMobileWebViewScript, isTrustedMobileWebUrl, mobileWebNavigationDecision } from '../../utils/mobileWebViewSecurity';
+
 type WebViewSource = WebViewProps['source'];
 type WebViewErrorEvent = Parameters<NonNullable<WebViewProps['onError']>>[0];
 type WebViewHttpErrorEvent = Parameters<NonNullable<WebViewProps['onHttpError']>>[0];
@@ -91,7 +94,7 @@ export function MobileAuthenticatedWebViewPage({
     bridgeRevisionRef.current.revision += 1;
   }
   const documentBridgeScript = buildMobileWebViewDocumentBridge(
-    bridgeScript,
+    guardMobileWebViewScript(bridgeScript, TRUSTED_MOBILE_WEB_ORIGIN),
     `${bridgeRevisionRef.current.instance}-${bridgeRevisionRef.current.revision}`
   );
   useEffect(() => {
@@ -253,6 +256,7 @@ export function MobileAuthenticatedWebViewPage({
   );
   const [nativeKeyboardVisible, setNativeKeyboardVisible] = useState(Keyboard.isVisible());
   const handleMessage = (event: WebViewMessageEvent) => {
+    if (!isTrustedMobileWebUrl(event.nativeEvent.url, TRUSTED_MOBILE_WEB_ORIGIN)) return;
     if (Platform.OS === 'android' || Platform.OS === 'ios') {
       try {
         const message = JSON.parse(event.nativeEvent.data) as {
@@ -389,7 +393,7 @@ export function MobileAuthenticatedWebViewPage({
     webViewRef.current?.injectJavaScript(safeAreaScript);
   }, [safeAreaScript, webViewRef]);
 
-  if (!source) {
+  if (!source || !('uri' in source) || !isTrustedMobileWebUrl(source.uri, TRUSTED_MOBILE_WEB_ORIGIN)) {
     return <View style={styles.mobileWebShellLoading}>{loadingContent}</View>;
   }
 
@@ -428,12 +432,25 @@ export function MobileAuthenticatedWebViewPage({
         keyboardDisplayRequiresUserAction={false}
         hideKeyboardAccessoryView={Platform.OS === 'ios'}
         scalesPageToFit={false}
-        originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}
-        allowUniversalAccessFromFileURLs={true}
-        allowFileAccess={true}
-        allowFileAccessFromFileURLs={true}
-        mixedContentMode="always"
-        setSupportMultipleWindows={false}
+        originWhitelist={[TRUSTED_MOBILE_WEB_ORIGIN]}
+        allowUniversalAccessFromFileURLs={false}
+        allowFileAccess={false}
+        allowFileAccessFromFileURLs={false}
+        mixedContentMode="never"
+        setSupportMultipleWindows
+        onShouldStartLoadWithRequest={request => {
+          const decision = mobileWebNavigationDecision(request, TRUSTED_MOBILE_WEB_ORIGIN);
+          if (decision === 'external') {
+            const url = externalMobileWebUrl(request.url);
+            if (url) void Linking.openURL(url).catch(() => {});
+          }
+          return decision === 'allow';
+        }}
+        onOpenWindow={event => {
+          if (!isTrustedMobileWebUrl(documentUrlRef.current, TRUSTED_MOBILE_WEB_ORIGIN)) return;
+          const url = externalMobileWebUrl(event.nativeEvent.targetUrl);
+          if (url) void Linking.openURL(url).catch(() => {});
+        }}
         overScrollMode="never"
         contentInsetAdjustmentBehavior="never"
         automaticallyAdjustContentInsets={false}
@@ -451,11 +468,20 @@ export function MobileAuthenticatedWebViewPage({
           recoveryRef.current?.processTerminated(AppState.currentState === 'active')
         }
         onLoadStart={event => {
+          if (!isTrustedMobileWebUrl(event.nativeEvent.url, TRUSTED_MOBILE_WEB_ORIGIN)) {
+            documentBridgeInjectionPendingRef.current = false;
+            webViewRef.current?.stopLoading();
+            return;
+          }
           documentUrlRef.current = event.nativeEvent.url;
           documentBridgeInjectionPendingRef.current = true;
           onLoadStart?.(event);
         }}
         onLoadEnd={event => {
+          if (!isTrustedMobileWebUrl(event.nativeEvent.url, TRUSTED_MOBILE_WEB_ORIGIN)) {
+            documentBridgeInjectionPendingRef.current = false;
+            return;
+          }
           // Authenticated redirects can skip before-content injection on either platform.
           // iOS also emits load-end for history.replaceState. The bridge restores
           // route history, so reinjecting for those events loops and starves readiness.

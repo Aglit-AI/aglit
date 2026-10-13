@@ -320,7 +320,7 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
 
         let payload: Record<string, unknown> | null = null;
         try {
-          payload = (await parseRemoteJsonResponse(response.clone())) as Record<
+          payload = (await remoteRequester.parseResponse(response)) as Record<
             string,
             unknown
           > | null;

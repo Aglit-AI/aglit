@@ -603,6 +603,8 @@ export async function executeEmployeeTaskOperation(
       method: 'POST',
       deviceId: identity.deviceId,
       privateKey: identity.privateKey,
+      targetPublicKey: employee.primaryLaptopPublicKey,
+      targetDeviceId: employee.primaryLaptopDeviceId,
       body: {
         method: 'tools/call',
         params: {

@@ -3362,6 +3362,50 @@ components:
           type: string
           description: Base64-encoded ECDH P-256 public key (SPKI DER format) for encryption
 
+    DeviceIdentityProof:
+      type: object
+      additionalProperties: false
+      required: [version, identityPublicKey, signature, transcript]
+      properties:
+        version:
+          type: integer
+          enum: [2]
+        identityPublicKey:
+          type: string
+          description: Persistent target device RSA identity, base64 SPKI DER. Its SHA-256 fingerprint must be independently verified on the target computer before enrollment.
+        signature:
+          type: string
+          description: RSA-SHA256 signature over the canonical aglit-bootstrap-v2 transcript array.
+        transcript:
+          type: object
+          additionalProperties: false
+          required: [protocol, deviceId, authenticatedEmail, sessionId, sessionTokenHash, clientEncryptionPublicKey, clientSigningPublicKey, serverEncryptionPublicKey, issuedAt, expiresAt]
+          properties:
+            protocol:
+              type: string
+              enum: [aglit-bootstrap-v2]
+            deviceId:
+              type: string
+            authenticatedEmail:
+              type: string
+              description: Normalized authenticated account bound to this device session.
+            sessionId:
+              type: string
+            sessionTokenHash:
+              type: string
+            clientEncryptionPublicKey:
+              type: string
+            clientSigningPublicKey:
+              type: string
+            serverEncryptionPublicKey:
+              type: string
+            issuedAt:
+              type: integer
+              format: int64
+            expiresAt:
+              type: integer
+              format: int64
+
     UserChatAuthResponse:
       type: object
       required: [authenticated, requiresTwoFactor]
@@ -3392,6 +3436,8 @@ components:
         serverEncryptionPublicKey:
           type: string
           description: Server's ECDH public key for encryption (base64)
+        deviceIdentityProof:
+          $ref: '#/components/schemas/DeviceIdentityProof'
         retryable:
           type: boolean
           description: Whether the client should retry with a fresh nonce
@@ -4165,4 +4211,71 @@ components:
         authUrl:
           type: string
         error:
+          type: string
+
+    ManagedDeviceEncryptedEnvelope:
+      type: object
+      additionalProperties: false
+      description: >-
+        Opaque employee task or file-manifest transport. RSA-OAEP-SHA256 wraps a
+        random request key to the owner-enrolled destination RSA identity. AES-256-GCM
+        authenticates routing metadata and payload; HKDF-SHA256 separates request,
+        response and streamed-file keys. The existing sender signature covers this
+        complete envelope. File bytes use authenticated 64 KiB frames and a required
+        authenticated terminal frame. Plaintext legacy requests are rejected.
+      required: [v, kind, sourceDeviceId, targetDeviceId, agentId, requestId, method, path, wrappedKey, iv, ciphertext, tag]
+      properties:
+        v:
+          type: integer
+          enum: [1]
+        kind:
+          type: string
+          enum: [aglit-device-e2ee]
+        sourceDeviceId:
+          type: string
+        targetDeviceId:
+          type: string
+        agentId:
+          type: string
+        requestId:
+          type: string
+          format: uuid
+        method:
+          type: string
+          enum: [POST, PUT]
+        path:
+          type: string
+          description: Exact signed transport path. File paths use an opaque upload ID.
+        wrappedKey:
+          type: string
+          description: Base64url RSA-OAEP-SHA256 wrapped request key.
+        iv:
+          type: string
+          description: Base64url 12-byte AES-GCM nonce.
+        ciphertext:
+          type: string
+        tag:
+          type: string
+          description: Base64url 16-byte AES-GCM authentication tag.
+
+    ManagedDeviceEncryptedResponse:
+      type: object
+      additionalProperties: false
+      description: >-
+        AES-256-GCM response bound to the complete encrypted request and HTTP status.
+        A successful plaintext response is never accepted. Private errors and upload
+        receipts use the same response protection.
+      required: [v, kind, iv, ciphertext, tag]
+      properties:
+        v:
+          type: integer
+          enum: [1]
+        kind:
+          type: string
+          enum: [aglit-device-e2ee-response]
+        iv:
+          type: string
+        ciphertext:
+          type: string
+        tag:
           type: string
