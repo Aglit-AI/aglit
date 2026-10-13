@@ -283,6 +283,17 @@ Earlier cloud IDs above are superseded. Do not rebuild or resubmit completed rel
   Preserve those submitted artifacts and receipts. Any subsequent candidate must
   integrate reviewed current master and preserve the invite/account-switch flow;
   do not silently substitute its source or bypass frozen-archive source guards.
+- **Integration:** PR 791 merged normally as
+  `d1cae5e141f377c67d3bc6f18ef77600f8085012`, verified on remote master.
+  Reviewed head `3a6a4b5cd9f67f3a5dd89d6d8af63bdc350635c9` includes master
+  `c5f8bd9d5`; version-only conflicts retained 1.0.271/build 380 and native FIDO
+  module references. JSON, plist/project and managed-policy shell checks passed.
+  Author review found no new blocking code issue in message schemas, isolated
+  renderer/stream lease ownership, cancellation or response origin/challenge
+  validation. GitHub reported a clean merge state and no status/check runs;
+  expected-head normal merge succeeded without a protection override. Integration
+  does not prove deployment or remaining credential/provider acceptance. Builds
+  created from master before this merge must not be described as containing FIDO.
 
 The user explicitly approved background continuation of these exact releases.
 The existing heartbeat continues from this checkpoint, preserving build-slot
