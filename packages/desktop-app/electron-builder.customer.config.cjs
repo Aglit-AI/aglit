@@ -119,8 +119,10 @@ if (
 ) {
   throw new Error("Duplicate customer entry resource");
 }
+if (base.mac && base.mac.sign) throw new Error('Review existing custom Mac signer before adding restore-helper signing');
 module.exports = {
   ...base,
+  mac: { ...base.mac, sign: require('./scripts/sign-customer-restore-helper.cjs') },
   // One application identity and runtime for personal and managed installations.
   // The signed entry enables a fresh personal profile; managed launcher configuration
   // selects its existing profile without granting identity from the bundle itself.
