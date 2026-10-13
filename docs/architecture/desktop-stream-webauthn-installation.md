@@ -63,9 +63,13 @@ describes this separate permission gate.
 
 ## Native mobile viewer
 
-The current mobile WebView is explicitly unsupported for this relay. Ordinary
-native passkey APIs are for associated relying-party websites and cannot be
-treated as permission to authenticate arbitrary remote sites.
+The native mobile relay is implemented behind the authenticated WebView bridge.
+Android 14+ uses Credential Manager with the remote HTTPS origin; iOS 17.4+ uses
+AuthenticationServices browser credential providers with real client data. Each
+request requires an explicit site-named approval, retains the original challenge
+and origin, and cancels on backgrounding, expiry or authenticated stream changes.
+Provider authorization and real physical-device ceremonies remain unverified.
+Ordinary associated-site passkey access does not grant arbitrary-site authority.
 
 Android 14+ has an origin-setting path for approved privileged callers. Google
 Password Manager requires provider approval for third-party credentials. See
@@ -136,8 +140,8 @@ over the dedicated encrypted peer channel, and kept out of analytics, storage,
 logs and the shared cloud input channel. Cancellation, expiry, disconnect and
 account/target changes will invalidate pending requests. A separate per-request
 user approval and the provider's authentication prompt remain required. These
-native controls still require implementation and physical-device acceptance;
-the current mobile app must remain unsupported until verified.
+native controls are implemented; provider approval and physical-device acceptance
+remain required before claiming supported arbitrary-site authentication.
 
 ## Release evidence
 
@@ -184,3 +188,20 @@ prove physical-phone access, not native FIDO2 forwarding or account sign-in.
 The original screenshot artifacts remain task-local under `/private/tmp` and are
 not committed. No Android device appeared in the original host's ADB inventory.
 No simulator, replacement host, app installation, or credential entry was used.
+
+### Native release preparation (October 13)
+
+Reviewed source `fb3239626dcca9fe308a989fcf6e14c40d449fda` includes the native
+relay and merged master authentication fixes. Shared/native TypeScript checks,
+iOS SDK syntax compilation and native project metadata validation passed.
+Existing App Store extension profiles were imported into the existing Expo
+account and bound to its unchanged distribution certificate.
+
+Android cloud builds stopped during dependency installation: first a missing
+checked-in patch, then a missing workspace preinstall helper. Neither reached
+native compilation or Store upload. The queued iPhone build with the same
+incomplete helper closure was cancelled before retry. Source archives must
+include workspace lifecycle helpers as well as lockfile patches. The dedicated
+`fido-release` submit profile targets Google Play production; the existing
+production profile remains unchanged. No native Store release or FIDO ceremony
+is established by this preparation.
