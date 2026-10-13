@@ -89,6 +89,19 @@ const DEVICE_STATIC_ASSET_PREFIXES = [
   '/remote-access/icons/',
 ] as const;
 
+// Only the explicit development proxy may supply a host hint. Production
+// dispatch belongs to the actual URL host, never client forwarding headers.
+const resolveRequestHost = (request: Request, env: Env) => {
+  const url = new URL(request.url);
+  const hintedHost = env.ENVIRONMENT === 'development'
+    ? request.headers.get(AGLIT_PROXY_TARGET_HOST_HEADER) ??
+      request.headers.get('x-forwarded-host') ?? request.headers.get('host')
+    : null;
+  const requestHostWithPort = hintedHost?.split(',').map(value => value.trim()).find(Boolean) || url.host;
+  return { requestHostWithPort,
+    hostname: requestHostWithPort.replace(/:\d+$/, '').trim().toLowerCase() || url.hostname };
+};
+
 const LOCAL_DEV_FALLBACK_ROOT = 'aglit.app';
 
 const getDefaultDemoDomainRoot = (env: Env): string =>
@@ -542,18 +555,7 @@ const forwardModelsProxyRequest = async (params: {
 
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
-  const requestHostHeader =
-    c.req.header(AGLIT_PROXY_TARGET_HOST_HEADER) ??
-    c.req.header('x-forwarded-host') ??
-    c.req.header('host') ??
-    c.req.header('Host') ??
-    url.host;
-  const requestHostWithPort =
-    requestHostHeader
-      .split(',')
-      .map(entry => entry.trim())
-      .find(Boolean) || url.host;
-  const hostname = requestHostWithPort.replace(/:\d+$/, '').trim().toLowerCase() || url.hostname;
+  const { requestHostWithPort, hostname } = resolveRequestHost(c.req.raw, c.env);
   if (hostname !== MODELS_PROXY_HOSTNAME) {
     await next();
     return;
@@ -575,19 +577,7 @@ app.use('*', async (c, next) => {
 
 // Health check endpoint
 app.get('/health', async c => {
-  const url = new URL(c.req.url);
-  const requestHostHeader =
-    c.req.header(AGLIT_PROXY_TARGET_HOST_HEADER) ??
-    c.req.header('x-forwarded-host') ??
-    c.req.header('host') ??
-    c.req.header('Host') ??
-    url.host;
-  const requestHostWithPort =
-    requestHostHeader
-      .split(',')
-      .map(entry => entry.trim())
-      .find(Boolean) || url.host;
-  const hostname = requestHostWithPort.replace(/:\d+$/, '').trim().toLowerCase() || url.hostname;
+  const { hostname } = resolveRequestHost(c.req.raw, c.env);
   const resolved = resolveSubdomainHash(hostname, c.env as Env);
   if (resolved.subdomainHash) {
     const registration = await c.get('storage').get<SubdomainRegistration>(
@@ -622,18 +612,7 @@ app.get('/health', async c => {
 app.all('*', async c => {
   const startTime = Date.now();
   const url = new URL(c.req.url);
-  const requestHostHeader =
-    c.req.header(AGLIT_PROXY_TARGET_HOST_HEADER) ??
-    c.req.header('x-forwarded-host') ??
-    c.req.header('host') ??
-    c.req.header('Host') ??
-    url.host;
-  const requestHostWithPort =
-    requestHostHeader
-      .split(',')
-      .map(entry => entry.trim())
-      .find(Boolean) || url.host;
-  const hostname = requestHostWithPort.replace(/:\d+$/, '').trim().toLowerCase() || url.hostname;
+  const { requestHostWithPort, hostname } = resolveRequestHost(c.req.raw, c.env);
 
   // Exclude console.aglit.ai - let Cloudflare Pages handle it
   if (hostname === 'console.aglit.ai') {

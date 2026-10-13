@@ -68,6 +68,50 @@ test('generated workspace vanity names no longer create implicit forwarding rout
   assert.equal(networkCalls, 0);
 });
 
+test('production retired URL cannot escape through forged host hints', async t => {
+  let networkCalls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    networkCalls++;
+    return new Response('unexpected transport');
+  });
+  const f = fixture({ 'retired-workspace': { routeKind: 'workspace-vanity', status: 'active',
+    workspaceId: 'private-workspace-marker',
+    mcpServerInfo: { tunnelUrl: 'https://retired-tunnel.example.test' } } });
+  f.env.MODELS_PROXY_TUNNEL_URL = 'https://models-tunnel.example.test';
+  for (const header of ['x-aglit-proxy-target-host', 'x-forwarded-host', 'host']) {
+    for (const hint of ['models.aglit.ai', 'synthetic-device-api.aglit.ai', 'console.aglit.ai', 'www.aglit.ai']) {
+      for (const path of ['/remote-access/api/auth', '/health']) {
+        const response = await app.request(`https://retired-workspace.aglit.ai${path}`,
+          { headers: { [header]: hint } }, f.env);
+        assert.equal(response.status, 404, `${header}: ${hint} at ${path}`);
+        assert.deepEqual(await response.json(), { error: 'Not Found' });
+      }
+    }
+  }
+  assert.equal(networkCalls, 0);
+  assert.equal(f.calls.publicApi, 0);
+  assert.equal(f.calls.writes, 0);
+});
+
+test('explicit development proxy retains supported host hints', async t => {
+  const targets: Request[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: Request) => {
+    targets.push(input);
+    return new Response('synthetic model response');
+  });
+  const f = fixture({}, 'development');
+  f.env.MODELS_PROXY_TUNNEL_URL = 'https://models-tunnel.example.test';
+  for (const header of ['x-aglit-proxy-target-host', 'x-forwarded-host']) {
+    const response = await app.request('http://127.0.0.1:12345/v1/models',
+      { headers: { [header]: 'models.aglit.ai' } }, f.env);
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), 'synthetic model response');
+  }
+  assert.equal(targets.length, 2);
+  assert.ok(targets.every(request => request.url === 'https://models-tunnel.example.test/v1/models'));
+  assert.equal(f.calls.publicApi, 0);
+});
+
 test('registered device tunnel preserves target path, query and response', async t => {
   const targets: Array<{ url: string; headers: Headers }> = [];
   t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
