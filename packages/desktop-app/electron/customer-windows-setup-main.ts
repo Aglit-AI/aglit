@@ -6,9 +6,10 @@ import { parseCustomerLocalDraft } from './customer-local-setup-storage';
 import { createCustomerWindowsAccounts } from './customer-windows-accounts';
 import { openCustomerDeviceConsole } from './customer-device-console';
 import { requestCustomerWindowsGuestPassword } from './customer-windows-secure-input';
+import { parseCustomerNativeValidation, type CustomerLocalNativeValidation } from '../shared/customer-local-setup-contract';
 
 const actions = ['state', 'save', 'detect-accounts', 'prepare-windows', 'install-vm-engine',
-  'open-windows-download', 'create-vm', 'open-vm-setup', 'enroll-windows-vm', 'activate-vm', 'stop-vm', 'open-devices'] as const;
+  'open-windows-download', 'create-vm', 'open-vm-setup', 'enroll-windows-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const;
 
 /** OS-owned Windows setup, exposed only to the app's fixed first-party main frame. */
 export function mountCustomerWindowsFirstPartySetup(deps: {
@@ -18,6 +19,9 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   const entry = new URL('/setup/local-employee', deps.origin).href;
   let closed = false;
   let detectedAccounts: Awaited<ReturnType<ReturnType<typeof createCustomerWindowsSetup>['detectAccounts']>> = [];
+  let nativeValidation: CustomerLocalNativeValidation | undefined;
+  let validationVmId: string | undefined;
+  let validationEpoch = 0;
   const assertRuntime = () => {
     if (closed || process.platform !== 'win32' || !isCustomerHostRuntime()) throw new Error('Installed Windows customer setup required');
   };
@@ -120,6 +124,20 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     launchVendorInstaller: async file => { assertWindow(); const error = await shell.openPath(file); if (error) throw new Error('Windows could not open the verified installer'); },
     openExternal: async url => { assertWindow(); await shell.openExternal(url); },
   });
+  const readValidation = async (action: 'start' | 'status', vmId: string) => {
+    const window = assertWindow();
+    const epoch = validationEpoch;
+    const abort = () => setup.cancel();
+    window.webContents.once('destroyed', abort);
+    try {
+      const response = await setup.readNativeReadiness(action);
+      assertWindow();
+      const current = await setup.getState();
+      if (epoch !== validationEpoch || current.vm.state !== 'enrolled' || current.vm.vmId !== vmId) throw new Error('Original mini computer changed');
+      nativeValidation = parseCustomerNativeValidation(response, response.local_installation_id);
+      validationVmId = vmId;
+    } finally { window.webContents.removeListener('destroyed', abort); }
+  };
   ipcMain.handle('customer-first-party-setup', async (event, request: unknown) => {
     const window = assertWindow();
     if (event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame ||
@@ -133,22 +151,34 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'state') {
       const state = await setup.getState();
       const draft = await choices.read();
+      if (validationVmId && state.vm.vmId !== validationVmId) { nativeValidation = undefined; validationVmId = undefined; }
+      if (state.vm.state === 'enrolled' && state.vm.vmId && (state.vm.configuration?.agentId || validationVmId === state.vm.vmId)) {
+        try { await readValidation('status', state.vm.vmId); }
+        catch { nativeValidation = { state: 'revoked', reason: 'owner-or-invocation-changed' }; validationVmId = state.vm.vmId; }
+      }
       assertWindow();
       return { ...state, localSetupAvailable: true, detectedAccounts, draft,
-        vm: { ...state.vm, runtime: { state: state.vm.configuration?.state === 'bootstrapping' ? 'starting' :
+        vm: { ...state.vm, ...(nativeValidation ? { nativeValidation } : {}), runtime: { state: state.vm.configuration?.state === 'bootstrapping' ? 'starting' :
           state.vm.configuration?.state === 'ready' ? 'ready' : 'stopped' } } };
     }
     if (fields.action === 'save') return choices.save(fields.input);
+    if (fields.action === 'check-native-setup') {
+      const current = await setup.getState();
+      assertWindow();
+      if (current.vm.state !== 'enrolled' || !current.vm.vmId) throw new Error('Start your AI inside the connected mini computer first');
+      await readValidation('start', current.vm.vmId);
+      return { success: true };
+    }
     if (fields.action === 'detect-accounts') { detectedAccounts = await setup.detectAccounts(); assertWindow(); return { success: true }; }
     if (fields.action === 'open-devices') return openCustomerDeviceConsole(assertWindow);
     if (fields.action === 'prepare-windows') return setup.prepareWindows();
     if (fields.action === 'install-vm-engine') return setup.installEngine();
     if (fields.action === 'open-windows-download') return setup.openWindowsDownload();
-    if (fields.action === 'create-vm') return setup.createVm();
+    if (fields.action === 'create-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.createVm(); }
     if (fields.action === 'open-vm-setup') return setup.openVm();
-    if (fields.action === 'enroll-windows-vm') return setup.enrollVm();
-    if (fields.action === 'activate-vm') return setup.activateVm();
-    if (fields.action === 'stop-vm') return setup.stopVm();
+    if (fields.action === 'enroll-windows-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.enrollVm(); }
+    if (fields.action === 'activate-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.activateVm(); }
+    if (fields.action === 'stop-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.stopVm(); }
     throw new Error('Windows setup step unavailable');
   });
   const dispose = () => { closed = true; setup.cancel(); ipcMain.removeHandler('customer-first-party-setup'); };
