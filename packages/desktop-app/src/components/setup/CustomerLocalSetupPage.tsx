@@ -141,17 +141,27 @@ export function CustomerLocalSetupPage() {
       </nav>
       <section hidden={step !== 0} className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5" aria-label="Mini computer setup">
         <h2 className="text-lg font-semibold">Set up your mini computer</h2>
+        {state && !state.platform.supported && <p role="alert">Mini computer setup is unavailable on this computer. Use an Apple silicon Mac or a supported Windows 11 computer.</p>}
+        {state?.platform.supported && state.platform.os === 'windows' && state.platform.preparation !== 'ready' && <div className="space-y-3">
+          <p>{state.platform.preparation === 'enable-virtualization' ? 'Turn on virtualization in your computer’s startup settings, then reopen Aglit.' : state.platform.preparation === 'restart-windows' ? 'Restart Windows to finish preparing your mini computer, then reopen Aglit.' : 'Turn on Windows Hypervisor Platform in Windows Features. Windows may ask you to restart afterward.'}</p>
+          {state.platform.preparation === 'enable-windows-feature' && <button className={button} disabled={busy} onClick={() => bridge && void run('Opening Windows settings…', () => bridge.prepareWindows())}>Open Windows settings</button>}
+        </div>}
+        {state?.platform.supported && state.platform.os === 'windows' && state.platform.preparation === 'ready' && state.engine !== 'ready' && <div className="space-y-3">
+          <p>Install the free mini computer engine. Windows will guide you through its installation.</p>
+          <button className={primaryButton} disabled={busy} onClick={() => bridge && void run('Downloading mini computer engine…', () => bridge.installVmEngine())}>Install mini computer engine</button>
+        </div>}
         {(!state || state.vm.state === 'new') && <button className={primaryButton}
-          disabled={!bridge || busy} onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.createVm())}>Set up mini computer</button>}
+          disabled={!bridge || busy || !state?.platform.supported || (state.platform.os === 'windows' && (state.platform.preparation !== 'ready' || state.engine !== 'ready'))} onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.createVm())}>Set up mini computer</button>}
         {state?.vm.state === 'creating' && <p role="status">Preparing your mini computer…
           {typeof state.vm.downloadedBytes === 'number' ? ` · ${Math.max(0, Math.floor(state.vm.downloadedBytes / 1024 / 1024))} MB downloaded` : ''}</p>}
         {state?.vm.state === 'setup' && <>
           <p>Follow the welcome screens inside your mini computer, then connect it to Aglit.</p>
+          {state.platform.os === 'windows' && state.vm.phase === 'installing-windows' && <p role="status">Windows is installing inside your mini computer. Connect it once the desktop is ready.</p>}
           <button className={button} disabled={busy} onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>
-          <button className={`${button} ml-3`} disabled={busy} onClick={() => bridge && void run('Preparing connection…', async () => {
+          {state.platform.os === 'windows' ? <button className={`${button} ml-3`} disabled={busy} onClick={() => bridge && void run('Connecting mini computer…', () => bridge.enrollWindowsVm())}>Connect mini computer</button> : <button className={`${button} ml-3`} disabled={busy} onClick={() => bridge && void run('Preparing connection…', async () => {
             const result = await bridge.getVmInstructions(); if (live.current) setInstructions(result);
-          })}>Show connection steps</button>
-          {instructions && <div className="space-y-3">
+          })}>Show connection steps</button>}
+          {state.platform.os !== 'windows' && instructions && <div className="space-y-3">
             <p className="whitespace-pre-wrap text-neutral-600">{instructions.instructions}</p>
             <pre className="overflow-x-auto whitespace-pre-wrap rounded-lg bg-neutral-50 p-3 text-xs"><code>{instructions.command}</code></pre>
             <p className="text-xs text-neutral-600">Paste this command into Terminal inside your mini computer to let Aglit connect securely.</p>

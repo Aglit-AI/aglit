@@ -46,6 +46,10 @@ export type CustomerLocalSetupBridge = {
   getState(): Promise<CustomerLocalSetupState>;
   detectAccounts(): Promise<unknown>;
   saveConfiguration(input: CustomerLocalDraft): Promise<unknown>;
+  prepareWindows(): Promise<unknown>;
+  installVmEngine(): Promise<unknown>;
+  openWindowsDownload(): Promise<unknown>;
+  enrollWindowsVm(): Promise<unknown>;
   createVm(): Promise<unknown>;
   openVmSetup(): Promise<{ vmId: string }>;
   getVmInstructions(): Promise<{ publicKey: string; command: string; instructions: string }>;

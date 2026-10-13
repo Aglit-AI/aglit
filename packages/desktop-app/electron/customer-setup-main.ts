@@ -17,6 +17,7 @@ import { copyCustomerGuestAccounts } from './customer-guest-account-copy';
 import { installCustomerGuestLocalOwner } from './customer-guest-local-owner';
 import { bootstrapCustomerGuestNative } from './customer-guest-native-bootstrap';
 import { inspectCustomerHostPlatform } from './customer-host-platform';
+import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
 
 // Internal first-party IPC contract. The read-only task inspection preload does
 // not expose this channel. No principals, file paths or launch commands are inputs.
@@ -36,6 +37,7 @@ export function mountCustomerSetup(deps: {
   startGuest(options: LocalMacGuestOptions): Promise<unknown>;
   stopGuest(): Promise<unknown>;
 }) {
+  if (process.platform === 'win32') return mountCustomerWindowsFirstPartySetup(deps);
   const entry = new URL('/setup/local-employee', deps.origin).href;
   let closed = false;
   let configurationSaving = false;

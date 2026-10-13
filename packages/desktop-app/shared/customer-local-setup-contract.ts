@@ -29,6 +29,10 @@ export interface CustomerLocalDetection {
 export interface CustomerLocalSetupState {
   localSetupAvailable: true;
   configurationAvailable: boolean;
+  platform: { supported: true; os: 'mac'; vmEngine: 'tart' } |
+    { supported: true; os: 'windows'; vmEngine: 'virtualbox-whp'; preparation: 'ready' | 'enable-virtualization' | 'enable-windows-feature' | 'restart-windows' } |
+    { supported: false; os: 'mac' | 'windows' | 'other'; reason: string };
+  engine?: 'missing' | 'ready' | 'verification-unavailable';
   detectedAccounts: CustomerLocalDetection[];
   draft: CustomerLocalDraft | null;
   signedInAccount?: { email: string };

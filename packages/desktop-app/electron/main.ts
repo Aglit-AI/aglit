@@ -8412,7 +8412,7 @@ async function initializeServices() {
             },
           })
         : undefined;
-      if (customerSetup) {
+      if (customerSetup && 'authority' in customerSetup) {
         customerGuestAuthority = customerSetup.authority;
         customerTartResolver = () => customerSetup.custody.tartExecutable();
       }

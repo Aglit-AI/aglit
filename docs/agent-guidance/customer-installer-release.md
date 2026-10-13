@@ -900,3 +900,27 @@ A Tailnet-bound authenticated single-use 15-minute transport is transferring thi
 Original Miki received the full 1,101,135,824-byte DMG with matching SHA-256 dafcdd261faa2a1e515d47310daf33d9350481e659881d7af0e4708f8ede0998. The authenticated single-use server confirmed completed transfer and stopped; its owned local capability was removed. Read-only mount/copy/detach and installed identity ai.aglit.desktop / 5.0.84 / 692e2777a passed. Deep strict signature, Gatekeeper and notarized publisher passed. Bundled Codex reported 0.159.2, Claude Code 2.1.241, and the actual Gemini SDK entry loaded under an empty disposable profile. No provider login or Screen Sharing was performed.
 
 After native stopped/process/open-file/fixed-port guards, the existing customer profile was atomically checkpointed. Actual LaunchServices fresh native startup passed health/setup 200, three assets 200, native frontend load, private fresh profile, and physical-host /chat, /terminal/sessions and /tools/execute denial. No permission repair was necessary. The exact owned app processes stopped; the fresh diagnostic profile was preserved, and the original customer profile restored under the same guards. No browser login, fresh VM creation, OAuth import/refresh, model/computer execution or visible installer recording was performed by this diagnosis. Original employee guest/identity/profile were not changed. Evidence is installation-proof.json and startup-proof.json under the private owned /private/tmp/aglit-installer-validation-692e2777a directory.
+
+
+### Native Windows integration and current end-to-end gate
+
+The task branch now includes the reviewed Windows Home/WHP backend, native SID/physical-host ownership, DPAPI provider storage and private guest enrollment reader. Shared setup starts before Aglit sign-in, chooses the native OS backend and exposes Windows preparation/engine actions through an exact main-frame IPC dispatcher. Windows preferences have a separate SID/host-bound DPAPI store; they never grant a backend account or role. The Mac SDK configuration/session receipt now also admits the independently verified Windows SID/hardware identity rather than inventing a POSIX UID. Bounded TypeScript/TSX syntax checks passed. These are source checks, not completed installation or AI control.
+
+```mermaid
+flowchart LR
+  UI[Local setup before sign-in] --> Frame[Fixed first-party main-frame IPC]
+  Frame --> Native[Native OS ownership and private choices]
+  Native --> Mac[Apple Silicon: fresh Tart VM]
+  Native --> Windows[Windows 11: WHP and verified base engine]
+  Mac --> Guest[Same shared Aglit guest app]
+  Windows --> Guest
+  Guest --> Accounts[Explicit selected-account consent and copy]
+  Accounts --> Proof[Real model and browser action in owned VM]
+  Proof --> Optional[Optional Aglit sign-in and Anywhere Access]
+```
+
+The Windows unattended provisioning checkpoint is **not admitted for execution**: inspection of Oracle's default answer file found requirement-bypass commands and persistent plaintext auto-login. The Windows owner is replacing that template with a minimal reviewed answer file retaining actual Windows 11 requirements. No Windows engine/feature installation, unattended setup or fresh customer VM execution has occurred. Joe's original physical MacBookPro16,1 was reverified read-only; WHP is disabled and its existing guest is preserved. Available memory was sufficient for a separate customer VM, but an existing interactive host viewer has not been established.
+
+The latest Mac UI candidate at source 9e6933e7dfc02612fb5409bb4b0d588ccf14fec4 passed production UI compilation and reached Developer ID signing/notarization. It remains private and unaccepted while notarization is pending. The earlier d9 submission is preserved. A bounded secure status query now succeeds; public Download still reports the customer installer unavailable. No successful download-to-fresh-VM/account-reuse/browser-control recording exists, and PR754 remains unmerged.
+
+Authoritative Git inspection also corrected an earlier ancestry assumption: the customer branch's upstream merge base was a26344e, not 290169d. Its signed candidate therefore lacks the newer merged native browser relay. The separate browser owner has prepared a native-local-owner bridge using only the user's selected Codex account and genuine upstream policy responses, with private delegation authentication and actual guest-session authorization. Reviewed gateway integration, real native runtime onboarding and browser execution remain mandatory; public plugin placeholders alone are not usable MCP servers.
