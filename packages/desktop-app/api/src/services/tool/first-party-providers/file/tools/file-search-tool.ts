@@ -242,7 +242,9 @@ export class FileSearchTool {
       };
 
       const summaryParts = [];
-      if (result.exitCode === 1 || trimmedLines.length === 0) {
+      if (result.outputTruncated && trimmedLines.length === 0) {
+        summaryParts.push(`Search output reached its byte cap before a complete match was captured; narrow the path or pattern`);
+      } else if (result.exitCode === 1 || trimmedLines.length === 0) {
         summaryParts.push(`No matches found for pattern "${args.pattern}" in ${searchPath}`);
       } else {
         summaryParts.push(
@@ -436,7 +438,7 @@ export class FileSearchTool {
 
   private async runRipgrep(args: string[], context?: ToolExecutionContext): Promise<RipgrepResult> {
     const command = this.formatCommandForDisplay('rg', args);
-    const result = await getCodexNativeIoService().exec(['rg', ...args], {
+    const result = await getCodexNativeIoService().execRipgrep(args, {
       cwd: process.cwd(),
       env: { RIPGREP_CONFIG_PATH: '' },
       timeoutMs: RIPGREP_TIMEOUT_MS,
