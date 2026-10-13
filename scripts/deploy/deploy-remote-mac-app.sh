@@ -2202,7 +2202,7 @@ ensure_host_managed_tcc() {
   fi
   local runtime_python="$TARGET_APP/Contents/Resources/python-standalone/python/bin/python3.11"
   local command
-  command="printf %s $(printf '%q' "$MANAGED_MACOS_TCC_SCRIPT_B64") | base64 -D | $(printf '%q' "$runtime_python") - --require-native-codex"
+  command="printf %s $(printf '%q' "$MANAGED_MACOS_TCC_SCRIPT_B64") | base64 -D | $(printf '%q' "$runtime_python") - --require-native-codex --grant-system-services --install-native-consent-helper-source $(printf '%q' "$MANAGED_MACOS_TCC_SCRIPT_B64")"
   if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     /bin/bash -lc "$command"
   else
@@ -6039,7 +6039,8 @@ def ensure_guest_native_codex_permissions(vm_name):
         raise RuntimeError('Native Codex permission bootstrap helper is missing')
     result = tart_python(
         vm_name,
-        ['--native-codex-only', '--grant-system-services'],
+        ['--native-codex-only', '--grant-system-services',
+         '--install-native-consent-helper-source', managed_macos_tcc_script_b64],
         managed_macos_tcc_script_bytes,
         timeout=120,
     )
@@ -11343,7 +11344,8 @@ def ensure_guest_native_codex_permissions(vm_name):
         raise RuntimeError('Native Codex permission bootstrap helper is missing')
     result = tart_python(
         vm_name,
-        ['--native-codex-only', '--grant-system-services'],
+        ['--native-codex-only', '--grant-system-services',
+         '--install-native-consent-helper-source', managed_macos_tcc_script_b64],
         managed_macos_tcc_script_bytes,
         timeout=120,
     )

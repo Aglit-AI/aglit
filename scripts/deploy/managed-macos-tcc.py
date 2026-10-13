@@ -8,6 +8,7 @@ import plistlib
 import signal
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -174,10 +175,11 @@ def capture_signing_identity(app_path):
 
 def native_codex_grants(required=False):
     # Trust exact installed OpenAI bundles, never a caller-supplied executable/id.
-    apps = [p for p in (Path("/Applications/ChatGPT.app"), Path("/Applications/Codex.app")) if p.is_dir()]
+    apps = [p for p in (Path("/Applications/ChatGPT.app"), Path("/Applications/Codex.app"))
+            if p.is_dir() and bundle_identifier(p) == "com.openai.codex"]
     if not apps:
         if required:
-            raise RuntimeError("Native Codex app is missing; install its verified signed bundle before permission bootstrap")
+            raise RuntimeError("Native Codex app (com.openai.codex) is missing; install its verified signed bundle before permission bootstrap")
         return []
     grants = []
     requirements = {}
@@ -475,8 +477,16 @@ def dismiss_stale_permission_dialogs(ignore_pids=None, settle_seconds=2.0, term_
     }
 
 
-def resolve_managed_capture_prompts():
-    """Resolve only Aglit's explicit screen/audio consent windows, never kill UNC."""
+def resolve_managed_capture_prompts(include_native_codex=False, native_only=False):
+    """Resolve exact verified capture consent windows; never kill UNC."""
+    names = [] if native_only else ["Aglit AI"]
+    if include_native_codex:
+        names.append("Codex Computer Use")
+    prompts = [f'“{name}” is requesting to bypass the system private window picker and directly access your screen and audio.'
+               for name in names]
+    predicate = " or ".join("dialogText contains " + json.dumps(prompt, ensure_ascii=False) for prompt in prompts)
+    if not predicate:
+        return {"allowedCaptureDialogs": 0}
     script = r'''tell application "System Events"
     if not (exists process "UserNotificationCenter") then return "0"
     tell process "UserNotificationCenter"
@@ -485,21 +495,21 @@ def resolve_managed_capture_prompts():
             set matchedWindow to missing value
             repeat with dialogWindow in (get windows)
                 set dialogText to (value of every static text of dialogWindow) as text
-                if dialogText contains "“Aglit AI” is requesting to bypass the system private window picker and directly access your screen and audio." then
+                if __MANAGED_CAPTURE_PROMPTS__ then
                     set matchedWindow to dialogWindow
                     exit repeat
                 end if
             end repeat
             if matchedWindow is missing value then return resolvedCount as text
-            if not (exists button "Allow" of matchedWindow) then error "Matching Aglit consent has no Allow button"
+            if not (exists button "Allow" of matchedWindow) then error "Matching managed capture consent has no Allow button"
             click button "Allow" of matchedWindow
             set resolvedCount to resolvedCount + 1
             delay 0.3
         end repeat
-        error "Aglit capture consent did not settle after bounded cleanup"
+        error "Managed capture consent did not settle after bounded cleanup"
         return resolvedCount as text
     end tell
-end tell'''
+end tell'''.replace("__MANAGED_CAPTURE_PROMPTS__", predicate)
     result = subprocess.run(["/usr/bin/osascript", "-e", script],
                             capture_output=True, text=True, timeout=20)
     if result.returncode:
@@ -508,7 +518,7 @@ end tell'''
 
 
 def verify_permissions(tcc_db, grants):
-    connection = sqlite3.connect(str(tcc_db), timeout=10)
+    connection = sqlite3.connect(tcc_db.resolve().as_uri() + "?mode=ro", uri=True, timeout=10)
     try:
         failures = []
         for service, client, csreq in grants:
@@ -523,6 +533,80 @@ def verify_permissions(tcc_db, grants):
             raise RuntimeError("managed TCC grants failed verification: " + ", ".join(failures))
     finally:
         connection.close()
+
+
+def install_native_capture_consent_helper(encoded_source):
+    """Admin bootstrap explicitly opts this device into the bounded runtime resolver."""
+    if not encoded_source:
+        return None
+    source = base64.b64decode(encoded_source, validate=True)
+    compile(source, "native-capture-consent.py", "exec")
+    installer = r'''
+import os, pathlib, stat, sys, tempfile
+source = sys.stdin.buffer.read()
+root = pathlib.Path('/Library/Application Support/Aglit AI')
+directory = root / 'managed'
+for path in (root, directory):
+    try:
+        path.mkdir(mode=0o755)
+    except FileExistsError:
+        pass
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise RuntimeError('Unsafe managed native consent directory: ' + str(path))
+target = directory / 'native-capture-consent.py'
+if target.exists() or target.is_symlink():
+    info = target.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise RuntimeError('Unsafe installed native consent helper')
+    if target.read_bytes() == source:
+        print(str(target))
+        sys.exit(0)
+fd, temporary = tempfile.mkstemp(prefix='.native-consent-', dir=str(directory))
+try:
+    with os.fdopen(fd, 'wb') as handle:
+        handle.write(source)
+        handle.flush()
+        os.fsync(handle.fileno())
+        os.fchmod(handle.fileno(), 0o644)
+    os.replace(temporary, target)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+print(str(target))
+'''
+    result = subprocess.run(["sudo", "-n", sys.executable, "-I", "-c", installer],
+                            input=source, capture_output=True, check=True, timeout=15)
+    return result.stdout.decode().strip()
+
+
+def watch_native_capture_prompts(tcc_db, max_wait_seconds):
+    """Watch only for the duration of an already-authorized native request."""
+    class WatchStopped(Exception):
+        pass
+
+    def stop(signum, frame):
+        raise WatchStopped("cancelled" if signum == signal.SIGTERM else "timed_out")
+
+    old_term = signal.signal(signal.SIGTERM, stop)
+    old_alarm = signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, max_wait_seconds)
+    status = {"success": False, "mode": "watch-native-capture-prompts", "allowedCaptureDialogs": 0}
+    try:
+        grants = native_codex_grants(required=True)
+        verify_permissions(tcc_db, [g for g in grants if g[0] == "kTCCServiceScreenCapture"])
+        status["success"] = True
+        while True:
+            result = resolve_managed_capture_prompts(include_native_codex=True, native_only=True)
+            status["allowedCaptureDialogs"] += result["allowedCaptureDialogs"]
+            time.sleep(0.5)
+    except WatchStopped as exc:
+        status["status"] = str(exc)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGTERM, old_term)
+        signal.signal(signal.SIGALRM, old_alarm)
+    return status
 
 
 def main():
@@ -552,7 +636,34 @@ def main():
     parser.add_argument("--verify-only", action="store_true", help="Read-only deployment signing continuity check; never changes privacy grants or processes.")
     parser.add_argument("--resolve-capture-prompts-only", action="store_true",
                         help="Verify existing capture grants and resolve only Aglit screen/audio consent; no grant changes or runtime restart.")
+    parser.add_argument("--resolve-native-capture-prompts-only", action="store_true",
+                        help="Verify signed native Codex capture grants and resolve its exact screen/audio consent; no grant changes or runtime restart.")
+    parser.add_argument("--watch-native-capture-prompts", action="store_true",
+                        help="Bounded native-request consent resolution; verify existing grants without changing them or restarting helpers.")
+    parser.add_argument("--max-wait-seconds", type=int, default=35)
+    parser.add_argument("--install-native-consent-helper-source",
+                        help="Admin bootstrap only: install this base64-encoded shared helper at the fixed root-owned runtime path after granting native permissions.")
     args = parser.parse_args()
+    if args.install_native_consent_helper_source and (
+            not (args.native_codex_only or args.require_native_codex) or args.verify_only
+            or args.resolve_capture_prompts_only or args.resolve_native_capture_prompts_only
+            or args.watch_native_capture_prompts):
+        parser.error("native consent helper installation requires native permission bootstrap")
+    if args.watch_native_capture_prompts:
+        if (args.verify_only or args.resolve_capture_prompts_only or args.native_codex_only
+                or args.resolve_native_capture_prompts_only or args.require_native_codex
+                or args.grant_system_services or not 1 <= args.max_wait_seconds <= 35):
+            parser.error("native consent watcher requires its own mode and a 1-35 second bound")
+        print(json.dumps(watch_native_capture_prompts(Path(args.tcc_db), args.max_wait_seconds)))
+        return
+    if args.resolve_native_capture_prompts_only:
+        if args.verify_only or args.resolve_capture_prompts_only or args.native_codex_only:
+            parser.error("native capture consent resolution cannot be combined with other modes")
+        native_grants = native_codex_grants(required=True)
+        verify_permissions(Path(args.tcc_db), [g for g in native_grants if g[0] == "kTCCServiceScreenCapture"])
+        print(json.dumps({"success": True, "mode": "resolve-native-capture-prompts-only",
+                          **resolve_managed_capture_prompts(include_native_codex=True, native_only=True)}))
+        return
     if args.verify_only and args.resolve_capture_prompts_only:
         parser.error("verification and consent resolution modes are mutually exclusive")
 
@@ -575,7 +686,9 @@ def main():
         verify_permissions(tcc_db, user_grants)
         native_grant_epoch = max(latest_native_grant_epoch(tcc_db, user_grants), system_result.get("nativeGrantEpoch", 0))
         helper_refresh = refresh_native_codex_helpers(native_grant_epoch) if not args.no_reload_tccd else None
-        print(json.dumps({"success": True, "mode": "native-codex-only", "nativeCodexClients": sorted({g[1] for g in grants}), "permissionsChanged": changed, "systemGrants": system_result["grants"], "nativeHelperRefresh": helper_refresh}))
+        capture_prompts = resolve_managed_capture_prompts(include_native_codex=True, native_only=True)
+        consent_helper = install_native_capture_consent_helper(args.install_native_consent_helper_source)
+        print(json.dumps({"success": True, "mode": "native-codex-only", "nativeCodexClients": sorted({g[1] for g in grants}), "permissionsChanged": changed, "systemGrants": system_result["grants"], "nativeHelperRefresh": helper_refresh, "capturePromptCleanup": capture_prompts, "nativeConsentHelper": consent_helper}))
         return
 
     app_path = Path(args.app)
@@ -654,7 +767,8 @@ def main():
         if reloaded_user_tccd
         else {"dismissed": False, "terminatedPids": [], "forceKilledPids": []}
     )
-    capture_prompt_cleanup = resolve_managed_capture_prompts()
+    capture_prompt_cleanup = resolve_managed_capture_prompts(include_native_codex=bool(native_grants))
+    consent_helper = install_native_capture_consent_helper(args.install_native_consent_helper_source)
     print(
         json.dumps(
             {
@@ -669,6 +783,7 @@ def main():
                 "clients": sorted({client for service, client, _ in capture_grants}),
                 "nativeCodexClients": sorted({client for _, client, _ in native_grants}),
                 "nativeHelperRefresh": native_helper_refresh,
+                "nativeConsentHelper": consent_helper,
                 "inputControlClients": sorted({client for service, client, _ in grants if service in INPUT_CONTROL_SERVICES}),
                 "permissionsChanged": permissions_changed,
                 "reloadedUserTccd": reloaded_user_tccd,
