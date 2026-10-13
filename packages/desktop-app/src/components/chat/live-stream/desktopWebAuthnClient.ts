@@ -19,10 +19,30 @@ export type DesktopWebAuthnRequest = {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
+type NativeCredentialApi = {
+  version: 1;
+  capability: { available: boolean; isUvpaa: boolean; reason?: string };
+  perform(request: DesktopWebAuthnRequest, signal: AbortSignal): Promise<string>;
+  refreshCapability?(): void;
+};
+const nativeApi = (): NativeCredentialApi | null => {
+  if (typeof window === 'undefined') return null;
+  const candidate = (window as unknown as { __AGLIT_NATIVE_WEB_AUTHN__?: NativeCredentialApi }).__AGLIT_NATIVE_WEB_AUTHN__;
+  return candidate?.version === 1 && typeof candidate.perform === 'function' ? candidate : null;
+};
+export const desktopWebAuthnIsUvpaa = (): Promise<boolean> => {
+  const native = nativeApi();
+  if (native) return Promise.resolve(native.capability.available && native.capability.isUvpaa);
+  return typeof PublicKeyCredential !== 'undefined' && typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === 'function'
+    ? PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable() : Promise.resolve(false);
+};
+
 export const getDesktopWebAuthnUnavailableReason = (): string | null => {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') {
     return 'Open this stream in a supported Chrome or Edge browser.';
   }
+  const native = nativeApi();
+  if (native) { native.refreshCapability?.(); return native.capability.available ? null : native.capability.reason || 'Native credential forwarding is unavailable.'; }
   const ua = navigator.userAgent;
   const isIos = /iPad|iPhone|iPod/.test(ua) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -85,7 +105,12 @@ export const readDesktopWebAuthnRequest = (
 export const performDesktopWebAuthnRequest = (
   request: DesktopWebAuthnRequest,
   signal: AbortSignal
-): Promise<Credential | null> => {
+): Promise<Credential | string | null> => {
+  const native = nativeApi();
+  if (native) {
+    if (!native.capability.available) return Promise.reject(new DOMException(native.capability.reason, 'NotSupportedError'));
+    return native.perform(request, signal);
+  }
   const api = window.PublicKeyCredential as unknown as CredentialJsonApi;
   const json = request.options;
   const extensions = json.extensions as Record<string, unknown>;
@@ -118,15 +143,33 @@ export const performDesktopWebAuthnRequest = (
 };
 
 export const serializeDesktopWebAuthnCredential = (
-  credential: Credential | null,
+  credential: Credential | string | null,
   request: DesktopWebAuthnRequest
 ): string => {
-  if (!(credential instanceof PublicKeyCredential)) {
-    throw new DOMException('No passkey or security key response was returned.', 'NotAllowedError');
+  let responseJson: string;
+  let clientDataBytes: Uint8Array;
+  if (typeof credential === 'string') {
+    if (credential.length > 256 * 1024) throw new DOMException('Credential response is too large.', 'DataError');
+    const response = JSON.parse(credential);
+    if (!isRecord(response) || response.type !== 'public-key' || !isRecord(response.response) ||
+        typeof response.id !== 'string' || !/^[A-Za-z0-9_-]+={0,2}$/.test(response.id) ||
+        typeof response.rawId !== 'string' || !/^[A-Za-z0-9_-]+={0,2}$/.test(response.rawId) ||
+        typeof response.response.clientDataJSON !== 'string' ||
+        !/^[A-Za-z0-9_-]+={0,2}$/.test(response.response.clientDataJSON)) {
+      throw new DOMException('Invalid native credential response.', 'DataError');
+    }
+    const encoded = response.response.clientDataJSON.replace(/-/g, '+').replace(/_/g, '/');
+    const decoded = atob(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, '='));
+    clientDataBytes = Uint8Array.from(decoded, value => value.charCodeAt(0));
+    responseJson = credential;
+  } else {
+    if (typeof PublicKeyCredential === 'undefined' || !(credential instanceof PublicKeyCredential)) {
+      throw new DOMException('No passkey or security key response was returned.', 'NotAllowedError');
+    }
+    clientDataBytes = new Uint8Array(credential.response.clientDataJSON);
+    responseJson = JSON.stringify((credential as PublicKeyCredential & { toJSON: () => unknown }).toJSON());
   }
-  const clientData: unknown = JSON.parse(
-    new TextDecoder('utf-8', { fatal: true }).decode(credential.response.clientDataJSON)
-  );
+  const clientData: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(clientDataBytes));
   const extensions = request.options.extensions as Record<string, unknown>;
   const override = extensions.remoteDesktopClientOverride as {
     origin: string;
@@ -150,6 +193,5 @@ export const serializeDesktopWebAuthnCredential = (
       'SecurityError'
     );
   }
-  const serializable = credential as PublicKeyCredential & { toJSON: () => unknown };
-  return JSON.stringify(serializable.toJSON());
+  return responseJson;
 };

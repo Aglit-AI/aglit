@@ -7,6 +7,7 @@ import {
   type WebAuthnViewerMessage,
 } from '../../../../shared/desktop-webauthn-protocol';
 import {
+  desktopWebAuthnIsUvpaa,
   performDesktopWebAuthnRequest,
   readDesktopWebAuthnRequest,
   serializeDesktopWebAuthnCredential,
@@ -107,11 +108,7 @@ export class DesktopWebAuthnViewerSession {
   private handleOpen = (): void => {
     if (!this.hasConsent() || this.enableSent) return;
     // Report the local authenticator capability without claiming browser policy access.
-    const capability = Promise.resolve().then(() =>
-      typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === 'function'
-        ? PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()
-        : false
-    ).catch(() => false);
+    const capability = Promise.resolve().then(desktopWebAuthnIsUvpaa).catch(() => false);
     const bounded = new Promise<boolean>(resolve => {
       this.capabilityTimeout = setTimeout(() => resolve(false), 5_000);
       void capability.then(resolve);

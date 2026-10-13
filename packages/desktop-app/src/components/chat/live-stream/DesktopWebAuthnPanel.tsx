@@ -8,6 +8,7 @@ export function DesktopWebAuthnPanel({ controls }: { controls: DesktopWebAuthnVi
   const { state, panelOpen, enabled, unavailableReason } = controls;
   const request = state.request;
   const working = state.phase === 'working';
+  const nativeViewer = typeof window !== 'undefined' && Boolean((window as unknown as { __AGLIT_NATIVE_WEB_AUTHN__?: unknown }).__AGLIT_NATIVE_WEB_AUTHN__);
   const pageOrigin = typeof window === 'undefined' ? '' : window.location.origin;
 
   useEffect(() => {
@@ -54,14 +55,14 @@ export function DesktopWebAuthnPanel({ controls }: { controls: DesktopWebAuthnVi
             {request.origin}
           </p>
           <p className="text-xs text-slate-300">
-            {working ? 'Complete the prompt in your browser. You can cancel below.' : 'Continue only if you recognize this website and requested this action in the remote desktop.'}
+            {working ? 'Complete the credential prompt on this device. You can cancel below.' : 'Continue only if you recognize this website and requested this action in the remote desktop.'}
           </p>
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" onClick={controls.reject} autoFocus className="rounded-lg border border-white/30 px-3 py-2 text-sm hover:bg-white/10">
               Cancel
             </button>
             <button type="button" disabled={working} onClick={controls.approve} className="rounded-lg bg-blue-500 px-3 py-2 text-sm font-medium text-white hover:bg-blue-400 disabled:opacity-50">
-              {working ? 'Waiting for browser…' : 'Continue on this device'}
+              {working ? 'Waiting for device…' : 'Continue on this device'}
             </button>
           </div>
         </div>
@@ -96,13 +97,13 @@ export function DesktopWebAuthnPanel({ controls }: { controls: DesktopWebAuthnVi
       )}
 
       <div className="mt-4 space-y-2 border-t border-white/15 pt-3 text-xs text-slate-400">
-        <p>Requires the Aglit Passkey Bridge extension in Chrome on the remote desktop.</p>
-        <p>
+        <p>Requires the Aglit AI extension in Chrome on the remote desktop.</p>
+        {nativeViewer ? <p>Your phone’s credential provider must authorize forwarding for the remote website. A provider or platform restriction will appear when you continue.</p> : <><p>
           Your administrator must allow this page’s HTTPS origin in Chrome or Edge’s{' '}
           <span className="break-all font-mono">WebAuthenticationRemoteDesktopAllowedOrigins</span>{' '}
           policy. Aglit cannot check that policy from this page.
         </p>
-        <p dir="ltr" className="break-all font-mono text-slate-300">{pageOrigin}</p>
+        <p dir="ltr" className="break-all font-mono text-slate-300">{pageOrigin}</p></>}
       </div>
     </dialog>
   );

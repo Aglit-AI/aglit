@@ -31,6 +31,7 @@
 		LIVE001000000000000004 /* VoiceLiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = LIVE003000000000000001 /* VoiceLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		NOTIF001000000000000001 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = NOTIF002000000000000001 /* NotificationService.swift */; };
 		NOTIF001000000000000002 /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = NOTIF003000000000000001 /* NotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F1D020010000000000000001 /* MobileWebAuthnModule.m in Sources */ = {isa = PBXBuildFile; fileRef = F1D020010000000000000002 /* MobileWebAuthnModule.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -98,6 +99,7 @@
 		NOTIF002000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		NOTIF002000000000000003 /* NotificationService.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NotificationService.entitlements; sourceTree = "<group>"; };
 		NOTIF003000000000000001 /* NotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F1D020010000000000000002 /* MobileWebAuthnModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = MobileWebAuthnModule.m; path = AglitAI/MobileWebAuthnModule.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -135,6 +137,7 @@
 				F11748522D0B12340044C1D9 /* SharedKeychainModule.m */,
 				F11748502D0B12340044C1D9 /* SharedKeychainModule.swift */,
 				F11748562D0B56780044C1D9 /* OrientationLockModule.m */,
+				F1D020010000000000000002 /* MobileWebAuthnModule.m */,
 				F11748542D0B56780044C1D9 /* OrientationLockModule.swift */,
 				F117485A2D0B89120044C1D9 /* MobileVoiceSessionModule.m */,
 				F11748582D0B89120044C1D9 /* MobileVoiceSessionModule.swift */,
@@ -562,6 +565,7 @@
 				F11748532D0B12340044C1D9 /* SharedKeychainModule.m in Sources */,
 				F11748512D0B12340044C1D9 /* SharedKeychainModule.swift in Sources */,
 				F11748572D0B56780044C1D9 /* OrientationLockModule.m in Sources */,
+				F1D020010000000000000001 /* MobileWebAuthnModule.m in Sources */,
 				F11748552D0B56780044C1D9 /* OrientationLockModule.swift in Sources */,
 				F117485B2D0B89120044C1D9 /* MobileVoiceSessionModule.m in Sources */,
 				F11748592D0B89120044C1D9 /* MobileVoiceSessionModule.swift in Sources */,

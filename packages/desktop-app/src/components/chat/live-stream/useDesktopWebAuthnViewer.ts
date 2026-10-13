@@ -27,6 +27,12 @@ const readAuthFingerprint = (): string => JSON.stringify([
 ]);
 
 export const useDesktopWebAuthnViewer = (scopeKey: string) => {
+  const [, setCapabilityRevision] = useState(0);
+  useEffect(() => {
+    const refresh = () => setCapabilityRevision(value => value + 1);
+    window.addEventListener('aglit-native-webauthn-ready', refresh);
+    return () => window.removeEventListener('aglit-native-webauthn-ready', refresh);
+  }, []);
   const [enabled, setEnabled] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const [state, setState] = useState<DesktopWebAuthnViewerState>(OFF);

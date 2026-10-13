@@ -14,6 +14,7 @@ import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 import { TRUSTED_MOBILE_WEB_ORIGIN } from '../config/mobileWebViewSecurity';
 import { REMOTE_ACCESS_API_URL } from '../config/mobileRuntimeConfig';
 import { isTrustedMobileWebUrl, publicMobileSigningMaterial, publicMobileEncryptionMaterial } from '../utils/mobileWebViewSecurity';
+import { createMobileNativeWebAuthn } from '../utils/mobileNativeWebAuthn';
 import { createMobileNativeCrypto } from '../utils/mobileNativeCrypto';
 import { MobileVoiceSessionModule } from '../config/mobileAppConstants';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
@@ -210,6 +211,17 @@ export function useMobileChatWebViewBridge(props: any) {
     nativeCryptoRef.current = createMobileNativeCrypto(() => nativeCryptoContextRef.current());
   }
 
+  const nativeWebAuthnRef = useRef<ReturnType<typeof createMobileNativeWebAuthn> | null>(null);
+  useEffect(() => {
+    const bridge = createMobileNativeWebAuthn(() => {
+      const context = nativeCryptoContextRef.current();
+      return { scopeId: context.scopeId, accountId: context.accountId, deviceId: context.deviceId,
+        sessionId: context.sessionId, sessionToken: context.sessionToken };
+    });
+    nativeWebAuthnRef.current = bridge;
+    return () => { bridge.dispose(); if (nativeWebAuthnRef.current === bridge) nativeWebAuthnRef.current = null; };
+  }, []);
+
   const markNativeChatSessionActive = (
     sessionId: string | null,
     agentId: string | null,
@@ -333,6 +345,24 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') {
+        return;
+      }
+
+      if (parsed.type === 'nativeWebAuthn') {
+        if (typeof parsed.id !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(parsed.id) || !responseWebViewRef.current) return;
+        const destination = responseWebViewRef.current;
+        let result: unknown = null;
+        let error: string | null = null;
+        try {
+          if (!nativeWebAuthnRef.current) throw new Error('NotSupportedError');
+          result = await nativeWebAuthnRef.current.request(parsed);
+        } catch (failure) {
+          const reason = failure instanceof Error ? failure.message : 'NotAllowedError';
+          error = ['AbortError','SecurityError','NotSupportedError','InvalidStateError','DataError','NotAllowedError'].includes(reason) ? reason : 'NotAllowedError';
+        }
+        if (responseWebViewRef.current !== destination) return;
+        injectSafeMobileJavaScript(destination, 'native-webauthn-response',
+          `window.__AGLIT_HANDLE_NATIVE_WEB_AUTHN_RESPONSE__ && window.__AGLIT_HANDLE_NATIVE_WEB_AUTHN_RESPONSE__(${JSON.stringify({ id: parsed.id, result, error })}); true;`);
         return;
       }
 
