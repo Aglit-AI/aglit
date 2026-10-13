@@ -1,3 +1,4 @@
+import { readRemoteDeviceIdentity } from '../services/remote/remote-device-identity';
 import type { RuntimeApi } from '@aglit-ai/types';
 import {
   AnywhereAccessSharePlatform,
@@ -2781,6 +2782,11 @@ export function createSystemRouter(
     async (_req, res) => {
       try {
         const managedOverrides = getManagedRemoteAccessDeviceOverrides();
+        const identityService = container.resolve<RemoteAccessService>('RemoteAccessService');
+        await identityService.getAppPublicKey();
+        const identityStorage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
+        const identity = await readRemoteDeviceIdentity(identityStorage.userDataPath);
+        const deviceIdentityFingerprint = identity.fingerprint;
         if (managedOverrides.deviceId) {
           const deviceInfo = getDeviceInfo(managedOverrides.deviceName);
           res.json({
@@ -2790,6 +2796,7 @@ export function createSystemRouter(
               tunnelUrl: `https://${managedOverrides.deviceId}-api.aglit.ai`,
               deviceId: managedOverrides.deviceId,
               deviceName: deviceInfo.deviceName,
+              deviceIdentityFingerprint,
             },
           });
           return;
@@ -2818,6 +2825,7 @@ export function createSystemRouter(
               (typeof remoteAccessDeviceId === 'string' ? remoteAccessDeviceId.trim() : '') ||
               deviceInfo.deviceId,
             deviceName: deviceInfo.deviceName,
+            deviceIdentityFingerprint,
           },
         });
       } catch (error) {

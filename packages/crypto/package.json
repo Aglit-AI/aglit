@@ -33,6 +33,12 @@
       ],
       "sealed-managed-device": [
         "dist/sealed-managed-device.d.ts"
+      ],
+      "device-identity": [
+        "dist/device-identity.d.ts"
+      ],
+      "request-proof": [
+        "dist/request-proof.d.ts"
       ]
     }
   },
@@ -102,6 +108,20 @@
       "import": "./dist/esm/sealed-managed-device.js",
       "require": "./dist/sealed-managed-device.js",
       "default": "./dist/sealed-managed-device.js"
+    },
+    "./device-identity": {
+      "types": "./dist/device-identity.d.ts",
+      "react-native": "./src/device-identity.ts",
+      "import": "./dist/esm/device-identity.js",
+      "require": "./dist/device-identity.js",
+      "default": "./dist/device-identity.js"
+    },
+    "./request-proof": {
+      "types": "./dist/request-proof.d.ts",
+      "react-native": "./src/request-proof.ts",
+      "import": "./dist/esm/request-proof.js",
+      "require": "./dist/request-proof.js",
+      "default": "./dist/request-proof.js"
     }
   },
   "scripts": {

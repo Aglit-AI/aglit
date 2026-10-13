@@ -1,3 +1,4 @@
+import type { ExpectedDeviceIdentity, DeviceIdentityProof } from '@aglit-ai/crypto/device-identity';
 import {
   clearDerivedKeyCache,
   clearEncryptionKey,
@@ -48,6 +49,7 @@ export type PublicApiSecurityBootstrapPayload = {
   sessionOwnerToken?: unknown;
   authenticatedEmail?: unknown;
   serverEncryptionPublicKey?: unknown;
+  deviceIdentityProof?: unknown;
   aglitAccess?: unknown;
   workspaceId?: unknown;
   deviceId?: unknown;
@@ -58,6 +60,9 @@ export type PublicApiSecurityBootstrapPayload = {
 };
 
 export type PublicApiSecurityBootstrapResult = {
+  deviceIdentityProof?: DeviceIdentityProof;
+  verifiedIdentityFingerprint?: string;
+  identityVerifiedByUser?: boolean;
   sessionToken: string | null;
   authSessionId: string | null;
   sessionId: string | null;
@@ -74,11 +79,14 @@ export type PublicApiSecuritySigningKeyPair = {
 };
 
 export type PublicApiSecurityEncryptionKeyPair = {
-  privateKey: CryptoKey;
+  privateKey: CryptoKey | null;
   publicKeyBase64: string;
 };
 
 export type PublicApiSecurityBindings = {
+  verifyDeviceIdentity?: (payload: PublicApiSecurityBootstrapPayload, expected: ExpectedDeviceIdentity) => Promise<{
+    verifiedIdentityFingerprint: string; identityVerifiedByUser: boolean;
+  }>;
   onAuthenticatedBootstrapCommitted?: (
     bootstrap: PublicApiSecurityBootstrapResult,
     clientEncryptionPublicKey: string
@@ -157,6 +165,8 @@ export type PublicApiSecurityRuntimeContext = {
   getEncryptionStorageKey: () => string;
   getAuthenticationScopeKey?: () => string;
   getRemoteSessionClientId?: () => string | null | undefined;
+  getRemoteSessionToken?: () => string | null | undefined;
+  getDeviceId?: () => string | null | undefined;
   isRemoteUserChat?: () => boolean;
 };
 
@@ -259,8 +269,31 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
     configureRequestSigningRuntimeContext({
       getStorageKey: context.getEncryptionStorageKey,
       getRemoteSessionClientId: context.getRemoteSessionClientId,
+      getRemoteSessionToken: context.getRemoteSessionToken,
       isRemoteUserChat: context.isRemoteUserChat,
     });
+  };
+
+  const verifyBootstrapIdentity = async (
+    payload: PublicApiSecurityBootstrapPayload,
+    clientEncryptionPublicKey?: string,
+    clientSigningPublicKey?: string
+  ) => {
+    const bootstrap = readPublicApiSecurityBootstrapPayload(payload);
+    const deviceId = runtimeContext?.getDeviceId?.();
+    bootstrap.sessionToken ??= runtimeContext?.getRemoteSessionToken?.() ?? null;
+    if (!bindings.verifyDeviceIdentity || !deviceId || !bootstrap.sessionToken || !bootstrap.sessionId || !bootstrap.serverEncryptionPublicKey) {
+      throw new Error('Verified device identity is required before accepting remote keys.');
+    }
+    const encryptionPublic = clientEncryptionPublicKey ?? (await getEncryptionKeyInfo())?.publicKeyBase64;
+    const signingPublic = clientSigningPublicKey ?? (await getSigningKeyInfo())?.publicKeyBase64;
+    if (!encryptionPublic || !signingPublic) throw new Error('Local client key binding is unavailable.');
+    const verification = await bindings.verifyDeviceIdentity(payload, {
+      deviceId, sessionId: bootstrap.sessionId, sessionToken: bootstrap.sessionToken,
+      serverEncryptionPublicKey: bootstrap.serverEncryptionPublicKey,
+      clientEncryptionPublicKey: encryptionPublic, clientSigningPublicKey: signingPublic,
+    });
+    return { ...verification, deviceIdentityProof: payload.deviceIdentityProof as DeviceIdentityProof };
   };
 
   const applyBootstrapPayload = async (
@@ -268,6 +301,9 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
     options: ApplyPublicApiSecurityBootstrapOptions
   ): Promise<PublicApiSecurityBootstrapResult> => {
     const bootstrap = readPublicApiSecurityBootstrapPayload(payload);
+    if (bootstrap.serverEncryptionPublicKey && payload) {
+      Object.assign(bootstrap, await verifyBootstrapIdentity(payload));
+    }
     const sessionOwnerSessionId =
       readTrimmedString(payload?.sessionOwnerSessionId) ?? bootstrap.sessionId;
 
@@ -295,13 +331,14 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
 
     if (bootstrap.serverEncryptionPublicKey && options.persistServerEncryptionKey !== false) {
       try {
-        await setServerEncryptionPublicKey(bootstrap.serverEncryptionPublicKey);
+        await setServerEncryptionPublicKey(bootstrap.serverEncryptionPublicKey, { verifiedIdentity: true });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.warn(
           `${options.logPrefix} Failed to persist server encryption key during auth bootstrap:`,
           message
         );
+        throw error;
       }
     }
 
@@ -359,6 +396,8 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
         throw new Error('Remote session bootstrap is missing authenticated key material.');
       }
 
+      Object.assign(bootstrap, await verifyBootstrapIdentity(payload,
+        options.encryptionKeyPair.publicKeyBase64, options.signingKeyPair?.publicKeyBase64));
       const storeOperations: Array<Promise<void>> = [
         storeEncryptionKeyPair(
           authenticatedEmail,
@@ -366,6 +405,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
           options.encryptionKeyPair.publicKeyBase64,
           {
             serverPublicKeyBase64: serverEncryptionPublicKey,
+            verifiedIdentity: true,
           }
         ),
       ];
@@ -382,6 +422,8 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
       await Promise.all(storeOperations);
       assertCurrentScope();
 
+      await bindings.onAuthenticatedBootstrapCommitted?.(bootstrap, options.encryptionKeyPair.publicKeyBase64);
+      assertCurrentScope();
       if (options.clearExistingSession !== false) {
         clearSessionState();
       }
@@ -392,11 +434,9 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
         persistServerEncryptionKey: true,
       });
       assertCurrentScope();
-      await bindings.onAuthenticatedBootstrapCommitted?.(
-        committed,
-        options.encryptionKeyPair.publicKeyBase64
-      );
-      return committed;
+      return { ...committed, deviceIdentityProof: bootstrap.deviceIdentityProof,
+        verifiedIdentityFingerprint: bootstrap.verifiedIdentityFingerprint,
+        identityVerifiedByUser: bootstrap.identityVerifiedByUser };
     });
 
   const authenticateAndCommitBootstrap = async (
@@ -528,6 +568,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
     getDerivedAesKeyBase64,
     getEncryptionKeyInfo,
     getSigningHeaders,
+    getSigningKeyInfo,
     getStoredServerPublicKey,
     hasEncryptionKey,
     hasSigningKey: hasStoredSigningKey,

@@ -1,6 +1,5 @@
 import {
   decryptRemoteSessionPayload,
-  deriveRemoteSessionAesKeyFromEcdh,
   encryptRemoteSessionPayload,
   isRemoteSessionEncryptedPayload,
   remoteSessionBase64ToBytes,
@@ -9,6 +8,22 @@ import {
 } from './remote-session-crypto';
 
 type EncryptionKeyAlgorithm = 'ECDH-P256';
+
+type NativeCryptoRequest = {
+  operation: 'encrypt' | 'decrypt' | 'encryptBinary' | 'decryptBinary' | 'isReady' |
+    'getKeyHandle' | 'getKeyInfo' | 'getServerPublicKey';
+  payload?: unknown; envelope?: EncryptedPayloadEnvelope; dataBase64?: string; keyHandle?: string;
+};
+const nativeCrypto = (): ((request: NativeCryptoRequest) => Promise<any>) | null => {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as any).__AGLIT_MOBILE_CRYPTO_REQUEST__;
+  if (typeof bridge === 'function') return bridge;
+  if ((window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__ || (window as any).__AGLIT_MOBILE_BRIDGE_READY__ === true) {
+    throw new Error('Native encryption bridge is unavailable');
+  }
+  return null;
+};
+
 
 const DB_NAME = 'aglit-request-encryption';
 const STORE_NAME = 'encryption-keys';
@@ -52,6 +67,7 @@ interface StoredEncryptionEntry {
   privateKey: CryptoKey;
   publicKeyBase64: string;
   serverPublicKeyBase64?: string | null;
+  verifiedIdentity?: true;
   algorithm: EncryptionKeyAlgorithm;
   createdAt: string;
 }
@@ -188,85 +204,18 @@ export async function generateEncryptionKeyPair(): Promise<{
  * Load the stored device encryption keypair without rotating it.
  */
 export async function getStoredEncryptionKeyPair(): Promise<{
-  privateKey: CryptoKey;
+  privateKey: CryptoKey | null;
   publicKeyBase64: string;
 } | null> {
+  const bridge = nativeCrypto();
+  if (bridge) {
+    const info = await bridge({ operation: 'getKeyInfo' });
+    if (!info?.publicKeyBase64) throw Object.assign(new Error('Native encryption identity unavailable'), { code: 'no_encryption_key' });
+    return { privateKey: null, publicKeyBase64: info.publicKeyBase64 };
+  }
   // Mobile's secure vault owns the client identity. Auth bootstrap must use
   // that same keypair as encrypt/decrypt, rather than an unrelated IndexedDB
   // key which would register a different public key with the server.
-  const injected = getInjectedEncryptionKeys();
-  if (injected) {
-    try {
-      if (!injected.privateKeyBase64 || !injected.publicKeyBase64) {
-        throw new Error('Native encryption identity is incomplete.');
-      }
-      const privateKeyBase64 = injected.privateKeyBase64;
-      const publicKeyBase64 = injected.publicKeyBase64;
-      const privateBytes = remoteSessionBase64ToBytes(privateKeyBase64);
-      const publicKey = await crypto.subtle.importKey(
-        'spki',
-        base64ToArrayBuffer(publicKeyBase64),
-        { name: 'ECDH', namedCurve: 'P-256' },
-        true,
-        []
-      );
-      const publicJwk = await crypto.subtle.exportKey('jwk', publicKey);
-      const privateKey =
-        privateBytes.length === 32
-          ? await crypto.subtle.importKey(
-              'jwk',
-              {
-                ...publicJwk,
-                d: remoteSessionBytesToBase64(privateBytes)
-                  .replace(/\+/g, '-')
-                  .replace(/\//g, '_')
-                  .replace(/=+$/, ''),
-                key_ops: ['deriveKey', 'deriveBits'],
-                ext: false,
-              },
-              { name: 'ECDH', namedCurve: 'P-256' },
-              false,
-              ['deriveKey', 'deriveBits']
-            )
-          : await crypto.subtle.importKey(
-              'pkcs8',
-              ensureArrayBuffer(privateBytes),
-              { name: 'ECDH', namedCurve: 'P-256' },
-              false,
-              ['deriveKey', 'deriveBits']
-            );
-      // Validate that the advertised public key belongs to the vault private
-      // key without exporting it. Registering a mismatched pair would make
-      // every encrypted request fail immediately after successful authentication.
-      const probe = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, [
-        'deriveBits',
-      ]);
-      const [fromPrivate, fromPublic] = await Promise.all([
-        crypto.subtle.deriveBits({ name: 'ECDH', public: probe.publicKey }, privateKey, 256),
-        crypto.subtle.deriveBits({ name: 'ECDH', public: publicKey }, probe.privateKey, 256),
-      ]);
-      const left = new Uint8Array(fromPrivate);
-      const right = new Uint8Array(fromPublic);
-      if (left.length !== right.length || left.some((byte, index) => byte !== right[index])) {
-        throw new Error('Native encryption keypair does not match.');
-      }
-      // A document/device switch while WebCrypto was pending invalidates this
-      // snapshot; the caller's scope guard will retry the new binding.
-      const current = getInjectedEncryptionKeys();
-      if (
-        current?.privateKeyBase64 !== privateKeyBase64 ||
-        current.publicKeyBase64 !== publicKeyBase64
-      ) {
-        throw new Error('Remote encryption identity changed during bootstrap.');
-      }
-      return { privateKey, publicKeyBase64 };
-    } catch (cause) {
-      throw Object.assign(new Error('Native encryption identity is unavailable.'), {
-        code: 'no_encryption_key',
-        cause,
-      });
-    }
-  }
   const entry = await getDeviceEntry();
   if (!entry?.privateKey || !entry.publicKeyBase64) {
     return null;
@@ -282,10 +231,12 @@ export async function getStoredEncryptionKeyPair(): Promise<{
  */
 export async function storeEncryptionKeyPair(
   userEmail: string,
-  privateKey: CryptoKey,
+  privateKey: CryptoKey | null,
   publicKeyBase64: string,
-  options: { serverPublicKeyBase64?: string | null } = {}
+  options: { serverPublicKeyBase64?: string | null; verifiedIdentity?: boolean } = {}
 ): Promise<void> {
+  if (nativeCrypto()) return;
+  if (!privateKey) throw new Error('Browser encryption private key required');
   const storageKey = getStorageKey();
   clearDerivedKeyCache(); // Clear cache when storing new key
   const entry: StoredEncryptionEntry = {
@@ -293,7 +244,8 @@ export async function storeEncryptionKeyPair(
     userEmail,
     privateKey,
     publicKeyBase64,
-    serverPublicKeyBase64: options.serverPublicKeyBase64 ?? null,
+    serverPublicKeyBase64: options.verifiedIdentity ? options.serverPublicKeyBase64 ?? null : null,
+    verifiedIdentity: options.verifiedIdentity ? true : undefined,
     algorithm: DEFAULT_ALGORITHM,
     createdAt: new Date().toISOString(),
   };
@@ -319,41 +271,18 @@ export async function storeEncryptionKeyPair(
 /**
  * Set the server's public key for ECDH key exchange.
  */
-export async function setServerEncryptionPublicKey(serverPublicKeyBase64: string): Promise<void> {
-  // Check for injected keys from mobile app WebView
-  const injected =
-    typeof window !== 'undefined' && (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__;
-  if (injected && typeof injected === 'object') {
-    if (injected.serverPublicKeyBase64 === serverPublicKeyBase64) {
-      return;
-    }
-    clearDerivedKeyCache(); // Clear cache when server key changes
-    // Mobile embeds inject raw ECDH material instead of IndexedDB CryptoKeys.
-    // When the server rotates its public key during auth bootstrap, update the
-    // injected material and discard any derived AES key so requests re-derive
-    // from the same server key the native layer will use.
-    injected.serverPublicKeyBase64 = serverPublicKeyBase64;
-    delete injected.aesKeyBase64;
-    try {
-      window.dispatchEvent(new CustomEvent('aglitMobileBridgeRuntimeUpdated'));
-    } catch {
-      // Best-effort notification only.
-    }
-    try {
-      if (typeof (window as any).ReactNativeWebView?.postMessage === 'function') {
-        (window as any).ReactNativeWebView.postMessage(
-          JSON.stringify({
-            type: 'serverEncryptionPublicKey',
-            serverPublicKeyBase64,
-          })
-        );
-      }
-    } catch {
-      // Best-effort notification only.
-    }
+export async function setServerEncryptionPublicKey(serverPublicKeyBase64: string, options?: { verifiedIdentity?: boolean }): Promise<void> {
+  const bridge = nativeCrypto();
+  if (bridge) {
+    const trusted = await bridge({ operation: 'getServerPublicKey' });
+    if (trusted !== serverPublicKeyBase64) throw new Error('Unverified remote device key change');
     return;
   }
-
+  const current = await getDeviceEntry();
+  if (!options?.verifiedIdentity &&
+      (!current?.verifiedIdentity || current.serverPublicKeyBase64 !== serverPublicKeyBase64)) {
+    throw new Error('Verified device identity required before accepting remote encryption key');
+  }
   const storageKey = getStorageKey();
   clearDerivedKeyCache(); // Clear cache when server key changes
   const volatileEntry = volatileEncryptionEntries.get(storageKey);
@@ -361,6 +290,7 @@ export async function setServerEncryptionPublicKey(serverPublicKeyBase64: string
     volatileEncryptionEntries.set(storageKey, {
       ...volatileEntry,
       serverPublicKeyBase64,
+      verifiedIdentity: true,
     });
   }
 
@@ -380,6 +310,7 @@ export async function setServerEncryptionPublicKey(serverPublicKeyBase64: string
           return;
         }
         entry.serverPublicKeyBase64 = serverPublicKeyBase64;
+        entry.verifiedIdentity = true;
         const updateRequest = store.put(entry);
         updateRequest.onerror = () =>
           reject(updateRequest.error ?? new Error('Failed to update encryption key entry'));
@@ -456,28 +387,6 @@ async function getDeviceEntry(): Promise<StoredEncryptionEntry | null> {
 }
 
 /**
- * Check for injected encryption keys from mobile app WebView.
- */
-interface InjectedEncryptionKeys {
-  aesKeyBase64?: string;
-  privateKeyBase64?: string;
-  publicKeyBase64?: string;
-  serverPublicKeyBase64?: string;
-}
-
-function getInjectedEncryptionKeys(): InjectedEncryptionKeys | null {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  installMobileBridgeCacheInvalidation();
-  const injected = (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__;
-  if (injected && typeof injected === 'object') {
-    return injected as InjectedEncryptionKeys;
-  }
-  return null;
-}
-
-/**
  * Get the derived AES key for encryption/decryption.
  * Uses cached key if available, otherwise derives from ECDH.
  */
@@ -496,64 +405,12 @@ const cacheDerivedAesKey = (
 };
 
 async function deriveAesKey(storageKey: string, generation: number): Promise<CryptoKey> {
-  // Check for injected keys from mobile app WebView
-  const injectedKeys = getInjectedEncryptionKeys();
-  if (injectedKeys) {
-    try {
-      if (
-        typeof injectedKeys.privateKeyBase64 === 'string' &&
-        injectedKeys.privateKeyBase64.length > 0 &&
-        typeof injectedKeys.serverPublicKeyBase64 === 'string' &&
-        injectedKeys.serverPublicKeyBase64.length > 0
-      ) {
-        const hashedSecret = deriveRemoteSessionAesKeyFromEcdh({
-          privateKeyBase64: injectedKeys.privateKeyBase64,
-          serverPublicKeyBase64: injectedKeys.serverPublicKeyBase64,
-        });
-        const aesKey = await crypto.subtle.importKey(
-          'raw',
-          ensureArrayBuffer(hashedSecret),
-          { name: 'AES-GCM' },
-          false,
-          ['encrypt', 'decrypt']
-        );
-        cacheDerivedAesKey(storageKey, generation, aesKey, hashedSecret);
-        console.log('[requestEncryption] Derived AES key from injected mobile ECDH material');
-        return aesKey;
-      }
-
-      if (typeof injectedKeys.aesKeyBase64 === 'string' && injectedKeys.aesKeyBase64.length > 0) {
-        const rawKey = remoteSessionBase64ToBytes(injectedKeys.aesKeyBase64);
-        const aesKey = await crypto.subtle.importKey(
-          'raw',
-          ensureArrayBuffer(rawKey),
-          { name: 'AES-GCM' },
-          false,
-          ['encrypt', 'decrypt']
-        );
-        cacheDerivedAesKey(storageKey, generation, aesKey, rawKey);
-        console.warn('[requestEncryption] Using legacy injected AES key from mobile app');
-        return aesKey;
-      }
-    } catch (error) {
-      console.warn(
-        '[requestEncryption] Failed to import injected mobile encryption material:',
-        error
-      );
-      // Fall through to IndexedDB lookup
-    }
-  }
-
   const entry = await getDeviceEntry();
-  if (!entry?.privateKey || !entry.serverPublicKeyBase64) {
+  if (!entry?.privateKey || !entry.serverPublicKeyBase64 || !entry.verifiedIdentity) {
     throw new Error('Encryption key material missing - complete 2FA setup');
   }
 
   // Log key prefixes for debugging E2E encryption mismatches
-  console.log(
-    `🔐 [E2E] Deriving key with clientPubKey: ${entry.publicKeyBase64.slice(0, 20)}, serverPubKey: ${entry.serverPublicKeyBase64.slice(0, 20)}`
-  );
-
   const serverPublicKey = await crypto.subtle.importKey(
     'spki',
     base64ToArrayBuffer(entry.serverPublicKeyBase64),
@@ -583,14 +440,7 @@ async function deriveAesKey(storageKey: string, generation: number): Promise<Cry
     'decrypt',
   ]);
 
-  // Log key fingerprint for debugging E2E encryption mismatches
-  // Fingerprint is SHA-256 of the derived key material (first 8 hex chars)
-  const fingerprintDigest = await crypto.subtle.digest('SHA-256', rawAesKey);
-  const fingerprint = Array.from(new Uint8Array(fingerprintDigest))
-    .slice(0, 4)
-    .map(b => b.toString(16).padStart(2, '0'))
-    .join('');
-  console.log(`🔐 [E2E] Derived AES key, fingerprint: ${fingerprint}`);
+
 
   cacheDerivedAesKey(storageKey, generation, aesKey, rawAesKey);
   return aesKey;
@@ -636,6 +486,12 @@ async function getDerivedAesKeyBytes(): Promise<Uint8Array> {
 }
 
 export async function getDerivedAesKeyBase64(): Promise<string> {
+  const bridge = nativeCrypto();
+  if (bridge) {
+    const handle = await bridge({ operation: 'getKeyHandle' });
+    if (typeof handle !== 'string' || !handle.startsWith('native:')) throw new Error('Invalid native key handle');
+    return handle;
+  }
   return remoteSessionBytesToBase64(await getDerivedAesKeyBytes());
 }
 
@@ -651,6 +507,8 @@ export async function tryGetDerivedAesKeyBase64(): Promise<string | null> {
  * Encrypt a payload using the device's encryption key.
  */
 export async function encryptPayload(payload: unknown): Promise<EncryptedPayloadEnvelope> {
+  const bridge = nativeCrypto();
+  if (bridge) return bridge({ operation: 'encrypt', payload });
   return encryptRemoteSessionPayload(payload, await getDerivedAesKeyBytes(), length =>
     crypto.getRandomValues(new Uint8Array(length))
   );
@@ -660,6 +518,8 @@ export async function encryptPayload(payload: unknown): Promise<EncryptedPayload
  * Decrypt a payload using the device's encryption key.
  */
 export async function decryptPayload(envelope: EncryptedPayloadEnvelope): Promise<any> {
+  const bridge = nativeCrypto();
+  if (bridge) return bridge({ operation: 'decrypt', envelope });
   return decryptRemoteSessionPayload(await getDerivedAesKeyBytes(), envelope);
 }
 
@@ -673,6 +533,11 @@ export async function decryptPayloadWithAesKeyBase64(
   aesKeyBase64?: string | null
 ): Promise<any> {
   const normalizedKey = typeof aesKeyBase64 === 'string' ? aesKeyBase64.trim() : '';
+  if (normalizedKey.startsWith('native:')) {
+    const bridge = nativeCrypto();
+    if (!bridge) throw new Error('Native key handle cannot be used outside its vault');
+    return bridge({ operation: 'decrypt', envelope, keyHandle: normalizedKey });
+  }
   if (!normalizedKey) {
     return decryptPayload(envelope);
   }
@@ -690,6 +555,10 @@ export function isEncryptedEnvelope(payload: unknown): payload is EncryptedPaylo
  * This format is more efficient than base64 for binary audio data.
  */
 export async function encryptBinary(data: ArrayBuffer): Promise<ArrayBuffer> {
+  const bridge = nativeCrypto();
+  if (bridge) return ensureArrayBuffer(remoteSessionBase64ToBytes(await bridge({
+    operation: 'encryptBinary', dataBase64: remoteSessionBytesToBase64(data),
+  })));
   const key = await getDerivedAesKey();
   const nonce = crypto.getRandomValues(new Uint8Array(AES_GCM_NONCE_LENGTH));
 
@@ -708,6 +577,10 @@ export async function encryptBinary(data: ArrayBuffer): Promise<ArrayBuffer> {
  * Expects: [12-byte nonce][ciphertext] as ArrayBuffer
  */
 export async function decryptBinary(encryptedData: ArrayBuffer): Promise<ArrayBuffer> {
+  const bridge = nativeCrypto();
+  if (bridge) return ensureArrayBuffer(remoteSessionBase64ToBytes(await bridge({
+    operation: 'decryptBinary', dataBase64: remoteSessionBytesToBase64(encryptedData),
+  })));
   if (encryptedData.byteLength < AES_GCM_NONCE_LENGTH + 1) {
     throw new Error('Encrypted data too short');
   }
@@ -728,6 +601,8 @@ export async function decryptBinary(encryptedData: ArrayBuffer): Promise<ArrayBu
  */
 export async function isE2EEncryptionReady(): Promise<boolean> {
   try {
+    const bridge = nativeCrypto();
+    if (bridge) return await bridge({ operation: 'isReady' }) === true;
     await getDerivedAesKey();
     return true;
   } catch {
@@ -740,13 +615,12 @@ export async function isE2EEncryptionReady(): Promise<boolean> {
  */
 export async function hasEncryptionKey(): Promise<boolean> {
   try {
-    const injected = getInjectedEncryptionKeys();
-    if (injected) {
-      return true;
-    }
+    const bridge = nativeCrypto();
+    if (bridge) return await bridge({ operation: 'isReady' }) === true;
     const entry = await getDeviceEntry();
     return (
       !!entry?.privateKey &&
+      entry.verifiedIdentity === true &&
       typeof entry.serverPublicKeyBase64 === 'string' &&
       entry.serverPublicKeyBase64.trim().length > 0
     );
@@ -763,13 +637,10 @@ export async function getEncryptionKeyInfo(): Promise<{
   createdAt: string;
   hasServerKey: boolean;
 } | null> {
-  const injected = getInjectedEncryptionKeys();
-  if (injected?.publicKeyBase64) {
-    return {
-      publicKeyBase64: injected.publicKeyBase64,
-      createdAt: new Date().toISOString(),
-      hasServerKey: true,
-    };
+  const bridge = nativeCrypto();
+  if (bridge) {
+    const info = await bridge({ operation: 'getKeyInfo' });
+    return info ? { ...info, createdAt: new Date().toISOString(), hasServerKey: await bridge({ operation: 'isReady' }) === true } : null;
   }
   const entry = await getDeviceEntry();
   if (!entry) {
@@ -779,6 +650,7 @@ export async function getEncryptionKeyInfo(): Promise<{
     publicKeyBase64: entry.publicKeyBase64,
     createdAt: entry.createdAt,
     hasServerKey:
+      entry.verifiedIdentity === true &&
       typeof entry.serverPublicKeyBase64 === 'string' &&
       entry.serverPublicKeyBase64.trim().length > 0,
   };
@@ -842,12 +714,8 @@ export async function clearEncryptionKey(): Promise<void> {
  * Returns null if no key is stored.
  */
 export async function getStoredServerPublicKey(): Promise<string | null> {
-  // Check for injected keys from mobile app WebView
-  const injected = getInjectedEncryptionKeys();
-  if (injected) {
-    return null; // Mobile uses injected AES key directly, no server public key stored
-  }
-
+  const bridge = nativeCrypto();
+  if (bridge) return bridge({ operation: 'getServerPublicKey' });
   const entry = await getDeviceEntry();
-  return entry?.serverPublicKeyBase64 ?? null;
+  return entry?.verifiedIdentity ? entry.serverPublicKeyBase64 ?? null : null;
 }

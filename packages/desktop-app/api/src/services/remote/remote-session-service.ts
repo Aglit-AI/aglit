@@ -1,3 +1,7 @@
+import { signRemoteDeviceBootstrap } from './remote-device-identity';
+import * as path from 'node:path';
+import { RemoteRequestReplayGuard } from './remote-request-replay-guard';
+import { verifyRemoteRequestProof, type RemoteRequestProofContext } from '@aglit-ai/crypto';
 import {
   EncryptionKeyAlgorithm,
   RemoteChallengeVerificationResult,
@@ -106,7 +110,6 @@ const SESSION_TOKEN_ROTATION_GRACE_MS = 60 * 1000;
 const MAX_PREVIOUS_SESSION_TOKEN_HASHES = 8;
 const CHALLENGE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_CHALLENGE_ATTEMPTS = 6;
-const NONCE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes - nonces expire after this time
 const NONCE_CLEANUP_INTERVAL_MS = 60 * 1000; // Clean up expired nonces every minute
 const ENCRYPTION_KEY_CACHE_TTL_MS = 5 * 60 * 1000; // cache derived keys for 5 minutes
 const AES_GCM_NONCE_LENGTH = 12;
@@ -194,12 +197,6 @@ interface EncryptionKeyCacheEntry {
   expiresAt: number;
 }
 
-/** Tracking record for used nonces to prevent replay attacks */
-interface NonceRecord {
-  sessionId: string;
-  expiresAt: number;
-}
-
 @singleton()
 export class RemoteSessionService {
   private sessions = new Map<string, StoredSession>();
@@ -212,14 +209,8 @@ export class RemoteSessionService {
   private activityPersistTimer: ReturnType<typeof setTimeout> | null = null;
   private summaryListeners = new Set<(summary: RemoteSessionSummary) => void>();
 
-  /**
-   * In-memory nonce tracking to prevent replay attacks.
-   * Nonces are NOT persisted - they expire after NONCE_LIFETIME_MS.
-   * This means after a restart, old nonces could theoretically be reused,
-   * but the window is small (5 minutes) and requires the attacker to have
-   * captured a valid signed request within that window.
-   */
-  private usedNonces = new Map<string, NonceRecord>();
+  // Durable atomic claims survive restart and are retained until signed expiry.
+  private requestReplayGuard: RemoteRequestReplayGuard | null = null;
   private nonceCleanupTimer: ReturnType<typeof setInterval> | null = null;
   private encryptionKeyCache = new Map<string, EncryptionKeyCacheEntry>();
   /** Device-based E2E key material (primary; keyed by deviceFingerprint, loaded from shared FS). */
@@ -939,157 +930,11 @@ export class RemoteSessionService {
    * Does NOT consume the nonce so downstream middleware can enforce replay protection.
    */
   async findSessionBySignature(
-    context: SignatureSessionContext
+    _context: SignatureSessionContext
   ): Promise<{ session: RemoteClientSession | null; reason?: RemoteSessionFailureReason }> {
-    await this.ensureInitialized();
-    await this.cleanupExpiredEntries();
-
-    const normalizedEmail = this.normalizeEmail(context.userEmail);
-    const nowIso = this.now();
-    const nowMs = Date.now();
-    const signature = context.signature.trim();
-    const nonce = context.nonce.trim();
-    const verboseSignatureLogs = process.env.AGLIT_REMOTE_SESSION_VERBOSE_SIGNATURE_LOGS === '1';
-    const logPrefix = '[RemoteSessionService] Signature lookup';
-    const logContext = {
-      userEmail: normalizedEmail,
-      source: context.source,
-      hasBody: context.source === 'header' ? context.body !== undefined : null,
-      hasPath: context.source === 'query' ? Boolean(context.path) : null,
-      hasTimestamp: context.source === 'query' ? Boolean(context.timestamp) : null,
-      noncePrefix: nonce ? nonce.slice(0, 8) : null,
-      signaturePrefix: signature ? signature.slice(0, 12) : null,
-    };
-    if (verboseSignatureLogs) {
-      console.log(logPrefix, logContext);
-    }
-
-    if (!signature || !nonce) {
-      return { session: null, reason: 'signature_required' };
-    }
-
-    if (this.usedNonces.has(nonce)) {
-      return { session: null, reason: 'nonce_reused' };
-    }
-
-    let timestampValue: number | null = null;
-    if (context.source === 'query') {
-      const rawTimestamp = context.timestamp?.trim() ?? '';
-      const parsed = parseInt(rawTimestamp, 10);
-      if (!rawTimestamp || Number.isNaN(parsed)) {
-        return { session: null, reason: 'invalid_timestamp' };
-      }
-      const maxAge = 5 * 60 * 1000; // 5 minutes
-      if (Date.now() - parsed > maxAge) {
-        return { session: null, reason: 'signature_expired' };
-      }
-      timestampValue = parsed;
-    }
-
-    let hasSigningKey = false;
-    let lastReason: RemoteSessionFailureReason | undefined;
-    let matchedSession: StoredSession | null = null;
-
-    const candidateSessions = Array.from(this.sessions.values())
-      .filter(
-        session =>
-          session.userEmail === normalizedEmail &&
-          session.status === 'active' &&
-          Boolean(session.signingPublicKey)
-      )
-      .sort((a, b) => {
-        const aTimestamp = Date.parse(a.lastAccessedAt ?? a.createdAt ?? '') || 0;
-        const bTimestamp = Date.parse(b.lastAccessedAt ?? b.createdAt ?? '') || 0;
-        return bTimestamp - aTimestamp;
-      });
-
-    for (const session of candidateSessions) {
-      hasSigningKey = true;
-      const algorithm = session.signingKeyAlgorithm ?? 'Ed25519';
-      const signingPublicKey = session.signingPublicKey;
-      if (!signingPublicKey) {
-        continue;
-      }
-      let dataToVerify: string;
-
-      if (context.source === 'header') {
-        const bodyToSign = context.body === undefined ? {} : context.body;
-        dataToVerify = JSON.stringify(bodyToSign) + nonce;
-      } else {
-        const path = context.path?.trim();
-        if (!path || timestampValue === null) {
-          lastReason = 'invalid_signature';
-          continue;
-        }
-        dataToVerify = `${path}:${nonce}:${timestampValue}`;
-      }
-
-      try {
-        const isValid = this.verifySignature(dataToVerify, signature, signingPublicKey, algorithm);
-        if (!isValid) {
-          lastReason = 'invalid_signature';
-          continue;
-        }
-      } catch (error) {
-        lastReason = 'invalid_signature';
-        continue;
-      }
-
-      matchedSession = session;
-      break;
-    }
-
-    if (matchedSession) {
-      if (verboseSignatureLogs) {
-        console.log('[RemoteSessionService] Signature matched session', {
-          userEmail: normalizedEmail,
-          sessionId: matchedSession.sessionId.slice(0, 8),
-          source: context.source,
-        });
-      }
-
-      const previousActivity = {
-        lastAccessedAt: matchedSession.lastAccessedAt,
-        ipAddress: matchedSession.ipAddress,
-        userAgent: matchedSession.userAgent,
-        userAgentSummary: matchedSession.userAgentSummary,
-        expiresAt: matchedSession.expiresAt,
-      };
-
-      matchedSession.lastAccessedAt = nowIso;
-      this.applyIpMetadata(matchedSession, context.ipAddress);
-      const sanitizedUA = this.sanitizeUserAgent(context.userAgent) ?? null;
-      matchedSession.userAgent = sanitizedUA ?? matchedSession.userAgent ?? null;
-      matchedSession.userAgentSummary =
-        this.inferUserAgentSummary(matchedSession.userAgent) ??
-        matchedSession.userAgentSummary ??
-        null;
-      matchedSession.expiresAt = matchedSession.expiresAt ?? this.calculateSessionExpiry();
-
-      if (this.shouldPersistSessionActivity(previousActivity, matchedSession, nowMs)) {
-        if (previousActivity.expiresAt !== matchedSession.expiresAt) {
-          this.markDirty();
-          await this.persistState();
-          this.emitSummaryUpdate();
-        } else this.scheduleActivityPersistence(matchedSession);
-      }
-
-      return { session: this.toClientSession(matchedSession) };
-    }
-
-    if (!hasSigningKey) {
-      console.warn('[RemoteSessionService] Signature lookup failed: no signing key', logContext);
-      return { session: null, reason: 'no_signing_key' };
-    }
-
-    if (verboseSignatureLogs) {
-      console.warn('[RemoteSessionService] Signature lookup failed', {
-        ...logContext,
-        reason: lastReason ?? 'invalid_signature',
-      });
-    }
-
-    return { session: null, reason: lastReason ?? 'invalid_signature' };
+    // A signature detached from a valid session token is not a session credential.
+    // Recover through the authenticated, identity-verified /auth bootstrap instead.
+    return { session: null, reason: 'signature_required' };
   }
 
   /**
@@ -1418,170 +1263,52 @@ export class RemoteSessionService {
    * @param signature - Base64 encoded signature
    * @returns Verification result with reason if failed
    */
-  async verifyRequestSignature(
-    sessionId: string,
-    body: unknown,
-    nonce: string,
-    signature: string
-  ): Promise<SignatureVerificationResult> {
+  async createDeviceIdentityProof(sessionId: string, sessionToken: string, deviceId: string) {
     await this.ensureInitialized();
-
     const session = this.sessions.get(sessionId);
-    if (!session || session.status !== 'active') {
-      return { valid: false, reason: 'invalid_session' };
+    if (!session || session.status !== 'active' || !session.encryptionPublicKey ||
+        !session.encryptionServerPublicKey || !session.signingPublicKey ||
+        !this.sessionAcceptsTokenHash(session, this.hash(sessionToken), Date.now())) {
+      throw new Error('Identity proof requires an active key-bound session');
     }
-
-    // Check if session has a signing key
-    if (!session.signingPublicKey) {
-      // Legacy session without signing key
-      // During migration, you might want to allow these through
-      // For now, we reject them to enforce signing
-      return { valid: false, reason: 'no_signing_key' };
-    }
-
-    // Check nonce hasn't been used
-    if (this.usedNonces.has(nonce)) {
-      console.warn(
-        `🚫 [RemoteSessionService] Nonce replay attempt for session ${sessionId}: ${nonce}`
-      );
-      return { valid: false, reason: 'nonce_reused' };
-    }
-
-    // Verify signature
-    // Express's json() middleware sets req.body = {} for GET requests with no body
-    const bodyToSign = body === undefined ? {} : body;
-    const dataToVerify = JSON.stringify(bodyToSign) + nonce;
-    const algorithm = session.signingKeyAlgorithm ?? 'Ed25519';
-
-    try {
-      const isValid = this.verifySignature(
-        dataToVerify,
-        signature,
-        session.signingPublicKey,
-        algorithm
-      );
-
-      if (!isValid) {
-        console.warn(
-          `🚫 [RemoteSessionService] Invalid signature for session ${sessionId}, ` +
-            `bodyType=${typeof body}, bodyJson=${JSON.stringify(bodyToSign).slice(0, 100)}, ` +
-            `dataToVerify=${dataToVerify.slice(0, 100)}`
-        );
-        return { valid: false, reason: 'invalid_signature' };
-      }
-
-      // Record nonce usage to prevent replay
-      this.usedNonces.set(nonce, {
-        sessionId,
-        expiresAt: Date.now() + NONCE_LIFETIME_MS,
-      });
-
-      return { valid: true };
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      console.error(
-        `❌ [RemoteSessionService] Signature verification error for session ${sessionId}:`,
-        errorMessage
-      );
-      return {
-        valid: false,
-        reason: 'invalid_signature',
-        error: errorMessage,
-      };
-    }
+    const issuedAt = Date.now();
+    return signRemoteDeviceBootstrap(this.storageManager.userDataPath, {
+      protocol: 'aglit-bootstrap-v2', deviceId, sessionId, sessionTokenHash: this.hash(sessionToken),
+      clientEncryptionPublicKey: session.encryptionPublicKey,
+      clientSigningPublicKey: session.signingPublicKey,
+      serverEncryptionPublicKey: session.encryptionServerPublicKey,
+      issuedAt, expiresAt: issuedAt + 300_000,
+    });
   }
 
-  /**
-   * Verify a cryptographic signature on a URL (for browser-initiated requests).
-   *
-   * This is used for requests that can't add headers, like <img> and <video> tags.
-   * The signature is passed via URL query parameters and signs the path.
-   *
-   * @param sessionId - The session ID from the validated session
-   * @param path - The URL path that was signed
-   * @param nonce - Unique nonce for this request (prevents replay)
-   * @param timestamp - Timestamp when signature was generated (for expiry check)
-   * @param signature - Base64 encoded signature
-   * @returns Verification result with reason if failed
-   */
-  async verifyUrlSignature(
-    sessionId: string,
-    path: string,
-    nonce: string,
-    timestamp: string,
-    signature: string
+  async verifyRequestSignature(
+    sessionId: string, body: unknown, nonce: string, signature: string,
+    context?: RemoteRequestProofContext
   ): Promise<SignatureVerificationResult> {
     await this.ensureInitialized();
-
     const session = this.sessions.get(sessionId);
-    if (!session || session.status !== 'active') {
-      return { valid: false, reason: 'invalid_session' };
+    if (!session || session.status !== 'active') return { valid: false, reason: 'invalid_session' };
+    if (!session.signingPublicKey) return { valid: false, reason: 'no_signing_key' };
+    if (!context || context.version !== '2' || !context.sessionToken ||
+        !this.sessionAcceptsTokenHash(session, this.hash(context.sessionToken), Date.now())) {
+      return { valid: false, reason: 'invalid_signature' };
     }
+    this.requestReplayGuard ??= new RemoteRequestReplayGuard(
+      path.join(this.storageManager.userDataPath, 'security', 'remote-request-nonces-v2'));
+    return verifyRemoteRequestProof({
+      body, nonce, signature, context,
+      verifySignature: (data, signature) => this.verifySignature(data, signature,
+        session.signingPublicKey!, session.signingKeyAlgorithm ?? 'Ed25519'),
+      claimNonce: (nonce, expiresAt) => this.requestReplayGuard!.claim(sessionId, nonce, expiresAt),
+    });
+  }
 
-    // Check if session has a signing key
-    if (!session.signingPublicKey) {
-      return { valid: false, reason: 'no_signing_key' };
-    }
-
-    // Check timestamp is valid and not too old (5 minute window)
-    const ts = parseInt(timestamp, 10);
-    if (isNaN(ts)) {
-      return { valid: false, reason: 'invalid_timestamp' };
-    }
-
-    const now = Date.now();
-    const maxAge = 5 * 60 * 1000; // 5 minutes
-    if (now - ts > maxAge) {
-      console.warn(
-        `🚫 [RemoteSessionService] URL signature expired for session ${sessionId}: age=${now - ts}ms`
-      );
-      return { valid: false, reason: 'signature_expired' };
-    }
-
-    // Check nonce hasn't been used
-    if (this.usedNonces.has(nonce)) {
-      console.warn(
-        `🚫 [RemoteSessionService] URL nonce replay attempt for session ${sessionId}: ${nonce}`
-      );
-      return { valid: false, reason: 'nonce_reused' };
-    }
-
-    // Verify signature - format matches frontend: path:nonce:timestamp
-    const dataToVerify = `${path}:${nonce}:${timestamp}`;
-    const algorithm = session.signingKeyAlgorithm ?? 'Ed25519';
-
-    try {
-      const isValid = this.verifySignature(
-        dataToVerify,
-        signature,
-        session.signingPublicKey,
-        algorithm
-      );
-
-      if (!isValid) {
-        console.warn(`🚫 [RemoteSessionService] Invalid URL signature for session ${sessionId}`);
-        return { valid: false, reason: 'invalid_signature' };
-      }
-
-      // Record nonce usage to prevent replay
-      this.usedNonces.set(nonce, {
-        sessionId,
-        expiresAt: Date.now() + NONCE_LIFETIME_MS,
-      });
-
-      return { valid: true };
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      console.error(
-        `❌ [RemoteSessionService] URL signature verification error for session ${sessionId}:`,
-        errorMessage
-      );
-      return {
-        valid: false,
-        reason: 'invalid_signature',
-        error: errorMessage,
-      };
-    }
+  async verifyUrlSignature(
+    sessionId: string, path: string, nonce: string, timestamp: string, signature: string,
+    context?: RemoteRequestProofContext
+  ): Promise<SignatureVerificationResult> {
+    return this.verifyRequestSignature(sessionId, {}, nonce, signature,
+      context ? { ...context, path, timestamp } : undefined);
   }
 
   /**
@@ -2689,43 +2416,14 @@ export class RemoteSessionService {
   // NONCE MANAGEMENT
   // ===============================
 
-  /**
-   * Clean up expired nonces from memory.
-   */
+  /** Expiry checks reject old packets even after their durable claim is cleaned up. */
   private cleanupExpiredNonces(): void {
-    const now = Date.now();
-    let cleaned = 0;
-
-    for (const [nonce, record] of this.usedNonces.entries()) {
-      if (record.expiresAt <= now) {
-        this.usedNonces.delete(nonce);
-        cleaned++;
-      }
-    }
-
-    if (cleaned > 0) {
-      console.log(`🧹 [RemoteSessionService] Cleaned up ${cleaned} expired nonces`);
-    }
+    void this.requestReplayGuard?.cleanup().catch(() => {
+      // Cleanup failure is safe: nonce claims remain denied rather than reused.
+    });
   }
 
-  /**
-   * Clear all nonces associated with a specific session.
-   * Called when a session is revoked.
-   */
-  private clearNoncesForSession(sessionId: string): void {
-    let cleared = 0;
-
-    for (const [nonce, record] of this.usedNonces.entries()) {
-      if (record.sessionId === sessionId) {
-        this.usedNonces.delete(nonce);
-        cleared++;
-      }
-    }
-
-    if (cleared > 0) {
-      console.log(
-        `🧹 [RemoteSessionService] Cleared ${cleared} nonces for revoked session ${sessionId}`
-      );
-    }
+  private clearNoncesForSession(_sessionId: string): void {
+    // Retain durable claims to their expiry even on revocation/token rotation.
   }
 }

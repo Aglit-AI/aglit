@@ -1,3 +1,5 @@
+import { remoteRequestProofData, REMOTE_REQUEST_PROOF_VERSION, type RemoteRequestProofContext } from './request-proof';
+export { remoteRequestProofData, type RemoteRequestProofContext } from './request-proof';
 /**
  * Client-side request signing utilities for Anywhere Access.
  *
@@ -23,6 +25,7 @@
 export type RequestSigningRuntimeContext = {
   getStorageKey?: () => string | null | undefined;
   getRemoteSessionClientId?: () => string | null | undefined;
+  getRemoteSessionToken?: () => string | null | undefined;
   isRemoteUserChat?: () => boolean;
 };
 
@@ -555,6 +558,7 @@ async function getPrivateKey(): Promise<CryptoKey | null> {
  * Check if a signing key exists for this device.
  */
 export async function hasSigningKey(): Promise<boolean> {
+  if (resolveMobileSigner()) return true;
   const key = await getPrivateKey();
   return key !== null;
 }
@@ -573,14 +577,14 @@ async function getDeviceSigningKey(): Promise<CryptoKey | null> {
  * @param nonce - Unique nonce for this request (UUID)
  * @returns Base64-encoded signature
  */
-export async function signRequest(body: unknown, nonce: string): Promise<string> {
+export async function signRequest(body: unknown, nonce: string, context: RemoteRequestProofContext): Promise<string> {
   const privateKey = await getPrivateKey();
   if (!privateKey) {
     throw new Error('No signing key found for this device');
   }
 
   // Create the data to sign: JSON.stringify(body) + nonce
-  const dataToSign = JSON.stringify(body) + nonce;
+  const dataToSign = await remoteRequestProofData(body, nonce, context);
   const encoder = new TextEncoder();
   const data = encoder.encode(dataToSign);
 
@@ -605,10 +609,11 @@ export async function signRequest(body: unknown, nonce: string): Promise<string>
 export async function signRequestWithKey(
   privateKey: CryptoKey,
   body: unknown,
-  nonce: string
+  nonce: string,
+  context: RemoteRequestProofContext
 ): Promise<string> {
   // Create the data to sign: JSON.stringify(body) + nonce
-  const dataToSign = JSON.stringify(body) + nonce;
+  const dataToSign = await remoteRequestProofData(body, nonce, context);
   const encoder = new TextEncoder();
   const data = encoder.encode(dataToSign);
 
@@ -629,60 +634,32 @@ export async function signRequestWithKey(
  * @returns Headers object with nonce and signature, or null if no key
  */
 export async function getSigningHeaders(
-  body: unknown
-): Promise<{ 'x-aglit-request-nonce': string; 'x-aglit-request-signature': string } | null> {
-  const nonce =
-    typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : arrayBufferToBase64(crypto.getRandomValues(new Uint8Array(16)));
-
+  body: unknown,
+  request: RemoteRequestProofContext
+): Promise<Record<string, string> | null> {
+  const nonce = typeof crypto.randomUUID === 'function' ? crypto.randomUUID()
+    : arrayBufferToBase64(crypto.getRandomValues(new Uint8Array(16)));
+  const context = { ...request, version: REMOTE_REQUEST_PROOF_VERSION, timestamp: String(Date.now()) };
+  const dataToSign = await remoteRequestProofData(body, nonce, context);
+  let signature: string | null = null;
   const mobileSigner = await waitForMobileSigner();
   if (typeof mobileSigner === 'function') {
-    try {
-      const signatureResult = await callMobileSignerWithTimeout(mobileSigner, {
-        bodyJson: JSON.stringify(body ?? {}),
-        nonce,
-      });
-      const signature =
-        typeof signatureResult === 'string'
-          ? signatureResult
-          : signatureResult && typeof signatureResult.signature === 'string'
-            ? signatureResult.signature
-            : null;
-      if (signature) {
-        return {
-          'x-aglit-request-nonce': nonce,
-          'x-aglit-request-signature': signature,
-        };
-      }
-      console.warn('[RequestSigning] Mobile signing bridge returned empty signature');
-    } catch (error) {
-      console.warn('[RequestSigning] Mobile signing bridge failed:', error);
-    }
+    const result = await callMobileSignerWithTimeout(mobileSigner, { dataToSign, nonce, bodyJson: JSON.stringify(body ?? {}) });
+    signature = typeof result === 'string' ? result : result?.signature ?? null;
+    if (!signature) throw new Error('Native request signing failed');
+  } else {
+    const privateKey = await getDeviceSigningKey();
+    if (!privateKey) return null;
+    const algorithm = resolveSigningAlgorithm(privateKey);
+    signature = arrayBufferToBase64(await crypto.subtle.sign(
+      algorithm === 'Ed25519' ? { name: 'Ed25519' } : { name: 'RSASSA-PKCS1-v1_5' },
+      privateKey, new TextEncoder().encode(dataToSign)));
   }
-
-  // Get the device's signing key (one per device)
-  const privateKey = await getDeviceSigningKey();
-
-  if (!privateKey) {
-    return null;
-  }
-
-  // Sign directly with the key we already have
-  const dataToSign = JSON.stringify(body) + nonce;
-  const encoder = new TextEncoder();
-  const data = encoder.encode(dataToSign);
-
-  const algorithm = resolveSigningAlgorithm(privateKey);
-  const signature = await crypto.subtle.sign(
-    algorithm === 'Ed25519' ? { name: 'Ed25519' } : { name: 'RSASSA-PKCS1-v1_5' },
-    privateKey,
-    data
-  );
-
   return {
+    'x-aglit-request-version': REMOTE_REQUEST_PROOF_VERSION,
+    'x-aglit-request-timestamp': context.timestamp,
     'x-aglit-request-nonce': nonce,
-    'x-aglit-request-signature': arrayBufferToBase64(signature),
+    'x-aglit-request-signature': signature,
   };
 }
 
@@ -727,6 +704,8 @@ export async function getSigningKeyInfo(): Promise<{
   createdAt: string;
   algorithm: SigningKeyAlgorithm;
 } | null> {
+  const native = typeof window !== 'undefined' && (window as any).__AGLIT_RESTORED_SIGNING_KEYS__;
+  if (native?.publicKeyBase64 && resolveMobileSigner()) return { publicKeyBase64: native.publicKeyBase64, algorithm: native.algorithm ?? 'Ed25519', createdAt: new Date().toISOString() };
   try {
     const db = await openDatabase();
 
@@ -902,16 +881,19 @@ export async function signUrl(url: string): Promise<string> {
         ? crypto.randomUUID()
         : arrayBufferToBase64(crypto.getRandomValues(new Uint8Array(16)));
     const timestamp = Date.now();
-    const path = parsedUrl.pathname;
-
-    // Sign: path + nonce + timestamp
-    const dataToSign = `${path}:${nonce}:${timestamp}`;
+    const sessionToken = runtimeContext.getRemoteSessionToken?.();
+    if (!sessionToken) throw new Error('Remote session required for signed URL');
+    const dataToSign = await remoteRequestProofData({}, nonce, {
+      version: REMOTE_REQUEST_PROOF_VERSION, timestamp: String(timestamp),
+      method: 'GET', path: parsedUrl.toString(), sessionToken,
+    });
 
     const mobileSigner = await waitForMobileSigner();
     if (typeof mobileSigner === 'function') {
       try {
         const signatureResult = await callMobileSignerWithTimeout(mobileSigner, {
           dataToSign,
+          bodyJson: '{}',
           nonce,
         });
         const signature =
@@ -924,6 +906,7 @@ export async function signUrl(url: string): Promise<string> {
           parsedUrl.searchParams.set('_sig', signature);
           parsedUrl.searchParams.set('_nonce', nonce);
           parsedUrl.searchParams.set('_ts', timestamp.toString());
+          parsedUrl.searchParams.set('_v', REMOTE_REQUEST_PROOF_VERSION);
           return parsedUrl.toString();
         }
         console.warn('[RequestSigning] Mobile signing bridge returned empty URL signature');
@@ -954,6 +937,7 @@ export async function signUrl(url: string): Promise<string> {
     parsedUrl.searchParams.set('_sig', signature);
     parsedUrl.searchParams.set('_nonce', nonce);
     parsedUrl.searchParams.set('_ts', timestamp.toString());
+          parsedUrl.searchParams.set('_v', REMOTE_REQUEST_PROOF_VERSION);
 
     return parsedUrl.toString();
   } catch (error) {

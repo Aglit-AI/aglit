@@ -1,3 +1,6 @@
+import { requireEncryptedRemoteResponse } from './remote-response-policy';
+import { verifyRemoteBootstrapIdentity } from './verified-device-identity';
+import type { RemoteRequestProofContext } from '@aglit-ai/crypto/request-signing';
 /* eslint-disable max-lines */
 /**
  * RuntimeAPI - Unified API for runtime operations across all contexts
@@ -308,22 +311,22 @@ const runtimePublicApiClient = publicApiClient.createPublicApiClient({
       : 'https://console.aglit.ai',
   credentials: 'include',
   security: {
-    onAuthenticatedBootstrapCommitted: (bootstrap, clientEncryptionPublicKey) => {
+    verifyDeviceIdentity: verifyRemoteBootstrapIdentity,
+    onAuthenticatedBootstrapCommitted: async (bootstrap, clientEncryptionPublicKey) => {
       if (typeof window === 'undefined' || !isMobileRemoteEmbedContext()) return;
-      const bridge = (window as any).ReactNativeWebView;
-      bridge?.postMessage?.(
-        JSON.stringify({
-          type: 'remoteSessionCommitted',
-          version: 1,
-          scopeId: (window as any).__AGLIT_NATIVE_SESSION_SCOPE__,
-          deviceId: getRemoteDeviceId(),
-          authenticatedEmail: bootstrap.authenticatedEmail,
-          sessionId: bootstrap.sessionId,
-          sessionToken: bootstrap.sessionToken,
-          serverPublicKey: bootstrap.serverEncryptionPublicKey,
-          clientEncryptionPublicKey,
-        })
-      );
+      const bridge = (window as any).__AGLIT_MOBILE_CRYPTO_REQUEST__;
+      if (typeof bridge !== 'function') throw new Error('Native identity bridge unavailable');
+      const accepted = await bridge({ operation: 'commitBootstrap', payload: {
+        type: 'remoteSessionCommitted', version: 1,
+        scopeId: (window as any).__AGLIT_NATIVE_SESSION_SCOPE__, deviceId: getRemoteDeviceId(),
+        authenticatedEmail: bootstrap.authenticatedEmail, sessionId: bootstrap.sessionId,
+        sessionToken: bootstrap.sessionToken, serverPublicKey: bootstrap.serverEncryptionPublicKey,
+        clientEncryptionPublicKey, deviceIdentityProof: bootstrap.deviceIdentityProof,
+        verifiedIdentityFingerprint: bootstrap.verifiedIdentityFingerprint,
+        identityVerifiedByUser: bootstrap.identityVerifiedByUser,
+      }});
+      if (accepted !== true) throw new Error('Native device identity verification failed');
+      (window as any).__AGLIT_REMOTE_SESSION_ID__ = bootstrap.sessionId;
     },
     setRemoteSessionToken,
     setRemoteSessionId,
@@ -381,6 +384,8 @@ runtimePublicApiSecurity?.configureRuntimeSecurity({
     return `remote-client:${getRemoteSessionClientId()}`;
   },
   getRemoteSessionClientId,
+  getRemoteSessionToken,
+  getDeviceId: getRemoteDeviceId,
   isRemoteUserChat: () => getRemoteRuntime().enabled === true,
 });
 
@@ -397,13 +402,13 @@ const encryptBinary = (data: ArrayBuffer) => remoteSecurity().encryptBinary(data
 const encryptPayload = (payload: unknown) => remoteSecurity().encryptPayload(payload);
 const getDerivedAesKeyBase64 = () => remoteSecurity().getDerivedAesKeyBase64();
 const getEncryptionKeyInfo = () => remoteSecurity().getEncryptionKeyInfo();
-const getSigningHeaders = (payload: unknown) => remoteSecurity().getSigningHeaders(payload);
+const getSigningHeaders = (payload: unknown, proof: RemoteRequestProofContext) => remoteSecurity().getSigningHeaders(payload, proof);
 const getStoredServerPublicKey = () => remoteSecurity().getStoredServerPublicKey();
 const hasSigningKey = () => remoteSecurity().hasSigningKey();
 const isE2EEncryptionReady = () => remoteSecurity().isE2EEncryptionReady();
 const isEncryptedEnvelope = (payload: unknown) => remoteSecurity().isEncryptedEnvelope(payload);
-const setServerEncryptionPublicKey = (serverPublicKeyBase64: string) =>
-  remoteSecurity().setServerEncryptionPublicKey(serverPublicKeyBase64);
+const setServerEncryptionPublicKey = (serverPublicKeyBase64: string, verifiedIdentity = false) =>
+  remoteSecurity().setServerEncryptionPublicKey(serverPublicKeyBase64, { verifiedIdentity });
 const tryGetDerivedAesKeyBase64 = () => remoteSecurity().tryGetDerivedAesKeyBase64();
 const clearEncryptionKey = () => remoteSecurity().clearEncryptionKey();
 const importAndStoreSigningKeyPair = (
@@ -1152,41 +1157,21 @@ const parseResponsePayload = async (
   remoteSessionAesKeyBase64?: string | null,
   requireEncryptedResponse = false
 ): Promise<any> => {
-  const decryptRemoteEnvelope = async (envelope: EncryptedPayloadEnvelope): Promise<any> => {
-    try {
-      return await decryptPayloadWithAesKeyBase64(envelope, remoteSessionAesKeyBase64);
-    } catch (decryptError) {
-      try {
-        return await decryptPayloadWithAesKeyBase64(envelope, null);
-      } catch (retryError) {
-        // Only warn for unexpected decrypt failures on successful responses.
-        // 4xx auth failures (e.g. 401 from server when remote session binding is invalid or
-        // during repair) often come back as (or are treated as) encrypted envelopes under a
-        // key the current client context doesn't have yet; the tag mismatch is expected noise
-        // during recovery and the upper layer will trigger repair based on the 401 status.
-        // Also skip the noisy warn if a repair is already in flight so we don't spam during
-        // the recovery window for in-flight responses that crossed the key rotation.
-        if (response.status < 400 && !remoteSessionRepairInflight) {
-          console.warn('[RuntimeAPI] Failed to decrypt response with current encryption key:', {
-            originalError: decryptError,
-            retryError,
-          });
-        }
-      }
-      throw decryptError;
-    }
-  };
+  // The response belongs to the credential snapshot captured for this request.
+  // A concurrent session repair must not make another session's key acceptable.
+  const decryptRemoteEnvelope = (envelope: EncryptedPayloadEnvelope): Promise<any> =>
+    decryptPayloadWithAesKeyBase64(envelope, remoteSessionAesKeyBase64);
 
   const contentType = response.headers.get('content-type') ?? '';
   const rawText = await response.text();
-  if (requireEncryptedResponse && response.ok) {
+  if (requireEncryptedResponse && response.ok && response.status !== 204 && response.status !== 205) {
     let envelope: unknown;
     try {
       envelope = JSON.parse(rawText);
     } catch {
-      throw new Error('Unencrypted asset response refused');
+      throw Object.assign(new Error('Unencrypted remote response refused'), { code: 'unencrypted_remote_response' });
     }
-    if (!isEncryptedEnvelope(envelope)) throw new Error('Unencrypted asset response refused');
+    if (!isEncryptedEnvelope(envelope)) throw Object.assign(new Error('Unencrypted remote response refused'), { code: 'unencrypted_remote_response' });
   }
   const trimmedText = rawText.trim();
   const shouldParseJson =
@@ -1939,7 +1924,10 @@ const buildHeaders = async (
 
   if (isRemoteSessionContext && !isPublicAuthPath(_path)) {
     try {
-      const nextSigningHeaders = await getSigningHeaders(body ?? {});
+      const nextSigningHeaders = await getSigningHeaders(body ?? {}, {
+        method: _method, path: buildUrlForContext(context, _path, options),
+        sessionToken: options?.remoteSessionTokenOverride ?? getRemoteSessionToken() ?? '',
+      });
       if (nextSigningHeaders) {
         signingHeaders = {
           ...(signingHeaders ?? {}),
@@ -2243,7 +2231,7 @@ const makeRequest = async <T>(
     path.split('?')[0].endsWith('/assets/read') &&
     response.headers.get('x-aglit-encrypted') !== '1'
   ) {
-    throw new Error('Unencrypted asset response refused');
+    throw Object.assign(new Error('Unencrypted remote response refused'), { code: 'unencrypted_remote_response' });
   }
   const proxiedOrigin = response.headers.get('x-aglit-proxied-origin');
   if (proxiedOrigin) {
@@ -2282,7 +2270,7 @@ const makeRequest = async <T>(
       response,
       requestPublicAuthSessionId,
       remoteSessionAesKeyBase64,
-      isRemoteSessionContext && path.split('?')[0].endsWith('/assets/read')
+      isRemoteSessionContext && !isPublicAuthPath(path)
     );
   } catch (parseError) {
     const parseErrorCode =
@@ -2757,7 +2745,7 @@ const makeRawRequest = async (
       .json()
       .catch(() => null);
     if (response.headers.get('x-aglit-encrypted') !== '1' || !isEncryptedEnvelope(envelope)) {
-      throw new Error('Unencrypted asset response refused');
+      throw Object.assign(new Error('Unencrypted remote response refused'), { code: 'unencrypted_remote_response' });
     }
   }
 
@@ -2874,7 +2862,8 @@ const makeRawRequest = async (
     }
   }
 
-  return response;
+  return isRemoteSessionContext && !isPublicAuthPath(path)
+    ? requireEncryptedRemoteResponse(response, isEncryptedEnvelope) : response;
 };
 
 // ============================================================================
@@ -3975,10 +3964,18 @@ export class RuntimeAPI {
       }
 
       const serverKey = payload.serverEncryptionPublicKey.trim();
+      const localEncryption = await getEncryptionKeyInfo();
+      const localSigning = await remoteSecurity().getSigningKeyInfo();
+      await verifyRemoteBootstrapIdentity(payload, {
+        deviceId: getRemoteDeviceId() ?? '', sessionId: payload.remoteSessionId || payload.sessionId || '',
+        sessionToken: payload.sessionToken || getRemoteSessionToken() || '',
+        clientEncryptionPublicKey: localEncryption?.publicKeyBase64 || '',
+        clientSigningPublicKey: localSigning?.publicKeyBase64 || '', serverEncryptionPublicKey: serverKey,
+      });
       if (serverKey.length > 0) {
         const storedKey = await getStoredServerPublicKey().catch(() => null);
         if (storedKey !== serverKey) {
-          await setServerEncryptionPublicKey(serverKey);
+          await setServerEncryptionPublicKey(serverKey, true);
           clearDerivedKeyCache();
         }
       }
@@ -4850,8 +4847,8 @@ export const runtimeAPI = {
     return tryGetDerivedAesKeyBase64();
   },
 
-  getSecuritySigningHeaders(payload: unknown): ReturnType<typeof getSigningHeaders> {
-    return getSigningHeaders(payload);
+  getSecuritySigningHeaders(payload: unknown, proof: RemoteRequestProofContext): ReturnType<typeof getSigningHeaders> {
+    return getSigningHeaders(payload, proof);
   },
 
   importAndStoreSecuritySigningKeyPair(

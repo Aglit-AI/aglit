@@ -15,7 +15,7 @@ import type {
   RemoteAccessChatConfig,
   PublicChatAuthMode,
 } from '../services/remote/remote-access-service';
-import { RemoteAccessService } from '../services/remote/remote-access-service';
+import { RemoteAccessService, getDeviceId } from '../services/remote/remote-access-service';
 import {
   RemoteSessionService,
   REMOTE_SESSION_COOKIE,
@@ -2274,10 +2274,27 @@ const createPublicRouteAuthSession = async (
   await runEmailAuthFlow();
 };
 
+const identityProofResponse = (req: RemoteAccessRequest, res: Response): void => {
+  const json = res.json.bind(res);
+  res.json = ((body: any) => {
+    if (!body?.authenticated || !body.serverEncryptionPublicKey) return json(body);
+    const sessionId = body.remoteSessionId || body.sessionId;
+    const token = body.sessionToken || req.headers['x-aglit-remote-session'] || req.cookies?.[REMOTE_SESSION_COOKIE];
+    if (typeof sessionId !== 'string' || typeof token !== 'string') {
+      return res.status(503).json({ error: 'identity_proof_unavailable', authenticated: false });
+    }
+    void getRemoteSessionService().createDeviceIdentityProof(sessionId, token, getDeviceId())
+      .then(deviceIdentityProof => json({ ...body, deviceIdentityProof }))
+      .catch(() => { res.status(503); json({ error: 'identity_proof_unavailable', authenticated: false }); });
+    return res;
+  }) as Response['json'];
+};
+
 export const handleCreatePublicRouteAuthSession = async (
   req: RemoteAccessRequest,
   res: Response
 ): Promise<void> => {
+  identityProofResponse(req, res);
   try {
     const body = req.body as PublicAuthRequestBody | undefined;
     if (await handleDeviceRemoteRouteAuthSessionCreate(req, res, body)) {
@@ -2311,6 +2328,7 @@ export const handleGetPublicRouteAuthState = async (
   remoteReq: RemoteAccessRequest,
   res: Response
 ): Promise<void> => {
+  identityProofResponse(remoteReq, res);
   try {
     if (await handleDeviceRemoteRouteAuthState(remoteReq, res)) {
       return;

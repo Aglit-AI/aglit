@@ -644,10 +644,12 @@ class ApiClient {
           const signingHeaders =
             useSymmetricRemoteCrypto && ownerAuthSessionId
               ? await getSymmetricSigningHeaders(ownerAuthSessionId, signingTarget ?? {})
-              : await runtimeAPI.getSecuritySigningHeaders(signingTarget ?? {});
+              : await runtimeAPI.getSecuritySigningHeaders(signingTarget ?? {}, {
+                  method: request.method, path: resolvedPath,
+                  sessionToken: headers['X-Aglit-Remote-Session'] ?? headers['x-aglit-remote-session'] ?? '',
+                });
           if (signingHeaders) {
-            headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-            headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+            Object.assign(headers, signingHeaders);
           } else {
             console.warn(
               `[API] No signing key found for request (${request.method} ${resolvedPath})`
@@ -696,6 +698,11 @@ class ApiClient {
         encryptedHeader === '1' ||
         (typeof encryptedHeader === 'string' && encryptedHeader.toLowerCase() === 'true');
       const responseText = await response.text();
+      if (isRemoteSessionMode && !isPublicAuthPath && response.ok && response.status !== 204 && response.status !== 205) {
+        let protectedPayload: unknown;
+        try { protectedPayload = JSON.parse(responseText); } catch { throw new Error('Unencrypted remote response refused'); }
+        if (!runtimeAPI.isSecurityEncryptedEnvelope(protectedPayload)) throw new Error('Unencrypted remote response refused');
+      }
       let parsedBody: unknown = null;
 
       if (this.shouldAttemptJsonParse(responseText, isJsonResponse)) {

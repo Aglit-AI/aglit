@@ -1,3 +1,4 @@
+import { verifyRemoteBootstrapIdentity } from './verified-device-identity';
 import { buildRuntimeApiPath, RuntimeApiEndpoint, privateAssetRequest } from '@aglit-ai/types';
 import { generateEncryptionKeyPair } from '@aglit-ai/crypto/browser-remote-session-encryption';
 import { generateKeyPair, signRequestWithKey } from '@aglit-ai/crypto/request-signing';
@@ -96,12 +97,20 @@ async function authenticate(scope: Scope, runtimeSessionId?: string): Promise<Se
       status: 401,
     });
   }
+  const identity = await verifyRemoteBootstrapIdentity(payload, {
+    deviceId: scope.deviceId, sessionId: payload.remoteSessionId || payload.sessionId,
+    sessionToken: payload.sessionToken, clientEncryptionPublicKey: encryption.publicKeyBase64,
+    clientSigningPublicKey: signing.publicKeyBase64,
+    serverEncryptionPublicKey: payload.serverEncryptionPublicKey,
+  });
   const aesKey = await deriveScopedConnectionAesKey(
     encryption.privateKey,
     payload.serverEncryptionPublicKey
   );
   return {
     token: payload.sessionToken,
+    deviceId: scope.deviceId,
+    verifiedIdentityFingerprint: identity.verifiedIdentityFingerprint,
     clientInstanceId,
     signingKey: signing.privateKey,
     aesKey,
@@ -197,6 +206,7 @@ async function requestScopedRemote<T>(
     (body as { agentId?: string } | undefined)?.agentId;
   if (payload && agentId) Object.assign(payload, { agentId });
   const nonce = crypto.randomUUID();
+  const timestamp = String(Date.now());
   const headers = buildRemoteSessionHeaders({
     headers: {
       ...publicHeaders(),
@@ -207,11 +217,14 @@ async function requestScopedRemote<T>(
     },
     remoteSessionToken: session.token,
     signingHeaders: {
+      'x-aglit-request-version': '2',
+      'x-aglit-request-timestamp': timestamp,
       'x-aglit-request-nonce': nonce,
       'x-aglit-request-signature': await signRequestWithKey(
         session.signingKey,
         payload ?? {},
-        nonce
+        nonce,
+        { version: '2', timestamp, method, path, sessionToken: session.token }
       ),
     },
     payload,
@@ -225,9 +238,8 @@ async function requestScopedRemote<T>(
     cache: options?.cache,
     ...(hasBody ? { body: JSON.stringify(payload) } : {}),
   });
-  const assetRead = path.split('?')[0].endsWith('/assets/read');
-  if (assetRead && response.ok && !response.headers.get('content-type')?.includes('json')) {
-    throw new Error('Unencrypted asset response refused');
+  if (response.ok && response.status !== 204 && !response.headers.get('content-type')?.includes('json') && !response.headers.get('content-type')?.includes('text/event-stream')) {
+    throw new Error('Unencrypted remote response refused');
   }
   if (response.status === 401) {
     if (sessions.get(key) === pending) sessions.delete(key);
@@ -263,8 +275,9 @@ async function requestScopedRemote<T>(
       try {
         event = JSON.parse(line.slice(5).trim());
       } catch {
-        return line;
+        throw new Error('Unencrypted remote event refused');
       }
+      if (!isRemoteSessionEncryptedPayload(event)) throw new Error('Unencrypted remote event refused');
       return isRemoteSessionEncryptedPayload(event)
         ? 'data: ' + JSON.stringify(decryptRemoteSessionPayload(session.aesKey, event))
         : line;
@@ -299,8 +312,8 @@ async function requestScopedRemote<T>(
   )
     return response as T;
   const result = await responsePayload(response, session.aesKey);
-  if (assetRead && !isRemoteSessionEncryptedPayload(result)) {
-    throw new Error('Unencrypted asset response refused');
+  if (response.ok && response.status !== 204 && !isRemoteSessionEncryptedPayload(result)) {
+    throw new Error('Unencrypted remote response refused');
   }
   const decoded = isRemoteSessionEncryptedPayload(result)
     ? decryptRemoteSessionPayload(session.aesKey, result)

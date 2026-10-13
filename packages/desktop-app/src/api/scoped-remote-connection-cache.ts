@@ -1,7 +1,10 @@
+import { pinKey } from './verified-device-identity';
 import { remoteSessionBase64ToBytes } from '@aglit-ai/crypto/remote-session-crypto';
 
 export type ScopedConnection = {
   token: string;
+  deviceId: string;
+  verifiedIdentityFingerprint: string;
   clientInstanceId: string;
   signingKey: CryptoKey;
   aesKey: Uint8Array;
@@ -9,6 +12,8 @@ export type ScopedConnection = {
 };
 type Record = {
   id: string;
+  deviceId: string;
+  verifiedIdentityFingerprint: string;
   updatedAt: number;
   clientInstanceId: string;
   signingKey: CryptoKey;
@@ -38,7 +43,7 @@ const done = (t: IDBTransaction) =>
 function open(): Promise<IDBDatabase> {
   if (!database)
     database = new Promise<IDBDatabase>((resolve, reject) => {
-      const r = indexedDB.open('aglit-scoped-connections-v1', 1);
+      const r = indexedDB.open('aglit-scoped-connections-v2', 1);
       r.onupgradeneeded = () =>
         r.result
           .createObjectStore('connections', { keyPath: 'id' })
@@ -93,6 +98,8 @@ async function load(id: string): Promise<ScopedConnection | null> {
     if (
       !record ||
       record.id !== id ||
+      localStorage.getItem(pinKey(record.deviceId)) !== record.verifiedIdentityFingerprint ||
+      !/^[0-9a-f]{64}$/.test(record.verifiedIdentityFingerprint) ||
       !Number.isFinite(record.updatedAt) ||
       Date.now() - record.updatedAt > MAX_AGE ||
       record.updatedAt > Date.now() + 1000 ||
@@ -131,6 +138,8 @@ async function load(id: string): Promise<ScopedConnection | null> {
     if (!token) return null;
     return {
       token,
+      deviceId: record.deviceId,
+      verifiedIdentityFingerprint: record.verifiedIdentityFingerprint,
       clientInstanceId: record.clientInstanceId,
       signingKey: record.signingKey,
       aesKey,
@@ -186,6 +195,8 @@ export function persistScopedConnectionCache(id: string, session: ScopedConnecti
     const store = t.objectStore('connections');
     store.put({
       id,
+      deviceId: session.deviceId,
+      verifiedIdentityFingerprint: session.verifiedIdentityFingerprint,
       updatedAt: Date.now(),
       clientInstanceId: session.clientInstanceId,
       signingKey: session.signingKey,
