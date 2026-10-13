@@ -110,7 +110,8 @@ export function CustomerLocalSetupPage() {
   }
 
   const busy = Boolean(pending || stopping);
-  const editable = state?.configurationAvailable && state.vm.runtime?.state === 'stopped' && !busy;
+  const choosingBeforeActivation = state?.platform.os === 'windows' && state.vm.state === 'enrolled' && !state.vm.configuration;
+  const editable = state?.configurationAvailable && (state.vm.runtime?.state === 'stopped' || choosingBeforeActivation) && !busy;
   const models = draft.primaryProvider ? PROVIDER_MODELS[draft.primaryProvider].map(model => model.id) : [];
   const currentStep = state?.vm.state === 'enrolled' ? state.vm.configuration ? 2 : 1 : 0;
   const step = selectedStep !== null && selectedStep <= (state?.vm.state === 'enrolled' ? 2 : currentStep)

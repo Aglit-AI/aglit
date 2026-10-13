@@ -167,17 +167,22 @@ export function mountCustomerSetup(deps: {
     };
     if (fields.action === 'state') {
       const draft = await configuration.read();
-      const current = await custody.current();
-      const validation = current.vmId ? nativeValidation.get(current.vmId) : undefined;
+      let current = await custody.current();
+      let validation = current.vmId ? nativeValidation.get(current.vmId) : undefined;
+      let result: CustomerLocalNativeValidation | undefined;
       if (validation) {
-        try { validation.status = await validation.request('status'); }
-        catch { validation.status = { state: 'revoked', reason: 'owner-or-invocation-changed' }; }
+        try { result = await validation.request('status'); }
+        catch { result = { state: 'revoked', reason: 'owner-or-invocation-changed' }; }
       }
+      const platform = await inspectCustomerHostPlatform();
+      current = await custody.current();
+      await assertOwner();
+      if (!current.vmId || nativeValidation.get(current.vmId) !== validation ||
+          deps.status().vmId !== current.vmId || deps.status().state === 'stopped') validation = undefined;
+      if (validation && result) validation.status = result;
       const vm = { ...current, runtime: deps.status(),
         ...(current.vmId && nativeGuidance.has(current.vmId) ? { guidedSteps: nativeGuidance.get(current.vmId) } : {}),
         ...(validation?.status ? { nativeValidation: validation.status } : {}) };
-      const platform = await inspectCustomerHostPlatform();
-      await assertOwner();
       return { localSetupAvailable: true, configurationAvailable: true, detectedAccounts, draft, vm, platform };
     }
     if (fields.action === 'detect-accounts') {
@@ -198,8 +203,13 @@ export function mountCustomerSetup(deps: {
       await assertOwner();
       if (current.state !== 'enrolled' || !current.configuration?.agentId || !validation)
         throw new Error('Start your AI inside the connected mini computer first');
-      validation.status = await validation.request('start');
+      const result = await validation.request('start');
+      const latest = await custody.current();
       await assertOwner();
+      if (latest.vmId !== current.vmId || nativeValidation.get(current.vmId!) !== validation ||
+          deps.status().vmId !== current.vmId || deps.status().state === 'stopped')
+        throw new Error('Mini computer setup changed during validation');
+      validation.status = result;
       return { success: true };
     }
     if (fields.action === 'create-vm') {

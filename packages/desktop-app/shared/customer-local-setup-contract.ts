@@ -68,9 +68,10 @@ export function parseCustomerNativeValidation(value: unknown, installationId: st
   const allowed = ['state', 'reason', 'sessionId', 'local_installation_id', 'validatedAt', 'imageAssetUri'];
   if (Object.keys(result).some(key => !allowed.includes(key)) ||
       result.local_installation_id !== installationId ||
-      !['waiting-for-native-onboarding', 'validating', 'validated', 'revoked'].includes(String(result.state)) ||
+      typeof result.state !== 'string' || typeof result.reason !== 'string' ||
+      !['waiting-for-native-onboarding', 'validating', 'validated', 'revoked'].includes(result.state) ||
       !['start-chat', 'choose-one-chat', 'browser-action-pending', 'browser-action-rejected', 'browser-frame-pending',
-        'verified', 'owner-or-invocation-changed', 'expired'].includes(String(result.reason)) ||
+        'verified', 'owner-or-invocation-changed', 'expired'].includes(result.reason) ||
       (result.sessionId !== undefined && (typeof result.sessionId !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(result.sessionId))))
     throw new Error('Native setup result is outside this mini computer');
   if (result.state === 'validated') {
