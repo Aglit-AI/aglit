@@ -13,7 +13,7 @@ type Runtime = {
   child: ChildProcessWithoutNullStreams; threadId: string; nativeSessionId: string; nextId: number;
   pending: Map<number, Pending>; buffer: string; queue: Promise<unknown>;
   activeTurn?: string; lastTurn?: string; idle?: NodeJS.Timeout; closed: boolean; browserOnly: boolean; queued: number;
-  nativeTurnId: string;
+  nativeTurnId: string; browserAuthDeadline?: number;
   deniedRequest?: { method: string; connector?: string; tool?: string };
 };
 
@@ -249,7 +249,7 @@ export class CodexComputerService {
     }
     const quoted = JSON.stringify(path.join(home, '.tmp', 'bundled-marketplaces', 'openai-bundled'));
     const browserRelay = relayBaseUrl
-      ? prepareCodexBrowserAuthRelay({ source, home, affinityId: randomUUID(), proxyBaseUrl: relayBaseUrl })
+      ? prepareCodexBrowserAuthRelay({ source, home, affinityId: `nb1_${Date.now()}_${randomUUID()}`, proxyBaseUrl: relayBaseUrl })
       : undefined;
     const pluginConfig = browserRelay?.config ?? '[plugins."unified-computer-use@openai-bundled"]\nenabled=true\n';
     fs.writeFileSync(path.join(home, 'config.toml'),
@@ -282,6 +282,7 @@ export class CodexComputerService {
         capabilities: { experimentalApi: true, mcpServerOpenaiFormElicitation: true } });
       this.send(runtime, { method: 'initialized', params: {} });
       if (browserRelay) {
+        runtime.browserAuthDeadline = Date.now() + 24 * 60 * 60_000 - 60_000;
         // Native installation materializes this owned plugin into this isolated
         // CODEX_HOME. Marketplace configuration alone does not load MCP tools.
         const installed = await this.request(runtime, 'plugin/install', {
@@ -334,6 +335,9 @@ export class CodexComputerService {
       if (signal?.aborted) {
         if (!runtime.lastTurn) { this.runtimes.delete(key); this.terminate(runtime); }
         throw new Error('Native computer execution cancelled.');
+      }
+      if (runtime.browserAuthDeadline && Date.now() >= runtime.browserAuthDeadline) {
+        throw new Error('Native browser authentication context expired; close it and create a fresh runtime.');
       }
       if (runtime.idle) clearTimeout(runtime.idle);
       // A persistent REPL is one native turn. Changing it on every registry call

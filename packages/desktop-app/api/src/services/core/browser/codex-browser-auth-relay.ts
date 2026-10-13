@@ -183,8 +183,12 @@ function verifyInlineLifecycleHooks(manifest: Record<string, any>): void {
 export function prepareCodexBrowserAuthRelay(options: RelayOptions): { config: string; marketplacePath: string } {
   if (Object.keys(options).some(key => !['source', 'home', 'affinityId', 'proxyBaseUrl'].includes(key)) ||
     !path.isAbsolute(options.source) || !path.isAbsolute(options.home) ||
-    !/^[a-zA-Z0-9_-]{1,128}$/.test(options.affinityId)) throw new Error('Invalid native browser relay configuration.');
+    !/^nb1_[0-9]{13}_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(options.affinityId)) throw new Error('Invalid native browser relay configuration.');
   const origin = localRelayOrigin(options.proxyBaseUrl);
+  try {
+    fs.lstatSync(path.join(options.home, 'auth.json'));
+    throw new Error('Managed browser runtime must not contain native credentials.');
+  } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   const bundled = path.join(options.source, '.tmp/bundled-marketplaces/openai-bundled');
   const manifestPath = path.join(bundled, 'plugins/unified-computer-use/.codex-plugin/plugin.json');
   const manifestText = fs.readFileSync(manifestPath, 'utf8');
@@ -235,6 +239,7 @@ export function prepareCodexBrowserAuthRelay(options: RelayOptions): { config: s
   const directory = ownedDirectory(options.home, 'aglit-native-browser-relay');
   const generatedService = path.join(directory, 'browser-service.mjs');
   writeOwnedFile(generatedService, relaySource(origin, options.affinityId) + adapted);
+  env.CODEX_HOME = options.home;
   env.NODE_REPL_TRUSTED_SERVICES = JSON.stringify({ ...services, browser: generatedService });
   env.NODE_REPL_TRUSTED_CODE_PATHS = [env.NODE_REPL_TRUSTED_CODE_PATHS, directory].filter(Boolean).join(path.delimiter);
   const marketplace = path.join(directory, 'marketplace');
