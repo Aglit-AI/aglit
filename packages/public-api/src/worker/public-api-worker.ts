@@ -74,7 +74,8 @@ import {
 import { verifyThirdPartyDeviceRequest } from './third-party-api/device-signature-auth';
 import { handleDeviceHeartbeat } from './device-heartbeat-handler';
 import { matchManagedDeviceRealtimeAuthRoute } from './remote-access/realtime-handlers';
-import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './remote-access/worker-app';
+import { authorizeRemoteRequestScope } from './remote-access/worker-app';
+import { collectRemoteRequestScope } from './remote-access/request-scope';
 import { canonicalizeRemoteAccessPath } from './remote-access/shell-path-rewrite';
 import { authenticateEmployeeRequest } from './remote-access/employee-task-delegation-auth';
 import { authenticateVmRestartRequest } from './vm-restart-auth';
@@ -590,13 +591,35 @@ app.use('*', async (c, next) => {
     return result;
   }
 
+  let rootHasScope = false;
+  if (url.pathname === '/') {
+    try {
+      const scope = collectRemoteRequestScope(c.req.raw);
+      rootHasScope = scope.deviceIds.length > 0 || scope.workspaceIds.length > 0 || scope.vanitySubdomains.length > 0;
+    } catch {
+      rootHasScope = true; // The shared authorization boundary returns the metadata-free error.
+    }
+  }
+  const isPublicVanityDocument =
+    (c.req.method === 'GET' || c.req.method === 'HEAD') &&
+    ['/', '/remote-access', '/remote-access/'].includes(url.pathname) &&
+    Boolean(c.req.header('x-aglit-vanity-subdomain')?.trim()) &&
+    !['deviceId', 'device_id', 'workspaceId', 'workspace_id', 'sessionId', 'agentId', 'agent'].some(
+      name => url.searchParams.has(name)
+    );
   const isScopedNavigation =
+    rootHasScope ||
     url.pathname === '/employees' ||
     url.pathname.startsWith('/employees/') ||
+    url.pathname.startsWith('/workspaces/') ||
+    ['x-aglit-resolved-device-id', 'x-aglit-resolved-workspace-id', 'x-aglit-vanity-subdomain'].some(
+      name => c.req.header(name) !== undefined
+    ) ||
     ((url.pathname === '/remote-access' || url.pathname === '/remote-access/') &&
       ['deviceId', 'workspaceId', 'sessionId', 'agentId'].some(key => url.searchParams.has(key)));
   if (
     isBrowserOAuthCallbackPageRequest(c.req.raw) ||
+    isPublicVanityDocument ||
     (!isApiNamespacePath(c.req.path) && !isScopedNavigation)
   ) {
     return next();
@@ -615,48 +638,10 @@ app.use('*', async (c, next) => {
       route => route.method === c.req.method.toUpperCase() && route.pattern.test(url.pathname)
     );
     if (!isExplicitPublicRoute && !c.get('employeeDelegation') && !c.get('managedDeviceAuth')) {
-      const scopedDeviceIds = url.searchParams.getAll('deviceId');
-      try {
-        const devicePath = /^\/(?:remote-access\/api\/)?devices\/([^/]+)/.exec(url.pathname);
-        if (devicePath) scopedDeviceIds.push(decodeURIComponent(devicePath[1]));
-        const agentIds = url.searchParams.getAll('agentId');
-        const agentPath = /\/agents\/([^/]+)/.exec(url.pathname);
-        if (agentPath) agentIds.push(decodeURIComponent(agentPath[1]));
-        for (const agentId of agentIds) {
-          const separator = agentId.lastIndexOf('@');
-          if (separator >= 0) scopedDeviceIds.push(agentId.slice(separator + 1));
-        }
-        if (scopedDeviceIds.length === 0 && url.pathname.startsWith('/remote-access')) {
-          const deviceCookie = c.req
-            .header('cookie')
-            ?.split(';')
-            .map(value => value.trim())
-            .find(value => value.startsWith('aglit_chat_device_id='));
-          if (deviceCookie)
-            scopedDeviceIds.push(
-              decodeURIComponent(deviceCookie.slice('aglit_chat_device_id='.length))
-            );
-        }
-      } catch {
-        deviceAuthorizationDenial = c.json({ error: 'invalid_device_scope' }, 400);
-        c.res = deviceAuthorizationDenial;
-        return;
-      }
-      const viewer = (c as Context).get('authenticatedUser') as { email?: string } | undefined;
-      if (
-        (
-          await Promise.all(
-            scopedDeviceIds.map(deviceId =>
-              isManagedDeviceViewerAuthorizedWithTeamAccess(c.env, deviceId, viewer?.email)
-            )
-          )
-        ).some(authorized => !authorized)
-      ) {
-        deviceAuthorizationDenial = c.json(
-          { error: 'device_forbidden' },
-          viewer?.email ? 403 : 401
-        );
-        c.res = deviceAuthorizationDenial;
+      const denial = await authorizeRemoteRequestScope(c as Context);
+      if (denial) {
+        deviceAuthorizationDenial = denial;
+        c.res = denial;
         return;
       }
     }

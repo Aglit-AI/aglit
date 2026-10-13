@@ -57,6 +57,11 @@ import {
 } from './employee-auth-context';
 import managedDeviceRegistryRaw from '../managed-device-registry.json';
 import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './managed-device-viewer-access';
+import {
+  collectRemoteRequestScope,
+  authorizeCollectedRemoteRequestScope,
+  InvalidRemoteRequestScope,
+} from './request-scope';
 
 export {
   isManagedDeviceViewerAuthorized,
@@ -71,7 +76,7 @@ import { buildManagedDeviceAgentEmailBoxes } from '../managed-device-email-boxes
 import { createModelProxyAuthToken } from '../model-proxy-auth-token';
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 import { getCloudflareRealtimeHealth } from '../cloudflare-realtime-sfu';
-import { type DeviceAuthResult } from '../third-party-api/device-signature-auth';
+import { verifyThirdPartyDeviceRequest, type DeviceAuthResult } from '../third-party-api/device-signature-auth';
 import type { AuthenticatedEmployeeRequest } from './employee-task-delegation-auth';
 import {
   AUTH_PROXY_RETRY_DELAYS_MS,
@@ -110,7 +115,7 @@ import {
   clearRemoteSessionCookies,
   normalizeRemoteSessionResponseCookies,
 } from './auth-session';
-import { registerRemoteDesktopRealtimeRoutes } from './realtime-handlers';
+import { registerRemoteDesktopRealtimeRoutes, matchManagedDeviceRealtimeAuthRoute } from './realtime-handlers';
 import { isLongLivedRemoteChatProxyRequest } from './long-lived-proxy-request';
 import { createRemoteDesktopRealtimeHandlers } from './realtime-service';
 import {
@@ -1787,7 +1792,8 @@ const loadPreferredGlobalSharedDevice = async (
 const resolvePreferredAnonymousWorkspaceDeviceId = async (
   env: RemoteChatEnv,
   workspaceId: string | null,
-  requestedDeviceId: string | null
+  requestedDeviceId: string | null,
+  authorizedDeviceIds: readonly string[]
 ): Promise<string | null> => {
   const normalizedRequestedDeviceId = getRemoteDeviceIdAliases(requestedDeviceId)[0] || '';
   // Explicit device selection must be sticky for workspace URLs.
@@ -1797,7 +1803,7 @@ const resolvePreferredAnonymousWorkspaceDeviceId = async (
     return normalizedRequestedDeviceId;
   }
 
-  const publishedDevices = await listAvailablePublishedWorkspaceDevices(env, workspaceId);
+  const publishedDevices = await listAvailablePublishedWorkspaceDevices(env, workspaceId, authorizedDeviceIds);
   const orderedPublishedDevices = orderDevicesByHealthAndRecency(publishedDevices);
   const now = Date.now();
   const healthyPublishedDevice = orderedPublishedDevices.find(device =>
@@ -1814,13 +1820,13 @@ const resolvePreferredAnonymousWorkspaceDeviceId = async (
 
   const preferredScopedDeviceId =
     (await loadPreferredScopedWorkspaceDevice(env, workspaceId))?.deviceId?.trim() || '';
-  if (preferredScopedDeviceId) {
+  if (preferredScopedDeviceId && authorizedDeviceIds.includes(preferredScopedDeviceId)) {
     return preferredScopedDeviceId;
   }
 
   const preferredGlobalDeviceId =
     (await loadPreferredGlobalSharedDevice(env))?.deviceId?.trim() || '';
-  return preferredGlobalDeviceId || null;
+  return authorizedDeviceIds.includes(preferredGlobalDeviceId) ? preferredGlobalDeviceId : null;
 };
 
 const orderDevicesByHealthAndRecency = <T extends DeviceRegistration>(
@@ -1887,7 +1893,8 @@ const mergeUniqueDevicesById = <T extends DeviceRegistration>(devices: readonly 
 
 const listAvailablePublishedWorkspaceDevices = async (
   env: RemoteChatEnv,
-  workspaceId: string | null | undefined
+  workspaceId: string | null | undefined,
+  authorizedDeviceIds?: readonly string[]
 ): Promise<DeviceRegistration[]> => {
   const devices: DeviceRegistration[] = [];
   const reference = await loadPublishedWorkspaceReferenceById(env, workspaceId);
@@ -1918,7 +1925,10 @@ const listAvailablePublishedWorkspaceDevices = async (
     );
   }
 
-  return mergeUniqueDevicesById(devices);
+  const merged = mergeUniqueDevicesById(devices);
+  return authorizedDeviceIds === undefined ? merged : merged.filter(device =>
+    authorizedDeviceIds.some(id => remoteDeviceIdsMatch(id, device.deviceId))
+  );
 };
 
 // Cloudflare returns 530 when the stable device alias temporarily resolves to an
@@ -3605,17 +3615,185 @@ const respondWithLoginHandoff = (
   return response;
 };
 
+/** One pre-dispatch viewer boundary shared by the parent and standalone remote worker. */
+export const authorizeRemoteRequestScope = async (c: HonoRequestContext): Promise<Response | null> => {
+  if (c.get('remoteViewerScopeAuthorized') === true) return null;
+  const env = getRemoteEnv(c);
+  let scope;
+  try {
+    scope = collectRemoteRequestScope(c.req.raw);
+  } catch (error) {
+    if (!(error instanceof InvalidRemoteRequestScope)) throw error;
+    return c.json({ error: 'invalid_device_scope' }, 400);
+  }
+  const hostname = new URL(c.req.url).hostname.toLowerCase();
+  const hostnameWorkspace = GENERATED_ENTERPRISE_WORKSPACES.find(workspace =>
+    workspace.vanitySubdomains.some(token => `${token}.aglit.ai` === hostname)
+  );
+  if (hostnameWorkspace) scope.workspaceIds.push(hostnameWorkspace.workspaceId);
+  for (const vanity of scope.vanitySubdomains) {
+    const workspace = GENERATED_ENTERPRISE_WORKSPACES.find(entry =>
+      entry.vanitySubdomains.includes(vanity.toLowerCase())
+    );
+    if (workspace) {
+      scope.workspaceIds.push(workspace.workspaceId);
+      continue;
+    }
+    // Dynamically registered vanity hosts use the same authoritative KV entry
+    // as the subdomain router. A claimed forwarded host/header is insufficient.
+    const registry = (c.env as { SUBDOMAIN_REGISTRY?: RemoteChatEnv['USER_REGISTRY'] }).SUBDOMAIN_REGISTRY;
+    const registration = await registry?.get(vanity.toLowerCase(), 'json') as {
+      status?: string; routeKind?: string; workspaceId?: string;
+    } | null | undefined;
+    if (registration?.status !== 'active' || registration.routeKind !== 'workspace-vanity' ||
+        !registration.workspaceId?.trim()) return c.json({ error: 'device_forbidden' }, 403);
+    scope.workspaceIds.push(registration.workspaceId.trim());
+  }
+  // Employee routes derive their assigned workspace in the child router. Validate
+  // that same inferred workspace before it can contribute bootstrap metadata.
+  if (!scope.workspaceIds.length) {
+    for (const deviceId of scope.deviceIds) {
+      const workspaceId = MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId.toLowerCase())?.workspaces?.[0]?.workspaceId;
+      if (workspaceId) scope.workspaceIds.push(workspaceId);
+    }
+  }
+  scope.workspaceIds = [...new Set(scope.workspaceIds)];
+  const url = new URL(c.req.url);
+  const remoteSessionToken = url.searchParams.get('remoteSession')?.trim() ||
+    c.req.header('x-aglit-remote-session')?.trim() ||
+    parseCookieValue(c.req.header('cookie'), 'aglit_remote_session') ||
+    parseCookieValue(c.req.header('cookie'), 'aglit_remote_session_token');
+  if (!scope.deviceIds.length && !scope.workspaceIds.length && !remoteSessionToken) return null;
+  const viewer = await resolveAuthenticatedUser(c);
+  if (!viewer) return c.json({ error: 'auth_required' }, 401);
+  const userId = viewer.registeredUserId || viewer.id;
+  if (!scope.deviceIds.length && remoteSessionToken && userId) {
+    const mappedDeviceId = await loadRemoteSessionDeviceMapping(env, userId, remoteSessionToken);
+    if (mappedDeviceId) scope.deviceIds.push(mappedDeviceId);
+  }
+  if (!scope.deviceIds.length && !scope.workspaceIds.length) return null;
+  const deviceAuthorization = new Map<string, boolean>();
+  const authorizeDevice = async (deviceId: string): Promise<boolean> => {
+    if (deviceAuthorization.has(deviceId)) return deviceAuthorization.get(deviceId)!;
+    let authorized = false;
+    if (MANAGED_DEVICE_REGISTRY_BY_ID.has(deviceId.toLowerCase())) {
+      authorized = await isManagedDeviceViewerAuthorizedWithTeamAccess(env, deviceId, viewer.email);
+    } else if (userId) {
+      // An unknown identifier, global registration or deterministic alias alone
+      // never grants access to an unmanaged device.
+      const owned = findDeviceById((await getTunnelRegistration(c, userId)) ?? { userId }, deviceId);
+      const shared = owned ? null :
+        (await loadScopedSharedDeviceForUser(env, userId, deviceId)) ??
+        (await loadCompanyScopedSharedDeviceForEmailDomain(env, viewer.email, deviceId));
+      authorized = Boolean(
+        (owned && owned.enabled !== false && !isHiddenHostRuntimeTarget(owned)) ||
+        (shared && shared.enabled !== false && !isHiddenHostRuntimeTarget(shared))
+      );
+    }
+    deviceAuthorization.set(deviceId, authorized);
+    return authorized;
+  };
+  const authorizedWorkspaceDevices: Record<string, string[]> = {};
+  const authorizeWorkspace = async (workspaceId: string, deviceIds: string[]): Promise<boolean> => {
+    const reference = await loadPublishedWorkspaceReferenceById(env, workspaceId);
+    if (!reference) return false;
+    const candidates = await listAvailablePublishedWorkspaceDevices(env, workspaceId);
+    const scopedDevices = reference.scopeType && reference.scopeId
+      ? (await loadIndexedScopeDevices(env, reference.scopeType, reference.scopeId)) ?? []
+      : [];
+    const belongsToWorkspace = (device: DeviceRegistration) =>
+      device.managedWorkspaces?.some(workspace => workspace.workspaceId === workspaceId) === true ||
+      MANAGED_DEVICE_REGISTRY_BY_ID.get(device.deviceId.toLowerCase())?.workspaces?.some(
+        workspace => workspace.workspaceId === workspaceId
+      ) === true || scopedDevices.some(scoped => scoped.deviceId === device.deviceId);
+    const accessible: DeviceRegistration[] = [];
+    for (const device of candidates) if (await authorizeDevice(device.deviceId)) accessible.push(device);
+    authorizedWorkspaceDevices[workspaceId] = accessible.map(device => device.deviceId);
+    const memberships = userId ? await listCompanyMembershipsForUser(env, userId) : [];
+    const member = Boolean(reference.scopeType && reference.scopeId &&
+      buildScopedRemoteDeviceScopePrefixes(memberships).includes(
+        scopedRemoteDeviceScopePrefix(reference.scopeType, reference.scopeId)
+      ));
+    // Access to one employee does not expose another workspace's published data.
+    return member || accessible.some(device => belongsToWorkspace(device) &&
+      (deviceIds.length === 0 || deviceIds.some(id => remoteDeviceIdsMatch(id, device.deviceId))));
+  };
+  try {
+    if (!await authorizeCollectedRemoteRequestScope(scope, authorizeDevice, authorizeWorkspace)) {
+      return c.json({ error: 'device_forbidden' }, 403);
+    }
+  } catch {
+    return c.json({ error: 'authorization_unavailable' }, 503);
+  }
+  c.set('authorizedRemoteWorkspaceDevices', authorizedWorkspaceDevices);
+  c.set('remoteViewerScopeAuthorized', true);
+  return null;
+};
+
+const authorizedWorkspaceDeviceIds = (c: HonoRequestContext, workspaceId: string | null | undefined): string[] =>
+  (c.get('authorizedRemoteWorkspaceDevices') as Record<string, string[]> | undefined)?.[workspaceId || ''] ?? [];
+
+const buildAuthorizedWorkspaceBootstrapAuthFallback = (
+  c: HonoRequestContext, params: Parameters<typeof buildWorkspaceBootstrapAuthFallback>[0]
+) => {
+  const fallback = buildWorkspaceBootstrapAuthFallback(params);
+  if (c.get('remoteViewerScopeAuthorized') === true && params.signedInEmail) {
+    return { ...fallback, authenticated: true, requiresEmail: false, authenticatedEmail: params.signedInEmail };
+  }
+  return fallback;
+};
+
+const loadAuthorizedWorkspaceBootstrapDevice = async (
+  c: HonoRequestContext, workspaceId: string | null | undefined
+): Promise<ScopedRemoteDeviceRecord | null> => {
+  const deviceId = authorizedWorkspaceDeviceIds(c, workspaceId)[0];
+  if (!deviceId) return null;
+  const env = getRemoteEnv(c);
+  const global = await loadGlobalDeviceRegistrationByDeviceId(env, deviceId);
+  if (global) return global;
+  const reference = await loadPublishedWorkspaceReferenceById(env, workspaceId);
+  const devices = reference?.scopeType && reference.scopeId
+    ? await loadIndexedScopeDevices(env, reference.scopeType, reference.scopeId) : null;
+  return devices?.find(device => remoteDeviceIdsMatch(device.deviceId, deviceId)) ?? null;
+};
+
 const createScopedServiceMiddleware = (): MiddlewareHandler => {
   return async (c, next) => {
-    if (c.get('userService') && c.get('authService')) {
-      await next();
-      return;
-    }
     const env = getRemoteEnv(c);
-    const userService = new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID);
-    const authService = createAuthorizationService(env);
-    c.set('userService', userService);
-    c.set('authService', authService);
+    if (!c.get('userService') || !c.get('authService')) {
+      c.set('userService', new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID));
+      c.set('authService', createAuthorizationService(env));
+    }
+    const url = new URL(c.req.url);
+    const signedRealtimeScope = matchManagedDeviceRealtimeAuthRoute(c.req.method, url.pathname);
+    if (!c.get('managedDeviceAuth') && signedRealtimeScope && c.req.header('x-aglit-request-signature')?.trim()) {
+      const rawBody = SAFE_HTTP_METHODS.has(c.req.method.toUpperCase()) ? '' : await c.req.raw.clone().text();
+      const deviceAuth = await verifyThirdPartyDeviceRequest({
+        request: c.req.raw,
+        bodySha256: createHash('sha256').update(rawBody).digest('hex'),
+        expectedPath: url.pathname,
+        env,
+      });
+      if (!deviceAuth.ok) return c.json({ error: deviceAuth.code, message: deviceAuth.message }, deviceAuth.status as ContentfulStatusCode);
+      if (deviceAuth.deviceId !== signedRealtimeScope.deviceId) return c.json({ error: 'device_signature_mismatch' }, 403);
+      c.set('managedDeviceAuth', deviceAuth);
+      c.set('managedDeviceRawBody', rawBody);
+    }
+    const isPublicBootstrap = c.req.method === 'OPTIONS' ||
+      (c.req.method === 'POST' && SESSION_SYNC_PATHS.includes(url.pathname)) || url.pathname === '/health' ||
+      url.pathname === WORKSPACE_BRANDING_LOGO_PATH ||
+      url.pathname === '/remote-access/api/workspace-branding/logo';
+    // Anonymous vanity documents expose only the existing public brand/login hint.
+    const publicVanityPage = SAFE_HTTP_METHODS.has(c.req.method.toUpperCase()) &&
+      ['/', '/remote-access', '/remote-access/'].includes(url.pathname) &&
+      !await resolveAuthenticatedUser(c) &&
+      Boolean(buildVanityPublicLoginHintPayload(
+        c.req.header('x-aglit-vanity-subdomain') || url.hostname.split('.')[0]
+      ));
+    if (!isPublicBootstrap && !publicVanityPage && !c.get('employeeDelegation') && !c.get('managedDeviceAuth')) {
+      const denial = await authorizeRemoteRequestScope(c);
+      if (denial) return denial;
+    }
     await next();
   };
 };
@@ -4242,7 +4420,15 @@ const getTunnelRegistration = async (
   }
   try {
     const parsed = JSON.parse(record) as TunnelRegistration;
-    const devices = Array.isArray(parsed.devices) ? parsed.devices : [];
+    const storedDevices = Array.isArray(parsed.devices) ? parsed.devices : [];
+    const viewer = await resolveAuthenticatedUser(c);
+    const devices: DeviceRegistration[] = [];
+    for (const device of storedDevices) {
+      if (device.enabled === false || isHiddenHostRuntimeTarget(device)) continue;
+      if (MANAGED_DEVICE_REGISTRY_BY_ID.has(device.deviceId.toLowerCase()) &&
+          !await isManagedDeviceViewerAuthorizedWithTeamAccess(env, device.deviceId, viewer?.email)) continue;
+      devices.push(device);
+    }
     infoLog('[RemoteChatProxy] getTunnelRegistration: found record:', {
       userId,
       deviceCount: devices.length,
@@ -4603,7 +4789,8 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
   const effectiveRequestedDeviceId = await resolvePreferredAnonymousWorkspaceDeviceId(
     getRemoteEnv(c),
     workspaceId,
-    requestedDeviceId
+    requestedDeviceId,
+    authorizedWorkspaceDeviceIds(c, workspaceId)
   );
 
   if (!effectiveRequestedDeviceId) {
@@ -5051,7 +5238,8 @@ const resolveAnonymousWorkspaceTunnelBaseUrl = async (
   const inferredWorkspaceDeviceId = await resolvePreferredAnonymousWorkspaceDeviceId(
     getRemoteEnv(c),
     workspaceId,
-    requestedDeviceId
+    requestedDeviceId,
+    authorizedWorkspaceDeviceIds(c, workspaceId)
   );
 
   if (!inferredWorkspaceDeviceId) {
@@ -5286,15 +5474,8 @@ const fetchCloudflareTurnIceServers = async (
 };
 
 const readInternalResolutionHeader = (c: HonoRequestContext, name: string): string | null => {
-  const url = new URL(c.req.url);
-  const forwardedHost =
-    c.req.header(AGLIT_PROXY_TARGET_HOST_HEADER) ??
-    c.req.header('x-forwarded-host') ??
-    c.req.header('x-original-host');
-  const hostname = (forwardedHost ?? url.hostname).split(',')[0]?.trim().toLowerCase() || '';
-  if (hostname === 'console.aglit.ai' || !hostname.endsWith('.aglit.ai')) {
-    return null;
-  }
+  // Scope hints from a service binding and client-supplied headers receive the
+  // same authorization. Forwarded host claims never establish internal trust.
   return c.req.header(name)?.trim() || null;
 };
 const urlForLog = (url: string): string => {
@@ -6143,7 +6324,7 @@ const serveRemoteAccessPageEntry = async (
   if (isScopedAccessRoute && workspaceId && authenticatedUser) {
     const scopedDeviceRecord = deviceId
       ? await loadGlobalDeviceRegistrationByDeviceId(getRemoteEnv(c), deviceId)
-      : await loadPreferredScopedWorkspaceDevice(getRemoteEnv(c), workspaceId);
+      : await loadAuthorizedWorkspaceBootstrapDevice(c, workspaceId);
     const managedWorkspaceAccessPatch = resolveManagedWorkspaceAccessPatch(
       scopedDeviceRecord,
       workspaceId
@@ -6187,7 +6368,8 @@ const serveRemoteAccessPageEntry = async (
       try {
         availableWorkspaceDevices = await listAvailablePublishedWorkspaceDevices(
           getRemoteEnv(c),
-          workspaceId
+          workspaceId,
+          authorizedWorkspaceDeviceIds(c, workspaceId)
         );
       } catch (error) {
         console.warn(
@@ -6807,7 +6989,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
   const agentIdFromQuery = url.searchParams.get('agentId')?.trim() || null;
   const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
-  const deviceIdFromCookie = parseCookieValue(cookieHeader, DEVICE_ID_COOKIE)?.trim() || null;
+  const deviceIdFromCookie = isExplicitPrimaryAppLoginRequest
+    ? null : parseCookieValue(cookieHeader, DEVICE_ID_COOKIE)?.trim() || null;
   const remoteSessionFromCookie =
     parseCookieValue(cookieHeader, 'aglit_remote_session') ??
     parseCookieValue(cookieHeader, 'aglit_remote_session_token');
@@ -7018,6 +7201,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       : null);
   const requestedWorkspaceId =
     requestedWorkspaceIdFromPageEntry ||
+    trimOptionalString(url.searchParams.get('workspaceId')) ||
     resolvedWorkspaceIdFromHeader ||
     // Canonical employee URLs intentionally omit workspace metadata. Resolve the
     // employee's single registered workspace before building its authenticated
@@ -7171,7 +7355,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     const scopedDeviceRecord = authenticatedUser
       ? requestedDeviceId
         ? await loadGlobalDeviceRegistrationByDeviceId(getRemoteEnv(c), requestedDeviceId)
-        : await loadPreferredScopedWorkspaceDevice(getRemoteEnv(c), requestedWorkspaceId)
+        : await loadAuthorizedWorkspaceBootstrapDevice(c, requestedWorkspaceId)
       : null;
     const managedWorkspaceAccessPatch = resolveManagedWorkspaceAccessPatch(
       scopedDeviceRecord,
@@ -7223,7 +7407,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         try {
           recoveryDevices = await listAvailablePublishedWorkspaceDevices(
             getRemoteEnv(c),
-            recoveryWorkspaceId
+            recoveryWorkspaceId,
+            authorizedWorkspaceDeviceIds(c, recoveryWorkspaceId)
           );
         } catch (error) {
           console.warn('[RemoteChatProxy] Failed to list workspace devices for tunnel fallback', {
@@ -7270,7 +7455,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     });
 
     if (normalizedForwardedPath === REMOTE_ACCESS_AUTH_PATH) {
-      const fallbackAuth = buildWorkspaceBootstrapAuthFallback({
+      const fallbackAuth = buildAuthorizedWorkspaceBootstrapAuthFallback(c, {
         hasRemoteSession,
         signedInEmail: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
         remoteAccessAllowedEmailPatterns:
@@ -7540,7 +7725,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         }
       }
       if (isRecord(enriched) && hasScopedAccessContext && shouldStripLoginMetadata) {
-        const fallbackAuth = buildWorkspaceBootstrapAuthFallback({
+        const fallbackAuth = buildAuthorizedWorkspaceBootstrapAuthFallback(c, {
           hasRemoteSession,
           signedInEmail: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
           remoteAccessAllowedEmailPatterns:
@@ -7692,7 +7877,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     const availableWorkspaceDevices: DeviceRegistration[] = deterministicRequestedAuthDevice
       ? [deterministicRequestedAuthDevice]
       : hasScopedAccessContext
-        ? await listAvailablePublishedWorkspaceDevices(env, requestedWorkspaceId)
+        ? await listAvailablePublishedWorkspaceDevices(env, requestedWorkspaceId, authorizedWorkspaceDeviceIds(c, requestedWorkspaceId))
         : [];
     let parsedAuthBody: Record<string, unknown> | null = null;
     let challengeDeviceId: string | null = null;
@@ -7725,7 +7910,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       await loadPublishedWorkspaceAccessPayload();
     }
 
-    const fallbackAuth = buildWorkspaceBootstrapAuthFallback({
+    const fallbackAuth = buildAuthorizedWorkspaceBootstrapAuthFallback(c, {
       hasRemoteSession,
       signedInEmail: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
       remoteAccessAllowedEmailPatterns:
@@ -8005,7 +8190,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             }
           : {}),
       };
-      const sanitizedBootstrapPayload = stripLoginDeviceMetadata(bootstrapPayload);
+      const sanitizedBootstrapPayload = c.get('remoteViewerScopeAuthorized') === true && fallbackAuth.authenticated
+        ? bootstrapPayload : stripLoginDeviceMetadata(bootstrapPayload);
       if (!hasAnyHealthyBootstrapDevice) {
         Object.assign(sanitizedBootstrapPayload, {
           availableDevices: bootstrapPayload.availableDevices,
