@@ -5,6 +5,7 @@
  * Built with Hono for optimal Cloudflare Workers performance.
  */
 
+import { handleUpdateUserProfile } from './user-profile-update-handler';
 import { acceptedTeamNotificationRecipient } from './team-notification-recipient-policy';
 import { buildFcmData } from './fcm-notification-data';
 import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
@@ -77,6 +78,7 @@ import {
 } from './managed-device-registry-types';
 import { buildManagedDeviceAgentEmailBoxes } from './managed-device-email-boxes';
 import {
+  isModelProxyAuthRoute,
   resolveModelProxyAuthenticatedIdentity,
   verifyModelProxyAuthToken,
 } from './model-proxy-auth-token';
@@ -2913,6 +2915,13 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
   }
 
   if (bearerToken?.startsWith('aglit_model_proxy_v1.')) {
+    // A model capability cannot authenticate account, company, device or billing APIs.
+    if (!isModelProxyAuthRoute(c.req.method, new URL(c.req.url).pathname)) {
+      return c.json(
+        { error: 'Forbidden', message: 'Model proxy token is restricted to model APIs' },
+        403
+      );
+    }
     const modelProxyIdentity = await verifyModelProxyAuthToken(
       bearerToken,
       c.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY
@@ -6040,45 +6049,7 @@ app.get('/me/demo-eligibility', requireAuth, async c => {
 });
 
 // PUT /me - Update current user's data
-app.put('/me', requireAuth, async c => {
-  try {
-    const authenticatedUser = c.get('authenticatedUser');
-    if (!authenticatedUser) {
-      return c.json(
-        {
-          error: 'Unauthorized',
-          message: 'User context missing after authentication',
-        },
-        401
-      );
-    }
-    const userService = c.get('userService');
-    const updateRequest: UpdateUserRequest = await c.req.json();
-
-    const result = await userService.updateUser(authenticatedUser.id, updateRequest);
-    return c.json(result);
-  } catch (error) {
-    console.error('Update user error:', error);
-
-    if (error instanceof Error && error.message.includes('not found')) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message: error.message,
-        },
-        404
-      );
-    }
-
-    return c.json(
-      {
-        error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      },
-      500
-    );
-  }
-});
+app.put('/me', requireAuth, handleUpdateUserProfile);
 
 // POST /telemetry - Ingest telemetry (metrics + selected logs)
 app.post('/telemetry', async c => {

@@ -1669,14 +1669,24 @@ paths:
     put:
       operationId: put_api_users_me
       summary: PUT /api/users/me
-      description: Schema entry for PUT /api/users/me.
+      description: Update the authenticated user's editable profile fields. Identity, subscription and credential fields are managed by trusted server flows and are rejected here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiUpdateUserProfileRequest'
       responses:
         '200':
-          description: Success
+          description: Profile updated
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                $ref: '#/components/schemas/PublicApiUpdateUserProfileResponse'
+        '400':
+          description: Invalid profile fields or unknown properties; no user data is written.
+        '401':
+          description: Authentication required
   /api/users/me/desktop/customer-releases/{platform}:
     get:
       operationId: get_api_users_me_desktop_customer_releases_platform
@@ -5334,12 +5344,37 @@ components:
           type: string
         lastName:
           type: string
+        userId:
+          type: string
+        picture:
+          type: string
         profilePicture:
           type: string
         plan:
           type: string
         company:
           $ref: '#/components/schemas/PublicApiAssociatedCompany'
+    PublicApiUpdateUserProfileRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        firstName:
+          type: string
+          maxLength: 128
+        lastName:
+          type: string
+          maxLength: 128
+    PublicApiUpdateUserProfileResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - user
+        - message
+      properties:
+        user:
+          $ref: '#/components/schemas/PublicApiUser'
+        message:
+          type: string
     PublicApiUserResponse:
       type: object
       required:
