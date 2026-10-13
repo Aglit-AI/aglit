@@ -1,3 +1,4 @@
+import { isNativeCryptoContext, requireBrowserKeyGeneration } from './browser-native-context';
 import {
   decryptRemoteSessionPayload,
   encryptRemoteSessionPayload,
@@ -18,8 +19,8 @@ const nativeCrypto = (): ((request: NativeCryptoRequest) => Promise<any>) | null
   if (typeof window === 'undefined') return null;
   const bridge = (window as any).__AGLIT_MOBILE_CRYPTO_REQUEST__;
   if (typeof bridge === 'function') return bridge;
-  if ((window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__ || (window as any).__AGLIT_MOBILE_BRIDGE_READY__ === true) {
-    throw new Error('Native encryption bridge is unavailable');
+  if (isNativeCryptoContext()) {
+    throw Object.assign(new Error('Native encryption bridge is unavailable'), { code: 'no_encryption_key' });
   }
   return null;
 };
@@ -50,10 +51,7 @@ export function configureRemoteSessionEncryptionRuntimeContext(
 }
 
 const normalizeStorageKeyPart = (value: string): string =>
-  value
-    .trim()
-    .replace(/[^a-zA-Z0-9._:-]/g, '_')
-    .slice(0, 160);
+  value.trim() ? `scope-v2:${encodeURIComponent(value.trim())}` : '';
 
 const getStorageKey = (): string => {
   const configured = runtimeContext.getStorageKey?.();
@@ -182,6 +180,7 @@ export async function generateEncryptionKeyPair(): Promise<{
   privateKey: CryptoKey;
   publicKeyBase64: string;
 }> {
+  requireBrowserKeyGeneration();
   const keyPair = (await crypto.subtle.generateKey(
     {
       name: 'ECDH',
@@ -278,12 +277,13 @@ export async function setServerEncryptionPublicKey(serverPublicKeyBase64: string
     if (trusted !== serverPublicKeyBase64) throw new Error('Unverified remote device key change');
     return;
   }
+  const storageKey = getStorageKey();
   const current = await getDeviceEntry();
+  if (getStorageKey() !== storageKey) throw new Error('Remote encryption scope changed');
   if (!options?.verifiedIdentity &&
       (!current?.verifiedIdentity || current.serverPublicKeyBase64 !== serverPublicKeyBase64)) {
     throw new Error('Verified device identity required before accepting remote encryption key');
   }
-  const storageKey = getStorageKey();
   clearDerivedKeyCache(); // Clear cache when server key changes
   const volatileEntry = volatileEncryptionEntries.get(storageKey);
   if (volatileEntry) {
@@ -521,6 +521,31 @@ export async function decryptPayload(envelope: EncryptedPayloadEnvelope): Promis
   const bridge = nativeCrypto();
   if (bridge) return bridge({ operation: 'decrypt', envelope });
   return decryptRemoteSessionPayload(await getDerivedAesKeyBytes(), envelope);
+}
+
+/** Capture one session generation. Adapters must not look up mutable current keys per frame. */
+export async function captureRemoteSessionCrypto(): Promise<{
+  encrypt: (payload: unknown) => Promise<EncryptedPayloadEnvelope>;
+  decrypt: (envelope: EncryptedPayloadEnvelope) => Promise<unknown>;
+}> {
+  const storageKey = getStorageKey();
+  const bridge = nativeCrypto();
+  if (bridge) {
+    const keyHandle = await bridge({ operation: 'getKeyHandle' });
+    if (typeof keyHandle !== 'string' || !keyHandle.startsWith('native:') || getStorageKey() !== storageKey) {
+      throw new Error('Native session key snapshot unavailable');
+    }
+    return {
+      encrypt: payload => bridge({ operation: 'encrypt', payload, keyHandle }),
+      decrypt: envelope => bridge({ operation: 'decrypt', envelope, keyHandle }),
+    };
+  }
+  const key = Uint8Array.from(await getDerivedAesKeyBytes());
+  if (getStorageKey() !== storageKey) throw new Error('Remote encryption scope changed');
+  return {
+    encrypt: async payload => encryptRemoteSessionPayload(payload, key, n => crypto.getRandomValues(new Uint8Array(n))),
+    decrypt: async envelope => decryptRemoteSessionPayload(key, envelope),
+  };
 }
 
 /**

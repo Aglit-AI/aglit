@@ -1,5 +1,7 @@
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
-import { verifyRemoteBootstrapIdentity } from './verified-device-identity';
+import { verifyRemoteBootstrapIdentity, readVerifiedDeviceFingerprint } from './verified-device-identity';
+import { getRemoteUserEmail } from '../config/api-auth-storage';
+import { commitNativeRemoteBootstrap, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import type { RemoteRequestProofContext } from '@aglit-ai/crypto/request-signing';
 /* eslint-disable max-lines */
 /**
@@ -311,22 +313,10 @@ const runtimePublicApiClient = publicApiClient.createPublicApiClient({
   credentials: 'include',
   security: {
     verifyDeviceIdentity: verifyRemoteBootstrapIdentity,
-    onAuthenticatedBootstrapCommitted: async (bootstrap, clientEncryptionPublicKey) => {
-      if (typeof window === 'undefined' || !isMobileRemoteEmbedContext()) return;
-      const bridge = (window as any).__AGLIT_MOBILE_CRYPTO_REQUEST__;
-      if (typeof bridge !== 'function') throw new Error('Native identity bridge unavailable');
-      const accepted = await bridge({ operation: 'commitBootstrap', payload: {
-        type: 'remoteSessionCommitted', version: 1,
-        scopeId: (window as any).__AGLIT_NATIVE_SESSION_SCOPE__, deviceId: getRemoteDeviceId(),
-        authenticatedEmail: bootstrap.authenticatedEmail, sessionId: bootstrap.sessionId,
-        sessionToken: bootstrap.sessionToken, serverPublicKey: bootstrap.serverEncryptionPublicKey,
-        clientEncryptionPublicKey, deviceIdentityProof: bootstrap.deviceIdentityProof,
-        verifiedIdentityFingerprint: bootstrap.verifiedIdentityFingerprint,
-        identityVerifiedByUser: bootstrap.identityVerifiedByUser,
-      }});
-      if (accepted !== true) throw new Error('Native device identity verification failed');
-      (window as any).__AGLIT_REMOTE_SESSION_ID__ = bootstrap.sessionId;
-    },
+    onAuthenticatedBootstrapCommitted: (bootstrap, clientEncryptionPublicKey) =>
+      commitNativeRemoteBootstrap(bootstrap, clientEncryptionPublicKey, {
+        deviceId: getRemoteDeviceId(), accountId: getRemoteUserEmail()?.trim().toLowerCase() ?? null,
+      }),
     setRemoteSessionToken,
     setRemoteSessionId,
     setRemoteUserEmail,
@@ -335,24 +325,6 @@ const runtimePublicApiClient = publicApiClient.createPublicApiClient({
     clearRemoteSessionToken,
     clearRemoteSessionId,
     clearPublicChatAuthSessionId,
-    onGeneratedSigningKeyPair: (keyPair, context) => {
-      if (typeof window === 'undefined' || !keyPair.privateKeyBase64 || !context.sessionId) {
-        return;
-      }
-      const bridge = (window as any).ReactNativeWebView;
-      if (!bridge || typeof bridge.postMessage !== 'function') {
-        return;
-      }
-      bridge.postMessage(
-        JSON.stringify({
-          type: 'signingKeys',
-          sessionId: context.sessionId,
-          privateKeyBase64: keyPair.privateKeyBase64,
-          publicKeyBase64: keyPair.publicKeyBase64,
-          algorithm: keyPair.algorithm,
-        })
-      );
-    },
     applyRemoteResolvedContextPayload,
     applyWorkspaceAccessPayload,
   },
@@ -368,20 +340,19 @@ const requireRuntimePublicApiSecurity = () => {
 };
 
 runtimePublicApiSecurity?.configureRuntimeSecurity({
+  getAuthenticatedEmail: getRemoteUserEmail,
   getAuthenticationScopeKey: () =>
     JSON.stringify([
       getRemoteDeviceId()?.trim() ?? null,
+      getRemoteUserEmail()?.trim().toLowerCase() ?? null,
       typeof window !== 'undefined'
         ? ((window as any).__AGLIT_NATIVE_SESSION_SCOPE__ ?? null)
         : null,
     ]),
-  getEncryptionStorageKey: () => {
-    const deviceId = getRemoteDeviceId()?.trim();
-    if (deviceId) {
-      return `remote-device:${deviceId}`;
-    }
-    return `remote-client:${getRemoteSessionClientId()}`;
-  },
+  getEncryptionStorageKey: () => JSON.stringify([
+    'verified-channel-v2', getRemoteUserEmail()?.trim().toLowerCase() ?? null,
+    getRemoteDeviceId()?.trim() ?? getRemoteSessionClientId(),
+  ]),
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getDeviceId: getRemoteDeviceId,
@@ -389,6 +360,18 @@ runtimePublicApiSecurity?.configureRuntimeSecurity({
 });
 
 const remoteSecurity = () => requireRuntimePublicApiSecurity();
+const captureRemoteScope = (): (() => void) => {
+  const scope = remoteSecurity().getAuthenticationScopeKey();
+  return () => {
+    if (remoteSecurity().getAuthenticationScopeKey() !== scope) throw new Error('Remote request scope changed');
+  };
+};
+const decryptInRemoteScope = async (assertCurrent: () => void, envelope: EncryptedPayloadEnvelope, key: string | null) => {
+  assertCurrent();
+  const payload = await remoteSecurity().decryptPayloadWithAesKeyBase64(envelope, key);
+  assertCurrent();
+  return payload;
+};
 const clearDerivedKeyCache = (): void => remoteSecurity().clearDerivedKeyCache();
 const decryptPayloadWithAesKeyBase64 = (
   envelope: EncryptedPayloadEnvelope,
@@ -1947,6 +1930,7 @@ const makeRequest = async <T>(
   retryState?: RuntimeRequestRetryState
 ): Promise<T> => {
   throwIfRequestAborted(options?.signal);
+  const assertRequestScope = context === 'remote' ? captureRemoteScope() : () => {};
   ({ method, path, body } = privateAssetRequest(method, path, body));
   if (path.split('?')[0].endsWith('/assets/read') && options?.skipRemoteEncryption) {
     throw new Error('Asset requests require encryption');
@@ -2184,6 +2168,7 @@ const makeRequest = async <T>(
   }
 
   let response: Response;
+  assertRequestScope();
   try {
     response = await fetch(url, {
       method,
@@ -2200,7 +2185,7 @@ const makeRequest = async <T>(
     throw new Error(`Fetch failed for ${method} ${url}: ${message}`);
   }
 
-  // Capture the desktop's direct URL from the proxy origin header (for WebSocket connections)
+  assertRequestScope();
   if (
     isRemoteSessionContext &&
     response.ok &&
@@ -2243,9 +2228,10 @@ const makeRequest = async <T>(
           requestNonce: headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce'] ?? '',
           binaryRepresentation: 'json',
           isEnvelope: isEncryptedEnvelope,
-          decrypt: envelope => decryptPayloadWithAesKeyBase64(envelope, remoteSessionAesKeyBase64),
+          decrypt: envelope => decryptInRemoteScope(assertRequestScope, envelope, remoteSessionAesKeyBase64),
         })).json()
       : await parseResponsePayload(response, requestPublicAuthSessionId, remoteSessionAesKeyBase64);
+    assertRequestScope();
   } catch (parseError) {
     const parseErrorCode =
       parseError && typeof parseError === 'object' && 'code' in parseError
@@ -2538,6 +2524,7 @@ const makeRawRequest = async (
   retryState?: RuntimeRequestRetryState
 ): Promise<Response> => {
   throwIfRequestAborted(options?.signal);
+  const assertRequestScope = context === 'remote' ? captureRemoteScope() : () => {};
   ({ method, path, body } = privateAssetRequest(method, path, body));
   if (path.split('?')[0].endsWith('/assets/read') && options?.skipRemoteEncryption) {
     throw new Error('Asset requests require encryption');
@@ -2705,6 +2692,7 @@ const makeRawRequest = async (
 
   const responseKeySnapshot = isRemoteSessionContext
     ? remoteSessionAesKeyForEncryptedPayload ?? await tryGetDerivedAesKeyBase64() : null;
+  assertRequestScope();
   const response = await fetch(buildUrlForContext(context, path, options), {
     method,
     ...remoteRequestPriority(path),
@@ -2715,6 +2703,7 @@ const makeRawRequest = async (
     ...(options?.signal ? { signal: options.signal } : {}),
   });
 
+  assertRequestScope();
   if (isRemoteSessionContext && response.ok && path.split('?')[0].endsWith('/assets/read')) {
     const envelope = await response
       .clone()
@@ -2759,7 +2748,7 @@ const makeRawRequest = async (
       parsedBody = await (await decodeRemoteHttpResponse(response.clone(), {
         requestNonce: headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce'] ?? '',
         binaryRepresentation: 'json', isEnvelope: isEncryptedEnvelope,
-        decrypt: envelope => decryptPayloadWithAesKeyBase64(envelope, responseKeySnapshot),
+        decrypt: envelope => decryptInRemoteScope(assertRequestScope, envelope, responseKeySnapshot),
       })).json();
     } catch {
       parsedBody = null;
@@ -2834,12 +2823,15 @@ const makeRawRequest = async (
     }
   }
 
-  return isRemoteSessionContext && !isPublicAuthPath(path)
-    ? decodeRemoteHttpResponse(response, {
+  assertRequestScope();
+  const decodedResponse = isRemoteSessionContext && !isPublicAuthPath(path)
+    ? await decodeRemoteHttpResponse(response, {
       requestNonce: headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce'] ?? '',
       isEnvelope: isEncryptedEnvelope,
-      decrypt: envelope => decryptPayloadWithAesKeyBase64(envelope, responseKeySnapshot),
+      decrypt: envelope => decryptInRemoteScope(assertRequestScope, envelope, responseKeySnapshot),
     }) : response;
+  assertRequestScope();
+  return decodedResponse;
 };
 
 // ============================================================================
@@ -3273,7 +3265,8 @@ export class RuntimeAPI {
     // Permission checks must neither join an older in-flight read nor replay its
     // short-lived result, even when credentials rotate without changing account.
     if (readPolicy?.revalidateAuthorization) {
-      if (this.context === 'remote' && deviceId && globalThis.crypto?.subtle) {
+      if (this.context === 'remote' && deviceId && globalThis.crypto?.subtle &&
+          !(isNativeRemoteSessionContext() && deviceId === getRemoteDeviceId())) {
         const { requestScopedRemoteJson } = await import('./scoped-remote-request');
         // A route read is durable state. Do not wait for the selected page's mutable
         // native credential bootstrap or pin its handshake to a retained provider.
@@ -4788,6 +4781,28 @@ export const runtimeAPI = {
 
   clearSecurityEncryptionKey(): ReturnType<typeof clearEncryptionKey> {
     return clearEncryptionKey();
+  },
+
+  captureSecurityScope(): () => void { return captureRemoteScope(); },
+
+  async captureRemoteChannelCrypto() {
+    const security = remoteSecurity();
+    const scope = security.getAuthenticationScopeKey();
+    const deviceId = getRemoteDeviceId();
+    if (!deviceId) throw new Error('Remote channel device is unavailable');
+    const verifiedIdentityFingerprint = readVerifiedDeviceFingerprint(deviceId, JSON.stringify([getRemoteUserEmail()?.trim().toLowerCase(), deviceId]));
+    if (!verifiedIdentityFingerprint) throw new Error('Remote channel device identity is unverified');
+    const snapshot = await security.captureRemoteSessionCrypto();
+    if (security.getAuthenticationScopeKey() !== scope || getRemoteDeviceId() !== deviceId) {
+      throw new Error('Remote channel scope changed');
+    }
+    const assertCurrent = () => {
+      if (security.getAuthenticationScopeKey() !== scope) throw new Error('Remote channel scope changed');
+    };
+    return { verifiedIdentityFingerprint,
+      encrypt: async (payload: unknown) => { assertCurrent(); const value = await snapshot.encrypt(payload); assertCurrent(); return value; },
+      decrypt: async (envelope: EncryptedPayloadEnvelope) => { assertCurrent(); const value = await snapshot.decrypt(envelope); assertCurrent(); return value; },
+    };
   },
 
   encryptSecurityPayload(payload: unknown): ReturnType<typeof encryptPayload> {

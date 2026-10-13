@@ -47,3 +47,40 @@ test('native browser adapter retains opaque handles and refuses legacy injected 
   await assert.rejects(()=>browser.getStoredEncryptionKeyPair(),/Native encryption bridge/);
   assert.equal(await browser.isE2EEncryptionReady(),false);
 });
+
+test('storage scopes are collision-free and channel key snapshots remain immutable across rotation', async () => {
+  delete window.__AGLIT_RESTORED_ENCRYPTION_KEYS__;
+  let scope='account+a@example.test:'+ 'x'.repeat(200) + ':device-one';
+  browser.configureRemoteSessionEncryptionRuntimeContext({getStorageKey:()=>scope});
+  const client=await browser.generateEncryptionKeyPair(), server=await browser.generateEncryptionKeyPair(), replacement=await browser.generateEncryptionKeyPair();
+  await browser.storeEncryptionKeyPair('synthetic@example.test',client.privateKey,client.publicKeyBase64,{serverPublicKeyBase64:server.publicKeyBase64,verifiedIdentity:true});
+  const snapshot=await browser.captureRemoteSessionCrypto();
+  const oldEnvelope=await snapshot.encrypt({synthetic:'old-key'});
+  const originalScope=scope;
+  for(const different of [originalScope.replace('account+a','account_a'),originalScope.replace('device-one','device-two')]) {
+    scope=different; assert.equal(await browser.isE2EEncryptionReady(),false,'punctuation and >160-character suffixes must not alias');
+  }
+  scope=originalScope;
+  assert.equal(await browser.isE2EEncryptionReady(),true);
+  await browser.setServerEncryptionPublicKey(replacement.publicKeyBase64,{verifiedIdentity:true});
+  assert.deepEqual(await snapshot.decrypt(oldEnvelope),{synthetic:'old-key'});
+  await assert.rejects(()=>browser.decryptPayload(oldEnvelope));
+  const calls=[];
+  window.__AGLIT_MOBILE_CRYPTO_REQUEST__=async req=>{calls.push(req);if(req.operation==='getKeyHandle')return 'native:captured';return req.operation==='encrypt'?oldEnvelope:{native:true};};
+  const nativeSnapshot=await browser.captureRemoteSessionCrypto();
+  await nativeSnapshot.encrypt({synthetic:true}); await nativeSnapshot.decrypt(oldEnvelope);
+  assert.ok(calls.slice(1).every(req=>req.keyHandle==='native:captured'));
+  delete window.__AGLIT_MOBILE_CRYPTO_REQUEST__;
+});
+
+
+test('an initializing native WebView cannot fall back to browser private key generation', async () => {
+  window.ReactNativeWebView={postMessage(){}};
+  const signing=require('../src/request-signing.ts');
+  try {
+    await assert.rejects(()=>browser.getStoredEncryptionKeyPair(),error=>error.code==='no_encryption_key');
+    await assert.rejects(()=>browser.generateEncryptionKeyPair(),/native vault/);
+    await assert.rejects(()=>signing.getSigningKeyInfo(),error=>error.code==='no_encryption_key');
+    await assert.rejects(()=>signing.generateKeyPair(),/native vault/);
+  } finally {delete window.ReactNativeWebView;}
+});

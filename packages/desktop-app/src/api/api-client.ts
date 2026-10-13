@@ -320,6 +320,7 @@ class ApiClient {
    * Respects environment mode - no fallback behavior for security
    */
   async call<T = unknown, TBody = unknown>(request: APIRequest<TBody>): Promise<T> {
+    const assertRequestScope = runtimeAPI.captureSecurityScope();
     // Use IPC in Electron environment (handle FormData conversion)
     if (this.isElectron() && !request.rawResponse) {
       const electronAPI = window.electronAPI as
@@ -683,14 +684,22 @@ class ApiClient {
 
       const responseKeySnapshot = isRemoteSessionMode && !isPublicAuthPath
         ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64() : null;
+      if (isRemoteSessionMode) assertRequestScope();
       let response = await fetch(this.getApiUrl(resolvedPath), fetchOptions);
+      if (isRemoteSessionMode) assertRequestScope();
       if (isRemoteSessionMode && !isPublicAuthPath) {
         response = await decodeRemoteHttpResponse(response, {
           requestNonce: headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce'] ?? '',
           isEnvelope: runtimeAPI.isSecurityEncryptedEnvelope,
-          decrypt: envelope => runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(envelope, responseKeySnapshot),
+          decrypt: async envelope => {
+            assertRequestScope();
+            const value = await runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(envelope, responseKeySnapshot);
+            assertRequestScope(); return value;
+          },
         });
       }
+
+      if (isRemoteSessionMode) assertRequestScope();
 
       // NOTE: We intentionally do NOT update the server encryption public key from API responses.
       // The key is only set during 2FA completion to avoid race conditions where old in-flight

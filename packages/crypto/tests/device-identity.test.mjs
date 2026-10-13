@@ -7,7 +7,7 @@ test('verified independent device identity accepts exact bootstrap and rejects u
   const now = Date.now();
   const key = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const publicKey = key.publicKey.export({ type:'spki',format:'der' }).toString('base64');
-  const expected = {deviceId:'device-one',sessionId:'session-one',sessionToken:'synthetic-token',
+  const expected = {deviceId:'device-one',authenticatedEmail:'synthetic@example.test',sessionId:'session-one',sessionToken:'synthetic-token',
     clientEncryptionPublicKey:'synthetic-ecdh-client',clientSigningPublicKey:'synthetic-ed25519-client',serverEncryptionPublicKey:'synthetic-ecdh-server'};
   const transcript = {protocol:'aglit-bootstrap-v2',...expected, sessionTokenHash:createHash('sha256').update(expected.sessionToken).digest('hex'),issuedAt:now,expiresAt:now+300_000};
   delete transcript.sessionToken;
@@ -16,7 +16,7 @@ test('verified independent device identity accepts exact bootstrap and rejects u
   const pin = await deviceIdentityFingerprint(publicKey);
   await verifyDeviceIdentityProof(proof, expected, pin);
   await assert.rejects(()=>verifyDeviceIdentityProof(proof,expected,''));
-  for (const field of ['deviceId','sessionId','sessionToken','clientEncryptionPublicKey','clientSigningPublicKey','serverEncryptionPublicKey']) {
+  for (const field of ['deviceId','authenticatedEmail','sessionId','sessionToken','clientEncryptionPublicKey','clientSigningPublicKey','serverEncryptionPublicKey']) {
     await assert.rejects(()=>verifyDeviceIdentityProof(proof,{...expected,[field]:'changed'},pin));
   }
   await assert.rejects(()=>verifyDeviceIdentityProof({...proof,transcript:{...transcript,serverEncryptionPublicKey:'relay-key'}},expected,pin));

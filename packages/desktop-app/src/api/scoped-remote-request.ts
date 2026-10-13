@@ -1,5 +1,5 @@
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
-import { unwrapRemoteResponse } from '@aglit-ai/crypto/remote-channel-binding';
+import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { verifyRemoteBootstrapIdentity } from './verified-device-identity';
 import { buildRuntimeApiPath, RuntimeApiEndpoint, privateAssetRequest } from '@aglit-ai/types';
 import { generateEncryptionKeyPair } from '@aglit-ai/crypto/browser-remote-session-encryption';
@@ -58,7 +58,12 @@ async function responsePayload(response: Response, aesKey?: Uint8Array): Promise
   return body;
 }
 
-async function authenticate(scope: Scope, runtimeSessionId?: string): Promise<Session> {
+async function authenticate(scope: Scope, account: string, runtimeSessionId?: string): Promise<Session> {
+  if (isNativeRemoteSessionContext()) throw new Error('Switch to this verified device in the native app before connecting.');
+  const assertAccount = () => {
+    if (getRemoteUserEmail()?.trim().toLowerCase() !== account) throw new Error('Remote authentication account changed');
+  };
+  assertAccount();
   const [encryption, signing] = await Promise.all([generateEncryptionKeyPair(), generateKeyPair()]);
   const clientInstanceId = crypto.randomUUID();
   const url = new URL(
@@ -89,8 +94,10 @@ async function authenticate(scope: Scope, runtimeSessionId?: string): Promise<Se
     }),
   });
   const payload = await responsePayload(response);
+  assertAccount();
   if (
     payload.authenticated !== true ||
+    payload.authenticatedEmail?.trim().toLowerCase() !== account ||
     !payload.sessionToken ||
     !payload.serverEncryptionPublicKey
   ) {
@@ -99,7 +106,8 @@ async function authenticate(scope: Scope, runtimeSessionId?: string): Promise<Se
     });
   }
   const identity = await verifyRemoteBootstrapIdentity(payload, {
-    deviceId: scope.deviceId, sessionId: payload.remoteSessionId || payload.sessionId,
+    identityScope: JSON.stringify([account, scope.deviceId]),
+    deviceId: scope.deviceId, authenticatedEmail: account, sessionId: payload.remoteSessionId || payload.sessionId,
     sessionToken: payload.sessionToken, clientEncryptionPublicKey: encryption.publicKeyBase64,
     clientSigningPublicKey: signing.publicKeyBase64,
     serverEncryptionPublicKey: payload.serverEncryptionPublicKey,
@@ -108,7 +116,9 @@ async function authenticate(scope: Scope, runtimeSessionId?: string): Promise<Se
     encryption.privateKey,
     payload.serverEncryptionPublicKey
   );
+  assertAccount();
   return {
+    identityScope: JSON.stringify([account, scope.deviceId]),
     token: payload.sessionToken,
     deviceId: scope.deviceId,
     verifiedIdentityFingerprint: identity.verifiedIdentityFingerprint,
@@ -166,7 +176,12 @@ async function requestScopedRemote<T>(
   path = /^https?:/i.test(path)
     ? requestUrl.toString()
     : requestUrl.pathname + requestUrl.search + requestUrl.hash;
-  const account = getRemoteUserEmail();
+  if (isNativeRemoteSessionContext()) throw new Error('Switch to this verified device in the native app before connecting.');
+  const account = getRemoteUserEmail()?.trim().toLowerCase();
+  if (!account) throw new Error('Authenticated account is required for a scoped remote connection');
+  const assertAccount = () => {
+    if (getRemoteUserEmail()?.trim().toLowerCase() !== account) throw new Error('Remote request account changed');
+  };
   if (account !== sessionAccount) {
     sessions.clear();
     sessionAccount = account;
@@ -185,7 +200,7 @@ async function requestScopedRemote<T>(
       // The handshake is shared by all readers in this scope. Each reader waits
       // within its own budget below; a short reader must not cancel the connection
       // that another reader or foreground retry is still waiting for.
-      const session = await authenticate(scope, runtimeSessionId);
+      const session = await authenticate(scope, account, runtimeSessionId);
       if (diskId) void persistScopedConnectionCache(diskId, session);
       return session;
     })();
@@ -196,6 +211,7 @@ async function requestScopedRemote<T>(
     });
   }
   const session = await waitForSession(pending, options?.signal);
+  if (getRemoteUserEmail()?.trim().toLowerCase() !== account) throw new Error('Remote request account changed');
   const hasBody = method !== 'GET' && method !== 'HEAD';
   const payload = hasBody
     ? encryptRemoteSessionPayload(body ?? {}, session.aesKey, length =>
@@ -230,6 +246,7 @@ async function requestScopedRemote<T>(
     },
     payload,
   });
+  assertAccount();
   const response = await fetch(path, {
     method,
     ...remoteRequestPriority(path),
@@ -239,6 +256,7 @@ async function requestScopedRemote<T>(
     cache: options?.cache,
     ...(hasBody ? { body: JSON.stringify(payload) } : {}),
   });
+  assertAccount();
   if (response.ok && response.status !== 204 && !response.headers.get('content-type')?.includes('json') && !response.headers.get('content-type')?.includes('text/event-stream')) {
     throw new Error('Unencrypted remote response refused');
   }
@@ -259,16 +277,18 @@ async function requestScopedRemote<T>(
     if (sessions.get(key) === pending) sessions.delete(key);
     void deleteScopedConnectionCache(diskId);
   }
-  if (options?.rawResponse) {
-    return await decodeRemoteHttpResponse(response, {
-      requestNonce: nonce,
-      isEnvelope: isRemoteSessionEncryptedPayload,
-      decrypt: envelope => decryptRemoteSessionPayload(session.aesKey, envelope),
-    }) as T;
-  }
-  const result = await responsePayload(response, session.aesKey);
-  if (!isRemoteSessionEncryptedPayload(result)) throw new Error('Unauthenticated remote response refused');
-  return unwrapRemoteResponse<T>(decryptRemoteSessionPayload(session.aesKey, result), nonce, response.status);
+  const decoded = await decodeRemoteHttpResponse(response, {
+    requestNonce: nonce,
+    binaryRepresentation: options?.rawResponse ? 'body' : 'json',
+    isEnvelope: isRemoteSessionEncryptedPayload,
+    decrypt: envelope => { assertAccount(); return decryptRemoteSessionPayload(session.aesKey, envelope); },
+  });
+  assertAccount();
+  if (options?.rawResponse) return decoded as T;
+  const result = await decoded.json();
+  assertAccount();
+  if (!decoded.ok) throw Object.assign(new Error(result?.message || result?.error || `Request failed (${decoded.status})`), { status: decoded.status, body: result });
+  return result as T;
 
 }
 

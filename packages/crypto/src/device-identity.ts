@@ -1,5 +1,5 @@
 export type DeviceIdentityTranscript = {
-  protocol: 'aglit-bootstrap-v2'; deviceId: string; sessionId: string;
+  protocol: 'aglit-bootstrap-v2'; deviceId: string; authenticatedEmail: string; sessionId: string;
   sessionTokenHash: string; clientEncryptionPublicKey: string; clientSigningPublicKey: string;
   serverEncryptionPublicKey: string; issuedAt: number; expiresAt: number;
 };
@@ -7,7 +7,9 @@ export type DeviceIdentityProof = {
   version: 2; identityPublicKey: string; signature: string; transcript: DeviceIdentityTranscript;
 };
 export type ExpectedDeviceIdentity = {
-  deviceId: string; sessionId: string; sessionToken: string;
+  /** Local account/device trust namespace; never obtained from the remote proof. */
+  identityScope?: string;
+  deviceId: string; authenticatedEmail: string; sessionId: string; sessionToken: string;
   clientEncryptionPublicKey: string; clientSigningPublicKey: string; serverEncryptionPublicKey: string;
 };
 export type DeviceIdentityCrypto = {
@@ -16,7 +18,7 @@ export type DeviceIdentityCrypto = {
 };
 const bytes = (base64: string): Uint8Array => Uint8Array.from(atob(base64), c => c.charCodeAt(0));
 export const deviceIdentityProofData = (t: DeviceIdentityTranscript): string => JSON.stringify([
-  t.protocol, t.deviceId, t.sessionId, t.sessionTokenHash, t.clientEncryptionPublicKey,
+  t.protocol, t.deviceId, t.authenticatedEmail, t.sessionId, t.sessionTokenHash, t.clientEncryptionPublicKey,
   t.clientSigningPublicKey, t.serverEncryptionPublicKey, t.issuedAt, t.expiresAt,
 ]);
 const digest = async (value: Uint8Array, ops: DeviceIdentityCrypto): Promise<string> => ops.sha256
@@ -40,6 +42,8 @@ export async function verifyDeviceIdentityProof(
       t.issuedAt > now + 30_000 || t.expiresAt < now || t.expiresAt <= t.issuedAt ||
       t.expiresAt - t.issuedAt > 300_000 ||
       !expected.deviceId || !expected.sessionId || !expected.sessionToken ||
+      !expected.authenticatedEmail || expected.authenticatedEmail !== expected.authenticatedEmail.trim().toLowerCase() ||
+      t.authenticatedEmail !== expected.authenticatedEmail ||
       !expected.clientEncryptionPublicKey || !expected.clientSigningPublicKey ||
       t.deviceId !== expected.deviceId || t.sessionId !== expected.sessionId ||
       t.clientEncryptionPublicKey !== expected.clientEncryptionPublicKey ||

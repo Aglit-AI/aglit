@@ -54,7 +54,7 @@ type StoredSession = RemoteClientSession & {
   encryptionKeyAlgorithm?: EncryptionKeyAlgorithm | null;
   /**
    * Server-side private key material, base64 PKCS8. The source of truth for remote E2E keys is
-   * the deviceKeys map persisted to the shared store. Primitives are centralized in
+   * this immutable session record persisted to the shared store. Primitives are centralized in
    * @aglit-ai/crypto and re-exported for client management via public-api-client.
    */
   encryptionServerPrivateKey?: string | null;
@@ -193,6 +193,7 @@ export interface EncryptedPayloadEnvelope {
 }
 
 interface EncryptionKeyCacheEntry {
+  identity: string;
   key: Buffer;
   expiresAt: number;
 }
@@ -213,7 +214,7 @@ export class RemoteSessionService {
   private requestReplayGuard: RemoteRequestReplayGuard | null = null;
   private nonceCleanupTimer: ReturnType<typeof setInterval> | null = null;
   private encryptionKeyCache = new Map<string, EncryptionKeyCacheEntry>();
-  /** Device-based E2E key material (primary; keyed by deviceFingerprint, loaded from shared FS). */
+  /** Legacy persisted device index; never used to select a session encryption key. */
   private deviceKeys = new Map<string, DeviceEncryptionMaterial>();
 
   private rotateStoredSessionToken(session: StoredSession, nowIso = this.now()): string {
@@ -306,7 +307,7 @@ export class RemoteSessionService {
       if (!sameDeviceFingerprint && !sameSigningIdentity) {
         continue;
       }
-      if (sameDeviceFingerprint) {
+      if (sameDeviceFingerprint && sameSigningIdentity && sameEncryptionIdentity) {
         if (!session.encryptionServerPublicKey || !session.encryptionServerPrivateKey) {
           // corrupt case - still allow fresh mint below by continuing (will hit new-session path or we force here)
           console.warn(
@@ -328,48 +329,11 @@ export class RemoteSessionService {
           continue;
         }
 
-        const oldClientPubFp = this.fingerprintValueForLog(session.encryptionPublicKey || '');
-        const shouldReuseServerKeys = sameEncryptionIdentity;
-        const serverEncryptionKeys = shouldReuseServerKeys
-          ? {
-              publicKey: session.encryptionServerPublicKey,
-              privateKey: session.encryptionServerPrivateKey,
-            }
-          : this.generateServerEncryptionKeyPair(
-              (context.encryptionKeyAlgorithm ||
-                session.encryptionKeyAlgorithm ||
-                'ECDH-P256') as 'ECDH-P256'
-            );
-        session.encryptionPublicKey = context.encryptionPublicKey;
-        session.encryptionServerPublicKey = serverEncryptionKeys.publicKey;
-        session.encryptionServerPrivateKey = serverEncryptionKeys.privateKey;
-        session.encryptionKeyAlgorithm =
-          context.encryptionKeyAlgorithm || session.encryptionKeyAlgorithm;
-
-        // Update device-based material (source of truth).
-        const devFp = session.deviceFingerprint || context.deviceFingerprint;
-        const mat: DeviceEncryptionMaterial = {
-          deviceFingerprint: devFp,
-          encryptionPublicKey: context.encryptionPublicKey,
-          encryptionServerPublicKey: serverEncryptionKeys.publicKey,
-          encryptionServerPrivateKey: serverEncryptionKeys.privateKey,
-          encryptionKeyAlgorithm: (context.encryptionKeyAlgorithm ||
-            session.encryptionKeyAlgorithm ||
-            'ECDH-P256') as EncryptionKeyAlgorithm,
-          updatedAt: nowIso,
+        const devFp = session.deviceFingerprint;
+        const serverEncryptionKeys = {
+          publicKey: session.encryptionServerPublicKey,
+          privateKey: session.encryptionServerPrivateKey,
         };
-        this.deviceKeys.set(devFp, mat);
-        if (!shouldReuseServerKeys) {
-          // Clear prior derived keys only when the device E2E material actually changes.
-          this.clearEncryptionKeyForDevice(devFp);
-          this.clearEncryptionKeyForSession(session.sessionId);
-        }
-
-        if (validatedSigningKey && session.signingPublicKey !== validatedSigningKey) {
-          session.signingPublicKey = validatedSigningKey;
-          session.signingKeyAlgorithm = validatedKeyAlgorithm;
-        }
-
         const reusedToken = this.rotateStoredSessionToken(session, nowIso);
         session.lastAccessedAt = nowIso;
         session.expiresAt = this.calculateSessionExpiry();
@@ -382,9 +346,9 @@ export class RemoteSessionService {
             userEmail: normalizedEmail,
             sessionId: session.sessionId,
             deviceFingerprint: devFp,
-            oldClientPub: oldClientPubFp,
+            oldClientPub: incomingEncryptionKeyFingerprint,
             newClientPub: incomingEncryptionKeyFingerprint,
-            reusedServerKeys: shouldReuseServerKeys,
+            reusedServerKeys: true,
             serverEncryptionKeyFingerprint: this.fingerprintValueForLog(
               serverEncryptionKeys.publicKey
             ),
@@ -399,7 +363,7 @@ export class RemoteSessionService {
           serverEncryptionPublicKey: serverEncryptionKeys.publicKey,
         };
       }
-      // Only revoke if same device but we decided not to reuse (shouldn't reach here now)
+      // Never rebind a token/signing identity to new ECDH material. New keys require a new session.
       console.warn('[RemoteSessionService] Revoking prior active session for changed auth keys', {
         userEmail: normalizedEmail,
         sessionId: session.sessionId,
@@ -1273,7 +1237,7 @@ export class RemoteSessionService {
     }
     const issuedAt = Date.now();
     return signRemoteDeviceBootstrap(this.storageManager.userDataPath, {
-      protocol: 'aglit-bootstrap-v2', deviceId, sessionId, sessionTokenHash: this.hash(sessionToken),
+      protocol: 'aglit-bootstrap-v2', deviceId, authenticatedEmail: this.normalizeEmail(session.userEmail), sessionId, sessionTokenHash: this.hash(sessionToken),
       clientEncryptionPublicKey: session.encryptionPublicKey,
       clientSigningPublicKey: session.signingPublicKey,
       serverEncryptionPublicKey: session.encryptionServerPublicKey,
@@ -1321,119 +1285,39 @@ export class RemoteSessionService {
     return !!session?.signingPublicKey;
   }
 
-  /**
-   * Retrieve (or derive) the symmetric encryption key for a session.
-   * Primary lookup is now DEVICE-BASED (via session's deviceFingerprint -> deviceKeys map).
-   * This removes the tight coupling of key material to a transient sessionId.
-   * Device keys are loaded from the shared FS store (security/remoteAccess) so all
-   * supervisor generations see the same per-device ECDH material.
-   */
+  /** Session IDs bind immutable signing and ECDH identities, including across supervisor generations. */
   async getEncryptionContext(
     sessionId: string
-  ): Promise<{ key: Buffer; algorithm: EncryptionKeyAlgorithm }> {
+  ): Promise<{ key: Buffer; algorithm: EncryptionKeyAlgorithm; peerSigningFingerprint: string }> {
     await this.ensureInitialized();
     let session = this.sessions.get(sessionId);
-    if (
-      !session ||
-      session.status !== 'active' ||
-      !session.encryptionPublicKey ||
-      !session.encryptionServerPrivateKey
-    ) {
+    if (!session || session.status !== 'active' || !session.encryptionPublicKey || !session.encryptionServerPrivateKey) {
       await this.refreshSessionsFromStorage();
       session = this.sessions.get(sessionId);
     }
-    if (!session || session.status !== 'active') {
-      throw new Error('Session is missing or inactive for E2E');
+    if (!session || session.status !== 'active' || !session.encryptionPublicKey ||
+        !session.encryptionServerPublicKey || !session.encryptionServerPrivateKey || !session.signingPublicKey) {
+      throw new Error('Session is missing authenticated E2E key material');
     }
-
-    const fp = session.deviceFingerprint;
-    let dev = this.deviceKeys.get(fp);
-    if (!dev || !dev.encryptionServerPrivateKey || !dev.encryptionPublicKey) {
-      // Pull device keys from the shared store (written by the gen that did the bootstrap ECDH).
-      // This is the key fix for cross-gen / post-deploy "e2e_decrypt_failed" and ghash on 2nd request.
-      await this.refreshDeviceKeysFromStorage();
-      dev = this.deviceKeys.get(fp);
+    const algorithm = session.encryptionKeyAlgorithm ?? 'ECDH-P256';
+    const peerSigningFingerprint = createHash('sha256').update(Buffer.from(session.signingPublicKey, 'base64')).digest('hex');
+    const identity = this.hash(JSON.stringify([session.encryptionPublicKey,
+      session.encryptionServerPublicKey, session.encryptionServerPrivateKey, peerSigningFingerprint, algorithm]));
+    const cached = this.encryptionKeyCache.get(sessionId);
+    if (cached && cached.identity === identity && cached.expiresAt > Date.now()) {
+      return { key: cached.key, algorithm, peerSigningFingerprint };
     }
-
-    // Migration fallback: if we have keys on the (persisted) session record but not yet in deviceKeys,
-    // seed the device entry from it so future lookups are device-based.
-    if (
-      (!dev ||
-        !dev.encryptionPublicKey ||
-        !dev.encryptionServerPrivateKey ||
-        !dev.encryptionServerPublicKey) &&
-      session.encryptionPublicKey &&
-      session.encryptionServerPrivateKey
-    ) {
-      dev = {
-        deviceFingerprint: fp,
-        encryptionPublicKey: dev?.encryptionPublicKey || session.encryptionPublicKey,
-        encryptionServerPublicKey:
-          dev?.encryptionServerPublicKey || session.encryptionServerPublicKey || '',
-        encryptionServerPrivateKey:
-          dev?.encryptionServerPrivateKey || session.encryptionServerPrivateKey,
-        encryptionKeyAlgorithm: (session.encryptionKeyAlgorithm ||
-          dev?.encryptionKeyAlgorithm ||
-          'ECDH-P256') as EncryptionKeyAlgorithm,
-        updatedAt: session.lastAccessedAt || this.now(),
-      };
-      this.deviceKeys.set(fp, dev);
-      this.markDirty();
-      // persist will happen on next mark
-    }
-
-    if (!dev || !dev.encryptionPublicKey || !dev.encryptionServerPrivateKey) {
-      throw new Error('Device encryption keys not found for remote session (device based)');
-    }
-
-    // Cache primarily by deviceFingerprint (device-based, not sessionId).
-    const cacheKey = fp;
-    const now = Date.now();
-    const cached = this.encryptionKeyCache.get(cacheKey) || this.encryptionKeyCache.get(sessionId);
-    if (cached && cached.expiresAt > now) {
-      console.log(
-        '[RemoteSessionService] Using cached encryption key for device (device-based E2E)',
-        {
-          sessionId,
-          deviceFingerprint: fp,
-          keyFingerprint: this.fingerprintBufferForLog(cached.key),
-          clientEncryptionKeyFingerprint: this.fingerprintValueForLog(dev.encryptionPublicKey),
-          serverEncryptionKeyFingerprint: this.fingerprintValueForLog(
-            dev.encryptionServerPublicKey
-          ),
-        }
-      );
-      return {
-        key: cached.key,
-        algorithm: dev.encryptionKeyAlgorithm ?? 'ECDH-P256',
-      };
-    }
-
-    const derivedKey = this.deriveFromDeviceMaterial(dev);
-
-    // Log for E2E debugging (device-based keys, primitives centralized in @aglit-ai/crypto)
-    console.log('[RemoteSessionService] Derived encryption key for device', {
-      sessionId,
-      deviceFingerprint: fp,
-      keyFingerprint: this.fingerprintBufferForLog(derivedKey),
-      clientEncryptionKeyFingerprint: this.fingerprintValueForLog(dev.encryptionPublicKey),
-      serverEncryptionKeyFingerprint: this.fingerprintValueForLog(dev.encryptionServerPublicKey),
+    // A mutable device-fingerprint lookup could replace this session's key while its token remained valid.
+    const key = this.deriveFromDeviceMaterial({
+      deviceFingerprint: session.deviceFingerprint,
+      encryptionPublicKey: session.encryptionPublicKey,
+      encryptionServerPublicKey: session.encryptionServerPublicKey,
+      encryptionServerPrivateKey: session.encryptionServerPrivateKey,
+      encryptionKeyAlgorithm: algorithm,
+      updatedAt: session.lastAccessedAt,
     });
-
-    this.encryptionKeyCache.set(cacheKey, {
-      key: derivedKey,
-      expiresAt: now + ENCRYPTION_KEY_CACHE_TTL_MS,
-    });
-    // compat entry by sessionId too
-    this.encryptionKeyCache.set(sessionId, {
-      key: derivedKey,
-      expiresAt: now + ENCRYPTION_KEY_CACHE_TTL_MS,
-    });
-
-    return {
-      key: derivedKey,
-      algorithm: dev.encryptionKeyAlgorithm ?? 'ECDH-P256',
-    };
+    this.encryptionKeyCache.set(sessionId, { key, identity, expiresAt: Date.now() + ENCRYPTION_KEY_CACHE_TTL_MS });
+    return { key, algorithm, peerSigningFingerprint };
   }
 
   /**
@@ -1791,22 +1675,6 @@ export class RemoteSessionService {
       this.applyDeviceKeysSnapshot(snapshot.deviceKeys);
     } catch {
       // best effort; never throw from a hot crypto path
-    }
-  }
-
-  /**
-   * Merge device encryption keys (the device-based source of truth) from the shared
-   * on-disk store. Called on crypto miss so a key bootstrap/repair done by one gen
-   * (writing deviceKeys under the fingerprint) is immediately usable by another gen
-   * that may receive the follow-up encrypted request after a deploy promote.
-   */
-  private async refreshDeviceKeysFromStorage(): Promise<void> {
-    try {
-      const persisted = await this.storageManager.get<PersistedState>(STORAGE_DB, STORAGE_KEY);
-      const snapshot = this.coercePersistedState(persisted);
-      this.applyDeviceKeysSnapshot(snapshot.deviceKeys);
-    } catch {
-      // best effort
     }
   }
 
@@ -2316,10 +2184,6 @@ export class RemoteSessionService {
       return null;
     }
     return createHash('sha256').update(normalized).digest('hex').slice(0, 12);
-  }
-
-  private fingerprintBufferForLog(value: Buffer): string {
-    return createHash('sha256').update(value).digest('hex').slice(0, 12);
   }
 
   private now(): string {

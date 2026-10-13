@@ -1,3 +1,4 @@
+import { isNativeCryptoContext, requireBrowserKeyGeneration } from './browser-native-context';
 import { remoteRequestProofData, REMOTE_REQUEST_PROOF_VERSION, type RemoteRequestProofContext } from './request-proof';
 export { remoteRequestProofData, type RemoteRequestProofContext } from './request-proof';
 /**
@@ -49,10 +50,7 @@ const getConfiguredRemoteSessionClientId = (): string | null => {
 const isConfiguredRemoteUserChat = (): boolean => runtimeContext.isRemoteUserChat?.() === true;
 
 const normalizeStorageKeyPart = (value: string): string =>
-  value
-    .trim()
-    .replace(/[^a-zA-Z0-9._:-]/g, '_')
-    .slice(0, 160);
+  value.trim() ? `scope-v2:${encodeURIComponent(value.trim())}` : '';
 
 const getSigningStorageKey = (): string => {
   const configured = runtimeContext.getStorageKey?.();
@@ -391,6 +389,7 @@ export async function generateKeyPair(
   privateKeyBase64?: string;
   algorithm: SigningKeyAlgorithm;
 }> {
+  requireBrowserKeyGeneration();
   const candidates: SigningKeyAlgorithm[] = preferredAlgorithm
     ? [preferredAlgorithm]
     : ['Ed25519', 'RSA-SHA256'];
@@ -705,7 +704,12 @@ export async function getSigningKeyInfo(): Promise<{
   algorithm: SigningKeyAlgorithm;
 } | null> {
   const native = typeof window !== 'undefined' && (window as any).__AGLIT_RESTORED_SIGNING_KEYS__;
-  if (native?.publicKeyBase64 && resolveMobileSigner()) return { publicKeyBase64: native.publicKeyBase64, algorithm: native.algorithm ?? 'Ed25519', createdAt: new Date().toISOString() };
+  if (isNativeCryptoContext()) {
+    if (!native?.publicKeyBase64 || !resolveMobileSigner() || !['Ed25519', 'RSA-SHA256'].includes(native.algorithm)) {
+      throw Object.assign(new Error('Native signing public identity is unavailable'), { code: 'no_encryption_key' });
+    }
+    return { publicKeyBase64: native.publicKeyBase64, algorithm: native.algorithm, createdAt: new Date().toISOString() };
+  }
   try {
     const db = await openDatabase();
 
