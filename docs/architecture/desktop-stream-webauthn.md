@@ -8,7 +8,7 @@ opening the browser's authenticator prompt. Private keys remain with the authent
 ## Supported configuration
 
 - Remote desktop: Chrome 136+ on macOS, Windows or Linux, with the dedicated
-  `resources/webauthn-proxy` extension and its native messaging host installed.
+  `Resources/chrome-extension` extension and its native messaging host installed.
 - Viewer: HTTPS in Chrome 136+ with the exact viewer origin allowed by
   `WebAuthenticationRemoteDesktopAllowedOrigins`. This platform policy applies to
   affiliated users and does not accept wildcards. Android Chrome is included in
@@ -77,8 +77,10 @@ cancel pending work. Reconnection requires opting in again.
 ## Setup and acceptance
 
 Follow the dedicated [extension setup](../../packages/chrome-extension/README.md).
-The extension and installer are bundled as `webauthn-proxy` desktop resources;
-installation and browser policy changes are explicit administrator operations.
+The extension and installer are bundled as `chrome-extension` desktop resources.
+Promoted managed-runtime startup provisions the native host and updates the
+existing managed unpacked extension; first-time installation and viewer browser
+policy still need verified setup.
 No extension, authenticator, policy, production release or live device is changed
 merely by building this feature.
 

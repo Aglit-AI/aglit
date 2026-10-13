@@ -82,6 +82,15 @@ Use physical authorized phones; no simulators. A responsive web screenshot is
 not native-mobile acceptance. Keep unsupported platforms explicit until their
 credential path and installation are verified.
 
+Loading the remote website in an extra mobile WebView and injecting the forwarded
+request does not establish access to its passkeys. WebKit explicitly restricts
+WKWebView passkeys to entitled browsers or matching associated domains, including
+its capability probes; see [WebKit's resolved capability bug](https://bugs.webkit.org/show_bug.cgi?id=250912).
+Android's supported app-WebView integration also requires digital asset linking
+with an owned website; see [Android's WebView prerequisites](https://developer.android.com/identity/sign-in/credential-manager-webview).
+Do not use an extra WebView as a substitute for the privileged caller approval or
+claim that a browser API probe proves arbitrary-site credential support.
+
 ## Release evidence
 
 The earlier Store path was an unnecessary detour for managed VM upgrades. The
@@ -96,3 +105,13 @@ A failed extraction of the superseded candidate was removed only after its proce
 and lock were absent. The source extractor now applies the checked-in task profile
 exclusions before materializing proof/media and generated output. The healthy
 serving Agle generation has not yet been promoted to this branch.
+
+The frozen runtime candidate at `934e4a6afa4459ef362b9848d3ef338bfd9617bb`
+passed packaged storage/native launch checks and strict Developer ID verification.
+Its fingerprint is `dbe0be4cfaac1a14e40c2952bc97ca5847e2058cc9d65632732ac34d1bea3ec9`.
+Mac activation now consumes a verified shared release ZIP; the retired source/delta
+activation command rejected this candidate without changing the serving app.
+Apple notarization upload was explicitly approved after automatic approval review
+rejected the initial upload. Archive preparation and Console publication are queued
+behind a verified live guest packaging lease. A signed prepared app and a queued
+release are not production delivery or ChatGPT hardware-key acceptance.
