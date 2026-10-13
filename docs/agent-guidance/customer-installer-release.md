@@ -1,5 +1,15 @@
 # Shared customer installers and managed VM rollout
 
+### Local native first-launch failure — October 12, 2026
+
+The actual source-692 DMG was opened in Finder and its app copied to /Applications/Aglit AI.app on the explicitly authorized current Mac. The installed bundle ai.aglit.desktop / 5.0.84 passed deep strict signature verification and Gatekeeper Notarized Developer ID admission. Normal native launch then rendered **Aglit couldn't finish loading** before sign-in. Earlier HTTP/asset startup checks did not establish rendered-page acceptance; source-692 must not be published as ready.
+
+Source diagnosis identified the updater hook: App mounts useAutoUpdater, whose effect interpreted any electronAPI as a full updater capability and dereferenced the customer preload's deliberately absent updater.onUpdateChecking. Reviewed fix f37e95799 admits the actual ten-method updater contract before commands/listeners, with no broader customer preload permissions. This correction requires a new signed package and a clean native first-launch retry. Existing-login error text was also corrected to recognize the supported CLI Keychain import while keeping custom/Desktop stores explicitly unsupported.
+
+The failed validation instance was quit and readback found no remaining app/helper processes. Its task-created, never-signed-in customer profile was moved to the private validation directory only after an open-file check, leaving the normal profile path absent for retry. No provider login was imported or VM created. Source526e06dba UI/Electron/build-info compilation passed with clean builder source; it predates the updater correction.
+
+The native Apple capacity API reported 29,076,234,240 immediately available bytes and 174,325,152,689 bytes available for important usage. Finder's larger value therefore must not be described as immediate free space. Current restore preflight uses immediate free space; the user is freeing space for the full run.
+
 ### Fresh setup recovery changes — October 12, 2026
 
 The review branch now refreshes owner-checked native VM state after failed steps, exposes a no-input Open VM setup action for the exact completed restore receipt, and rejects configuration saves while the guest runtime is active. Save and activation are serialized. The native restore path now bounds the declared IPSW size to 32 GiB, verifies the completed byte count, and checks space before streaming: two restore-image copies plus an explicit 64 GiB VM/workspace reserve. A native warning explains insufficient space. This is conservative installer policy, not a claim about Apple's minimum requirements. These source changes require new UI/Electron compilation and device acceptance; they are not included in fixed artifact 692e2777a.
@@ -29,7 +39,7 @@ Further bounded probes on original Miki's tahoe-base guest used fresh private HO
 
 ## Current customer acceptance status — October 12, 2026
 
-The current fixed app candidate is **692e2777a5044f4396c4ba4f5f10cb6d134e1ec0 / 5.0.84**. Later review-branch commits include documentation and reviewed master integration; they are not the archive source. Claude uses the guest Claude Code CLI harness by explicit user decision; other configured providers use guest Codex. Historical 5.0.83 managed acceptance below does not prove this newer customer/OAuth flow.
+The last signed app artifact is **692e2777a5044f4396c4ba4f5f10cb6d134e1ec0 / 5.0.84**. It fails actual fresh native UI startup, as recorded above, and requires replacement before acceptance. Later review-branch commits are not the archive source. Claude uses the guest Claude Code CLI harness by explicit user decision; other configured providers use guest Codex. Historical 5.0.83 managed acceptance below does not prove this newer customer/OAuth flow.
 
 | Requirement | Current evidence | Status |
 | --- | --- | --- |
