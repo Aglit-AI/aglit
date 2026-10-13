@@ -13,8 +13,8 @@ Every supplied device/workspace scope must be approved. Workspace lists include
 only approved devices assigned to that workspace; managed team policy overrides
 stale ownership records. Session/challenge hints and default selection are
 resolved at the boundary, and auth/bootstrap/retries consume its selected record
-without reopening global or deterministic selection. Unscoped authenticated auth
-responses may return an empty device list without exposing stale managed entries.
+without reopening global or deterministic selection. An auth request without an approved online device fails without exposing stale
+managed entries.
 
 Human authentication uses the common account verifier and bearer extractor.
 Ambient session mutations require CSRF, and cookie WebSockets require the supported
@@ -32,6 +32,16 @@ device tunnel aliases remain transport addresses after authorization.
 The focused `security-remote-scope.test.ts` matrix exercises both workers,
 pre-dispatch denial, actual shell/auth metadata, credential provenance, CSRF,
 WebSocket Origin, signed publisher conflicts, and Pipeline session handoff.
+
+`viewerAuthorized` describes account permission to reach the selected device.
+`authenticated` describes the runtime session, and only a complete runtime
+session/key response may set it true. Full GET/HEAD auth requests reach the approved
+tunnel; gateway metadata and unreachable-device fallbacks never fabricate runtime
+authentication. Runtime challenge flags and `deviceIdentityProof` remain intact. A device that
+does not require 2FA returns `requiresKeyEnrollment: true` until a real client-key
+POST completes; it never reports account permission as runtime authentication.
+Client key enrollment and signed identity verification must complete before the
+client marks cached encryption material ready.
 
 ## Opening existing chat links
 

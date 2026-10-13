@@ -3101,7 +3101,9 @@ const buildAuthorizedWorkspaceBootstrapAuthFallback = (
 ) => {
   const fallback = buildWorkspaceBootstrapAuthFallback(params);
   const principal = getAuthorizedRemoteContext(c).principal;
-  return principal.kind === 'human' ? { ...fallback, authenticated: true, requiresEmail: false, authenticatedEmail: principal.user.email } : fallback;
+  // Viewer approval authorizes the tunnel; only the runtime authenticates its E2EE session.
+  return { ...fallback, authenticated: false, viewerAuthorized: principal.kind === 'human',
+    ...(principal.kind === 'human' ? { requiresEmail: false, authenticatedEmail: principal.user.email } : {}) };
 };
 const createScopedServiceMiddleware = createRemoteRequestMiddleware;
 
@@ -5011,52 +5013,23 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         remoteAccessAllowedEmailPatterns:
           publishedWorkspaceAccess?.remoteAccessAllowedEmailPatterns,
       });
-      const isReadOnlyAuthProbe = c.req.raw.method === 'GET' || c.req.raw.method === 'HEAD';
       const recoveryMetadata = await buildPublicTunnelRecoveryMetadata();
-      if (!isReadOnlyAuthProbe) {
-        const fallbackStatus = fallbackAuth.authenticated ? 200 : 401;
-        return attachFallbackHeaders(
-          c.json(
-            stripLoginMetadataButKeepRecovery(
-              {
-                authenticated: false,
-                accountAuthenticated: fallbackAuth.authenticated,
-                requiresApiKey: fallbackAuth.requiresApiKey,
-                requiresEmail: false,
-                authMode: fallbackAuth.authMode,
-                ...(fallbackAuth.authenticatedEmail
-                  ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
-                  : {}),
-                ...(publishedWorkspaceAccess ? { aglitAccess: publishedWorkspaceAccess } : {}),
-                tunnelState: 'starting',
-                retryable: true,
-                fallback: 'workspace_bootstrap',
-                tunnelStatus: status,
-              },
-              recoveryMetadata
-            ),
-            fallbackStatus
-          )
-        );
-      }
       const fallbackPayload = stripLoginMetadataButKeepRecovery(
         {
-          authenticated: fallbackAuth.authenticated,
+          authenticated: false,
+          viewerAuthorized: fallbackAuth.viewerAuthorized,
           requiresApiKey: fallbackAuth.requiresApiKey,
           requiresEmail: fallbackAuth.requiresEmail,
           authMode: fallbackAuth.authMode,
-          ...(fallbackAuth.requiresEmail
-            ? { allowedEmailPatterns: fallbackAuth.allowedEmailPatterns }
-            : {}),
           ...(fallbackAuth.authenticatedEmail
             ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
             : {}),
           ...(publishedWorkspaceAccess ? { aglitAccess: publishedWorkspaceAccess } : {}),
-          tunnelState: 'starting',
+          tunnelState: 'offline',
         },
         recoveryMetadata
       );
-      return attachFallbackHeaders(c.json(fallbackPayload, fallbackAuth.authenticated ? 200 : 401));
+      return attachFallbackHeaders(c.json(fallbackPayload, 502));
     }
 
     return null;
@@ -5148,7 +5121,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         );
       }
 
-      const authorizedPayload = isRecord(parsed) ? { ...parsed, deviceId: context.deviceId, deviceName: context.selectedDevice?.deviceName,
+      const authorizedPayload = isRecord(parsed) ? { ...parsed, viewerAuthorized: context.principal.kind === 'human', deviceId: context.deviceId, deviceName: context.selectedDevice?.deviceName,
         availableDevices: buildPublicRemoteBootstrapPayload({ requestedDeviceId: context.deviceId, selectedDevice: context.selectedDevice, devices: [...context.visibleDevices], authModeHint: 'email' }).availableDevices } : parsed;
       let enriched = isRecord(authorizedPayload)
         ? attachAvailableDevicesToAuthPayload(
@@ -5163,13 +5136,24 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           : undefined;
       if (
         isAuthRequest &&
-        c.req.raw.method.toUpperCase() !== 'GET' &&
-        c.req.raw.method.toUpperCase() !== 'HEAD' &&
         response.ok &&
         isRecord(enriched) &&
         parsedAuthenticated === true &&
-        !hasRuntimeAuthBootstrapMaterial(enriched)
+        !hasRuntimeAuthBootstrapMaterial(enriched,
+          c.req.raw.method === 'GET' || c.req.raw.method === 'HEAD'
+            ? { sessionToken: context.inputs.credentials.remoteSessionToken, authenticatedEmail: authenticatedUser?.email }
+            : undefined)
       ) {
+        const readOnlyAuthProbe = c.req.raw.method === 'GET' || c.req.raw.method === 'HEAD';
+        const metadataOnlyRuntimeResponse = !trimOptionalString(enriched.sessionToken) &&
+          !trimOptionalString(enriched.remoteSessionId) && !trimOptionalString(enriched.sessionId) &&
+          !trimOptionalString(enriched.serverEncryptionPublicKey);
+        if (readOnlyAuthProbe && metadataOnlyRuntimeResponse && enriched.requiresTwoFactor !== true) {
+          // Older runtimes reported account approval as auth success. Recover
+          // by enrolling client keys; never mark the encrypted session ready.
+          return c.json({ ...enriched, authenticated: false, viewerAuthorized: true,
+            requiresKeyEnrollment: true, requiresTwoFactor: false, reason: 'key_enrollment_required' }, 200);
+        }
         console.warn(
           '[RemoteChatProxy] /auth returned authenticated response without runtime bootstrap material',
           {
@@ -5215,12 +5199,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         response.status === 401 ||
         parsedAuthenticated === false ||
         (!parsedAuthenticated && !userId);
-      const isPendingRuntimeTwoFactorChallenge = Boolean(
-        isRecord(parsed) &&
-        parsed.authenticated === false &&
-        parsed.requiresTwoFactor === true &&
-        isRecord(parsed.challenge)
-      );
       let scopedPublishedWorkspaceAccess: Record<string, unknown> | null = null;
       if (isRecord(enriched) && hasScopedAccessContext) {
         scopedPublishedWorkspaceAccess = await loadPublishedWorkspaceAccessPayload();
@@ -5248,31 +5226,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             ),
           };
         }
-      }
-      if (isRecord(enriched) && hasScopedAccessContext && shouldStripLoginMetadata) {
-        const fallbackAuth = buildAuthorizedWorkspaceBootstrapAuthFallback(c, {
-          hasRemoteSession,
-          signedInEmail: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
-          remoteAccessAllowedEmailPatterns:
-            scopedPublishedWorkspaceAccess?.remoteAccessAllowedEmailPatterns,
-        });
-        enriched = {
-          ...enriched,
-          // A signed-in public account and a verified remote runtime session are
-          // distinct boundaries. Preserve a device-issued 2FA challenge instead of
-          // rewriting it into an email-login response merely because the runtime has
-          // not authenticated yet.
-          authenticated: isPendingRuntimeTwoFactorChallenge ? false : fallbackAuth.authenticated,
-          requiresApiKey: fallbackAuth.requiresApiKey,
-          requiresEmail: isPendingRuntimeTwoFactorChallenge ? false : fallbackAuth.requiresEmail,
-          authMode: fallbackAuth.authMode,
-          ...(!isPendingRuntimeTwoFactorChallenge && fallbackAuth.requiresEmail
-            ? { allowedEmailPatterns: fallbackAuth.allowedEmailPatterns }
-            : {}),
-          ...(fallbackAuth.authenticatedEmail
-            ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
-            : {}),
-        };
       }
       if (isRecord(enriched) && shouldStripLoginMetadata) {
         enriched = stripLoginDeviceMetadata(enriched);
@@ -5433,7 +5386,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       extra: Record<string, unknown> = {}
     ): Response => {
       const payload: Record<string, unknown> = {
-        authenticated: fallbackAuth.authenticated,
+        authenticated: false,
+        viewerAuthorized: fallbackAuth.viewerAuthorized,
         requiresApiKey: fallbackAuth.requiresApiKey,
         requiresEmail: fallbackAuth.requiresEmail,
         authMode: fallbackAuth.authMode,
@@ -5489,44 +5443,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       });
     }
 
-    const buildAuthenticatedScopedAuthPreflight = (
-      authorizedDevices: DeviceRegistration[]
-    ): Response => {
-      const orderedBootstrapDevices = orderDevicesByHealthAndRecency(
-        availableWorkspaceDevices?.length ? availableWorkspaceDevices : authorizedDevices
-      );
-      let authPayload: Record<string, unknown> = {
-        ...buildPublicRemoteBootstrapPayload({
-          requestedDeviceId,
-          selectedDevice:
-            (requestedDeviceId
-              ? orderedBootstrapDevices.find(device =>
-                  remoteDeviceIdsMatch(device.deviceId, requestedDeviceId)
-                )
-              : undefined) ?? selectPrimaryDevice(orderedBootstrapDevices),
-          devices: orderedBootstrapDevices,
-          authModeHint: 'email',
-        }),
-        authenticated: true,
-        requiresApiKey: false,
-        requiresEmail: false,
-        authMode: 'email',
-        authenticatedEmail: fallbackAuth.authenticatedEmail,
-      };
-      if (publishedWorkspaceAccessPayload) {
-        authPayload = {
-          ...authPayload,
-          aglitAccess: mergeWorkspaceAccessPayload(null, publishedWorkspaceAccessPayload),
-        };
-      }
-      const headers = new Headers();
-      headers.set('content-type', 'application/json; charset=UTF-8');
-      return new Response(JSON.stringify(authPayload), {
-        status: 200,
-        headers,
-      });
-    };
-
     if (requestedCode && requestedEmail) {
       const clientIp =
         c.req.header('cf-connecting-ip')?.trim() ||
@@ -5566,37 +5482,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
     }
 
-    if (scopedEmailCodeVerified && requestedEmail && !requestedDeviceId) {
-      const orderedBootstrapDevices = orderDevicesByHealthAndRecency(
-        availableWorkspaceDevices?.length ? availableWorkspaceDevices : []
-      );
-      let successPayload: Record<string, unknown> = {
-        ...buildPublicRemoteBootstrapPayload({
-          requestedDeviceId,
-          selectedDevice: selectPrimaryDevice(orderedBootstrapDevices),
-          devices: orderedBootstrapDevices,
-          authModeHint: 'email',
-        }),
-        authenticated: true,
-        requiresApiKey: false,
-        requiresEmail: false,
-        authMode: 'email',
-        authenticatedEmail: requestedEmail,
-      };
-      if (publishedWorkspaceAccessPayload) {
-        successPayload = {
-          ...successPayload,
-          aglitAccess: mergeWorkspaceAccessPayload(null, publishedWorkspaceAccessPayload),
-        };
-      }
-      const headers = new Headers();
-      headers.set('content-type', 'application/json; charset=UTF-8');
-      return new Response(JSON.stringify(successPayload), {
-        status: 201,
-        headers,
-      });
-    }
-
     const authRouteResolution = hasScopedAccessContext
       ? await resolveAnonymousWorkspaceTunnelRegistration(
           c,
@@ -5612,109 +5497,17 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           )
         : null;
     const tunnelInfo = authRouteResolution?.tunnelInfo ?? null;
-    if (!tunnelInfo) {
-      if (isAuthRequest && c.req.raw.method !== 'GET' && c.req.raw.method !== 'HEAD') {
-        return buildScopedAuthFallbackResponse(502, {
-          authenticated: false,
-          error: 'tunnel_unreachable',
-          message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
-          hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
-          retryable: true,
-        });
-      }
-      return buildScopedAuthFallbackResponse(fallbackAuth.authenticated ? 200 : 401, {
+    if (!tunnelInfo || getEnabledDevices(tunnelInfo).length === 0) {
+      return buildScopedAuthFallbackResponse(502, {
+        authenticated: false,
+        error: 'tunnel_unreachable',
+        message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
+        hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
         tunnelState: 'offline',
         retryable: true,
       });
     }
-
     const enabledDevices = getEnabledDevices(tunnelInfo);
-    if (enabledDevices.length === 0) {
-      if (isAuthRequest && c.req.raw.method !== 'GET' && c.req.raw.method !== 'HEAD') {
-        return buildScopedAuthFallbackResponse(502, {
-          authenticated: false,
-          error: 'tunnel_unreachable',
-          message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
-          hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
-          retryable: true,
-        });
-      }
-      return buildScopedAuthFallbackResponse(fallbackAuth.authenticated ? 200 : 401, {
-        tunnelState: 'offline',
-        retryable: true,
-      });
-    }
-
-    if (
-      hasScopedAccessContext &&
-      isAuthRequest &&
-      !requestedDeviceId &&
-      (c.req.raw.method === 'GET' || c.req.raw.method === 'HEAD')
-    ) {
-      const authModeHint = 'email';
-      const bootstrapDevicePool =
-        availableWorkspaceDevices ?? orderDevicesByHealthAndRecency(enabledDevices);
-      const orderedBootstrapDevices = orderDevicesByHealthAndRecency(bootstrapDevicePool);
-      const now = Date.now();
-      const hasAnyHealthyBootstrapDevice = orderedBootstrapDevices.some(device =>
-        isRemoteDeviceHealthy(device, now)
-      );
-      const selectedBootstrapDevice = context.selectedDevice;
-      let bootstrapPayload: Record<string, unknown> = buildPublicRemoteBootstrapPayload({
-        requestedDeviceId,
-        selectedDevice: selectedBootstrapDevice,
-        devices: orderedBootstrapDevices,
-        authModeHint,
-      }) as unknown as Record<string, unknown>;
-      if (publishedWorkspaceAccessPayload) {
-        bootstrapPayload = {
-          ...bootstrapPayload,
-          aglitAccess: mergeWorkspaceAccessPayload(null, publishedWorkspaceAccessPayload),
-        };
-      }
-      bootstrapPayload = {
-        ...bootstrapPayload,
-        authenticated: fallbackAuth.authenticated,
-        requiresApiKey: fallbackAuth.requiresApiKey,
-        requiresEmail: fallbackAuth.requiresEmail,
-        authMode: fallbackAuth.authMode,
-        ...(fallbackAuth.requiresEmail
-          ? { allowedEmailPatterns: fallbackAuth.allowedEmailPatterns }
-          : {}),
-        ...(fallbackAuth.authenticatedEmail
-          ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
-          : {}),
-        ...(!hasAnyHealthyBootstrapDevice
-          ? {
-              error: 'tunnel_unreachable',
-              message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
-              hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
-              retryable: true,
-              tunnelStatus: 502,
-            }
-          : {}),
-      };
-      const sanitizedBootstrapPayload = context.principal.kind === 'human' && fallbackAuth.authenticated
-        ? bootstrapPayload : stripLoginDeviceMetadata(bootstrapPayload);
-      if (!hasAnyHealthyBootstrapDevice) {
-        Object.assign(sanitizedBootstrapPayload, {
-          availableDevices: bootstrapPayload.availableDevices,
-          selectedDeviceId: bootstrapPayload.selectedDeviceId,
-          selectedDeviceName: bootstrapPayload.selectedDeviceName,
-          error: 'tunnel_unreachable',
-          message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
-          hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
-          retryable: true,
-          tunnelStatus: 502,
-        });
-      }
-      return new Response(JSON.stringify(sanitizedBootstrapPayload), {
-        status: fallbackAuth.authenticated ? 200 : 401,
-        headers: new Headers({
-          'content-type': 'application/json; charset=UTF-8',
-        }),
-      });
-    }
 
     const buildAuthTargetUrl = (base: string, deviceIdOverride?: string | null) => {
       const target = new URL(base);
@@ -5762,7 +5555,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           availableDevices: enabledDevices.map(d => d.deviceId),
         });
         if (!user) {
-          return buildScopedAuthFallbackResponse(fallbackAuth.authenticated ? 200 : 401, {
+          return buildScopedAuthFallbackResponse(502, {
             tunnelState: 'offline',
             retryable: true,
           });
@@ -5789,17 +5582,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
     }
 
-    // A signed-in user's GET/HEAD auth preflight does not need to wake the
-    // desktop. Device ownership and workspace access are proven by the
-    // requested-device filtering above; POST remains responsible for creating
-    // the E2E-bound remote session on that device.
-    if (
-      (authMethod === 'GET' || authMethod === 'HEAD') &&
-      fallbackAuth.authenticated &&
-      fallbackAuth.authenticatedEmail
-    ) {
-      return buildAuthenticatedScopedAuthPreflight(devicesToTry);
-    }
+    // Full auth probes reach the approved runtime so real session keys, proof,
+    // and enrollment challenges are returned together.
     const forwardedPath = url.pathname;
 
     if (parsedAuthBody) {
