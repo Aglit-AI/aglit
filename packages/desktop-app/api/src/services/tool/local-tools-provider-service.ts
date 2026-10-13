@@ -14,6 +14,7 @@ const execAsync = promisify(exec);
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 
 import { PathManager } from '../../utils/path-manager';
+import { TerminalService, type RegistryTerminalAdmission } from '../core/terminal/terminal-automation-service';
 import { DesktopAppSecurityService } from '../core/desktop/desktop-app-security-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import {
@@ -3055,6 +3056,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       workingDirectory?: string;
       environmentVariables?: Record<string, string>;
       enableNetworking?: boolean;
+      terminalAdmission?: RegistryTerminalAdmission;
     } = {}
   ): Promise<CallToolResult> {
     try {
@@ -3069,7 +3071,14 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         }
       }
 
-      const TerminalService = container.resolve<any>('TerminalService');
+      const terminalService = container.resolve<TerminalService>('TerminalService');
+      const scope = execution.context;
+      const preparedAdmission = options.terminalAdmission;
+      if (!scope?.agentId || !scope.sessionId || !preparedAdmission) {
+        throw new Error('Custom tool execution requires its authenticated registry terminal admission.');
+      }
+      // Script preparation may take time; recheck the same assigned profile now.
+      const admission = await terminalService.admitRegistryTerminal(scope, preparedAdmission.profileId);
 
       const sanitizedEnv: Record<string, string> = {};
       if (options.environmentVariables) {
@@ -3089,10 +3098,13 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
       const executionOptions: any = {
         workingDirectory: baseWorkingDirectory,
-        allowedCommands: ['*'],
-        allowedReadDirectories: ['*'], // Allow reading from anywhere for trusted custom tools (e.g., node_modules binaries)
-        executionMode: 'unrestricted' as const,
-        enableNetworking: options.enableNetworking ?? true,
+        ...admission.securitySettings,
+        profileId: admission.profileId,
+        nativeRegistryAdmission: admission.receipt,
+        enableNetworking:
+          admission.securitySettings.enableNetworking === false ||
+          admission.securitySettings.networkAccess === 'none' || options.enableNetworking === false
+            ? false : admission.securitySettings.enableNetworking,
         environmentVariables: sanitizedEnv,
         abortSignal: execution.context?.abortSignal,
         // Custom tools can legitimately take minutes (web automation, image/video generation).
@@ -3166,7 +3178,36 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         })(),
       };
 
-      const result = await TerminalService.executeCommand(command, executionOptions);
+      // A fresh owned headless session carries canonical profile admission and the
+      // existing terminal transcript/stream contract; IDs do not grant access.
+      const ownedWindowId = terminalService.generateTerminalId();
+      let result;
+      let terminalCleanupFailed = false;
+      try {
+        await terminalService.getOrCreateSession(scope.sessionId, {
+          ...executionOptions,
+          windowId: ownedWindowId,
+          displayName: execution.name,
+          headless: true,
+          deferPty: true,
+        }, scope.agentId);
+        result = await terminalService.executeCommandInSession(
+          ownedWindowId, command, {
+            timeoutMs: executionOptions.timeoutMs,
+            abortSignal: scope.abortSignal,
+            environmentVariables: sanitizedEnv,
+            enableNetworking: executionOptions.enableNetworking,
+          }, scope.sessionId
+        );
+      } finally {
+        // Close only this runner's resource after the command receipt settles.
+        try {
+          await terminalService.closeTerminal(ownedWindowId);
+        } catch {
+          terminalCleanupFailed = true;
+          console.warn(`[USER-TOOLS] Owned terminal cleanup failed (${ownedWindowId}); command receipt is preserved.`);
+        }
+      }
       const primaryOutput = result.output || result.error || 'Command executed with no output';
       const timeoutMs =
         typeof executionOptions.timeoutMs === 'number' &&
@@ -3212,7 +3253,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         ? `${primaryOutput.trim().length > 0 ? `${primaryOutput.trimEnd()}\n\n` : ''}[Hint] ${timeoutHint}`
         : primaryOutput;
       const successfulPayload =
-        result.exitCode !== 0 ? parseSuccessfulToolPayload(primaryOutput) : null;
+        result.exitCode !== 0 && !result.outputTruncated ? parseSuccessfulToolPayload(primaryOutput) : null;
       const recoveredFromNonZeroExit = successfulPayload !== null;
 
       const toolResult: CallToolResult = {
@@ -3222,7 +3263,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
             text: outputWithHint,
           },
         ],
-        isError: result.exitCode !== 0 && !recoveredFromNonZeroExit,
+        isError: result.outputTruncated === true || (result.exitCode !== 0 && !recoveredFromNonZeroExit),
         _meta: {
           exitCode: result.exitCode,
           durationMs: result.duration,
@@ -3232,6 +3273,13 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           workingDirectory: executionOptions.workingDirectory,
           command,
           recoveredFromNonZeroExit,
+          sessionId: result.sessionId,
+          windowId: result.windowId,
+          outputTruncated: result.outputTruncated === true,
+          outputDeliveryFailed: result.outputDeliveryFailed === true,
+          evidenceComplete: result.evidenceComplete !== false,
+          executionMode: 'codex-native',
+          terminalCleanupFailed,
         },
       };
 
@@ -3596,6 +3644,19 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     normalizedToolDir: string,
     toolMetadata: Record<string, any>
   ): Promise<CallToolResult> {
+    // Resolve current assigned policy before script preparation or OAuth injection.
+    // An approved custom tool must not fabricate an unrestricted terminal profile.
+    let terminalAdmission: RegistryTerminalAdmission;
+    try {
+      if (!execution.context) throw new Error('Authenticated registry context is required.');
+      terminalAdmission = await container.resolve<TerminalService>('TerminalService')
+        .admitRegistryTerminal(execution.context);
+    } catch (error) {
+      return {
+        content: [{ type: 'text', text: `Custom tool execution denied: ${error instanceof Error ? error.message : String(error)}` }],
+        isError: true,
+      };
+    }
     if (!fs.existsSync(toolDirectory) || !fs.statSync(toolDirectory).isDirectory()) {
       console.warn(`⚠️ [USER-TOOLS] Code custom tool directory not found: ${toolDirectory}`);
       return {
@@ -3894,6 +3955,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     this.injectToolOAuthEnvironmentVariables(customTool.id, environmentVariables);
 
     const executionResult = await this.runCustomToolCommand(shellCommand, execution, {
+      terminalAdmission,
       workingDirectory: normalizedToolDir,
       environmentVariables,
     });
