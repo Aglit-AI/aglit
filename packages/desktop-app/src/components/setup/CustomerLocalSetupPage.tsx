@@ -179,7 +179,11 @@ export function CustomerLocalSetupPage() {
             onClick={() => bridge && void run('Setting up apps…', () => bridge.activateVm())}>Finish setup</button>
           {state.vm.runtime?.state !== 'stopped' && <button className={`${button} ml-3`} disabled={stopping}
             onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Stop setup'}</button>}
-        {state?.vm.configuration?.state === 'installed' && <p role="status">Apps are installed. A few setup steps remain.</p>}
+        {state?.vm.configuration?.state === 'installed' && <div className="space-y-3">
+          <p role="status">Apps are installed. Finish browser access inside your mini computer.</p>
+          <p className="text-sm text-neutral-600">{state.platform.os === 'windows' ? 'Install or open Codex from the Microsoft Store inside your mini computer' : 'Open Codex inside your mini computer'}, turn on Computer Use, and follow its Chrome setup. Approve the access it requests inside the mini computer.</p>
+          <button className={button} disabled={busy} onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>
+        </div>}
         {state?.vm.configuration?.state === 'bootstrapping' && <p role="status">Getting your AI and browser ready…</p>}
         {state?.vm.configuration?.state === 'waiting-for-login' && <p role="status">Finish signing in to your AI provider inside your mini computer.</p>}
         {state?.vm.configuration?.state === 'ready' && <p role="status">Your AI settings are saved. Open your mini computer to get started.</p>}
