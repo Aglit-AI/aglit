@@ -11,8 +11,9 @@ import {readCustomerWindowsNativeReadiness} from './customer-windows-readiness';
 export interface CustomerWindowsProtectedStorage {
   isEncryptionAvailable():boolean;encryptString(value:string):Buffer;decryptString(value:Buffer):string;
 }
+type ActivationCheckpoint={state:'bootstrapping'|'installed'|'error';agentId?:string};
 type SecretRecord={kind:'customer-windows-provisioning-v1';sid:string;hostBinding:string;installationId:string;vmId:string;
-  user:'aglit';password:string;state:'prepared'|'enrolled';enrollment?:CustomerWindowsGuestLocalOwner;signInMode?:'automatic'|'password';pendingPassword?:string};
+  user:'aglit';password:string;state:'prepared'|'enrolled';enrollment?:CustomerWindowsGuestLocalOwner;signInMode?:'automatic'|'password';pendingPassword?:string;activationTracking?:1;activation?:ActivationCheckpoint};
 const validGuestPassword=(value:string)=>typeof value==='string'&&value.length>=12&&value.length<=128&&!/[\x00-\x1f\x7f]/.test(value);
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const guestIdentityScript=String.raw`
@@ -128,9 +129,11 @@ export class CustomerWindowsGuestRuntime {
   const encrypted=await fs.promises.readFile(file);try{
    const v=JSON.parse(this.deps.storage.decryptString(encrypted)) as SecretRecord;const owner=await this.deps.custody.ownerRecord();
    if(!v||v.kind!=='customer-windows-provisioning-v1'||v.sid!==owner.sid||v.hostBinding!==owner.hostBinding||v.installationId!==owner.installationId||v.vmId!==owner.vmId||v.user!=='aglit'||typeof v.password!=='string'||!validGuestPassword(v.password)||!['prepared','enrolled'].includes(v.state))throw new Error('Original protected guest provisioning required');
-   const allowed=new Set(['kind','sid','hostBinding','installationId','vmId','user','password','state','enrollment','signInMode','pendingPassword']);
+   const allowed=new Set(['kind','sid','hostBinding','installationId','vmId','user','password','state','enrollment','signInMode','pendingPassword','activationTracking','activation']);
    if(Object.keys(v).some(key=>!allowed.has(key))||(v.signInMode!==undefined&&!['automatic','password'].includes(v.signInMode))||(v.pendingPassword!==undefined&&!validGuestPassword(v.pendingPassword)))throw new Error('Closed private provisioning record required');
    if(v.state==='enrolled'&&!v.enrollment)throw new Error('Actual native enrollment required');
+   if(v.activationTracking!==undefined&&v.activationTracking!==1)throw new Error('Closed activation tracking required');
+   if(v.activation!==undefined&&(!v.activation||typeof v.activation!=='object'||Array.isArray(v.activation)||!v.enrollment||v.state!=='enrolled'||!['bootstrapping','installed','error'].includes(v.activation.state)||Object.keys(v.activation).some(key=>!['state','agentId'].includes(key))||(v.activation.agentId!==undefined&&(v.activation.state!=='installed'||!uuid.test(v.activation.agentId)))))throw new Error('Closed native activation checkpoint required');
    if(v.enrollment){const e=v.enrollment;if(Object.keys(e).sort().join(',')!=='enrollmentRevision,guestHardwareId,guestSid,hostBinding,installationId,kind,vmId'||e.kind!=='customer-windows-local-guest-owner-v1'||e.installationId!==v.installationId||e.hostBinding!==v.hostBinding||e.vmId!=='aglit-'+v.vmId||e.guestHardwareId!==v.vmId||typeof e.guestSid!=='string'||!/^S-1-5-21-(\d+-){3}\d+$/.test(e.guestSid)||typeof e.enrollmentRevision!=='string'||!uuid.test(e.enrollmentRevision))throw new Error('Original native enrollment required');}
    return v;
   }finally{encrypted.fill(0);}
@@ -142,7 +145,7 @@ export class CustomerWindowsGuestRuntime {
  }
  async prepare(signal:AbortSignal):Promise<void>{
   if(await this.load())throw new Error('Existing guest provisioning preserved');
-  const owner=await this.deps.custody.ownerRecord();const v:SecretRecord={kind:'customer-windows-provisioning-v1',sid:owner.sid,hostBinding:owner.hostBinding,installationId:owner.installationId,vmId:owner.vmId,user:'aglit',password:randomBytes(32).toString('base64url')+'A1!',state:'prepared'};
+  const owner=await this.deps.custody.ownerRecord();const v:SecretRecord={kind:'customer-windows-provisioning-v1',sid:owner.sid,hostBinding:owner.hostBinding,installationId:owner.installationId,vmId:owner.vmId,user:'aglit',password:randomBytes(32).toString('base64url')+'A1!',state:'prepared',activationTracking:1};
   await this.save(v);await this.password(v,file=>this.deps.custody.prepareUnattended(file,signal));
  }
  private async run(source:string,data:object,signal?:AbortSignal,timeout=30000):Promise<string>{
@@ -269,6 +272,13 @@ export class CustomerWindowsGuestRuntime {
   const response=await connection.invokeLocalSdk('/customer-guest/session-authority',{action},signal);
   if(signal.aborted)throw new Error('Native readiness cancelled');
   return readCustomerWindowsNativeReadiness(response,connection.enrollment.installationId);
+ }
+ /** Denial/retry metadata only; never a guest SDK, model or browser grant. */
+ async activationCheckpoint():Promise<Readonly<ActivationCheckpoint>|undefined>{const v=await this.load();return v?.activation?Object.freeze({...v.activation}):v?.state==='enrolled'&&v.activationTracking!==1?Object.freeze({state:'error'}):undefined;}
+ async recordActivation(state:ActivationCheckpoint['state'],agentId?:string){
+  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled'||!['bootstrapping','installed','error'].includes(state)||(agentId!==undefined&&(state!=='installed'||!uuid.test(agentId))))throw new Error('Actual enrolled activation required');
+  await this.assertEnrolledVm(v.vmId);
+  v.activationTracking=1;v.activation={state,...(agentId?{agentId}:{})};await this.save(v);
  }
  async state():Promise<'unprepared'|'installing-windows'|'enrolled'>{const v=await this.load();return !v?'unprepared':v.state==='enrolled'?'enrolled':'installing-windows';}
 }

@@ -107,6 +107,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         'stop-mini-computer': ['Shut down your mini computer?', 'Ask this mini computer to shut down normally. Save work inside it first.'],
         'install-windows-in-mini-computer': ['Install Windows inside your mini computer?', 'Windows will be installed only on the new virtual disk. Review the Microsoft Windows license terms for your selected installation image and confirm that you have the required license before continuing. Aglit creates a private account and signs it in once to complete setup, then removes automatic login and its temporary answer media. Your physical Windows installation stays unchanged.'],
         'bootstrap-mini-computer': ['Set up apps inside your mini computer?', 'Install the same Aglit app and verified browser inside this mini computer. Browser and computer-access permissions are granted inside it.'],
+        'change-mini-computer-description': ['Update your mini computer?', 'Update its name or instructions after it has shut down. Its existing AI providers and model stay selected. Open it and finish setup again to apply the description.'],
       } as const;
       const [message, detail] = descriptions[action];
       const result = await dialog.showMessageBox(assertWindow(), { type: 'question', title: 'Set up mini computer',
@@ -158,10 +159,13 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       }
       assertWindow();
       return { ...state, localSetupAvailable: true, detectedAccounts, draft,
-        vm: { ...state.vm, ...(nativeValidation ? { nativeValidation } : {}), runtime: { state: state.vm.configuration?.state === 'bootstrapping' ? 'starting' :
-          state.vm.configuration?.state === 'ready' ? 'ready' : 'stopped' } } };
+        vm: { ...state.vm, ...(nativeValidation ? { nativeValidation } : {}) } };
     }
-    if (fields.action === 'save') return choices.save(fields.input);
+    if (fields.action === 'save') {
+      const next = parseCustomerLocalDraft(fields.input);
+      const current = await choices.read();
+      return setup.saveChoices(next, current, async () => { assertWindow(); return choices.save(next); });
+    }
     if (fields.action === 'check-native-setup') {
       const current = await setup.getState();
       assertWindow();

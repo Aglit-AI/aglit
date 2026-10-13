@@ -7,12 +7,15 @@ import { readCustomerWindowsNativeFacts, openCustomerWindowsFeatures } from './c
 import {CustomerWindowsGuestRuntime,type CustomerWindowsProtectedStorage} from './customer-windows-guest-runtime';
 import {createCustomerWindowsAccounts} from './customer-windows-accounts';
 import { acquireCustomerWindowsEngine, CUSTOMER_WINDOWS_DOWNLOAD_URL, CUSTOMER_WINDOWS_ISO_SHA256, CUSTOMER_VBOX_WINDOWS } from './customer-windows-acquisition';
+import type {CustomerLocalDraft} from '../shared/customer-local-setup-contract';
+import {parseCustomerLocalDraft} from './customer-local-setup-storage';
 
 export interface CustomerWindowsSetupState {
   platform: CustomerHostPlatform;
   engine: 'missing' | 'ready' | 'verification-unavailable';
-  vm: {state:'new'|'creating'|'setup'|'enrolled';vmId?:string;phase?:'installing-windows';guestPower?:'running'|'stopped';runtime?:{state:'stopped'|'starting'|'ready'|'error';error?:string};configuration?:{state:'installed'|'bootstrapping'|'ready'|'error';agentId?:string}};
+  vm: {state:'new'|'creating'|'setup'|'enrolled';vmId?:string;phase?:'installing-windows';guestPower?:'running'|'stopped';selectionLocked:boolean;runtime?:{state:'stopped'|'starting'|'ready'|'error';error?:string};configuration?:{state:'installed'|'bootstrapping'|'ready'|'error';agentId?:string}};
   configurationAvailable:boolean;
+  providerChoicesEditable:boolean;
 }
 export interface CustomerWindowsSetupDependencies {
   profile: string;
@@ -23,7 +26,7 @@ export interface CustomerWindowsSetupDependencies {
   configureGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<{agentId?:string}>;
   accounts?:ReturnType<typeof createCustomerWindowsAccounts>;
   assertRuntime(): void;
-  assertConsent(action:'install-mini-computer-engine'|'prepare-windows'|'create-mini-computer'|'open-mini-computer'|'stop-mini-computer'|'install-windows-in-mini-computer'|'bootstrap-mini-computer',vmId?:string):Promise<void>;
+  assertConsent(action:'install-mini-computer-engine'|'prepare-windows'|'create-mini-computer'|'open-mini-computer'|'stop-mini-computer'|'install-windows-in-mini-computer'|'bootstrap-mini-computer'|'change-mini-computer-description',vmId?:string):Promise<void>;
   selectWindowsIso(): Promise<string|null>;
   /** Native shell.openPath, called solely with a publisher/hash-verified target. */
   launchVendorInstaller(file:string):Promise<void>;
@@ -86,11 +89,29 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       const admitted = platform.supported && platform.os === 'windows' && platform.preparation === 'ready' && engine === 'ready';
       const saved=admitted ? await custody.inspect() : await custody.savedState();
       const guestState=saved.state==='setup' ? await runtime.state() : 'unprepared';
-      const vm:CustomerWindowsSetupState['vm']={state:guestState==='enrolled'?'enrolled':saved.state,vmId:saved.vmId,
+      if(guestState==='enrolled')configuration=await runtime.activationCheckpoint()??configuration;
+      const selectionLocked=!!configuration&&!(configuration.state==='installed'&&!configuration.agentId);
+      const vm:CustomerWindowsSetupState['vm']={state:guestState==='enrolled'?'enrolled':saved.state,vmId:saved.vmId,selectionLocked,
         ...(guestState==='installing-windows'?{phase:'installing-windows' as const}:{}),
-        ...('runtime' in saved&&(saved.runtime==='running'||saved.runtime==='stopped')?{guestPower:saved.runtime,runtime:{state:configuration?.state==='ready'?'ready' as const:saved.runtime==='running'?'starting' as const:'stopped' as const}}:{}),...(configuration?{configuration}: {})};
-      return {platform,engine,vm,configurationAvailable:typeof deps.configureGuest==='function'};
+        ...('runtime' in saved&&(saved.runtime==='running'||saved.runtime==='stopped')?{guestPower:saved.runtime,runtime:{state:saved.runtime==='stopped'?'stopped' as const:configuration?.state==='installed'||configuration?.state==='ready'?'ready' as const:'starting' as const}}:{}),...(configuration?{configuration}: {})};
+      return {platform,engine,vm,configurationAvailable:typeof deps.configureGuest==='function',providerChoicesEditable:!operation&&(!configuration||(configuration.state==='installed'&&!configuration.agentId))};
     },
+    saveChoices:(next:CustomerLocalDraft,current:CustomerLocalDraft|null,save:()=>Promise<CustomerLocalDraft>) => exclusive(async () => {
+      next=parseCustomerLocalDraft(next);current=current?parseCustomerLocalDraft(current):null;
+      const canonical=(draft:CustomerLocalDraft)=>JSON.stringify([draft.employeeName,[...draft.providers].sort(),draft.primaryProvider,draft.model,draft.systemPrompt]);
+      if(current&&canonical(next)===canonical(current))return current;
+      const saved=await custody.savedState();
+      if(saved.state==='setup'){
+        const checkpoint=await runtime.activationCheckpoint();
+        if(checkpoint&&!(checkpoint.state==='installed'&&!checkpoint.agentId)){
+          const actual=await custody.inspect();
+          const sameModels=current&&JSON.stringify([[...next.providers].sort(),next.primaryProvider,next.model])===JSON.stringify([[...current.providers].sort(),current.primaryProvider,current.model]);
+          if(!('runtime' in actual)||actual.runtime!=='stopped'||!sameModels)throw new Error('Keep the existing AI choices to retry; shut down the mini computer before editing its description');
+          await deps.assertConsent('change-mini-computer-description',saved.vmId);
+        }
+      }
+      return save();
+    }),
     detectAccounts:async () => {
       await live();
       if (!deps.accounts) return (['codex','claude','grok','gemini'] as const).map(provider=>({provider,status:'unavailable' as const}));
@@ -125,11 +146,10 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     readNativeReadiness:(action:'start'|'status') => exclusive(signal => runtime.readNativeReadiness(action,signal)),
     activateVm:() => exclusive(async signal => {
       if(!deps.configureGuest)throw new Error('Native guest configuration unavailable');
-      configuration={state:'bootstrapping'};
-      try{await runtime.configureSignIn(deps.chooseGuestSignIn,signal);const connection=await runtime.getConnection();const enrolled=await custody.savedState();await deps.assertConsent('bootstrap-mini-computer',enrolled.vmId);await deps.prepareGuest?.(connection,signal);await runtime.installSharedApplication(signal);const result=await deps.configureGuest(connection,signal);
+      try{await runtime.configureSignIn(deps.chooseGuestSignIn,signal);const connection=await runtime.getConnection();const enrolled=await custody.savedState();await deps.assertConsent('bootstrap-mini-computer',enrolled.vmId);await runtime.recordActivation('bootstrapping');configuration={state:'bootstrapping'};await deps.prepareGuest?.(connection,signal);await runtime.installSharedApplication(signal);const result=await deps.configureGuest(connection,signal);
         if(result.agentId!==undefined&&!/^[a-f0-9-]{36}$/.test(result.agentId))throw new Error('Native configured agent unavailable');
-        configuration={state:'installed',agentId:result.agentId};return result;
-      }catch{configuration={state:'error'};throw new Error('Mini computer setup could not finish; open it and retry');}
+        await runtime.recordActivation('installed',result.agentId);configuration={state:'installed',agentId:result.agentId};return result;
+      }catch{if(configuration?.state==='bootstrapping'){await runtime.recordActivation('error').catch(()=>{});configuration={state:'error'};}throw new Error('Mini computer setup could not finish; open it and retry');}
     }),
     openVm:() => exclusive(async () => custody.open()),
     stopVm:() => exclusive(async () => custody.stop()),
