@@ -1,3 +1,4 @@
+import { withRootWorkspaceSkills } from '@aglit-ai/root-workspace';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -72,7 +73,10 @@ async function run(): Promise<void> {
     pathToFileURL(manifestModulePath).href
   )) as typeof import('../src/manifest.ts');
 
-  const { resources } = DEFAULT_WORKSPACE_PACKAGE;
+  const resources = {
+    ...DEFAULT_WORKSPACE_PACKAGE.resources,
+    skills: withRootWorkspaceSkills(DEFAULT_WORKSPACE_PACKAGE.resources.skills || []),
+  };
   const primaryAssistant = resources.agents.find(
     agent => agent.id === DEFAULT_WORKSPACE_PACKAGE.primaryAssistantAgentId
   );

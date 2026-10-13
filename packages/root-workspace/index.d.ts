@@ -25,3 +25,14 @@ export declare const ROOT_COMPLETION_PROOF_SKILL: RootSkill & { actions: NonNull
 export declare const ROOT_MUSIC_CREATION_SKILL: RootSkill;
 export declare const ROOT_TASK_EXPERIMENT_SKILL: RootSkill;
 export declare const ROOT_TASK_EXPERIMENT_GUIDANCE: string;
+
+export interface CodeManagedRootSkill extends RootSkill {
+  readOnly: true;
+  createdAt: string;
+  updatedAt: string;
+  agentIds: string[];
+}
+export declare function getCodeManagedRootSkills(agentId?: string): CodeManagedRootSkill[];
+export declare function isCodeManagedRootSkillId(id: unknown): boolean;
+/** Known reserved root IDs are refreshed from code; differing bare-ID custom skills are preserved. */
+export declare function withRootWorkspaceSkills<T extends { id?: string }>(custom?: readonly T[]): Array<T | RootSkill>;

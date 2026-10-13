@@ -1,3 +1,4 @@
+import { resolveCanonicalRootAgent } from './canonical-root-agent';
 import { resolveSessionToolSnapshot } from '../chat/managed-session-tools';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
 import { resolveInheritedAgentTools } from './agent-tool-inheritance';
@@ -1264,6 +1265,7 @@ export class AgentManagementService {
   private systemAgentsSyncInFlight: Promise<void> | null = null;
   private lastAgentsReloadAt = 0;
   private lastRootAgentSyncCheckAt = 0;
+  private rootBaseFingerprint = '';
   private lastSystemAgentsSyncCheckAt = 0;
   private deferredAutoContinueRequests = new Map<
     string,
@@ -2360,96 +2362,26 @@ export class AgentManagementService {
     }
   }
 
-  /**
-   * Ensure the packaged system agent (root-agent) is refreshed when its version increases
-   * or when its stored prompt drifts from packaged defaults.
-   * This prevents stale local copies from ignoring prompt/example changes after app updates.
-   */
+  /** Invalidate derived agents when the code base changes; never rewrite saved base copies. */
   private async ensureSystemAgentUpToDate(forceRefresh: boolean = false): Promise<void> {
-    const defaultRootAgent = DefaultAgentService.getAgentById(ROOT_AGENT_ID);
-    if (!defaultRootAgent) {
-      return;
-    }
-    const { scenarios: _ignoredScenarios, ...rootAgentWithoutScenarios } =
-      defaultRootAgent as AgentConfig & {
-        scenarios?: unknown;
-      };
-    const defaultRootAgentSanitized = rootAgentWithoutScenarios as AgentConfig;
-
-    const storedRootAgent = this.userCreatedAgents.get(ROOT_AGENT_ID);
-
-    // If missing locally, seed from packaged defaults
-    if (!storedRootAgent) {
-      this.userCreatedAgents.set(ROOT_AGENT_ID, defaultRootAgentSanitized);
-      await this.saveAgentsToDisk();
-      console.log('🪄 [AgentManagement] Seeded packaged root-agent (was missing locally)');
-      return;
-    }
-
-    const storedVersion = storedRootAgent.version ?? 1;
-    const packagedVersion = defaultRootAgentSanitized.version ?? 1;
-    const storedPrompt =
-      typeof storedRootAgent.systemPrompt === 'string' ? storedRootAgent.systemPrompt.trim() : '';
-    const packagedPrompt =
-      typeof defaultRootAgentSanitized.systemPrompt === 'string'
-        ? defaultRootAgentSanitized.systemPrompt.trim()
-        : '';
-    const hasPromptDrift = storedPrompt !== packagedPrompt;
-    const hasToolDrift =
-      JSON.stringify(storedRootAgent.toolIds ?? []) !==
-      JSON.stringify(defaultRootAgentSanitized.toolIds ?? []);
-
-    if (storedVersion < packagedVersion || forceRefresh || hasPromptDrift || hasToolDrift) {
-      // Preserve user overrides (remote access config, etc.)
-      const preservedFields = {
-        remoteMcpEnabled: storedRootAgent.remoteMcpEnabled,
-        remotePublicChatEnabled: storedRootAgent.remotePublicChatEnabled,
-        remotePublicChatDomain: storedRootAgent.remotePublicChatDomain,
-        remotePublicChatUrl: storedRootAgent.remotePublicChatUrl,
-        remoteAccessPublicKey: storedRootAgent.remoteAccessPublicKey,
-        toolTimeoutSeconds: storedRootAgent.toolTimeoutSeconds,
-      };
-
-      // Merge providerSettings: preserve user customizations, but use packaged defaults for specific fields
-      const storedProviderSettings = storedRootAgent.providerSettings || {};
-      const defaultProviderSettings = defaultRootAgentSanitized.providerSettings || {};
-
-      // Start with stored user settings, then override with packaged-only fields
-      const mergedProviderSettings: Record<string, unknown> = { ...storedProviderSettings };
-      for (const field of ROOT_AGENT_PACKAGED_PROVIDER_FIELDS) {
-        if (field in defaultProviderSettings) {
-          mergedProviderSettings[field] = (defaultProviderSettings as Record<string, unknown>)[
-            field
-          ];
-        }
-      }
-      // Remove system-inherited fields so root-agent uses system settings instead
-      for (const field of ROOT_AGENT_SYSTEM_INHERITED_FIELDS) {
-        delete mergedProviderSettings[field];
-      }
-
-      // Merge: use new defaults but preserve user overrides
-      const mergedAgent: AgentConfig = {
-        ...defaultRootAgentSanitized,
-        ...Object.fromEntries(Object.entries(preservedFields).filter(([_, v]) => v !== undefined)),
-        providerSettings:
-          Object.keys(mergedProviderSettings).length > 0 ? mergedProviderSettings : undefined,
-      };
-
-      this.userCreatedAgents.set(ROOT_AGENT_ID, mergedAgent);
-      await this.saveAgentsToDisk();
+    const packaged = DefaultAgentService.getAgentById(ROOT_AGENT_ID);
+    if (!packaged) return;
+    const fingerprint = JSON.stringify([
+      packaged.version,
+      packaged.systemPrompt,
+      packaged.extendedSystemPrompt,
+      packaged.toolIds,
+      packaged.toolIdToAgentSpecificToolContext,
+    ]);
+    if (forceRefresh || fingerprint !== this.rootBaseFingerprint) {
+      this.rootBaseFingerprint = fingerprint;
       resolvedAgentCache.clear();
-      const refreshReason = forceRefresh
-        ? 'refresh'
-        : storedVersion < packagedVersion
-          ? `v${storedVersion} -> v${packagedVersion}`
-          : hasPromptDrift
-            ? 'prompt drift'
-            : 'tool drift';
-      console.log(
-        `🪄 [AgentManagement] Refreshed root-agent from packaged defaults (${refreshReason}), preserved user overrides`
-      );
     }
+  }
+
+  private resolveRootAgent(saved?: AgentConfig | null): AgentConfig | null {
+    const packaged = DefaultAgentService.getAgentById(ROOT_AGENT_ID);
+    return packaged ? resolveCanonicalRootAgent(packaged, saved) : null;
   }
 
   private async saveAgentsToDisk(): Promise<void> {
@@ -2889,6 +2821,7 @@ export class AgentManagementService {
     agent: AgentConfig,
     agentMap: Map<string, AgentConfig>
   ): AgentConfig {
+    if (agent.id === ROOT_AGENT_ID) return this.resolveRootAgent(agent) ?? agent;
     const baseAgentId = normalizeBaseAgentId(agent.baseAgentId);
     if (!baseAgentId) {
       if (
@@ -2909,7 +2842,9 @@ export class AgentManagementService {
       return agent;
     }
 
-    const baseAgent = agentMap.get(baseAgentId);
+    const baseAgent = baseAgentId === ROOT_AGENT_ID
+      ? this.resolveRootAgent(agentMap.get(baseAgentId))
+      : agentMap.get(baseAgentId);
     if (!baseAgent || baseAgent.deletedAt) {
       console.warn(
         `⚠️ [AgentManagement] Agent ${agent.id} references missing base agent: ${baseAgentId}`
@@ -2931,6 +2866,9 @@ export class AgentManagementService {
     agentId: string,
     options?: { skipReload?: boolean }
   ): Promise<AgentConfig | null> {
+    if (agentId === ROOT_AGENT_ID) {
+      return this.resolveRootAgent(this.userCreatedAgents.get(ROOT_AGENT_ID));
+    }
     const ephemeral = this.getEphemeralAgent(agentId);
     if (ephemeral) {
       return this.normalizeAgentToolContext(ephemeral);
@@ -3002,6 +2940,7 @@ export class AgentManagementService {
   }
 
   private async resolveAgentInheritance(agent: AgentConfig): Promise<AgentConfig> {
+    if (agent.id === ROOT_AGENT_ID) return this.resolveRootAgent(agent) ?? agent;
     const baseAgentId = normalizeBaseAgentId(agent.baseAgentId);
     if (!baseAgentId) {
       if (
@@ -3117,6 +3056,8 @@ export class AgentManagementService {
       }
     }
 
+    const canonicalRoot = this.resolveRootAgent(this.userCreatedAgents.get(ROOT_AGENT_ID));
+    if (canonicalRoot) agentMap.set(ROOT_AGENT_ID, canonicalRoot);
     const mergedAgents = Array.from(agentMap.values()).filter(agent => !agent.deletedAt);
     if (process.env.AGLIT_AGENT_DEBUG === '1') {
       console.debug(`📋 [AgentManagement] After merge: ${mergedAgents.length} total agents`);
@@ -3163,9 +3104,7 @@ export class AgentManagementService {
     agentId: string,
     options?: { skipReload?: boolean; skipProviderHydration?: boolean }
   ): Promise<AgentConfig | null> {
-    if (agentId === ROOT_AGENT_ID) {
-      await this.ensureRootAgentUpToDateIfStale();
-    }
+    await this.ensureRootAgentUpToDateIfStale();
 
     // Check short-lived cache first to avoid redundant hydration
     const now = Date.now();
@@ -3267,6 +3206,7 @@ export class AgentManagementService {
 
   // Get agent by specific version
   async getAgentByVersion(agentId: string, version: string | number): Promise<AgentConfig | null> {
+    if (agentId === ROOT_AGENT_ID) return this.getAgent(agentId);
     const versionHistory = this.agentVersions.get(agentId);
     if (!versionHistory) {
       // Fallback to current agent if no version history
@@ -3594,6 +3534,9 @@ export class AgentManagementService {
   }
 
   async createAgent(agentConfig: Omit<AgentConfig, 'id'> & { id?: string }): Promise<AgentConfig> {
+    if (agentConfig.id === ROOT_AGENT_ID) {
+      throw new Error('The root agent is code-managed; use its supported settings update instead.');
+    }
     // Validate required name field
     if (!agentConfig.name) {
       throw new Error('Agent name is required');
@@ -3690,8 +3633,6 @@ export class AgentManagementService {
       'riskInstructions',
       'examplePhrases',
       'introductionPhrases',
-      'toolIds',
-      'toolIdToAgentSpecificToolContext',
       'facts',
     ];
 
@@ -3779,7 +3720,7 @@ export class AgentManagementService {
       ...baseAgent,
       ...updates,
       id: agentId, // Always preserve the original ID
-      version: newVersion,
+      version: this.isRootAgent(agentId) ? baseAgent.version : newVersion,
       updatedAt: now,
       toolIds: normalizedToolIds,
       toolIdToAgentSpecificToolContext:
