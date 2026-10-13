@@ -3482,6 +3482,7 @@ components:
         revision: { type: integer, minimum: 0 }
         deployEnabled: { type: boolean, default: false }
         rollbackEnabled: { type: boolean, default: false }
+        autoRollbackEnabled: { type: boolean, default: false }
         steps:
           type: array
           maxItems: 10
@@ -3510,6 +3511,7 @@ components:
             expectedRevision: { type: integer, minimum: 0 }
             deployEnabled: { type: boolean }
             rollbackEnabled: { type: boolean }
+            autoRollbackEnabled: { type: boolean, default: false }
             steps:
               type: array
               maxItems: 10
@@ -3525,6 +3527,18 @@ components:
             expectedRevision: { type: integer, minimum: 0 }
             releaseId: { type: string }
             stepId: { type: string }
+        - type: object
+          additionalProperties: false
+          required: [action, requestId, flowId, channel, expectedRevision, deploymentId, workflowId, reason]
+          properties:
+            action: { type: string, enum: [bypass-workflow, retry-workflow] }
+            requestId: { type: string }
+            flowId: { type: string, const: desktop }
+            channel: { type: string, enum: [canary, production] }
+            expectedRevision: { type: integer, minimum: 0 }
+            deploymentId: { type: string }
+            workflowId: { type: string }
+            reason: { type: string, minLength: 1, maxLength: 500 }
     PipelineCommand:
       oneOf:
         - type: object
@@ -3665,6 +3679,19 @@ components:
         state: { type: string, const: requested }
         diskFreeBytesBefore: { type: [integer, 'null'], minimum: 0 }
         minimumFreeBytes: { type: integer, const: 50000000000 }
+    PipelineMaintenanceCompletion:
+      type: object
+      additionalProperties: false
+      required: [deviceId, taskId, runId, checkedAt, state, reason, diskFreeBytes, minimumFreeBytes]
+      properties:
+        deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
+        taskId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        runId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        checkedAt: { type: integer }
+        state: { type: string, enum: [pending, succeeded, failed] }
+        reason: { type: string, enum: [none, running, approval-required, task-failed, cancelled, disk-below-minimum, capacity-unavailable] }
+        diskFreeBytes: { type: [integer, 'null'], minimum: 0 }
+        minimumFreeBytes: { type: integer, const: 50000000000 }
     PipelineSource:
       type: object
       additionalProperties: false
@@ -3692,12 +3719,29 @@ components:
       required: [deviceId, checkedAt, status, reason]
       properties:
         computerMetrics: { $ref: '#/components/schemas/PipelineComputerMetrics' }
+        health: { $ref: '#/components/schemas/PipelineDeviceHealth' }
         deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
         checkedAt: { type: integer }
         status: { type: string, enum: [available, unavailable, not-configured] }
         reason:
           type: string
           enum: [none, inventory-endpoint-missing, host-key-rejected, ssh-authentication-failed, device-identity-mismatch, transport-timeout, guest-control-failed, collector-not-configured]
+    PipelineDeviceHealth:
+      type: object
+      additionalProperties: false
+      required: [checkedAt, supervisorReachable, guardedRollback, supervisorPid, activeGenerationId, generationId, healthCheckedAt, mainHealthy, remoteHealthy, state, reason]
+      properties:
+        checkedAt: { type: integer }
+        supervisorReachable: { type: boolean }
+        guardedRollback: { type: boolean }
+        supervisorPid: { type: [integer, 'null'], minimum: 1 }
+        activeGenerationId: { type: [string, 'null'], pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        generationId: { type: [string, 'null'], pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        healthCheckedAt: { type: [integer, 'null'] }
+        mainHealthy: { type: [boolean, 'null'] }
+        remoteHealthy: { type: [boolean, 'null'] }
+        state: { type: string, enum: [healthy, unhealthy, starting, unknown] }
+        reason: { type: string, enum: [none, main-unhealthy, remote-unhealthy, no-serving-generation, health-stale, probe-unavailable] }
     PipelineReconciliation:
       type: object
       additionalProperties: false
@@ -3721,6 +3765,21 @@ components:
         outcome: { type: string, readOnly: true, enum: [succeeded, failed, partial, unknown, active] }
     PipelineRunnerRequest:
       oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action: { type: string, const: maintenance-pending }
+        - type: object
+          additionalProperties: false
+          required: [action, jobId, completions]
+          properties:
+            action: { type: string, const: maintenance-observe }
+            jobId: { type: string }
+            completions:
+              type: array
+              maxItems: 20
+              items: { $ref: '#/components/schemas/PipelineMaintenanceCompletion' }
         - type: object
           additionalProperties: false
           required: [action, source]
@@ -3865,6 +3924,7 @@ components:
         - untrackedRuntimeCount
         - generations
       properties:
+        health: { $ref: '#/components/schemas/PipelineDeviceHealth' }
         computerMetrics: { $ref: '#/components/schemas/PipelineComputerMetrics' }
         legacyControllerVerification: { type: string, enum: [accepted, rejected, ineligible] }
         operationEvidence: { type: string, enum: [supervisor-counter, guarded-controller-adoption] }
@@ -3930,6 +3990,26 @@ components:
         - state
         - actor
       properties:
+        workflowForDeploy: { type: string, readOnly: true }
+        workflowPolicyRevision: { type: integer, readOnly: true }
+        workflowAttempt: { type: integer, minimum: 1, maximum: 10, readOnly: true }
+        workflowBypasses:
+          type: array
+          readOnly: true
+          maxItems: 40
+          items:
+            type: object
+            additionalProperties: false
+            required: [workflowId, actor, reason, createdAt]
+            properties:
+              workflowId: { type: string }
+              actor: { type: string }
+              reason: { type: string, minLength: 1, maxLength: 500 }
+              createdAt: { type: integer }
+        maintenanceCompletion:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/PipelineMaintenanceCompletion' }
+        automaticRollbackOf: { type: string, readOnly: true }
         maintenance:
           type: object
           additionalProperties: { $ref: '#/components/schemas/PipelineMaintenanceRequest' }

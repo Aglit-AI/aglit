@@ -836,7 +836,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","requestId","flowId","channel","expectedRevision","deployEnabled","rollbackEnabled","steps","releaseId","stepId"],
+    requestBodyKeys: ["action","requestId","flowId","channel","expectedRevision","deployEnabled","rollbackEnabled","autoRollbackEnabled","steps","releaseId","stepId","deploymentId","workflowId","reason"],
   },
   '/pipeline/runner': {
     pathTemplate: '/pipeline/runner',
@@ -844,7 +844,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","source","observations","results","jobId","lease","success","error","build","reconciliation","maintenance"],
+    requestBodyKeys: ["action","jobId","completions","source","observations","results","lease","success","error","build","reconciliation","maintenance"],
   },
   '/subdomains/register-device': {
     pathTemplate: '/subdomains/register-device',

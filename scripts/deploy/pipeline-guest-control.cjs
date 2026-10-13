@@ -1,8 +1,8 @@
 'use strict';
 // Executed on the registered guest over existing SSH. Credentials never leave it.
 async function control(input) {
-  if(!input||typeof input!=='object'||Array.isArray(input)||!['inventory','metrics','sanity','rollback','permission-reset','verify-legacy-controller','maintenance'].includes(input.action)||!/^([a-f0-9]{16})$/.test(input.deviceId)||!/^([a-f0-9]{64})$/.test(input.fingerprint))throw Error('Invalid guest control input');
-  const keys=['action','deviceId','fingerprint',...(input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:input.action==='maintenance'?['jobId']:[])];
+  if(!input||typeof input!=='object'||Array.isArray(input)||!['inventory','metrics','sanity','rollback','permission-reset','verify-legacy-controller','maintenance','maintenance-status'].includes(input.action)||!/^([a-f0-9]{16})$/.test(input.deviceId)||!/^([a-f0-9]{64})$/.test(input.fingerprint))throw Error('Invalid guest control input');
+  const keys=['action','deviceId','fingerprint',...(input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:['maintenance','maintenance-status'].includes(input.action)?['jobId']:[])];
   if(Object.keys(input).some(key=>!keys.includes(key)))throw Error('Unknown guest control input');
   const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
   const userData=process.platform==='win32'?path.join(process.env.APPDATA,'Aglit AI'):path.join(os.homedir(),'Library','Application Support','Aglit AI');
@@ -29,7 +29,31 @@ async function control(input) {
   }catch{}
   return metrics;
   }
-  if(input.action==='metrics')return {deviceId:input.deviceId,computerMetrics:await computerMetrics()};
+  async function deviceHealth(){
+    const health={checkedAt:Date.now(),supervisorReachable:false,guardedRollback:false,supervisorPid:null,activeGenerationId:null,generationId:null,healthCheckedAt:null,mainHealthy:null,remoteHealthy:null,state:'unknown',reason:'probe-unavailable'};
+    try{
+      const credential=JSON.parse(fs.readFileSync(path.join(userData,'ipc','sdk-ipc.json'),'utf8'));
+      const endpoint=new URL(credential.httpBaseUrl);
+      if(!credential.token||endpoint.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(endpoint.hostname)||endpoint.username||endpoint.password)return health;
+      const response=await fetch(new URL('/__aglit/deploy/status',endpoint),{headers:{'x-aglit-sdk-authorization':credential.token,'Connection':'close'},signal:AbortSignal.timeout(5000)});
+      const value=await response.json(),state=value.supervisor;
+      if(!response.ok||value.success!==true||!state||!Number.isSafeInteger(state.process?.pid)||state.process.pid<=0||!Object.hasOwn(state,'activeGenerationId')||state.activeGenerationId!==null&&!/^[A-Za-z0-9._-]{1,128}$/.test(state.activeGenerationId)||!state.generations||typeof state.generations!=='object'||Array.isArray(state.generations))return health;
+      health.supervisorReachable=true;health.guardedRollback=state.capabilities?.pipelineRollbackVersion===1;health.supervisorPid=state.process.pid;health.activeGenerationId=state.activeGenerationId;
+      const generations=Object.values(state.generations).filter(g=>g&&typeof g==='object'&&/^[A-Za-z0-9._-]{1,128}$/.test(g.id));
+      const generation=state.activeGenerationId?generations.find(g=>g.id===state.activeGenerationId):generations.filter(g=>g.status==='starting').sort((a,b)=>(b.startedAt||0)-(a.startedAt||0))[0];
+      health.generationId=generation?.id||null;
+      const sample=generation?.lastHealth;
+      if(Number.isSafeInteger(sample?.checkedAt)&&sample.checkedAt>=0&&sample.checkedAt<=health.checkedAt+120000){health.healthCheckedAt=sample.checkedAt;health.mainHealthy=typeof sample.mainOk==='boolean'?sample.mainOk:null;health.remoteHealthy=typeof sample.remoteOk==='boolean'?sample.remoteOk:null;}
+      if(health.healthCheckedAt!==null&&health.checkedAt-health.healthCheckedAt<=120000){
+        if(health.mainHealthy===false){health.state='unhealthy';health.reason='main-unhealthy';}
+        else if(health.remoteHealthy===false){health.state='unhealthy';health.reason='remote-unhealthy';}
+        else if(health.activeGenerationId&&health.mainHealthy===true&&health.remoteHealthy===true&&sample.ok===true){health.state='healthy';health.reason='none';}
+        else{health.state=health.activeGenerationId?'unknown':'starting';health.reason=health.activeGenerationId?'health-stale':'no-serving-generation';}
+      }else{health.state=health.activeGenerationId?'unknown':'starting';health.reason=health.activeGenerationId?'health-stale':'no-serving-generation';}
+    }catch{}
+    return health;
+  }
+  if(input.action==='metrics')return {deviceId:input.deviceId,computerMetrics:await computerMetrics(),health:await deviceHealth()};
   const sdk=JSON.parse(fs.readFileSync(path.join(userData,'ipc','sdk-ipc.json'),'utf8'));
   if(!sdk.token)throw Error('Guest SDK credential unavailable');
   const origin=new URL(sdk.httpBaseUrl||'http://127.0.0.1:49118');
@@ -38,6 +62,24 @@ async function control(input) {
     const response=await fetch(new URL('/__aglit/deploy/'+action,origin),{method:body?'POST':'GET',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(body?180000:15000)});
     if(!response.ok)throw Error('Supervisor '+action+' failed: '+response.status);return response.json();
   };
+  if(input.action==='maintenance-status'){
+    if(typeof input.jobId!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(input.jobId))throw Error('Invalid maintenance identity');
+    const root=path.join(userData,'pipeline-maintenance'),journal=path.join(root,input.jobId+'.json');
+    if(fs.lstatSync(root).isSymbolicLink()||fs.lstatSync(journal).isSymbolicLink())throw Error('Unsafe maintenance journal');
+    const prior=JSON.parse(fs.readFileSync(journal,'utf8')),receipt=prior.receipt;
+    if(prior.deviceId!==input.deviceId||prior.jobId!==input.jobId||receipt?.deviceId!==input.deviceId||!receipt.taskId||!receipt.runId)throw Error('Maintenance receipt unavailable');
+    const response=await fetch(new URL('/agents/root-agent/tools/execute',origin),{method:'POST',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:JSON.stringify({params:{name:'p1_task',arguments:{action:'get_run',taskId:receipt.taskId,runId:receipt.runId,x_aglit_ai_tool_reason:'Observe completion of the existing Pipeline cleanup workflow without launching another run'}}}),signal:AbortSignal.timeout(30000)});
+    const output=await response.json(),value=output.result?._meta?.result;
+    if(!response.ok||output.result?.isError||value?.success!==true||value.taskId!==receipt.taskId||value.run?.id!==receipt.runId||value.run.taskId!==receipt.taskId)throw Error('Cleanup completion binding unavailable');
+    const metrics=await computerMetrics(),status=value.run.status;
+    let state='pending',reason=value.activity?.blocker?.kind==='approval'?'approval-required':'running';
+    if(['failed','cancelled','canceled'].includes(status)){state='failed';reason=status==='failed'?'task-failed':'cancelled';}
+    else if(['completed','succeeded'].includes(status)){
+      state='failed';reason=metrics.diskFreeBytes===null?'capacity-unavailable':metrics.diskFreeBytes<50e9?'disk-below-minimum':'none';
+      if(reason==='none')state='succeeded';
+    }
+    return {deviceId:input.deviceId,taskId:receipt.taskId,runId:receipt.runId,checkedAt:Date.now(),state,reason,diskFreeBytes:metrics.diskFreeBytes,minimumFreeBytes:50e9};
+  }
   if(input.action==='maintenance'){
     if(typeof input.jobId!=='string'||! /^[A-Za-z0-9._-]{1,128}$/.test(input.jobId))throw Error('Invalid maintenance request identity');
     const root=path.join(userData,'pipeline-maintenance');fs.mkdirSync(root,{recursive:true,mode:0o700});
@@ -74,7 +116,28 @@ async function control(input) {
       if(!task||task.status!=='active'||task.isSystemTask!==true||task.systemTaskKey!==key||!Array.isArray(task.trigger)||task.trigger.length||task.chatTarget?.deviceId!==input.deviceId)throw Error('Pipeline cleanup task is paused, changed or outside this device');
       const graph=task.sequence,node=graph?.tool,cfg=node?.config,args=cfg?.arguments;
       if(!graph||Object.keys(graph).some(k=>k!=='tool')||node?.id!=='pipeline-device-cleanup'||node.type!=='call-tool'||cfg?.toolId!=='p1_chat'||cfg.agentId!=='root-agent'||Object.keys(cfg).some(k=>!['toolId','agentId','arguments','metadata'].includes(k))||!args||Object.keys(args).some(k=>!['action','message','create_session_id'].includes(k))||args.action!=='send_message'||args.message!==objective||args.create_session_id!=='{{workflow.sessionId}}'||cfg.metadata?.taskExecution?.autoApproveTools!==false||Object.keys(cfg.metadata).some(k=>k!=='taskExecution')||Object.keys(cfg.metadata.taskExecution).some(k=>k!=='autoApproveTools'))throw Error('Pipeline cleanup task no longer matches the guarded workflow');
-      if(['pending','queued','running','starting','waiting','paused'].includes(task.latestRunStatus)||task.latestRunId&&!task.latestRunStatus)throw Error('Existing cleanup run is busy, paused or unconfirmed');
+      if(task.latestRunStatus==='paused')throw Error('Existing cleanup run is paused; preserve it');
+      // Reuse a verified Pipeline-owned in-flight run instead of launching a duplicate.
+      const entries=fs.readdirSync(root);if(entries.length>100)throw Error('Maintenance receipt lookup is incomplete');
+      const priorRuns=[];
+      for(const name of entries.filter(n=>/^[A-Za-z0-9._-]{1,128}\.json$/.test(n)&&n!==input.jobId+'.json')){
+        const filename=path.join(root,name),stat=fs.lstatSync(filename);if(!stat.isFile()||stat.isSymbolicLink()||stat.size>65536)continue;
+        const prior=JSON.parse(fs.readFileSync(filename,'utf8')),receipt=prior.receipt;
+        if(prior.deviceId===input.deviceId&&name===prior.jobId+'.json'&&receipt?.deviceId===input.deviceId&&receipt.state==='requested'&&receipt.minimumFreeBytes===50e9&&receipt.taskId===task.id&&/^[A-Za-z0-9._-]{1,128}$/.test(receipt.runId)&&Number.isSafeInteger(receipt.requestedAt))priorRuns.push({jobId:prior.jobId,receipt});
+      }
+      priorRuns.sort((a,b)=>b.receipt.requestedAt-a.receipt.requestedAt);
+      for(const prior of priorRuns.slice(0,3)){
+        if(task.latestRunId&&task.latestRunId!==prior.receipt.runId)continue;
+        const value=await tool({action:'get_run',taskId:task.id,runId:prior.receipt.runId});
+        if(value.taskId!==task.id||value.run?.id!==prior.receipt.runId||value.run.taskId!==task.id)throw Error('Existing cleanup run binding changed');
+        if(value.run.status==='paused')throw Error('Existing cleanup run is paused; preserve it');
+        if(value.run.status==='running'&&value.durable_state?.status==='running'&&value.activity?.provider_owner_present===true){
+          const metrics=await computerMetrics();const receipt={...prior.receipt,requestedAt:Date.now(),diskFreeBytesBefore:metrics.diskFreeBytes};
+          writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,reusedFromJobId:prior.jobId,receipt});return receipt;
+        }
+        if(!['completed','succeeded','failed','cancelled','canceled'].includes(value.run.status))throw Error('Existing cleanup owner is unconfirmed; preserve it');
+      }
+      if(['pending','queued','running','starting','waiting'].includes(task.latestRunStatus)||task.latestRunId&&!task.latestRunStatus)throw Error('Existing cleanup run is busy or unconfirmed');
       const metrics=await computerMetrics();
       writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,phase:'requesting',requestedAt:Date.now()});
       const launched=await tool({action:'run',taskId:task.id,triggerSource:'manual'});
@@ -94,6 +157,7 @@ async function control(input) {
     if(!before.activeGenerationId||before.untrackedRuntimeCount!==0)throw Error('No active runtime or untracked runtime roots present');
     const health=await call('canary/'+encodeURIComponent(before.activeGenerationId)+'/health');
     if(health.success!==true||health.generationId!==before.activeGenerationId||health.activeGenerationId!==before.activeGenerationId)throw Error('Serving runtime sanity check failed');
+    const sample=await deviceHealth();if(sample.state!=='healthy'||sample.activeGenerationId!==before.activeGenerationId||sample.supervisorPid!==before.supervisorPid)throw Error('Fresh serving app health was not verified');
   }
   if(input.action==='rollback')await call('rollback',{generationId:input.generationId,expectedActiveGenerationId:input.expectedActiveGenerationId,force:input.force===true});
   let result=input.action==='rollback'?await call('inventory'):before;
@@ -139,6 +203,8 @@ async function control(input) {
     if(local==='unknown'){delete result.operationState;delete result.operationEvidence;}
   }
   result.computerMetrics=await computerMetrics();
+  const health=await deviceHealth();
+  if(!health.supervisorReachable||health.supervisorPid===result.supervisorPid&&health.activeGenerationId===result.activeGenerationId)result.health=health;
   // Emit only the schema-backed inventory, never SDK config or local paths.
   return result;
 }
