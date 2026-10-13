@@ -31,10 +31,19 @@ def discover_ids():
     for root in roots:
         if not os.path.isdir(root):
             continue
-        for dirpath, _, filenames in os.walk(root):
-            if os.path.basename(dirpath) != "Extensions" and "Preferences" not in filenames:
+        # Read only registered profile metadata, never walk browser data/caches.
+        profile_names = {"Default"}
+        try:
+            with open(os.path.join(root, "Local State"), encoding="utf-8") as handle:
+                registered = (json.load(handle).get("profile") or {}).get("info_cache") or {}
+            if isinstance(registered, dict):
+                profile_names.update(list(registered)[:32])
+        except (OSError, ValueError):
+            pass
+        for profile_name in sorted(profile_names):
+            if not isinstance(profile_name, str) or profile_name in (".", "..") or "/" in profile_name or "\\" in profile_name:
                 continue
-            pref_path = os.path.join(dirpath, "Preferences")
+            pref_path = os.path.join(root, profile_name, "Preferences")
             if not os.path.isfile(pref_path):
                 continue
             try:
@@ -157,7 +166,7 @@ if os.path.isfile(user_policy_path):
         temporary.flush()
         subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "wheel", "-m", "644", temporary.name, user_policy_path], check=True)
     policy_changed = policy_changed or user_before != plistlib.dumps(user_payload, sort_keys=True)
-if policy_changed:
+if policy_changed and os.environ.get("AGLIT_CHROME_REFRESH_PREFERENCE_CACHE", "1") != "0":
     for command in (["/usr/bin/killall", "-u", policy_user, "cfprefsd"], ["sudo", "-n", "/usr/bin/killall", "-u", "root", "cfprefsd"]):
         result = subprocess.run(command, capture_output=True, timeout=10)
         if result.returncode not in (0, 1):
