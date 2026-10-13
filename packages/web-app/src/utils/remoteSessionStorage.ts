@@ -1,3 +1,4 @@
+import { isNativeRemoteSessionContext, getNativeRemoteDeviceId } from '@aglit-ai/public-api-client';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
 const REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY = 'aglit.remoteSession.pinnedDeviceId';
@@ -102,7 +103,7 @@ export const clearRemoteSession = (): void => {
 };
 
 export const getPinnedRemoteDeviceId = (): string | null =>
-  normalizeRemoteDeviceId(
+  isNativeRemoteSessionContext() ? getNativeRemoteDeviceId() : normalizeRemoteDeviceId(
     readStoredValue(
       REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY,
       '__AGLIT_REMOTE_PINNED_DEVICE_ID__',
@@ -116,6 +117,9 @@ export const getPinnedRemoteDeviceId = (): string | null =>
 
 export const setPinnedRemoteDeviceId = (value: string): void => {
   const normalized = normalizeRemoteDeviceId(value);
+  if (isNativeRemoteSessionContext() && normalized !== getNativeRemoteDeviceId()) {
+    throw new Error('Native device selection must change through the native session scope');
+  }
   if (!normalized) {
     clearPinnedRemoteDeviceId();
     return;

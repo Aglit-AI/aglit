@@ -26,8 +26,10 @@ export function preparePrivatePushPayload(
   // This is an authorization audience, not a presentation field. Keep it intact
   // so removing private content cannot broaden notification recipients.
   if (Array.isArray(original.allowedNotificationRecipientEmails)) {
-    data.allowedNotificationRecipientEmails = original.allowedNotificationRecipientEmails
-      .filter((value): value is string => typeof value === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value));
+    data.allowedNotificationRecipientEmails = original.allowedNotificationRecipientEmails.filter(
+      (value): value is string =>
+        typeof value === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
+    );
   }
   if (typeof data.deviceId === 'string' && typeof data.sessionId === 'string') {
     data.deepLink = `aglit-ai://employees/${encodeURIComponent(data.deviceId)}/chats/${encodeURIComponent(data.sessionId)}`;
@@ -61,6 +63,7 @@ export function createPrivatePushDeliveries(
   devices: readonly { deviceId: string; status: string }[]
 ): Array<{ deviceId: string; payload: PushNotificationPayload }> {
   const { outer } = preparePrivatePushPayload(payload);
-  return devices.filter(device => device.status === 'active')
-    .map(device => ({ deviceId: device.deviceId, payload: outer }));
+  return devices
+    .filter((device) => device.status === 'active')
+    .map((device) => ({ deviceId: device.deviceId, payload: outer }));
 }

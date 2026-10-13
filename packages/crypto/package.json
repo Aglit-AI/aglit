@@ -45,6 +45,9 @@
       ],
       "remote-http-channel": [
         "dist/remote-http-channel.d.ts"
+      ],
+      "remote-voice-channel": [
+        "dist/remote-voice-channel.d.ts"
       ]
     }
   },
@@ -132,12 +135,23 @@
     "./remote-channel-binding": {
       "types": "./dist/remote-channel-binding.d.ts",
       "react-native": "./src/remote-channel-binding.ts",
-      "default": "./dist/remote-channel-binding.js"
+      "default": "./dist/remote-channel-binding.js",
+      "import": "./dist/esm/remote-channel-binding.js",
+      "require": "./dist/remote-channel-binding.js"
     },
     "./remote-http-channel": {
       "types": "./dist/remote-http-channel.d.ts",
       "react-native": "./src/remote-http-channel.ts",
-      "default": "./dist/remote-http-channel.js"
+      "default": "./dist/remote-http-channel.js",
+      "import": "./dist/esm/remote-http-channel.js",
+      "require": "./dist/remote-http-channel.js"
+    },
+    "./remote-voice-channel": {
+      "types": "./dist/remote-voice-channel.d.ts",
+      "react-native": "./src/remote-voice-channel.ts",
+      "import": "./dist/esm/remote-voice-channel.js",
+      "require": "./dist/remote-voice-channel.js",
+      "default": "./dist/remote-voice-channel.js"
     }
   },
   "scripts": {

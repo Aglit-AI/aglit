@@ -65,3 +65,5 @@ export * from './device-identity';
 
 export * from './remote-channel-binding';
 export * from './remote-http-channel';
+
+export * from './remote-voice-channel';

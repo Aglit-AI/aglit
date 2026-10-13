@@ -1095,3 +1095,7 @@ export {
   type RemoteSessionSigningProvider,
   type RemoteSessionSigningMaterial,
 } from './remote-session-crypto';
+
+export { verifyRemoteBootstrapIdentity, pinKey, readVerifiedDeviceFingerprint } from './browser-device-identity';
+
+export { isNativeRemoteSessionContext, getNativeRemoteDeviceId, getNativeRemoteBootstrapKeys, commitNativeRemoteBootstrap } from './browser-native-bootstrap';
