@@ -114,10 +114,13 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
             const stageJob=data.jobs.find(j=>j.action===(channel==='canary'?'canary':'promote'));
             if(stageJob){const badge=top.querySelector('.status')!;badge.textContent='Last deploy · '+stageJob.state;badge.className='status '+(stageJob.state==='succeeded'?'good':stageJob.state==='failed'?'failed':'running');append(card,element('p',(stageJob.sha||'').slice(0,12)+' · '+new Date(stageJob.updatedAt).toLocaleString(),'mono'));}
             if(channel==='canary'){
-              const platform=element('select') as HTMLSelectElement;platform.setAttribute('aria-label','Build platform');
-              for(const [value,label]of [['mac','macOS'],['win','Windows']]){const option=element('option',label);option.value=value;append(platform,option);}
-              restoreSelection(platform);append(sourceRoot,platform);
-              const build=button('Build selected revision',async()=>command({action:'build',sha:select.value,platform:platform.value}));build.disabled=!source?.commits.length;build.className='primary';append(sourceRoot,build);
+              const buildTarget=document.createElement('select');buildTarget.setAttribute('aria-label','Build target');
+              const placeholder=element('option','Select a build target') as HTMLOptionElement;placeholder.value='';append(buildTarget,placeholder);
+              for(const device of team.devices){const option=element('option',device.name+' · '+(device.platform==='mac'?'macOS':'Windows')) as HTMLOptionElement;option.value=device.deviceId;append(buildTarget,option);}
+              restoreSelection(buildTarget);
+              const build=button('Build selected revision',async()=>command({action:'build',sha:select.value,deviceId:buildTarget.value}));
+              const updateBuild=()=>{build.disabled=!source?.commits.length||!buildTarget.value;};buildTarget.addEventListener('change',updateBuild);updateBuild();build.className='primary';
+              append(sourceRoot,buildTarget,element('small','Builds the selected platform without deploying. Requires its native builder.'),build);
             }
 
             const teamPanel=element('details',undefined,'team-panel') as HTMLDetailsElement;teamPanel.dataset.panel=flow.id+'-'+channel+'-team';teamPanel.open=expanded.has(teamPanel.dataset.panel);const teamSummary=element('summary');teamSummary.setAttribute('aria-label',team.name+' agents');append(teamSummary,element('strong',team.name),element('span',team.devices.length+(team.devices.length===1?' device':' devices'),'status'));append(teamPanel,teamSummary);append(card,teamPanel);const teamBody=element('div',undefined,'team-body');append(teamPanel,teamBody);
@@ -126,7 +129,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
             for(const release of releases){const option=element('option',releaseLabel(release)) as HTMLOptionElement;option.value=release.id;append(candidate,option);}
             restoreSelection(candidate);
             const deploy=button(channel==='canary'?'Deploy':'Promote',async()=>{if(channel==='canary'||confirm('Promote this exact candidate to Demo Team?'))await command({action:channel==='canary'?'canary':'promote',releaseId:candidate.value,...(target.value?{deviceId:target.value}:{})});});
-            const updateDeploy=()=>{deploy.disabled=!candidate.value||!policy.deployEnabled||channel==='production'&&!canaryVerified(candidate.value);};candidate.addEventListener('change',updateDeploy);updateDeploy();const controls=element('div',undefined,'deploy-controls');append(controls,candidate,deploy);append(teamBody,controls);
+            const updateDeploy=()=>{const release=releases.find(r=>r.id===candidate.value);const targets=team.devices.filter(d=>target.value?d.deviceId===target.value:!!release?.build?.modes?.[d.platform]);const supported=targets.length>0&&targets.every(d=>!!release?.build?.modes?.[d.platform]);deploy.disabled=!candidate.value||!supported||!policy.deployEnabled||channel==='production'&&!canaryVerified(candidate.value);deploy.title=supported?'Targets devices matching the candidate platforms':'Select a candidate for this device platform';};candidate.addEventListener('change',updateDeploy);target.addEventListener('change',updateDeploy);updateDeploy();const controls=element('div',undefined,'deploy-controls');append(controls,candidate,deploy);append(teamBody,controls);
             for(const device of team.devices){const inv=data.inventory.find(i=>i.deviceId===device.deviceId);const observation=data.observations?.find(o=>o.deviceId===device.deviceId);const hasInventory=inv&&inv.observedAt!==null;const known=hasInventory&&fresh(inv.observedAt)&&(!observation||observation.status==='available');
               const agent=element('details',undefined,'device');agent.dataset.deviceId=device.deviceId;agent.dataset.panel=flow.id+'-'+channel+'-'+device.deviceId;agent.open=expanded.has(agent.dataset.panel);
               const title=element('summary');title.setAttribute('aria-label',device.name+' details');const status=known?'Observed':observation?.status==='unavailable'?'Needs attention':'Unknown';append(title,element('strong',device.name),element('span',status,'status'));const d=element('div',undefined,'device-body');append(d,element('small',(device.platform==='mac'?'macOS':'Windows')+' · '+device.host));append(agent,title,d);append(teamBody,agent);
@@ -244,6 +247,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
     for(const job of data.jobs){
       const execution=element('details',undefined,'resource');execution.dataset.jobId=job.id;(execution as HTMLDetailsElement).open=openJobs.has(job.id);append(execution,element('summary',job.action+' · '+(job.action==='maintenance'&&job.state==='succeeded'?'Task requested':job.state)+' · '+new Date(job.createdAt).toLocaleString()));
       append(execution,element('p','Requested revision: '+(job.sha||'Not applicable')+' · Operator: '+job.actor,'mono'),element('p','Job: '+job.id,'mono'));
+      if(job.action==='build')append(execution,element('p','Build targets: '+job.deviceIds.map(id=>{const device=data.teams.flatMap(t=>t.devices).find(d=>d.deviceId===id);return device?device.name+' · '+device.platform:id;}).join(', '),'mono'));
       if(job.state==='queued'&&!job.workflowForDeploy){const cancel=button('Cancel queued command',async()=>{if(confirm('Cancel this queued command? Running operations will remain protected.'))await command({action:'cancel',targetJobId:job.id,expectedUpdatedAt:job.updatedAt});});append(execution,cancel);}
       if(job.state==='uncertain'&&['build','canary','promote','rollback','permission-reset'].includes(job.action)){
         const reconcile=button('Reconcile device outcomes',async()=>{await command({action:'reconcile',targetJobId:job.id,expectedUpdatedAt:job.updatedAt});});

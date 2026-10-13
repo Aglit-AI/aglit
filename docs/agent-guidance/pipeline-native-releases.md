@@ -1,6 +1,6 @@
 # Pipeline native releases
 
-Build selects macOS or Windows. A native runner claims only jobs for its platform; legacy claims default to macOS. The ingress and generated API contract accept the same platform enum and reject unknown inputs.
+Build selects a registered Staging device and produces its native platform without deploying it. A native runner claims only jobs for its platform; legacy claims default to macOS. The ingress and generated API contract accept the same platform enum and reject unknown inputs.
 
 A sealed candidate targets only devices for its admitted platforms. An explicit incompatible device is rejected. Demo promotion requires every Squad device on those platforms to have served that exact candidate and passed post-deploy sanity. Independent native candidates never borrow another candidate’s canary proof.
 

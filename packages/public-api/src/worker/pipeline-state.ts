@@ -148,14 +148,15 @@ export class PipelineState {
       }
       const teams = pipelineTargets();
       const ids = (channel: string) => teams.find(team => team.channel === channel)!.devices.map(device => device.deviceId);
-      let deviceIds = command.action === 'canary' ? ids('canary') : command.action === 'promote' ? ids('production') : teams.flatMap(team => team.devices.map(device => device.deviceId));
+      let deviceIds = command.action === 'canary' || command.action === 'build' ? ids('canary') : command.action === 'promote' ? ids('production') : teams.flatMap(team => team.devices.map(device => device.deviceId));
       if(command.action==='build') {
-        const platform=command.platform ?? 'mac';
-        deviceIds=teams.flatMap(team=>team.devices).filter(device=>device.platform===platform).map(device=>device.deviceId);
+        const target=teams.find(team=>team.channel==='canary')!.devices.find(device=>device.deviceId===command.deviceId);
+        if(!target||command.platform!==undefined&&command.platform!==target.platform)throw new Conflict('Build target must match a registered Staging platform');
+        deviceIds=[target.deviceId];
         if(!deviceIds.length)throw new Conflict('No configured devices for the selected build platform');
       }
       if (command.action==='sanity' || command.action==='maintenance' || command.action==='inventory'&&command.channel) deviceIds = ids(command.channel!);
-      if (['canary','promote','sanity','maintenance'].includes(command.action) && 'deviceId' in command && command.deviceId !== undefined) {
+      if (['build','canary','promote','sanity','maintenance'].includes(command.action) && 'deviceId' in command && command.deviceId !== undefined) {
         if (!deviceIds.includes(command.deviceId)) throw new Conflict('Device is outside the selected pipeline stage');
         deviceIds = [command.deviceId];
       }

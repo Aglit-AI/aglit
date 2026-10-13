@@ -3582,15 +3582,19 @@ components:
             - action
             - requestId
             - sha
+            - deviceId
           properties:
             action:
               type: string
               const: build
+            deviceId:
+              type: string
+              pattern: '^[a-f0-9]{16}$'
+              description: Registered Staging device whose platform the native builder must produce. Building does not deploy to this device.
             platform:
               type: string
               enum: [mac, win]
-              default: mac
-              description: Native platform to build; archives for other platforms require their own native build.
+              description: Optional explicit native platform; must match the selected registered Staging device.
             requestId:
               type: string
               pattern: ^[A-Za-z0-9._-]{1,128}$
@@ -4080,6 +4084,7 @@ components:
           enum: [canary, production]
         resetPermissions: { type: boolean }
         blockingReason: { type: string }
+        deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
         sha:
           type: string
         releaseId:
