@@ -1,5 +1,6 @@
 import { constants, promises as fs } from 'fs';
 import * as path from 'path';
+import { inflateRawSync } from 'zlib';
 import AdmZip from 'adm-zip';
 
 const MAX_ENTRIES = 10_000;
@@ -204,6 +205,9 @@ export async function createRemotePackageArtifactZip(options: {
   };
   const walk = async (directory: string, prefix: string) => {
     for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+      // Direct-layout caches place this service-owned marker beside metadata.
+      // Never inspect or distribute it; all other private state remains rejected.
+      if (!prefix && entry.name === '.ready') continue;
       const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (++count > MAX_ENTRIES) invalid(relative, 'entry count exceeds 10000');
       const folded = relative.toLowerCase();
@@ -252,6 +256,7 @@ export async function extractWorkspaceZip(zipBuffer: Buffer, targetDir: string):
   const defaultsPrefix = roots[0];
   const packagePrefix = defaultsPrefix.replace(/defaults\/$/, '');
   let total = 0;
+  let actualTotal = 0;
   const validated: Array<{ name: string; data: Buffer }> = [];
   for (const entry of entries) {
     const name = entry.entryName.replace(/\/$/, '');
@@ -278,8 +283,36 @@ export async function extractWorkspaceZip(zipBuffer: Buffer, targetDir: string):
     if (entry.header.size > MAX_FILE_BYTES) invalid(name, 'file exceeds 64 MiB');
     total += entry.header.size;
     if (total > MAX_EXPANDED_BYTES) invalid(name, 'expanded archive exceeds 256 MiB');
-    const data = entry.getData();
+    let data: Buffer;
+    if (entry.header.size === 0) {
+      // adm-zip only sets maxOutputLength for positive declared sizes. Handle
+      // empty entries ourselves so a forged zero cannot disable its inflate cap.
+      const compressed = entry.getCompressedData();
+      if (
+        entry.header.encrypted ||
+        compressed.length !== entry.header.compressedSize ||
+        entry.header.crc !== 0
+      )
+        invalid(name, 'invalid empty entry');
+      if (entry.header.method === 0) {
+        data = compressed;
+      } else if (entry.header.method === 8) {
+        try {
+          // zlib requires a positive limit. Any emitted byte is still rejected below.
+          data = inflateRawSync(compressed, { maxOutputLength: 1 });
+        } catch {
+          invalid(name, 'invalid empty compressed entry');
+        }
+      } else {
+        invalid(name, 'unsupported empty entry compression');
+      }
+    } else {
+      data = entry.getData();
+    }
     if (data.length !== entry.header.size) invalid(name, 'invalid expanded size');
+    if (data.length > MAX_FILE_BYTES) invalid(name, 'file exceeds 64 MiB');
+    actualTotal += data.length;
+    if (actualTotal > MAX_EXPANDED_BYTES) invalid(name, 'expanded archive exceeds 256 MiB');
     assertContent(name, data);
     validated.push({ name, data });
   }

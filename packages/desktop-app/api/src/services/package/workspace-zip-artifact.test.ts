@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
+import zlib from 'zlib';
 import { afterEach, mock, test } from 'node:test';
 import AdmZip from 'adm-zip';
 import { resolveRemoteZipPackageRoots } from './remote-workspace-package-cache';
@@ -228,4 +229,87 @@ test('first remote ZIP fetch creates a safe cache parent in empty user data and 
     /unsafe cache identifier/
   );
   assert.equal(requests, 1);
+});
+
+function declaredEmptyDeflatedZip(payload: Buffer): Buffer {
+  const zip = safeZip();
+  const name = 'defaults/assets/empty.txt';
+  // Store deflated bytes verbatim, then construct a central/local declaration
+  // of an empty deflated entry. Fixtures remain tiny even in the malformed case.
+  zip.addFile(name, zlib.deflateRawSync(payload));
+  zip.getEntry(name)!.header.method = 0;
+  const parsed = new AdmZip(zip.toBuffer());
+  const entry = parsed.getEntry(name)!;
+  entry.header.method = 8;
+  entry.header.size = 0;
+  entry.header.crc = 0;
+  return parsed.toBuffer();
+}
+
+test('a forged zero expanded size cannot remove the decompression output cap', async () => {
+  const root = await fixture();
+  const bytes = declaredEmptyDeflatedZip(Buffer.from('small synthetic nonempty payload'));
+  const original = zlib.inflateRawSync;
+  const calls: number[] = [];
+  mock.method(zlib, 'inflateRawSync', (input: Buffer, options: zlib.ZlibOptions) => {
+    // Metadata has a normal positive cap; the malicious empty entry must have 1.
+    calls.push(options.maxOutputLength!);
+    assert.ok(options.maxOutputLength! > 0);
+    return original(input, options);
+  });
+  const target = path.join(root, 'malformed-zero');
+  await assert.rejects(extractWorkspaceZip(bytes, target), /invalid empty compressed entry/);
+  assert.ok(calls.includes(1));
+  await assert.rejects(fs.access(target), /ENOENT/);
+});
+
+test('legitimate stored and deflated empty resources extract as empty files', async () => {
+  const root = await fixture();
+  const stored = safeZip();
+  stored.addFile('defaults/assets/empty.txt', Buffer.alloc(0));
+  for (const [index, bytes] of [
+    stored.toBuffer(),
+    declaredEmptyDeflatedZip(Buffer.alloc(0)),
+  ].entries()) {
+    const target = path.join(root, `normal-empty-${index}`);
+    await extractWorkspaceZip(bytes, target);
+    assert.equal((await fs.stat(path.join(target, 'defaults/assets/empty.txt'))).size, 0);
+  }
+});
+
+test('a cached direct-layout workspace can be republished without its runtime ready marker', async () => {
+  const root = await fixture();
+  const userDataPath = path.join(root, 'direct-user-data');
+  await fs.mkdir(userDataPath);
+  const zip = new AdmZip();
+  zip.addFile('metadata.json', Buffer.from('{"slug":"synthetic-direct"}'));
+  zip.addFile('agents/user-agents.json', Buffer.from('[]'));
+  mock.method(globalThis, 'fetch', async () => new Response(new Uint8Array(zip.toBuffer())));
+  const cached = await resolveRemoteZipPackageRoots({
+    userDataPath,
+    reference: {
+      id: 'direct-reference',
+      sourceReference: 'https://cdn.example.invalid/direct.zip',
+    },
+    publicApiBaseUrl: 'https://console.aglit.ai/api',
+  });
+  assert.ok(cached);
+  assert.equal(cached.packageRoot, cached.defaultsRoot);
+  await fs.access(path.join(cached.defaultsRoot, '.ready'));
+  // Even marker contents that would fail the content scanner must be ignored,
+  // never inspected or copied into the republished archive.
+  await fs.writeFile(
+    path.join(cached.defaultsRoot, '.ready'),
+    '-----BEGIN PRIVATE KEY-----\nsynthetic service marker'
+  );
+  const exported = new AdmZip(await createRemotePackageArtifactZip(cached));
+  assert.deepEqual(
+    exported
+      .getEntries()
+      .map((entry) => entry.entryName)
+      .sort(),
+    ['defaults/agents/user-agents.json', 'defaults/metadata.json']
+  );
+  await fs.writeFile(path.join(cached.defaultsRoot, '.env'), 'synthetic private fixture');
+  await assert.rejects(createRemotePackageArtifactZip(cached), /private state/);
 });
