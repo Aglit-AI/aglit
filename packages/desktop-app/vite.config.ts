@@ -602,6 +602,14 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           __dirname,
           '../public-api-client/src/mobile-remote-session-client.ts'
         ),
+        '@aglit-ai/public-api-client/browser-native-bootstrap': path.resolve(
+          __dirname,
+          '../public-api-client/src/browser-native-bootstrap.ts'
+        ),
+        '@aglit-ai/public-api-client/browser-device-identity': path.resolve(
+          __dirname,
+          '../public-api-client/src/browser-device-identity.ts'
+        ),
         '@aglit-ai/public-api-client': path.resolve(__dirname, '../public-api-client/src/index.ts'),
         // Types package: resolve subpaths before the main entry.
         '@aglit-ai/types/device-metadata-refresh': path.resolve(

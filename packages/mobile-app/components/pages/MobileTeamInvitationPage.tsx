@@ -71,7 +71,9 @@ export function MobileTeamInvitationPage({ teamId, email, client, onSignIn, onCo
           </TouchableOpacity>
         </> : busy ? <ActivityIndicator accessibilityLabel="Loading invitation" /> : null}
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-        {!busy && !invitation ? <TouchableOpacity accessibilityRole="button" onPress={onSignIn}><Text style={styles.link}>Sign in with another email</Text></TouchableOpacity> : null}
+        <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={onSignIn}>
+          <Text style={styles.link}>Switch account</Text>
+        </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
   );

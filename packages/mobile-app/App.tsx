@@ -2372,18 +2372,18 @@ function AppContent(): React.JSX.Element {
   const handleReturnToSignIn = useCallback(() => {
     setIsPublicLoginRequired(true);
     void (async () => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
       try {
-        await fetch(mobilePublicApiClient.resolveUrl('/users/me/logout'), {
-          method: 'POST',
-          credentials: 'include',
-          headers: buildAuthHeaders(),
-        });
-      } catch (error) {
-        console.warn('[mobile auth] Unable to revoke session while switching accounts', error);
+        await invitationClient.invoke('/users/me/logout', {}, { signal: controller.signal });
+      } catch {
+        console.warn('[mobile auth] Unable to revoke session while switching accounts');
+      } finally {
+        clearTimeout(timeout);
       }
       await clearAuthState();
     })();
-  }, [buildAuthHeaders, clearAuthState]);
+  }, [invitationClient, clearAuthState]);
 
   const continueFromInvitation = async (invitation: PublicApiSchema.components['schemas']['PublicApiTeamInvitation']) => {
     if (invitation.conversation) {
