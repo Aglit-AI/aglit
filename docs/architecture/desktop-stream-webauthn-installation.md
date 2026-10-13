@@ -240,9 +240,14 @@ Earlier cloud IDs above are superseded. Do not rebuild or resubmit completed rel
   public-only Console restoration was started from reviewed master
   `23748255f8ec0e366ab72f6bc5f047db8338349a` in the clean owned launcher
   `/private/tmp/aglit-fido-release-934`, with the shared build lease, source guards
-  and forced fresh UI build. Unified execution session `62291` is the current
-  restoration job; verify terminal outcome and production asset hashes before
-  reporting delivery. Agle runtime activation remains separate.
+  and forced fresh UI build. Unified execution session `62291` completed with
+  exit 0: worker `2e5bbdf8-1011-4209-901d-dc96d523230b` deployed at 16:25 UTC,
+  and production matched all six built entry assets. The job released only its
+  own build lease. Fresh Chrome loaded entry `CKbYvmUY.js`; its 40 modules all
+  returned 200, with origin-override/passkey/native markers in `nsEoQEU02.js`
+  and private FIDO channel markers in `CnS9urIs2.js` and `D_fXFVf42.js`.
+  Agle still failed device-identity bootstrap on the older serving runtime;
+  Apple remained In Progress. Runtime activation and FIDO ceremonies are separate.
 - **iPhone:** EAS `ea1c5737-5f39-44c1-a6ed-7c2032ed3f32`, source `a1ecb29303`,
   version **1.0.270 (379)**, finished. IPA SHA-256
   `92e472c8d51105c23c8c184cf5738721d28bb87174e69c612985bbf4af1c3723`.
