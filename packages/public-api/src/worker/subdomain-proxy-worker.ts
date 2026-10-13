@@ -19,17 +19,15 @@ import { Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { shouldLogInfo } from '../core/info-logging';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
-import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
 import managedDevices from './managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 
 // Import Cloudflare Workers types
-import type { AnalyticsEngineDataset, Fetcher, KVNamespace } from '@cloudflare/workers-types';
+import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
 
 interface Env {
   SUBDOMAIN_REGISTRY: KVNamespace;
   SCOPED_REMOTE_DEVICES?: KVNamespace;
-  PUBLIC_API?: Fetcher;
   ENVIRONMENT: string;
   CLOUDFLARE_ACCOUNT_ID: string;
   AGLIT_DEVICE_API_ORIGIN?: string;
@@ -73,7 +71,7 @@ const INTERNAL_RESOLUTION_HEADERS = [
   'x-aglit-resolved-device-id',
   'x-aglit-resolved-tunnel-url',
 ];
-const VANITY_REMOTE_ACCESS_ROOT_ASSET_PATHS = new Set([
+const DEVICE_ROOT_ASSET_PATHS = new Set([
   '/favicon.png',
   '/logo.png',
   '/logo-icon.png',
@@ -82,16 +80,14 @@ const VANITY_REMOTE_ACCESS_ROOT_ASSET_PATHS = new Set([
   '/startup-bootstrap.js',
   '/oauth-callback-bridge.js',
 ]);
-const VANITY_REMOTE_ACCESS_ROOT_ASSET_PREFIXES = ['/models/'] as const;
-const VANITY_STATIC_ASSET_PREFIXES = [
-  ...VANITY_REMOTE_ACCESS_ROOT_ASSET_PREFIXES,
+const DEVICE_ROOT_ASSET_PREFIXES = ['/models/'] as const;
+const DEVICE_STATIC_ASSET_PREFIXES = [
+  ...DEVICE_ROOT_ASSET_PREFIXES,
   '/assets/',
   '/icons/',
   '/remote-access/assets/',
   '/remote-access/icons/',
 ] as const;
-const VANITY_STATIC_ASSET_EXTENSION_PATTERN =
-  /\.(?:css|js|mjs|map|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|otf|mp4|webm)$/i;
 
 const LOCAL_DEV_FALLBACK_ROOT = 'aglit.app';
 
@@ -324,113 +320,6 @@ app.use('*', async (c, next) => {
   await next();
 });
 
-const RESERVED_PUBLIC_HOSTS = new Set(['app', 'api', 'demo', 'store', 'www']);
-
-const extractWorkspaceSubdomainCandidate = (hostname: string, env: Env): string | null => {
-  const normalizedHost = hostname.trim().toLowerCase();
-  const candidateHosts = ['.aglit.ai'];
-  if (env.ENVIRONMENT !== 'production') {
-    candidateHosts.push(`.${getDemoDomainRoot(env)}`, '.aglit.test', '.aglit.app', '.localhost');
-  }
-
-  for (const suffix of candidateHosts) {
-    if (!normalizedHost.endsWith(suffix)) {
-      continue;
-    }
-    const candidate = normalizedHost.slice(0, -suffix.length);
-    if (!candidate || candidate.includes('.') || RESERVED_PUBLIC_HOSTS.has(candidate)) {
-      return null;
-    }
-    return candidate;
-  }
-
-  return null;
-};
-
-type GeneratedWorkspaceRoutingEntry = {
-  workspaceId: string;
-  companyId?: string;
-};
-
-type WorkspaceSubdomainRegistration = SubdomainRegistration & {
-  routeKind?: string;
-  vanitySubdomain?: string;
-  workspaceId?: string;
-  companyId?: string;
-  companyName?: string;
-};
-
-const GENERATED_WORKSPACE_BY_VANITY_TOKEN = new Map<string, GeneratedWorkspaceRoutingEntry>();
-for (const workspace of (generatedEnterpriseWorkspaces.workspaces as Array<
-  Record<string, unknown>
-> | null) ?? []) {
-  const workspaceId =
-    typeof workspace.workspaceId === 'string' && workspace.workspaceId.trim().length > 0
-      ? workspace.workspaceId.trim()
-      : '';
-  if (!workspaceId) {
-    continue;
-  }
-  const companyId =
-    typeof workspace.companyId === 'string' && workspace.companyId.trim().length > 0
-      ? workspace.companyId.trim().toLowerCase()
-      : undefined;
-  const vanitySubdomains = Array.isArray(workspace.vanitySubdomains)
-    ? workspace.vanitySubdomains
-    : [];
-  for (const token of vanitySubdomains) {
-    if (typeof token !== 'string' || token.trim().length === 0) {
-      continue;
-    }
-    const normalizedToken = token.trim().toLowerCase();
-    if (GENERATED_WORKSPACE_BY_VANITY_TOKEN.has(normalizedToken)) {
-      continue;
-    }
-    GENERATED_WORKSPACE_BY_VANITY_TOKEN.set(normalizedToken, {
-      workspaceId,
-      ...(companyId ? { companyId } : {}),
-    });
-  }
-}
-
-const resolveGeneratedWorkspaceRoutingEntryByVanitySubdomain = (
-  subdomain: string | null | undefined
-): GeneratedWorkspaceRoutingEntry | null => {
-  if (typeof subdomain !== 'string') {
-    return null;
-  }
-  const normalized = subdomain.trim().toLowerCase();
-  if (!normalized) {
-    return null;
-  }
-  return GENERATED_WORKSPACE_BY_VANITY_TOKEN.get(normalized) ?? null;
-};
-
-const trimOptionalString = (value: unknown): string => {
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : '';
-};
-
-const resolveWorkspaceRoutingEntryFromRegistration = (
-  registration: SubdomainRegistration | null | undefined
-): GeneratedWorkspaceRoutingEntry | null => {
-  if (!registration || typeof registration !== 'object') {
-    return null;
-  }
-  const workspaceRegistration = registration as WorkspaceSubdomainRegistration;
-  if (workspaceRegistration.routeKind !== 'workspace-vanity') {
-    return null;
-  }
-  const workspaceId = trimOptionalString(workspaceRegistration.workspaceId);
-  if (!workspaceId) {
-    return null;
-  }
-  const companyId = trimOptionalString(workspaceRegistration.companyId).toLowerCase();
-  return {
-    workspaceId,
-    ...(companyId ? { companyId } : {}),
-  };
-};
-
 const isLocalViteAssetPath = (pathname: string): boolean => {
   return (
     pathname.startsWith('/src/') ||
@@ -624,55 +513,6 @@ const withDeviceShellCacheRecovery = async (
   });
 };
 
-const isVanityStaticAssetRequestPath = (pathname: string): boolean =>
-  VANITY_REMOTE_ACCESS_ROOT_ASSET_PATHS.has(pathname) ||
-  VANITY_STATIC_ASSET_PREFIXES.some(prefix => pathname.startsWith(prefix)) ||
-  VANITY_STATIC_ASSET_EXTENSION_PATTERN.test(pathname);
-
-const forwardVanityRequestToPublicApi = async (params: {
-  env: Env;
-  url: URL;
-  request: Request;
-  originalHost: string;
-  vanitySubdomain: string;
-  routingEntry: GeneratedWorkspaceRoutingEntry;
-}): Promise<Response> => {
-  const isVanityRootAssetRequest = isVanityStaticAssetRequestPath(params.url.pathname);
-  const pathnameSegments = params.url.pathname.split('/');
-  const workspaceSegmentIndex = pathnameSegments.indexOf('workspaces');
-  const pathWorkspaceId =
-    workspaceSegmentIndex >= 0 ? pathnameSegments[workspaceSegmentIndex + 1]?.trim() || '' : '';
-  const resolvedWorkspaceId = pathWorkspaceId || params.routingEntry.workspaceId;
-  const resolvedHeaders = {
-    'x-aglit-vanity-subdomain': params.vanitySubdomain,
-    'x-aglit-resolved-workspace-id': resolvedWorkspaceId,
-  };
-  const forwardedPathname =
-    params.url.pathname === '/'
-      ? '/remote-access'
-      : isVanityRootAssetRequest && !params.url.pathname.startsWith('/remote-access/')
-        ? `/remote-access${params.url.pathname}`
-        : params.url.pathname;
-  if (params.env.ENVIRONMENT === 'production' && params.env.PUBLIC_API) {
-    const workerUrl = new URL(`${getHostedPublicApiOrigin()}${forwardedPathname}`);
-    workerUrl.search = params.url.pathname === '/' ? '?mode=chat' : params.url.search;
-    return params.env.PUBLIC_API.fetch(
-      buildProxyRequest(workerUrl, params.request, params.originalHost, {
-        headers: resolvedHeaders,
-      }) as never
-    ) as unknown as Promise<Response>;
-  }
-  const proxyUrl = new URL(
-    `${getLocalPublicApiOrigin(LOCAL_WORKER_LOOPBACK_HOST)}${forwardedPathname}`
-  );
-  proxyUrl.search = params.url.pathname === '/' ? '?mode=chat' : params.url.search;
-  return fetch(
-    buildProxyRequest(proxyUrl, params.request, params.originalHost, {
-      headers: resolvedHeaders,
-    })
-  );
-};
-
 const forwardModelsProxyRequest = async (params: {
   env: Env;
   url: URL;
@@ -749,6 +589,14 @@ app.get('/health', async c => {
       .find(Boolean) || url.host;
   const hostname = requestHostWithPort.replace(/:\d+$/, '').trim().toLowerCase() || url.hostname;
   const resolved = resolveSubdomainHash(hostname, c.env as Env);
+  if (resolved.subdomainHash) {
+    const registration = await c.get('storage').get<SubdomainRegistration>(
+      'subdomain-registry', resolved.subdomainHash
+    );
+    if (registration?.routeKind === 'workspace-vanity') {
+      return c.json({ error: 'Not Found' }, 404, { 'Cache-Control': 'no-store' });
+    }
+  }
   const deterministicDeviceApiId = resolveDeterministicDeviceApiId(resolved.subdomainHash);
   if (deterministicDeviceApiId) {
     return c.json(
@@ -862,25 +710,6 @@ app.all('*', async c => {
     return fetch(proxiedRequest);
   }
 
-  const workspaceSubdomainCandidate = extractWorkspaceSubdomainCandidate(hostname, c.env as Env);
-  const workspaceRoutingEntry = resolveGeneratedWorkspaceRoutingEntryByVanitySubdomain(
-    workspaceSubdomainCandidate
-  );
-  if (workspaceSubdomainCandidate && workspaceRoutingEntry?.workspaceId) {
-    logEvent(c, 'VANITY_HOST_RESOLVED', {
-      hostname,
-      subdomainHash: workspaceSubdomainCandidate,
-      workspaceId: workspaceRoutingEntry.workspaceId,
-    });
-    return forwardVanityRequestToPublicApi({
-      env: c.env as Env,
-      url,
-      request: c.req.raw,
-      originalHost: requestHostWithPort,
-      vanitySubdomain: workspaceSubdomainCandidate,
-      routingEntry: workspaceRoutingEntry,
-    });
-  }
   const resolved = resolveSubdomainHash(hostname, c.env as Env);
   const subdomainHash = resolved.subdomainHash;
   if (!subdomainHash) {
@@ -905,6 +734,16 @@ app.all('*', async c => {
     subdomainHash,
     source: resolved.source,
   });
+
+  // Workspace vanity hosts are retired. Check old records before any device or
+  // development transport branch, including a vanity token ending in "-api".
+  const registration = await c.get('storage').get<SubdomainRegistration>(
+    'subdomain-registry',
+    subdomainHash
+  );
+  if (registration?.routeKind === 'workspace-vanity') {
+    return c.json({ error: 'Not Found' }, 404, { 'Cache-Control': 'no-store' });
+  }
 
   const deterministicDeviceApiId = resolveDeterministicDeviceApiId(subdomainHash);
   if (deterministicDeviceApiId) {
@@ -1016,8 +855,8 @@ app.all('*', async c => {
     originHeaders.set('x-original-host', requestHostWithPort);
     const isStaticAssetRequest =
       (c.req.method === 'GET' || c.req.method === 'HEAD') &&
-      (VANITY_REMOTE_ACCESS_ROOT_ASSET_PATHS.has(url.pathname) ||
-        VANITY_STATIC_ASSET_PREFIXES.some(prefix => url.pathname.startsWith(prefix)));
+      (DEVICE_ROOT_ASSET_PATHS.has(url.pathname) ||
+        DEVICE_STATIC_ASSET_PREFIXES.some(prefix => url.pathname.startsWith(prefix)));
     let originRequest = new Request(c.req.raw, { headers: originHeaders });
     if (isStaticAssetRequest) {
       // A prior runtime could mark a failed hashed-asset send as immutable before Express
@@ -1073,14 +912,8 @@ app.all('*', async c => {
     return fetch(proxiedRequest);
   }
 
-  // Look up subdomain registration
+  // Proxy the active device tunnel registration already checked above.
   try {
-    const storage = c.get('storage');
-    const registration = await storage.get<SubdomainRegistration>(
-      'subdomain-registry',
-      subdomainHash
-    );
-
     if (!registration) {
       logEvent(c, 'SUBDOMAIN_NOT_FOUND', {
         hostname,
@@ -1101,7 +934,7 @@ app.all('*', async c => {
       hostname,
       subdomainHash,
       status: registration.status,
-      routeKind: (registration as WorkspaceSubdomainRegistration).routeKind,
+      routeKind: registration.routeKind,
       tunnelUrl: registration.mcpServerInfo?.tunnelUrl,
     });
 
@@ -1121,24 +954,6 @@ app.all('*', async c => {
         },
         404
       );
-    }
-
-    const workspaceRoutingEntryFromRegistration =
-      resolveWorkspaceRoutingEntryFromRegistration(registration);
-    if (workspaceRoutingEntryFromRegistration?.workspaceId) {
-      logEvent(c, 'KV_WORKSPACE_HOST_RESOLVED', {
-        hostname,
-        subdomainHash,
-        workspaceId: workspaceRoutingEntryFromRegistration.workspaceId,
-      });
-      return forwardVanityRequestToPublicApi({
-        env: c.env as Env,
-        url,
-        request: c.req.raw,
-        originalHost: requestHostWithPort,
-        vanitySubdomain: subdomainHash,
-        routingEntry: workspaceRoutingEntryFromRegistration,
-      });
     }
 
     // Check if we have a tunnel URL to proxy to
