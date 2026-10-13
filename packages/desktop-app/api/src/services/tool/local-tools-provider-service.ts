@@ -14,6 +14,7 @@ const execAsync = promisify(exec);
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 
 import { PathManager } from '../../utils/path-manager';
+import { canonicalizeFileAccessPath } from './first-party-providers/file/file-tool-service';
 import { TerminalService, type RegistryTerminalAdmission } from '../core/terminal/terminal-automation-service';
 import { DesktopAppSecurityService } from '../core/desktop/desktop-app-security-service';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -3096,9 +3097,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       const baseWorkingDirectory =
         normalizedRequestedWorkingDirectory || normalizedAgentStartDirectory || process.cwd();
 
+      this.assertCustomToolReadScope(baseWorkingDirectory, admission);
       const executionOptions: any = {
-        workingDirectory: baseWorkingDirectory,
         ...admission.securitySettings,
+        workingDirectory: baseWorkingDirectory,
         profileId: admission.profileId,
         nativeRegistryAdmission: admission.receipt,
         enableNetworking:
@@ -3183,14 +3185,16 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       const ownedWindowId = terminalService.generateTerminalId();
       let result;
       let terminalCleanupFailed = false;
+      let actualExecutionMode: string | undefined;
       try {
-        await terminalService.getOrCreateSession(scope.sessionId, {
+        const ownedSession = await terminalService.getOrCreateSession(scope.sessionId, {
           ...executionOptions,
           windowId: ownedWindowId,
           displayName: execution.name,
           headless: true,
           deferPty: true,
         }, scope.agentId);
+        actualExecutionMode = ownedSession.executionMode;
         result = await terminalService.executeCommandInSession(
           ownedWindowId, command, {
             timeoutMs: executionOptions.timeoutMs,
@@ -3278,7 +3282,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           outputTruncated: result.outputTruncated === true,
           outputDeliveryFailed: result.outputDeliveryFailed === true,
           evidenceComplete: result.evidenceComplete !== false,
-          executionMode: 'codex-native',
+          executionMode: actualExecutionMode,
           terminalCleanupFailed,
         },
       };
@@ -3637,6 +3641,22 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return cliParts.join(' ');
   }
 
+  private assertCustomToolReadScope(targetPath: string, admission: RegistryTerminalAdmission): void {
+    const roots = admission.securitySettings.allowedReadDirectories;
+    if (!Array.isArray(roots) || roots.length === 0 || roots.some(root => typeof root !== 'string')) {
+      throw new Error('Custom tool requires a canonical read scope.');
+    }
+    if (roots.includes('*')) return;
+    const target = canonicalizeFileAccessPath(targetPath);
+    for (const root of roots) {
+      const normalizedRoot = this.normalizeWorkingDirectory(root);
+      if (!normalizedRoot) continue;
+      const relative = path.relative(canonicalizeFileAccessPath(normalizedRoot), target);
+      if (relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))) return;
+    }
+    throw new Error('Custom tool script or working directory is outside its canonical read scope.');
+  }
+
   private async executeCodeCustomTool(
     customTool: CustomToolApiModel,
     execution: ToolExecutionParams,
@@ -3651,6 +3671,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       if (!execution.context) throw new Error('Authenticated registry context is required.');
       terminalAdmission = await container.resolve<TerminalService>('TerminalService')
         .admitRegistryTerminal(execution.context);
+      this.assertCustomToolReadScope(normalizedToolDir, terminalAdmission);
     } catch (error) {
       return {
         content: [{ type: 'text', text: `Custom tool execution denied: ${error instanceof Error ? error.message : String(error)}` }],
@@ -3715,6 +3736,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         isError: true,
       };
     }
+
+    this.assertCustomToolReadScope(scriptAbsolute, terminalAdmission);
 
     const metadataLanguage =
       typeof toolMetadata.language === 'string' && toolMetadata.language.trim().length > 0
