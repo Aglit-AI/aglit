@@ -1,6 +1,7 @@
 import type { LiveStream, LiveStreamController } from '@aglit-ai/types';
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
-import { ChildProcess, exec, execFile, spawn } from 'child_process';
+import { execFile } from 'child_process';
+import { getCodexNativeIoService, type NativeTerminal } from '../../provider/codex-native-io-service';
 import { randomUUID } from 'crypto';
 import {
   existsSync,
@@ -15,7 +16,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 import { PathManager } from '../../../utils/path-manager';
-import { buildPathEnv, withWindowsHideExec, withWindowsHideSpawn } from '../../../utils/subprocess';
+import { buildPathEnv } from '../../../utils/subprocess';
 import { openNativeTerminalWindow } from '../../../utils/open-native-terminal';
 import { AgentManagementService } from '../../agent/agent-management-service';
 import {
@@ -57,79 +58,13 @@ const DEFAULT_CONTAINER_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bi
 
 const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
 
-type PtyProcess = {
-  pid?: number;
-  write: (data: string) => void;
-  resize: (cols: number, rows: number) => void;
-  kill: (signal?: string) => void;
-  onData: (handler: (data: string) => void) => { dispose(): void };
-  onExit: (handler: (event: { exitCode: number; signal: number }) => void) => void;
-};
-
-type NodePtyModule = {
-  spawn: (
-    file: string,
-    args: string[],
-    options: {
-      name?: string;
-      cols?: number;
-      rows?: number;
-      cwd?: string;
-      env?: NodeJS.ProcessEnv;
-    }
-  ) => PtyProcess;
-};
+type PtyProcess = NativeTerminal & { pid?: number };
 
 interface TerminalStreamChunkPayload {
   chunk: string;
   sequence: number;
   rawChunk?: string;
 }
-
-let cachedNodePty: NodePtyModule | null = null;
-
-const loadNodePty = (): NodePtyModule => {
-  if (!cachedNodePty) {
-    const runtimeRoot = process.env.AGLIT_RUNTIME_ROOT?.trim();
-    const candidates = [
-      runtimeRoot ? path.join(runtimeRoot, 'node_modules', 'node-pty') : null,
-      process.resourcesPath
-        ? path.join(process.resourcesPath, 'app.asar.unpacked', 'node_modules', 'node-pty')
-        : null,
-      process.resourcesPath
-        ? path.join(
-            process.resourcesPath,
-            'app.asar.unpacked',
-            'node_modules',
-            'node-pty',
-            'lib',
-            'index.js'
-          )
-        : null,
-      'node-pty',
-    ].filter((candidate): candidate is string => Boolean(candidate));
-    const errors: string[] = [];
-
-    for (const candidate of candidates) {
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        cachedNodePty = require(candidate);
-        break;
-      } catch (error) {
-        errors.push(`${candidate}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-
-    if (!cachedNodePty) {
-      console.error(
-        '❌ [TerminalService] node-pty module not available; interactive terminal startup cannot continue.',
-        { errors }
-      );
-      throw new Error(`node-pty module not available: ${errors.join(' | ')}`);
-    }
-  }
-  return cachedNodePty!;
-};
 
 export interface TerminalSecurityOptions {
   allowedReadDirectories?: string[];
@@ -181,7 +116,6 @@ export interface TerminalSession {
   /** Stable user-facing label. Legacy restored sessions may not have one. */
   displayName?: string;
   sessionId: string;
-  process?: ChildProcess;
   pty?: PtyProcess;
   /** True after the currently attached PTY has emitted its first non-empty chunk. */
   initialPtyOutputSeen?: boolean;
@@ -356,7 +290,6 @@ export class TerminalService {
   private terminalBacklogSweepByDirectory = new Map<string, number>();
   private rawStreamBuffers = new Map<string, string>();
   private rawStreamSubscribers = new Map<string, Set<(chunk: string) => void>>();
-  private nodePtyPrewarmStarted = false;
   private resolvedPodmanExecutable: string | null = null;
   private osaTerminalProvider: DesktopAutomationTerminalProvider | null = null;
   private osaProviderInitialized = false;
@@ -422,7 +355,6 @@ export class TerminalService {
     // getOrCreateSession calls restore the requested terminal on demand, while
     // getTerminalIdsFromStorage provides metadata-only discovery for history views.
 
-    this.prewarmNodePtyModule();
     this.idleTerminalTimer = setInterval(() => {
       void this.releaseIdleTerminals().catch(error => {
         console.warn('[TerminalService] Idle terminal cleanup failed:', error);
@@ -684,36 +616,6 @@ export class TerminalService {
     const combined = Array.from(new Set([...read, ...write]));
 
     return { read, write, combined };
-  }
-
-  private prewarmNodePtyModule(): void {
-    if (this.nodePtyPrewarmStarted) {
-      return;
-    }
-    this.nodePtyPrewarmStarted = true;
-
-    const disablePrewarm = ['1', 'true', 'yes'].includes(
-      String(process.env.AGLIT_DISABLE_NODE_PTY_PREWARM || '')
-        .trim()
-        .toLowerCase()
-    );
-    if (disablePrewarm) {
-      console.log('🧊 [TerminalService] node-pty prewarm disabled via env');
-      return;
-    }
-
-    const rawDelay = String(process.env.AGLIT_NODE_PTY_PREWARM_DELAY_MS || '').trim();
-    const parsedDelay = rawDelay ? Number(rawDelay) : 0;
-    const delayMs = Number.isFinite(parsedDelay) ? Math.max(0, parsedDelay) : 0;
-
-    setTimeout(() => {
-      try {
-        loadNodePty();
-        console.log('🔥 [TerminalService] Preloaded node-pty module for faster terminal startup');
-      } catch (error) {
-        console.warn('⚠️ [TerminalService] Failed to preload node-pty module:', error);
-      }
-    }, delayMs);
   }
 
   private async applyAgentStartDirectoryIfNeeded(
@@ -2060,259 +1962,36 @@ export class TerminalService {
   /**
    * Execute command without sandboxing (fallback)
    */
-  private async executeBasic(
-    command: string,
-    options: TerminalSecurityOptions
-  ): Promise<TerminalExecutionResult> {
-    const { workingDirectory } = options;
-    const timeoutMs = this.resolveTimeoutMs(options.timeoutMs);
-
-    console.log(`⚠️ [TerminalService] Executing basic command (no sandboxing): ${command}`);
-    console.log(`🔍 [TerminalService] Working directory: ${workingDirectory}`);
-    console.log(`⏱️ [TerminalService] Timeout: ${timeoutMs}ms`);
-
-    let execOptions: any = {
-      timeout: timeoutMs,
-      maxBuffer: 10 * 1024 * 1024, // 10MB buffer (increased for large browser analysis output)
-    };
-
-    if (workingDirectory) {
-      const expandedWorkingDir = workingDirectory.startsWith('~')
-        ? workingDirectory.replace('~', os.homedir())
-        : workingDirectory;
-      execOptions.cwd = expandedWorkingDir;
-    }
-
-    const env: NodeJS.ProcessEnv = { ...process.env };
-    if (options.environmentVariables) {
-      for (const [key, value] of Object.entries(options.environmentVariables)) {
-        if (value !== undefined && value !== null) {
-          env[key] = String(value);
-        }
-      }
-    }
-    this.applyWindowsShellEnvironment(env);
-    execOptions.env = env;
-    execOptions = withWindowsHideExec(execOptions);
-
-    return new Promise(resolve => {
-      const startTime = Date.now();
-      let settled = false;
-      let aborted = false;
-      const child = exec(command, execOptions, (error, stdout, stderr) => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        if (abortListener && options.abortSignal) {
-          options.abortSignal.removeEventListener('abort', abortListener);
-        }
-        const duration = Date.now() - startTime;
-
-        console.log(`📊 [TerminalService] Command completed in ${duration}ms`);
-        console.log(`📤 [TerminalService] stdout length: ${stdout ? stdout.length : 0}`);
-        console.log(`📤 [TerminalService] stderr length: ${stderr ? stderr.length : 0}`);
-        console.log(`📤 [TerminalService] error: ${error ? error.message : 'none'}`);
-        console.log(`📤 [TerminalService] exitCode: ${error ? error.code || 1 : 0}`);
-
-        if (stdout && stdout.length > 100) {
-          console.log(
-            `📤 [TerminalService] stdout preview: ${String(stdout).substring(0, 200)}...`
-          );
-        } else {
-          console.log(`📤 [TerminalService] stdout full: ${String(stdout)}`);
-        }
-
-        if (aborted) {
-          resolve({
-            output: String(stdout || ''),
-            error: 'Command aborted',
-            exitCode: 130,
-            duration,
-          });
-          return;
-        }
-
-        if (error) {
-          resolve({
-            output: String(stdout || ''),
-            error: String(stderr || error.message),
-            exitCode: error.code || 1,
-            duration,
-          });
-        } else {
-          resolve({
-            output: String(stdout || ''),
-            error: stderr ? String(stderr) : undefined,
-            exitCode: 0,
-            duration,
-          });
-        }
-      });
-
-      const abortListener = () => {
-        if (settled) {
-          return;
-        }
-        aborted = true;
-        try {
-          child.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
-        } catch {
-          // Best-effort.
-        }
-      };
-
-      if (options.abortSignal) {
-        if (options.abortSignal.aborted) {
-          abortListener();
-        } else {
-          options.abortSignal.addEventListener('abort', abortListener, { once: true });
-        }
-      }
-    });
+  private nativeWritableRoots(directories: string[] | undefined): string[] {
+    return (directories || []).map(directory => directory === '*' ? path.parse(process.cwd()).root : this.normalizePath(directory));
   }
 
-  private async executeWithStreaming(
-    command: string,
-    session: TerminalSession,
-    timeoutMs: number,
-    env: NodeJS.ProcessEnv,
-    abortSignal?: AbortSignal
-  ): Promise<TerminalExecutionResult> {
-    if (!session.streamSubscribers) {
-      session.streamSubscribers = new Map();
-    }
-
-    const cwd = session.workingDirectory;
-    const shellBinary = session.shell || this.getDefaultShell();
-    const spawnArgs = this.getShellExecArgs(command, shellBinary);
-    const spawnEnv = this.applyWindowsShellEnvironment({ ...env });
-
-    return new Promise((resolve, reject) => {
-      const startTime = Date.now();
-      let stdout = '';
-      let stderr = '';
-      let timedOut = false;
-      let aborted = false;
-
-      const child = spawn(
-        shellBinary,
-        spawnArgs,
-        withWindowsHideSpawn({
-          cwd,
-          env: spawnEnv,
-          stdio: ['ignore', 'pipe', 'pipe'],
-          windowsVerbatimArguments: process.platform === 'win32',
-        })
-      );
-
-      const cleanup = () => {
-        child.stdout?.removeListener('data', handleStdout);
-        child.stderr?.removeListener('data', handleStderr);
-        child.removeListener('error', handleError);
-        child.removeListener('close', handleClose);
-        clearTimeout(timeoutHandle);
-        if (abortListener && abortSignal) {
-          abortSignal.removeEventListener('abort', abortListener);
-        }
-      };
-
-      const handleStdout = (data: Buffer) => {
-        const text = data.toString('utf8');
-        stdout += text;
-        this.emitVirtualTerminalChunk(session, text);
-      };
-
-      const handleStderr = (data: Buffer) => {
-        const text = data.toString('utf8');
-        stderr += text;
-        this.emitVirtualTerminalChunk(session, text);
-      };
-
-      const handleError = (error: Error) => {
-        cleanup();
-        const message = error.message || 'Terminal command failed to start.';
-        this.emitVirtualTerminalChunk(session, `\n${message}\n`);
-        reject(new Error(`Failed to start terminal command: ${message}`));
-      };
-
-      const handleClose = (code: number | null, signal: NodeJS.Signals | null) => {
-        cleanup();
-        const duration = Date.now() - startTime;
-
-        if (timedOut) {
-          const timeoutMessage = `Command timed out after ${timeoutMs}ms`;
-          if (!stderr.includes(timeoutMessage)) {
-            stderr = stderr ? `${stderr}\n${timeoutMessage}` : timeoutMessage;
-          }
-        }
-
-        const exitCode = aborted
-          ? 130
-          : typeof code === 'number'
-            ? code
-            : timedOut
-              ? 124
-              : signal
-                ? 1
-                : 0;
-
-        if (!stdout && !stderr) {
-          this.emitVirtualTerminalChunk(session, '\n');
-        }
-
-        resolve({
-          output: stdout,
-          error: aborted ? 'Command aborted' : stderr ? stderr : undefined,
-          exitCode,
-          duration,
-          timedOut,
-        });
-      };
-
-      const timeoutHandle = setTimeout(() => {
-        if (!child.killed) {
-          timedOut = true;
-          // Don't kill the process - let it continue running in background
-          // Just resolve with what we have so far
-          cleanup();
-          const duration = Date.now() - startTime;
-
-          resolve({
-            output: stdout,
-            error: stderr ? stderr : undefined,
-            exitCode: -1, // Special code indicating process is still running
-            duration,
-            timedOut: true,
-          });
-        }
-      }, timeoutMs);
-
-      const abortListener = () => {
-        if (child.killed) {
-          return;
-        }
-        aborted = true;
-        try {
-          child.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
-        } catch {
-          // Best-effort.
-        }
-      };
-
-      if (abortSignal) {
-        if (abortSignal.aborted) {
-          abortListener();
-        } else {
-          abortSignal.addEventListener('abort', abortListener, { once: true });
-        }
-      }
-
-      child.stdout?.on('data', handleStdout);
-      child.stderr?.on('data', handleStderr);
-      child.on('error', handleError);
-      child.on('close', handleClose);
+  private async executeBasic(command: string, options: TerminalSecurityOptions): Promise<TerminalExecutionResult> {
+    const started = Date.now();
+    const shell = this.getDefaultShell();
+    const result = await getCodexNativeIoService().exec([shell, ...this.getShellExecArgs(command, shell)], {
+      cwd: options.workingDirectory || process.cwd(),
+      env: this.applyWindowsShellEnvironment({ ...options.environmentVariables }),
+      writableRoots: this.nativeWritableRoots(options.allowedWriteDirectories),
+      timeoutMs: this.resolveTimeoutMs(options.timeoutMs),
+      abortSignal: options.abortSignal,
+      networkAccess: true,
     });
+    return { output: result.stdout, error: result.stderr || undefined, exitCode: result.exitCode, duration: Date.now() - started };
+  }
+
+  private async executeWithStreaming(command: string, session: TerminalSession, timeoutMs: number,
+    env: NodeJS.ProcessEnv, abortSignal?: AbortSignal): Promise<TerminalExecutionResult> {
+    const started = Date.now();
+    const shell = session.shell || this.getDefaultShell();
+    const result = await getCodexNativeIoService().exec([shell, ...this.getShellExecArgs(command, shell)], {
+      cwd: session.workingDirectory,
+      env: this.applyWindowsShellEnvironment({ ...env }),
+      writableRoots: this.nativeWritableRoots(session.allowedWriteDirectories),
+      timeoutMs, abortSignal, networkAccess: true,
+      onOutput: text => this.emitVirtualTerminalChunk(session, text),
+    });
+    return { output: result.stdout, error: result.stderr || undefined, exitCode: result.exitCode, duration: Date.now() - started };
   }
 
   /**
@@ -2630,10 +2309,6 @@ This README is generated once per session and provides guidance for analyzing te
     }
 
     try {
-      // Kill process if it exists
-      if (session.process && !session.process.killed) {
-        session.process.kill();
-      }
       if (session.streamSubscribers && session.streamSubscribers.size > 0) {
         const finalMessage = '\n[terminal session closed]\n';
         session.terminalSequence = (session.terminalSequence ?? 0) + 1;
@@ -3090,7 +2765,7 @@ This README is generated once per session and provides guidance for analyzing te
 
         // Keep the clear-line prelude and logical input in one synchronous dispatch section, but
         // use separate PTY writes. Real zsh PTYs can duplicate the first printable byte when
-        // Ctrl+U and text share one node-pty write (`echo` -> `eecho`, `for` -> `ffor`). There is no
+        // Ctrl+U and text share one native PTY write (`echo` -> `eecho`, `for` -> `ffor`). There is no
         // await between these writes, so scheduler/livestream work still cannot interleave. History
         // and resource checks intentionally continue to use `input`, not the control prelude.
         if (options?.clearPendingLine) {
@@ -3136,276 +2811,9 @@ This README is generated once per session and provides guidance for analyzing te
         };
       }
     } catch (ptyError) {
-      console.warn(
-        `⚠️ [TerminalService] PTY handling unavailable for session ${sessionId}, falling back:`,
-        ptyError instanceof Error ? ptyError.message : ptyError
-      );
+      throw new Error(`Native terminal input failed: ${ptyError instanceof Error ? ptyError.message : String(ptyError)}`);
     }
-
-    if (session.headless) {
-      // For headless sessions, handle stdin input
-      if (session.process && session.process.stdin && !session.process.stdin.destroyed) {
-        console.log(`📥 [TerminalService] Sending to existing process: ${JSON.stringify(input)}`);
-
-        // Set up temporary output capture for this input
-        let outputBuffer = '';
-        let errorBuffer = '';
-
-        const stdoutHandler = (data: Buffer) => {
-          const output = data.toString();
-          outputBuffer += output;
-          console.log(`📤 [TerminalService] existing stdout: ${JSON.stringify(output)}`);
-        };
-
-        const stderrHandler = (data: Buffer) => {
-          const error = data.toString();
-          errorBuffer += error;
-          console.log(`📤 [TerminalService] existing stderr: ${JSON.stringify(error)}`);
-        };
-
-        // Add temporary listeners
-        session.process.stdout?.on('data', stdoutHandler);
-        session.process.stderr?.on('data', stderrHandler);
-
-        // Send to existing process
-        if (options?.clearPendingLine && process.platform !== 'win32') {
-          session.process.stdin.write('\u0015');
-        }
-        session.process.stdin.write(input);
-
-        let output = '';
-        if (waitForOutput) {
-          console.log(`⏳ [TerminalService] Waiting for output from existing process...`);
-
-          // Wait for output with longer timeout
-          await new Promise(resolve => setTimeout(resolve, 1500));
-
-          // Combine outputs
-          const combinedOutput = outputBuffer + (errorBuffer ? '\n' + errorBuffer : '');
-          output = combinedOutput.trim();
-
-          console.log(
-            `📊 [TerminalService] Captured from existing process (${output.length} chars): ${JSON.stringify(output)}`
-          );
-        }
-
-        // Remove temporary listeners
-        session.process.stdout?.removeListener('data', stdoutHandler);
-        session.process.stderr?.removeListener('data', stderrHandler);
-
-        // Add to history as a terminal buffer entry
-        const entry = await this.addToTerminalBuffer(windowId, input, output);
-        if (entry) {
-          await this.processTerminalChunk(session, output, entry.id);
-          const flushEvents = session.streamParser.flush(entry.id);
-          if (flushEvents.length) {
-            await this.recordTerminalEvents(session, flushEvents);
-          }
-          session.activeCommandEntryId = undefined;
-          session.activeCommandStarted = false;
-          session.activeCommandCreatedAt = undefined;
-          session.streamParser.setLastCommand(undefined);
-        }
-
-        // Flush backlog to ensure persistence after tool execution
-        await this.flushSessionBacklog(session);
-
-        return {
-          output,
-          duration: Date.now() - startTime,
-        };
-      } else {
-        // No active process - start a new shell process to handle the input
-        console.log(
-          `🔄 [TerminalService] Starting shell process for input in headless session ${sessionId}`
-        );
-
-        const { spawn } = require('child_process');
-
-        const spawnCommand = session.shell || this.getDefaultShell();
-        const spawnArgs = this.getShellLoginArgs();
-
-        // Use non-interactive shell for better output capture
-        const shellProcess = spawn(
-          spawnCommand,
-          spawnArgs,
-          withWindowsHideSpawn({
-            cwd: session.workingDirectory,
-            env: {
-              ...process.env,
-              ...session.environmentVariables,
-              PS1: '$ ', // Simple prompt
-              TERM: 'xterm-256color',
-              AGLIT_SANDBOX_ALLOWED_READ_DIRECTORIES:
-                session.allowedReadDirectories?.join(path.delimiter) || '',
-              AGLIT_SANDBOX_ALLOWED_WRITE_DIRECTORIES:
-                session.allowedWriteDirectories?.join(path.delimiter) || '',
-            },
-            stdio: ['pipe', 'pipe', 'pipe'],
-          })
-        );
-
-        // Store the process in the session
-        session.process = shellProcess;
-
-        // Set up output capture with better buffering
-        let outputBuffer = '';
-        let errorBuffer = '';
-
-        shellProcess.stdout.on('data', (data: Buffer) => {
-          const output = data.toString();
-          outputBuffer += output;
-          console.log(`📤 [TerminalService] stdout: ${JSON.stringify(output)}`);
-        });
-
-        shellProcess.stderr.on('data', (data: Buffer) => {
-          const error = data.toString();
-          errorBuffer += error;
-          console.log(`📤 [TerminalService] stderr: ${JSON.stringify(error)}`);
-        });
-
-        // Set up event handlers
-        shellProcess.on('exit', (code: number | null) => {
-          console.log(
-            `🏁 [TerminalService] Shell process for terminal ${windowId} (session ${session.sessionId}) exited with code ${code}`
-          );
-          session.process = undefined;
-        });
-
-        shellProcess.on('error', (error: Error) => {
-          console.error(
-            `❌ [TerminalService] Shell process error for terminal ${windowId} (session ${session.sessionId}):`,
-            error
-          );
-        });
-
-        // Send the input immediately
-        console.log(`📥 [TerminalService] Sending input: ${JSON.stringify(input)}`);
-        shellProcess.stdin.write(
-          options?.clearPendingLine && process.platform !== 'win32' ? `\u0015${input}` : input
-        );
-
-        // Wait for output if requested
-        let output = '';
-        if (waitForOutput) {
-          console.log(`⏳ [TerminalService] Waiting for output...`);
-
-          // Wait longer for command to execute and produce output
-          await new Promise(resolve => setTimeout(resolve, 1500));
-
-          // Combine stdout and stderr
-          const combinedOutput = outputBuffer + (errorBuffer ? '\n' + errorBuffer : '');
-          output = combinedOutput.trim();
-
-          console.log(
-            `📊 [TerminalService] Captured output (${output.length} chars): ${JSON.stringify(output)}`
-          );
-        }
-
-        // Add to history
-        const entry = await this.addToTerminalBuffer(windowId, input, output);
-        if (entry) {
-          await this.processTerminalChunk(session, output, entry.id);
-          const flushEvents = session.streamParser.flush(entry.id);
-          if (flushEvents.length) {
-            await this.recordTerminalEvents(session, flushEvents);
-          }
-          session.activeCommandEntryId = undefined;
-          session.activeCommandStarted = false;
-          session.activeCommandCreatedAt = undefined;
-          session.streamParser.setLastCommand(undefined);
-        }
-
-        // Flush backlog to ensure persistence after tool execution
-        await this.flushSessionBacklog(session);
-
-        return {
-          output,
-          duration: Date.now() - startTime,
-        };
-      }
-    } else {
-      // For visible sessions, send to tmux
-      const tmuxSessionName = `aglit-terminal-${windowId}`;
-
-      return new Promise((resolve, reject) => {
-        // For tmux, we need to handle newlines specially
-        // Split input by newlines and send text + Enter separately
-        const hasNewline = input.includes('\n');
-        let tmuxCommand: string;
-
-        if (hasNewline) {
-          // Remove trailing newline if present and send it as separate Enter key
-          const textWithoutNewline = input.replace(/\n$/, '');
-          const escapedText = textWithoutNewline.replace(/"/g, '\\"');
-
-          // Send text with -l (literal), then send Enter key separately
-          tmuxCommand = `tmux send-keys -t "${tmuxSessionName}" -l "${escapedText}" && tmux send-keys -t "${tmuxSessionName}" Enter`;
-        } else {
-          // No newline, just send the text literally
-          tmuxCommand = `tmux send-keys -t "${tmuxSessionName}" -l "${input.replace(/"/g, '\\"')}"`;
-        }
-
-        if (options?.clearPendingLine) {
-          tmuxCommand = `tmux send-keys -t "${tmuxSessionName}" C-u && ${tmuxCommand}`;
-        }
-
-        console.log(`🔍 [TerminalService] Sending to tmux (${tmuxSessionName}): ${tmuxCommand}`);
-
-        exec(tmuxCommand, async (error: any) => {
-          if (error) {
-            console.error(`❌ [TerminalService] Failed to send input to tmux:`, error.message);
-            reject(new Error(`Failed to send input to terminal: ${error.message}`));
-            return;
-          }
-
-          let output = '';
-          if (waitForOutput) {
-            // Wait a bit then capture the terminal buffer
-            await new Promise(resolve => setTimeout(resolve, 100));
-            try {
-              const captureResult = await new Promise<string>(captureResolve => {
-                exec(
-                  `tmux capture-pane -t "${tmuxSessionName}" -p`,
-                  (captureError: any, stdout: string) => {
-                    captureResolve(captureError ? '' : stdout);
-                  }
-                );
-              });
-              output = captureResult;
-            } catch (captureError) {
-              console.warn(
-                `⚠️ [TerminalService] Could not capture output after input:`,
-                captureError
-              );
-            }
-          }
-
-          const entry = await this.addToTerminalBuffer(windowId, input, output);
-          if (entry && session) {
-            await this.processTerminalChunk(session, output, entry.id);
-            const flushEvents = session.streamParser.flush(entry.id);
-            if (flushEvents.length) {
-              await this.recordTerminalEvents(session, flushEvents);
-            }
-            session.activeCommandEntryId = undefined;
-            session.activeCommandStarted = false;
-            session.activeCommandCreatedAt = undefined;
-            session.streamParser.setLastCommand(undefined);
-          }
-
-          // Flush backlog to ensure persistence after tool execution
-          if (session) {
-            await this.flushSessionBacklog(session);
-          }
-
-          resolve({
-            output,
-            duration: Date.now() - startTime,
-          });
-        });
-      });
-    }
+    throw new Error(`Native terminal unavailable for session ${windowId}`);
   }
 
   /**
@@ -3559,23 +2967,6 @@ This README is generated once per session and provides guidance for analyzing te
       return session.pty;
     }
 
-    let ptyModule: NodePtyModule;
-    try {
-      const loadNodePtyStartMs = Date.now();
-      ptyModule = loadNodePty();
-      console.log('⏱️ [TerminalService] loadNodePty complete', {
-        sessionId: session.sessionId,
-        windowId: session.windowId,
-        durationMs: Date.now() - loadNodePtyStartMs,
-      });
-    } catch (error) {
-      console.warn(
-        `⚠️ [TerminalService] PTY unavailable for session ${session.sessionId}:`,
-        error instanceof Error ? error.message : error
-      );
-      return undefined;
-    }
-
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       ...session.environmentVariables,
@@ -3623,12 +3014,13 @@ This README is generated once per session and provides guidance for analyzing te
 
       try {
         const spawnStartMs = Date.now();
-        const pty = ptyModule.spawn(shellBinary, initialArgs, {
-          name: 'xterm-256color',
+        const pty = getCodexNativeIoService().spawnTerminal([shellBinary, ...initialArgs], {
           cols: 120,
           rows: 32,
           cwd: session.workingDirectory,
           env: bootstrap ? { ...env, ...bootstrap.envOverrides } : env,
+          writableRoots: this.nativeWritableRoots(session.allowedWriteDirectories),
+          networkAccess: true,
         });
         console.log('⏱️ [TerminalService] pty spawn complete', {
           sessionId: session.sessionId,
@@ -3667,17 +3059,6 @@ This README is generated once per session and provides guidance for analyzing te
     if (!containerSession) {
       console.warn(
         `⚠️ [TerminalService] Cannot initialize container PTY without active container session (${session.sessionId})`
-      );
-      return undefined;
-    }
-
-    let ptyModule: NodePtyModule;
-    try {
-      ptyModule = loadNodePty();
-    } catch (error) {
-      console.warn(
-        `⚠️ [TerminalService] Container PTY unavailable for session ${session.sessionId}:`,
-        error instanceof Error ? error.message : error
       );
       return undefined;
     }
@@ -3740,12 +3121,13 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       spawnEnv.Path = resolvedPath;
     }
 
-    const pty = ptyModule.spawn(podmanExecutable, podmanArgs, {
-      name: 'xterm-256color',
+    const pty = getCodexNativeIoService().spawnTerminal([podmanExecutable, ...podmanArgs], {
       cols: 120,
       rows: 32,
       cwd: process.cwd(),
       env: spawnEnv,
+      externalSandbox: true,
+      networkAccess: true,
     });
 
     return this.attachPtyToSession(session, pty);
@@ -3864,7 +3246,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       session.lastExitCode = exitCode ?? 0;
       session.lastExitSignal = signal ?? 0;
       const exitMessage =
-        signal != null
+        signal != null && signal !== 0
           ? `Process terminated by signal ${signal}`
           : `Process exited with code ${exitCode ?? 0}`;
       console.warn(`⚠️ [TerminalService] PTY exited for ${session.windowId}`, {
@@ -4925,11 +4307,6 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
 
     // For container sessions, check if container is running
     if (session.containerSession) {
-      return true;
-    }
-
-    // For headless sessions with a process, check if process is running
-    if (session.headless && session.process && !session.process.killed) {
       return true;
     }
 

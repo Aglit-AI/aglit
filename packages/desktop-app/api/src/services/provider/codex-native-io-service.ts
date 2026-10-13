@@ -20,7 +20,7 @@ export interface NativeExecOptions {
   /** Only callers whose command is already enclosed in a managed container. */
   externalSandbox?: boolean;
 }
-export interface NativeExecResult { exitCode: number; stdout: string; stderr: string }
+export interface NativeExecResult { exitCode: number; stdout: string; stderr: string; outputTruncated?: boolean; outputDeliveryFailed?: boolean }
 export interface NativeTerminal {
   write(data: string): void;
   resize(cols: number, rows: number): void;
@@ -28,12 +28,26 @@ export interface NativeTerminal {
   onData(handler: (data: string) => void): { dispose(): void };
   onExit(handler: (event: { exitCode: number; signal: number }) => void): void;
 }
+/** Replaceable execution boundary. Registry authorization and Aglit's stream/proof
+ * projection stay outside the implementation; callers never supply raw sandboxes. */
+export interface NativeIoBackend {
+  exec(command: string[], options: NativeExecOptions): Promise<NativeExecResult>;
+  spawnTerminal(command: string[], options: NativeExecOptions & { cols?: number; rows?: number }): NativeTerminal;
+  readFile(file: string): Promise<Buffer>;
+  writeFile(file: string, data: Buffer): Promise<void>;
+  removeFile(file: string): Promise<void>;
+  copyFile(source: string, destination: string): Promise<void>;
+  createDirectory(directory: string): Promise<void>;
+  executePatch(patch: string, cwd: string, writableRoots: string[]): Promise<NativeExecResult>;
+  execRipgrep(args: string[], options: NativeExecOptions): Promise<NativeExecResult>;
+  stop(): void;
+}
 type Pending = { method: string; resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
-type Output = { stdout: StringDecoder; stderr: StringDecoder; callback: NonNullable<NativeExecOptions['onOutput']> };
+type Output = { stdout: StringDecoder; stderr: StringDecoder; capReached: boolean; deliveryFailed: boolean; callback: NonNullable<NativeExecOptions['onOutput']> };
 
 /** Credential-free local executor. Registry/path authorization belongs to the caller;
  * this service owns the native sandbox, process receipts and isolated runtime. */
-export class CodexNativeIoService {
+export class CodexNativeIoService implements NativeIoBackend {
   private child?: ChildProcessWithoutNullStreams;
   private home?: string;
   private startup?: Promise<void>;
@@ -101,8 +115,8 @@ export class CodexNativeIoService {
         const stream = message.params?.stream;
         if (output && (stream === 'stdout' || stream === 'stderr') && typeof message.params.deltaBase64 === 'string') {
           const decoded = output[stream].write(Buffer.from(message.params.deltaBase64, 'base64'));
-          if (decoded) output.callback(decoded, stream);
-          if (message.params.capReached) output.callback('\n[Native output cap reached]\n', 'stderr');
+          if (decoded) this.deliver(output, decoded, stream);
+          if (message.params.capReached) output.capReached = true;
         }
       } else if (typeof message.id === 'number') {
         const pending = this.pending.get(message.id);
@@ -111,6 +125,12 @@ export class CodexNativeIoService {
         if (message.error) pending.reject(new Error(message.error.message || 'Native I/O request failed'));
         else pending.resolve(message.result);
       }
+    }
+  }
+  private deliver(output: Output, text: string, stream: 'stdout' | 'stderr'): void {
+    try { output.callback(text, stream); } catch {
+      output.deliveryFailed = true;
+      console.warn('[CodexNativeIo] An owned output subscriber failed; command output remains captured.');
     }
   }
   private request(method: string, params: unknown, timeoutMs = 15000): Promise<any> {
@@ -151,7 +171,7 @@ export class CodexNativeIoService {
     return roots.length ? { type: 'workspaceWrite', writableRoots: roots, networkAccess: options.networkAccess === true,
       excludeSlashTmp: true, excludeTmpdirEnvVar: true } : { type: 'readOnly', networkAccess: options.networkAccess === true };
   }
-  private async run(command: string[], options: NativeExecOptions, processId: string, tty?: { cols: number; rows: number }): Promise<NativeExecResult> {
+  private async run(command: string[], options: NativeExecOptions, processId: string, tty?: { cols: number; rows: number }, onDispatch?: () => void): Promise<NativeExecResult> {
     const policy = this.policy(options);
     if (!command.length || command.some(arg => typeof arg !== 'string' || arg.includes('\0'))) throw new Error('Invalid native command argv');
     if (options.abortSignal?.aborted) throw new Error('Command aborted');
@@ -160,7 +180,8 @@ export class CodexNativeIoService {
     let stdout = ''; let stderr = '';
     try {
       await this.start();
-      if (options.onOutput) this.outputs.set(processId, { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8'), callback: (text, stream) => { if (stream === 'stdout') stdout += text; else stderr += text; options.onOutput!(text, stream); } });
+      if (options.abortSignal?.aborted) throw new Error('Command aborted');
+      this.outputs.set(processId, { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8'), capReached: false, deliveryFailed: false, callback: (text, stream) => { if (!tty) { if (stream === 'stdout') stdout += text; else stderr += text; } options.onOutput?.(text, stream); } });
       abort = () => { void this.request('command/exec/terminate', { processId }).catch(() => {}); };
       options.abortSignal?.addEventListener('abort', abort, { once: true });
       const env: Record<string, string | null> = {};
@@ -168,13 +189,17 @@ export class CodexNativeIoService {
       // Local execution never inherits inference credentials or the user's Codex home.
       for (const key of ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', 'OPENAI_BASE_URL']) env[key] = null;
       env.CODEX_HOME = this.home!;
-      const result = await this.request('command/exec', {
+      const response = this.request('command/exec', {
         command, cwd: options.cwd, env, processId, sandboxPolicy: policy,
         ...(tty ? { tty: true, size: tty, disableTimeout: true, disableOutputCap: true }
           : { timeoutMs: options.timeoutMs ?? 120000, outputBytesCap: options.outputBytesCap ?? 10 * 1024 * 1024,
-            streamStdoutStderr: Boolean(options.onOutput) }),
+            streamStdoutStderr: true }),
       }, tty ? 2147483647 : (options.timeoutMs ?? 120000) + 15000);
-      return { exitCode: result.exitCode, stdout: result.stdout || stdout, stderr: result.stderr || stderr };
+      onDispatch?.();
+      const result = await response;
+      const output = this.outputs.get(processId);
+      if (output) for (const stream of ['stdout', 'stderr'] as const) { const tail = output[stream].end(); if (tail) this.deliver(output, tail, stream); }
+      return { exitCode: result.exitCode, stdout: result.stdout || stdout, stderr: result.stderr || stderr, outputTruncated: output?.capReached === true, outputDeliveryFailed: output?.deliveryFailed === true };
     } catch (error) {
       if ((error as Error & { indeterminate?: boolean }).indeterminate && this.child) {
         try { await this.request('command/exec/terminate', { processId }, 3000); } catch { this.stop(); }
@@ -183,7 +208,7 @@ export class CodexNativeIoService {
     } finally {
       if (abort) options.abortSignal?.removeEventListener('abort', abort);
       const output = this.outputs.get(processId);
-      if (output) for (const stream of ['stdout', 'stderr'] as const) { const tail = output[stream].end(); if (tail) output.callback(tail, stream); }
+      if (output) for (const stream of ['stdout', 'stderr'] as const) { const tail = output[stream].end(); if (tail) this.deliver(output, tail, stream); }
       this.outputs.delete(processId); this.release();
     }
   }
@@ -194,24 +219,36 @@ export class CodexNativeIoService {
     const exits = new Set<(event: { exitCode: number; signal: number }) => void>();
     let finished: { exitCode: number; signal: number } | undefined;
     let queue = Promise.resolve();
-    const ready = this.start();
-    const enqueue = (method: string, params: object) => {
-      queue = queue.then(() => ready).then(() => this.request(method, { processId, ...params })).then(() => {});
-      queue.catch(error => { for (const handler of handlers) handler(`\r\nNative terminal control failed: ${error.message}\r\n`); });
+    let killed = false;
+    const notifyData = (text: string) => {
+      for (const handler of handlers) { try { handler(text); } catch { console.warn('[CodexNativeIo] An owned terminal subscriber failed.'); } }
     };
-    const complete = (exitCode: number) => { finished = { exitCode, signal: 0 }; for (const handler of exits) handler(finished); };
-    void this.run(command, { ...options, onOutput: text => { for (const handler of handlers) handler(text); } }, processId,
-      { cols: options.cols || 120, rows: options.rows || 32 }).then(result => complete(result.exitCode), error => {
-        for (const handler of handlers) handler(`\r\nNative terminal startup failed: ${error.message}\r\n`);
+    let dispatched!: () => void; let dispatchFailed!: (error: Error) => void;
+    const ready = new Promise<void>((resolve, reject) => { dispatched = resolve; dispatchFailed = reject; });
+    ready.catch(() => {});
+    const enqueue = (method: string, params: object) => {
+      queue = queue.catch(() => {}).then(() => ready).then(() => this.request(method, { processId, ...params })).then(() => {});
+      queue.catch(error => { notifyData(`\r\nNative terminal control failed: ${error.message}\r\n`); });
+    };
+    const complete = (exitCode: number) => { if (finished) return; finished = { exitCode, signal: 0 }; for (const handler of exits) { try { handler(finished); } catch { console.warn('[CodexNativeIo] An owned terminal exit subscriber failed.'); } } };
+    void this.run(command, { ...options, onOutput: notifyData }, processId,
+      { cols: options.cols || 120, rows: options.rows || 32 }, dispatched).then(result => complete(result.exitCode), error => {
+        dispatchFailed(error);
+        notifyData(`\r\nNative terminal startup failed: ${error.message}\r\n`);
         complete(1);
       });
     return {
-      write: data => enqueue('command/exec/write', { deltaBase64: Buffer.from(data).toString('base64') }),
+      write: data => { if (killed) throw new Error('Native terminal closed'); enqueue('command/exec/write', { deltaBase64: Buffer.from(data).toString('base64') }); },
       resize: (cols, rows) => {
+        if (killed) throw new Error('Native terminal closed');
         if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || rows < 1 || cols > 65535 || rows > 65535) throw new Error('Invalid terminal dimensions');
         enqueue('command/exec/resize', { size: { cols, rows } });
       },
-      kill: () => enqueue('command/exec/terminate', {}),
+      kill: () => {
+        if (killed) return; killed = true;
+        // Close must not wait behind a failed input/resize request.
+        void ready.then(() => this.request('command/exec/terminate', { processId })).catch(() => complete(1));
+      },
       onData: handler => { handlers.add(handler); return { dispose: () => handlers.delete(handler) }; },
       onExit: handler => { exits.add(handler); if (finished) handler(finished); },
     };
@@ -240,10 +277,28 @@ export class CodexNativeIoService {
     if (!path.isAbsolute(directory)) throw new Error('Native directory path must be absolute');
     await this.fileRequest('fs/createDirectory', { path: directory, recursive: true });
   }
-  async executePatch(patch: string, cwd: string, writableRoots: string[]): Promise<NativeExecResult> {
-    await this.start();
-    return this.exec([this.nativeCommand!, '--codex-run-as-apply-patch', patch], { cwd, writableRoots });
+  async execRipgrep(args: string[], options: NativeExecOptions): Promise<NativeExecResult> {
+    this.active++;
+    try {
+      await this.start();
+      const executable = ['codex-path', 'path'].map(directory => path.join(path.dirname(this.nativeCommand!), '..', directory, process.platform === 'win32' ? 'rg.exe' : 'rg')).find(candidate => {
+        try { return fs.statSync(candidate).isFile(); } catch { return false; }
+      });
+      if (!executable) throw new Error('Bundled native ripgrep unavailable');
+      fs.accessSync(executable, process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK);
+      return await this.exec([executable, ...args], options);
+    } finally { this.release(); }
   }
+  async executePatch(patch: string, cwd: string, writableRoots: string[]): Promise<NativeExecResult> {
+    this.active++;
+    try {
+      await this.start();
+      return await this.exec([this.nativeCommand!, '--codex-run-as-apply-patch', patch], { cwd, writableRoots });
+    } finally { this.release(); }
+  }
+
 }
-let singleton: CodexNativeIoService | undefined;
-export const getCodexNativeIoService = (): CodexNativeIoService => singleton ??= new CodexNativeIoService();
+let singleton: NativeIoBackend | undefined;
+// Selection is backend-owned. No request, tool argument or stream receipt can replace it.
+const createNativeIoBackend = (): NativeIoBackend => new CodexNativeIoService();
+export const getCodexNativeIoService = (): NativeIoBackend => singleton ??= createNativeIoBackend();
