@@ -1186,6 +1186,90 @@ paths:
           description: Model access denied
         '503':
           description: Voice service unavailable
+  /api/models/backend-api/aura/identity:
+    get:
+      operationId: get_api_models_native_browser_identity
+      summary: Relay native browser identity for an authenticated managed device.
+      description: Requires a verified registered device, its authoritative account pool, and a browser session affinity. No query parameters or request body are accepted. Returns the unchanged upstream identity response; never returns provider credentials.
+      security:
+        - managedDeviceSignature: []
+      parameters:
+        - name: x-aglit-session-id
+          in: header
+          required: true
+          description: Timestamped browser runtime affinity with a maximum 24-hour lifetime; never grants access or selects an account pool.
+          schema:
+            type: string
+            pattern: '^nb1_[0-9]{13}_[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+      responses:
+        '200':
+          description: Unchanged upstream native browser identity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400':
+          description: Unsupported native browser input.
+        '401':
+          description: Verified managed device signature required.
+        '403':
+          description: Device or account scope unavailable, or upstream access denied.
+        default:
+          description: Upstream status and response are preserved.
+  /api/models/backend-api/aura/site_status:
+    get:
+      operationId: get_api_models_native_browser_site_status
+      summary: Relay native browser site policy without changing upstream decisions.
+      description: Requires a verified registered device and its authoritative account pool. Uses the same pinned account as identity for the browser session. Unknown or duplicate query parameters and request bodies are rejected. Upstream denials are returned without account rotation.
+      security:
+        - managedDeviceSignature: []
+      parameters:
+        - name: x-aglit-session-id
+          in: header
+          required: true
+          description: Timestamped browser runtime affinity with a maximum 24-hour lifetime; never grants access or selects an account pool.
+          schema:
+            type: string
+            pattern: '^nb1_[0-9]{13}_[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+        - name: site_url
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uri
+            maxLength: 8192
+          description: HTTP or HTTPS page URL without credentials or a fragment.
+        - name: url_request_source
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^codex_browser_use(:[a-zA-Z0-9_-]{1,64})?$'
+        - name: conversation_id
+          in: query
+          schema:
+            type: string
+            pattern: '^[a-zA-Z0-9_-]{1,128}$'
+        - name: turn_id
+          in: query
+          schema:
+            type: string
+            pattern: '^[a-zA-Z0-9_-]{1,128}$'
+      responses:
+        '200':
+          description: Unchanged upstream native browser policy response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+        '400':
+          description: Unsupported native browser input.
+        '401':
+          description: Verified managed device signature required.
+        '403':
+          description: Device or account scope unavailable, or upstream access denied.
+        default:
+          description: Upstream status and response are preserved.
   /api/models/{proxyPath}:
     parameters:
       - name: proxyPath

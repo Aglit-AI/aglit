@@ -6,6 +6,10 @@ const style = `
 @media(max-width:1150px){main{padding:24px}.stages{grid-template-columns:minmax(165px,.65fr) 30px minmax(0,1fr) 30px minmax(0,1fr);gap:9px}.source,.workflows{padding:14px}.resources{padding:0 14px}.stage-heading{padding:14px}.overview-card{padding:14px}}
 @media(max-width:900px){.stages{grid-template-columns:1fr}.source,.stage-column,.stage-column.production,.connector{grid-column:1;grid-row:auto}.connector{padding:2px;height:40px;position:relative}.connector:before{content:"";position:absolute;width:1px;background:#cccccc;top:0;bottom:0;left:50%}.arrow{transform:rotate(90deg);position:relative;width:28px;height:28px;min-height:28px;font-size:16px;margin-top:4px}.connector small{display:none}.source .primary{width:auto}.source select{max-width:520px;display:block}.workflows{margin:12px 0}.team-body{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px}.team-body>select,.team-body>.deploy-controls,.team-body>button{grid-column:1/-1}.team-body>button{justify-self:start}}
 @media(max-width:560px){main{padding:20px 16px}header{align-items:flex-start;gap:12px;margin-bottom:20px}h1{font-size:24px}header p{font-size:11px}.refresh-tools{gap:4px;max-width:125px}.sync-state{font-size:10px;text-align:right}.overview{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:20px}.overview-card{padding:12px}.overview-card strong{font-size:22px}.overview-card small{font-size:10px}.team-body{display:block}.list-heading{display:none}.list-row{grid-template-columns:repeat(2,minmax(0,1fr));padding:18px 16px;gap:12px}.list-row>strong{grid-column:1/-1}.list-row>.mono{grid-column:1/-1}.list-state-label{display:inline}.list-row .status{font-size:11px}.dialog-content{padding:20px}.workflow-row{padding:10px}.source,.stage-heading{padding:16px}}
+
+.home-alert{border:1px solid #aaa;border-radius:10px;background:#fff;padding:18px 20px;margin-bottom:24px}.home-alert h2{font-size:16px}.home-alert p{margin:7px 0 0;color:var(--muted);font-size:12px;overflow-wrap:anywhere}.home-section{margin:26px 0}.home-section-heading{display:flex;justify-content:space-between;align-items:baseline;gap:16px;margin-bottom:12px}.home-section-heading h2{font-size:16px}.home-section-heading p{margin:0;font-size:11px;color:var(--muted)}.home-flow-list{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}.home-flow-row{display:grid;grid-template-columns:minmax(150px,.7fr) repeat(2,minmax(0,1fr));gap:24px;padding:20px;border-top:1px solid var(--line)}.home-flow-row:first-child{border-top:0}.home-flow-name h3{font-size:14px;margin-bottom:8px}.home-flow-name a{font-size:11px;text-decoration:underline;text-underline-offset:3px}.home-channel>div:first-child{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.home-channel h3{font-size:12px}.home-channel p{font-size:11px;color:var(--muted);line-height:1.5;margin:7px 0}.home-channel .home-reasons{margin-bottom:0}.home-reasons{margin:9px 0 0;padding-left:16px;font-size:11px;color:#444;line-height:1.55;overflow-wrap:anywhere}.home-reasons li+li{margin-top:4px}.home-team{background:#fff;border:1px solid var(--line);border-radius:12px;margin-top:14px;overflow:hidden}.home-team-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:17px 20px;background:#fafafa;border-bottom:1px solid var(--line)}.home-team-heading h3{font-size:13px}.home-team-heading p{font-size:11px;margin:5px 0 0;color:var(--muted)}.home-team-heading a{font-size:11px;white-space:nowrap;text-decoration:underline;text-underline-offset:3px}.home-device{display:grid;grid-template-columns:minmax(110px,.6fr) minmax(150px,.8fr) minmax(0,1.8fr) auto;gap:18px;align-items:start;padding:17px 20px;border-top:1px solid var(--line)}.home-device:first-child{border-top:0}.home-device strong{display:block;font-size:12px}.home-device small{display:block;font-size:10px;line-height:1.5;margin-top:5px}.home-device .mono{font-size:10px}.home-device .status{margin-bottom:5px}.home-device .home-reasons{margin-top:0}.home-device>a{font-size:11px;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}.home-device-heading{font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);padding-top:11px;padding-bottom:11px;background:#fafafa}.home-more{font-size:11px;color:var(--muted);margin-top:5px}.device{scroll-margin-top:20px}
+@media(max-width:1000px){.home-device{grid-template-columns:minmax(95px,.6fr) minmax(140px,.8fr) minmax(0,1.5fr);gap:14px}.home-device>a{grid-column:3}.home-device-heading>span:last-child{display:none}.home-flow-row{gap:16px}}
+@media(max-width:650px){.home-section-heading{display:block}.home-section-heading p{margin-top:6px}.home-flow-row{grid-template-columns:1fr;gap:15px;padding:18px}.home-flow-name{display:flex;justify-content:space-between;align-items:center;gap:12px}.home-flow-name h3{margin:0}.home-channel{border-top:1px solid var(--line);padding-top:13px}.home-team-heading{padding:16px;flex-wrap:wrap;gap:8px}.home-device{grid-template-columns:1fr;gap:10px;padding:16px}.home-device-heading{display:none}.home-device>a{grid-column:1}.home-device>div:first-child{display:flex;align-items:baseline;justify-content:space-between;gap:12px}.home-device>div:first-child small{margin:0}.home-alert{padding:16px}}
 `;
 function browser() {
   const routes = (window as unknown as {pipelineRoutes:Record<string,string>}).pipelineRoutes;
@@ -27,6 +31,7 @@ function browser() {
   type Snapshot=components['schemas']['PipelineSnapshot'];
   type Source={headSha:string;commits:{sha:string;message:string;url?:string}[]};
   let sourceCache:Source|null=null;let sourceCheckedAt=0;
+  let requestedPanels:string[]=[];let requestedDevice:string|undefined;
   let refreshError:string|null=null;
   let lastRenderKey='';let refreshPending:Promise<void>|undefined;let refreshAgain=false;let refreshCommits=false;
   const syncState=document.querySelector<HTMLElement>('#sync-state')!;
@@ -51,11 +56,11 @@ function browser() {
     catch(error){syncState.textContent='Update failed · Retry refresh';syncState.dataset.state='error';throw error;}
     if(refreshError&&message.textContent===refreshError)message.textContent='';refreshError=null;
     syncState.textContent='Updated '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});syncState.dataset.state='ready';
-    const freshness=[...data.inventory.map(i=>[fresh(i.observedAt),'computerMetrics' in i&&fresh(i.computerMetrics?.sampledAt),'health' in i&&fresh(i.health?.checkedAt)]),...(data.observations||[]).map(o=>[fresh(o.computerMetrics?.sampledAt),fresh(o.health?.checkedAt)]),(data.policies||[]).flatMap(p=>p.steps.filter(s=>s.type==='not-before').map(s=>Date.now()>=s.notBefore))];
+    const freshness=[...data.inventory.map(i=>[fresh(i.observedAt),'computerMetrics' in i&&fresh(i.computerMetrics?.sampledAt),'health' in i&&fresh(i.health?.checkedAt)]),...(data.observations||[]).map(o=>[fresh(o.checkedAt),fresh(o.computerMetrics?.sampledAt),fresh(o.health?.checkedAt)]),(data.policies||[]).flatMap(p=>p.steps.filter(s=>s.type==='not-before').map(s=>Date.now()>=s.notBefore))];
     const renderKey=JSON.stringify([location.hash,data,source,freshness]);
     if(renderKey===lastRenderKey)return;
     const activeLabel=document.activeElement?.getAttribute('aria-label');
-    const expanded=new Set(Array.from(document.querySelectorAll<HTMLDetailsElement>('details[data-panel][open]')).map(d=>d.dataset.panel));
+    const expanded=new Set([...Array.from(document.querySelectorAll<HTMLDetailsElement>('details[data-panel][open]')).map(d=>d.dataset.panel),...requestedPanels]);
     const selectedSha=(sourceRoot.querySelector('select') as HTMLSelectElement|null)?.value;
     const selections=new Map((Array.from(document.querySelectorAll('#flows select[aria-label]')) as unknown as HTMLSelectElement[]).map(s=>[s.getAttribute('aria-label')!,s.value]));
     const restoreSelection=(s:HTMLSelectElement)=>{const value=selections.get(s.getAttribute('aria-label')!);if(value!==undefined&&Array.from(s.options).some(o=>o.value===value))s.value=value;};
@@ -65,7 +70,7 @@ function browser() {
     const capacityCounts=(ids:string[])=>{let low=0,unknown=0;for(const id of ids){const m=deviceCapacity(id);if(!m||!fresh(m.sampledAt)||m.diskFreeBytes===null)unknown++;else if(m.diskFreeBytes<50e9)low++;}return {low,unknown};};
     const capacity=capacityCounts(devices.map(d=>d.deviceId));
     const healthy=devices.filter(d=>{const inv=data.inventory.find(i=>i.deviceId===d.deviceId),obs=data.observations?.find(o=>o.deviceId===d.deviceId);const samples=[inv&&'health' in inv?inv.health:undefined,obs?.health].filter((h):h is NonNullable<typeof h>=>!!h).sort((a,b)=>b.checkedAt-a.checkedAt);return samples[0]?.state==='healthy'&&fresh(samples[0].checkedAt);}).length;
-    const activeJobs=data.jobs.filter(j=>['queued','running','uncertain'].includes(j.state));
+    const activeJobs=data.jobs.filter(j=>['queued','dispatching','running','uncertain'].includes(j.state));
     const cleanup=devices.map(d=>{const job=data.jobs.find(j=>j.action==='maintenance'&&j.deviceIds.includes(d.deviceId));const result=job?.maintenanceCompletion?.[d.deviceId];return result?.state||((job?.maintenance?.[d.deviceId]||job&&['queued','running'].includes(job.state))?'pending':job?.state==='failed'?'failed':'unknown');});
     const pending=cleanup.filter(s=>s==='pending').length,failed=cleanup.filter(s=>s==='failed').length;
     const overview=document.querySelector('#overview')!;overview.replaceChildren();
@@ -74,7 +79,11 @@ function browser() {
     metric('Healthy devices',healthy+' / '+devices.length,'Fresh app health observations',devices.length>0&&healthy===devices.length?'good':'');
     metric('Disk below minimum',String(capacity.low),'50 GB required'+(capacity.unknown?' · '+capacity.unknown+' unknown':''),capacity.low||capacity.unknown?'warning':'good');
     metric('Device cleanup',failed?failed+' failed':pending?pending+' pending':'No pending tasks',failed?'Inspect device workflow results':pending?'Waiting for verified completion':'Latest cleanup requests',failed?'warning':'');
-    const finishRender=()=>{lastRenderKey=renderKey;if(activeLabel){const target=Array.from(document.querySelectorAll<HTMLElement>('[aria-label]')).find(e=>e.getAttribute('aria-label')===activeLabel);target?.focus({preventScroll:true});}};
+    const finishRender=()=>{
+      lastRenderKey=renderKey;
+      if(activeLabel){const target=Array.from(document.querySelectorAll<HTMLElement>('[aria-label]')).find(e=>e.getAttribute('aria-label')===activeLabel);target?.focus({preventScroll:true});}
+      if(requestedPanels.length){const target=requestedDevice?Array.from(root.querySelectorAll<HTMLElement>('[data-device-id]')).find(e=>e.dataset.deviceId===requestedDevice):Array.from(root.querySelectorAll<HTMLDetailsElement>('details[data-panel]')).find(e=>e.dataset.panel===requestedPanels[0]);if(target){target.scrollIntoView({block:'start'});target.tabIndex=-1;target.focus({preventScroll:true});requestedPanels=[];requestedDevice=undefined;}}
+    };
     append(sourceRoot,element('small','SOURCE'),element('h3','GitHub · master'));
     const select=element('select') as HTMLSelectElement;select.setAttribute('aria-label','GitHub master revision');
     for(const commit of source?.commits||[]){const option=element('option',commit.sha.slice(0,12)+' · '+commit.message) as HTMLOptionElement;option.value=commit.sha;append(select,option);}
@@ -90,9 +99,158 @@ function browser() {
     document.querySelector('h1')!.textContent=flows.find(f=>f.id===selected)?.name||'Pipelines';
     if(!flows.some(f=>f.id===selected)){
       sourceRoot.setAttribute('hidden','');
-      const list=element('div',undefined,'pipeline-list');
-      const labels=element('div',undefined,'list-row list-heading');['Pipeline','Source','Staging','Production'].forEach(t=>append(labels,element('span',t)));append(list,labels);
-      for(const flow of flows){const link=element('a',undefined,'list-row') as HTMLAnchorElement;link.href='#'+flow.id;append(link,element('strong',flow.name),element('span',source?.headSha?.slice(0,12)||'GitHub unavailable','mono'));for(const c of ['canary','production'] as const){const p=data.policies?.find(p=>p.flowId===flow.id&&p.channel===c);append(link,element('span',p?.deployEnabled?'Enabled':'Disabled','status '+(p?.deployEnabled?'good':'')));const badge=link.lastElementChild!;badge.prepend(element('span',c==='canary'?'Staging · ':'Production · ','list-state-label'));}append(list,link);}append(root,list);finishRender();return;
+      (document.querySelector('#history') as HTMLElement).hidden=true;
+      type Channel='canary'|'production';
+      type Team=Snapshot['teams'][number];
+      type Device=Team['devices'][number];
+      type Report={device:Device;status:string;reasons:string[];serving:string;target:string|undefined;cleanup:string;sanity:string;healthSummary:string;verified:boolean};
+      const policyFor=(flowId:string,channel:Channel)=>data.policies?.find(p=>p.flowId===flowId&&p.channel===channel);
+      const deploymentFor=(channel:Channel)=>data.jobs.find(j=>j.action===(channel==='canary'?'canary':'promote'));
+      const latestBuild=releases.find(j=>j.build?.receiptDigest),latestBuildAttempt=data.jobs.find(j=>j.action==='build');
+      const humanReason=(reason:string)=>reason.replace(/-/g,' ');
+      const displayReason=(reason:string)=>devices.reduce((text,device)=>text.split(device.deviceId).join(device.name),reason);
+      const inventoryReasons:Record<string,string>={'inventory-endpoint-missing':'Controller inventory endpoint needs an update','host-key-rejected':'Registered host key was rejected','ssh-authentication-failed':'Device SSH authentication failed','device-identity-mismatch':'Device identity verification failed','transport-timeout':'Device inventory probe timed out','guest-control-failed':'Device controller could not be inspected','collector-not-configured':'Inventory collector is not configured'};
+      const homeLink=(label:string,flowId:string,channel?:Channel,deviceId?:string)=>{
+        const link=element('a',label) as HTMLAnchorElement;link.href='#'+flowId;
+        link.onclick=event=>{if(event.button===0&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey){requestedPanels=channel?[flowId+'-'+channel+'-team',flowId+'-'+channel+'-Device cleanup',flowId+'-'+channel+'-Runtime sanity check']:[];requestedDevice=deviceId;}};
+        return link;
+      };
+      const policyReasons=(policy:Policy|undefined,releaseId:string|undefined)=>{
+        const reasons:string[]=[];
+        if(!policy?.deployEnabled)reasons.push('Deployments disabled');
+        for(const step of policy?.steps||[]){if(step.type==='not-before'&&Date.now()<step.notBefore)reasons.push('Release window opens '+new Date(step.notBefore).toLocaleString());else if(step.type==='manual-qa'&&(!releaseId||!policy!.approvals.some(a=>a.releaseId===releaseId&&a.stepId===step.id)))reasons.push('QA required: '+step.label);}
+        return reasons;
+      };
+      const reports=new Map<Channel,Report[]>();
+      for(const team of data.teams){
+        const deployment=deploymentFor(team.channel),policy=policyFor('desktop',team.channel);
+        const target=deployment?.sha||releases.find(r=>r.id===deployment?.releaseId)?.sha;
+        reports.set(team.channel,team.devices.map(device=>{
+          const reasons=policyReasons(policy,deployment?.releaseId);
+          const inv=data.inventory.find(i=>i.deviceId===device.deviceId),observation=data.observations?.find(o=>o.deviceId===device.deviceId);
+          const observed=!!inv&&fresh(inv.observedAt)&&(!observation||observation.status==='available'&&fresh(observation.checkedAt));
+          const generation=inv&&'generations' in inv?inv.generations.find(g=>g.id===inv.activeGenerationId&&g.live):undefined;
+          const activeGenerationId=inv&&'activeGenerationId' in inv?inv.activeGenerationId:undefined;
+          const serving=observed&&generation?.gitCommit?generation.gitCommit:undefined;
+          const healthSamples=[inv&&'health' in inv?inv.health:undefined,observation?.health].filter((h):h is NonNullable<typeof h>=>!!h).sort((a,b)=>b.checkedAt-a.checkedAt);
+          const health=healthSamples[0],m=deviceCapacity(device.deviceId);
+          if(!observed)reasons.push(observation&&observation.status!=='available'?(inventoryReasons[observation.reason]||'Inventory unavailable'):inv?.observedAt?'Inventory is stale':'No successful inventory');
+          else if(!serving)reasons.push('Serving revision is unknown');
+          const operation=inv&&'operationState' in inv?inv.operationState:undefined;
+          if(!operation)reasons.push('Controller operation state is unknown');else if(operation!=='idle')reasons.push('Controller operation is active');
+          if(inv&&'untrackedRuntimeCount' in inv&&inv.untrackedRuntimeCount)reasons.push(inv.untrackedRuntimeCount+' untracked runtimes need inspection');
+          if(!health||!fresh(health.checkedAt))reasons.push('Fresh app health is unavailable');
+          else if(health.state!=='healthy')reasons.push('App '+health.state+' · '+humanReason(health.reason));
+          if(!m||!fresh(m.sampledAt)||m.diskFreeBytes===null)reasons.push('Fresh disk capacity is unavailable');
+          else if(m.diskFreeBytes<50e9)reasons.push((m.diskFreeBytes/1e9).toFixed(1)+' GB free · 50 GB required');
+          const targeted=!!deployment?.deviceIds.includes(device.deviceId);
+          const latestForDevice=data.jobs.find(j=>j.action===(team.channel==='canary'?'canary':'promote')&&j.deviceIds.includes(device.deviceId));
+          const deviceDeployment=targeted?deployment:latestForDevice?.sha===target?latestForDevice:undefined;
+          const workflow=workflowSteps(deviceDeployment).filter(j=>j.deviceIds.includes(device.deviceId));
+          const workflowStatus=(action:'maintenance'|'sanity')=>{
+            const recentCleanup=action==='maintenance'?data.jobs.find(j=>j.action==='maintenance'&&j.deviceIds.includes(device.deviceId)&&j.createdAt>(deviceDeployment?.updatedAt??0)):undefined;
+            const job=recentCleanup||workflow.find(j=>j.action===action);
+            if(!job)return targeted?'Not recorded':'Not scheduled';
+            if(deviceDeployment?.workflowBypasses?.some(b=>b.workflowId===job.id))return 'Bypassed';
+            const completion=job.maintenanceCompletion?.[device.deviceId];
+            if(action==='maintenance'&&completion)return completion.state+(completion.state!=='succeeded'?' · '+humanReason(completion.reason):'');
+            if(action==='maintenance'&&job.state==='succeeded')return 'Waiting for completion';
+            return job.state;
+          };
+          const cleanup=workflowStatus('maintenance'),sanity=workflowStatus('sanity');
+          const recentCleanup=data.jobs.find(j=>j.action==='maintenance'&&j.deviceIds.includes(device.deviceId)&&j.createdAt>(deviceDeployment?.updatedAt??0)&&!workflow.some(step=>step.id===j.id));
+          if(recentCleanup){const completion=recentCleanup.maintenanceCompletion?.[device.deviceId];if(recentCleanup.state==='failed'||completion?.state==='failed')reasons.push('Latest cleanup failed'+(completion?.reason?' · '+humanReason(completion.reason):recentCleanup.error?' · '+recentCleanup.error:''));else if(['queued','dispatching','running','uncertain'].includes(recentCleanup.state)||recentCleanup.state==='succeeded'&&completion?.state!=='succeeded')reasons.push('Latest cleanup is waiting for verified completion');}
+          for(const job of workflow){
+            const completion=job.maintenanceCompletion?.[device.deviceId],label=job.action==='maintenance'?'Cleanup':'Sanity check';
+            if(deviceDeployment?.workflowBypasses?.some(b=>b.workflowId===job.id)){reasons.push(label+' was bypassed');continue;}
+            if(job.state==='failed'||completion?.state==='failed')reasons.push(label+' failed'+(completion?.reason?' · '+humanReason(completion.reason):job.error?' · '+job.error:''));
+            else if(job.state==='cancelled')reasons.push(label+' was cancelled');
+            else if(['queued','dispatching','running','uncertain'].includes(job.state)||job.action==='maintenance'&&job.state==='succeeded'&&completion?.state!=='succeeded')reasons.push('Waiting for '+label.toLowerCase()+(job.blockingReason?' · '+job.blockingReason:''));
+          }
+          if(deviceDeployment){for(const action of ['maintenance','sanity'])if(!workflow.some(j=>j.action===action))reasons.push((action==='maintenance'?'Cleanup':'Sanity check')+' workflow is not recorded');}
+          if(!deployment)reasons.push(latestBuild?'No deployment requested for the latest build':'No successful sealed build is available');
+          else if(targeted){
+            if(deployment.blockingReason)reasons.unshift(deployment.blockingReason);
+            if(deployment.state==='failed')reasons.unshift(deployment.error||'Latest deployment failed');
+            if(deployment.state==='uncertain')reasons.unshift('Deployment outcome is uncertain · Reconciliation required');
+            if(deployment.state==='cancelled')reasons.push('Latest deployment was cancelled');
+            if(deployment.state==='queued'&&!workflow.length)reasons.push('Pre-deploy workflows have not been recorded');
+          }else if(!serving||serving!==target)reasons.push('Not targeted by the latest deployment');
+          if(target&&serving&&serving!==target)reasons.push('Serving a different revision');
+          const matchingDeployment=!!target&&latestForDevice?.state==='succeeded'&&latestForDevice.sha===target;
+          if(serving===target&&target&&!matchingDeployment)reasons.push('Successful deployment to this device is not recorded');
+          if(team.channel==='canary'&&matchingDeployment&&serving===target&&!data.jobs.some(j=>j.action==='sanity'&&j.channel==='canary'&&j.state==='succeeded'&&j.createdAt>=latestForDevice!.updatedAt&&j.results?.[device.deviceId]?.activeGenerationId===activeGenerationId&&j.results?.[device.deviceId]?.generations.some(g=>g.id===activeGenerationId&&g.live&&g.gitCommit===target)))reasons.push('Post-deploy sanity is not verified');
+          if(team.channel==='canary'&&latestForDevice&&data.jobs.some(j=>j.action==='permission-reset'&&j.state!=='cancelled'&&j.createdAt>=latestForDevice.createdAt&&j.deviceIds.includes(device.deviceId)))reasons.push('Permissions reset since latest deployment · Rerun Squad canary');
+          const active=activeJobs.find(j=>j.deviceIds.includes(device.deviceId)&&!j.reconciledDeviceIds?.includes(device.deviceId)&&!['build','inventory','sanity'].includes(j.action)&&!(j.action==='reconcile'&&!j.verifyLegacyController));
+          if(active&&active.id!==deployment?.id&&active.action!=='maintenance')reasons.unshift(active.action+' '+active.state+' · Device is owned by another command');
+          const unique=[...new Set(reasons)];
+          const verified=unique.length===0&&!!target&&serving===target&&matchingDeployment;
+          const status=verified?'Verified':targeted&&deployment?.state==='running'?'Deploying':targeted&&deployment?.state==='queued'?(deployment.blockingReason?'Blocked':'Waiting for workflows'):targeted&&deployment?.state==='uncertain'?'Outcome unknown':targeted&&deployment?.state==='failed'?'Deployment failed':targeted&&deployment?.state==='cancelled'?'Cancelled':!deployment?'Not scheduled':!targeted&&serving!==target?'Not targeted':unique.length?'Needs attention':'Not verified';
+          const healthSummary=health&&fresh(health.checkedAt)?'App '+health.state+' · Main '+(health.mainHealthy===null?'unknown':health.mainHealthy?'healthy':'failed')+' · Remote '+(health.remoteHealthy===null?'unknown':health.remoteHealthy?'healthy':'failed'):'App health unknown';
+          return {device,status,reasons:unique,serving:serving?.slice(0,12)||'Unknown',target,cleanup,sanity,healthSummary,verified};
+        }));
+      }
+      const stageReport=(flow:NonNullable<Snapshot['flows']>[number],channel:Channel)=>{
+        const resources=flow.resources.filter(r=>r.stage===channel),managed=resources.some(r=>r.integration==='desktop-runner');
+        const deployment=managed?deploymentFor(channel):undefined;
+        const reasons=policyReasons(policyFor(flow.id,channel),deployment?.releaseId);
+        for(const resource of resources){if(resource.integration==='pending')reasons.push(resource.name+' · Release adapter not connected');else if(resource.integration==='local')reasons.push(resource.name+' · Local development only');}
+        const deviceReports=managed?reports.get(channel)||[]:[];
+        if(managed){
+          if(!deviceReports.length)reasons.push('No managed devices are configured');
+          if(!deployment)reasons.push(latestBuild?'Build available · No deployment requested':'No successful sealed build is available');
+          else if(deployment.blockingReason)reasons.push(deployment.blockingReason);
+          else if(['failed','uncertain','cancelled'].includes(deployment.state))reasons.push('Latest deployment '+deployment.state+(deployment.error?' · '+deployment.error:''));
+          if(channel==='production'&&deployment?.releaseId&&!canaryVerified(deployment.releaseId))reasons.push('Verified Squad canary and post-deploy sanity required');
+          const needsAttention=deviceReports.filter(r=>!r.verified);
+          if(needsAttention.length)reasons.push(needsAttention.length+' of '+deviceReports.length+' devices not verified');
+        }
+        if(!resources.length)reasons.push('No release resources configured');
+        const unique=[...new Set(reasons)],verified=managed&&deviceReports.length>0&&deviceReports.every(r=>r.verified)&&unique.length===0;
+        return {reasons:unique,verified,label:verified?'Verified':!managed?'Not connected':deployment?.state==='running'&&!unique.length?'Deploying':unique.length?'Needs attention':'Not verified',devices:deviceReports};
+      };
+      const flowReports=flows.map(flow=>({flow,canary:stageReport(flow,'canary'),production:stageReport(flow,'production')}));
+      const unverifiedDevices=[...reports.values()].flat().filter(r=>!r.verified);
+      const attention=flowReports.filter(r=>!r.canary.verified||!r.production.verified);
+      const alert=element('section',undefined,'home-alert');alert.setAttribute('aria-label','Release workflow summary');
+      append(alert,element('h2',attention.length||!flowReports.length||!source||!latestBuildAttempt||latestBuildAttempt.state!=='succeeded'?'Release workflows need attention':'All connected release workflows verified'),element('p',unverifiedDevices.length?unverifiedDevices.length+' of '+devices.length+' managed devices are not verified for their environment’s latest deployment. See the blocking reasons below.':devices.length?'Managed device deployments are verified. Review any resource adapters that still need connection.':'No managed device deployment evidence is available.'));
+      if(!source)append(alert,element('p','GitHub source is unavailable. Refresh before selecting a new build.'));
+      append(alert,element('p',latestBuildAttempt?'Latest build · '+latestBuildAttempt.state+' · '+(latestBuildAttempt.sha?.slice(0,12)||'Revision unknown')+(latestBuildAttempt.error?' · '+latestBuildAttempt.error:latestBuildAttempt.blockingReason?' · '+latestBuildAttempt.blockingReason:''):'No build history is available.'));
+      append(alert,element('p','Installer readiness is checked before deployment. A successful build alone does not confirm that the signed installer is ready.'));
+      if(source?.headSha)append(alert,element('p','GitHub master · '+source.headSha.slice(0,12),'mono'));
+      append(root,alert);
+      const releasesSection=element('section',undefined,'home-section'),releaseHeading=element('div',undefined,'home-section-heading');
+      append(releaseHeading,element('h2','Release pipelines'),element('p','Workflow and device evidence for each environment.'));append(releasesSection,releaseHeading);append(root,releasesSection);
+      const list=element('div',undefined,'home-flow-list');append(releasesSection,list);
+      for(const report of [...flowReports].sort((a,b)=>Number(b.flow.id==='desktop')-Number(a.flow.id==='desktop'))){
+        const row=element('article',undefined,'home-flow-row'),name=element('div',undefined,'home-flow-name');append(name,element('h3',report.flow.name),homeLink('Open pipeline →',report.flow.id));append(row,name);
+        for(const channel of ['canary','production'] as const){
+          const state=report[channel],cell=element('div',undefined,'home-channel'),heading=element('div');append(heading,element('h3',channel==='canary'?'Staging':'Production'),element('span',state.label,'status '+(state.verified?'good':'warning')));append(cell,heading);
+          if(state.devices.length)append(cell,element('p',state.devices.filter(d=>d.verified).length+' / '+state.devices.length+' devices verified'));
+          if(state.reasons.length){const reasons=element('ul',undefined,'home-reasons');for(const reason of state.reasons)append(reasons,element('li',displayReason(reason)));append(cell,reasons);}
+          append(row,cell);
+        }
+        append(list,row);
+      }
+      const devicesSection=element('section',undefined,'home-section'),devicesHeading=element('div',undefined,'home-section-heading');append(devicesHeading,element('h2','Managed device rollout'),element('p','Current request, observed revision and pre-deploy workflows.'));append(devicesSection,devicesHeading);append(root,devicesSection);
+      for(const team of data.teams){
+        const deployment=deploymentFor(team.channel),teamReports=reports.get(team.channel)||[];
+        const panel=element('section',undefined,'home-team'),heading=element('div',undefined,'home-team-heading'),identity=element('div');
+        append(identity,element('h3',team.name+' · '+(team.channel==='canary'?'Staging':'Production')),element('p',deployment?'Latest request · '+(deployment.sha?.slice(0,12)||deployment.releaseId||'Revision unknown')+' · '+deployment.state:'No deployment requested'+(latestBuild?' · Latest build '+latestBuild.sha?.slice(0,12):''),'mono'));append(heading,identity,homeLink('Review workflows →','desktop',team.channel));append(panel,heading);
+        const labels=element('div',undefined,'home-device home-device-heading');for(const label of ['Device','Observed release','Workflow blockers','Action'])append(labels,element('span',label));append(panel,labels);
+        for(const report of teamReports){
+          const row=element('div',undefined,'home-device'),name=element('div'),release=element('div'),why=element('div');
+          append(name,element('strong',report.device.name),element('small',report.device.platform==='mac'?'macOS':report.device.platform==='win'?'Windows':report.device.platform));
+          append(release,element('span',report.status,'status '+(report.verified?'good':report.status==='Deploying'||report.status==='Queued'?'running':'warning')),element('small','Serving · '+report.serving,'mono'));
+          if(report.target)append(release,element('small','Requested · '+report.target.slice(0,12),'mono'));
+          append(release,element('small',report.healthSummary,'muted'));
+          if(report.reasons.length){const reasons=element('ul',undefined,'home-reasons');for(const reason of report.reasons)append(reasons,element('li',displayReason(reason)));append(why,reasons);}else append(why,element('small',report.verified?'Fresh inventory, app health and release evidence match.':'Deployment is in progress.'));
+          append(why,element('small','Cleanup · '+report.cleanup+' / Sanity · '+report.sanity,'muted'));
+          append(row,name,release,why,homeLink('Review device →','desktop',team.channel,report.device.deviceId));append(panel,row);
+        }
+        append(devicesSection,panel);
+      }
+      finishRender();return;
     }
     sourceRoot.removeAttribute('hidden');const back=element('a','← All pipelines','back') as HTMLAnchorElement;back.href='#';append(root,back);
     for(const flow of flows.filter(f=>f.id===selected)){
@@ -125,7 +283,7 @@ function browser() {
             restoreSelection(candidate);
             const deploy=button(channel==='canary'?'Deploy':'Promote',async()=>{if(channel==='canary'||confirm('Promote this exact candidate to Demo Team?'))await command({action:channel==='canary'?'canary':'promote',releaseId:candidate.value,...(target.value?{deviceId:target.value}:{})});});
             const updateDeploy=()=>{deploy.disabled=!candidate.value||!policy.deployEnabled||channel==='production'&&!canaryVerified(candidate.value);};candidate.addEventListener('change',updateDeploy);updateDeploy();const controls=element('div',undefined,'deploy-controls');append(controls,candidate,deploy);append(teamBody,controls);
-            for(const device of team.devices){const inv=data.inventory.find(i=>i.deviceId===device.deviceId);const observation=data.observations?.find(o=>o.deviceId===device.deviceId);const hasInventory=inv&&inv.observedAt!==null;const known=hasInventory&&fresh(inv.observedAt)&&(!observation||observation.status==='available');const d=element('div',undefined,'device');const title=element('div');const status=known?inv.liveRuntimeCount+(inv.liveRuntimeCount===1?' runtime':' runtimes'):observation?.status==='not-configured'?'Collector not configured':observation?.status==='unavailable'?'Inventory unavailable':hasInventory?'Inventory stale':'Not observed';append(title,element('strong',device.name),element('span',status,'status'));append(d,title,element('small',(device.platform==='mac'?'macOS':'Windows')+' · '+device.host));append(teamBody,d);
+            for(const device of team.devices){const inv=data.inventory.find(i=>i.deviceId===device.deviceId);const observation=data.observations?.find(o=>o.deviceId===device.deviceId);const hasInventory=inv&&inv.observedAt!==null;const known=hasInventory&&fresh(inv.observedAt)&&(!observation||observation.status==='available');const d=element('div',undefined,'device');d.dataset.deviceId=device.deviceId;const title=element('div');const status=known?inv.liveRuntimeCount+(inv.liveRuntimeCount===1?' runtime':' runtimes'):observation?.status==='not-configured'?'Collector not configured':observation?.status==='unavailable'?'Inventory unavailable':hasInventory?'Inventory stale':'Not observed';append(title,element('strong',device.name),element('span',status,'status'));append(d,title,element('small',(device.platform==='mac'?'macOS':'Windows')+' · '+device.host));append(teamBody,d);
               const healthSamples=[inv&&'health' in inv?inv.health:undefined,observation?.health].filter((h):h is NonNullable<typeof h>=>!!h).sort((a,b)=>b.checkedAt-a.checkedAt);
               const health=healthSamples[0];const healthFresh=health&&fresh(health.checkedAt);
               append(d,element('p',healthFresh?'App '+health.state+' · Controller '+(health.supervisorReachable?'reachable':'unavailable')+' · Main '+(health.mainHealthy===null?'unknown':health.mainHealthy?'healthy':'failed')+' · Remote '+(health.remoteHealthy===null?'unknown':health.remoteHealthy?'healthy':'failed'):'Health unknown · '+(health?'Last sample '+new Date(health.checkedAt).toLocaleString():'No health sample received'),healthFresh&&health.state==='unhealthy'?'device-issue':'muted'));
