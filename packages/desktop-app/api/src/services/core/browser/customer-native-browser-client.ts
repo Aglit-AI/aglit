@@ -4,7 +4,8 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { readCustomerGuestLocalOwner } from '../../user/customer-guest-local-owner';
 
-type PrivateConnection = { version: 1; baseUrl: string; token: string; connectionId: string };
+type PrivateConnection = { baseUrl: string; token: string; connectionId: string } &
+  ({ version: 1 } | { version: 2; purpose: 'inference' | 'browser-only' });
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const session = /^[A-Za-z0-9._-]{1,128}$/;
 export interface CustomerNativeBrowserClient {
@@ -129,8 +130,10 @@ export async function resolveCustomerNativeBrowserClient(deps: {
           (st.mode & 0o777) !== 0o600 || st.size < 1 || st.size > 4096)
         throw new Error('Private guest browser connection unavailable');
       const value = JSON.parse(fs.readFileSync(fd, 'utf8'));
-      if (!value || Object.keys(value).sort().join(',') !== 'baseUrl,connectionId,token,version' ||
-          value.version !== 1 || value.baseUrl !== 'http://127.0.0.1:49281' ||
+      if (!value || typeof value !== 'object' || Array.isArray(value) ||
+          !((value.version === 1 && Object.keys(value).sort().join(',') === 'baseUrl,connectionId,token,version') ||
+            (value.version === 2 && Object.keys(value).sort().join(',') === 'baseUrl,connectionId,purpose,token,version' &&
+              ['inference', 'browser-only'].includes(value.purpose))) || value.baseUrl !== 'http://127.0.0.1:49281' ||
           typeof value.token !== 'string' || !/^[a-f0-9]{64}$/.test(value.token) ||
           typeof value.connectionId !== 'string' || !uuid.test(value.connectionId))
         throw new Error('Private guest browser connection unavailable');
@@ -143,7 +146,8 @@ export async function resolveCustomerNativeBrowserClient(deps: {
     if (deps.signal.aborted) throw new Error('Customer browser connection revoked');
     await deps.assertGuestSession();
     const current = read();
-    if (current.connectionId !== connection.connectionId || current.token !== connection.token)
+    if (current.connectionId !== connection.connectionId || current.token !== connection.token ||
+        current.version !== connection.version || ('purpose' in current ? current.purpose : undefined) !== ('purpose' in connection ? connection.purpose : undefined))
       throw new Error('Customer browser connection replaced');
   };
   await assertLive();

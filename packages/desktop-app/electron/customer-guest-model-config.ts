@@ -35,12 +35,15 @@ export function readCustomerGuestModelEnvironment(profile: string): {
     bytes = fs.readFileSync(handle);
     const config = JSON.parse(bytes.toString('utf8'));
     if (!config || typeof config !== 'object' || Array.isArray(config) ||
-        Object.keys(config).sort().join(',') !== 'baseUrl,connectionId,token,version' ||
-        config.version !== 1 || config.baseUrl !== 'http://127.0.0.1:49281' ||
+        !((config.version === 1 && Object.keys(config).sort().join(',') === 'baseUrl,connectionId,token,version') ||
+          (config.version === 2 && Object.keys(config).sort().join(',') === 'baseUrl,connectionId,purpose,token,version' &&
+            ['inference', 'browser-only'].includes(config.purpose))) || config.baseUrl !== 'http://127.0.0.1:49281' ||
         typeof config.token !== 'string' || !/^[0-9a-f]{64}$/.test(config.token) ||
         typeof config.connectionId !== 'string' ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(config.connectionId))
       throw new Error('Private guest model configuration unavailable');
+    // Browser authority is independent of the Claude CLI inference process.
+    if (config.version === 2 && config.purpose === 'browser-only') return null;
     return { AGLIT_LOCAL_MODEL_PROXY_BASE_URL: config.baseUrl, AGLIT_PROXY_DUMMY_TOKEN: config.token };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
