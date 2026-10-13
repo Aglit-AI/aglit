@@ -100,7 +100,8 @@ export function mountCustomerSetup(deps: {
         employeeName: setup.employeeName, systemPrompt: setup.systemPrompt, model: setup.model,
         selectedAccountId: selected.id };
       const transport = setup.primaryProvider === 'claude'
-        ? await startCustomerGuestClaude({ ...common, credential: () => deps.accounts.credential(owner.installationId, selected.id, 'claude') })
+        ? await startCustomerGuestClaude({ ...common, browserSelectedAccountId: browserAccount?.id, accounts: deps.accounts,
+            credential: () => deps.accounts.credential(owner.installationId, selected.id, 'claude') })
         : await (async () => {
           const node = path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node');
           const command = resolveCodexNativeCommand(node,
