@@ -52,21 +52,22 @@ export function strictObject(value: unknown, keys: string[]): asserts value is R
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw new Error('Invalid or unknown inputs');
 }
 export function parsePipelineCommand(value: unknown): PipelineCommand {
-  strictObject(value, ['action', 'requestId', 'sha', 'releaseId', 'deviceId', 'generationId', 'expectedActiveGenerationId', 'force', 'channel', 'resetPermissions', 'targetJobId', 'expectedUpdatedAt', 'verifyLegacyController']);
+  strictObject(value, ['action', 'requestId', 'sha', 'platform', 'releaseId', 'deviceId', 'generationId', 'expectedActiveGenerationId', 'force', 'channel', 'resetPermissions', 'targetJobId', 'expectedUpdatedAt', 'verifyLegacyController']);
   const fields: Record<string, string[]> = {
-    reconcile: ['targetJobId','expectedUpdatedAt','verifyLegacyController'], build: ['sha','deviceId'], canary: ['releaseId','resetPermissions','deviceId'], promote: ['releaseId','resetPermissions','deviceId'], inventory: ['channel'], sanity: ['channel','deviceId'], maintenance: ['channel','deviceId'],
+    cancel: ['targetJobId','expectedUpdatedAt'], reconcile: ['targetJobId','expectedUpdatedAt','verifyLegacyController'], build: ['sha','platform','deviceId'], canary: ['releaseId','resetPermissions','deviceId'], promote: ['releaseId','resetPermissions','deviceId'], inventory: ['channel'], sanity: ['channel','deviceId'], maintenance: ['channel','deviceId'],
     'permission-reset': ['deviceId','expectedActiveGenerationId'],
     rollback: ['deviceId', 'generationId', 'expectedActiveGenerationId', 'force'],
   };
   if (typeof value.action !== 'string' || !Object.hasOwn(fields, value.action) || typeof value.requestId !== 'string' || !idPattern.test(value.requestId)) throw new Error('Invalid command');
   const allowed = ['action', 'requestId', ...fields[value.action]];
   if (Object.keys(value).some(key => !allowed.includes(key))) throw new Error('Unknown action inputs');
-  for (const key of fields[value.action].filter(key => !['force','resetPermissions','expectedUpdatedAt','verifyLegacyController'].includes(key)&&!(key==='deviceId'&&['canary','promote','sanity'].includes(String(value.action))&&value.deviceId===undefined)&&!(value.action==='inventory'&&key==='channel'&&value.channel===undefined))) {
+  for (const key of fields[value.action].filter(key => !['force','resetPermissions','expectedUpdatedAt','verifyLegacyController','platform'].includes(key)&&!(key==='deviceId'&&['canary','promote','sanity'].includes(String(value.action))&&value.deviceId===undefined)&&!(value.action==='inventory'&&key==='channel'&&value.channel===undefined))) {
     if (typeof value[key] !== 'string' || !(key === 'sha' ? /^[a-f0-9]{40}$/ : idPattern).test(value[key] as string)) throw new Error('Invalid ' + key);
   }
   if ((['sanity','maintenance'].includes(String(value.action)) || value.action==='inventory'&&value.channel!==undefined) && !['canary','production'].includes(String(value.channel))) throw new Error('Invalid channel');
-  if(value.action==='reconcile'&&(!Number.isSafeInteger(value.expectedUpdatedAt)||Number(value.expectedUpdatedAt)<1))throw Error('Invalid reconciliation revision');
+  if(['reconcile','cancel'].includes(String(value.action))&&(!Number.isSafeInteger(value.expectedUpdatedAt)||Number(value.expectedUpdatedAt)<1))throw Error('Invalid reconciliation revision');
   if (value.deviceId !== undefined && (typeof value.deviceId !== 'string' || !/^[a-f0-9]{16}$/.test(value.deviceId))) throw new Error('Invalid deviceId');
+  if (value.platform !== undefined && (typeof value.platform !== 'string' || !['mac','win'].includes(value.platform))) throw new Error('Invalid build platform');
   if (value.resetPermissions !== undefined && typeof value.resetPermissions !== 'boolean') throw new Error('Invalid resetPermissions');
   if(value.verifyLegacyController!==undefined&&typeof value.verifyLegacyController!=='boolean')throw Error('Invalid controller verification mode');
   if (value.force !== undefined && typeof value.force !== 'boolean') throw new Error('Invalid force');
