@@ -135,8 +135,10 @@ export class FilePatchTool {
     }
   }
 
-  getToolPreview(terminal: TerminalService, args: any): { previewDiff: string } | null {
-    try { this.prepare(args?.patch, terminal, args?.windowId); return { previewDiff: args.patch }; }
-    catch { return null; }
+  getToolPreview(_terminal: TerminalService, args: any): { previewDiff: string } | null {
+    // Approval previews display caller-supplied text only. Path authorization and
+    // native filesystem reads happen at execution under the resolved scope.
+    if (typeof args?.patch !== 'string' || !args.patch.trim()) return null;
+    return { previewDiff: createBoundedMutationPreview(args.patch).content };
   }
 }
