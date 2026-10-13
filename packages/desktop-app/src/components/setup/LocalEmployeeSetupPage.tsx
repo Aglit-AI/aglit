@@ -85,7 +85,7 @@ export function LocalEmployeeSetupPage({ ownerEmail }: { ownerEmail: string }) {
               setState(result);
               setStatus('Model account connected. Choose the account below and save your configuration.');
             } catch {
-              if (generation.current === current) setError(source === 'existing-login' ? 'No reusable login was found in the standard local credential file, or import was cancelled. Approve Claude Code Keychain access if prompted. Custom folders and Codex Keychain imports are not supported yet.' : 'The model account could not be connected. Complete sign-in and try again.');
+              if (generation.current === current) setError(source === 'existing-login' ? 'No reusable login was found in the supported local CLI credential file or macOS Keychain entry, or import was cancelled. Approve CLI Keychain access if prompted. Custom credential folders and desktop-app credential stores are not supported.' : 'The model account could not be connected. Complete sign-in and try again.');
             } finally {
               setBusy(false);
             }
