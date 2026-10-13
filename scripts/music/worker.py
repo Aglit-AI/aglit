@@ -137,12 +137,19 @@ def main():
     if args.model_job: return model_job(args.model_job)
     config=json.loads(pathlib.Path(args.config).read_text(encoding='utf-8-sig'))
     if not config['origin'].startswith('https://'): raise ValueError('HTTPS required')
-    while True:
-        try:
-            claim=request(config,{'action':'claim'})
-            if claim.get('job'): execute(config,claim)
-        except Exception as e: print('Music poll failed:',type(e).__name__,flush=True)
-        if args.once: break
-        time.sleep(10)
+    from asset_store import start_asset_server
+    server, stop = start_asset_server(config)
+    try:
+        while True:
+            try:
+                claim=request(config,{'action':'claim'})
+                if claim.get('job'): execute(config,claim)
+            except Exception as e: print('Music poll failed:',type(e).__name__,flush=True)
+            if args.once: break
+            time.sleep(10)
+    finally:
+        stop.set()
+        server.shutdown()
+        server.server_close()
 
 if __name__=='__main__': main()
