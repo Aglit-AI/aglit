@@ -356,9 +356,11 @@ export class PipelineState {
         if(new Set(completions.map(c=>c.deviceId)).size!==completions.length||completions.some(c=>job.maintenance?.[c.deviceId]?.taskId!==c.taskId||job.maintenance?.[c.deviceId]?.runId!==c.runId||c.checkedAt<job.createdAt))throw Error('Cleanup completion receipt mismatch');
         this.ctx.storage.transactionSync(()=>{for(const c of completions){const old=job.maintenanceCompletion?.[c.deviceId];if(old&&old.checkedAt>=c.checkedAt)continue;if(old&&old.state!=='pending'&&c.state!==old.state)throw new Conflict('Terminal cleanup outcome cannot be overwritten');job.maintenanceCompletion={...(job.maintenanceCompletion??{}),[c.deviceId]:c};}this.save(job);if(job.deviceIds.every(id=>job.maintenanceCompletion?.[id]&&job.maintenanceCompletion[id].state!=='pending'))this.ctx.storage.sql.exec('DELETE FROM maintenance_waiters WHERE job_id = ?',job.id);});return Response.json({observed:true});
       }
-      if (body.action === 'retention-candidates' || body.action === 'retention-authorize') {
+      const retentionAction = body !== null && typeof body === 'object'
+        ? (body as Record<string, unknown>).action : undefined;
+      if (retentionAction === 'retention-candidates' || retentionAction === 'retention-authorize') {
         if (operation !== 'build-runner') throw new Conflict('Retention requires the build credential');
-        strictObject(body, body.action === 'retention-candidates' ? ['action'] : ['action','jobId','expectedUpdatedAt']);
+        strictObject(body, retentionAction === 'retention-candidates' ? ['action'] : ['action','jobId','expectedUpdatedAt']);
         if (body.action === 'retention-candidates') {
           return this.ctx.storage.transactionSync(() => {
             const cursor = [...this.ctx.storage.sql.exec<{created_at:number;job_id:string}>('SELECT created_at,job_id FROM retention_poll_cursor WHERE id = 1')][0] ?? {created_at:0,job_id:''};
