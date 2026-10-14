@@ -1,3 +1,4 @@
+import { requestKvMiddleware } from './request-kv';
 import { pipelineApp, isPipelineIngress, isPipelineRequest, isPipelineRunner, authorizePipelineActor } from './pipeline-worker';
 import type { PipelineEnv } from './pipeline-state';
 import {
@@ -490,6 +491,8 @@ const isAllowedCorsOrigin = (origin: string | undefined): origin is string => {
     return false;
   }
 };
+
+app.use('*', requestKvMiddleware());
 
 // Runner ingress remains private; human routes use verified Allen authentication below.
 app.use('*',async(c,next)=>{

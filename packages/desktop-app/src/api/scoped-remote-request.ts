@@ -31,12 +31,34 @@ type Session = ScopedConnection;
 const sessions = new Map<string, Promise<Session>>();
 let sessionAccount: string | null = null;
 
-function publicHeaders(): Record<string, string> {
-  const headers = { ...getRemotePublicApiAuthHeaders() };
-  for (const key of Object.keys(headers)) {
-    if (key.toLowerCase() === 'x-aglit-remote-session') delete headers[key];
+function isScopedChannelHeader(key: string): boolean {
+  return key.startsWith('x-aglit-request-') || [
+    'x-aglit-remote-session',
+    'x-aglit-client-instance',
+    'x-aglit-runtime-session-id',
+    'x-aglit-encrypted',
+    'content-type',
+  ].includes(key);
+}
+
+function publicHeaders(metadata?: Record<string, string>): Record<string, string> {
+  const headers = new Headers(metadata);
+  // Caller metadata may come from another device or an earlier credential generation.
+  // Keep asset-owner capabilities, but reconstruct account and channel credentials here.
+  for (const key of [...headers.keys()]) {
+    if (isScopedChannelHeader(key) || [
+      'authorization',
+      'x-aglit-authorization',
+      'x-aglit-user-email',
+      'x-aglit-public-chat-session',
+      'x-aglit-auth-mode',
+      'x-aglit-csrf',
+    ].includes(key)) headers.delete(key);
   }
-  return headers;
+  for (const [key, value] of Object.entries(getRemotePublicApiAuthHeaders())) {
+    if (!isScopedChannelHeader(key.toLowerCase())) headers.set(key, value);
+  }
+  return Object.fromEntries(headers.entries());
 }
 
 async function responsePayload(response: Response, aesKey?: Uint8Array): Promise<any> {
@@ -226,8 +248,7 @@ async function requestScopedRemote<T>(
   const timestamp = String(Date.now());
   const headers = buildRemoteSessionHeaders({
     headers: {
-      ...publicHeaders(),
-      ...options?.headers,
+      ...publicHeaders(options?.headers),
       'Content-Type': 'application/json',
       'X-Aglit-Client-Instance': session.clientInstanceId,
       ...(options?.sessionId ? { 'X-Aglit-Runtime-Session-Id': options.sessionId } : {}),
