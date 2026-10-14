@@ -1,6 +1,6 @@
 import path from 'path';
 
-const PROVIDER_EXECUTABLE_NAMES = new Set(['claude', 'codex', 'copilot', 'gemini', 'grok', 'qwen']);
+const PROVIDER_EXECUTABLE_NAMES = new Set(['claude', 'codex', 'copilot', 'grok', 'qwen']);
 
 const NODE_EXECUTABLE_NAMES = new Set(['node', 'node.exe']);
 
@@ -10,9 +10,6 @@ const PROVIDER_SCRIPT_PATHS = [
   'node_modules/.bin/claude',
   'node_modules/.bin/codex',
   '@openai/codex/bin/codex.js',
-  'node_modules/.bin/gemini',
-  '@google/gemini-cli/dist/index.js',
-  '@google/gemini-cli/bundle/gemini.js',
   'node_modules/.bin/qwen',
   '@qwen-code/qwen-code/cli.js',
   '@qwen-code/qwen-code/bin/qwen',
