@@ -177,3 +177,22 @@ The downloadable installer owner must supply the native factory, enroll the
 signed GitHub release baseline and verify two actual generations on the original
 guest. A dedicated thin host workspace package is being implemented by that
 owner; the previously reviewed customer build remains a desktop-app variant.
+
+
+The native factory receives a closed worker capability: `getSelectedRuntime()`
+returns the actual selected generation/source, and `acquireRuntimeWorker()` takes
+no caller inputs. Its lease exposes only that identity, verified worker exports,
+the same-release Gemini child path, custody assertion and idempotent release.
+The loader compiles the exact held parent bytes without a shared entry cache and
+holds both parent and child identities. Signed Git releases retain full release
+and native-baseline verification; the initial installed worker must match the
+immutable manifest cached by the executing native controller. Missing first-boot
+selection is unavailable, not an invented agent or a setup admission failure.
+
+The native broker caches workers by the selected identity, rechecks custody before
+dispatch, and retires idle old workers after selection changes. Outstanding
+responses and child jobs keep their old lease until worker shutdown completes.
+Worker leases independently retain the actual generation and code directory,
+including during explicit reaping; update completion must not delete their code.
+Provider implementation must be bundled only into the fixed platform worker
+entry, not into either immutable supervisor artifact.
