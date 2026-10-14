@@ -463,7 +463,12 @@ def main(argv):
     os.environ.update(ns["ENV"])
     private = {"__name__": "root_approved_private_unlock", "__file__": str(UNLOCK)}
     exec(compile(unlock, str(UNLOCK), "exec"), private)
-    need(private["main"]() == "existing-keychains-unlocked", "unlock")
+    signer_argv = sys.argv
+    sys.argv = [str(UNLOCK)]
+    try:
+        need(private["main"]() == "existing-keychains-unlocked", "unlock")
+    finally:
+        sys.argv = signer_argv
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, interrupt)
     null = os.open("/dev/null", os.O_RDONLY | os.O_CLOEXEC)
