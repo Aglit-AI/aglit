@@ -38,7 +38,9 @@ export function preparePrivatePushPayload(
     outer: {
       type: payload.type,
       title: 'Aglit AI',
-      body: 'Open Aglit AI to view your update.',
+      // A minimal alert invokes the native decryption extension. Useful text is
+      // inside ciphertext; do not ship a generic instruction as user content.
+      body: ' ',
       actionable: false,
       autoDismiss: payload.autoDismiss,
       data,

@@ -41,19 +41,13 @@ private object AglitNotificationDecryptor {
   private const val TAG = "AglitNotifDecryptor"
 
   fun handleMessage(context: Context, remoteMessage: RemoteMessage): Boolean {
-    val encryptedPayloadRaw = remoteMessage.data["encryptedPayload"] ?: return false
-    val encryptedPayload = parseEncryptedPayload(encryptedPayloadRaw) ?: return false
-    val senderPublicKey = encryptedPayload.optString("senderPublicKey")
-    if (senderPublicKey.isNullOrEmpty()) {
-      return false
-    }
-    val envelope = encryptedPayload.optJSONObject("envelope") ?: return false
-
-    val privateKeyBase64 = EncryptionKeyStore.getPrivateKey(context) ?: return false
-    val decrypted = AglitNotificationCrypto.decryptPayload(privateKeyBase64, senderPublicKey, envelope)
-      ?: return false
-
-    val updatedData = buildUpdatedData(remoteMessage.data, decrypted)
+    // Provider-controlled plaintext never reaches display or notification actions.
+    val raw = remoteMessage.data["encryptedPayload"] ?: return true
+    val encrypted = parseEncryptedPayload(raw) ?: return true
+    val decrypted = AglitNotificationCrypto.verifyAndDecrypt(context, encrypted, recordReplay = true) ?: return true
+    val updatedData = buildUpdatedData(decrypted)
+    if (!EncryptionKeyStore.notificationTrustAllowed(context) ||
+        EncryptionKeyStore.getNotificationTrust(context)?.optString("activeAccountHash") != decrypted.optString("_aglitVerifiedAccountHash")) return true
     if (AglitNotificationActionReceiver.renderActionableNotification(context, updatedData)) {
       return true
     }
@@ -65,7 +59,7 @@ private object AglitNotificationDecryptor {
         RemoteNotificationContent(rebuiltMessage)
       }
 
-    val identifier = remoteMessage.data["tag"] ?: remoteMessage.messageId ?: java.util.UUID.randomUUID().toString()
+    val identifier = encrypted.getJSONObject("authentication").getString("messageId")
     val request = NotificationRequest(
       identifier,
       content,
@@ -91,10 +85,11 @@ private object AglitNotificationDecryptor {
   }
 
   private fun buildUpdatedData(
-    originalData: Map<String, String>,
     decrypted: JSONObject
   ): Map<String, String> {
-    val updated = HashMap<String, String>(originalData)
+    val updated = HashMap<String, String>()
+    decrypted.keys().forEach { key -> updated[key] = decrypted.get(key).toString() }
+    decrypted.optString("category").takeIf { it.isNotBlank() }?.let { updated["categoryId"] = it }
 
     val decryptedTitle = decrypted.optString("title")
     if (!decryptedTitle.isNullOrEmpty()) {

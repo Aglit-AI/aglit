@@ -1,5 +1,7 @@
-import { resolveNotificationSessionScope } from './notification-session-scope';
-import { preparePrivatePushPayload, createPrivatePushDeliveries } from './private-push-payload';
+import { resolveNotificationSessionScope, resolveLocalAttentionOwner } from './notification-session-scope';
+import { preparePrivatePushPayload } from './private-push-payload';
+import { RemoteSessionService } from './remote-session-service';
+import { resolveTrustedNotificationRecipient } from './trusted-notification-recipient';
 import type {
   DeviceRegistrationRequest,
   PushNotificationDeliveryResult,
@@ -49,8 +51,7 @@ const NOTIFICATION_PRESENTATION_TEXT_MAX_LENGTH = 768;
 // Native providers limit the entire encrypted envelope to 4KB. Commands belong
 // in the approval record/preview; copying them into the push can prevent delivery.
 function compactNativeApprovalPayload(
-  sensitive: Record<string, unknown>,
-  outer: PushNotificationPayload
+  sensitive: Record<string, unknown>
 ): Record<string, unknown> {
   const compact = { ...sensitive };
   const reason = [sensitive.approvalRequest, sensitive.toolReason, sensitive.body].find(
@@ -74,12 +75,33 @@ function compactNativeApprovalPayload(
   delete compact.approvalRequest;
   delete compact.toolReason;
   if (compact.approvalImage === compact.proofImageUrl) delete compact.approvalImage;
-  // These routing values survive in native userInfo outside the ciphertext.
-  for (const [key, value] of Object.entries(outer.data ?? {})) {
-    if (compact[key] === value) delete compact[key];
+  // Signed ciphertext owns routing as well as presentation; the relay's outer
+  // userInfo is never trusted by native notification/action consumers.
+  return compact;
+}
+
+function compactSignedNativePayload(input: Record<string, unknown>, bodyBudget = 512, nameBudget = 192): Record<string, unknown> {
+  const compact = { ...input };
+  for (const key of ['body', 'title', 'taskName', 'toolName', 'displayName', 'actionLabel']) {
+    const value = compact[key];
+    if (typeof value !== 'string') continue;
+    let result = '';
+    const budget = key === 'body' ? bodyBudget : nameBudget;
+    for (const character of value) {
+      if (Buffer.byteLength(result + character, 'utf8') > budget) { result += '…'; break; }
+      result += character;
+    }
+    compact[key] = result;
   }
-  if (compact.title === outer.title) delete compact.title;
-  if (compact.type === outer.type) delete compact.type;
+  delete compact.toolArgs;
+  delete compact.toolReason;
+  delete compact.approvalRequest;
+  if (typeof compact.imageUrl === 'string') {
+    // Keep one encrypted image capability. Full audit links remain in the chat.
+    delete compact.approvalImage;
+    delete compact.proofImageUrl;
+    delete compact.thumbnailUrl;
+  }
   return compact;
 }
 
@@ -101,6 +123,7 @@ interface EncryptedBlobPayload {
   mimeType: string;
   fileName: string;
   expiresAt: string;
+  authentication?: Record<string, string | number>;
 }
 
 interface StoredEncryptedNotificationAsset {
@@ -561,8 +584,42 @@ export class PushNotificationService {
     Promise<{ result: Record<string, unknown>; idempotent: boolean }>
   >();
 
-  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
+  constructor(
+    @inject('StorageManager') private storageManager: FileStorageManager,
+    @inject(RemoteSessionService) private remoteSessionService: RemoteSessionService
+  ) {
     console.log('🔔 [PushNotificationService] Initialized');
+  }
+
+  private authenticateNotificationEnvelope(
+    encrypted: { senderPublicKey: string; envelope: EncryptedEnvelope },
+    device: RegisteredPushDevice
+  ) {
+    const sourceDeviceId = resolveNotificationRemoteDeviceId();
+    if (!sourceDeviceId || !device.encryptionPublicKey || !device.userEmail) {
+      throw new Error('Notification sender identity is unavailable');
+    }
+    const authentication = {
+      version: 1,
+      sourceDeviceId,
+      recipientAccountHash: crypto.createHash('sha256').update(device.userEmail.trim().toLowerCase()).digest('hex'),
+      recipientKeyFingerprint: crypto.createHash('sha256').update(Buffer.from(device.encryptionPublicKey, 'base64')).digest('hex'),
+      createdAt: Date.now(),
+      expiresAt: 0,
+      messageId: crypto.randomUUID(),
+    };
+    authentication.expiresAt = authentication.createdAt + ENCRYPTED_NOTIFICATION_ASSET_TTL_MS;
+    const canonical = [
+      'aglit-notification-v1', authentication.sourceDeviceId,
+      authentication.recipientAccountHash, authentication.recipientKeyFingerprint,
+      String(authentication.createdAt), String(authentication.expiresAt), authentication.messageId,
+      encrypted.senderPublicKey, encrypted.envelope.nonce, encrypted.envelope.ciphertext,
+    ].join('\n');
+    const signature = crypto.sign('RSA-SHA256', Buffer.from(canonical), {
+      key: fs.readFileSync(this.storageManager.getFullFilePath(['app-rsa-key.pem']), 'utf8'),
+      padding: crypto.constants.RSA_PKCS1_PADDING,
+    }).toString('base64');
+    return { ...encrypted, authentication: { ...authentication, signature } };
   }
 
   public canUseManagedDeviceIdentity(): boolean {
@@ -1056,7 +1113,9 @@ export class PushNotificationService {
       return null;
     }
 
-    const encrypted = encryptPayloadWithDevicePublicKey(device.encryptionPublicKey, plaintext);
+    const encrypted = this.authenticateNotificationEnvelope(
+      encryptPayloadWithDevicePublicKey(device.encryptionPublicKey, plaintext), device
+    );
     const createdAtMs = Date.now();
     const expiresAtMs = createdAtMs + ENCRYPTED_NOTIFICATION_ASSET_TTL_MS;
     const assetId = crypto.randomUUID();
@@ -1065,6 +1124,7 @@ export class PushNotificationService {
       _aglitEncryptedBlob: true,
       senderPublicKey: encrypted.senderPublicKey,
       envelope: encrypted.envelope,
+      authentication: encrypted.authentication,
       mimeType: localSource.mimeType,
       fileName: localSource.fileName,
       expiresAt: new Date(expiresAtMs).toISOString(),
@@ -1360,8 +1420,15 @@ export class PushNotificationService {
       ? resolveNotificationSessionScope(this.storageManager, attentionIdentity.agentId, attentionIdentity.sessionId)
           .allowedNotificationRecipientEmails
       : undefined;
+    const explicitAudience = sessionAudience ?? options?.recipientEmails ?? sensitiveRecipientEmails ?? payloadRecipientEmails;
+    const localDeviceId = resolveNotificationRemoteDeviceId(
+      typeof attentionIdentity.deviceId === 'string' ? attentionIdentity.deviceId : undefined
+    );
+    const localOwner = !explicitAudience && localDeviceId
+      ? await resolveLocalAttentionOwner(this.storageManager, localDeviceId)
+      : undefined;
     const recipientEmails = normalizeNotificationRecipientEmails(
-      sessionAudience ?? options?.recipientEmails ?? sensitiveRecipientEmails ?? payloadRecipientEmails
+      explicitAudience ?? (localOwner ? [localOwner] : [])
     );
     if (sessionAudience && recipientEmails.length === 0) {
       console.warn('[PushNotifications] Suppressed attention with unresolved task participants');
@@ -1488,11 +1555,14 @@ export class PushNotificationService {
 
       console.log(`🔔 [PushNotificationService] Sending notification via ${sendUrl}`);
 
-      // Push-key registration is relay-controlled, so it cannot authenticate the
-      // recipient key against a compromised relay. Send generic wakeups on all
-      // platforms; private details and approval actions load through verified E2EE.
-      payload = preparePrivatePushPayload(payload, sensitivePayload).outer;
+      // The relay supplies delivery addresses, not encryption authority. Preserve
+      // private content locally and encrypt only to endpoint-enrolled recipients.
+      const prepared = preparePrivatePushPayload(payload, sensitivePayload);
+      payload = prepared.outer;
+      sensitivePayload = prepared.sensitive;
       let perDevicePayloads: Array<{ deviceId: string; payload: PushNotificationPayload }>;
+      const relayEncryptedAssets: Array<{ assetId: string; token: string; blob: EncryptedBlobPayload }> = [];
+      let relayEncryptedAssetsBytes = 0;
 
       {
         const devicesResponse = await fetch(devicesUrl.toString(), {
@@ -1521,18 +1591,170 @@ export class PushNotificationService {
             service: device.service,
             name: device.deviceLabel,
           }));
-        perDevicePayloads = createPrivatePushDeliveries(payload, devices);
+        const baseData = payload.data ?? {};
+        // The resolved respond_to_user proof belongs to the encrypted payload. Use
+        // that value as the source of truth for native devices, while retaining the
+        // envelope value as a compatibility fallback for older callers and web push.
+        const resolvedProofImageUrl =
+          typeof sensitivePayload.imageUrl === 'string' &&
+          sensitivePayload.imageUrl.trim().length > 0
+            ? sensitivePayload.imageUrl
+            : typeof payload.imageUrl === 'string' && payload.imageUrl.trim().length > 0
+              ? payload.imageUrl
+              : undefined;
+        const resolvedLocalImageSource = resolvedProofImageUrl
+          ? this.resolveLocalImageSource(resolvedProofImageUrl, {
+              deviceId: typeof baseData.deviceId === 'string' ? baseData.deviceId : undefined,
+            })
+          : null;
+
+        const trustedDevices: RegisteredPushDevice[] = [];
+        for (const relayDevice of devices.filter(device => device.status === 'active')) {
+          try {
+            const trusted = await resolveTrustedNotificationRecipient(
+              this.storageManager, this.remoteSessionService, relayDevice, recipientEmails
+            );
+            if (trusted) trustedDevices.push(trusted);
+            else results.push({ deviceId: relayDevice.deviceId, success: false,
+              error: 'notification_recipient_not_enrolled', timestamp: new Date().toISOString() });
+          } catch {
+            // One unreadable/revoked binding must not block other authorized recipients.
+            results.push({ deviceId: relayDevice.deviceId, success: false,
+              error: 'notification_recipient_lookup_failed', timestamp: new Date().toISOString() });
+          }
+        }
+        perDevicePayloads = trustedDevices.flatMap(device => {
+            if (!device.encryptionPublicKey) {
+              console.warn(
+                `🔔 [PushNotificationService] Device missing encryption key, skipping: ${device.deviceId}`
+              );
+              results.push({
+                deviceId: device.deviceId,
+                success: false,
+                error: 'missing_encryption_public_key',
+                timestamp: new Date().toISOString(),
+              });
+              return [];
+            }
+
+            try {
+              let deviceSensitivePayload = sensitivePayload;
+              let encryptedImageUrl: string | null = null;
+              if (resolvedLocalImageSource) {
+                const originalImageUrl =
+                  typeof sensitivePayload.imageUrl === 'string'
+                    ? sensitivePayload.imageUrl
+                    : typeof payload.imageUrl === 'string'
+                      ? payload.imageUrl
+                      : undefined;
+                encryptedImageUrl = this.createEncryptedNotificationImageUrl(
+                  device,
+                  resolvedLocalImageSource
+                );
+                if (encryptedImageUrl) {
+                  const assetId = new URL(encryptedImageUrl).pathname.split('/').pop();
+                  const storedAsset = assetId
+                    ? this.encryptedNotificationAssets.get(assetId)
+                    : undefined;
+                  if (storedAsset) {
+                    const blobBytes = Buffer.byteLength(JSON.stringify(storedAsset.payload));
+                    if (
+                      blobBytes <= ENCRYPTED_NOTIFICATION_RELAY_ASSET_MAX_BYTES &&
+                      relayEncryptedAssetsBytes + blobBytes <=
+                        ENCRYPTED_NOTIFICATION_RELAY_REQUEST_MAX_BYTES
+                    ) {
+                      relayEncryptedAssets.push({
+                        assetId: storedAsset.assetId,
+                        token: storedAsset.token,
+                        blob: storedAsset.payload,
+                      });
+                      relayEncryptedAssetsBytes += blobBytes;
+                    } else {
+                      console.warn(
+                        '[PushNotificationService] Encrypted image exceeds relay size budget; using device capability'
+                      );
+                    }
+                  }
+                  deviceSensitivePayload = {
+                    ...sensitivePayload,
+                    ...(originalImageUrl ? { proofImageUrl: originalImageUrl } : {}),
+                    imageUrl: encryptedImageUrl,
+                  };
+                  console.info(
+                    `🔔 [PushNotificationService] Resolved encrypted proof image URL for device ${device.deviceId}: ${this.sanitizeNotificationAuditImage(encryptedImageUrl)}`
+                  );
+                } else {
+                  console.warn(
+                    `🔔 [PushNotificationService] Could not create encrypted image URL for device ${device.deviceId}`
+                  );
+                }
+              }
+
+              let encryptedPayload = this.authenticateNotificationEnvelope(
+                encryptNotificationPayload(
+                  device.encryptionPublicKey,
+                  compactSignedNativePayload(payload.type === 'tool_approval_required'
+                    ? compactNativeApprovalPayload(deviceSensitivePayload)
+                    : deviceSensitivePayload)
+                ), device
+              );
+
+              const sanitizedPayload: PushNotificationPayload = {
+                ...payload,
+                // Actions become available only after the native extension decrypts.
+                actionable: false,
+              };
+              if (sanitizedPayload.imageUrl) {
+                delete (sanitizedPayload as { imageUrl?: string }).imageUrl;
+              }
+              if (encryptedImageUrl) {
+                sanitizedPayload.imageUrl = encryptedImageUrl;
+              }
+
+              let nativePayload: PushNotificationPayload = {
+                ...sanitizedPayload,
+                data: { ...baseData, encryptedPayload },
+              };
+              // Leave headroom for provider-specific APS/FCM framing, including RSA proof.
+              if (Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') > 3800) {
+                const smaller = compactSignedNativePayload(deviceSensitivePayload, 128, 64);
+                for (const key of ['taskName', 'displayName', 'actionLabel', 'agentName', 'taskTicketId', 'toolReason', 'approvalRequest']) delete smaller[key];
+                encryptedPayload = this.authenticateNotificationEnvelope(
+                  encryptNotificationPayload(device.encryptionPublicKey, smaller), device
+                );
+                nativePayload = { ...sanitizedPayload, data: { ...baseData, encryptedPayload } };
+              }
+              if (Buffer.byteLength(JSON.stringify(nativePayload), 'utf8') > 3800) {
+                throw new Error('Signed notification exceeds native provider size budget');
+              }
+              return [{ deviceId: device.deviceId, payload: nativePayload }];
+            } catch (error) {
+              console.warn(
+                `🔔 [PushNotificationService] Failed to encrypt payload for device ${device.deviceId}:`,
+                error
+              );
+              results.push({
+                deviceId: device.deviceId,
+                success: false,
+                error: 'notification_payload_encryption_failed',
+                timestamp: new Date().toISOString(),
+              });
+              return [];
+            }
+          });
+
 
         if (!perDevicePayloads || perDevicePayloads.length === 0) {
           console.warn(
-            '🔔 [PushNotificationService] No active notification targets'
+            '🔔 [PushNotificationService] No trusted notification recipients'
           );
-          return auditAndReturn(results, 'relay', 'no_active_targets');
+          return auditAndReturn(results, 'relay', 'no_trusted_recipients');
         }
       }
 
       const sendBody = JSON.stringify({
         ...(perDevicePayloads ? { perDevicePayloads } : { payload }),
+        ...(relayEncryptedAssets.length > 0 ? { encryptedAssets: relayEncryptedAssets } : {}),
         ...(recipientEmails.length > 0 ? { recipientEmails } : {}),
       });
       const response = await fetch(sendUrl, {
