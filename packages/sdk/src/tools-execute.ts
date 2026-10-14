@@ -4,8 +4,6 @@ import type {
 } from '@aglit-ai/types/generated/tool-builder-input';
 import type { ToolInput, TypedToolExecutionArguments, TypedToolId } from '@aglit-ai/types';
 
-import crypto from 'crypto';
-
 import type { FetchLike } from './http';
 import { callLocalSdk } from './local-client';
 
@@ -95,19 +93,6 @@ export type ExecuteTypedToolInput<
       arguments: TypedToolExecutionArguments<T, Args>;
     };
   };
-};
-
-type ExtractedToolMeta = {
-  streamId?: string;
-  status?: string;
-  filePath?: string;
-  [key: string]: unknown;
-};
-
-const getToolMeta = (data: ToolExecutionResponse | null): ExtractedToolMeta => {
-  const result = (data?.result ?? null) as any;
-  const meta = result?._meta && typeof result._meta === 'object' ? result._meta : null;
-  return (meta ?? {}) as ExtractedToolMeta;
 };
 
 export async function executeTool(params: ExecuteToolInput): Promise<{
