@@ -1,0 +1,377 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Closed public customer bootstrap signing input and results",
+  "description": "Plan-only by default. No credential, arbitrary command, signing identity, native helper, account, artifact, profile or URL input. Explicit native execution belongs only to the root-authorized release owner.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "toolingSourceCommit",
+    "packetDirectory"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-customer-bootstrap-signing-input-v1"
+    },
+    "toolingSourceCommit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "packetDirectory": {
+      "type": "string",
+      "pattern": "^/Users/admin/\\.aglit-ai/builds/customer-mac-pristine-signing-50d-20261014/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/packet$"
+    }
+  },
+  "$defs": {
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "toolingSourceCommit",
+        "compileSourceCommit",
+        "inputSha256",
+        "executed",
+        "installed",
+        "notarized",
+        "factoryBooted",
+        "firstGuiLoginVerified",
+        "postLoginVolumeOwnershipVerified",
+        "runtimeReady",
+        "distributionEligible"
+      ],
+      "properties": {
+        "status": {
+          "const": "customer-bootstrap-signing-plan"
+        },
+        "toolingSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "compileSourceCommit": {
+          "const": "50d773a69276c4f04cf6e2b0718bf5bf9066a4bf"
+        },
+        "inputSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "executed": {
+          "const": false
+        },
+        "installed": {
+          "const": false
+        },
+        "notarized": {
+          "const": false
+        },
+        "factoryBooted": {
+          "const": false
+        },
+        "firstGuiLoginVerified": {
+          "const": false
+        },
+        "postLoginVolumeOwnershipVerified": {
+          "const": false
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        }
+      }
+    },
+    "admission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "toolingSourceCommit",
+        "compileSourceCommit",
+        "inputSha256",
+        "compilerReceiptSha256",
+        "workerUnsignedSha256",
+        "guestAgentUnsignedSha256"
+      ],
+      "properties": {
+        "status": {
+          "const": "customer-bootstrap-signing-admitted"
+        },
+        "toolingSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "compileSourceCommit": {
+          "const": "50d773a69276c4f04cf6e2b0718bf5bf9066a4bf"
+        },
+        "inputSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "compilerReceiptSha256": {
+          "const": "7317c46799b0efe003717f69a59f7d936a39c86ef0741e7f49a46173fbc225f4"
+        },
+        "workerUnsignedSha256": {
+          "const": "619f315f6c51e79c30fba4b72d1ad5dfcbbb15e2331e74e0e8a2b38fdbcb7c0d"
+        },
+        "guestAgentUnsignedSha256": {
+          "const": "8bbbffe09d207164cbabc06a2b2f5085e041290e75247d28db0a0e1fa852646e"
+        }
+      }
+    },
+    "signed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "toolingSourceCommit",
+        "compileSourceCommit",
+        "inputSha256",
+        "compilerReceiptSha256",
+        "workerUnsignedSha256",
+        "guestAgentUnsignedSha256",
+        "sourceHashes",
+        "vendorVersion",
+        "vendorSourceCommit",
+        "vendorArchiveSha256",
+        "workerCodePrefixSha256",
+        "guestAgentArm64CodePrefixSha256",
+        "guestAgentX64CodePrefixSha256",
+        "nativeUid",
+        "nativeModel",
+        "developerIdRequirement",
+        "hardenedRuntime",
+        "secureTimestamp",
+        "entitlementsAbsent",
+        "worker",
+        "guestAgent",
+        "executed",
+        "installed",
+        "notarized",
+        "factoryBooted",
+        "firstGuiLoginVerified",
+        "postLoginVolumeOwnershipVerified",
+        "runtimeReady",
+        "distributionEligible",
+        "strictNativeSignatureVerified",
+        "codePrefixesVerified"
+      ],
+      "properties": {
+        "status": {
+          "const": "customer-bootstrap-signed"
+        },
+        "toolingSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "compileSourceCommit": {
+          "const": "50d773a69276c4f04cf6e2b0718bf5bf9066a4bf"
+        },
+        "inputSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "compilerReceiptSha256": {
+          "const": "7317c46799b0efe003717f69a59f7d936a39c86ef0741e7f49a46173fbc225f4"
+        },
+        "workerUnsignedSha256": {
+          "const": "619f315f6c51e79c30fba4b72d1ad5dfcbbb15e2331e74e0e8a2b38fdbcb7c0d"
+        },
+        "guestAgentUnsignedSha256": {
+          "const": "8bbbffe09d207164cbabc06a2b2f5085e041290e75247d28db0a0e1fa852646e"
+        },
+        "sourceHashes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "customer-guest-pristine-enrollment.swift",
+            "customer-guest-pristine-enrollment-native.swift",
+            "customer-guest-pristine-enrollment.schema.json"
+          ],
+          "properties": {
+            "customer-guest-pristine-enrollment.swift": {
+              "const": "4beb0f1dd0b0a6672544cb4f1ddac908e60db9b56258302245b0397bc5552d87"
+            },
+            "customer-guest-pristine-enrollment-native.swift": {
+              "const": "30c674796667d6e5dac3b5a75f474ac4c019f9feb3a6a9427139c7df87069ee2"
+            },
+            "customer-guest-pristine-enrollment.schema.json": {
+              "const": "c181c89a8083b82921129c13437cd17bb466247a7ae22bfb8265e286a604721e"
+            }
+          }
+        },
+        "vendorVersion": {
+          "const": "0.15.0"
+        },
+        "vendorSourceCommit": {
+          "const": "26268c6d77d1c1059cd4a0fb88ae170c64cd2d9a"
+        },
+        "vendorArchiveSha256": {
+          "const": "eb47f402f18e742a8ea96344115ca776179f9c4c67494bc0c46a10a68db280b7"
+        },
+        "workerCodePrefixSha256": {
+          "const": "bd2517229cd1bab623351b369b97762f563b343aabb172bc2e5fc0756d260205"
+        },
+        "guestAgentArm64CodePrefixSha256": {
+          "const": "d2ef39e0947ca199c187aa38d21be30cbf83aa4c4618856e3360446ee784ba88"
+        },
+        "guestAgentX64CodePrefixSha256": {
+          "const": "7feb7eba8714a2ddbca5bd2105d839be64dae37d101eb56243e9b61987146046"
+        },
+        "nativeUid": {
+          "const": 501
+        },
+        "nativeModel": {
+          "const": "VirtualMac2,1"
+        },
+        "developerIdRequirement": {
+          "const": "=anchor apple generic and certificate leaf[subject.OU] = \"8DVJD3J343\" and certificate leaf[subject.CN] = \"Developer ID Application: Aglit AI, Inc. (8DVJD3J343)\""
+        },
+        "hardenedRuntime": {
+          "const": true
+        },
+        "secureTimestamp": {
+          "const": true
+        },
+        "entitlementsAbsent": {
+          "const": true
+        },
+        "worker": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sha256",
+            "size",
+            "arm64"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "arm64": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          }
+        },
+        "guestAgent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sha256",
+            "size",
+            "arm64",
+            "x86_64"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "arm64": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "x86_64": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          }
+        },
+        "executed": {
+          "const": false
+        },
+        "installed": {
+          "const": false
+        },
+        "notarized": {
+          "const": false
+        },
+        "factoryBooted": {
+          "const": false
+        },
+        "firstGuiLoginVerified": {
+          "const": false
+        },
+        "postLoginVolumeOwnershipVerified": {
+          "const": false
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        },
+        "strictNativeSignatureVerified": {
+          "const": true
+        },
+        "codePrefixesVerified": {
+          "const": true
+        }
+      }
+    },
+    "failure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "stage",
+        "category",
+        "executed",
+        "installed",
+        "notarized",
+        "factoryBooted",
+        "firstGuiLoginVerified",
+        "postLoginVolumeOwnershipVerified",
+        "runtimeReady",
+        "distributionEligible"
+      ],
+      "properties": {
+        "status": {
+          "const": "customer-bootstrap-signing-not-completed"
+        },
+        "stage": {
+          "type": "string",
+          "pattern": "^(input|platform|queue|source|packet|staging|admission|unlock|signing|result)$"
+        },
+        "category": {
+          "type": "string",
+          "pattern": "^(guard|schema|source|custody|platform|deadline|queue|compiler|progress|unlock|signature)$"
+        },
+        "executed": {
+          "const": false
+        },
+        "installed": {
+          "const": false
+        },
+        "notarized": {
+          "const": false
+        },
+        "factoryBooted": {
+          "const": false
+        },
+        "firstGuiLoginVerified": {
+          "const": false
+        },
+        "postLoginVolumeOwnershipVerified": {
+          "const": false
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        }
+      }
+    }
+  }
+}
