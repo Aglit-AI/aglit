@@ -151,3 +151,29 @@ Request deadlines preserve those safety windows; they do not establish a faster
 startup. If measured generation startup dominates after transfer/packaging is
 removed, the next change must reduce the guest startup graph or separate a lighter
 production API process from Electron. This draft does not implement that split.
+
+
+### Customer VM service ownership
+
+The native customer composition supplies `customerGuestServiceFactory` to the
+stable runtime supervisor. The factory must verify the sealed original guest OS
+owner, selected model/account receipts and registered local agent; flags and
+claimed IDs do not grant access. It must bound startup and release any acquired
+endpoints when its abort signal fires.
+
+The supervisor starts that service after acquiring its singleton listeners.
+Read-only standby controllers cannot start it. Runtime generation replacement,
+draining, rollback and guarded in-process controller adoption preserve one
+model/browser service owner. Final supervisor shutdown closes it, including a
+service that finishes startup while shutdown is in progress. Only the admitted
+loopback model URL and dummy token enter generation environments; omitted values
+clear inherited settings. Customer deployments use the verified installation
+agent for the existing private SDK read-only MCP probe, and recheck ownership and
+selection after the probe. Managed workspace canary selection is unchanged.
+Customer public tunnels require explicit native composition opt-in.
+
+This supervisor boundary is source implementation, not customer VM acceptance.
+The downloadable installer owner must supply the native factory, enroll the
+signed GitHub release baseline and verify two actual generations on the original
+guest. A dedicated thin host workspace package is being implemented by that
+owner; the previously reviewed customer build remains a desktop-app variant.

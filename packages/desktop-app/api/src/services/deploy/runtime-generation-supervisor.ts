@@ -1,3 +1,4 @@
+import { CustomerGuestSupervisorLifecycle, type CustomerGuestSupervisorFactory } from './customer-guest-supervisor-lifecycle';
 import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import { selectRuntimeRecoverySeed } from './runtime-recovery-seed';
 import { createGenerationProxyAgent } from './generation-proxy-agent';
@@ -201,6 +202,8 @@ export type SupervisorOptions = {
   developmentEntryPath?: string;
   /** Acknowledged controller build, retained independently of runtime selection. */
   developmentControllerEntryPath?: string;
+  /** Native-only factory; validates sealed OS owner and locally registered agent. */
+  customerGuestServiceFactory?: CustomerGuestSupervisorFactory;
   startTunnel?: boolean;
   stableMainPort?: number;
   standby?: boolean;
@@ -2209,6 +2212,18 @@ export class RuntimeGenerationSupervisor {
   private latestQueuedStateRevision = 0;
   private latestCommittedStateRevision = 0;
   private readonly inFlightVolatileInputKeys = new Set<string>();
+  private getCustomerGuestService(): CustomerGuestSupervisorLifecycle | undefined {
+    if (!this.options.customerGuestServiceFactory || this.isStandby) return undefined;
+    // Preserve one owner through guarded in-process controller adoption. Standby spreads
+    // must not acquire the service or duplicate its model/browser endpoints.
+    const key = Symbol.for('aglit.customer-guest-supervisor-service');
+    const options = this.options as SupervisorOptions & { [key: symbol]: CustomerGuestSupervisorLifecycle };
+    if (!options[key]) Object.defineProperty(options, key, {
+      value: new CustomerGuestSupervisorLifecycle(this.options.customerGuestServiceFactory),
+    });
+    return options[key];
+  }
+
   private getGenerationConnections(): Map<string, number> {
     // Keep the owner layout unchanged for preserving service adoption. A stable
     // symbol on the existing options object survives module/prototype replacement;
@@ -2548,6 +2563,12 @@ export class RuntimeGenerationSupervisor {
     // canonical supervisor; doing cleanup first can kill the healthy runtime and trigger a
     // self-amplifying orphan/recovery loop.
     await this.listenOnStablePort();
+    try {
+      await this.getCustomerGuestService()?.start();
+    } catch (error) {
+      await this.close();
+      throw error;
+    }
     if (process.platform !== 'win32' && runtimeReleasePublicKey && runtimeReleaseFeedUrl && !this.options.developmentEntryPath) {
       this.runtimePull = startRuntimePull({ profileRoot: PathManager.getUserDataPath(), feedUrl: runtimeReleaseFeedUrl, publicKey: runtimeReleasePublicKey,
         directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
@@ -2627,7 +2648,7 @@ export class RuntimeGenerationSupervisor {
       }, 2500);
     }
 
-    if (this.options.startTunnel !== false) {
+    if (this.options.startTunnel !== false && (!this.options.customerGuestServiceFactory || this.options.startTunnel === true)) {
       void this.ensureCloudflareTunnel('startup').catch(error => {
         console.warn(
           '[DeploySupervisor] Tunnel ownership inspection failed; retrying on monitor:',
@@ -2874,6 +2895,7 @@ export class RuntimeGenerationSupervisor {
         stableRemotePort: 0,
         stableMainPort: undefined,
         persistentPublisherLifecycle: undefined,
+        customerGuestServiceFactory: undefined,
       });
       try {
         await standby.start();
@@ -2952,6 +2974,7 @@ export class RuntimeGenerationSupervisor {
       return;
     }
     if (!this.preserveGenerationsOnClose) {
+      await this.getCustomerGuestService()?.close();
       await this.options.persistentPublisherLifecycle?.close();
     }
     if (this.preserveGenerationsOnClose) {
@@ -3529,11 +3552,13 @@ export class RuntimeGenerationSupervisor {
     const runtimeCustody = productionRuntime ? holdRuntimeCustody(productionRuntime.root, PathManager.getUserDataPath()) : undefined;
     let child: ChildProcess;
     try {
+      const customerEnvironment = await this.getCustomerGuestService()?.environment();
       runtimeCustody?.assertCurrent();
       child = spawn(launchCommand.command, launchCommand.args, {
       cwd: path.dirname(executablePath),
       env: {
         ...process.env,
+        ...customerEnvironment,
         // Bootstrap runs before main installs its logger. Keep its bounded require trace
         // with this generation so pre-API failures are observable on macOS as well.
         AGLIT_BOOTSTRAP_LOG_PATH:
@@ -5119,6 +5144,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         throw error instanceof Error ? error : new Error(lastReadyError);
       }
 
+      const customerGuest = this.getCustomerGuestService();
+      if (customerGuest) {
+        const selectedAgent = await customerGuest.resolveCanaryAgent();
+        if (agentId && agentId !== selectedAgent) throw new Error('Customer canary agent differs from sealed installation selection');
+        agentId = selectedAgent;
+      }
       if (!agentId) {
         await assertTargetGeneration();
         // Code-owned workspace resources are authoritative. The canary is launched below with
@@ -5298,6 +5329,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           );
         }
         await assertTargetGeneration();
+        if (customerGuest && await customerGuest.resolveCanaryAgent() !== agentId) {
+          throw new Error('Customer canary installation selection changed during verification');
+        }
         console.log(`[DeploySupervisor] MCP verified for ${id} (${phase}, agent=${agentId})`);
       } catch (error) {
         const detail = stderr.trim().split('\n').slice(-8).join(' | ');
@@ -5536,7 +5570,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private async monitorCloudflareTunnel(): Promise<void> {
-    if (this.isClosing || this.options.startTunnel === false || this.tunnelMonitorInFlight) {
+    if (this.isClosing || this.options.startTunnel === false || (this.options.customerGuestServiceFactory && this.options.startTunnel !== true) || this.tunnelMonitorInFlight) {
       return;
     }
     this.tunnelMonitorInFlight = true;
