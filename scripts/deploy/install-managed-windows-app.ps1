@@ -1192,7 +1192,7 @@ try {
       throw 'Windows promoted candidate does not serve both generation endpoints.'
     }
     $main = Invoke-RestMethod -Uri ('http://127.0.0.1:' + $active.mainPort + '/health') -TimeoutSec 10
-    $remote = Invoke-RestMethod -Uri ('http://127.0.0.1:' + $active.remotePort + '/health') -TimeoutSec 10
+    $remote = Invoke-RestMethod -Uri ('http://127.0.0.1:' + $active.remotePort + '/__aglit/runtime/desktop-capture-ready?timeoutMs=10000') -Headers $Headers -TimeoutSec 15
     $buildPath = Join-Path (Split-Path -Parent $active.appPath) 'resources\app.asar.unpacked\dist-electron\desktop-app\build-info.json'
     $actualBuild = Get-Content -LiteralPath $buildPath -Raw | ConvertFrom-Json
     if ([string]::IsNullOrWhiteSpace([string]$ExpectedBuild.gitCommit) -or
@@ -1200,7 +1200,7 @@ try {
         [string]::IsNullOrWhiteSpace([string]$ExpectedBuild.fingerprint) -or
         $actualBuild.gitCommit -cne $ExpectedBuild.gitCommit -or $actualBuild.buildId -cne $ExpectedBuild.buildId -or
         $actualBuild.fingerprint -cne $ExpectedBuild.fingerprint -or
-        $main.status -cne 'ok' -or $remote.status -cne 'ok' -or
+        $main.status -cne 'ok' -or $remote.status -cne 'ready' -or $remote.success -ne $true -or
         $main.generationId -cne $GenerationId -or $remote.generationId -cne $GenerationId -or
         $main.buildInfo.gitCommit -cne $ExpectedBuild.gitCommit -or
         $main.buildInfo.fingerprint -cne $ExpectedBuild.fingerprint) {
