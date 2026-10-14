@@ -47,8 +47,17 @@ At 20:40 UTC its signed DMG existed at 1,067,078,620 bytes. The normal packager
 subsequently exited with code 2 at an `xcrun` step; no ZIP or installer manifest
 was completed. The closed error does not distinguish a notarization wait timeout
 from a later Apple-tool failure. The existing DMG is preserved for an exact
-submission/hash check before any retry; there has been no duplicate submission,
-publication, installation or assertion that the DMG passed acceptance.
+submission/hash check before any retry. A later admitted native history query
+found Apple's accepted job `689680bd-b3da-4be3-9e76-db902d13a4d3`, created at
+20:32:09.237 UTC. The native job log returned SHA-256
+`57957d7db7037d45c5c1cd20ec9a7129070fb60e926e36f4a4613ea4bb973f86`.
+An independent finite-queue held-file observer measured the same SHA-256 on the
+retained DMG, verified its exact Developer ID signature and observed CDHash
+`40c8d2b707798a30e1f3fecdfb9073c4aadb21e9`, with Gatekeeper enabled. Both
+queries completed with exit zero. This establishes the accepted job's original
+artifact binding; it does not prove a final staple, Gatekeeper open assessment,
+ZIP/manifest completion or native installation. A guarded packaging-resume
+implementation is under review. No duplicate submission or publication ran.
 
 Three exact obsolete native notarization wait processes from earlier owned
 attempts were stopped after native identity guards; their parent processes also
@@ -70,6 +79,18 @@ performs storage readback, and retains the explicit unsigned-Windows decision.
 It has not published anything. Actual download-click, fresh VM setup, account
 reuse, AI browser control and recording remain unaccepted on both platforms.
 PR 754 stays draft and unmerged until those checks succeed.
+
+The clean Mac factory prerequisite and root guest-enrollment worker source are
+now integrated separately from the frozen runtime. The two Swift worker modules
+passed actual native compilation for arm64 macOS 14 through the finite-work
+queue using Apple Swift 6.3.3 on Darwin 25.5.0; the SDK GUID and membership
+bindings found by compilation were corrected and independently reviewed.
+The private unsigned compiler output was never executed, signed, installed or
+used in a VM. Requests reject unknown fields before mutation and credentials
+use private FIFO input; enrollment leaves runtime, model-copy and image
+distribution readiness false. The real factory crypto-user removal, fresh-user
+volume ownership and GUI login, signed vendor-agent boot behavior, cold reboot,
+SSH trust, OAuth reuse and browser action remain separate unverified gates.
 
 The original authorized local Mac now reports 103,122,616,320 free bytes, removing
 the earlier fresh-VM disk blocker. Native computer control currently reports the
