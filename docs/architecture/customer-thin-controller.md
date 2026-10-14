@@ -136,3 +136,11 @@ name. Build it with `pnpm --filter @aglit-ai/host-app run build <absolute-output
 using the existing task-local `.build/customer-controller-` output namespace.
 Native artifacts must be compiled and qualified from the renamed source;
 previous build receipts cannot be relabeled.
+
+Automatic Git pulls report verified serving before cache repacking. Cleanup then
+reacquires the same exclusive fetch claim, retains native Git admission, aborts
+with supervisor shutdown, and respects the cache budget. The poller remains busy
+until cleanup finishes. A cleanup failure reports maintenance deferred without
+undoing serving or imposing the update failure backoff. Explicit candidate
+staging retains synchronous cleanup; signed tree checks and promotion readiness
+are unchanged.
