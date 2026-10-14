@@ -1380,9 +1380,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           resolvedWorkspaceAgentId = workspaceAgentId;
           if (workspaceAgentId && agentId !== workspaceAgentId) {
             agentId = workspaceAgentId;
-            if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
-              (req.body as { agentId?: string }).agentId = workspaceAgentId;
-            }
+            // Keep the signed encrypted body unchanged until channel verification.
+            // The resolved agent is attached to the request context below.
             console.log(
               `✅ [RemoteAccessSec] [${requestId}] Preferring workspace-scoped agentId: ${workspaceAgentId}`
             );
