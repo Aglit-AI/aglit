@@ -9,6 +9,8 @@ export type DesktopBuildInfo = {
   createdAt?: string;
   gitCommit?: string | null;
   dirty?: boolean;
+  runtimeReleaseKeyId?: string;
+  runtimeMinified?: boolean;
   files?: Array<{
     path: string;
     sha256: string;

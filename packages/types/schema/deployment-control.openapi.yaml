@@ -30,12 +30,39 @@ components:
       enum: [cleanup, serving]
       default: cleanup
       description: Serving completion verifies active endpoints, capture and exact build identity after publisher reconciliation; retirement remains independently pending.
+    RuntimeGitRelease:
+      type: object
+      additionalProperties: false
+      required: [version, source, platform, arch, baselineFingerprint, sha256, url, ref, commit]
+      properties:
+        version: { type: integer, const: 1 }
+        source: { type: string, pattern: '^[a-f0-9]{40}$' }
+        platform: { type: string, enum: [darwin, win32, linux] }
+        arch: { type: string, enum: [arm64, x64] }
+        baselineFingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        url: { type: string, description: Enrolled public HTTPS GitHub compiled-code repository. }
+        ref: { type: string, description: Immutable candidate branch selected by the authorized Pipeline job. }
+        commit: { type: string, pattern: '^[a-f0-9]{40}$' }
     PromoteRequest:
       type: object
       additionalProperties: false
       properties:
         appPath: { type: string, minLength: 1 }
+        runtimeGitRelease:
+          $ref: '#/components/schemas/RuntimeGitRelease'
+        runtimeReleasePath:
+          type: string
+          minLength: 1
+          description: Immutable signed runtime directory staged by the local updater. Requires an exact installed native baseline and a release key compiled into the supervisor. Never selects development mode.
+        runtimeArchivePath:
+          type: string
+          minLength: 1
+          description: Local bounded .runtime.gz archive for offline staging. GitHub is the online delivery source. The supervisor verifies its compiled release key and native baseline before extracting or launching. Cannot be combined with runtimeReleasePath or prepared activation.
         generationId: { type: string, minLength: 1 }
+        expectedActiveGenerationId:
+          type: [string, 'null']
+          description: Optional compare-and-swap owner for a runtime pull. Rejects a changed serving generation before staging and again before activation.
         phase: { type: string, const: activate }
         completion:
           $ref: '#/components/schemas/DeploymentCompletion'

@@ -9,7 +9,8 @@ const packageDir = path.resolve(__dirname, '..');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
 const { computeBuildIdentity } = require('./utils/build-info-fingerprint');
 const distDesktopDir = path.join(resolveElectronDistDir({ packageDir }), 'desktop-app');
-const distUiDir = path.join(packageDir, 'dist');
+const distUiDir = process.env.AGLIT_VITE_BUILD_OUT_DIR
+  ? path.resolve(process.env.AGLIT_VITE_BUILD_OUT_DIR) : path.join(packageDir, 'dist');
 const outputPath = path.join(distDesktopDir, 'build-info.json');
 
 // These are process identities, so derive them from the exact packaged bytes that execute.
@@ -274,6 +275,11 @@ const info = {
   createdAt: new Date().toISOString(),
   gitCommit,
   dirty,
+  ...(process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY ? {
+    runtimeReleaseKeyId: sha256(require('node:crypto').createPublicKey(process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY)
+      .export({ type: 'spki', format: 'der' })),
+  } : {}),
+  ...(process.env.AGLIT_BUILD_RUNTIME_RELEASE === '1' ? { runtimeMinified: true } : {}),
   files: buildFiles,
   uiBuild,
 };

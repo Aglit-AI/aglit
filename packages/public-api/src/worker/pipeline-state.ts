@@ -514,7 +514,7 @@ export class PipelineState {
           if (typeof entry.name !== 'string' || !/^[a-z0-9-]+$/.test(entry.name) || typeof entry.sourceDigest !== 'string' || !/^[a-f0-9]{40}$/.test(entry.sourceDigest)) throw new Error('Invalid package digest');
         }
         strictObject(body.build.modes,['mac','win','linux']);
-        if (!Object.values(body.build.modes).every(mode => ['fast-patch','full'].includes(String(mode)))) throw new Error('Invalid payload modes');
+        if (!Object.values(body.build.modes).every(mode => ['fast-patch','full','runtime'].includes(String(mode)))) throw new Error('Invalid payload modes');
         job.build = body.build as PipelineJob['build'];
       }
       if (body.success && job.action === 'build' && !job.build?.receiptDigest) throw new Conflict('A sealed candidate receipt is required');

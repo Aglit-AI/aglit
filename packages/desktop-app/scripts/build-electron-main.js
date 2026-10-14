@@ -58,6 +58,16 @@ const sqliteStorageWorkerEntry = path.join(
 );
 
 const isProd = process.env.NODE_ENV === 'production';
+const runtimeReleaseKey = (process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY || '').trim();
+const runtimeReleaseFeed = (process.env.AGLIT_RUNTIME_RELEASE_FEED_URL || '').trim();
+if (runtimeReleaseKey) {
+  const key = require('node:crypto').createPublicKey(runtimeReleaseKey);
+  if (key.asymmetricKeyType !== 'ed25519') throw Error('Runtime release verification key must be Ed25519');
+}
+if (runtimeReleaseFeed) {
+  if (!runtimeReleaseKey) throw Error('Automatic runtime updates require an enrolled release key');
+  require('../api/src/services/deploy/runtime-release-git.cjs').gitFeed(runtimeReleaseFeed);
+}
 const enableSourceMaps = process.env.AGLIT_ELECTRON_SOURCEMAP === '1';
 
 const externalModules = [
@@ -163,6 +173,10 @@ async function build() {
         },
       ],
       bundle: true,
+      define: {
+        __AGLIT_RUNTIME_RELEASE_PUBLIC_KEY__: JSON.stringify(runtimeReleaseKey),
+        __AGLIT_RUNTIME_RELEASE_FEED_URL__: JSON.stringify(runtimeReleaseFeed),
+      },
       platform: 'node',
       target: 'node20',
       format: 'cjs',
@@ -256,10 +270,13 @@ async function build() {
       'sqlite-email-routing-index.cjs',
       'sqlite-storage-diagnostics.cjs',
     ]) {
-      fs.copyFileSync(
-        path.join(path.dirname(sqliteStorageWorkerEntry), filename),
-        path.join(path.dirname(sqliteStorageWorkerOut), filename)
-      );
+      const source = path.join(path.dirname(sqliteStorageWorkerEntry), filename);
+      const destination = path.join(path.dirname(sqliteStorageWorkerOut), filename);
+      if (process.env.AGLIT_BUILD_RUNTIME_RELEASE === '1') {
+        fs.writeFileSync(destination, esbuild.transformSync(fs.readFileSync(source, 'utf8'), {
+          loader: 'js', target: 'node20', minify: true, keepNames: true, sourcemap: false,
+        }).code);
+      } else fs.copyFileSync(source, destination);
     }
 
     console.log(`[build-electron-main] Wrote bundled Electron files to ${outDir}`);

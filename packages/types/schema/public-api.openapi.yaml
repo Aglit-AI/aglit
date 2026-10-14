@@ -3983,6 +3983,7 @@ components:
                     enum:
                       - fast-patch
                       - full
+                      - runtime
             reconciliation: { $ref: '#/components/schemas/PipelineReconciliation' }
             maintenance:
               type: array

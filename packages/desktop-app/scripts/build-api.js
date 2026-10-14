@@ -13,7 +13,9 @@ const packageDir = path.resolve(__dirname, '..');
 const apiDir = path.join(packageDir, 'api');
 const srcDir = path.join(apiDir, 'src');
 const outDir = path.join(apiDir, 'dist');
-const packagedApiOutDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'api');
+const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
+const electronDistDir = resolveElectronDistDir({ packageDir });
+const packagedApiOutDir = path.join(electronDistDir, 'desktop-app', 'api');
 const buildApiDirectToDistElectron =
   (process.env.AGLIT_BUILD_API_DIRECT_TO_DIST_ELECTRON || '').trim() === '1';
 const transpileOutDir = buildApiDirectToDistElectron ? packagedApiOutDir : outDir;
@@ -109,6 +111,25 @@ try {
   const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
   console.log(`[build-api] ✅ Transpilation complete in ${elapsed}s`);
 
+  if (process.env.AGLIT_BUILD_RUNTIME_RELEASE === '1') {
+    const esbuild = require('esbuild');
+    const pending = [transpileOutDir];
+    while (pending.length) {
+      const directory = pending.pop();
+      for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+        const file = path.join(directory, entry.name);
+        if (entry.isDirectory()) pending.push(file);
+        else if (entry.isFile() && /\.(?:js|cjs)$/.test(entry.name)) {
+          const result = esbuild.transformSync(fs.readFileSync(file, 'utf8'), {
+            loader: 'js', target: 'node20', minify: true, keepNames: true, sourcemap: false,
+          });
+          fs.writeFileSync(file, result.code);
+        }
+      }
+    }
+    console.log('[build-api] Minified runtime API; reflection names preserved.');
+  }
+
   // The SQLite worker loads this classifier by its explicit .cjs filename.
   // Preserve the resource beside that worker in both API build layouts.
   const storageRequestScope = 'services/core/sqlite-storage-request-scope.cjs';
@@ -196,7 +217,7 @@ try {
     'third-party-api/device-signature-auth',
   ];
   const sharedWorkerRoot = path.resolve(packageDir, '../public-api/src/worker');
-  const sharedWorkerOutput = path.resolve(packageDir, 'dist-electron/public-api/src/worker');
+  const sharedWorkerOutput = path.join(electronDistDir, 'public-api/src/worker');
   fs.rmSync(sharedWorkerOutput, { recursive: true, force: true });
   require('esbuild').buildSync({
     entryPoints: sharedWorkerEntries.map(entry => path.join(sharedWorkerRoot, `${entry}.ts`)),
@@ -207,6 +228,7 @@ try {
     format: 'cjs',
     target: 'node20',
     packages: 'external',
+    minify: process.env.AGLIT_BUILD_RUNTIME_RELEASE === '1',
     sourcemap: false,
     logLevel: 'info',
   });
