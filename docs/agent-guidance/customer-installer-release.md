@@ -29,10 +29,18 @@ inside this owned task. An exclusive atomic source replacement restored the
 canonical bytes while preserving the dependency alias. The one-leaf sparse
 supplement passed with the original exclusions and dependencies retained.
 Canonical application compilation, the required Windows input helper and final
-stamping then exited zero. Packaging stopped at build-info file admission; its
-exact path/metadata diagnosis is in progress. There is no sourcecf9 installer,
-and cf9 remains evidence for its frozen onboarding boundary rather than the
-latest combined release source.
+stamping then exited zero. Packaging initially stopped at the build-info size
+limit: the actual clean stamped file is 161,943 bytes, not a custody failure.
+A reviewed packaging-only continuation admitted that exact size/hash and the
+three genuine successful compilation/stamping receipts. It repeated no build,
+dependency installation or stamping step. Native packaging then exited zero on
+the original allens-windows builder. The canonical artifact inspector passed for
+`Aglit.Customer-5.0.84-windows-x64.exe`: 920,478,510 bytes, SHA-256
+`1f8aa7068601230d2c2b223682d0faad402469b7f41887491baccd1b1756bac6`.
+It is unsigned, as explicitly accepted by the user, and has not been executed,
+installed or published. Exact packaged-resource observation is separate. Source
+cf9 remains evidence for its frozen onboarding boundary rather than the latest
+combined release source or end-to-end acceptance.
 
 The current Mac retained the actual source50d bootstrap compilation. A separate
 source1814 restore-helper compilation also returned native Swift exit zero,
@@ -66,12 +74,19 @@ arm64 macOS 14, 86,680 bytes, SHA-256
 `192c09f025f5c1af8c550c691534307a31cb4e2b36278cb692eb841c9960a4a8`.
 This proves compilation, not actual transport, signing or execution. The existing
 Stop setup action now selects the original owned factory operation internally.
-First-desktop/restart source is being implemented with a separately protected
-credential entry and Tart's private hypervisor display, without enabling Screen
-Sharing. Actual first desktop, SecureToken/volume ownership, cold reboot and
-native transport remain required. Enrollment alone never marks GUI, model-account
-import or runtime ready. No factory was booted and no credential was sent by this
-source work.
+Reviewed first-desktop/restart prerequisites are now integrated from source
+be8ec5c, together with the bounded consumer integration f2ef6c. Before the single
+enrollment, native Electron safeStorage protects an owner/clone-bound AES-GCM
+credential reservation; uncertain enrollment cannot replace it or re-enroll.
+Private callbacks load that original encrypted entry, and cancellation preserves
+its recovery state. The separate display/guest-observer helpers are undergoing
+actual native compilation. Their design uses Tart's private hypervisor display
+without enabling Screen Sharing and checks the actual accepted connection before
+private input. Native wiring, signed resource/offline-payload admission, actual
+first desktop, SecureToken/volume ownership, cold reboot and native transport
+remain required. Enrollment alone never marks GUI, model-account import or
+runtime ready. No factory was booted and no credential was sent by this source
+work.
 
 Current main-branch changes are being integrated into the isolated draft branch.
 The two browser conflict resolutions preserve private customer guest/session
@@ -79,6 +94,12 @@ authorization while using the upstream local runtime for other native browser
 sessions. Both passed targeted Node syntax compilation and independent guard
 review. This is branch preparation, not merging the PR or publishing a release.
 Full download-to-VM, account reuse and AI browser video acceptance remain open.
+
+A fresh read-only product check clicked the live Home Download control in the
+connected Chrome browser. The public Home still shows `HIRE EMPLOYEE`, and its
+`/download` page says the customer installer is not available yet. The replacement
+CTA/anonymous-download code remains on this draft branch; the current public site
+is not evidence of its delivery. No production traffic was changed by that check.
 
 ### Current acceptance checkpoint — October 13, 2026
 
