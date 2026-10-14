@@ -3,9 +3,9 @@
 The main-process consumer replaces **new** Apple-IPSW/manual account/Remote Login
 creation with a qualified publisher-installed factory release. It preserves the
 old restore receipts, SSH identities and activation lifecycle of existing customer
-VMs. Missing `Contents/Resources/customer-mac-factory.json` fails before VM creation
-with an update/retry message. There is no manual fallback and no synthetic catalog
-in this source change.
+VMs. Missing `Contents/Resources/customer-mac-factory.json` or its pinned signed
+`customer-tart-channel` resource fails before VM creation with an update/retry
+message. There is no manual fallback and no synthetic catalog in this source change.
 
 The authoritative catalog is `customer-mac-factory-consumer.schema.json`. Its
 identity, receipt and factory-manifest definitions are copied byte-for-value from
@@ -40,7 +40,8 @@ sequenceDiagram
   Main->>Tart: Clone; set random MAC and random VZ serial
   Main->>Main: Compare actual config/serialized VZ identity against factory
   Main->>Tart: Start the original visible VM process
-  Main->>Gate: Attached private non-TTY identify challenge
+  Main->>Tart: Connect once; verify native peer PID/UID and original config lock
+  Main->>Gate: Fixed private non-TTY identify challenge on that same connection
   Gate-->>Main: Actual serial, provenance and security; ready=false
   Main->>Gate: One private enrollment with fresh credential/client key
   Gate-->>Main: New account and host-key proof; GUI/runtime=false
@@ -55,6 +56,17 @@ It admits only raw macOS/arm64 config plus exactly config/disk/NVRAM, no saved s
 or extra template files. Its TART_HOME is new and private; the original process
 must hold the exact clone config and expose its private owned control socket before
 RPC input. All process operations use this controller's exact child handles.
+
+The app's separately signed Swift transport resource verifies `LOCAL_PEERPID`,
+peer UID and parent PID plus the original Tart configuration's native write-lock
+owner. Its fixed public admission goes over private fd3. That exact connected FD
+then relays the HTTP/2 bytes; no other probe, reconnect or `tart exec` connection
+admits credentials. The main process uses Node's built-in HTTP/2 transport and the
+existing pinned protobufjs 7.5.6 dependency, with only the fixed pristine worker
+command. It rejects unknown response fields, nonzero native/gRPC exit, oversized
+or truncated framing, and changed ownership/deadline before accepting a proof.
+Native stderr is discarded rather than logged. Both relay buffers and framed
+request buffers are bounded and mutable private buffers are wiped on cleanup.
 
 Only the public effect-free identify challenge can be repeated while cold boot
 finishes. Socket acquisition and all identify attempts share one 180-second
@@ -85,17 +97,22 @@ on setup UI polling. Scope loss, cancellation or VM process exit wipes the pendi
 credential, bounds shutdown of only the owned Tart child and marks only the
 unchanged original progress record interrupted. Disposal removes its listener and
 timer. No new guest, enrollment replay or GUI login operation is part of recovery.
+The existing `stop-vm` action selects a factory operation only through its native
+in-memory owner capability. It stops that exact child, not a renderer-supplied VM
+name, and rejects a failed bounded shutdown rather than reporting it stopped.
 
 ## Remaining native acceptance
 
 This source is not a factory export, qualification record or distributable release.
 The signed worker/image must exist and prove the genuine boot RPC before a catalog
-can be sealed. The current path/UID/config-holder checks do not bind the actual
-credential-bearing `tart exec` connection to the original Tart process. Tart
-2.32.1 exposes no verified peer/held socket option. A separate connection probe
-cannot establish that binding; actual retained-connection peer verification
-remains a release blocker before any catalog or consumer release is admitted.
-No native peer helper or successful transport proof is supplied here.
+can be sealed. The new Swift relay must be compiled for arm64/macOS14, signed with
+the exact Aglit Developer ID/hardened runtime and placed in the signed app's
+`Contents/Resources/customer-tart-channel`; the catalog must contain its actual
+SHA-256. It needs no entitlements, Xcode or Python on customer machines. The native
+peer/lock APIs, custom HTTP/2 duplex lifecycle, genuine cold-boot RPC and bounded
+cancellation still require actual native validation. Source alone never establishes
+successful transport or factory qualification, and no compiled helper is supplied
+by this source change.
 The new clone remains `firstGuiLoginVerified=false`,
 `runtimeReady=false` and `modelAccountsCopied=false` after enrollment. It cannot
 be converted into the existing runtime activation capability by a progress receipt.
@@ -105,11 +122,16 @@ separate actual-device acceptance. No Screen Sharing/TCC/security setting or
 unsupported loginwindow API is added here.
 
 Source validation used Node's builtin TypeScript syntax/transformation parser on
-the four changed TypeScript leaves, JSON parsing and an exact comparison of the
-worker schema definitions. No factory consumer, native command, VM, dependency
-installation or automated test was executed. Full packaged compilation and native
-acceptance remain with the release owner.
+the changed TypeScript leaves, JSON parsing and an exact comparison of the copied
+worker contract definitions. No factory consumer, native relay, VM, dependency
+installation or automated test was executed. Focused native compilation, full
+packaged compilation and native acceptance remain with the release owner.
 
 Primary source: [Tart random identity command](https://raw.githubusercontent.com/cirruslabs/tart/2.32.1/Sources/tart/Commands/Set.swift),
 [Tart private attached exec](https://raw.githubusercontent.com/cirruslabs/tart/2.32.1/Sources/tart/Commands/Exec.swift),
-[Tart config and VZ serialization](https://raw.githubusercontent.com/cirruslabs/tart/2.32.1/Sources/tart/Platform/Darwin.swift).
+[Tart config and VZ serialization](https://raw.githubusercontent.com/cirruslabs/tart/2.32.1/Sources/tart/Platform/Darwin.swift),
+[pinned guest-agent wire contract](https://raw.githubusercontent.com/openai/tart-guest-agent/26268c6d77d1c1059cd4a0fb88ae170c64cd2d9a/proto/v1/agent.proto),
+[Apple native Unix peer PID option](https://raw.githubusercontent.com/apple-oss-distributions/xnu/main/bsd/sys/un.h),
+[Node HTTP/2 custom Duplex transport](https://nodejs.org/api/http2.html).
+Tart 2.32.1 and guest-agent 0.15.0 have distinct vendor license notices; preserve
+each actual pinned notice when packaging their respective bytes.

@@ -73,7 +73,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     this.root = path.join(deps.profile, 'customer-local-native-guests-v2');
     this.factory = new CustomerMacFactoryConsumer({ storage: deps.storage, profile: deps.profile, appBundle: deps.appBundle,
       localPrincipal: () => this.owner(), verifyPublisher: () => this.verifyPublisher(),
-      tartExecutable: (vmId, live) => this.ensureTartRuntime(vmId, live),
+      tartExecutable: (vmId, live, signal) => this.ensureTartRuntime(vmId, live, signal),
       progress: status => this.report(status), signal: this.cancellation.signal });
     this.poll = setInterval(() => {
       if (this.polling) return;
@@ -165,7 +165,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     throw new Error('Install the officially signed Tart application on this Mac before creating a VM.');
   }
   /** Native consent for a pinned official download or native selection of an installed app. */
-  private async ensureTartRuntime(vmId: string, assertLive: () => Promise<void>) {
+  private async ensureTartRuntime(vmId: string, assertLive: () => Promise<void>, signal = this.cancellation.signal) {
     await assertLive();
     try { return await this.tartExecutable(); }
     catch {
@@ -182,7 +182,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       if (decision.response === 2) {
         await this.privateDirectory(this.root);
         try {
-          await installCustomerTartRuntime({ root: this.root, signal: this.cancellation.signal, assertLive,
+          await installCustomerTartRuntime({ root: this.root, signal, assertLive,
             progress: downloadedBytes => this.report({ vmId, phase: 'Installing VM runtime', downloadedBytes }),
             verifyAndSave: async appBundle => {
               await assertLive();
@@ -281,6 +281,8 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     if (!receipt || receipt.state !== 'created' || receipt.vmId !== vmId) throw new Error('Completed fresh restore required');
     return { owner, host, receipt };
   }
+  /** The original in-memory factory operation selects its exact child internally. */
+  async cancelFactorySetup(): Promise<boolean> { return this.factory.cancelOwnedSetup(); }
   async openSetup(signal?: AbortSignal): Promise<{ vmId: string }> {
     if (await this.factory.current()) return this.factory.openSetup(signal);
     if (this.setupOpening) throw new Error('VM setup window is already opening');

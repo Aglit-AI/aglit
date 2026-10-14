@@ -1,0 +1,156 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import http2, { type ClientHttp2Session, type ClientHttp2Stream } from 'node:http2';
+import { Duplex, type Readable } from 'node:stream';
+import protobuf from 'protobufjs';
+import transport from './customer-tart-bootstrap-transport.schema.json';
+import { parseFactoryJson, validateCustomerMacFactoryRequest } from './customer-mac-factory-contract';
+
+// Interoperability field facts from the pinned public protocol, not a general Exec adapter.
+// Existing desktop dependency protobufjs7.5.6 is reused; no new runtime dependency.
+const wire = transport.$defs.wire;
+const root = protobuf.Root.fromJSON({ nested: {
+  IOChunk: { fields: { data: { type: 'bytes', id: 1 } } },
+  Command: { fields: { name: { type: 'string', id: 1 }, args: { rule: 'repeated', type: 'string', id: 2 },
+    interactive: { type: 'bool', id: 3 }, tty: { type: 'bool', id: 4 } } },
+  Exit: { fields: { code: { type: 'int32', id: 1 } } },
+  Started: { fields: { execId: { type: 'string', id: 1 } } },
+  ExecRequest: { fields: { command: { type: 'Command', id: 1 }, standardInput: { type: 'IOChunk', id: 2 } } },
+  ExecResponse: { oneofs: { type: { oneof: ['exit', 'standardOutput', 'standardError', 'started'] } },
+    fields: { exit: { type: 'Exit', id: 1 }, standardOutput: { type: 'IOChunk', id: 2 },
+      standardError: { type: 'IOChunk', id: 3 }, started: { type: 'Started', id: 4 } } },
+} });
+const requests = root.lookupType('ExecRequest'); const responses = root.lookupType('ExecResponse');
+const failed = () => new Error('Private native mini computer bootstrap did not complete');
+function frame(value: object): Buffer {
+  const encoded = requests.encode(value).finish();
+  if (encoded.length > wire.maximumFrameBytes) throw failed();
+  const result = Buffer.alloc(5 + encoded.length); result.writeUInt32BE(encoded.length, 1); result.set(encoded, 5); encoded.fill(0);
+  return result;
+}
+/** Reject unknown/duplicate response variants before protobufjs can skip or replace them. */
+function closedResponse(bytes: Buffer): protobuf.Message & { type?: string; exit?: { code?: number };
+  standardOutput?: { data?: Uint8Array }; standardError?: { data?: Uint8Array }; started?: { execId?: string } } {
+  const reader = protobuf.Reader.create(bytes); const tag = reader.uint32(); const field = tag >>> 3;
+  if ((tag & 7) !== 2 || field < 1 || field > 4) throw failed();
+  const payload = reader.bytes(); if (reader.pos !== reader.len) throw failed();
+  const child = protobuf.Reader.create(payload);
+  if (child.pos < child.len) {
+    const inner = child.uint32(); if (inner !== (field === 1 ? 8 : 10)) throw failed();
+    if (field === 1) child.int32(); else child.bytes();
+    if (child.pos !== child.len) throw failed();
+  }
+  return responses.decode(bytes) as ReturnType<typeof closedResponse>;
+}
+export interface CustomerTartBootstrapOptions {
+  /** All paths/PIDs are derived by original native custody; never renderer fields. */
+  helper: string; cloneDirectory: string; vmChild: ChildProcess; input: Buffer;
+  assertLive(): Promise<void>; signal: AbortSignal; deadline: number;
+}
+/** One fixed bidi RPC over the SAME once-connected, native-peer-checked FD.
+ * No reconnect, second socket probe, arbitrary command/env, PTY or request file. */
+export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOptions): Promise<string> {
+  validateCustomerMacFactoryRequest(options.input.toString('utf8'));
+  await options.assertLive();
+  const peerPid = options.vmChild.pid; const uid = process.getuid?.();
+  const budget = Math.floor(Math.min(180000, options.deadline - performance.now()));
+  if (!peerPid || !uid || budget < 1 || options.signal.aborted ||
+      options.vmChild.exitCode !== null || options.vmChild.signalCode !== null) throw failed();
+  const socket = await fs.promises.lstat(options.cloneDirectory + '/control.sock', { bigint: true });
+  if (!socket.isSocket() || socket.uid !== BigInt(uid)) throw failed();
+  const child = spawn(options.helper, ['--stdio', String(peerPid), String(process.pid), String(budget)], {
+    cwd: options.cloneDirectory, env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' },
+    stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
+  });
+  let session: ClientHttp2Session | undefined; let request: ClientHttp2Stream | undefined; let relay: Duplex | undefined;
+  let stopped = false; let completed = false; let successful = false; let killTimer: ReturnType<typeof setTimeout> | undefined;
+  const close = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => child.once('close', (code, signal) => resolve({ code, signal })));
+  const terminate = () => {
+    if (stopped) return; stopped = true;
+    request?.close(http2.constants.NGHTTP2_CANCEL); session?.destroy(); relay?.destroy(); child.stdin?.end();
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    killTimer = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 2000);
+  };
+  options.signal.addEventListener('abort', terminate, { once: true });
+  const timeout = setTimeout(terminate, Math.max(1, options.deadline - performance.now()));
+  const frames: Buffer[] = []; const output: Buffer[] = []; let buffered = Buffer.alloc(0);
+  child.on('error', terminate); child.stdin?.on('error', terminate);
+  try {
+    const admission = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const stream = child.stdio[3] as Readable; const parts: Buffer[] = []; let size = 0;
+      stream.on('data', (chunk: Buffer) => { size += chunk.length; if (size > 512) { terminate(); reject(failed()); } else parts.push(chunk); });
+      stream.once('error', () => reject(failed())); child.once('close', () => reject(failed()));
+      stream.once('end', () => {
+        try { const value = parseFactoryJson(Buffer.concat(parts).toString('utf8')) as Record<string, unknown>;
+          if (!value || Object.keys(value).sort().join(',') !== [...transport.required].sort().join(',') ||
+              value.kind !== transport.properties.kind.const || value.helperPid !== child.pid || value.parentPid !== process.pid ||
+              value.peerPid !== peerPid || value.uid !== uid || value.socketDev !== String(socket.dev) || value.socketIno !== String(socket.ino)) throw failed();
+          resolve(value);
+        } catch { reject(failed()); }
+        finally { for (const part of parts) part.fill(0); }
+      });
+    });
+    void admission; await options.assertLive();
+    if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
+    relay = Duplex.from({ readable: child.stdout!, writable: child.stdin! });
+    // createConnection is mandatory and returns this relay once; authority never opens DNS/TCP.
+    session = http2.connect('http://aglit-bootstrap.invalid', { createConnection: () => relay!,
+      settings: { enablePush: false, maxHeaderListSize: 4096 }, maxSessionMemory: 4 });
+    session.on('error', terminate); session.on('goaway', () => { if (!completed) terminate(); }); session.on('stream', terminate);
+    request = session.request({ ':method': 'POST', ':path': wire.servicePath, 'content-type': 'application/grpc',
+      te: 'trailers', 'grpc-encoding': 'identity', 'grpc-timeout': `${Math.max(1, Math.floor(options.deadline - performance.now()))}m` });
+    const result = new Promise<void>((resolve, reject) => {
+      let headers = false; let status: string | undefined; let exit: number | undefined; let total = 0;
+      request!.once('response', h => { headers = h[':status'] === 200 && /^application\/grpc(?:\+proto)?$/.test(String(h['content-type'])); if (h['grpc-status'] !== undefined) status = String(h['grpc-status']); if (!headers) { terminate(); reject(failed()); } });
+      request!.once('trailers', h => { status = String(h['grpc-status']); });
+      request!.on('data', (chunk: Buffer) => {
+        try {
+          total += chunk.length; if (total > wire.maximumResponseBytes) throw failed();
+          const previous = buffered; buffered = Buffer.concat([previous, chunk]); previous.fill(0);
+          while (buffered.length >= 5) {
+            const bytes = buffered.readUInt32BE(1); if (buffered[0] !== 0 || bytes > wire.maximumFrameBytes) throw failed();
+            if (buffered.length < 5 + bytes) break;
+            const payload = Buffer.from(buffered.subarray(5, 5 + bytes)); const remainder = Buffer.from(buffered.subarray(5 + bytes)); buffered.fill(0); buffered = remainder;
+            // protobufjs byte fields borrow the input view: copy the public proof
+            // before wiping the containing frame, otherwise it becomes zero bytes.
+            try {
+              const response = closedResponse(payload);
+              if (exit !== undefined) throw failed();
+              if (response.type === 'exit') { exit = response.exit?.code ?? 0; if (exit !== 0) throw failed(); }
+              else if (response.type === 'standardOutput') { const data = Buffer.from(response.standardOutput?.data ?? []); if (data.length) output.push(data); }
+              else if (response.type !== 'standardError' && response.type !== 'started') throw failed();
+            } finally { payload.fill(0); }
+          }
+        } catch { terminate(); reject(failed()); }
+      });
+      request!.once('error', () => reject(failed())); request!.once('aborted', () => reject(failed()));
+      request!.once('end', () => {
+        completed = headers && status === '0' && exit === 0 && buffered.length === 0 && !stopped;
+        completed ? resolve() : reject(failed());
+      });
+    });
+    void result.catch(() => {}); // Preserve controlled rejection while request writes are pending.
+    frames.push(frame({ command: { name: wire.workerCommand, args: wire.workerArgs, interactive: true, tty: false } }));
+    frames.push(frame({ standardInput: { data: options.input } })); frames.push(frame({ standardInput: {} }));
+    for (const body of frames) {
+      await options.assertLive(); if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
+      await new Promise<void>((resolve, reject) => request!.write(body, error => { body.fill(0); error ? reject(failed()) : resolve(); }));
+    }
+    request.end(); await result; await options.assertLive();
+    if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
+    session.close(); relay.end();
+    const native = await close;
+    if (native.code !== 0 || native.signal !== null || stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
+    await options.assertLive();
+    const bytes = Buffer.concat(output); if (bytes.length > 65536) { bytes.fill(0); throw failed(); }
+    try { successful = true; return bytes.toString('utf8').trim(); } finally { bytes.fill(0); }
+  } catch { throw failed(); }
+  finally {
+    clearTimeout(timeout); options.signal.removeEventListener('abort', terminate);
+    for (const bytes of frames) bytes.fill(0); for (const bytes of output) bytes.fill(0); buffered.fill(0);
+    if (!successful) terminate(); else { session?.destroy(); relay?.destroy(); }
+    let bound: ReturnType<typeof setTimeout> | undefined;
+    try { await Promise.race([close, new Promise<never>((_resolve, reject) => { bound = setTimeout(() => reject(failed()), 5000); })]); }
+    finally { clearTimeout(killTimer); clearTimeout(bound); }
+  }
+}

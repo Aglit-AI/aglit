@@ -259,7 +259,10 @@ export function mountCustomerSetup(deps: {
       try { return await deps.startGuest(await custody.options()); }
       finally { vmOperationPending = false; }
     }
-    if (fields.action === 'stop-vm') return deps.stopGuest();
+    if (fields.action === 'stop-vm') {
+      if (await custody.cancelFactorySetup()) return { state: 'stopped' };
+      return deps.stopGuest();
+    }
     if (fields.action === 'save') {
       if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
         throw new Error('Stop setup before changing your AI accounts');

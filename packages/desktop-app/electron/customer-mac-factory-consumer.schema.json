@@ -12,7 +12,8 @@
     "archive",
     "image",
     "manifest",
-    "qualification"
+    "qualification",
+    "transportHelperSha256"
   ],
   "properties": {
     "kind": {
@@ -106,6 +107,10 @@
           "pattern": "^[0-9a-f]{64}$"
         }
       }
+    },
+    "transportHelperSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
     }
   },
   "$defs": {
@@ -567,6 +572,168 @@
           "pattern": "^[0-9a-f]{64}$"
         }
       }
+    },
+    "enrollmentRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "action",
+        "setupMode",
+        "factoryId",
+        "ownerVmId",
+        "requestNonce",
+        "workerSourceCommit",
+        "expectedMac",
+        "cloneVZIdentifierSha256",
+        "cloneConfigurationSha256"
+      ],
+      "properties": {
+        "factoryId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "ownerVmId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "requestNonce": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "workerSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "expectedMac": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+        },
+        "expectedSerial": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]{8,32}$"
+        },
+        "guestPassword": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{64}$",
+          "writeOnly": true,
+          "description": "Fresh per-clone CSPRNG credential. Private FIFO only; never argv, environment, logs or receipts."
+        },
+        "sshPublicKey": {
+          "type": "string",
+          "pattern": "^ssh-ed25519 [A-Za-z0-9+/]{68}$"
+        },
+        "kind": {
+          "const": "aglit-customer-mac-pristine-enrollment-v2"
+        },
+        "action": {
+          "enum": [
+            "identify",
+            "enroll",
+            "status"
+          ]
+        },
+        "setupMode": {
+          "const": "pristine-first-boot"
+        },
+        "cloneVZIdentifierSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "cloneConfigurationSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "identify"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "expectedSerial"
+                  ]
+                },
+                {
+                  "required": [
+                    "guestPassword"
+                  ]
+                },
+                {
+                  "required": [
+                    "sshPublicKey"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "enum": [
+                  "enroll",
+                  "status"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "expectedSerial"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "enroll"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "guestPassword",
+              "sshPublicKey"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "status"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "guestPassword"
+                  ]
+                },
+                {
+                  "required": [
+                    "sshPublicKey"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
     }
   }
 }

@@ -77,8 +77,12 @@ function check(value: unknown, rule: Rule): void {
 export interface CustomerMacFactoryCatalog {
   kind: 'aglit-customer-mac-factory-catalog-v1'; tartVersion: '2.32.1'; factorySourceCommit: string;
   workerProtocolSchemaSha256: string; archive: { url: string; sha256: string; bytes: number };
+  transportHelperSha256: string;
   image: { diskSha256: string; diskBytes: number; nvramSha256: string };
   manifest: Record<string, string>; qualification: Record<string, string>;
+}
+export function validateCustomerMacFactoryRequest(raw: string): void {
+  check(parseFactoryJson(raw), (schema.$defs as unknown as Record<string, Rule>).enrollmentRequest);
 }
 export function parseCustomerMacFactoryCatalog(raw: string): CustomerMacFactoryCatalog {
   const v = parseFactoryJson(raw); check(v, schema as unknown as Rule);
