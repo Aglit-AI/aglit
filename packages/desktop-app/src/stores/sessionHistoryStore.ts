@@ -11,6 +11,7 @@ import {
 import { create } from 'zustand';
 
 import {
+  getNativeRemoteDeviceId,
   isNativeRemoteSessionContext,
   requestNativeDeviceRecentChats,
 } from '@aglit-ai/public-api-client/browser-native-bootstrap';
@@ -470,15 +471,22 @@ const loadRecentConversationSummaries = async (
       for (const [key, value] of Object.entries(request)) {
         path.searchParams.set(key, String(value));
       }
-      const data = (isNativeRemoteSessionContext()
-        ? await requestNativeDeviceRecentChats({ ...request, signal })
-        : await requestScopedRemoteJson(
-            target,
-            `${path.pathname}${path.search}`,
-            'GET',
-            undefined,
-            { signal }
-          )) as {
+      const nativeContext = isNativeRemoteSessionContext();
+      const selectedNativeTarget = nativeContext &&
+        target.deviceId === getNativeRemoteDeviceId() &&
+        target.deviceId === getRemoteDeviceId();
+      const data = (selectedNativeTarget
+        // Installed native clients already hold this exact selected channel.
+        ? await getRuntimeAPI().fetchJson('GET', `/chats${path.search}`, undefined, { signal })
+        : nativeContext
+          ? await requestNativeDeviceRecentChats({ ...request, signal })
+          : await requestScopedRemoteJson(
+              target,
+              `${path.pathname}${path.search}`,
+              'GET',
+              undefined,
+              { signal }
+            )) as {
         summaries?: RemoteSummaryLike[];
         defaultSummaries?: RemoteSummaryLike[];
         totalCount?: number;
