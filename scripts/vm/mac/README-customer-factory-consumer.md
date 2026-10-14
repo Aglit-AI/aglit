@@ -85,9 +85,10 @@ to the separate desktop credential store. It seals the fresh credential into an
 owner-private AES-GCM reservation bound to the actual owner, catalog, cloned
 config/VZ identity, challenged serial, client key and original enrollment nonce.
 The store independently parses the raw successful 50d proof before appending the
-enrolled binding. The consumer then wipes its enrollment buffer. No plaintext
-password or reusable factory credential is written to a request, artifact or
-receipt. The store's encrypted vault key uses the existing native safeStorage
+enrolled binding. The consumer then wipes its enrollment buffer. The bounded
+private in-memory enrollment request carries the credential over stdin; no
+plaintext password or reusable factory credential is written to a request file,
+artifact or receipt. The store's encrypted vault key uses the existing native safeStorage
 implementation; an unavailable protected store fails before enrollment.
 
 The reserved `withGuiCredential` callback decrypts only within a live original

@@ -367,6 +367,7 @@ export class CustomerMacFactoryConsumer {
       return { vmId, restoreId };
     } catch (error) {
       this.credential?.fill(0); this.credential = undefined;
+      this.desktop = undefined;
       let cleanupError: unknown;
       try { await this.stopOwnedProcess(); } catch (e) { cleanupError = e; }
       if (record) {
