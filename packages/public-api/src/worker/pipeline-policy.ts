@@ -48,8 +48,8 @@ export class PipelinePolicies {
       if(control.action==='configure'){
         policy.revision++;policy.deployEnabled=control.deployEnabled;policy.rollbackEnabled=control.rollbackEnabled;policy.autoRollbackEnabled=control.autoRollbackEnabled??false;policy.steps=control.steps;policy.approvals=[];
       }else if(control.action==='complete-step'){
-        if(!release||release.action!=='build'||release.state!=='succeeded'||!release.build?.receiptDigest)throw new PipelinePolicyConflict('Select an immutable successful release');
-        if(control.flowId!=='desktop')throw new PipelinePolicyConflict('This release belongs to Desktop; other release adapters are not connected');
+        if(!release||!(release.action==='build'&&release.state==='succeeded'&&release.build?.receiptDigest||release.action==='resource-release'&&release.flowId===control.flowId&&release.channel===control.channel&&release.state==='queued'))throw new PipelinePolicyConflict('Select an immutable successful release');
+        if(release.action==='build'&&control.flowId!=='desktop')throw new PipelinePolicyConflict('This release belongs to Desktop; other release adapters are not connected');
         const index=policy.steps.findIndex(s=>s.id===control.stepId&&s.type==='manual-qa');
         if(index<0)throw new PipelinePolicyConflict('Manual workflow step not found');
         if(policy.steps.slice(0,index).some(s=>s.type==='not-before'?Date.now()<s.notBefore:!policy.approvals.some(a=>a.releaseId===control.releaseId&&a.stepId===s.id)))throw new PipelinePolicyConflict('Complete earlier workflow steps first');
@@ -61,11 +61,11 @@ export class PipelinePolicies {
       return policy;
     });
   }
-  blocking(job:Pick<PipelineJob,'action'|'deviceIds'|'releaseId'|'verifyLegacyController'>):string|null {
+  blocking(job:Pick<PipelineJob,'action'|'deviceIds'|'releaseId'|'verifyLegacyController'|'flowId'|'channel'>):string|null {
     if(['build','inventory','sanity','maintenance'].includes(job.action)||job.action==='reconcile'&&!job.verifyLegacyController)return null;
-    const channel=job.action==='canary'?'canary':job.action==='promote'?'production':pipelineTargets().find(t=>t.devices.some(d=>job.deviceIds.includes(d.deviceId)))?.channel;
+    const channel=job.action==='resource-release'?job.channel:job.action==='canary'?'canary':job.action==='promote'?'production':pipelineTargets().find(t=>t.devices.some(d=>job.deviceIds.includes(d.deviceId)))?.channel;
     if(channel!=='canary'&&channel!=='production')return 'Unknown transition target';
-    const policy=this.read('desktop',channel);
+    const policy=this.read(job.action==='resource-release'?job.flowId!:'desktop',channel);
     if(job.action==='rollback')return policy.rollbackEnabled?null:'Rollbacks disabled for this transition';
     if(!policy.deployEnabled)return 'Deploys disabled for this transition';
     if(job.action==='permission-reset')return null; // Follow-up belongs to an already verified deployment; still honors its deploy kill switch.

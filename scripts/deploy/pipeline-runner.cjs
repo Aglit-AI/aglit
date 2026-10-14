@@ -329,7 +329,7 @@ async function execute(job){
  const heartbeat=setInterval(async()=>{
   if(heartbeatPending)return;heartbeatPending=true;
   const sentAt=Date.now();
-  try{await api({action:'heartbeat',jobId:job.id,lease:job.lease});lastConfirmedLease=sentAt;}
+  try{await api({action:job.action==='resource-release'?'authorize':'heartbeat',jobId:job.id,lease:job.lease});lastConfirmedLease=sentAt;}
   catch(error){
    if(executionFinished)return;
    // Retry transient transport errors within the confirmed lease; never run beyond it.
@@ -341,6 +341,26 @@ async function execute(job){
  const results=[],maintenance=[];
  const authorize=async()=>{if(lostLease||stopping)throw Error('Runner lease lost');await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
+  if(job.action==='resource-release'){
+   if(buildPlatform!=='mac'||job.deviceIds.length||!/^[a-f0-9]{40}$/.test(job.sha)||!['public-worker','testflight','google-play'].includes(job.resourceId))throw Error('Invalid native resource release');
+   await authorize();
+   await run('git',['fetch','origin','master']);git(['merge-base','--is-ancestor',job.sha,'origin/master']);
+   const workspace=buildWorkspace(config,job.id);fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
+   await run('python3',[path.join(config.repo,'scripts/dev/create-task-worktree.py'),workspace.source,'--branch','codex/pipeline-resource-'+job.id,'--base',job.sha,'--include','packages','--include','scripts','--include','patches']);
+   const authorization=path.join(workspace.root,'release-authorization.json');
+   fs.writeFileSync(authorization,JSON.stringify({jobId:job.id,lease:job.lease,configPath}),{flag:'wx',mode:0o600});
+   fs.mkdirSync(workspace.outputs,{mode:0o700});
+   const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_DEPLOY_WORK_DIR:workspace.cache,AGLIT_PIPELINE_RESOURCE_JOB_ID:job.id,AGLIT_PIPELINE_RELEASE_AUTHORIZATION:authorization};
+   try{
+    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-resource-'+job.id,'--wait-ms','7200000','--',process.execPath,'scripts/deploy/pipeline-resource-release.cjs',job.resourceId,workspace.outputs],{cwd:workspace.source,env});
+    await authorize();
+    const receiptFile=path.join(workspace.outputs,'resource-receipt.json'),receipt=JSON.parse(fs.readFileSync(receiptFile,'utf8'));
+    if(receipt.jobId!==job.id||receipt.sha!==job.sha||receipt.resourceId!==job.resourceId)throw Error('Resource receipt does not match the queued source');
+    const resourceReceipt={jobId:job.id,sha:job.sha,resourceId:job.resourceId,receiptDigest:crypto.createHash('sha256').update(fs.readFileSync(receiptFile)).digest('hex'),verifiedAt:Date.now(),evidence:receipt.evidence};
+    await api({action:'complete',jobId:job.id,lease:job.lease,success:true,resourceReceipt});
+   }finally{fs.rmSync(authorization,{force:true});}
+   return;
+  }
   const registered=trustedDevices();if(job.deviceIds.some(id=>!registered[id]))throw Error('Job targets differ from trusted registry');
   if(job.action==='maintenance'){
    if(job.deviceIds.length!==1)throw Error('Maintenance requires one explicit registered device');
@@ -454,7 +474,7 @@ async function execute(job){
   const reportSource=async()=>{
    const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/commits?sha=master&per_page=20'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000});
    const commits=JSON.parse(raw).map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
-   await api({action:'source',source:{branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits}});
+   await api({action:'source',source:{branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play']:[]}});
   };
   if(listeningBuilds){await reportSource();sourceTimer=setInterval(()=>reportSource().catch(()=>console.error('GitHub source observation unavailable')),60000);}
   try{

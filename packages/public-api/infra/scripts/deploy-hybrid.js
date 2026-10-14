@@ -112,7 +112,8 @@ function runCommand(command, args, options = {}) {
   });
 }
 
-function runWrangler(args, options = {}) {
+async function runWrangler(args, options = {}) {
+  await require('../../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
   return runCommand(WRANGLER_COMMAND, [...WRANGLER_BASE_ARGS, ...args], options);
 }
 
