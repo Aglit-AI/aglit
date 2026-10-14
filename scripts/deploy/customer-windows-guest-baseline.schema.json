@@ -106,7 +106,7 @@
     },
     "files": {
       "type": "array",
-      "minItems": 8,
+      "minItems": 13,
       "maxItems": 20000,
       "items": {
         "type": "object",

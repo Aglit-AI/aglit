@@ -32,7 +32,7 @@ export function parseCustomerWindowsGuestBaseline(value:unknown):CustomerWindows
     v.launcher!=='Aglit AI.exe'||v.supervisor!=='resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js'||
     !windowsBaselineRelativePath(v.gitBinary)||!/^resources\/app\.asar\.unpacked\/dist-electron\/runtime\/git\/(?:[A-Za-z0-9._-]+\/)*git\.exe$/.test(v.gitBinary)||
     !windowsBaselineRelativePath(v.codexBinary)||!/^resources\/app\.asar\.unpacked\/node_modules\/@openai\/codex(?:-win32-x64)?\/(?:[A-Za-z0-9._-]+\/)*codex\.exe$/.test(v.codexBinary)||
-    !Array.isArray(v.files)||v.files.length<8||v.files.length>20000)throw Error('Closed separately pinned Windows native baseline required');
+    !Array.isArray(v.files)||v.files.length<13||v.files.length>20000)throw Error('Closed separately pinned Windows native baseline required');
   const key=createPublicKey(v.runtimeReleasePublicKey);
   if(key.asymmetricKeyType!=='ed25519'||createHash('sha256').update(key.export({type:'spki',format:'der'})).digest('hex')!==v.runtimeReleaseKeyId)throw Error('Actual native embedded verification key required');
   const files=new Map<string,Readonly<{path:string;bytes:number;sha256:string}>>();let total=0;
@@ -41,7 +41,10 @@ export function parseCustomerWindowsGuestBaseline(value:unknown):CustomerWindows
     row.path===publicGitCa&&(row.bytes!==185311||row.sha256!==publicGitCaSha))throw Error('Exact native baseline file closure required');
     total+=row.bytes;if(total>17179869184)throw Error('Native baseline expansion budget exceeded');files.set(row.path.toLowerCase(),Object.freeze({...row}));}
   for(const file of [v.launcher,v.supervisor,'resources/app.asar','resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json',
-    'resources/app.asar.unpacked/dist-electron/desktop-app/native/WindowsInputHelper.exe','resources/app.asar.unpacked/dist-electron/runtime/node.exe','resources/chrome-extension/manifest.json',v.gitBinary,v.codexBinary])
+    'resources/app.asar.unpacked/dist-electron/desktop-app/native/WindowsInputHelper.exe','resources/app.asar.unpacked/dist-electron/runtime/node.exe','resources/chrome-extension/manifest.json',
+    'resources/customer-fleet-public-keys.json','resources/app.asar.unpacked/dist-electron/runtime/git/portable-git.json',
+    'resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-windows-guest-worker.js',
+    'resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-gemini-worker.js',v.gitBinary,v.codexBinary])
     if(!files.has(file.toLowerCase()))throw Error('Actual Electron/native/Chrome baseline closure unavailable');
   if(files.get(v.gitBinary.toLowerCase())!.sha256!==v.gitSha256||files.get(v.codexBinary.toLowerCase())!.sha256!==v.codexSha256)throw Error('Actual native tool hashes differ');
   return Object.freeze({...v,files:Object.freeze([...files.values()])});
