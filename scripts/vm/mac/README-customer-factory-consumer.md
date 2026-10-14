@@ -57,7 +57,11 @@ must hold the exact clone config and expose its private owned control socket bef
 RPC input. All process operations use this controller's exact child handles.
 
 Only the public effect-free identify challenge can be repeated while cold boot
-finishes. Credential-bearing enrollment is sent once. The 64-character per-clone
+finishes. Socket acquisition and all identify attempts share one 180-second
+monotonic boot deadline; each attached command receives only its remaining budget,
+with the usual bounded TERM/KILL cleanup afterward. The deadline is rechecked
+before stdin and before admitting native output. Credential-bearing enrollment is
+sent once. The 64-character per-clone
 credential is generated from native Node CSPRNG bytes and crosses only a non-TTY
 stdin pipe. It is not written to a JSON request file, environment, command, log,
 receipt or recording. SSH private identity files are newly generated and owner-only.
@@ -71,6 +75,16 @@ claim that the JS heap is cryptographically wiped. No IPC/renderer caller has th
 callback, and no GUI consumer has been implemented or invoked. App loss therefore
 does not automatically recover/reset that password, adopt an interrupted clone or
 repeat enrollment. Native first-login recovery needs its own reviewed operation.
+This app-restart/credential-loss recovery remains unresolved; no restart readiness
+or automatic password-reset behavior is claimed.
+
+After creation returns, an independent native monitor continues checking the
+original owner/session, host and private directories, installed catalog/publisher,
+exact Tart process/config/socket and original pending record. It does not depend
+on setup UI polling. Scope loss, cancellation or VM process exit wipes the pending
+credential, bounds shutdown of only the owned Tart child and marks only the
+unchanged original progress record interrupted. Disposal removes its listener and
+timer. No new guest, enrollment replay or GUI login operation is part of recovery.
 
 ## Remaining native acceptance
 

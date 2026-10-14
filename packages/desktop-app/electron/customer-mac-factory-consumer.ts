@@ -35,8 +35,22 @@ export class CustomerMacFactoryConsumer {
   private credential?: Buffer;
   private busy = false;
   private readonly directories = new Map<string, { dev: number; ino: number }>();
+  private pending?: { record: Record; assertLive(): Promise<void> };
+  private readonly pendingPoll: ReturnType<typeof setInterval>;
+  private pendingChecking = false;
+  private revoked = false;
+  private revoking?: Promise<void>;
+  private readonly onAbort = () => { void this.revokePending(); };
   constructor(private readonly deps: CustomerMacFactoryConsumerDependencies) {
     this.root = path.join(deps.profile, 'customer-mac-factory-v1');
+    this.pendingPoll = setInterval(() => {
+      if (!this.pending || this.pendingChecking) return;
+      this.pendingChecking = true;
+      void this.pending.assertLive().catch(() => this.revokePending()).finally(() => { this.pendingChecking = false; });
+    }, 2000);
+    this.pendingPoll.unref();
+    deps.signal.addEventListener('abort', this.onAbort, { once: true });
+    if (deps.signal.aborted) this.onAbort();
   }
   private async directory(directory: string, create = false) {
     if (create) {
@@ -80,7 +94,7 @@ export class CustomerMacFactoryConsumer {
   }
   private async scope(owner: CustomerLocalOsPrincipal) {
     const current = parseCustomerLocalOsPrincipal(await this.deps.localPrincipal());
-    if (this.deps.signal.aborted || !sameLocalOsSession(owner, current)) throw new Error('Factory clone owner or app session changed');
+    if (this.revoked || this.deps.signal.aborted || !sameLocalOsSession(owner, current)) throw new Error('Factory clone owner or app session changed');
     for (const directory of this.directories.keys()) await this.directory(directory);
     await this.deps.verifyPublisher();
   }
@@ -88,20 +102,22 @@ export class CustomerMacFactoryConsumer {
     return { HOME: os.homedir(), USER: os.userInfo().username, LOGNAME: os.userInfo().username,
       PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', TART_HOME: tartHome };
   }
-  private async command(executable: string, args: string[], tartHome: string, live: () => Promise<void>, timeout = 30000, input?: Buffer): Promise<string> {
+  private async command(executable: string, args: string[], tartHome: string, live: () => Promise<void>, timeout = 30000, input?: Buffer, deadline?: number): Promise<string> {
     await live();
+    const budget = Math.floor(Math.min(timeout, deadline === undefined ? timeout : deadline - performance.now()));
+    if (budget < 1) throw new Error('Native factory command deadline expired');
     return new Promise<string>((resolve, reject) => {
       const child = spawn(executable, args, { env: this.env(tartHome), stdio: ['pipe', 'pipe', 'ignore'] });
       const output: Buffer[] = []; let bytes = 0; let failed = false; let done = false;
       const abort = () => { failed = true; if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM'); };
-      const timer = setTimeout(abort, timeout);
-      const killTimer = setTimeout(() => { if (!done && child.exitCode === null && child.signalCode === null) { failed = true; child.kill('SIGKILL'); } }, timeout + 2000);
+      const timer = setTimeout(abort, budget);
+      const killTimer = setTimeout(() => { if (!done && child.exitCode === null && child.signalCode === null) { failed = true; child.kill('SIGKILL'); } }, budget + 2000);
       this.deps.signal.addEventListener('abort', abort, { once: true });
       child.stdout.on('data', (chunk: Buffer) => { bytes += chunk.length; if (bytes > 65536) abort(); else output.push(chunk); });
       child.stdin.on('error', () => abort());
       child.once('spawn', () => {
         void live().then(() => {
-          if (failed || this.deps.signal.aborted) { abort(); child.stdin.end(); return; }
+          if (failed || this.revoked || this.deps.signal.aborted || (deadline !== undefined && performance.now() >= deadline)) { abort(); child.stdin.end(); return; }
           child.stdin.end(input);
         }).catch(abort);
       });
@@ -109,8 +125,11 @@ export class CustomerMacFactoryConsumer {
         if (done) return; done = true; clearTimeout(timer); clearTimeout(killTimer);
         this.deps.signal.removeEventListener('abort', abort);
         const result = Buffer.concat(output); for (const b of output) b.fill(0);
-        if (failed || code !== 0) { result.fill(0); reject(new Error('Native factory command did not complete')); return; }
-        void live().then(() => { const text = result.toString('utf8'); result.fill(0); resolve(text.trim()); })
+        if (failed || code !== 0 || (deadline !== undefined && performance.now() >= deadline)) { result.fill(0); reject(new Error('Native factory command did not complete')); return; }
+        void live().then(() => {
+          if (deadline !== undefined && performance.now() >= deadline) { result.fill(0); reject(new Error('Native factory command deadline expired')); return; }
+          const text = result.toString('utf8'); result.fill(0); resolve(text.trim());
+        })
           .catch(e => { result.fill(0); reject(e); });
       };
       child.once('error', () => { failed = true; finish(null); }); child.once('close', finish);
@@ -179,6 +198,7 @@ export class CustomerMacFactoryConsumer {
   }
   async create(): Promise<{ vmId: string; restoreId: string }> {
     if (process.platform !== 'darwin' || process.arch !== 'arm64') throw new Error('Mini computer setup requires an Apple Silicon Mac');
+    if (this.revoked || this.deps.signal.aborted) throw new Error('Mini computer setup is closed or revoked');
     if (this.busy || await this.deps.storage.get(namespace, 'current')) throw new Error('Finish the existing mini computer setup first');
     this.busy = true; let record: Record | undefined;
     try {
@@ -234,37 +254,47 @@ export class CustomerMacFactoryConsumer {
       const clientKey = await this.command('/usr/bin/ssh-keygen', ['-y', '-f', clientIdentity], tartHome, live);
       if (!/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(clientKey)) throw new Error('Fresh native client identity required');
       await live(); this.child = spawn(tart, ['run', vmId], { env: this.env(tartHome), stdio: 'ignore' });
+      const ownedChild = this.child;
+      ownedChild.once('close', () => { if (this.child === ownedChild && this.pending) void this.revokePending(); });
       await new Promise<void>((resolve, reject) => { this.child!.once('spawn', resolve); this.child!.once('error', () => reject(new Error('Mini computer did not start'))); });
-      const channel = async () => {
+      const channel = async (deadline?: number) => {
         await live(); await this.directory(cloneDir);
+        if (deadline !== undefined && performance.now() >= deadline) throw new Error('Mini computer channel deadline expired');
         if (!this.child || this.child.exitCode !== null || this.child.signalCode !== null || (await this.config(cloneDir)).sha256 !== clone.sha256)
           throw new Error('Original owned VM process changed');
         const socket = await fs.promises.lstat(path.join(cloneDir, 'control.sock'));
         if (!socket.isSocket() || socket.uid !== owner.uid || socket.isSymbolicLink()) throw new Error('Private owned Tart channel required');
         const pid = this.child.pid;
-        if (!pid || await this.command('/usr/sbin/lsof', ['-t', '-a', '-p', String(pid), '--', path.join(cloneDir, 'config.json')], tartHome, live) !== String(pid))
+        if (!pid || await this.command('/usr/sbin/lsof', ['-t', '-a', '-p', String(pid), '--', path.join(cloneDir, 'config.json')], tartHome, live, 30000, undefined, deadline) !== String(pid))
           throw new Error('Original native Tart process must hold this clone configuration');
       };
       // Wait only for the exact owned public socket. Do not replay enrollment on uncertain results.
-      const deadline = performance.now() + 180000;
-      for (;;) { try { await channel(); break; } catch (e) { if (this.deps.signal.aborted || performance.now() >= deadline || this.child.exitCode !== null) throw e; await new Promise(resolve => setTimeout(resolve, 250)); } }
+      const bootDeadline = performance.now() + 180000;
+      for (;;) {
+        if (performance.now() >= bootDeadline) throw new Error('Mini computer boot deadline expired');
+        try { await channel(bootDeadline); break; }
+        catch (e) {
+          if (this.deps.signal.aborted || performance.now() >= bootDeadline || !this.child || this.child.exitCode !== null) throw e;
+          await new Promise(resolve => setTimeout(resolve, Math.min(250, bootDeadline - performance.now())));
+        }
+      }
       const base: FactoryRequestBinding = { factoryId: catalog.manifest.factoryId, ownerVmId: vmId.slice(6), requestNonce: randomBytes(32).toString('hex'),
         workerSourceCommit: catalog.manifest.workerSourceCommit, expectedMac: clone.mac, cloneVZIdentifierSha256: clone.vz, cloneConfigurationSha256: clone.sha256 };
-      const rpc = async (action: 'identify' | 'enroll', request: FactoryRequestBinding, extras: object = {}) => {
+      const rpc = async (action: 'identify' | 'enroll', request: FactoryRequestBinding, extras: object = {}, deadline?: number) => {
         const input = Buffer.from(JSON.stringify({ kind: 'aglit-customer-mac-pristine-enrollment-v2', setupMode: 'pristine-first-boot', action, ...request, ...extras }) + '\n');
-        try { return await this.command(tart, ['exec', '-i', vmId, worker, '--enroll'], tartHome, channel, 180000, input); }
+        try { return await this.command(tart, ['exec', '-i', vmId, worker, '--enroll'], tartHome, () => channel(deadline), 180000, input, deadline); }
         finally { input.fill(0); }
       };
       let identity: ReturnType<typeof parseCustomerMacFactoryProof> | undefined;
-      const identifyDeadline = performance.now() + 180000;
       // Only the public, effect-free identify challenge may be repeated while cold boot finishes.
       // Enrollment containing the fresh password is sent exactly once below.
       while (!identity) {
-        await channel();
-        try { identity = parseCustomerMacFactoryProof(await rpc('identify', base), 'identify', catalog, base); }
+        if (performance.now() >= bootDeadline) throw new Error('Mini computer identity deadline expired');
+        await channel(bootDeadline);
+        try { identity = parseCustomerMacFactoryProof(await rpc('identify', base, {}, bootDeadline), 'identify', catalog, base); }
         catch (error) {
-          if (this.deps.signal.aborted || performance.now() >= identifyDeadline) throw error;
-          await channel(); await new Promise(resolve => setTimeout(resolve, 1000));
+          if (this.deps.signal.aborted || performance.now() >= bootDeadline) throw error;
+          await channel(bootDeadline); await new Promise(resolve => setTimeout(resolve, Math.min(1000, bootDeadline - performance.now())));
         }
       }
       const enrollment = { ...base, requestNonce: randomBytes(32).toString('hex'), expectedSerial: identity.actualSerial as string };
@@ -280,6 +310,13 @@ export class CustomerMacFactoryConsumer {
       await channel(); await fs.promises.writeFile(path.join(directory, 'known_hosts'), `aglit-guest-${vmId} ${hostKey}\n`, { flag: 'wx', mode: 0o600 });
       await fs.promises.writeFile(path.join(directory, 'enrollment.json'), JSON.stringify(proof), { flag: 'wx', mode: 0o600 });
       await channel(); record = { ...record, state: 'account-enrolled' }; await this.deps.storage.put(namespace, 'current', record);
+      const pendingRecord = record;
+      this.pending = { record: pendingRecord, assertLive: async () => {
+        await channel();
+        const current = await this.deps.storage.get<unknown>(namespace, 'current');
+        if (JSON.stringify(current) !== JSON.stringify(pendingRecord)) throw new Error('Original pending factory enrollment changed');
+      } };
+      await this.pending.assertLive();
       this.deps.progress({ vmId, phase: 'Waiting for the mini computer’s first desktop sign-in' });
       return { vmId, restoreId };
     } catch (error) {
@@ -297,8 +334,9 @@ export class CustomerMacFactoryConsumer {
     const record = this.parseRecord(await this.deps.storage.get(namespace, 'current'));
     await this.scope(record.owner);
     if (record.state !== 'account-enrolled' || !this.credential) throw new Error('Original pending native GUI credential unavailable');
-    try { await consume(this.credential); await this.scope(record.owner); }
-    finally { this.credential.fill(0); this.credential = undefined; }
+    const credential = this.credential;
+    try { await this.pending?.assertLive(); await consume(credential); await this.scope(record.owner); }
+    finally { credential.fill(0); if (this.credential === credential) this.credential = undefined; }
   }
   private async stopOwnedProcess() {
     const child = this.child;
@@ -312,5 +350,27 @@ export class CustomerMacFactoryConsumer {
       if (this.child === child) this.child = undefined;
     } finally { clearTimeout(timer); clearTimeout(bound); }
   }
-  dispose() { this.credential?.fill(0); this.credential = undefined; void this.stopOwnedProcess().catch(() => { /* exact child retained for native cleanup; never substitute/delete its clone */ }); }
+  private revokePending(): Promise<void> {
+    if (this.revoking) return this.revoking;
+    this.revoked = true; clearInterval(this.pendingPoll);
+    const pending = this.pending; this.pending = undefined;
+    this.credential?.fill(0); this.credential = undefined;
+    this.revoking = (async () => {
+      let cleanupFailed = false;
+      try { await this.stopOwnedProcess(); } catch { cleanupFailed = true; }
+      if (pending) {
+        try {
+          // Cleanup may update only this exact in-memory owned receipt, never a replacement.
+          const current = await this.deps.storage.get<unknown>(namespace, 'current');
+          if (JSON.stringify(current) === JSON.stringify(pending.record))
+            await this.deps.storage.put(namespace, 'current', { ...pending.record, state: 'interrupted' });
+        } catch { cleanupFailed = true; }
+        try { this.deps.progress({ vmId: pending.record.vmId, phase: cleanupFailed ?
+          'Mini computer access stopped; its original setup needs native cleanup' : 'Mini computer access stopped; its original setup is preserved' }); }
+        catch { /* cleanup and credential revocation are independent of presentation callbacks */ }
+      }
+    })();
+    return this.revoking;
+  }
+  dispose() { this.deps.signal.removeEventListener('abort', this.onAbort); void this.revokePending(); }
 }
