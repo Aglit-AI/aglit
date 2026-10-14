@@ -18,10 +18,9 @@ export const authenticateRemotePublisher = async (
     c.set("employeeDelegation", employee);
     return { kind: "employee", proof: employee };
   }
-  const publisher = matchManagedDeviceRealtimeAuthRoute(
-    request.method,
-    new URL(request.url).pathname,
-  );
+  // Viewer v2 proofs share timestamp/signature headers with device proofs.
+  // Only device-specific markers select machine authentication; a viewer must
+  // still pass ordinary account and endpoint-channel authentication below.
   const machine =
     [
       "x-aglit-device-id",
@@ -30,8 +29,7 @@ export const authenticateRemotePublisher = async (
       "x-aglit-signature-version",
       "x-aglit-signature-algorithm",
       "x-aglit-employee-file-manifest",
-    ].some((name) => request.headers.has(name)) ||
-    Boolean(publisher && request.headers.has("x-aglit-request-signature"));
+    ].some((name) => request.headers.has(name));
   if (!machine) return null;
   const pathname = new URL(request.url).pathname;
   const scope = matchManagedDeviceRealtimeAuthRoute(request.method, pathname);
