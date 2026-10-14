@@ -111,6 +111,13 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
+        "allOf": [{
+          "if": {"required": ["path"], "properties": {"path": {"const": "resources/app.asar.unpacked/dist-electron/runtime/git/ucrt64/etc/ssl/cert.pem"}}},
+          "then": {"properties": {
+            "bytes": {"const": 185311},
+            "sha256": {"const": "f345ac0d7dbd1a584dd80ff96eb2919e8dac68e962db2e7111401b434e888493"}
+          }}
+        }],
         "required": [
           "path",
           "bytes",

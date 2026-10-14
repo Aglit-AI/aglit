@@ -8,11 +8,15 @@ export type CustomerWindowsGuestBaseline = Readonly<{
   files:readonly Readonly<{path:string;bytes:number;sha256:string}>[];
 }>;
 const sha=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+// This one official vendor resource is public CA certificates, byte-identical
+// to its selected ca-bundle.crt. Every other PEM/private-key path remains denied.
+const publicGitCa='resources/app.asar.unpacked/dist-electron/runtime/git/ucrt64/etc/ssl/cert.pem';
+const publicGitCaSha='f345ac0d7dbd1a584dd80ff96eb2919e8dac68e962db2e7111401b434e888493';
 export function windowsBaselineRelativePath(value:unknown):value is string {
   return typeof value==='string'&&value.length<=512&&value.length>0&&!/[\\:\x00-\x1f\x7f<>"|?*]/.test(value)&&
     value.split('/').every(part=>part!==''&&part!=='.'&&part!=='..'&&!/[. ]$/.test(part)&&! /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))&&
     !/(^|\/)(?:\.env(?:\.[^/]*)?|\.git|\.ssh|\.codex|auth\.json|credentials(?:\.[^/]*)?|storage-v2\.sqlite|profiles?|user-data)(\/|$)/i.test(value)&&
-    !/\.(?:map|tsx?|pem|pfx|key|dpapi)$/i.test(value);
+    (!/\.(?:map|tsx?|pem|pfx|key|dpapi)$/i.test(value)||value===publicGitCa);
 }
 /** Real release-owner pins only. Routing/public keys are never enrollment authority. */
 export function parseCustomerWindowsGuestBaseline(value:unknown):CustomerWindowsGuestBaseline {
@@ -33,7 +37,8 @@ export function parseCustomerWindowsGuestBaseline(value:unknown):CustomerWindows
   if(key.asymmetricKeyType!=='ed25519'||createHash('sha256').update(key.export({type:'spki',format:'der'})).digest('hex')!==v.runtimeReleaseKeyId)throw Error('Actual native embedded verification key required');
   const files=new Map<string,Readonly<{path:string;bytes:number;sha256:string}>>();let total=0;
   for(const row of v.files){if(!row||typeof row!=='object'||Array.isArray(row)||Object.keys(row).sort().join(',')!=='bytes,path,sha256'||!windowsBaselineRelativePath(row.path)||files.has(row.path.toLowerCase())||
-    !Number.isSafeInteger(row.bytes)||row.bytes<1||row.bytes>8589934592||!sha(row.sha256))throw Error('Exact native baseline file closure required');
+    !Number.isSafeInteger(row.bytes)||row.bytes<1||row.bytes>8589934592||!sha(row.sha256)||
+    row.path===publicGitCa&&(row.bytes!==185311||row.sha256!==publicGitCaSha))throw Error('Exact native baseline file closure required');
     total+=row.bytes;if(total>17179869184)throw Error('Native baseline expansion budget exceeded');files.set(row.path.toLowerCase(),Object.freeze({...row}));}
   for(const file of [v.launcher,v.supervisor,'resources/app.asar','resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json',
     'resources/app.asar.unpacked/dist-electron/desktop-app/native/WindowsInputHelper.exe','resources/app.asar.unpacked/dist-electron/runtime/node.exe','resources/chrome-extension/manifest.json',v.gitBinary,v.codexBinary])
