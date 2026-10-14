@@ -9,7 +9,7 @@ const os = require('node:os');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const run = promisify(execFile);
-const { MANIFEST, MAX_BYTES, walk, heldBytes, sha, parseManifest, assertNativeTarget, portableGitEnvironment, verifyPortableGit } = require('../api/src/services/deploy/portable-runtime-git.cjs');
+const { MANIFEST, MAX_BYTES, walk, heldBytes, sha, parseManifest, assertNativeTarget, assertPublicCertificateBundle, portableGitEnvironment, verifyPortableGit } = require('../api/src/services/deploy/portable-runtime-git.cjs');
 
 async function qualifyPortableGit(options) {
   if (!options || Object.keys(options).sort().join(',') !== 'arch,caPath,execPath,gitPath,httpsRepository,platform,provenance,root' ||
@@ -18,6 +18,7 @@ async function qualifyPortableGit(options) {
   const files = []; let total = 0;
   for (const name of walk(options.root)) {
     const bytes = heldBytes(path.join(options.root, name)); total += bytes.length;
+    if (name === 'ucrt64/etc/ssl/cert.pem' || name === options.caPath) assertPublicCertificateBundle(bytes);
     if (total > MAX_BYTES) throw Error('Portable Git byte budget exceeded');
     files.push({ path: name, bytes: bytes.length, sha256: sha(bytes) });
   }
