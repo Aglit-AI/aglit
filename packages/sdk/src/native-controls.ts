@@ -34,7 +34,7 @@ export async function executeNativeControl(request: NativeControlRequest): Promi
     if (initial?.deferred === true && native.skipDeferredPolling !== true) {
       const receipts = (initial.content ?? []).flatMap((item: any) => {
         if (item.type !== 'text' || typeof item.text !== 'string') return [];
-        try { return [JSON.parse(item.text)]; } catch { return []; }
+        try { return [JSON.parse(item.text.split('\n')[0])]; } catch { return []; }
       }).filter((value: any) => value?.status === 'pending' && value.toolName === native.toolName);
       const executionId = receipts.length === 1 ? receipts[0].toolExecutionId : undefined;
       if (typeof executionId !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(executionId) ||
@@ -59,7 +59,7 @@ export async function executeNativeControl(request: NativeControlRequest): Promi
         }
         const payloads = (pollResult?.content ?? []).flatMap((item: any) => {
           if (item.type !== 'text' || typeof item.text !== 'string') return [];
-          try { return [JSON.parse(item.text)]; } catch { return []; }
+          try { return [JSON.parse(item.text.split('\n')[0])]; } catch { return []; }
         }).filter((value: any) => value?.action === 'view_tool_result');
         const completed = payloads.length === 1 ? payloads[0] : null;
         if (!completed || completed.toolExecutionId !== executionId ||
