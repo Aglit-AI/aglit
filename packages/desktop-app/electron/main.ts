@@ -2975,7 +2975,6 @@ import {
   createBugReportRouter,
   createChatsRouter,
   createDesktopSessionRouter,
-  createGeminiRouter,
   createCanonicalUserApiRouter,
   createWorkspaceRouter,
   createPerformanceMetricsRouter,
@@ -8607,10 +8606,6 @@ async function initializeServices() {
 
       // Task router removed - functionality consolidated into p1_system_task tool
 
-      console.log('🔧 Creating Gemini router...');
-      const geminiRouter = createGeminiRouter();
-      console.log('✅ Gemini router created');
-
       // Remote MCP state management (security-first: disabled by default)
       let remoteMCPEnabled = false;
       let activeRouterPaths: string[] = [];
@@ -8979,7 +8974,6 @@ async function initializeServices() {
       validateAndMountRouter('/tool-providers', toolProvidersRouter, 'Tool Providers');
       // VM routers removed - VMs too slow and can't screenshare
       // Domain router removed - functionality consolidated into RemoteAccessService
-      validateAndMountRouter('/gemini', geminiRouter, 'Gemini');
       // OAuth Server router removed - OAuth discovery handled by MCP router
       validateAndMountRouter('/terminal/sessions', terminalSessionsRouter, 'Terminal Sessions');
 
