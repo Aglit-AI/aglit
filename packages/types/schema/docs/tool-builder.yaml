@@ -27,8 +27,8 @@ tools:
       - **outputSchema** – defines the structure of the tool's return value. Agents use this to parse
         results and chain outputs into subsequent tool calls. The schema is validated at runtime when
         `result` is returned.
-    - **Security profiles** – browser profiles (`browserProfileId`) and terminal/container profiles
-      (`terminalProfileId`) are recorded in `tool.security`. The **Security** tab exposes both fields.
+    - **Security profiles** – browser profiles (`browserProfileId`) are recorded in `tool.security`.
+      Terminal scripts execute in the managed VM through the native terminal backend.
       Profile schemas are defined in `packages/types/schema/tool-schemas/system/profiles.yaml`.
     - **File management** – the UI writes files through `/system/write-tool-file` and reads through
       `/system/read-tool-file`. Keep every file inside the tool directory; the backend rejects writes
@@ -399,15 +399,13 @@ shell-tools:
       description: "Entry point script (default: `main.sh`)"
     - field: body.language
       description: "Script language: `bash`, `python`, `node`, `sh`, `zsh`"
-    - field: security.terminalProfileId
-      description: "Container profile controlling mounts, allowlists, env vars"
     - field: inputSchema
       description: "Parameters (see `ToolInputSchema` in OpenAPI spec)"
     - field: outputSchema
       description: "Return value structure (see `shellToolOutput` examples in OpenAPI spec)"
 
   notes: |
-    Always set `terminalProfileId` so the script runs inside the correct container profile.
+    Scripts run directly in the managed VM; terminal profile selection is retired.
     Use `set -euo pipefail` at the top of every script.
 
   sections:
@@ -448,9 +446,7 @@ shell-tools:
                     "language": "bash",
                     "documentation": "Uploads recent logs to S3."
                   },
-                  "security": {
-                    "terminalProfileId": "profile-id-123"
-                  }
+                  "security": {}
                 },
                 "testCases": []
               }')
@@ -493,9 +489,7 @@ shell-tools:
                     "language": "bash",
                     "documentation": "Updated workflow"
                   },
-                  "security": {
-                    "terminalProfileId": "profile-id-123"
-                  }
+                  "security": {}
                 },
                 "testCases": []
               }'

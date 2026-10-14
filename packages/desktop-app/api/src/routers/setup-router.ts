@@ -553,7 +553,6 @@ function ensureBootstrapScript(): string {
     bundledNodeExecutable: resolveBundledNodeExecutable(),
     pythonInstaller: resolveInstallerScript('install-python.js'),
     piperInstaller: resolveInstallerScript('setup-python-deps.js'),
-    podmanInstaller: resolveInstallerScript('install-podman.js'),
     cloudflaredInstaller: resolveInstallerScript('install-cloudflared.js'),
     ffmpegInstaller: resolveInstallerScript('install-ffmpeg.js'),
     runtimeInstaller: null,
@@ -615,10 +614,10 @@ async function startSetupTerminalSession(params: {
     context: 'setup-terminal', userInitiated: true }, {
     agentManagementService, storageManager,
     systemSettingsService: container.resolve<any>('SystemSettingsService'),
-    warmSessionManager: container.resolve<any>('WarmSessionManager'),
+
     pendingUserMessageService: container.resolve(PendingUserMessageService),
     agentLearningService: container.resolve<any>('AgentLearningService'),
-    terminalProfileService: container.resolve<any>('TerminalProfileService'),
+
   });
   if (initialized.status !== 200 || typeof initialized.body.sessionId !== 'string') {
     throw new Error('Failed to persist owned setup chat');

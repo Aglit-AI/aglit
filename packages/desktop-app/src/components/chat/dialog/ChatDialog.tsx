@@ -3508,7 +3508,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () => ({
       ...sessionProfileIds,
       browserProfile: fetchedProfiles.browserProfile,
-      terminalProfile: fetchedProfiles.terminalProfile,
       desktopAppProfile: fetchedProfiles.desktopAppProfile,
     }),
     [sessionProfileIds, fetchedProfiles]

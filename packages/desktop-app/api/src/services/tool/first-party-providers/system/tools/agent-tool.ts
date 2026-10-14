@@ -944,7 +944,6 @@ export class AgentTool extends BaseAgentBuilderTool {
 
     const executionOnlyFields = new Set([
       'browserProfileId',
-      'terminalProfileId',
       'desktopAppProfileId',
     ]);
 

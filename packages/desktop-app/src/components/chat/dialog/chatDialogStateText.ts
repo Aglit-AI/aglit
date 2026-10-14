@@ -105,7 +105,6 @@ export const toAgentSummary = (
   const securityConfig = inputSecurityConfig
     ? {
         browserProfileId: inputSecurityConfig.browserProfileId,
-        terminalProfileId: inputSecurityConfig.terminalProfileId,
         desktopAppProfileId: inputSecurityConfig.desktopAppProfileId,
       }
     : undefined;

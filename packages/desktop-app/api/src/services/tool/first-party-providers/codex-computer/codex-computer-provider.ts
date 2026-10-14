@@ -1,5 +1,5 @@
 import { container, singleton } from 'tsyringe';
-import { getToolSchema, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
+import { getToolSchema, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 import type { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import { deriveProviderMetadata, type ProviderTool, type ToolExecutionContext } from '../../tool-provider-types';
 import { AgentManagementService } from '../../../agent/agent-management-service';
@@ -52,10 +52,6 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
     const agent = await container.resolve(AgentManagementService).getAgent(context.agentId!);
     if (!agent?.toolIds?.includes(name as any)) throw new Error('Native tool access denied.');
     const security = agent.securityConfig ?? (agent as any).security;
-    // Native JS cannot enforce a terminal sandbox, even when used for UI control.
-    if ((security?.terminalProfileId ?? DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX) !== DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX) {
-      throw new Error('Native JavaScript requires unrestricted terminal access.');
-    }
     const [browser, desktop] = await Promise.all([
       container.resolve(BrowserProfileService).getProfile(security?.browserProfileId ?? DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX),
       name === 'p1_codex_computer' ? container.resolve(DesktopAppProfileService).getProfile(

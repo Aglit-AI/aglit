@@ -28,7 +28,7 @@ function getShellPythonVenvsPath(): string {
   return `${getShellUserDataPath()}/python-venvs/${process.platform}`;
 }
 
-const DEFAULT_BIN_CANDIDATES = ['/opt/podman/bin', path.join(PathManager.getUserDataPath(), 'bin')];
+const DEFAULT_BIN_CANDIDATES = [path.join(PathManager.getUserDataPath(), 'bin')];
 
 const buildExecutableCandidates = (binaryName: string, extras: string[] = []): string[] => {
   const candidates = new Set<string>();
@@ -50,17 +50,6 @@ export const SYSTEM_DEPENDENCY_DEFINITIONS: SystemDependencyDefinition[] = [
       '[ -d "/Applications/Google Chrome.app" ] || [ -d "$HOME/Applications/Google Chrome.app" ]',
     installerScript: null,
     required: true,
-  },
-  {
-    id: 'podman',
-    name: 'Podman',
-    description: 'Required virtualization runtime for managed containerized workspaces',
-    checkCommand: 'podman --version',
-    installerScript: 'install-podman.js',
-    required: true,
-    fallbackPaths: buildExecutableCandidates(
-      process.platform === 'win32' ? 'podman.exe' : 'podman'
-    ),
   },
   {
     id: 'cloudflared',
@@ -105,21 +94,6 @@ if [[ -d "/Applications/Google Chrome.app" || -d "$HOME/Applications/Google Chro
   success "Google Chrome already installed"
 else
   warn "Google Chrome missing. Download from https://www.google.com/chrome/ and install it."
-fi`;
-    case 'podman':
-      return `section "Ensuring Podman"
-if ensure_binary "Podman" "podman"; then
-  success "Podman already available"
-else
-  if run_node_installer "Podman" "$PODMAN_INSTALLER"; then
-    if ensure_binary "Podman" "podman"; then
-      success "Podman installed"
-    else
-      warn "Podman installer ran but command still missing. Install manually from Settings → Dependencies."
-    fi
-  else
-    warn "Podman installer unavailable; install manually from Settings → Dependencies."
-  fi
 fi`;
     case 'cloudflared':
       return `section "Ensuring Cloudflared"
@@ -192,7 +166,6 @@ export function buildDependencyBootstrapScript(options: {
   bundledNodeExecutable: string | null;
   pythonInstaller: string | null;
   piperInstaller: string | null;
-  podmanInstaller: string | null;
   cloudflaredInstaller: string | null;
   ffmpegInstaller: string | null;
   runtimeInstaller: string | null;
@@ -201,7 +174,6 @@ export function buildDependencyBootstrapScript(options: {
   const bundledNodeEscaped = options.bundledNodeExecutable?.replace(/"/g, '\\"') ?? '';
   const pythonInstallerEscaped = options.pythonInstaller?.replace(/"/g, '\\"') ?? '';
   const piperInstallerEscaped = options.piperInstaller?.replace(/"/g, '\\"') ?? '';
-  const podmanInstallerEscaped = options.podmanInstaller?.replace(/"/g, '\\"') ?? '';
   const cloudflaredInstallerEscaped = options.cloudflaredInstaller?.replace(/"/g, '\\"') ?? '';
   const ffmpegInstallerEscaped = options.ffmpegInstaller?.replace(/"/g, '\\"') ?? '';
   const runtimeInstallerEscaped = options.runtimeInstaller?.replace(/"/g, '\\"') ?? '';
@@ -220,7 +192,6 @@ NODE_BIN="$PREFERRED_NODE_BIN"
 BUNDLED_NODE_BIN="${bundledNodeEscaped}"
 PYTHON_INSTALLER="${pythonInstallerEscaped}"
 PIPER_INSTALLER="${piperInstallerEscaped}"
-PODMAN_INSTALLER="${podmanInstallerEscaped}"
 CLOUDFLARED_INSTALLER="${cloudflaredInstallerEscaped}"
 FFMPEG_INSTALLER="${ffmpegInstallerEscaped}"
 RUNTIME_INSTALLER="${runtimeInstallerEscaped}"

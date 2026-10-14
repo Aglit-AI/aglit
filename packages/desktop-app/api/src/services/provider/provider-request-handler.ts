@@ -244,7 +244,6 @@ import {
 } from '../core/window/window-recording-service';
 import type { BrowserProfileService } from '../profile/browser-profile-service';
 import type { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
-import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import { SystemSettingsService } from '../system-settings-service';
 import {
   getManagedWorkspaceTeamTicketPrefix,
@@ -1690,7 +1689,6 @@ export interface ProviderRequestHandlerDependencies {
   systemSettingsService?: SystemSettingsService;
   desktopAppProfileService?: DesktopAppProfileService;
   browserProfileService?: BrowserProfileService;
-  terminalProfileService?: TerminalProfileService;
 }
 
 export const createProviderRequestHandler = (deps: ProviderRequestHandlerDependencies) => {
@@ -1710,7 +1708,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     terminalService,
     desktopAppProfileService,
     browserProfileService,
-    terminalProfileService,
   } = deps;
   const telemetryProxy = getTelemetryProxyService();
 
@@ -1997,7 +1994,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     }
 
     const browserProfileId = agentConfig.securityConfig.browserProfileId;
-    const terminalProfileId = agentConfig.securityConfig.terminalProfileId;
     const desktopAppProfileId = agentConfig.securityConfig.desktopAppProfileId;
 
     const browserProfile = browserProfileId
@@ -2018,30 +2014,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             };
           } catch {
             return { id: browserProfileId };
-          }
-        })()
-      : undefined;
-
-    const terminalProfile = terminalProfileId
-      ? await (async () => {
-          if (!terminalProfileService) {
-            return { id: terminalProfileId };
-          }
-          try {
-            const profile = await terminalProfileService.getProfile(terminalProfileId);
-            if (!profile) {
-              return { id: terminalProfileId };
-            }
-            return {
-              id: profile.id,
-              name: profile.name,
-              description: profile.description,
-              allowedCommands: profile.settings?.securitySettings?.allowedCommands,
-              allowedReadDirectories: profile.settings?.securitySettings?.allowedReadDirectories,
-              allowedWriteDirectories: profile.settings?.securitySettings?.allowedWriteDirectories,
-            };
-          } catch {
-            return { id: terminalProfileId };
           }
         })()
       : undefined;
@@ -2070,7 +2042,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
     return {
       ...(browserProfile ? { browserProfile } : {}),
-      ...(terminalProfile ? { terminalProfile } : {}),
       ...(desktopAppProfile ? { desktopAppProfile } : {}),
     };
   };
@@ -4301,11 +4272,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             workspaceId?: string;
             taskId?: string;
             parentTaskId?: string;
-            securitySnapshot?: {
-              terminalProfile?: {
-                allowedReadDirectories?: string[];
-              };
-            };
           };
           sessionConfigProviderSource =
             typeof parsed.providerSource === 'string' ? parsed.providerSource : undefined;
@@ -5398,7 +5364,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               : agentConfig?.securityConfig
                 ? {
                     browserProfileId: agentConfig.securityConfig.browserProfileId,
-                    terminalProfileId: agentConfig.securityConfig.terminalProfileId,
                     desktopAppProfileId: agentConfig.securityConfig.desktopAppProfileId,
                   }
                 : undefined;

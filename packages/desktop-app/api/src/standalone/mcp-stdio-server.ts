@@ -332,7 +332,6 @@ async function refreshActiveServerPort(): Promise<boolean> {
 }
 
 // Providers now run on the host, so disable container prewarming for the standalone MCP server.
-process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
 
 /**
  * Configure logging so MCP standalone output is captured in the same log directory

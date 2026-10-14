@@ -218,27 +218,9 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
               }
               break;
             }
-            case 'terminal': {
-              if (!profileId) {
-                setSessions([]);
-                return;
-              }
-              const terminalResult = await p1_profileTools.profile(
-                {
-                  profile: 'terminal',
-                  action: 'get_sessions' as const,
-                  args: { profileId },
-                },
-                'UI: Get terminal profile sessions for history tab'
-              );
-              if (terminalResult.success && terminalResult.data) {
-                response = {
-                  sessions: (terminalResult.data as unknown as { sessions: any[] }).sessions,
-                };
-              }
-              break;
-            }
-            case 'desktop':
+            case 'terminal':
+          break;
+        case 'desktop':
               response = await typedApi.get('/desktop-sessions');
               break;
           }

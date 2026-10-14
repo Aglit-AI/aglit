@@ -5,7 +5,6 @@
 
 import {
   CallToolResult,
-  DEFAULT_TERMINAL_PROFILE_IDS,
   ManualSetupConfig,
   SetupContext,
   SetupResult,
@@ -15,12 +14,9 @@ import {
 } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
-import { updateSessionProfiles } from '../../../chat/chat-history-service';
 import { BackgroundExecutionManager } from '../../../core/background-execution-manager';
 import { DesktopService } from '../../../core/desktop-automation-service';
-import { SessionManager } from '../../../core/session-manager';
 import { TerminalService } from '../../../core/terminal/terminal-automation-service';
-import { TerminalProfileService } from '../../../profile/terminal-profile-service';
 import {
   ProviderTool,
   ToolExecutionContext,
@@ -28,7 +24,6 @@ import {
 } from '../../tool-provider-types';
 import { OpenTerminalTool } from './tools/open-terminal';
 import { TerminalSessionTool } from './tools/terminal-session-tool';
-import { TERMINAL_SESSION_TOOL_ID } from './tools/terminal-tool-utils';
 
 @singleton()
 export class TerminalProvider {
@@ -40,9 +35,7 @@ export class TerminalProvider {
   private tools: Map<string, any> = new Map();
 
   constructor(
-    @inject('TerminalProfileService') private terminalProfileService: TerminalProfileService,
     @inject('TerminalService') terminalService: TerminalService,
-    @inject('SessionManager') private sessionManager: SessionManager,
     @inject('DesktopService') desktopService: DesktopService
   ) {
     this.terminalService = terminalService;
@@ -133,63 +126,6 @@ export class TerminalProvider {
     ].filter(Boolean).join('\n') });
   }
 
-  /**
-   * Get terminal profile from agent security configuration or user override
-   */
-  private async getTerminalProfileFromAgent(
-    context?: ToolExecutionContext,
-    userSpecifiedProfile?: string
-  ): Promise<string | undefined> {
-    // If user explicitly specified a profile, use that
-    if (userSpecifiedProfile) {
-      return userSpecifiedProfile;
-    }
-
-    let profileId: string | undefined;
-
-    if (context?.agentId) {
-      try {
-        // Lazily resolve AgentManagementService from the container
-        const AgentManagementService = container.resolve('AgentManagementService') as any;
-        const agent = await AgentManagementService.getAgent(context.agentId);
-        profileId = agent?.securityConfig?.terminalProfileId || agent?.security?.terminalProfileId;
-      } catch (error) {
-        console.warn(
-          `⚠️ [TerminalProvider] Failed to get agent security config for ${context?.agentId}:`,
-          error
-        );
-      }
-    }
-
-    if (!profileId) {
-      try {
-        // Find the active profile or use the first available profile
-        const profiles = await this.terminalProfileService.listProfiles();
-        const noSandboxProfile = profiles.find(
-          profile => profile.id === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX
-        );
-        const activeProfile = profiles.find(p => p.isActive);
-        // Agents without an explicit terminal profile should default to unrestricted access.
-        // Imported sandbox profiles are often marked active globally and should not leak into
-        // unrelated agents like Meridian.
-        profileId = noSandboxProfile?.id || activeProfile?.id || profiles[0]?.id;
-
-        if (profileId) {
-          logger.log(
-            `🖥️ [TerminalProvider] Using fallback terminal profile ${profileId} for agent ${context?.agentId ?? 'unknown'}`
-          );
-        }
-      } catch (fallbackError) {
-        console.warn(
-          '⚠️ [TerminalProvider] Failed to determine fallback terminal profile:',
-          fallbackError
-        );
-      }
-    }
-
-    return profileId;
-  }
-
   async callTool(
     toolName: string,
     args: any,
@@ -217,24 +153,12 @@ export class TerminalProvider {
         throw new Error(`Unknown terminal tool: ${toolName}`);
       }
 
-      let terminalProfileId: string | undefined;
-      if (context?.persistExecution === false) {
-        terminalProfileId = await this.getTerminalProfileFromAgent(context, toolArgs.terminalProfileId);
-      } else {
+      if (context?.persistExecution !== false) {
         if (!context) throw new Error('Terminal execution requires an authenticated registry context');
-        const admission = await this.terminalService.admitRegistryTerminal(context, toolArgs.terminalProfileId);
-        terminalProfileId = admission.profileId;
-        (context as any).nativeRegistryTerminalAdmission = admission.receipt;
-        (context as any).terminalProfileSettings = { securitySettings: admission.securitySettings };
+        const admission = await this.terminalService.admitRegistryTerminal(context);
         const ownedWindowId = typeof toolArgs.windowId === 'number' ? String(toolArgs.windowId) : toolArgs.windowId;
         if (typeof ownedWindowId === 'string') await this.terminalService.refreshRegistryTerminalAdmission(ownedWindowId, context, admission.receipt);
-        if (context.agentId && context.sessionId) {
-          await updateSessionProfiles(this.sessionManager.getSessionPath(context.agentId, context.sessionId), { terminalProfileId });
-        }
       }
-
-      // Add terminal profile ID to args for tools to access
-      toolArgs.terminalProfileId = terminalProfileId;
 
       // Validate arguments using tool's validation method
       tool.validateArgs?.(toolArgs);
@@ -301,30 +225,6 @@ export class TerminalProvider {
         typeof (result._meta as Record<string, any>).windowId === 'string'
       ) {
         (context as ToolExecutionContext).windowId = (result._meta as Record<string, any>).windowId;
-      }
-
-      const action = typeof toolArgs.action === 'string' ? toolArgs.action : undefined;
-      const isOpenTerminal = toolName === TERMINAL_SESSION_TOOL_ID && action === 'open';
-      if (isOpenTerminal && !result.isError && terminalProfileId && context?.sessionId) {
-        const terminalIdFromResult = (result._meta as Record<string, any>)?.windowId;
-        if (terminalIdFromResult && context.agentId) {
-          this.terminalProfileService.registerResource(terminalProfileId, {
-            resourceId: terminalIdFromResult,
-            sessionId: context.sessionId,
-            agentId: context.agentId,
-            workingDirectory: (result._meta as Record<string, any>)?.workingDirectory,
-            streamId: (result._meta as Record<string, any>)?.streamId,
-          });
-        }
-      }
-
-      // Unregister terminal resource when closed
-      const isCloseTerminal = toolName === TERMINAL_SESSION_TOOL_ID && action === 'close';
-      if (isCloseTerminal && !result.isError && terminalProfileId) {
-        const closedTerminalId = toolArgs.windowId || context?.windowId;
-        if (closedTerminalId) {
-          this.terminalProfileService.unregisterResource(terminalProfileId, closedTerminalId);
-        }
       }
 
       return result;
@@ -455,7 +355,6 @@ export class TerminalProvider {
 - File manipulation and data processing
 - System administration tasks
 - Package manager operations (npm, pip, winget, apt, etc.)
-- Podman and containerization commands
 - Database operations via CLI tools
 
 **Performance and reliability:**

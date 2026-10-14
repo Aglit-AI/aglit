@@ -362,7 +362,7 @@ export class QwenAdapter implements ProviderAdapter {
       workspace: {
         trusted: true,
         bypassPermissionsModeAccepted: true,
-        description: params.env?.AGLIT_TERMINAL_PROFILE_SUMMARY || 'Aglit AI Qwen Project',
+        description: 'Aglit AI Qwen Project',
       },
       mcp: {
         allowed: [serverName],
@@ -502,9 +502,6 @@ export class QwenAdapter implements ProviderAdapter {
     // Always pass the resolved user data path so MCP stdio uses the correct root.
     env.AGLIT_USER_DATA_PATH = PathManager.getUserDataPath();
 
-    if (context.terminalProfileSummary) {
-      env.AGLIT_TERMINAL_PROFILE_SUMMARY = context.terminalProfileSummary;
-    }
 
     return env;
   }

@@ -5,7 +5,6 @@
  * This runs after packaging to perform post-processing tasks
  */
 
-const { ensurePodman } = require('./install-podman.js');
 const { ensurePython } = require('../../../scripts/install/install-python.js');
 const { validateMainFromAsar } = require('./validate-electron-main-bundle');
 const { reportBundleSize } = require('./report-bundle-size');
@@ -335,15 +334,6 @@ module.exports = async function afterPack(context) {
         }
       } else {
         warn('⚠️  Python installer export missing during packaging step');
-      }
-
-      log('📦 Ensuring Podman runtime...');
-      const podmanReady = await ensurePodman({ logPrefix: '[PodmanInstaller:afterPack]' });
-
-      if (podmanReady) {
-        log('✅ Podman runtime ensured');
-      } else {
-        warn('⚠️  Podman installation skipped or failed during packaging');
       }
 
       endTimer('runtime installers');

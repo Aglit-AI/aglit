@@ -35,10 +35,6 @@ const CONTEXT_FALLBACKS: Record<
   browser_profile_builder: {
     defaultMessage: 'Audit this profile and lock it down to *.company.com domains.',
   },
-  container_profile_builder: {
-    defaultMessage:
-      'Create a new read-only terminal profile that permits git, npm, and test runners.',
-  },
   chat_builder: {
     defaultMessage:
       'Make the remote chat match a dark, futuristic aesthetic with subtle gradients.',
@@ -109,7 +105,6 @@ export const ROOT_AGENT_CONTEXT_IDS = {
   toolBuilderApp: 'tool_builder_app' as RootAgentContextId,
   toolBuilderMcp: 'tool_builder_mcp' as RootAgentContextId,
   browserProfile: 'browser_profile_builder' as RootAgentContextId,
-  terminalProfile: 'container_profile_builder' as RootAgentContextId,
   chatBuilder: 'chat_builder' as RootAgentContextId,
   agentEvaluator: 'agent_evaluator' as RootAgentContextId,
   mcpIntegrator: 'mcp_tool_integrator' as RootAgentContextId,

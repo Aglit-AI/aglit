@@ -3,7 +3,6 @@ import {
   CARTESIA_VOICE_AGENT_VOICE_IDS,
   DEFAULT_BROWSER_PROFILE_IDS,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
-  DEFAULT_TERMINAL_PROFILE_IDS,
 } from '@aglit-ai/types';
 
 const GIZMO_TOOL_IDS = [
@@ -32,7 +31,6 @@ export const GIZMO_AGENT: AgentConfig = {
   startDirectory: '~/Projects/aglit-ai',
   securityConfig: {
     browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
-    terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },
   providerSettings: {

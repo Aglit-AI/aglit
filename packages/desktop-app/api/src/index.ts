@@ -71,7 +71,6 @@ export { ApiKeyService } from './services/auth/api-key-service';
 export { AutoUpdaterService } from './services/core/auto-updater-service';
 export { BugReportService } from './services/bug/bug-report-service';
 export { BugReportStorageService } from './services/bug/bug-report-storage-service';
-export { ContainerBackendManager } from './services/core/container-service';
 export { HomeAssistantService } from './services/core/home-assistant-service';
 export { WindowRecordingService } from './services/core/window';
 export { DesktopService } from './services/core/desktop-automation-service';
@@ -79,12 +78,10 @@ export { DesktopAppSecurityService } from './services/core/desktop/desktop-app-s
 export { PerformanceMetricsService } from './services/core/performance-metrics-service';
 export { SessionManager } from './services/core/session-manager';
 export { TerminalService } from './services/core/terminal/terminal-automation-service';
-export { WarmSessionManager } from './services/core/warm-session-manager';
 export { LiveStreamControllerService } from './services/live-stream/live-stream-controller-service';
 export { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
 export { StreamStateRepository } from './services/live-stream/stream-state-repository';
 export { BrowserProfileService } from './services/profile/browser-profile-service';
-export { TerminalProfileService } from './services/profile/terminal-profile-service';
 export { DesktopAppProfileService } from './services/profile/desktop-app-profile-service';
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';
 export {
