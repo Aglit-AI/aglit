@@ -57,7 +57,6 @@ import {
   useRemoteAppBootstrap,
 } from './hooks/useRemoteAppBootstrap';
 import { useToastStore } from './hooks/useToast';
-import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
 import { useUserNotificationAttention } from './hooks/useUserNotificationAttention';
 import { useWebChatAttentionNotifications } from './hooks/useWebChatAttentionNotifications';
