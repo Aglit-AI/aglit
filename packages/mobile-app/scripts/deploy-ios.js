@@ -1085,6 +1085,7 @@ function buildArchiveCommand(archivePath, signingConfig, mode) {
       -scheme ${SCHEME} \
       -configuration Release \
       -archivePath ${quotedArchivePath} \
+      -derivedDataPath ${quoteShellArg(path.join(path.dirname(archivePath), 'DerivedData'))} \
       -sdk iphoneos \
       COMPILER_INDEX_STORE_ENABLE=NO \
       CLANG_INDEX_STORE_ENABLE=NO \
