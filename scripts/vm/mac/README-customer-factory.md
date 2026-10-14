@@ -62,13 +62,37 @@ readback and file/directory fsync. The preparer independently reads and hashes
 the entire held clone, then checks a freshly observed 64 GiB reserve immediately
 before Tart creation. The initial reserve check does not assume shared blocks.
 `restore-staging.json` records the actual source/helper/image pins and leaves
-distribution eligibility false. Failure preserves this exact owned workspace.
+distribution eligibility false. Its closed record links the sole private
+`native-preparation-<uuid>` directory, whose exact contents are the mode-0700
+`clone-customer-restore` binary and mode-0600 `compiler.json`. Birth and successful
+preparation records carry the actual staging-record SHA-256 and agree on every
+field except state. Birth is written after verified image staging and before
+Tart creation; earlier failure partials never qualify for offline admission.
+The offline bootstrap holds and verifies all these records and exact directory
+contents. It compares the fixed preparation source leaves against both actual
+Git snapshots when preparation and offline tooling commits differ. Failure
+preserves this exact owned workspace.
 Native compilation, clone rejection and factory creation still require actual
 focused validation; this source change is not such evidence.
 
 The current factory root remains `~/.aglit-ai/builds/customer-mac-factory`.
 Migration into the central purgeable namespace is a separate paired change to
 the preparer and offline bootstrap root admission, not part of clone staging.
+
+The offline input additionally requires `workerCompilationReceipt`,
+`workerCompilationReceiptSha256` and `workerUnsignedBinary`. The receipt digest
+is the independently reviewed original `7317c46799b0efe003717f69a59f7d936a39c86ef0741e7f49a46173fbc225f4`;
+its preserved worker source is `50d773a69276c4f04cf6e2b0718bf5bf9066a4bf`.
+The closed receipt describes the actual original 434,776-byte unsigned worker;
+its output-directory/compiler metadata never selects artifacts. The bootstrap
+holds that binary, verifies its original digest, and derives a normalized
+Mach-O code-prefix from its actual bytes. The actual signed worker must retain
+that prefix and pass strict publisher, hardened-runtime and no-entitlements
+admission. Exactly the Swift, native Swift and worker schema leaves must equal
+the actual Git blobs at both the original compile commit and current tooling
+commit. A changed source stops; do not relabel the original compilation receipt
+or silently accept a new compiler output. New compilation evidence requires
+another explicit source review. These gates create no native readiness claim.
 
 ## One-time factory operator prerequisite
 

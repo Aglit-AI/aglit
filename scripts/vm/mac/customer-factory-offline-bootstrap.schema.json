@@ -19,7 +19,10 @@
     "guestAgentBinary",
     "guestAgentSha256",
     "tartApplication",
-    "tartExecutableSha256"
+    "tartExecutableSha256",
+    "workerCompilationReceipt",
+    "workerCompilationReceiptSha256",
+    "workerUnsignedBinary"
   ],
   "properties": {
     "kind": {
@@ -80,6 +83,17 @@
     "tartExecutableSha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
+    },
+    "workerCompilationReceipt": {
+      "type": "string",
+      "pattern": "^/[^\\\\\\\"\\u0000-\\u001f]+$"
+    },
+    "workerCompilationReceiptSha256": {
+      "const": "7317c46799b0efe003717f69a59f7d936a39c86ef0741e7f49a46173fbc225f4"
+    },
+    "workerUnsignedBinary": {
+      "type": "string",
+      "pattern": "^/[^\\\\\\\"\\u0000-\\u001f]+$"
     }
   },
   "$defs": {
@@ -252,6 +266,102 @@
         },
         "state": {
           "const": "plan-only"
+        }
+      }
+    },
+    "workerCompilationReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "sourceCommit",
+        "sourceHashes",
+        "binaryBytes",
+        "binarySha256",
+        "compiler",
+        "compilerExitCode",
+        "developerIdSigned",
+        "executed",
+        "installed",
+        "runtimeReady",
+        "logBytes",
+        "nativeModel",
+        "nativeUid",
+        "outputDirectory",
+        "target"
+      ],
+      "properties": {
+        "kind": {
+          "const": "pristine-worker-native-compilation"
+        },
+        "sourceCommit": {
+          "const": "50d773a69276c4f04cf6e2b0718bf5bf9066a4bf"
+        },
+        "sourceHashes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "customer-guest-pristine-enrollment.swift",
+            "customer-guest-pristine-enrollment-native.swift",
+            "customer-guest-pristine-enrollment.schema.json"
+          ],
+          "properties": {
+            "customer-guest-pristine-enrollment.swift": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "customer-guest-pristine-enrollment-native.swift": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "customer-guest-pristine-enrollment.schema.json": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        },
+        "binaryBytes": {
+          "const": 434776
+        },
+        "binarySha256": {
+          "const": "619f315f6c51e79c30fba4b72d1ad5dfcbbb15e2331e74e0e8a2b38fdbcb7c0d"
+        },
+        "compiler": {
+          "type": "string",
+          "pattern": "^[\\x20-\\x7e\\n]{1,512}$"
+        },
+        "compilerExitCode": {
+          "const": 0
+        },
+        "developerIdSigned": {
+          "const": false
+        },
+        "executed": {
+          "const": false
+        },
+        "installed": {
+          "const": false
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "logBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576
+        },
+        "nativeModel": {
+          "const": "Mac15,13"
+        },
+        "nativeUid": {
+          "const": 501
+        },
+        "outputDirectory": {
+          "type": "string",
+          "pattern": "^/[^\\u0000-\\u001f]{1,1023}$"
+        },
+        "target": {
+          "const": "arm64-apple-macos14.0"
         }
       }
     }

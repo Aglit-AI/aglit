@@ -8,6 +8,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const schema = require('./customer-factory-input.schema.json');
+const preparationSchema = require('./customer-factory-preparation.schema.json');
 
 const REPO = path.resolve(__dirname, '../../..');
 const TART_REQUIREMENT = '=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"';
@@ -121,6 +122,17 @@ function requireReserve(directory) {
   const capacity = fs.statfsSync(directory, { bigint: true });
   if (capacity.bavail * capacity.bsize < RESERVE_BYTES) fail();
 }
+function preparationRecord(value, name) {
+  const contract = preparationSchema.$defs[name];
+  if (!contract || !value || Object.keys(value).sort().join(',') !== [...contract.required].sort().join(',')) fail();
+  for (const [key, rule] of Object.entries(contract.properties)) {
+    const item = value[key];
+    if (Object.hasOwn(rule, 'const') && item !== rule.const) fail();
+    if (rule.type === 'string' && (typeof item !== 'string' || !new RegExp(rule.pattern).test(item))) fail();
+    if (rule.type === 'integer' && (!Number.isSafeInteger(item) || item < rule.minimum || item > rule.maximum)) fail();
+  }
+  return value;
+}
 async function compileCloneHelper(input, env) {
   const sourceFd = hold(path.join(REPO, CLONE_SOURCE), { maxBytes: 65536 });
   const source = Buffer.alloc(fs.fstatSync(sourceFd).size);
@@ -156,7 +168,17 @@ async function compileCloneHelper(input, env) {
   if ((fs.fstatSync(helperFd).mode & 0o777) !== 0o700) fail();
   fs.fsyncSync(helperFd); fs.fsyncSync(directoryFd); stable();
   const helperSha256 = await digest(helperFd);
-  return { helper, sourceSha256: crypto.createHash('sha256').update(source).digest('hex'), helperSha256 };
+  const sourceSha256 = crypto.createHash('sha256').update(source).digest('hex');
+  const compilerReceipt = preparationRecord({ kind: 'aglit-customer-mac-factory-local-compiler-v1',
+    toolingSourceCommit: input.toolingSourceCommit, cloneSourceSha256: sourceSha256, cloneSourceBytes: source.length,
+    cloneHelperSha256: helperSha256, cloneHelperBytes: created.size, nativeCompilerExitCode: 0,
+    compilerTarget: 'arm64-apple-macos14.0', distributionEligible: false }, 'compiler');
+  const compilerReceiptSha256 = receipt(directory, compilerReceipt, 'compiler.json');
+  const recordFd = hold(path.join(directory, 'compiler.json'), { privateFile: true, maxBytes: 65536 });
+  if (await digest(recordFd) !== compilerReceiptSha256 ||
+      fs.readdirSync(directory).sort().join(',') !== 'clone-customer-restore,compiler.json') fail();
+  fs.fsyncSync(directoryFd); stable();
+  return { helper, sourceSha256, helperSha256, localPreparationDirectory: path.basename(directory), compilerReceiptSha256 };
 }
 function pidExists(pid) { try { process.kill(pid, 0); return true; } catch { return false; } }
 async function requireQueue() {
@@ -193,7 +215,10 @@ async function requireQueue() {
 }
 function receipt(directory, value, name = 'factory-preparation.json') {
   const file = path.join(directory, name);
-  fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  const bytes = Buffer.from(JSON.stringify(value, null, 2) + '\n');
+  const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+  try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  return crypto.createHash('sha256').update(bytes).digest('hex');
 }
 async function main(argv) {
   const cli = options(argv);
@@ -240,9 +265,6 @@ async function main(argv) {
   hold(tartHome, { directory: true, privateFile: true });
   const guestEnv = { ...env, TART_HOME: tartHome, TART_NO_AUTO_PRUNE: '1' };
   const staged = path.join(input.outputDirectory, 'apple-restore.ipsw');
-  receipt(input.outputDirectory, { ...plan, state: 'pending', vmName,
-    appleRestoreSha256: input.appleRestoreSha256, tartExecutableSha256: input.tartExecutableSha256,
-    customerCloneProven: false, credentialRotationProven: false, sshHostKeyRotationProven: false }, 'factory-birth.json');
   try {
     const clone = await compileCloneHelper(input, env);
     requireReserve(input.outputDirectory);
@@ -256,12 +278,20 @@ async function main(argv) {
     if (stagedStat.uid !== process.getuid() || stagedStat.dev !== sourceStat.dev ||
         stagedStat.ino === sourceStat.ino || stagedStat.size !== sourceStat.size ||
         await digest(stagedFd) !== input.appleRestoreSha256) fail();
-    receipt(input.outputDirectory, { kind: 'aglit-customer-mac-factory-restore-staging-v1',
+    const restoreStaging = preparationRecord({ kind: 'aglit-customer-mac-factory-restore-staging-v1',
       toolingSourceCommit: input.toolingSourceCommit, method: 'apfs-clone-only',
       cloneSourceSha256: clone.sourceSha256, cloneHelperSha256: clone.helperSha256,
       appleRestoreSha256: input.appleRestoreSha256, bytes: stagedStat.size,
-      reserveBytes: Number(RESERVE_BYTES), distributionEligible: false }, 'restore-staging.json');
+      reserveBytes: Number(RESERVE_BYTES), localPreparationDirectory: clone.localPreparationDirectory,
+      compilerReceiptSha256: clone.compilerReceiptSha256, distributionEligible: false }, 'staging');
+    const restoreStagingSha256 = receipt(input.outputDirectory, restoreStaging, 'restore-staging.json');
+    const stagingRecordFd = hold(path.join(input.outputDirectory, 'restore-staging.json'), { privateFile: true, maxBytes: 65536 });
+    if (await digest(stagingRecordFd) !== restoreStagingSha256) fail();
     requireReserve(input.outputDirectory); stable();
+    const provenance = { appleRestoreSha256: input.appleRestoreSha256, tartExecutableSha256: input.tartExecutableSha256, restoreStagingSha256,
+      customerCloneProven: false, credentialRotationProven: false, sshHostKeyRotationProven: false };
+    receipt(input.outputDirectory, { ...plan, state: 'pending', vmName, ...provenance }, 'factory-birth.json');
+    fs.fsyncSync(outputFd); requireReserve(input.outputDirectory);
     await command(tart, ['create', vmName, '--from-ipsw', staged], guestEnv, 1800);
     await command(tart, ['set', vmName, '--random-mac', '--random-serial'], guestEnv, 30);
     stable();
@@ -269,8 +299,7 @@ async function main(argv) {
     fs.closeSync(held.splice(stagedIndex, 1)[0].fd);
     fs.unlinkSync(staged);
     receipt(input.outputDirectory, { ...plan, state: 'created-for-operator-setup', vmName,
-      appleRestoreSha256: input.appleRestoreSha256, tartExecutableSha256: input.tartExecutableSha256,
-      customerCloneProven: false, credentialRotationProven: false, sshHostKeyRotationProven: false });
+      ...provenance });
     return { ...plan, state: 'created-for-operator-setup', vmName };
   } catch {
     receipt(input.outputDirectory, { ...plan, state: 'interrupted', vmName,

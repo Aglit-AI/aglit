@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Closed local factory restore-image preparation records",
+  "$defs": {
+    "compiler": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "toolingSourceCommit", "cloneSourceSha256", "cloneSourceBytes", "cloneHelperSha256", "cloneHelperBytes", "nativeCompilerExitCode", "compilerTarget", "distributionEligible"],
+      "properties": {
+        "kind": {"const": "aglit-customer-mac-factory-local-compiler-v1"},
+        "toolingSourceCommit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "cloneSourceSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "cloneSourceBytes": {"type": "integer", "minimum": 1, "maximum": 65536},
+        "cloneHelperSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "cloneHelperBytes": {"type": "integer", "minimum": 1, "maximum": 1048576},
+        "nativeCompilerExitCode": {"const": 0},
+        "compilerTarget": {"const": "arm64-apple-macos14.0"},
+        "distributionEligible": {"const": false}
+      }
+    },
+    "staging": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "toolingSourceCommit", "method", "cloneSourceSha256", "cloneHelperSha256", "appleRestoreSha256", "bytes", "reserveBytes", "localPreparationDirectory", "compilerReceiptSha256", "distributionEligible"],
+      "properties": {
+        "kind": {"const": "aglit-customer-mac-factory-restore-staging-v1"},
+        "toolingSourceCommit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "method": {"const": "apfs-clone-only"},
+        "cloneSourceSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "cloneHelperSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "appleRestoreSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "bytes": {"type": "integer", "minimum": 1, "maximum": 34359738368},
+        "reserveBytes": {"const": 68719476736},
+        "localPreparationDirectory": {"type": "string", "pattern": "^native-preparation-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+        "compilerReceiptSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "distributionEligible": {"const": false}
+      }
+    }
+  }
+}

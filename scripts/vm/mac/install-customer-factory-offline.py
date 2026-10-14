@@ -23,8 +23,14 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 SCHEMA = HERE / "customer-factory-offline-bootstrap.schema.json"
 WORKER_SCHEMA = HERE / "customer-guest-pristine-enrollment.schema.json"
+WORKER_SOURCES = ("customer-guest-pristine-enrollment.swift", "customer-guest-pristine-enrollment-native.swift", WORKER_SCHEMA.name)
+PREPARATION_SCHEMA = HERE / "customer-factory-preparation.schema.json"
+PREPARATION_SOURCES = ("prepare-customer-factory.cjs", "clone-customer-restore.c",
+                       "customer-factory-input.schema.json", PREPARATION_SCHEMA.name,
+                       "customer-factory-qualification/build-supervision.cjs")
 SOURCE_FILES = [Path(__file__).name, SCHEMA.name, WORKER_SCHEMA.name,
-                "customer-guest-pristine-enrollment.swift", "customer-guest-pristine-enrollment-native.swift"]
+                "customer-guest-pristine-enrollment.swift", "customer-guest-pristine-enrollment-native.swift",
+                *PREPARATION_SOURCES]
 AGLIT = '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"'
 TART = '=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"'
 VENDOR_COMMIT = "26268c6d77d1c1059cd4a0fb88ae170c64cd2d9a"
@@ -32,7 +38,8 @@ VENDOR_CODE = {16777223: (3, "7feb7eba8714a2ddbca5bd2105d839be64dae37d101eb56243
                16777228: (0, "d2ef39e0947ca199c187aa38d21be30cbf83aa4c4618856e3360446ee784ba88")}
 PUBLIC_ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": "/var/root", "USER": "root",
               "LOGNAME": "root", "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"}
-ENV = {**PUBLIC_ENV, "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+ENV = {**PUBLIC_ENV, "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1",
+       "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 SSH_POLICY = ("HostKey /etc/ssh/ssh_host_ed25519_key\nAllowUsers aglit\nAuthenticationMethods publickey\n"
               "PubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\n"
               "PermitUserEnvironment no\nPermitUserRC no\nAllowAgentForwarding no\nX11Forwarding no\n"
@@ -160,10 +167,10 @@ def public_input(data):
     require(type(result) is dict and set(result) == set(schema["required"]), "schema")
     for key, rule in schema["properties"].items():
         require(type(result[key]) is str and (result[key] == rule["const"] if "const" in rule else re.fullmatch(rule["pattern"], result[key])), "schema")
-    for key in ("factoryDirectory", "workerBinary", "guestAgentBinary", "tartApplication"):
+    for key in ("factoryDirectory", "workerBinary", "workerUnsignedBinary", "workerCompilationReceipt", "guestAgentBinary", "tartApplication"):
         require(os.path.normpath(result[key]) == result[key], "schema")
-    require(result["workerSourceCommit"] == result["toolingSourceCommit"], "source")
-    require(Path(result["workerBinary"]).name == "customer-guest-enrollment" and
+    require(Path(result["workerBinary"]).name == Path(result["workerUnsignedBinary"]).name == "customer-guest-enrollment" and
+            Path(result["workerCompilationReceipt"]).name in ("receipt.json", "compilation-receipt.json") and
             Path(result["guestAgentBinary"]).name == "tart-guest-agent" and Path(result["tartApplication"]).name == "tart.app", "schema")
     return result
 
@@ -304,9 +311,11 @@ def macho(native, cpu, subtype=None, vendor=None):
             struct.pack_into("<Q", normalized, cursor + 32, 0)
             struct.pack_into("<Q", normalized, cursor + 48, 0)
         cursor += size
-    require(cursor == 32 + length and signature is not None, "artifact")
+    require(cursor == 32 + length and signature is not None and linkedit, "artifact")
+    prefix = sha(normalized[:signature])
     if vendor:
-        require(linkedit and sha(normalized[:signature]) == vendor, "artifact")
+        require(prefix == vendor, "artifact")
+    return prefix
 
 
 def signed_vendor(data):
@@ -331,8 +340,10 @@ def signed(file, architectures):
     command(["/usr/bin/codesign", "--verify", "--strict", "--all-architectures", "-R", AGLIT, str(file)])
     for arch in architectures:
         output = command(["/usr/bin/codesign", "--display", "--verbose=4", "--arch", arch, str(file)], merge_stderr=True)
-        require(re.search(rb"^CodeDirectory .*flags=0x[0-9a-f]+\(runtime\)", output, re.M) and
-                re.search(rb"^TeamIdentifier=8DVJD3J343$", output, re.M), "artifact")
+        rows = [line for line in output.splitlines() if line.startswith(b"CodeDirectory ")]
+        flags = re.search(rb"\bflags=0x([0-9a-f]{1,8})(?:\(|\s|$)", rows[0]) if len(rows) == 1 else None
+        require(flags and len(re.findall(rb"\bflags=", rows[0])) == 1 and int(flags[1], 16) & 0x10000 and
+                [line for line in output.splitlines() if line.startswith(b"TeamIdentifier=")] == [b"TeamIdentifier=8DVJD3J343"], "artifact")
 
 
 def daemon(label, arguments, ssh=False):
@@ -528,6 +539,103 @@ def validate_output(value, name):
             reject("output")
 
 
+def source_snapshots(custody, commits, names):
+    require(all(type(commit) is str and re.fullmatch(r"[0-9a-f]{40}", commit) for commit in commits), "source")
+    for name in names:
+        actual = read(custody.hold(HERE / name, maximum=1024 * 1024), 1024 * 1024)
+        for commit in commits:
+            recorded = command(["/usr/bin/git", "--no-optional-locks", "-c", "core.fsmonitor=false",
+                                "-c", "safe.directory=" + str(REPO), "cat-file", "blob",
+                                commit + ":scripts/vm/mac/" + name])
+            require(actual == recorded, "source")
+    custody.stable()
+
+
+def closed_record(value, schema, depth=0):
+    require(depth <= 4, "schema")
+    require(type(value) is dict and set(value) == set(schema["required"]), "schema")
+    for key, rule in schema["properties"].items():
+        item = value[key]
+        if "const" in rule:
+            require(type(item) is type(rule["const"]) and item == rule["const"], "schema")
+        elif rule["type"] == "string":
+            require(type(item) is str and re.fullmatch(rule["pattern"], item), "schema")
+        elif rule["type"] == "integer":
+            require(type(item) is int and rule["minimum"] <= item <= rule["maximum"], "schema")
+        elif rule["type"] == "object":
+            closed_record(item, rule, depth + 1)
+        else:
+            reject("schema")
+
+
+def preparation_record(custody, file, name):
+    fd = custody.hold(file, maximum=65536)
+    require(os.fstat(fd).st_uid == custody.owner and stat.S_IMODE(os.fstat(fd).st_mode) == 0o600, "custody")
+    raw = read(fd, 65536)
+    value = object_json(raw)
+    schema = object_json(read(custody.hold(PREPARATION_SCHEMA, maximum=65536), 65536))["$defs"][name]
+    closed_record(value, schema)
+    custody.stable()
+    return raw, value
+
+
+def preparation_artifacts(custody, factory, input, birth, preparation):
+    keys = {"kind", "toolingSourceCommit", "tartVersion", "distributionEligible", "blockers", "operatorPrerequisite",
+            "state", "vmName", "appleRestoreSha256", "tartExecutableSha256", "restoreStagingSha256",
+            "customerCloneProven", "credentialRotationProven", "sshHostKeyRotationProven"}
+    require(type(birth) is dict and type(preparation) is dict and set(birth) == set(preparation) == keys and
+            all(birth[key] == preparation[key] for key in keys - {"state"}) and
+            birth["kind"] == "aglit-customer-mac-factory-preparation-v1" and birth["state"] == "pending" and
+            preparation["state"] == "created-for-operator-setup" and birth["tartVersion"] == "2.32.1" and
+            birth["blockers"] == ["reviewed-first-boot-rotation-worker", "clean-image-security-audit", "independent-fresh-clone-rotation-proof"] and
+            type(birth["operatorPrerequisite"]) is str and 0 < len(birth["operatorPrerequisite"]) <= 512 and
+            all(birth[key] is False for key in ("distributionEligible", "customerCloneProven", "credentialRotationProven", "sshHostKeyRotationProven")) and
+            all(type(birth[key]) is str and re.fullmatch(r"[0-9a-f]{64}", birth[key])
+                for key in ("appleRestoreSha256", "tartExecutableSha256", "restoreStagingSha256")), "source")
+    source_snapshots(custody, (birth["toolingSourceCommit"], input["toolingSourceCommit"]), PREPARATION_SOURCES)
+    raw, staging = preparation_record(custody, factory / "restore-staging.json", "staging")
+    require(sha(raw) == birth["restoreStagingSha256"] and staging["toolingSourceCommit"] == birth["toolingSourceCommit"] and
+            staging["appleRestoreSha256"] == birth["appleRestoreSha256"], "source")
+    directory = factory / staging["localPreparationDirectory"]
+    folder = custody.hold(directory, directory=True)
+    require(os.fstat(folder).st_uid == custody.owner and stat.S_IMODE(os.fstat(folder).st_mode) == 0o700 and
+            set(os.listdir(directory)) == {"clone-customer-restore", "compiler.json"} and
+            set(os.listdir(factory)) == {"factory-birth.json", "factory-preparation.json", "tart-home", "restore-staging.json", directory.name}, "pristine")
+    raw_compiler, compiler = preparation_record(custody, directory / "compiler.json", "compiler")
+    source = read(custody.hold(HERE / "clone-customer-restore.c", maximum=65536), 65536)
+    helper = custody.hold(directory / "clone-customer-restore", maximum=1024 * 1024)
+    info = os.fstat(helper)
+    require(sha(raw_compiler) == staging["compilerReceiptSha256"] and
+            compiler["toolingSourceCommit"] == birth["toolingSourceCommit"] and
+            compiler["cloneSourceSha256"] == staging["cloneSourceSha256"] == sha(source) and compiler["cloneSourceBytes"] == len(source) and
+            compiler["cloneHelperSha256"] == staging["cloneHelperSha256"] == digest(helper) and compiler["cloneHelperBytes"] == info.st_size and
+            info.st_uid == custody.owner and stat.S_IMODE(info.st_mode) == 0o700, "source")
+    custody.stable()
+
+
+def compiled_worker(custody, input):
+    # Only explicit caller paths select held artifacts. The original receipt's
+    # outputDirectory/compiler metadata never selects a file or executable.
+    receipt_fd = custody.hold(Path(input["workerCompilationReceipt"]), maximum=16384)
+    require(os.fstat(receipt_fd).st_uid == custody.owner, "custody")
+    raw = read(receipt_fd, 16384)
+    require(sha(raw) == input["workerCompilationReceiptSha256"], "source")
+    value = object_json(raw)
+    schema = object_json(read(custody.hold(SCHEMA, maximum=65536), 65536))["$defs"]["workerCompilationReceipt"]
+    closed_record(value, schema)
+    require(value["sourceCommit"] == input["workerSourceCommit"], "source")
+    source_snapshots(custody, (value["sourceCommit"], input["toolingSourceCommit"]), WORKER_SOURCES)
+    actual = {name: sha(read(custody.hold(HERE / name, maximum=1024 * 1024), 1024 * 1024)) for name in WORKER_SOURCES}
+    require(actual == value["sourceHashes"], "source")
+    unsigned_fd = custody.hold(Path(input["workerUnsignedBinary"]), maximum=1024 * 1024)
+    require(os.fstat(unsigned_fd).st_uid == custody.owner, "custody")
+    unsigned = read(unsigned_fd, 1024 * 1024)
+    require(len(unsigned) == value["binaryBytes"] and sha(unsigned) == value["binarySha256"], "artifact")
+    prefix = macho(unsigned, 16777228, 0)
+    custody.stable()
+    return prefix
+
+
 def run(argv):
     require(len(argv) in (2, 4) and argv[0] == "--input" and
             (len(argv) == 2 or argv[2:] == ["--install", "--confirm-pristine-data-bootstrap"]), "schema")
@@ -557,7 +665,6 @@ def run(argv):
     output = None
     try:
         custody.hold(factory, directory=True)
-        require(set(os.listdir(factory)) == {"factory-birth.json", "factory-preparation.json", "tart-home"}, "pristine")
         queues(custody, owner)
         os.setpriority(os.PRIO_PROCESS, 0, 19)
         require(os.getpriority(os.PRIO_PROCESS, 0) == 19, "queue")
@@ -566,14 +673,15 @@ def run(argv):
         require(command(["/usr/bin/git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "safe.directory=" + str(REPO), "rev-parse", "HEAD"]).strip().decode() == input["toolingSourceCommit"] and
                 not command(["/usr/bin/git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "safe.directory=" + str(REPO), "status", "--porcelain", "--untracked-files=normal"]).strip(), "source")
         source = {name: sha(read(custody.hold(HERE / name), 1024 * 1024)) for name in SOURCE_FILES}
-        birth = read(custody.hold(factory / "factory-birth.json", maximum=65536), 65536)
-        preparation = read(custody.hold(factory / "factory-preparation.json", maximum=65536), 65536)
+        birth_fd = custody.hold(factory / "factory-birth.json", maximum=65536)
+        preparation_fd = custody.hold(factory / "factory-preparation.json", maximum=65536)
+        require(all(os.fstat(fd).st_uid == owner and stat.S_IMODE(os.fstat(fd).st_mode) == 0o600
+                    for fd in (birth_fd, preparation_fd)), "custody")
+        birth = read(birth_fd, 65536)
+        preparation = read(preparation_fd, 65536)
         require(sha(birth) == input["factoryBirthSha256"] and sha(preparation) == input["factoryPreparationSha256"], "source")
         birth, preparation = object_json(birth), object_json(preparation)
-        require(birth.get("kind") == preparation.get("kind") == "aglit-customer-mac-factory-preparation-v1" and
-                birth.get("state") == "pending" and preparation.get("state") == "created-for-operator-setup" and
-                birth.get("vmName") == preparation.get("vmName") and birth.get("toolingSourceCommit") == preparation.get("toolingSourceCommit") and
-                all(preparation.get(key) is False and birth.get(key) is False for key in ("distributionEligible", "customerCloneProven", "credentialRotationProven", "sshHostKeyRotationProven")), "source")
+        preparation_artifacts(custody, factory, input, birth, preparation)
         vm = preparation["vmName"]
         require(re.fullmatch(r"aglit-customer-factory-[0-9a-f-]{36}", vm), "source")
         home = factory / "tart-home"
@@ -602,13 +710,14 @@ def run(argv):
         require(digest(custody.hold(tart)) == input["tartExecutableSha256"] == preparation.get("tartExecutableSha256"), "artifact")
         command(["/usr/bin/codesign", "--verify", "--deep", "--strict", "-R", TART, input["tartApplication"]])
         require(re.search(rb"(?:^|\s)2\.32\.1(?:\s|$)", command([str(tart), "--version"])), "artifact")
+        worker_prefix = compiled_worker(custody, input)
         binaries = {}
         for key, name, architectures in (("worker", "customer-guest-enrollment", ("arm64",)), ("guestAgent", "tart-guest-agent", ("arm64", "x86_64"))):
             file = Path(input[key + "Binary"])
             data = read(custody.hold(file), 128 * 1024 ** 2)
             require(sha(data) == input[key + "Sha256"], "artifact")
             if key == "worker":
-                macho(data, 16777228)
+                macho(data, 16777228, 0, worker_prefix)
             else:
                 signed_vendor(data)
             signed(file, architectures)
