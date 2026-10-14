@@ -15,6 +15,7 @@ export function parseCustomerGuestBaseline(value: unknown): CustomerGuestBaselin
       !/^\d+\.\d+\.\d+$/.test(v.version) || !Number.isSafeInteger(v.bytes) || v.bytes < 65536 || v.bytes > 4294967296 ||
       ![v.sha256, v.baselineFingerprint, v.runtimeReleaseKeyId, v.portableGitSha256].every(x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x)) ||
       typeof v.runtimeReleasePublicKey !== 'string' || v.runtimeReleasePublicKey.length > 256 ||
+      !/^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/]{59}=\r?\n-----END PUBLIC KEY-----(?:\r?\n)?$/.test(v.runtimeReleasePublicKey) ||
       !/^https:\/\/github\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+\/releases\/download\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\.zip$/.test(v.url) ||
       !/^https:\/\/github\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+\.git#runtime-production\/darwin\/arm64\/[A-Za-z0-9_-]+$/.test(v.runtimeReleaseFeedUrl)) throw new Error('Closed immutable native guest baseline required');
   const key = createPublicKey(v.runtimeReleasePublicKey);
