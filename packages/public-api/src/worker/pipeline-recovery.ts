@@ -4,10 +4,16 @@ import { idPattern, parseInventory, strictObject, pipelineOwnedDeviceIds, type P
 export type Reconciliation = components['schemas']['PipelineReconciliation'];
 
 export function parseReconciliation(value: unknown, target: PipelineJob, results: PipelineInventory[], allowLegacyVerification=false): Reconciliation {
-  strictObject(value, ['targetJobId','expectedUpdatedAt','checkedAt','runnerState','devices']);
+  const resourceTarget = target.action==='resource-release';
+  strictObject(value, ['targetJobId','expectedUpdatedAt','checkedAt','runnerState','devices',...(resourceTarget?['resource']:[])]);
   if (value.targetJobId !== target.id || !idPattern.test(String(value.targetJobId)) || value.expectedUpdatedAt !== target.updatedAt ||
       !Number.isSafeInteger(value.checkedAt) || Math.abs(Date.now()-Number(value.checkedAt)) > 20_000 ||
-      !['idle','active','unknown'].includes(String(value.runnerState)) || !Array.isArray(value.devices) || value.devices.length !== (target.action==='build'?0:pipelineOwnedDeviceIds(target).length)) throw Error('Invalid reconciliation receipt');
+      !['idle','active','unknown'].includes(String(value.runnerState)) || !Array.isArray(value.devices) || value.devices.length !== (target.action==='build'||resourceTarget?0:pipelineOwnedDeviceIds(target).length)) throw Error('Invalid reconciliation receipt');
+  if(resourceTarget){
+    strictObject(value.resource,['resourceId','sha','version','build','preparationState','storeState']);
+    const r=value.resource;
+    if(target.resourceId!=='testflight'||r.resourceId!==target.resourceId||r.sha!==target.sha||typeof r.version!=='string'||!/^\d+\.\d+\.\d+$/.test(r.version)||typeof r.build!=='string'||!/^\d+$/.test(r.build)||!['absent','present','unknown'].includes(String(r.preparationState))||!['absent','present','unknown'].includes(String(r.storeState))||results.length)throw Error('Invalid resource reconciliation');
+  }
   for (const device of value.devices) {
     strictObject(device, ['deviceId','operationState','reason']);
     if (!pipelineOwnedDeviceIds(target).includes(String(device.deviceId)) || !['idle','active','unknown'].includes(String(device.operationState)) ||
@@ -23,6 +29,13 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
 }
 
 export function reconciliationOutcome(target: PipelineJob, receipt: Reconciliation, results: PipelineInventory[]): NonNullable<Reconciliation['outcome']> {
+  if(target.action==='resource-release'){
+    // Never infer store publication or manufacture a successful release. Only a
+    // stopped preparation with no retained input/output AND no Apple build can
+    // release this resource; all other outcomes remain quarantined.
+    if(receipt.runnerState==='active')return 'active';
+    return receipt.runnerState==='idle'&&receipt.resource?.preparationState==='absent'&&receipt.resource.storeState==='absent'?'failed':'unknown';
+  }
   if(target.action==='build')return receipt.runnerState==='idle'?'failed':receipt.runnerState==='active'?'active':'unknown';
   if (receipt.runnerState==='active' || receipt.devices.some(d=>d.operationState==='active')) return 'active';
   if (receipt.runnerState!=='idle' || receipt.devices.some(d=>d.operationState!=='idle') || results.length!==pipelineOwnedDeviceIds(target).length || results.some(r=>r.untrackedRuntimeCount!==0)) return results.length ? 'partial' : 'unknown';

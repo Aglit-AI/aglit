@@ -159,12 +159,13 @@ export class PipelineState {
       if(command.action==='reconcile'){
         if(this.active().length>=20)throw new Conflict('Command queue is full');
         const target=this.read(command.targetJobId);
-        if(!target||target.state!=='uncertain'||target.updatedAt!==command.expectedUpdatedAt||(target.leaseExpiresAt??0)>=Date.now()||!['build','canary','promote','rollback','permission-reset'].includes(target.action))throw new Conflict('Refresh the exact expired device command before reconciling');
+        if(!target||target.state!=='uncertain'||target.updatedAt!==command.expectedUpdatedAt||(target.leaseExpiresAt??0)>=Date.now()||!['build','canary','promote','rollback','permission-reset','resource-release'].includes(target.action))throw new Conflict('Refresh the exact expired device command before reconciling');
+        if(target.action==='resource-release'&&(target.resourceId!=='testflight'||target.resourceReceipt||!this.env.PIPELINE_BUILD_TOKEN))throw new Conflict('Only unconfirmed TestFlight preparation supports resource reconciliation');
         if(this.active().some(j=>j.action==='reconcile'&&j.targetJobId===target.id))throw new Conflict('Reconciliation already owns this command');
-        const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:target.action==='build'?[]:pipelineOwnedDeviceIds(target),releaseId:target.releaseId,reconciliationTargetAction:target.action as NonNullable<PipelineJob['reconciliationTargetAction']>,sha:target.sha,createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
+        const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:target.action==='build'||target.action==='resource-release'?[]:pipelineOwnedDeviceIds(target),releaseId:target.releaseId,reconciliationTargetAction:target.action as NonNullable<PipelineJob['reconciliationTargetAction']>,sha:target.sha,...(target.action==='resource-release'?{flowId:target.flowId,resourceId:target.resourceId,channel:target.channel}:{}),createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
         if(command.verifyLegacyController){
           const squad=pipelineTargets().find(t=>t.channel==='canary')!.devices.map(d=>d.deviceId);
-          if(target.action==='build'||!job.deviceIds.length||job.deviceIds.some(id=>!squad.includes(id)))throw new Conflict('Legacy controller verification is restricted to quarantined Squad devices');
+          if(target.action==='build'||target.action==='resource-release'||!job.deviceIds.length||job.deviceIds.some(id=>!squad.includes(id)))throw new Conflict('Legacy controller verification is restricted to quarantined Squad devices');
           const blocked=this.policies.blocking(job);if(blocked)throw new Conflict(blocked);
         }
         this.save(job);return {job,created:true};
@@ -341,7 +342,7 @@ export class PipelineState {
       }
       if (operation === 'command') {
         const command = body as PipelineCommand;
-        if (!['build','resource-release'].includes(command.action) && !this.env.PIPELINE_RUNNER_TOKEN) throw new Conflict('Device runner credential is not configured');
+        if (!['build','resource-release'].includes(command.action) && !(command.action==='reconcile'&&this.read(command.targetJobId)?.action==='resource-release') && !this.env.PIPELINE_RUNNER_TOKEN) throw new Conflict('Device runner credential is not configured');
         if (command.action === 'build'||command.action==='resource-release') {
           if (!this.env.PIPELINE_BUILD_TOKEN) throw new Conflict('Runner credential is not configured');
           if(this.env.PIPELINE_GITHUB_TOKEN){
@@ -420,13 +421,24 @@ export class PipelineState {
           evidence:'https://pipeline.aglit.ai/api/pipeline/runner#'+job.id,authority:'authenticated-pipeline-runner'});
       }
       strictObject(body, ['action', 'jobId', 'platform', 'lease', 'success', 'error', 'results', 'build', 'reconciliation', 'maintenance', 'resourceReceipt']);
+      if(body.action==='claim-resource-inspection'){
+        strictObject(body,['action','platform']);
+        if(operation!=='build-runner'||body.platform!=='mac')throw new Conflict('Resource inspection requires the native Mac build credential');
+        this.expireRunnerLeases();
+        const job=this.active().find(j=>j.action==='reconcile'&&j.reconciliationTargetAction==='resource-release'&&j.state==='queued');
+        if(!job)return Response.json({job:null});
+        job.state='running';job.lease=crypto.randomUUID();job.leaseExpiresAt=Date.now()+90000;this.save(job);
+        return Response.json({job});
+      }
       if (operation === 'build-runner' && body.action === 'claim') throw new Conflict('Build credential cannot claim device commands');
       if (operation === 'runner' && body.action === 'claim-build') throw new Conflict('Use the separate build credential');
       if (body.action === 'claim' || body.action === 'claim-build') {
         strictObject(body, body.action === 'claim' ? ['action'] : ['action', 'jobId', 'platform']);
         if(body.platform!==undefined&&(typeof body.platform!=='string'||!['mac','win'].includes(body.platform)))throw Error('Invalid native build platform');
         const nativePlatform=body.platform??'mac';
-        const matchesPlatform=(candidate:PipelineJob)=>candidate.action==='resource-release'?nativePlatform==='mac':candidate.deviceIds.length>0&&candidate.deviceIds.every(id=>pipelineTargets().flatMap(team=>team.devices).find(device=>device.deviceId===id)?.platform===nativePlatform);
+        const isResourceReconciliation=(candidate:PipelineJob)=>candidate.action==='reconcile'&&candidate.reconciliationTargetAction==='resource-release';
+        const isBuildJob=(candidate:PipelineJob)=>['build','resource-release'].includes(candidate.action)||isResourceReconciliation(candidate);
+        const matchesPlatform=(candidate:PipelineJob)=>candidate.action==='resource-release'||isResourceReconciliation(candidate)?nativePlatform==='mac':candidate.deviceIds.length>0&&candidate.deviceIds.every(id=>pipelineTargets().flatMap(team=>team.devices).find(device=>device.deviceId===id)?.platform===nativePlatform);
         // Lease expiry requires reconciliation; never automatically replay ambiguous deployment.
         this.expireRunnerLeases();
         let job: PipelineJob | undefined;
@@ -434,7 +446,7 @@ export class PipelineState {
           if(body.jobId!==undefined){
             if (typeof body.jobId !== 'string' || !idPattern.test(body.jobId)) throw new Error('Invalid build job');
             job = this.read(body.jobId);
-            if (!job || !['build','resource-release'].includes(job.action) || !['queued','dispatching'].includes(job.state)) throw new Conflict('Build job is not claimable');
+            if (!job || !isBuildJob(job) || !['queued','dispatching'].includes(job.state)) throw new Conflict('Build job is not claimable');
             if(!matchesPlatform(job))throw new Conflict('Build requires a different native platform');
           }else{
             // Resource releases always belong to the managed Mac listener;
@@ -446,7 +458,7 @@ export class PipelineState {
               // idle to the listener so guarded retention can run without claiming them.
             }
           }
-        } else {for(const queued of this.active().filter(j=>j.state==='queued'&&['canary','promote'].includes(j.action)))this.ctx.storage.transactionSync(()=>this.prepareWorkflows(queued));job = this.active().filter(j => j.state === 'queued' && !['build','resource-release'].includes(j.action) && !this.policies.blocking(j)&&!this.workflowBlocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];}
+        } else {for(const queued of this.active().filter(j=>j.state==='queued'&&['canary','promote'].includes(j.action)))this.ctx.storage.transactionSync(()=>this.prepareWorkflows(queued));job = this.active().filter(j => j.state === 'queued' && !isBuildJob(j) && !this.policies.blocking(j)&&!this.workflowBlocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];}
         if (!job) return Response.json({ job: null });
         if(job.action==='resource-release'){const blocked=this.policies.blocking(job);if(blocked)throw new Conflict(blocked);}
         job.state = 'running'; job.lease = crypto.randomUUID(); job.leaseExpiresAt = Date.now() + 90_000; this.save(job);
@@ -455,8 +467,9 @@ export class PipelineState {
       strictObject(body, body.action === 'complete' ? ['action','jobId','lease','success','error','results','build','reconciliation','maintenance','resourceReceipt'] : ['action','jobId','lease']);
       if (!['heartbeat','authorize','complete'].includes(String(body.action)) || typeof body.jobId !== 'string') throw new Error('Invalid runner operation');
       const job = this.read(body.jobId);
-      if (operation === 'build-runner' && !['build','resource-release'].includes(job?.action??'')) throw new Conflict('Build credential is scoped to candidate builds');
-      if (operation === 'runner' && ['build','resource-release'].includes(job?.action??'')) throw new Conflict('Device credential cannot complete builds');
+      const resourceReconciliation=job?.action==='reconcile'&&job.reconciliationTargetAction==='resource-release';
+      if (operation === 'build-runner' && !(['build','resource-release'].includes(job?.action??'')||resourceReconciliation)) throw new Conflict('Build credential is scoped to candidate builds');
+      if (operation === 'runner' && (['build','resource-release'].includes(job?.action??'')||resourceReconciliation)) throw new Conflict('Device credential cannot complete builds');
       if (body.action==='complete' && job?.action==='reconcile' && job.state==='succeeded' && job.lease===body.lease && job.reconciliation) return Response.json({job,reconciliation:job.reconciliation,replayed:true});
       if (!job || job.state !== 'running' || job.lease !== body.lease || (job.leaseExpiresAt ?? 0) < Date.now()) throw new Conflict('Stale runner lease');
       if(body.action==='authorize'){const blocked=this.policies.blocking(job)??this.workflowBlocking(job);if(blocked)throw new Conflict(blocked);}
@@ -473,10 +486,13 @@ export class PipelineState {
           const originalTarget=this.read(job.targetJobId!);
           if(!originalTarget||originalTarget.state!=='uncertain'||originalTarget.updatedAt!==job.expectedUpdatedAt||(originalTarget.leaseExpiresAt??0)>=Date.now())throw new Conflict('Stale command ownership changed; evidence was not applied');
           let target:PipelineJob=originalTarget;
-          if(target.action!=='build'&&this.active().some(j=>j.id!==job.id&&j.id!==target.id&&!['build','inventory','sanity','reconcile'].includes(j.action)&&pipelineOwnedDeviceIds(j).some(id=>pipelineOwnedDeviceIds(target).includes(id))))throw new Conflict('Another command owns these devices');
+          if(target.action!=='build'&&target.action!=='resource-release'&&this.active().some(j=>j.id!==job.id&&j.id!==target.id&&!['build','inventory','sanity','reconcile'].includes(j.action)&&pipelineOwnedDeviceIds(j).some(id=>pipelineOwnedDeviceIds(target).includes(id))))throw new Conflict('Another command owns these devices');
           const parsedReceipt=parseReconciliation(body.reconciliation,target,results,job.verifyLegacyController===true);const receipt={...parsedReceipt,outcome:reconciliationOutcome(target,parsedReceipt,results)};
           job.reconciliation=receipt;job.results=Object.fromEntries(results.map(r=>[r.deviceId,r]));job.state='succeeded';
           for(const r of results){if((this.inventory(r.deviceId)?.observedAt??0)<=r.observedAt)this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data',r.deviceId,JSON.stringify(r));}
+          if(target.action==='resource-release' && receipt.outcome==='failed'){
+            target={...target,state:'failed',reconciliation:receipt,error:((target.error||'Unconfirmed resource release')+'; recovery verified no prepared candidate, active runner or Apple build; no upload was retried.').slice(0,500)};this.save(target);
+          }
           if(target.action==='build' && receipt.outcome==='failed'){
             target.state='failed';target.reconciliation=receipt;target.error='Reconciled: interrupted build has no running process; request a new candidate build';this.save(target);
           }else if(['canary','promote','rollback'].includes(target.action)){

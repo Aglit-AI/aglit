@@ -344,3 +344,20 @@ The existing heartbeat continues from this checkpoint, preserving build-slot
 holds and artifact/identity/promotion guards. Arbitrary-site mobile provider
 eligibility, actual physical-phone FIDO ceremonies, first-time extension/script
 permission acceptance and receipt-gated Tampermonkey retirement remain open.
+
+### TestFlight preparation recovery
+
+Pipeline exposes **Check failed TestFlight preparation** only for expired,
+uncertain TestFlight releases without an upload receipt. A separate native Mac
+resource inspector uses the existing build credential and its own process lock;
+it never claims a build or interrupts another runner. It checks the frozen
+mobile identity, current and legacy preparation locations, worktree registration,
+process ownership, and an exact App Store Connect build query. Only idle plus
+absent preparation plus absent Apple build marks the original preparation failed.
+Retained candidates, uploaded builds and unavailable evidence remain quarantined.
+The original failure is preserved; recovery never declares an upload successful.
+
+New uploads check Apple before building and immediately before uploading, and
+retain an exclusive upload-started marker. NFC releases reject incompatible
+manual provisioning profiles and use normal automatic provisioning. Production
+rollout and installed-device credential acceptance remain separate gates.
