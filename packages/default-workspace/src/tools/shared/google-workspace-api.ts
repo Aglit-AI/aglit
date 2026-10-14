@@ -1,4 +1,4 @@
-import { callLocalSdkHttp } from '@aglit-ai/sdk';
+import { readGoogleWorkspaceToken } from '../shared-runtime/runtime';
 import { googleOauthBaseUrls } from './google-oauth-endpoint';
 export type GoogleWorkspaceMethodSpec = {
   action: string;
@@ -393,16 +393,9 @@ export const resolveGoogleAccessToken = async (options: {
   let lastError = 'Google OAuth service is unavailable.';
   {
     try {
-      const requestUrl = new URL('/oauth/google/workspace-token', 'http://localhost');
-      requestUrl.searchParams.set('scopes', options.requiredScopes.join(','));
-      if (preferredEmail) requestUrl.searchParams.set('email', preferredEmail);
       // SDK transport resolves the owning runtime and authenticates locally; never send
       // its credential to an arbitrary configured OAuth origin.
-      const payload: unknown = await callLocalSdkHttp({
-        method: 'GET',
-        path: `${requestUrl.pathname}${requestUrl.search}`,
-        signal: AbortSignal.timeout(8_000),
-      });
+      const payload: unknown = await readGoogleWorkspaceToken(options.requiredScopes, preferredEmail);
       if (!isObjectRecord(payload)) {
         lastError = 'Google OAuth service returned an invalid response.';
         throw new Error(lastError);
