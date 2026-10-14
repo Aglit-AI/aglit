@@ -41,6 +41,7 @@ export interface CustomerMacFactoryConsumerDependencies {
 export class CustomerMacFactoryConsumer {
   private readonly root: string;
   private child?: ChildProcess;
+  private readonly ownedChildren = new Map<ChildProcess, Promise<void>>();
   private credential?: Buffer;
   private readonly desktopCredentials: CustomerMacDesktopCredentialStore;
   private desktop?: { context: CustomerMacDesktopContext; enrolled: CustomerMacDesktopEnrollment };
@@ -169,11 +170,28 @@ export class CustomerMacFactoryConsumer {
     return { HOME: os.homedir(), USER: os.userInfo().username, LOGNAME: os.userInfo().username,
       PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', TART_HOME: tartHome };
   }
+  private trackOwnedChild(child: ChildProcess): Promise<void> {
+    const closed = new Promise<void>(resolve => child.once('close', () => {
+      this.ownedChildren.delete(child); resolve();
+    }));
+    this.ownedChildren.set(child, closed);
+    return closed;
+  }
+  private async settleOwnedChildren() {
+    let bound: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([Promise.all([...this.ownedChildren.values()]), new Promise<never>((_resolve, reject) => {
+        bound = setTimeout(() => reject(new Error('Original native setup children did not close; setup is preserved')), 5000);
+      })]);
+      if (this.ownedChildren.size) throw new Error('Original native setup children changed during shutdown');
+    } finally { clearTimeout(bound); }
+  }
   private async command(executable: string, args: string[], tartHome: string, live: () => Promise<void>, timeout = 30000, input?: Buffer, deadline?: number): Promise<string> {
     await live();
     const budget = Math.floor(Math.min(timeout, deadline === undefined ? timeout : deadline - performance.now()));
     if (budget < 1 || this.signal.aborted) throw new Error('Native factory command deadline expired');
     const child = spawn(executable, args, { env: this.env(tartHome), stdio: ['pipe', 'pipe', 'ignore'] });
+    this.trackOwnedChild(child);
     const output: Buffer[] = []; let bytes = 0; let closed = false; let failure: Error | undefined;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
     let rejectInterrupted!: (error: Error) => void;
@@ -404,10 +422,12 @@ export class CustomerMacFactoryConsumer {
       if (!/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(clientKey)) throw new Error('Fresh native client identity required');
       const launch = async () => {
         await live();
+        if (this.signal.aborted || this.revoked) throw new Error('Original mini computer launch cancelled');
         if (this.child) throw new Error('The previous owned mini computer process must close before a cold start');
         const ownedChild = spawn(tart, ['run', vmId, '--vnc-experimental', '--graphics', '--no-clipboard'], {
           env: this.env(tartHome), stdio: ['ignore', 'pipe', 'ignore'],
         });
+        this.trackOwnedChild(ownedChild);
         this.child = ownedChild;
         if (this.transition?.phase === 'starting') this.transition.newChild = ownedChild;
         const capture = createPrivateTartVncCapture(ownedChild, async () => {
@@ -462,6 +482,7 @@ export class CustomerMacFactoryConsumer {
           if (!this.child) throw new Error('Original owned mini computer process unavailable');
           return await runCustomerTartBootstrap({ helper: path.join(this.deps.appBundle, 'Contents/Resources/customer-tart-channel'),
             cloneDirectory: cloneDir, vmChild: this.child, input, signal: this.signal, deadline: actualDeadline,
+            onOwnedChild: child => { this.trackOwnedChild(child); },
             assertLive: () => channel(actualDeadline) });
         }
         finally { input.fill(0); }
@@ -723,9 +744,10 @@ export class CustomerMacFactoryConsumer {
   }
   private async stopOwnedProcess() {
     const child = this.child;
-    if (!child || child.exitCode !== null || child.signalCode !== null) return;
-    const closed = new Promise<void>(resolve => child.once('close', () => resolve()));
-    child.kill('SIGTERM');
+    if (!child) return;
+    const closed = this.ownedChildren.get(child);
+    if (!closed) { if (this.child === child) this.child = undefined; return; }
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
     const timer = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 2000);
     let bound: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -743,6 +765,7 @@ export class CustomerMacFactoryConsumer {
     if (this.revoking) return this.revoking;
     this.revoked = true; clearInterval(this.pendingPoll);
     const pending = this.pending; this.pending = undefined;
+    const firstDesktop = this.firstDesktop;
     this.desktop = undefined;
     this.verifiedRuntime = undefined; this.verifyRuntimeDesktop = undefined;
     this.firstDesktop = undefined; this.transition = undefined;
@@ -750,7 +773,9 @@ export class CustomerMacFactoryConsumer {
     this.credential?.fill(0); this.credential = undefined;
     this.revoking = (async () => {
       let cleanupFailed = false;
-      try { await this.stopOwnedProcess(); } catch { cleanupFailed = true; }
+      const stopped = await Promise.allSettled([this.stopOwnedProcess(), firstDesktop?.closeOwnedDisplays()]);
+      if (stopped.some(result => result.status === 'rejected')) cleanupFailed = true;
+      try { await this.settleOwnedChildren(); } catch { cleanupFailed = true; }
       if (pending) {
         try {
           // Cleanup may update only this exact in-memory owned receipt, never a replacement.
