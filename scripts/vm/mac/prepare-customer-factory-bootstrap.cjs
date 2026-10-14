@@ -272,7 +272,7 @@ ${checks}
 check /private/etc/ssh/sshd_config ${quote(input.factorySshConfigSha256)}
 for binary in customer-guest-enrollment tart-guest-agent; do /usr/bin/codesign --verify --strict -R ${quote(REQUIREMENT)} "$binary"; done
 for directory in /usr /usr/local /usr/local/libexec /private/var/db /Library /Library/LaunchDaemons /private/etc /private/etc/ssh; do
-  if [ -e "$directory" ]; then checkdir "$directory"; fi
+  if [ -e "$directory" ] || [ -L "$directory" ]; then checkdir "$directory"; fi
 done
 [ ! -e /usr/local/libexec/aglit-customer ] && [ ! -L /usr/local/libexec/aglit-customer ]
 [ ! -e /private/var/db/aglit-customer-factory ] && [ ! -L /private/var/db/aglit-customer-factory ]
