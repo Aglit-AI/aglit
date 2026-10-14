@@ -169,6 +169,7 @@ prepare_react_native_project!
 
 target 'AglitAI' do
   use_expo_modules!
+  pod 'YubiKit', :git => 'https://github.com/Yubico/yubikit-ios.git', :commit => '2c4206263763743a2f1ca3309b87432588be637f'
   pod 'Firebase/Analytics'
   pod 'FirebaseCoreInternal', :modular_headers => true
   pod 'GoogleUtilities', :modular_headers => true

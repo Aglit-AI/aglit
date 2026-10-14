@@ -73,6 +73,10 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>NFCReaderUsageDescription</key>
+	<string>Use your NFC security key to sign in to websites on your remote desktop.</string>
+	<key>com.apple.developer.nfc.readersession.iso7816.select-identifiers</key>
+	<array><string>A0000006472F0001</string></array>
 	<key>NSCameraUsageDescription</key>
 	<string>Aglit AI needs camera access for photo and video capture features in your agents.</string>
 	<key>NSFaceIDUsageDescription</key>

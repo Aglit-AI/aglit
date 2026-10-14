@@ -12,6 +12,8 @@ import {
   readDesktopWebAuthnRequest,
   serializeDesktopWebAuthnCredential,
   type DesktopWebAuthnRequest,
+  hasNativeWebAuthnProvider,
+  WEB_AUTHN_APP_GUIDANCE,
 } from './desktopWebAuthnClient';
 
 export type DesktopWebAuthnViewerState = {
@@ -242,9 +244,12 @@ export class DesktopWebAuthnViewerSession {
     const failure = toError(error);
     this.replyError(pending.request.requestId, failure);
     this.clearPending();
-    this.publish(failure.name === 'SecurityError'
-      ? 'The browser refused forwarding. Check the allowed-origin browser policy for this Aglit page.'
-      : failure.message || 'The passkey request was canceled.');
+    const browserRejectedProxy = !hasNativeWebAuthnProvider() && (
+      failure.name === 'SecurityError' ||
+      /remoteDesktopClientOverride|origin.*not permitted|remote desktop policy/i.test(failure.message)
+    );
+    this.publish(browserRejectedProxy ? WEB_AUTHN_APP_GUIDANCE
+      : failure.message || 'The security-key request was canceled.');
   }
 
   reject(message = 'The passkey request was canceled.'): void {

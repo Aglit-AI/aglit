@@ -231,6 +231,33 @@ IDs supersede the earlier mobile candidates; no Store release is yet verified.
 
 ### Current release checkpoint
 
+- **October 14 native hardware-key and Password AutoFill candidate:**
+  The separate Passwords control focuses a local secure HTML input with
+  `autocomplete="current-password"`; the mobile WebView now retains the native
+  keyboard accessory bar. The user selects a credential through their configured
+  AutoFill provider and explicitly fills the focused remote field. Values remain
+  outside React state, chat, storage and clipboard; remote input is marked
+  sensitive, redacted from input audit, and restricted to the private input
+  channel without HTTP fallback/retry. Closing, losing input control, changing
+  stream/authentication, backgrounding or leaving clears the local value.
+  The hardware provider now signs real existing FIDO2 credentials directly via
+  YubiKit: NFC on iPhone, USB/NFC on Android. It preserves remote origin/RP ID,
+  challenge, allowed credentials and required verification, with local PIN/touch
+  handling and no Aglit consent modal. Synced platform passkeys, registration,
+  legacy AppID/U2F and multi-account discoverable selection are not supported by
+  this initial provider. Unsupported extensions fail explicitly.
+  Targeted iOS compilation used the real iPhoneOS SDK, React Native headers and
+  pinned YubiKit headers; Android compilation used the real Android SDK, React
+  Native and YubiKit artifacts. Both passed. Changed TS/TSX syntax, plist and
+  Podfile syntax checks passed. The pinned iOS pod resolved successfully in an
+  isolated CocoaPods project. Full signed app compilation, installation, native
+  AutoFill/key interaction and a real website credential ceremony remain open.
+  The manual TestFlight pipeline currently reports an uncertain prior release
+  and disables Build and upload. Do not change its state, retry another owner's
+  upload or bypass this release guard. No candidate build/upload has started.
+  The user's scheduled monitor remains deleted.
+
+
 Earlier cloud IDs above are superseded. Do not rebuild or resubmit completed releases.
 
 - **Console:** source `fb3239626dcca9fe308a989fcf6e14c40d449fda`, worker
