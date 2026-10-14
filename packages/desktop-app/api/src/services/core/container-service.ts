@@ -6,6 +6,10 @@ import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
 import { container } from 'tsyringe';
+import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
+import type { AgentManagementService } from '../agent/agent-management-service';
+import type { TerminalProfileService } from '../profile/terminal-profile-service';
+import { getCodexNativeIoService, type NativeExecOptions } from '../provider/codex-native-io-service';
 
 import {
   CONTAINER_ANTHROPIC_DIR,
@@ -131,11 +135,15 @@ interface AgentContainerRecord {
   securitySignature: string;
 }
 
+export type ContainerCommandOptions = Pick<NativeExecOptions, 'timeoutMs' | 'abortSignal' | 'onOutput' | 'outputBytesCap'>;
+
 export interface ContainerExecutionResult {
   output: string;
   error?: string;
   exitCode: number;
   duration: number;
+  outputTruncated?: boolean;
+  outputDeliveryFailed?: boolean;
 }
 
 export interface ContainerBackend {
@@ -150,7 +158,7 @@ export interface ContainerBackend {
     profileVersion?: number,
     agentVersion?: string | number | null
   ): Promise<ContainerSession>;
-  executeCommand(session: ContainerSession, command: string): Promise<ContainerExecutionResult>;
+  executeCommand(session: ContainerSession, command: string, options?: ContainerCommandOptions): Promise<ContainerExecutionResult>;
   openTerminalWindow(
     session: ContainerSession,
     profileName: string,
@@ -178,7 +186,46 @@ export interface ContainerBackend {
 export class PodmanContainerBackend implements ContainerBackend {
   public readonly name: ContainerRuntime = 'podman';
   private agentContainers: Map<string, AgentContainerRecord> = new Map();
+  private readonly commandSessions = new WeakMap<ContainerSession, {
+    record: AgentContainerRecord; profileId: string; policy: string; snapshot: string;
+  }>();
   private restrictedSessions: Set<string> = new Set();
+
+  private async resolveCommandPolicy(agentId: string, selectedProfileId?: string) {
+    const agents = container.resolve<AgentManagementService>('AgentManagementService');
+    const agent = await agents.getAgent(agentId, { skipProviderHydration: true });
+    if (!agent) throw new Error('Container agent record is missing');
+    const profileId = agent.securityConfig?.terminalProfileId || agent.security?.terminalProfileId || DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX;
+    if (selectedProfileId && selectedProfileId !== profileId) throw new Error('Container profile assignment mismatch');
+    const profiles = container.resolve<TerminalProfileService>('TerminalProfileService');
+    const profile = await profiles.getProfile(profileId);
+    const settings = profile?.settings?.securitySettings;
+    if (!settings || settings.executionMode !== 'container' ||
+        ['allowedReadDirectories', 'allowedWriteDirectories', 'allowedCommands'].some(key =>
+          !Array.isArray(settings[key]) || settings[key].some((value: unknown) => typeof value !== 'string' || !value.trim()))) throw new Error('Current terminal profile does not authorize a container');
+    return { profileId, policy: JSON.stringify(settings) };
+  }
+
+  private resolveCommandPodmanExecutable(): string {
+    if (process.platform !== 'win32') return 'podman';
+    const candidates = [process.env.AGLIT_PODMAN_PATH, process.env.PODMAN_PATH,
+      ...[process.env.ProgramFiles, process.env.ProgramW6432, 'C:\\Program Files']
+        .filter(Boolean).flatMap(base => [path.join(base!, 'RedHat', 'Podman', 'podman.exe'), path.join(base!, 'Podman', 'podman.exe')]),
+      ...(process.env.Path ?? process.env.PATH ?? '').split(path.delimiter).filter(Boolean)
+        .map(entry => path.join(entry, 'podman.exe'))];
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      const normalized = candidate.trim().replace(/^"+|"+$/g, '');
+      const executable = normalized.toLowerCase().endsWith('.exe') ? normalized : path.join(normalized, 'podman.exe');
+      if (path.isAbsolute(executable) && fs.existsSync(executable)) return executable;
+    }
+    throw new Error('Installed Podman executable unavailable');
+  }
+
+  private commandSessionSnapshot(session: ContainerSession): string {
+    return JSON.stringify([session.agentId, session.sessionId, session.containerId,
+      session.workingDirectory, session.runtime, session.agentVersion, session.user]);
+  }
   private destroyingContainers: Set<string> = new Set();
   private idleDestroyTimers: Map<string, NodeJS.Timeout> = new Map();
   // Sandbox directory inside container (mounted from ~/.aglit-ai/container-sandboxes)
@@ -1912,6 +1959,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     agentVersion?: string | number | null
   ): Promise<ContainerSession> {
     const startTime = Date.now();
+    const policy = await this.resolveCommandPolicy(agentId, _profileId);
 
     try {
       const agentContainer = await this.ensureAgentContainer(
@@ -1940,6 +1988,9 @@ export class PodmanContainerBackend implements ContainerBackend {
       console.log(
         `⚡ [PodmanBackend] Session ${sessionId} ready in ${duration}ms using container ${containerSession.containerId} (agent ${agentId} version ${this.normalizeAgentVersion(agentVersion)})`
       );
+      this.commandSessions.set(containerSession, {
+        record: agentContainer, ...policy, snapshot: this.commandSessionSnapshot(containerSession),
+      });
       this.enforceContainerRetentionLimit().catch(() => {});
       return containerSession;
     } catch (error) {
@@ -1952,11 +2003,24 @@ export class PodmanContainerBackend implements ContainerBackend {
 
   async executeCommand(
     session: ContainerSession,
-    command: string
+    command: string,
+    options: ContainerCommandOptions = {}
   ): Promise<ContainerExecutionResult> {
     const startTime = Date.now();
 
     try {
+      if (typeof command !== 'string' || !command.trim()) throw new Error('Container command is required');
+      const receipt = this.commandSessions.get(session);
+      if (!receipt || !session.isActive || session.runtime !== 'podman' ||
+          receipt.snapshot !== this.commandSessionSnapshot(session) ||
+          !Array.from(this.agentContainers.values()).includes(receipt.record) ||
+          receipt.record.containerId !== session.containerId ||
+          receipt.record.sessionUsers.get(session.sessionId) !== session.user ||
+          this.destroyingContainers.has(session.containerId)) {
+        throw new Error('Container command requires a live backend-owned session');
+      }
+      const current = await this.resolveCommandPolicy(session.agentId, receipt.profileId);
+      if (current.policy !== receipt.policy) throw new Error('Container terminal profile changed; create a new session');
       const { containerId, user, workingDirectory } = session;
       const restrictionKey = `${containerId}:${user.username}`;
       const restricted = this.restrictedSessions.has(restrictionKey);
@@ -1964,15 +2028,20 @@ export class PodmanContainerBackend implements ContainerBackend {
       const pathExport = restricted ? `export PATH='${safeSandboxPath}'` : '';
       const changeDir = workingDirectory ? `cd ${shellQuote(workingDirectory)}` : '';
       const shellSteps = [pathExport, changeDir, command].filter(Boolean).join(' && ');
-      const execCommand = `podman exec --user ${user.userSpec} ${containerId} /bin/sh -lc ${JSON.stringify(shellSteps)}`;
-
-      const result = await execAsyncHidden(execCommand);
+      // The host receives fixed argv; user shell syntax is interpreted only inside
+      // the already managed container. Never use this capability for host commands.
+      const result = await getCodexNativeIoService().exec(
+        [this.resolveCommandPodmanExecutable(), 'exec', '--user', user.userSpec, containerId, '/bin/sh', '-lc', shellSteps],
+        { ...options, cwd: process.cwd(), externalSandbox: true, networkAccess: true }
+      );
       const duration = Date.now() - startTime;
 
       return {
         output: result.stdout || '',
         error: result.stderr,
-        exitCode: 0,
+        exitCode: result.exitCode,
+        outputTruncated: result.outputTruncated,
+        outputDeliveryFailed: result.outputDeliveryFailed,
         duration,
       };
     } catch (error: any) {
