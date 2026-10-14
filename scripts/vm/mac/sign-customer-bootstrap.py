@@ -293,7 +293,7 @@ def native_signature(file, architectures):
     result = {}
     for arch in architectures:
         details = native(["/usr/bin/codesign", "--display", "--verbose=4", "--arch", arch, str(file)], merge=True)
-        flags = re.findall(rb"^CodeDirectory v=[0-9]+ size=[0-9]+ flags=0x([0-9a-f]+)\(runtime\)(?: |$)", details, re.M)
+        flags = re.findall(rb"^CodeDirectory v=[0-9]+ size=[0-9]+ flags=0x([0-9a-f]+)(?:\([^\r\n)]*\))?(?:[ \t][^\r\n]*)?$", details, re.M)
         cdhash = re.search(rb"^CDHash=([0-9a-f]{40})$", details, re.M)
         timestamp = re.search(rb"^Timestamp=(.{1,256})$", details, re.M)
         need(len(flags) == 1 and int(flags[0], 16) == 0x10000 and cdhash is not None and
