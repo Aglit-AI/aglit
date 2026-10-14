@@ -41,6 +41,55 @@ RESTORE_SHA = "e211f4dd54038b70c20e9ecb2af0fc1959602792955a25847145dc8a17c62086"
 RESTORE_PREFIX = "4a54ffc05eb8f09e50a3bb0cf5cf53c556529b68e5bc3d43d0726243537cce8a"
 PACKET_HASHES.update({Path(name).name: digest for name, digest in RESTORE_SOURCE_HASHES.items()})
 PACKET_HASHES.update({"restore-compilation-receipt.json": RESTORE_RECEIPT_SHA, "customer-restore-image": RESTORE_SHA})
+# Each helper keeps its actual native compilation source and receipt. In
+# particular, the observer's successful output is not relabelled as the later
+# viewer correction, and its original receipt retains that failed viewer build.
+DESKTOP_SOURCE_HASHES = {
+    "packages/desktop-app/electron/customer-tart-channel.swift": "eae30231a79fd547cbee3230b475760b7e583d9109e8bd3a50cc8c055199214e",
+    "packages/desktop-app/electron/customer-mac-vnc-client.swift": "f1abd11d316941e2977ab9385074858e4894a464a2606c30ac9add7ca6bb7fca",
+    "packages/desktop-app/electron/customer-mac-guest-desktop-observer.swift": "335da19425b5a2f367ebe17f37b134f60e79ae0a05e130a7cda89f432fe044cc",
+    "packages/desktop-app/electron/customer-mac-desktop-continuation.schema.json": "46e99d209e2b07084fe5f20d0ff872cd05421d1dd839781be929f43bace617b5",
+}
+DESKTOP_BINDINGS = {
+    "customer-tart-channel": {
+        "compileSourceCommit": "48bbb7fee5c468f622b57b2ca12d7adce3cf46b1",
+        "compilerReceiptSha256": "7b47717419a38befe75d4e573cc3873a5af1880bc41b4e8be430c41c472029ae",
+        "sourceSha256": DESKTOP_SOURCE_HASHES["packages/desktop-app/electron/customer-tart-channel.swift"],
+        "unsignedSha256": "192c09f025f5c1af8c550c691534307a31cb4e2b36278cb692eb841c9960a4a8",
+        "unsignedBytes": 86680,
+        "codePrefixSha256": "892f8dbfa2d55725e8ee160cd71aa22120293f3824aa4f025a472e1b48951464",
+        "entitlementsAbsent": True,
+    },
+    "customer-mac-vnc-client": {
+        "compileSourceCommit": "2aea90d7601bec85a7acb1691fed2430f43b825c",
+        "compilerReceiptSha256": "8c6f2d28a9181c807f8a74c906fa4d590a1932d843bcf60564d2813090d300b3",
+        "sourceSha256": DESKTOP_SOURCE_HASHES["packages/desktop-app/electron/customer-mac-vnc-client.swift"],
+        "unsignedSha256": "ea43dd3e9220d39e1c711bf55ea32362167a7db1c0a48457a3e36578288801cd",
+        "unsignedBytes": 200296,
+        "codePrefixSha256": "40284e9059ed1bac8ea5ab841c176c94f799176e0f49f190f564e2171d804228",
+        "entitlementsAbsent": True,
+    },
+    "customer-guest-desktop-observer": {
+        "compileSourceCommit": "d4e93242c1cfa56ac5a57911dbbfd214321724e4",
+        "compilerReceiptSha256": "6271a8fbf2f4725add0865e1bf6134c74e341012d96fc01c6df963db6ca22097",
+        "sourceSha256": DESKTOP_SOURCE_HASHES["packages/desktop-app/electron/customer-mac-guest-desktop-observer.swift"],
+        "unsignedSha256": "bb62bac9251dc14f29ad5ef91f495d4a1a37f868cb9a31836539baeac4ec2722",
+        "unsignedBytes": 196864,
+        "codePrefixSha256": "21756bdc3b8891a0bf18b731c9a4f2d3db377d74fa276d9f4b4a4a148e70242d",
+        "entitlementsAbsent": True,
+    },
+}
+DESKTOP_RECEIPT_NAMES = {
+    "customer-tart-channel": "tart-channel-compilation-receipt.json",
+    "customer-mac-vnc-client": "desktop-compilation-receipt.json",
+    "customer-guest-desktop-observer": "observer-compilation-receipt.json",
+}
+PACKET_HASHES.update({Path(name).name: digest for name, digest in DESKTOP_SOURCE_HASHES.items()})
+for helper, binding in DESKTOP_BINDINGS.items():
+    PACKET_HASHES[helper] = binding["unsignedSha256"]
+    PACKET_HASHES[DESKTOP_RECEIPT_NAMES[helper]] = binding["compilerReceiptSha256"]
+BINARY_ARCHITECTURES = {"customer-guest-enrollment": ("arm64",), "tart-guest-agent": ("arm64", "x86_64"),
+                        "customer-restore-image": ("arm64",), **{name: ("arm64",) for name in DESKTOP_BINDINGS}}
 BUILD_ROOT = Path("/Users/admin/.aglit-ai/purgeable-artifacts")
 UNLOCK = Path("/private/tmp/aglit-final-keychain-stdin-unlock-5ceb.py")
 UNLOCK_SHA = "44b74925a9fb73c244ebd76d0bcc91b38ebfe415b0581c3da506c7bf709c4d4f"
@@ -232,6 +281,8 @@ def verify_binary(raw, name, signed=False):
         ns["macho"](raw, 16777228, 0, WORKER_PREFIX)
     elif name == "customer-restore-image":
         restore_binary(raw, signed)
+    elif name in DESKTOP_BINDINGS:
+        ns["macho"](raw, 16777228, 0, DESKTOP_BINDINGS[name]["codePrefixSha256"])
     else:
         need(name == "tart-guest-agent", "signature")
         ns["signed_vendor"](raw)
@@ -242,14 +293,56 @@ def native_signature(file, architectures):
     result = {}
     for arch in architectures:
         details = native(["/usr/bin/codesign", "--display", "--verbose=4", "--arch", arch, str(file)], merge=True)
-        flags = re.search(rb"^CodeDirectory .*flags=0x([0-9a-f]+)\(runtime\)", details, re.M)
+        flags = re.findall(rb"^CodeDirectory v=[0-9]+ size=[0-9]+ flags=0x([0-9a-f]+)\(runtime\)(?: |$)", details, re.M)
         cdhash = re.search(rb"^CDHash=([0-9a-f]{40})$", details, re.M)
         timestamp = re.search(rb"^Timestamp=(.{1,256})$", details, re.M)
-        need(flags is not None and int(flags[1], 16) == 0x10000 and cdhash is not None and
+        need(len(flags) == 1 and int(flags[0], 16) == 0x10000 and cdhash is not None and
              re.search(rb"^TeamIdentifier=8DVJD3J343$", details, re.M) is not None and timestamp is not None and
              timestamp[1].strip().lower() not in (b"none", b"not set", b"missing", b"invalid"), "signature")
         result[arch] = cdhash[1].decode("ascii")
     return result
+
+
+def desktop_receipts(packet_bytes):
+    for name in DESKTOP_SOURCE_HASHES:
+        need(held_bytes(REPO / name) == packet_bytes[Path(name).name], "source")
+    relay = parse(packet_bytes[DESKTOP_RECEIPT_NAMES["customer-tart-channel"]])
+    binding = DESKTOP_BINDINGS["customer-tart-channel"]
+    need(relay["status"] == "customer-tart-channel-compiled" and
+         relay["source"] == binding["compileSourceCommit"] and relay["sourceSha256"] == binding["sourceSha256"] and
+         relay["queueExitCode"] == 0 and relay["target"] == "arm64-apple-macos14" and
+         relay["nativeUid"] == 501 and relay["nativeModel"] == "Mac15,13" and
+         relay["binaryBytes"] == binding["unsignedBytes"] and relay["binarySha256"] == binding["unsignedSha256"] and
+         all(relay[key] is False for key in ("compiledHelperExecuted", "nativeTransportVerified", "privateInputSent",
+             "vmStarted", "distributionReady")), "compiler")
+    final = parse(packet_bytes[DESKTOP_RECEIPT_NAMES["customer-mac-vnc-client"]])
+    observer = parse(packet_bytes[DESKTOP_RECEIPT_NAMES["customer-guest-desktop-observer"]])
+    desktop_inputs = {Path(name).name: digest for name, digest in DESKTOP_SOURCE_HASHES.items()
+                      if not name.endswith("customer-tart-channel.swift")}
+    need(final["kind"] == observer["kind"] == "customer-mac-desktop-native-compilation-v1" and
+         final["status"] == "native-compiled" and observer["status"] == "native-compilation-failed" and
+         final["inputs"] == desktop_inputs and
+         observer["inputs"]["customer-mac-guest-desktop-observer.swift"] == desktop_inputs["customer-mac-guest-desktop-observer.swift"] and
+         observer["inputs"]["customer-mac-desktop-continuation.schema.json"] == desktop_inputs["customer-mac-desktop-continuation.schema.json"] and
+         observer["inputs"]["customer-mac-vnc-client.swift"] == "5d93e51b6011b2470677bff7375ef03529388c2a6ca788305e95baf25617ac66" and
+         observer["outputs"]["customer-mac-vnc-client"]["compilerExit"] == 1, "compiler")
+    for receipt, helper in ((final, "customer-mac-vnc-client"), (observer, "customer-guest-desktop-observer")):
+        binding = DESKTOP_BINDINGS[helper]
+        output = receipt["outputs"][helper]
+        need(receipt["sourceCommit"] == binding["compileSourceCommit"] and
+             receipt["target"] == "arm64-apple-macos14.0" and receipt["uid"] == 501 and
+             receipt["hostModel"] == "Mac15,13" and receipt["priority"] == 19 and
+             output["compilerExit"] == 0 and output["sha256"] == binding["unsignedSha256"] and
+             output["bytes"] == binding["unsignedBytes"] and
+             all(output[key] is False for key in ("developerIdVerified", "executed")) and
+             all(receipt[key] is False for key in ("developerIdVerified", "executed", "installed", "firstGuiLoginVerified",
+                 "vmStarted", "volumeOwnershipVerified", "runtimeReady", "signedForDistribution")), "compiler")
+    reused = final["reusedObserver"]
+    binding = DESKTOP_BINDINGS["customer-guest-desktop-observer"]
+    need(reused["compilationReceiptSha256"] == binding["compilerReceiptSha256"] and
+         reused["sourceCommit"] == binding["compileSourceCommit"] and reused["sourceSha256"] == binding["sourceSha256"] and
+         reused["sha256"] == binding["unsignedSha256"] and reused["bytes"] == binding["unsignedBytes"] and
+         reused["compilerExit"] == 0 and reused["developerIdVerified"] is False and reused["executed"] is False, "compiler")
 
 
 def main(argv):
@@ -266,7 +359,7 @@ def main(argv):
     need(os.path.normpath(value["packetDirectory"]) == value["packetDirectory"], "schema")
     plan = {"status": "customer-bootstrap-signing-plan", "toolingSourceCommit": value["toolingSourceCommit"],
             "compileSourceCommit": COMPILE_SOURCE, "restoreCompileSourceCommit": RESTORE_SOURCE,
-            "inputSha256": sha(raw_input), **READY_FALSE}
+            "inputSha256": sha(raw_input), "desktopCompileBindings": DESKTOP_BINDINGS, **READY_FALSE}
     if len(argv) == 2:
         validate(plan, contracts["$defs"]["plan"])
         print(json.dumps(plan, sort_keys=True))
@@ -336,7 +429,8 @@ def main(argv):
     entitlement = plistlib.loads(packet_bytes["entitlements.customer-restore.plist"])
     need(entitlement == {"com.apple.security.virtualization": True} and
          type(entitlement["com.apple.security.virtualization"]) is bool, "source")
-    for name in ("customer-guest-enrollment", "tart-guest-agent", "customer-restore-image"):
+    desktop_receipts(packet_bytes)
+    for name in BINARY_ARCHITECTURES:
         verify_binary(packet_bytes[name], name)
     unlock = held_bytes(UNLOCK, 65536)
     need(sha(unlock) == UNLOCK_SHA, "source")
@@ -346,7 +440,7 @@ def main(argv):
         custody.hold(root / name, directory=True)
     for name, raw in packet_bytes.items():
         copy_new(root / "unsigned", name, raw, 0o400)
-    for name in ("customer-guest-enrollment", "tart-guest-agent", "customer-restore-image"):
+    for name in BINARY_ARCHITECTURES:
         copy_new(root / "outputs", name, packet_bytes[name], 0o755)
     progress_path = root / "signing-progress.jsonl"
     before = os.lstat(progress_path)
@@ -363,7 +457,7 @@ def main(argv):
           "compileSourceCommit": COMPILE_SOURCE, "inputSha256": sha(raw_input), "compilerReceiptSha256": COMPILE_RECEIPT_SHA,
           "workerUnsignedSha256": WORKER_SHA, "guestAgentUnsignedSha256": AGENT_SHA,
           "restoreCompileSourceCommit": RESTORE_SOURCE, "restoreCompilerReceiptSha256": RESTORE_RECEIPT_SHA,
-          "restoreUnsignedSha256": RESTORE_SHA}, "admission", contracts)
+          "restoreUnsignedSha256": RESTORE_SHA, "desktopCompileBindings": DESKTOP_BINDINGS}, "admission", contracts)
     stage = "unlock"
     os.environ.clear()
     os.environ.update(ns["ENV"])
@@ -378,8 +472,7 @@ def main(argv):
         os.close(null)
     stage = "signing"
     files = {}
-    for name, arches in (("customer-guest-enrollment", ("arm64",)), ("tart-guest-agent", ("arm64", "x86_64")),
-                        ("customer-restore-image", ("arm64",))):
+    for name, arches in BINARY_ARCHITECTURES.items():
         file = root / "outputs" / name
         # Retire only this new output's pre-sign full stamp; all its ancestors,
         # packet inputs, compiler/source files and original unsigned copies stay held.
@@ -416,7 +509,9 @@ def main(argv):
               "hardenedRuntime": True, "secureTimestamp": True, "bootstrapEntitlementsAbsent": True,
               "strictNativeSignatureVerified": True, "codePrefixesVerified": True,
               "worker": files["customer-guest-enrollment"], "guestAgent": files["tart-guest-agent"],
-              "restoreHelper": files["customer-restore-image"], **READY_FALSE}
+              "restoreHelper": files["customer-restore-image"], "desktopCompileBindings": DESKTOP_BINDINGS,
+              "desktopSourceHashes": DESKTOP_SOURCE_HASHES, "desktopEntitlementsAbsent": True,
+              "desktopHelpers": {name: files[name] for name in DESKTOP_BINDINGS}, **READY_FALSE}
     validate(result, contracts["$defs"]["signed"])
     copy_new(root, "signing-receipt.json", (json.dumps(result, sort_keys=True) + "\n").encode(), 0o600)
     custody.stable()

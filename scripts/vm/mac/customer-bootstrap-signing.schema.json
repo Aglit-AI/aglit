@@ -11,7 +11,7 @@
   ],
   "properties": {
     "kind": {
-      "const": "aglit-customer-bootstrap-signing-input-v2"
+      "const": "aglit-customer-bootstrap-signing-input-v3"
     },
     "toolingSourceCommit": {
       "type": "string",
@@ -39,7 +39,8 @@
         "postLoginVolumeOwnershipVerified",
         "runtimeReady",
         "distributionEligible",
-        "restoreCompileSourceCommit"
+        "restoreCompileSourceCommit",
+        "desktopCompileBindings"
       ],
       "properties": {
         "status": {
@@ -82,6 +83,37 @@
         },
         "restoreCompileSourceCommit": {
           "const": "1814e6a878777e00f21d9d538049e17e3aac3678"
+        },
+        "desktopCompileBindings": {
+          "const": {
+            "customer-tart-channel": {
+              "compileSourceCommit": "48bbb7fee5c468f622b57b2ca12d7adce3cf46b1",
+              "compilerReceiptSha256": "7b47717419a38befe75d4e573cc3873a5af1880bc41b4e8be430c41c472029ae",
+              "sourceSha256": "eae30231a79fd547cbee3230b475760b7e583d9109e8bd3a50cc8c055199214e",
+              "unsignedSha256": "192c09f025f5c1af8c550c691534307a31cb4e2b36278cb692eb841c9960a4a8",
+              "unsignedBytes": 86680,
+              "codePrefixSha256": "892f8dbfa2d55725e8ee160cd71aa22120293f3824aa4f025a472e1b48951464",
+              "entitlementsAbsent": true
+            },
+            "customer-mac-vnc-client": {
+              "compileSourceCommit": "2aea90d7601bec85a7acb1691fed2430f43b825c",
+              "compilerReceiptSha256": "8c6f2d28a9181c807f8a74c906fa4d590a1932d843bcf60564d2813090d300b3",
+              "sourceSha256": "f1abd11d316941e2977ab9385074858e4894a464a2606c30ac9add7ca6bb7fca",
+              "unsignedSha256": "ea43dd3e9220d39e1c711bf55ea32362167a7db1c0a48457a3e36578288801cd",
+              "unsignedBytes": 200296,
+              "codePrefixSha256": "40284e9059ed1bac8ea5ab841c176c94f799176e0f49f190f564e2171d804228",
+              "entitlementsAbsent": true
+            },
+            "customer-guest-desktop-observer": {
+              "compileSourceCommit": "d4e93242c1cfa56ac5a57911dbbfd214321724e4",
+              "compilerReceiptSha256": "6271a8fbf2f4725add0865e1bf6134c74e341012d96fc01c6df963db6ca22097",
+              "sourceSha256": "335da19425b5a2f367ebe17f37b134f60e79ae0a05e130a7cda89f432fe044cc",
+              "unsignedSha256": "bb62bac9251dc14f29ad5ef91f495d4a1a37f868cb9a31836539baeac4ec2722",
+              "unsignedBytes": 196864,
+              "codePrefixSha256": "21756bdc3b8891a0bf18b731c9a4f2d3db377d74fa276d9f4b4a4a148e70242d",
+              "entitlementsAbsent": true
+            }
+          }
         }
       }
     },
@@ -98,7 +130,8 @@
         "guestAgentUnsignedSha256",
         "restoreCompileSourceCommit",
         "restoreCompilerReceiptSha256",
-        "restoreUnsignedSha256"
+        "restoreUnsignedSha256",
+        "desktopCompileBindings"
       ],
       "properties": {
         "status": {
@@ -132,6 +165,37 @@
         },
         "restoreUnsignedSha256": {
           "const": "e211f4dd54038b70c20e9ecb2af0fc1959602792955a25847145dc8a17c62086"
+        },
+        "desktopCompileBindings": {
+          "const": {
+            "customer-tart-channel": {
+              "compileSourceCommit": "48bbb7fee5c468f622b57b2ca12d7adce3cf46b1",
+              "compilerReceiptSha256": "7b47717419a38befe75d4e573cc3873a5af1880bc41b4e8be430c41c472029ae",
+              "sourceSha256": "eae30231a79fd547cbee3230b475760b7e583d9109e8bd3a50cc8c055199214e",
+              "unsignedSha256": "192c09f025f5c1af8c550c691534307a31cb4e2b36278cb692eb841c9960a4a8",
+              "unsignedBytes": 86680,
+              "codePrefixSha256": "892f8dbfa2d55725e8ee160cd71aa22120293f3824aa4f025a472e1b48951464",
+              "entitlementsAbsent": true
+            },
+            "customer-mac-vnc-client": {
+              "compileSourceCommit": "2aea90d7601bec85a7acb1691fed2430f43b825c",
+              "compilerReceiptSha256": "8c6f2d28a9181c807f8a74c906fa4d590a1932d843bcf60564d2813090d300b3",
+              "sourceSha256": "f1abd11d316941e2977ab9385074858e4894a464a2606c30ac9add7ca6bb7fca",
+              "unsignedSha256": "ea43dd3e9220d39e1c711bf55ea32362167a7db1c0a48457a3e36578288801cd",
+              "unsignedBytes": 200296,
+              "codePrefixSha256": "40284e9059ed1bac8ea5ab841c176c94f799176e0f49f190f564e2171d804228",
+              "entitlementsAbsent": true
+            },
+            "customer-guest-desktop-observer": {
+              "compileSourceCommit": "d4e93242c1cfa56ac5a57911dbbfd214321724e4",
+              "compilerReceiptSha256": "6271a8fbf2f4725add0865e1bf6134c74e341012d96fc01c6df963db6ca22097",
+              "sourceSha256": "335da19425b5a2f367ebe17f37b134f60e79ae0a05e130a7cda89f432fe044cc",
+              "unsignedSha256": "bb62bac9251dc14f29ad5ef91f495d4a1a37f868cb9a31836539baeac4ec2722",
+              "unsignedBytes": 196864,
+              "codePrefixSha256": "21756bdc3b8891a0bf18b731c9a4f2d3db377d74fa276d9f4b4a4a148e70242d",
+              "entitlementsAbsent": true
+            }
+          }
         }
       }
     },
@@ -177,7 +241,11 @@
         "restoreCodePrefixSha256",
         "restoreVirtualizationEntitlementOnly",
         "restoreHelper",
-        "bootstrapEntitlementsAbsent"
+        "bootstrapEntitlementsAbsent",
+        "desktopCompileBindings",
+        "desktopSourceHashes",
+        "desktopEntitlementsAbsent",
+        "desktopHelpers"
       ],
       "properties": {
         "status": {
@@ -393,6 +461,128 @@
         },
         "bootstrapEntitlementsAbsent": {
           "const": true
+        },
+        "desktopCompileBindings": {
+          "const": {
+            "customer-tart-channel": {
+              "compileSourceCommit": "48bbb7fee5c468f622b57b2ca12d7adce3cf46b1",
+              "compilerReceiptSha256": "7b47717419a38befe75d4e573cc3873a5af1880bc41b4e8be430c41c472029ae",
+              "sourceSha256": "eae30231a79fd547cbee3230b475760b7e583d9109e8bd3a50cc8c055199214e",
+              "unsignedSha256": "192c09f025f5c1af8c550c691534307a31cb4e2b36278cb692eb841c9960a4a8",
+              "unsignedBytes": 86680,
+              "codePrefixSha256": "892f8dbfa2d55725e8ee160cd71aa22120293f3824aa4f025a472e1b48951464",
+              "entitlementsAbsent": true
+            },
+            "customer-mac-vnc-client": {
+              "compileSourceCommit": "2aea90d7601bec85a7acb1691fed2430f43b825c",
+              "compilerReceiptSha256": "8c6f2d28a9181c807f8a74c906fa4d590a1932d843bcf60564d2813090d300b3",
+              "sourceSha256": "f1abd11d316941e2977ab9385074858e4894a464a2606c30ac9add7ca6bb7fca",
+              "unsignedSha256": "ea43dd3e9220d39e1c711bf55ea32362167a7db1c0a48457a3e36578288801cd",
+              "unsignedBytes": 200296,
+              "codePrefixSha256": "40284e9059ed1bac8ea5ab841c176c94f799176e0f49f190f564e2171d804228",
+              "entitlementsAbsent": true
+            },
+            "customer-guest-desktop-observer": {
+              "compileSourceCommit": "d4e93242c1cfa56ac5a57911dbbfd214321724e4",
+              "compilerReceiptSha256": "6271a8fbf2f4725add0865e1bf6134c74e341012d96fc01c6df963db6ca22097",
+              "sourceSha256": "335da19425b5a2f367ebe17f37b134f60e79ae0a05e130a7cda89f432fe044cc",
+              "unsignedSha256": "bb62bac9251dc14f29ad5ef91f495d4a1a37f868cb9a31836539baeac4ec2722",
+              "unsignedBytes": 196864,
+              "codePrefixSha256": "21756bdc3b8891a0bf18b731c9a4f2d3db377d74fa276d9f4b4a4a148e70242d",
+              "entitlementsAbsent": true
+            }
+          }
+        },
+        "desktopSourceHashes": {
+          "const": {
+            "packages/desktop-app/electron/customer-tart-channel.swift": "eae30231a79fd547cbee3230b475760b7e583d9109e8bd3a50cc8c055199214e",
+            "packages/desktop-app/electron/customer-mac-vnc-client.swift": "f1abd11d316941e2977ab9385074858e4894a464a2606c30ac9add7ca6bb7fca",
+            "packages/desktop-app/electron/customer-mac-guest-desktop-observer.swift": "335da19425b5a2f367ebe17f37b134f60e79ae0a05e130a7cda89f432fe044cc",
+            "packages/desktop-app/electron/customer-mac-desktop-continuation.schema.json": "46e99d209e2b07084fe5f20d0ff872cd05421d1dd839781be929f43bace617b5"
+          }
+        },
+        "desktopEntitlementsAbsent": {
+          "const": true
+        },
+        "desktopHelpers": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "customer-tart-channel",
+            "customer-mac-vnc-client",
+            "customer-guest-desktop-observer"
+          ],
+          "properties": {
+            "customer-tart-channel": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sha256",
+                "size",
+                "arm64"
+              ],
+              "properties": {
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "arm64": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                }
+              }
+            },
+            "customer-mac-vnc-client": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sha256",
+                "size",
+                "arm64"
+              ],
+              "properties": {
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "arm64": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                }
+              }
+            },
+            "customer-guest-desktop-observer": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sha256",
+                "size",
+                "arm64"
+              ],
+              "properties": {
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "arm64": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                }
+              }
+            }
+          }
         }
       }
     },
