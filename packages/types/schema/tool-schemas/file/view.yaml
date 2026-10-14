@@ -38,9 +38,50 @@ $defs:
         - end_line
         - max_lines
     additionalProperties: false
+  P1FileInspectionReceipt:
+    description: Backend-issued receipt for stable original bytes and content actually returned; text/resource metadata alone is not image inspection.
+    type: object
+    properties:
+      version:
+        type: integer
+        const: 1
+      toolExecutionId:
+        type: string
+      sessionId:
+        type: string
+      originalFilePath:
+        type: string
+      originalSha256:
+        type: string
+        pattern: '^[a-f0-9]{64}$'
+      deliveredSha256:
+        type: string
+        pattern: '^[a-f0-9]{64}$'
+      contentType:
+        type: string
+      delivery:
+        type: string
+        enum: [inline-image, text]
+      inspectedAt:
+        type: string
+        format: date-time
+      originalBytes:
+        type: integer
+        minimum: 0
+      deliveredBytes:
+        type: integer
+        minimum: 0
+    required: [version, toolExecutionId, sessionId, originalFilePath, originalSha256, deliveredSha256, contentType, delivery, inspectedAt, originalBytes, deliveredBytes]
+    additionalProperties: false
   P1FileViewOutput:
     type: object
     properties:
+      _meta:
+        type: object
+        properties:
+          inspectionReceipt:
+            $ref: '#/$defs/P1FileInspectionReceipt'
+        additionalProperties: true
       action:
         type: string
         const: view

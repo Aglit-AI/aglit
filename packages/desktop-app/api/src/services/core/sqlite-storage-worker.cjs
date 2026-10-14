@@ -94,8 +94,9 @@ function createStorageRequestQueue(
   };
 
   return message => {
-    const { read, scope } = classifyStorageRequest(message);
-    const previous = scopes.get(scope) || Promise.resolve();
+    const { read, scope, additionalScopes = [] } = classifyStorageRequest(message);
+    const requestScopes = [scope, ...additionalScopes];
+    const previous = Promise.all(requestScopes.map(key => scopes.get(key) || Promise.resolve()));
     const dependency = read ? previous : Promise.all([previous, mutations]);
     const result = dependency.then(() => retry(message));
     // Failure belongs to this caller. It must not poison later reads or mutations.
@@ -103,10 +104,10 @@ function createStorageRequestQueue(
       () => undefined,
       () => undefined
     );
-    scopes.set(scope, settled);
+    for (const key of requestScopes) scopes.set(key, settled);
     if (!read) mutations = settled;
     settled.then(() => {
-      if (scopes.get(scope) === settled) scopes.delete(scope);
+      for (const key of requestScopes) if (scopes.get(key) === settled) scopes.delete(key);
     });
     return result;
   };
@@ -731,6 +732,52 @@ function executeTaskRuntime(action, payload) {
   }
   if (action === 'follow-up.delete') {
     return database.prepare('DELETE FROM chat_follow_up_dispatch WHERE id = ?').run(payload.id).changes === 1;
+  }
+  if (action === 'task.accept-aide') {
+    if (!['tasks', 'managed-task-runtime'].includes(payload.namespace) ||
+        typeof payload.key !== 'string' || typeof payload.expectedValue !== 'string' ||
+        typeof payload.value !== 'string' || typeof payload.runId !== 'string' || !payload.runId ||
+        typeof payload.ownerId !== 'string' || !payload.ownerId ||
+        !Number.isFinite(payload.now) || payload.now <= 0) {
+      throw new Error('Invalid internal AIDE acceptance transaction');
+    }
+    return runTransaction(() => {
+      const run = database.prepare('SELECT * FROM task_runtime_runs WHERE id = ?').get(payload.runId);
+      const task = database.prepare(
+        'SELECT value FROM storage_entries WHERE namespace = ? AND key = ? AND deleted = 0'
+      ).get(payload.namespace, payload.key);
+      if (!run || run.state !== 'running' || run.owner_id !== payload.ownerId ||
+          Number(run.lease_expires_at) <= payload.now || run.lease_expires_at == null ||
+          !task || task.value !== payload.expectedValue) return false;
+      // The caller supplies raw records from the normal task store, not public/model inputs.
+      const expected = JSON.parse(payload.expectedValue);
+      const replacement = JSON.parse(payload.value);
+      if (!expected || !replacement || typeof expected !== 'object' || typeof replacement !== 'object' ||
+          (payload.namespace === 'tasks' && expected.id !== run.task_id) ||
+          payload.key !== `${payload.namespace === 'tasks' ? 'task:' : 'runtime:'}${run.task_id}` ||
+          (replacement.id !== undefined && replacement.id !== run.task_id)) {
+        throw new Error('AIDE acceptance task identity mismatch');
+      }
+      if (['paused', 'completed'].includes(expected.status)) return false;
+      const changed = database.prepare(
+        'UPDATE storage_entries SET value = ?, updated_at = ? WHERE namespace = ? AND key = ? AND deleted = 0 AND value = ?'
+      ).run(payload.value, payload.now, payload.namespace, payload.key, payload.expectedValue);
+      if (Number(changed.changes) !== 1) return false;
+      const finished = database.prepare(
+        `UPDATE task_runtime_runs SET state = 'succeeded', owner_id = NULL, lease_expires_at = NULL,
+          provider_pid = NULL, finished_at = ?, updated_at = ?
+          WHERE id = ? AND owner_id = ? AND state = 'running' AND lease_expires_at > ?`
+      ).run(payload.now, payload.now, payload.runId, payload.ownerId, payload.now);
+      // Impossible after the read in this write transaction; throw to roll back the task CAS.
+      if (Number(finished.changes) !== 1) throw new Error('AIDE acceptance lost its run owner');
+      database.prepare('DELETE FROM task_runtime_leases WHERE run_id = ?').run(payload.runId);
+      database.prepare(`INSERT INTO task_runtime_events(run_id, type, idempotency_key, payload, created_at)
+        VALUES (?, 'run.aide_accepted', ?, ?, ?) ON CONFLICT(idempotency_key) DO NOTHING`)
+        .run(payload.runId, `${payload.runId}:aide-accepted`, JSON.stringify({
+          taskId: run.task_id, runId: payload.runId, sessionId: run.session_id, ownerId: payload.ownerId,
+        }), payload.now);
+      return true;
+    })();
   }
   if (action === 'task.advance-next-run') {
     if (!['tasks', 'managed-task-runtime'].includes(payload.namespace)) {

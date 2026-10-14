@@ -1,6 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
+import { createHash } from 'node:crypto';
 
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -42,12 +43,14 @@ const DEFAULT_TEXT_VIEW_LINES = 400;
 const MAX_TEXT_VIEW_LINES = 2_000;
 const MAX_TEXT_VIEW_BYTES = 2 * 1024 * 1024;
 // Providers with a known built-in image viewer tool (view_image).
-// For these, prefer view_image over inlining base64 into tool results.
-const PROVIDERS_WITH_VIEW_IMAGE_TOOL = new Set(['codex']);
+// Codex also consumes normal MCP image blocks: return pixels for audited QA,
+// rather than only a path requiring a separate unbound native image-view event.
+const PROVIDERS_WITH_VIEW_IMAGE_TOOL = new Set<string>();
 // Providers that can consume MCP tool result image content (type: "image").
 // Exclude Gemini and Grok: both should prefer native read_file on the session-read link
 // rather than consuming large image blobs in tool results.
-const PROVIDERS_SUPPORTING_TOOL_RESULT_IMAGES = new Set(['claude', 'qwen']);
+const PROVIDERS_SUPPORTING_TOOL_RESULT_IMAGES = new Set(['codex', 'claude', 'qwen']);
+const MAX_INSPECTION_IMAGE_BYTES = 256 * 1024;
 const MODEL_MIME_HINTS = ['gltf', 'stl', 'fbx', 'obj', 'usdz'];
 
 function is3DModelMimeType(mimeType: string): boolean {
@@ -185,6 +188,40 @@ export class ViewFileTool {
       if (stats.isDirectory()) {
         throw new Error(`Cannot view directory: ${absolutePath}. Use ls or similar tools.`);
       }
+
+      const inspectionReceipt = (originalBytes: Buffer, deliveredBytes: Buffer,
+        contentType: string, delivery: 'inline-image' | 'text') => {
+        if (!context?.id || !sessionId) return undefined;
+        const after = fs.statSync(absolutePath);
+        if (after.size !== stats.size || after.mtimeMs !== stats.mtimeMs ||
+          after.ctimeMs !== stats.ctimeMs || after.ino !== stats.ino || after.dev !== stats.dev ||
+          originalBytes.length !== stats.size) throw new Error('File changed during inspection');
+        return {
+          version: 1 as const, toolExecutionId: context.id, sessionId,
+          originalFilePath: absolutePath,
+          originalSha256: createHash('sha256').update(originalBytes).digest('hex'),
+          deliveredSha256: createHash('sha256').update(deliveredBytes).digest('hex'),
+          contentType, delivery, inspectedAt: new Date().toISOString(),
+          originalBytes: originalBytes.length, deliveredBytes: deliveredBytes.length,
+        };
+      };
+      const readInspectionOriginal = () => {
+        // Hashing must obey the same size bound if another process grows the
+        // file after the original stat; never add an unbounded receipt reread.
+        if (stats.size > MAX_VIEW_FILE_BYTES) throw new Error('Inspection file exceeds byte bound');
+        const fd = fs.openSync(absolutePath, 'r');
+        try {
+          const buffer = Buffer.allocUnsafe(stats.size + 1);
+          let offset = 0;
+          while (offset < buffer.length) {
+            const count = fs.readSync(fd, buffer, offset, buffer.length - offset, offset);
+            if (!count) break;
+            offset += count;
+          }
+          if (offset !== stats.size) throw new Error('File changed during inspection');
+          return buffer.subarray(0, offset);
+        } finally { fs.closeSync(fd); }
+      };
 
       let sessionReadPath: string | undefined;
       let sessionReadLinkType: string | undefined;
@@ -329,9 +366,17 @@ export class ViewFileTool {
           _meta?: Record<string, unknown>;
         } | null = null;
 
+        let imageInspectionReceipt: ReturnType<typeof inspectionReceipt> = undefined;
         if (shouldInlineImageForAssistant) {
           try {
-            const prepared = await prepareImageAttachment(absolutePath);
+            if (stats.size > MAX_VIEW_FILE_BYTES) throw new Error('Image exceeds inspection byte bound');
+            const originalBytes = readInspectionOriginal();
+            const prepared = await prepareImageAttachment(originalBytes, { targetBytes: MAX_INSPECTION_IMAGE_BYTES });
+            const deliveredBytes = Buffer.from(prepared.base64, 'base64');
+            if (!prepared.mimeType.startsWith('image/') || !deliveredBytes.length ||
+              deliveredBytes.length > MAX_INSPECTION_IMAGE_BYTES)
+              throw new Error('Prepared image exceeds valid delivery bound');
+            imageInspectionReceipt = inspectionReceipt(originalBytes, deliveredBytes, prepared.mimeType, 'inline-image');
             inlineImageContent = {
               type: 'image',
               data: prepared.base64,
@@ -493,6 +538,7 @@ export class ViewFileTool {
             fileSize: stats.size,
             sessionReadPath,
             sessionReadLinkType,
+            ...(imageInspectionReceipt ? { inspectionReceipt: imageInspectionReceipt } : {}),
             assetEvent,
           },
         };
@@ -624,6 +670,11 @@ export class ViewFileTool {
 
       const formatHint = inferTextFormatFromPath(absolutePath);
 
+      // Only full bounded text reads can attest the complete original artifact.
+      // Partial pages still return normally, without a misleading full-file receipt.
+      const textInspectionReceipt = viewedEntireFile && stats.size <= MAX_TEXT_VIEW_BYTES
+        ? inspectionReceipt(readInspectionOriginal(), Buffer.from(finalDisplayContent, 'utf8'), 'text/plain', 'text')
+        : undefined;
       const result: CallToolResult = {
         content: [
           {
@@ -639,6 +690,7 @@ export class ViewFileTool {
           action: 'file_view',
           contentLength,
           continuation,
+          ...(textInspectionReceipt ? { inspectionReceipt: textInspectionReceipt } : {}),
           sessionReadPath,
           sessionReadLinkType,
           assetEvent: createTextAssetEventMetadata({

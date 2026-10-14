@@ -16,7 +16,7 @@ module.exports = function classifyStorageRequest(message) {
     (message.operation === 'email-routing' &&
       ['cursor', 'thread', 'reply', 'plans'].includes(message.action));
   const cursorWrite =
-    message.operation === 'task-runtime' && message.action === 'task.advance-next-run';
+    message.operation === 'task-runtime' && ['task.advance-next-run', 'task.accept-aide'].includes(message.action);
   const scope = cursorWrite
     ? JSON.stringify(['storage', message.payload?.namespace || ''])
     : JSON.stringify([
@@ -25,5 +25,6 @@ module.exports = function classifyStorageRequest(message) {
           : 'storage',
         message.namespace || '',
       ]);
-  return { read, scope };
+  return { read, scope, additionalScopes: message.operation === 'task-runtime' && message.action === 'task.accept-aide'
+    ? [JSON.stringify(['task-runtime', ''])] : [] };
 };

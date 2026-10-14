@@ -4415,6 +4415,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (!identityMatches) {
           throw new Error(`Durable task invocation identity is no longer current for run ${runId}`);
         }
+        const { AideControllerService } = await import('../task/aide-controller-service');
+        if (await new AideControllerService(storageManager).read(runId, taskId))
+          throw new Error('AIDE controller roots do not admit providers; execute the assigned leaf or resume the canonical task');
         sessionConfigTaskId = taskId;
         sessionConfigTaskRunId = runId;
         sessionConfigTaskRunOwnerId = ownerId;
