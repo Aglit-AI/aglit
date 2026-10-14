@@ -207,7 +207,7 @@ async function guardianMain(args) {
 async function runOwnedWorker(value) {
   context(value); admitCanonicalQueues(root); const budget = value.deadlineMs;
   need(Number.isSafeInteger(budget) && budget >= 1000 && budget <= 2700000);
-  const env = existingKeychainEnvironment(); let child, guardian, group, result, rejected = false, waiting = false, ready = false;
+  const env = existingKeychainEnvironment(); let child, guardian, completed, guardianDone, group, result, rejected = false, waiting = false, ready = false;
   let outputBytes = 0; const started = performance.now(); let escalation;
   const abort = () => {
     rejected = true;
@@ -218,9 +218,9 @@ async function runOwnedWorker(value) {
   try {
     child = spawn(process.execPath,[entry,'--input',value.input,'--build','--confirm-native-qualification-build','--worker'],
       { cwd: root, env, detached: true, stdio: ['ignore','pipe','pipe','ipc'] });
+    completed = childCompletion(child); child.on('error',abort);
     need(Number.isSafeInteger(child.pid) && child.pid > 1); group = { id: child.pid, retired: false };
     group.birth = processRecord(group.id); need(group.birth.parent === process.pid && group.birth.group === group.id);
-    const completed = childCompletion(child);
     const gate = () => { if (waiting && ready && !rejected && child.connected) child.send({kind:'aglit-qualification-worker-start-v1'}, error => { if (error) abort(); }); };
     child.on('message',message => {
       if (closedFrame(message,'aglit-qualification-worker-waiting-v1') && Object.keys(message).length === 1 && !waiting) { waiting = true; gate(); }
@@ -229,11 +229,10 @@ async function runOwnedWorker(value) {
       else abort();
     });
     for (const stream of [child.stdout,child.stderr]) stream.on('data',bytes => { outputBytes += bytes.length; bytes.fill(0); if (outputBytes > 1048576) abort(); });
-    child.on('error',abort);
     guardian = spawn(process.execPath,[__filename,'--guardian',String(process.pid),String(group.id),String(budget)],
       { cwd: root, env, detached: true, stdio: ['ignore','ignore','ignore','ipc'] });
-    need(Number.isSafeInteger(guardian.pid) && guardian.pid > 1); const guardianDone = childCompletion(guardian);
-    guardian.on('error',abort); guardian.on('message',message => {
+    guardianDone = childCompletion(guardian); guardian.on('error',abort);
+    need(Number.isSafeInteger(guardian.pid) && guardian.pid > 1); guardian.on('message',message => {
       if (closedFrame(message,'aglit-qualification-guardian-ready-v1') && Object.keys(message).length === 1 && !ready) { ready = true; gate(); } else abort();
     });
     guardian.on('close',() => { if (groupExists(group)) abort(); });
@@ -247,14 +246,23 @@ async function runOwnedWorker(value) {
     return result;
   } finally {
     clearTimeout(timer); clearTimeout(escalation); signals.forEach(signal => process.removeListener(signal,abort));
-    if (group && groupExists(group)) await settleGroup(group,true);
-    if (guardian && guardian.exitCode === null && guardian.signalCode === null) {
-      guardian.kill('SIGTERM'); const close = childCompletion(guardian);
-      const status = await Promise.race([close,delay(7000).then(() => undefined)]);
-      if (!status && guardian.exitCode === null && guardian.signalCode === null) { guardian.kill('SIGKILL'); await Promise.race([close,delay(2000)]); }
-      need(guardian.exitCode !== null || guardian.signalCode !== null);
+    const errors = [];
+    try { if (group && groupExists(group)) await settleGroup(group,true); }
+    catch (error) { errors.push(error); }
+    finally {
+      try {
+        if (guardian && guardianDone) {
+          if (guardian.exitCode === null && guardian.signalCode === null) guardian.kill('SIGTERM');
+          let status = await Promise.race([guardianDone,delay(7000).then(() => undefined)]);
+          if (!status) { guardian.kill('SIGKILL'); status = await Promise.race([guardianDone,delay(2000).then(() => undefined)]); }
+          // A signalCode alone is not settlement: require the captured close/error
+          // completion, and report cleanup failure if that completion never arrives.
+          need(status && (!status.failed || !guardian.pid));
+        }
+      } catch (error) { errors.push(error); }
+      finally { child?.stdout?.destroy(); child?.stderr?.destroy(); }
     }
-    child?.stdout?.destroy(); child?.stderr?.destroy();
+    if (errors.length) throw new AggregateError(errors,'Native qualification cleanup did not settle all owned processes');
   }
 }
 if (require.main === module) guardianMain(process.argv.slice(2)).catch(() => { if (process.connected) process.disconnect(); process.exitCode = 1; });
