@@ -70,6 +70,26 @@ type RpcMessage = {
   result?: any;
   error?: { code?: number; message: string };
 };
+const activeCustomerNativeConversations = new Map<string, CodexNativeConversation>();
+export interface ActiveCustomerNativeCatalog {
+  sessionId: string; invocationId: string; threadId: string; codexHome: string;
+  executableSha256: string; server: 'cua_repl'; available: boolean; tools: string[];
+}
+/** Native guest composition only; the caller must use its consolidated SDK session authority. */
+export async function inspectActiveCustomerCodexNativeRuntime(
+  sessionId: string, assertAuthorized: () => Promise<void>
+): Promise<ActiveCustomerNativeCatalog> {
+  if (process.env.AGLIT_LOCAL_GUEST !== '1' || !/^[A-Za-z0-9._-]{1,128}$/.test(sessionId))
+    throw new Error('Actual customer guest native session required');
+  await assertAuthorized();
+  const conversation = activeCustomerNativeConversations.get(sessionId);
+  if (!conversation) throw new Error('Start a Codex chat in this VM before validating native tools');
+  const result = await conversation.inspectNativeCatalog();
+  await assertAuthorized();
+  if (activeCustomerNativeConversations.get(sessionId) !== conversation)
+    throw new Error('Actual native invocation changed during inspection');
+  return result;
+}
 
 /** Codex's native conversation protocol owns user input, independently of tool execution. */
 export class CodexNativeConversation {
@@ -97,6 +117,7 @@ export class CodexNativeConversation {
   private pendingMcpGeneration: CodexPendingMcpGeneration | null = null;
   private readonly invocationId = randomUUID();
   private nativeChild: Awaited<ReturnType<typeof captureNativeMcpChildBinding>> = null;
+  private nativeChildIsLive?: () => boolean;
   private completedTurns = new Set<string>();
   private completingTurn = false;
   private pendingTurnCompletion = false;
@@ -105,6 +126,7 @@ export class CodexNativeConversation {
   constructor(
     private readonly options: {
       sessionId: string;
+      codexHome?: string;
       cwd?: string;
       guard?: CodexNativeGuard;
       input: CodexNativeInput;
@@ -169,6 +191,7 @@ export class CodexNativeConversation {
           : { experimentalRawEvents: true }
       );
       this.threadId = response.thread.id;
+      if (process.env.AGLIT_LOCAL_GUEST === '1') activeCustomerNativeConversations.set(this.options.sessionId, this);
       this.pendingMcpGeneration?.bindThread(this.threadId!);
       this.rolloutPath = response.thread.path ?? null;
       this.options.emit({ type: 'thread.started', thread_id: this.threadId });
@@ -710,12 +733,30 @@ export class CodexNativeConversation {
     const binding = await captureNativeMcpChildBinding(childPid, command);
     // The original ChildProcess object is stronger provenance than ps lstart.
     // Exit can precede close while inherited stdio stays open; never bind a reused PID.
-    if (originalChildIsLive()) this.nativeChild = binding;
+    if (originalChildIsLive()) { this.nativeChild = binding; this.nativeChildIsLive = originalChildIsLive; }
+  }
+
+  async inspectNativeCatalog(): Promise<ActiveCustomerNativeCatalog> {
+    if (this.stopped || !this.nativeChildIsLive?.() || !this.threadId || !this.nativeChild || !this.options.codexHome || !path.isAbsolute(this.options.codexHome))
+      throw new Error('Original live native Codex process is unavailable');
+    const threadId = this.threadId;
+    const status = await this.request('mcpServerStatus/list', { threadId, serverName: 'cua_repl' }, 8000);
+    if (this.stopped || !this.nativeChildIsLive?.() || this.threadId !== threadId) throw new Error('Original native process closed during inspection');
+    const servers = Array.isArray(status.data) ? status.data : [];
+    const server = servers.find((value: any) => value?.name === 'cua_repl');
+    const tools: string[] = server?.tools && typeof server.tools === 'object'
+      ? (Array.isArray(server.tools) ? server.tools.map((tool: any) => typeof tool === 'string' ? tool : tool?.name) : Object.keys(server.tools))
+        .filter((name: unknown): name is string => typeof name === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(name)) : [];
+    return { sessionId: this.options.sessionId, invocationId: this.invocationId, threadId,
+      codexHome: this.options.codexHome, executableSha256: this.nativeChild.executableSha256,
+      server: 'cua_repl', available: Boolean(server && !server.error && tools.includes('js')), tools };
   }
 
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
+    if (activeCustomerNativeConversations.get(this.options.sessionId) === this)
+      activeCustomerNativeConversations.delete(this.options.sessionId);
     this.historyAbort.abort();
     if (this.poll) clearInterval(this.poll);
     for (const request of this.pending.values()) {
@@ -824,6 +865,7 @@ export const spawnCodexNativeInvocation = (options: {
   };
   const conversation = new CodexNativeConversation({
     sessionId: options.sessionId,
+    codexHome: typeof nativeCommand.env.CODEX_HOME === 'string' ? nativeCommand.env.CODEX_HOME : undefined,
     cwd: options.cwd,
     guard: options.guard,
     input: options.input,

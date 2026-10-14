@@ -93,6 +93,97 @@ components:
         to widen the terminal profile.
 
   schemas:
+    CustomerGuestConfigurationRequest:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action: { type: string, enum: [authorize] }
+        - type: object
+          additionalProperties: false
+          required: [action, grantId, employeeName, systemPrompt, provider, model]
+          properties:
+            action: { type: string, enum: [configure] }
+            grantId: { type: string, format: uuid }
+            employeeName: { type: string, minLength: 1, maxLength: 100 }
+            systemPrompt: { type: string, maxLength: 16000 }
+            provider:
+              type: string
+              enum: [codex, grok, gemini, claude]
+              description: Account provider. Grok and Gemini use the guest Codex harness; Claude uses Claude Code.
+            model: { type: string, minLength: 1, maxLength: 128 }
+    CustomerGuestConfigurationResult:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [local_installation_id, grantId]
+          description: Native local-OS guest grant; it grants no backend account membership or remote access.
+          properties:
+            local_installation_id: { type: string, format: uuid }
+            grantId: { type: string, format: uuid }
+        - type: object
+          additionalProperties: false
+          required: [local_installation_id, agentId, configured]
+          description: Configuration owned by the enrolled local VM, independent of Aglit sign-in.
+          properties:
+            local_installation_id: { type: string, format: uuid }
+            agentId: { type: string, format: uuid }
+            configured: { type: boolean, enum: [true] }
+        - type: object
+          additionalProperties: false
+          required: [ownerId, ownerEmail, grantId]
+          properties:
+            ownerId: { type: string, minLength: 1 }
+            ownerEmail: { type: string, format: email }
+            grantId: { type: string, format: uuid }
+        - type: object
+          additionalProperties: false
+          required: [ownerId, agentId, configured]
+          properties:
+            ownerId: { type: string, minLength: 1 }
+            agentId: { type: string, format: uuid }
+            configured: { type: boolean, enum: [true] }
+    CustomerGuestSessionAuthorityRequest:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [sessionId]
+          properties:
+            sessionId: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._-]+$' }
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action: { type: string, enum: [start, status] }
+    CustomerGuestNativeReadinessResult:
+      description: Native-owned bounded challenge status. Validated is historical accepted setup proof, never an execution, browser, session or remote account grant.
+      type: object
+      additionalProperties: false
+      required: [state, reason]
+      properties:
+        state: { type: string, enum: [waiting-for-native-onboarding, validating, validated, revoked] }
+        sessionId: { type: string, minLength: 1 }
+        reason: { type: string, enum: [start-chat, browser-action-pending, browser-action-rejected, browser-frame-pending, verified, owner-or-invocation-changed, expired, choose-one-chat] }
+        local_installation_id: { type: string, format: uuid }
+        validatedAt: { type: integer, minimum: 0 }
+        imageAssetUri: { type: string, minLength: 1 }
+    CustomerGuestSessionAuthorityResult:
+      description: Private SDK session authority. Native local installation scope grants no backend account or remote access.
+      oneOf:
+        - $ref: '#/components/schemas/CustomerGuestNativeReadinessResult'
+        - type: object
+          additionalProperties: false
+          required: [ownerId, sessionId]
+          properties:
+            ownerId: { type: string, minLength: 1 }
+            sessionId: { type: string, minLength: 1 }
+        - type: object
+          additionalProperties: false
+          required: [local_installation_id, sessionId]
+          properties:
+            local_installation_id: { type: string, format: uuid }
+            sessionId: { type: string, minLength: 1 }
     ApprovalOversightContext:
       type: object
       description: Authorized original request ownership. IDs and links are routing context, never authorization.
@@ -343,7 +434,7 @@ components:
           format: uuid
         provider:
           type: string
-          enum: [codex, grok]
+          enum: [codex, grok, gemini, claude]
         models:
           type: array
           items:
@@ -375,7 +466,7 @@ components:
       properties:
         provider:
           type: string
-          enum: [codex, grok]
+          enum: [codex, grok, gemini, claude]
         loginSessionId:
           type: string
           format: uuid
@@ -1471,6 +1562,73 @@ components:
 # =============================================================================
 
 paths:
+  /customer-guest/configuration:
+    post:
+      operationId: configureCustomerGuest
+      tags: [Auth]
+      summary: Apply native owner-selected configuration to one fresh guest agent
+      description:
+        Private loopback SDK-authorized local guest only. Resolves the actual unique live
+        persisted OAuth owner and issues a one-use one-minute configuration grant. The native
+        host independently verifies owner identity before using the grant. Configuration
+        revalidates that exact OAuth session before and after writes. Only the fixed native
+        owner-bound agent receipt can be created or updated; no claimed owner, agent ID, tools,
+        task creation, provider credential or publishing input is accepted.
+      security:
+        - localSdk: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerGuestConfigurationRequest' }
+      responses:
+        '200':
+          description: Native owner grant or configured private guest agent
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerGuestConfigurationResult' }
+        '400': { description: Unknown or invalid input }
+        '401': { description: Missing SDK authorization or persisted guest login }
+        '403': { description: Foreign owner, expired grant or nonlocal caller }
+        '409': { description: Configuration pending }
+        '503': { description: Guest configuration unavailable }
+  /customer-guest/session-authority:
+    post:
+      operationId: authorizeCustomerGuestSession
+      tags: [Auth]
+      summary: Verify live customer guest OAuth ownership of a canonical active session
+      description:
+        Mounted only in an enrolled local guest. Requires private localhost SDK authorization
+        and actual loopback transport. Re-resolves the unique persisted live OAuth owner and
+        canonical conversation/task requester; held, terminal and foreign sessions are denied.
+        IDs locate records and never grant access. Returns no token or credential. The native
+        host compares the resulting owner with its independently authenticated enrollment owner.
+        Optional start/status actions accept no session or agent input and resolve the configured
+        owner-bound agent's unique actual live conversation before queuing a fixed disposable
+        browser challenge into the existing live conversation without resuming an inactive session.
+        Readiness requires original native target URL plus accepted nonblank frame evidence from
+        that exact invocation. Caller proof, target URLs, credentials and role claims are rejected.
+        Validated evidence remains readable after normal CLI completion for the same owner and
+        exact configured receipt for at most fifteen minutes. Stop, cancellation, replacement CLI,
+        owner/configuration change or generation change revokes it. Execution still requires the
+        original native approval/session guards; validated status grants no action capability.
+      security:
+        - localSdk: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerGuestSessionAuthorityRequest' }
+      responses:
+        '200':
+          description: Verified live guest owner and canonical session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerGuestSessionAuthorityResult' }
+        '400': { description: Unknown or invalid input }
+        '401': { description: Missing private SDK credential or live OAuth owner }
+        '403': { description: Foreign, held, terminal or nonlocal guest session }
+        '503': { description: Guest session authority unavailable }
   /oauth/google/workspace-token:
     $ref: 'api.openapi.yaml#/paths/~1oauth~1google~1workspace-token'
 

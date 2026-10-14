@@ -1,5 +1,7 @@
 import { isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-policy';
 import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './listener-ports';
+import { customerVmHostHttpBoundary, isCustomerVmOnlyHost } from '../api/src/middleware/customer-vm-host-boundary';
+import { readCustomerGuestModelEnvironment } from './customer-guest-model-config';
 import { protectConsoleOutput } from '../shared/console-output';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
 import { registerDesktopWebAuthnIpc } from './desktop-webauthn-ipc';
@@ -8,6 +10,8 @@ import {
   assertFreshCustomerProfileEnvironment,
   configureCustomerHostProfile,
   isCustomerHostPackage,
+  isPrivateCustomerProfile,
+  prepareWindowsCustomerHostProfile,
 } from './customer-host-package';
 import {
   LocalMacGuestController,
@@ -549,8 +553,20 @@ let startupProfilePrepared = false;
 
 function prepareStartupProfile(): void {
   if (startupProfilePrepared) return;
-  startupProfilePrepared = true;
+  if (isCustomerHostPackage({
+    packaged: Boolean(process.versions.electron) && !process.defaultApp,
+    platform: process.platform,
+    resourcesPath: process.resourcesPath,
+  })) {
+    // Recursive creation of logs would otherwise create the profile as 0755,
+    // before configureCustomerHostProfile can establish its private directory.
+    const profile = path.dirname(path.dirname(STARTUP_PROFILE_PATH));
+    if (process.platform === 'win32') prepareWindowsCustomerHostProfile(profile);
+    else fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
+    if (!isPrivateCustomerProfile(profile)) return;
+  }
   fs.mkdirSync(path.dirname(STARTUP_PROFILE_PATH), { recursive: true });
+  startupProfilePrepared = true;
   try {
     const stats = fs.statSync(STARTUP_PROFILE_PATH);
     if (stats.size < STARTUP_PROFILE_MAX_BYTES) return;
@@ -1828,7 +1844,9 @@ try {
   if (process.platform === 'darwin') {
     const isDevMode = isDevModeEarly();
     const logOrgDir = isDevMode ? '@aglit-ai-dev' : '@aglit-ai';
-    const logDir = path.join(os.homedir(), 'Library', 'Logs', logOrgDir, 'desktop-app');
+    const logDir = isCustomerVmOnlyHost()
+      ? path.join(app.getPath('userData'), 'logs')
+      : path.join(os.homedir(), 'Library', 'Logs', logOrgDir, 'desktop-app');
     try {
       fs.mkdirSync(logDir, { recursive: true });
       log.transports.file.resolvePath = () => path.join(logDir, 'main.log');
@@ -3568,6 +3586,10 @@ const applyManagedRuntimeEnvFromSystemSettings = (): void => {
 };
 
 applyManagedRuntimeEnvFromSystemSettings();
+if (process.env.AGLIT_LOCAL_GUEST === '1' && process.platform === 'darwin') {
+  const customerModelEnvironment = readCustomerGuestModelEnvironment(getUserDataPathEarly());
+  if (customerModelEnvironment) Object.assign(process.env, customerModelEnvironment);
+}
 
 const hasProcessFlag = (flag: string): boolean => process.argv.includes(flag);
 
@@ -6001,12 +6023,21 @@ const requestStartupMacOSPermissions = async (): Promise<void> => {
  * These are mode-agnostic and should be registered for all app modes.
  */
 let localGuestWindow: any = null;
+let customerGuestAuthority: import('./customer-mac-guest-provisioning').CustomerGuestAuthority | undefined;
+let customerTartResolver: (() => Promise<string>) | undefined;
+let openCustomerGuest: ((options: LocalMacGuestOptions) => Promise<unknown>) | undefined;
 const localMacGuest = new LocalMacGuestController(status => {
   BrowserWindow.getAllWindows().forEach((window: any) => {
     if (window !== localGuestWindow && !window.isDestroyed()) {
       window.webContents.send('vm-execution:status-changed', status);
     }
   });
+}, { resolve: async options => {
+  if (!customerGuestAuthority) throw new Error('Complete native customer VM enrollment first');
+  return customerGuestAuthority.resolve(options);
+} }, async () => {
+  if (!customerTartResolver) throw new Error('Verified native Tart installation required');
+  return customerTartResolver();
 });
 
 const registerAppLevelIpcHandlers = () => {
@@ -6056,7 +6087,11 @@ const registerAppLevelIpcHandlers = () => {
     }
     if (request.mode !== 'remote') throw new Error('Invalid guest mode');
     if (request.vmId !== undefined) throw new Error('Use guest settings for the VM name');
-    const { status, url, token } = await localMacGuest.start(request.guest as LocalMacGuestOptions);
+    if (!openCustomerGuest) throw new Error('Customer guest window unavailable');
+    return openCustomerGuest(request.guest as LocalMacGuestOptions);
+  });
+  openCustomerGuest = async options => {
+    const { status, url, token } = await localMacGuest.start(options);
     const guestOrigin = new URL(url).origin;
     const window = new BrowserWindow({
       title: 'Aglit AI — Local Guest',
@@ -6110,7 +6145,7 @@ const registerAppLevelIpcHandlers = () => {
       await localMacGuest.stop();
       throw error;
     }
-  });
+  };
   // Version handler
   ipcMain.removeHandler('app:get-version');
   ipcMain.handle('app:get-version', () => {
@@ -7727,6 +7762,29 @@ async function initializeServices() {
       container.registerInstance('FileStorageManager', storageManager);
       console.log('✅ StorageManager, StorageInterface, and FileStorageManager registered');
 
+      if (process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1') {
+        const { startCustomerWindowsGuestModels } = await import('./customer-windows-guest-models');
+        const { readCustomerFleetPublicKeys } = await import('./customer-fleet-public-keys');
+        const { resolveCodexNativeCommand } = await import('../api/src/services/provider/codex-native-command');
+        const nodePath = path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node.exe');
+        const command = resolveCodexNativeCommand(nodePath,
+          [path.join(process.resourcesPath, 'app.asar', 'node_modules', '@openai', 'codex', 'bin', 'codex.js')], process.env);
+        if (command.command === nodePath || command.args.length) throw new Error('Reviewed native Windows Codex executable unavailable');
+        const models = await startCustomerWindowsGuestModels({ profile: app.getPath('userData'), storage: require('electron').safeStorage,
+          fleetPublicKeys: readCustomerFleetPublicKeys(), codexCliPath: command.command, nodePath,
+          geminiWorkerPath: path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'electron', 'customer-gemini-worker.js') });
+        if (models) {
+          Object.assign(process.env, models.environment);
+          const { registerCustomerWindowsNativeBrowserResolver } = await import('../api/src/services/core/browser/customer-native-browser-client');
+          let unregister: () => void;
+          try {
+            unregister = registerCustomerWindowsNativeBrowserResolver({
+              assertGuestSession: models.assertBrowserGuestSession, resolveBrowserClient: models.resolveBrowserClient });
+          } catch (error) { await models.close(); throw error; }
+          app.once('will-quit', () => { unregister(); void models.close(); });
+        }
+      }
+
       registerSessionAssetProtocol(storageManager);
 
       // Initialize and register SessionManager (depends on StorageManager)
@@ -8092,9 +8150,10 @@ async function initializeServices() {
       const helmet = require('helmet');
 
       expressApp = express();
+      expressApp.use(customerVmHostHttpBoundary);
 
       // Debug flag for verbose logging (set DEBUG_LOGS=true to enable full request/response logging)
-      const DEBUG_LOGS = process.env.DEBUG_LOGS === 'true';
+      const DEBUG_LOGS = process.env.DEBUG_LOGS === 'true' && !isCustomerVmOnlyHost();
 
       // Add comprehensive request/response logging middleware FIRST
       if (DEBUG_LOGS) {
@@ -8356,7 +8415,49 @@ async function initializeServices() {
       if (customerHostSession) {
         container.registerInstance('CustomerHostSessionService', customerHostSession.service);
       }
+      const customerGuestSessionRouter = process.env.AGLIT_LOCAL_GUEST === '1'
+        ? (await import('../api/src/routers/customer-guest-session-router')).createCustomerGuestSessionRouter({
+            storage: storageManager, chats: sessionService, tasks: container.resolve(TaskService),
+          }) : undefined;
       if (customerAccounts) app.once('before-quit', customerAccounts.dispose);
+      const customerGuestConfigurationRouter = process.env.AGLIT_LOCAL_GUEST === '1'
+        ? (await import('../api/src/routers/customer-guest-configuration-router')).createCustomerGuestConfigurationRouter(
+            new (await import('../api/src/services/user/customer-guest-configuration-service')).CustomerGuestConfigurationService(
+              storageManager, agentManagementService)) : undefined;
+      const customerSetup = customerAccounts && customerRuntime
+        ? (await import('./customer-setup-main')).mountCustomerSetup({
+            storage: storageManager,
+            accounts: customerAccounts,
+            window: () => mainWindow,
+            origin: `http://localhost:${parseInt(process.env.SERVER_PORT || '49117', 10)}`,
+            status: () => localMacGuest.getStatus(),
+            startGuest: async options => {
+              if (!openCustomerGuest) throw new Error('Customer guest window unavailable');
+              return openCustomerGuest(options);
+            },
+            stopGuest: async () => {
+              const status = await localMacGuest.stop();
+              const window = localGuestWindow; localGuestWindow = null; window?.close();
+              return status;
+            },
+            focusGuestWindow: async (): Promise<boolean> => {
+              if (!customerSetup || !('custody' in customerSetup)) return false;
+              const enrolled = await customerSetup.custody.current();
+              const status = localMacGuest.getStatus();
+              const window = localGuestWindow;
+              if (enrolled.state !== 'enrolled' || !enrolled.vmId || status.vmId !== enrolled.vmId ||
+                  status.state === 'stopped' || !window || window.isDestroyed() ||
+                  window.webContents.isDestroyed()) return false;
+              window.show();
+              window.focus();
+              return true;
+            },
+          })
+        : undefined;
+      if (customerSetup && 'authority' in customerSetup) {
+        customerGuestAuthority = customerSetup.authority;
+        customerTartResolver = () => customerSetup.custody.tartExecutable();
+      }
 
       // Create user settings router
       console.log('🔧 Creating user settings router...');
@@ -8530,6 +8631,7 @@ async function initializeServices() {
       // Electron invokes before-quit listeners in registration order, so doing this work there
       // stopped the scheduler before the later generation guard could reject an incidental quit.
       app?.on?.('will-quit', async () => {
+        customerSetup?.dispose();
         disposeDesktopWebAuthn?.();
         disposeDesktopWebAuthn = null;
         if (customerHostSession) await customerHostSession.dispose();
@@ -8891,6 +8993,10 @@ async function initializeServices() {
       validateAndMountRouter('/agents', agentRouter, 'Agents');
       validateAndMountRouter('/api/agents', agentRouter, 'Agents (API compatibility)');
       validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
+      if (customerGuestSessionRouter)
+        validateAndMountRouter('/', customerGuestSessionRouter, 'Customer Guest Session Authority');
+      if (customerGuestConfigurationRouter)
+        validateAndMountRouter('/', customerGuestConfigurationRouter, 'Customer Guest Configuration');
       if (customerAccounts) {
         validateAndMountRouter('/local-model-accounts', customerAccounts.router, 'Protected Local Model Accounts');
       }
@@ -9271,7 +9377,14 @@ async function initializeServices() {
         const indexPath = path.join(distDir, 'index.html');
         if (fs.existsSync(indexPath)) {
           console.log(`📄 [SPA] Serving index.html for client route: ${req.path}`);
-          res.sendFile(indexPath);
+          if (isCustomerVmOnlyHost()) {
+            // Vite's relative asset URLs need an origin root for nested setup/auth
+            // pages; /setup/assets is intentionally outside the host allowlist.
+            const html = fs.readFileSync(indexPath, 'utf8');
+            res.type('html').send(html.replace(/<head(?:\s[^>]*)?>/i, '$&<base href="/">'));
+          } else {
+            res.sendFile(indexPath);
+          }
         } else {
           next();
         }
@@ -10612,7 +10725,7 @@ function getWindowsIconPath(): string | undefined {
 
 async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: string }) {
   const mode = options?.mode ?? 'local';
-  const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, 'preload.js');
+  const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, isCustomerVmOnlyHost() ? 'customer-setup-preload.js' : 'preload.js');
   const windowTitle = isDev ? 'Aglit AI (Dev)' : 'Aglit AI';
   const disableBackgroundThrottling =
     parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false) ||
@@ -10901,7 +11014,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   Menu.setApplicationMenu(menu);
 
   // Register global shortcut to open root agent chat (Cmd+Shift+L on macOS, Ctrl+Shift+L on Windows/Linux)
-  if (globalShortcut) {
+  if (globalShortcut && !isCustomerVmOnlyHost()) {
     const shortcutKey = process.platform === 'darwin' ? 'Command+Shift+L' : 'Control+Shift+L';
     const registered = globalShortcut.register(shortcutKey, async () => {
       if (isMacDemoModeHidden()) {
@@ -10940,10 +11053,12 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   }
 
   // Initialize Avatar Overlay mode handlers before the renderer loads (so invoke calls don't race)
-  setupSessionOverlayHandlers(mainWindow);
-  setupScreenOverlayHandlers();
-  setupInteractiveLearningHandlers();
-  setupProactiveLearningHandlers();
+  if (!isCustomerVmOnlyHost()) {
+    setupSessionOverlayHandlers(mainWindow);
+    setupScreenOverlayHandlers();
+    setupInteractiveLearningHandlers();
+    setupProactiveLearningHandlers();
+  }
   if (powerMonitor && !systemSuspendListenerRegistered) {
     systemSuspendListenerRegistered = true;
     powerMonitor.on('suspend', () => {
@@ -11188,7 +11303,10 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     const productionAppURL = `http://localhost:${serverPort}`;
     const productionURL = managedHostOnlyWindow
       ? buildRemoteDesktopHostUrl(productionAppURL)
-      : productionAppURL;
+      : isCustomerHostPackage({ packaged: app.isPackaged, platform: process.platform,
+          resourcesPath: process.resourcesPath })
+        ? `${productionAppURL}/setup/local-employee`
+        : productionAppURL;
     if (managedHostOnlyWindow) {
       managedDesktopHostWindow = mainWindow;
       managedDesktopHostDocumentUrl = new URL(productionURL).href;
@@ -11238,7 +11356,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   // Configure external link handling - open all links in native browser
   mainWindow.webContents.setWindowOpenHandler(({ url }: { url: string }) => {
-    console.log('🔗 Intercepting window.open for URL:', url);
+    if (isCustomerVmOnlyHost() && !isCustomerAuthenticationUrl(url)) return { action: 'deny' };
+    if (!isCustomerVmOnlyHost()) console.log('🔗 Intercepting window.open for URL:', url);
     // Open in native browser
     const { shell } = require('electron');
     shell.openExternal(url);
@@ -11248,8 +11367,9 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   // Handle new window navigation - redirect to native browser
   mainWindow.webContents.on('new-window', (event: any, navigationUrl: string) => {
-    console.log('🔗 Intercepting new-window for URL:', navigationUrl);
+    if (!isCustomerVmOnlyHost()) console.log('🔗 Intercepting new-window for URL:', navigationUrl);
     event.preventDefault();
+    if (isCustomerVmOnlyHost() && !isCustomerAuthenticationUrl(navigationUrl)) return;
     const { shell } = require('electron');
     shell.openExternal(navigationUrl);
   });
@@ -11262,13 +11382,14 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
     // Allow navigation within the same origin (our app)
     if (parsedUrl.origin === currentParsedUrl.origin) {
-      console.log('🔗 Allowing same-origin navigation:', navigationUrl);
+      if (!isCustomerVmOnlyHost()) console.log('🔗 Allowing same-origin navigation:', navigationUrl);
       return;
     }
 
     // Redirect external links to native browser
-    console.log('🔗 Redirecting external navigation to native browser:', navigationUrl);
+    if (!isCustomerVmOnlyHost()) console.log('🔗 Redirecting external navigation to native browser:', navigationUrl);
     event.preventDefault();
+    if (isCustomerVmOnlyHost() && !isCustomerAuthenticationUrl(navigationUrl)) return;
     const { shell } = require('electron');
     shell.openExternal(navigationUrl);
   });
@@ -11348,7 +11469,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     console.log('✅ Auto-updater enabled for main window');
   }
 
-  if (mode !== 'remote' && !managedHostOnlyWindow) {
+  if (mode !== 'remote' && !managedHostOnlyWindow && !isCustomerVmOnlyHost()) {
     try {
       const loadedOrigin = new URL(mainWindow.webContents.getURL()).origin;
       await ensureRemoteDesktopHostWindow(loadedOrigin);
@@ -12848,6 +12969,16 @@ function setupSystemAuthHandlers() {
  * Setup IPC handlers for opening external URLs.
  * These handlers don't depend on the API server and should be registered early.
  */
+function isCustomerAuthenticationUrl(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password &&
+      ['accounts.google.com', 'appleid.apple.com', 'www.facebook.com', 'facebook.com',
+        'twitter.com', 'api.twitter.com', 'x.com', 'login.microsoftonline.com'].includes(url.hostname);
+  } catch { return false; }
+}
+
 function setupExternalUrlHandlers() {
   console.log('🌐 Setting up external URL IPC handlers...');
   try {
@@ -12856,14 +12987,18 @@ function setupExternalUrlHandlers() {
     // Ignore if handler was not registered
   }
 
-  ipcMain.handle('openExternal', async (_event: any, url: any) => {
+  ipcMain.handle('openExternal', async (event: any, url: any) => {
+    if (isCustomerVmOnlyHost() && (!mainWindow || event.sender !== mainWindow.webContents ||
+        event.senderFrame !== mainWindow.webContents.mainFrame || !isCustomerAuthenticationUrl(url)))
+      return { success: false, error: 'Authentication navigation unavailable' };
     try {
-      console.log('📖 Main process: openExternal called with URL:', url);
+      if (!isCustomerVmOnlyHost()) console.log('📖 Main process: openExternal called with URL:', url);
       const { shell } = require('electron');
       await shell.openExternal(url);
       console.log('📖 Main process: Successfully opened URL in external browser');
       return { success: true, message: 'URL opened in external browser' };
     } catch (error) {
+      if (isCustomerVmOnlyHost()) return { success: false, error: 'Authentication navigation unavailable' };
       console.error('📖 Main process: Failed to open external URL:', error);
       return {
         success: false,

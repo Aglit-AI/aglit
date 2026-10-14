@@ -43,11 +43,7 @@ function command(program, args, timeout = 120000) {
     maxBuffer: 1024 * 1024,
   });
   if (result.error || result.status !== 0)
-    throw new Error(
-      program +
-        " failed: " +
-        (result.error?.message || result.stderr || result.stdout),
-    );
+    throw new Error(program + " failed (command-rejected)");
   return result.stdout.trim();
 }
 
@@ -55,6 +51,15 @@ async function digest(file, algorithm) {
   const hash = crypto.createHash(algorithm);
   for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
   return hash.digest(algorithm === "sha512" ? "base64" : "hex");
+}
+
+function validateNotaryOptions(options) {
+  if (Object.hasOwn(options, "notary-environment"))
+    throw new Error("Password-based notarization is unsupported; use --notary-profile");
+  if (!options["verify-only"] &&
+      (typeof options["notary-profile"] !== "string" ||
+       !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(options["notary-profile"])))
+    throw new Error("A valid --notary-profile is required");
 }
 
 async function packageCustomerMac(options) {
@@ -70,10 +75,7 @@ async function packageCustomerMac(options) {
   ];
   if (Object.keys(options).some((name) => !allowed.includes(name)))
     throw new Error("Unknown packaging option");
-  if (options["notary-environment"] !== undefined && options["notary-environment"] !== true)
-    throw new Error("--notary-environment must be a switch");
-  if (options["notary-profile"] && options["notary-environment"])
-    throw new Error("Choose one notarization credential source");
+  validateNotaryOptions(options);
   if (process.platform !== "darwin" || process.arch !== "arm64")
     throw new Error("Mac Apple silicon packaging required");
   for (const name of ["app", "version", "source"])
@@ -107,6 +109,14 @@ async function packageCustomerMac(options) {
     entry.version !== options.version
   )
     throw new Error("Frozen source/version do not match the customer app");
+  const { admitCustomerMacFactoryBundle, hasHardenedCodeDirectory,
+    customerMacPublisherRequirement } = require('./customer-mac-factory-bundle.cjs');
+  const factoryParsers = require(path.join(repoRoot,
+    'packages/desktop-app/dist-electron/desktop-app/electron/customer-mac-factory-package-admission.js'));
+  const factoryBundle = admitCustomerMacFactoryBundle(
+    process.env.AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST, entry.sourceCommit, factoryParsers,
+  );
+  factoryBundle.verifyCopied(path.join(app,'Contents/Resources'));
   const plist = path.join(app, "Contents/Info.plist");
   const bundleId = command("/usr/libexec/PlistBuddy", [
     "-c",
@@ -120,7 +130,8 @@ async function packageCustomerMac(options) {
   ]);
   if (bundleId !== "ai.aglit.desktop" || version !== entry.version)
     throw new Error("Customer bundle identity/version required");
-  command("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
+  command("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--all-architectures",
+    "-R", customerMacPublisherRequirement, app]);
   // codesign emits display metadata on stderr; inspect it separately without exposing keys.
   const display = spawnSync("codesign", ["--display", "--verbose=4", app], {
     encoding: "utf8",
@@ -129,7 +140,7 @@ async function packageCustomerMac(options) {
   if (
     display.status !== 0 ||
     !/Authority=Developer ID Application:/.test(display.stderr) ||
-    !/flags=.*runtime/.test(display.stderr)
+    !hasHardenedCodeDirectory(display.stderr)
   )
     throw new Error("Developer ID and hardened runtime required");
   command("spctl", ["--assess", "--type", "execute", "--verbose=2", app]);
@@ -144,19 +155,7 @@ async function packageCustomerMac(options) {
   for (const name of ["output", "identity"])
     if (typeof options[name] !== "string" || !options[name])
       throw new Error("Required option: --" + name);
-  let notaryCredentials;
-  if (options["notary-environment"]) {
-    // Reuse the signer's existing environment, without creating a keychain
-    // credential profile or copying credentials into a release checkout.
-    for (const name of ["APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID"])
-      if (!process.env[name]?.trim()) throw new Error("Missing notarization setting: " + name);
-    notaryCredentials = ["--apple-id", process.env.APPLE_ID, "--password",
-      process.env.APPLE_APP_SPECIFIC_PASSWORD, "--team-id", process.env.APPLE_TEAM_ID];
-  } else {
-    if (typeof options["notary-profile"] !== "string" || !options["notary-profile"])
-      throw new Error("Required option: --notary-profile or --notary-environment");
-    notaryCredentials = ["--keychain-profile", options["notary-profile"]];
-  }
+  const notaryCredentials = ["--keychain-profile", options["notary-profile"]];
   if (!options.identity.startsWith("Developer ID Application:"))
     throw new Error("Developer ID signing identity required");
   const output = path.resolve(options.output);
@@ -300,6 +299,7 @@ function parseOptions(argv) {
       options[name] = value;
     }
   }
+  validateNotaryOptions(options);
   return options;
 }
 if (require.main === module) {

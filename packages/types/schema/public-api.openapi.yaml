@@ -29,6 +29,10 @@ x-aglit-public-api-client:
     - /api/subscriptions/
     - /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/
   includeExact:
+    - /api/downloads/customer/mac
+    - /api/downloads/customer/mac/versions/{version}/assets/{assetName}
+    - /api/downloads/customer/windows
+    - /api/downloads/customer/windows/versions/{version}/assets/{assetName}
     - /api/demo-requests
     - /api/devices/heartbeat
   exclude:
@@ -46,6 +50,94 @@ x-aglit-public-api-client:
     - /api/users/auth/email/request-code
     - /api/users/auth/email/verify-code
 paths:
+  /api/downloads/customer/mac:
+    get:
+      operationId: get_api_downloads_customer_mac
+      summary: Public signed customer Mac installer
+      description: Public publisher-owned installer metadata only. Never exposes user, device, fleet, repository, or storage metadata.
+      security: []
+      responses:
+        '200':
+          description: Admitted customer installer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicCustomerDownload'
+        '404':
+          description: No admitted customer installer
+  /api/downloads/customer/mac/versions/{version}/assets/{assetName}:
+    get:
+      operationId: get_api_downloads_customer_mac_versions_version_assets_assetName
+      summary: Public immutable customer installer asset
+      description: Only the currently admitted customer manifest and matching signed DMG are downloadable. Unknown queries and arbitrary artifact names are rejected.
+      security: []
+      parameters:
+        - name: version
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+        - name: assetName
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^(customer-installer\.json|Aglit\.Customer-[0-9]+\.[0-9]+\.[0-9]+-mac-arm64\.dmg)$'
+      responses:
+        '200':
+          description: Admitted immutable asset bytes
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Asset unavailable or not admitted
+  /api/downloads/customer/windows:
+    get:
+      operationId: get_api_downloads_customer_windows
+      summary: Public customer Windows installer
+      description: Public publisher-owned installer metadata only. Never exposes user, device, fleet, repository, or storage metadata. Windows installers are currently unsigned.
+      security: []
+      responses:
+        '200':
+          description: Admitted customer installer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicCustomerWindowsDownload'
+        '404':
+          description: No admitted customer installer
+  /api/downloads/customer/windows/versions/{version}/assets/{assetName}:
+    get:
+      operationId: get_api_downloads_customer_windows_versions_version_assets_assetName
+      summary: Public immutable customer Windows installer asset
+      description: Only the currently admitted customer manifest and matching Windows EXE are downloadable. Unknown queries and arbitrary artifact names are rejected.
+      security: []
+      parameters:
+        - name: version
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+        - name: assetName
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^(customer-installer-windows\.json|Aglit\.Customer-[0-9]+\.[0-9]+\.[0-9]+-windows-x64\.exe)$'
+      responses:
+        '200':
+          description: Admitted immutable asset bytes
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Asset unavailable or not admitted
   /pipeline:
     get:
       operationId: pipeline_console
@@ -3490,6 +3582,66 @@ components:
         type: string
         minLength: 1
   schemas:
+    PublicCustomerDownload:
+      type: object
+      additionalProperties: false
+      required: [success, platform, tagName, assets]
+      properties:
+        success:
+          type: boolean
+          const: true
+        platform:
+          type: string
+          const: mac
+        tagName:
+          type: string
+          pattern: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+        assets:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, size, contentType]
+            properties:
+              name:
+                type: string
+              size:
+                type: integer
+                minimum: 1
+              contentType:
+                type: string
+    PublicCustomerWindowsDownload:
+      type: object
+      additionalProperties: false
+      required: [success, platform, tagName, assets]
+      properties:
+        success:
+          type: boolean
+          const: true
+        platform:
+          type: string
+          const: win
+        tagName:
+          type: string
+          pattern: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+        assets:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, size, contentType]
+            properties:
+              name:
+                type: string
+              size:
+                type: integer
+                minimum: 1
+              contentType:
+                type: string
     PipelineWorkflowStep:
       oneOf:
         - type: object

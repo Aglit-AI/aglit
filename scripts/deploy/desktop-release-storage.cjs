@@ -6,6 +6,30 @@ const { resolveCloudflareDeployToken } = require('./cloudflare-deploy-auth.cjs')
 const ACCOUNT = '8ccd8a0c0c37fbe50594937c55680004';
 const BUCKET = 'aglit-package-artifacts';
 
+function customerR2Transport(chunkSize) {
+  let token;
+  return async (method, key, body, contentType, existenceOnly = false) => {
+    token ||= resolveCloudflareDeployToken();
+    const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/r2/buckets/${BUCKET}/objects/${key.split('/').map(encodeURIComponent).join('/')}`, {
+      method, headers: { Authorization: `Bearer ${token}`, ...(contentType ? { 'Content-Type': contentType } : {}) }, ...(body ? { body } : {}), signal: AbortSignal.timeout(120000),
+    });
+    if (method === 'GET' && response.status === 404) return null;
+    if (!response.ok) throw new Error(`Customer R2 ${method} failed (${response.status})`);
+    if (method === 'GET') {
+      if (existenceOnly) { await response.body?.cancel(); return Buffer.alloc(0); }
+      const chunks = []; let total = 0;
+      for await (const chunk of response.body) {
+        total += chunk.length;
+        if (total > chunkSize + 1024 * 1024) throw new Error('Customer R2 readback exceeds bounded size');
+        chunks.push(Buffer.from(chunk));
+      }
+      return Buffer.concat(chunks);
+    }
+    const result = await response.json();
+    if (result.success !== true) throw new Error('Customer R2 upload rejected');
+  };
+}
+
 function resolveDesktopReleaseStorage(env = process.env) {
   const value = (env.AGLIT_DESKTOP_RELEASE_STORAGE || 'github').trim().toLowerCase();
   if (!['github', 'r2'].includes(value)) throw new Error('AGLIT_DESKTOP_RELEASE_STORAGE must be github or r2');
@@ -102,27 +126,7 @@ async function stageR2CustomerRelease({ releaseDir, sourceCommit, version, putOb
   }
   const updater = fs.readFileSync(path.join(releaseDir, 'latest-mac.yml'), 'utf8');
   if (!updater.includes(`version: ${manifest.version}\n`) || !updater.includes(`${stem}.zip`)) throw new Error('Customer updater manifest mismatch');
-  let token;
-  const remote = async (method, key, body, contentType, existenceOnly = false) => {
-    token ||= resolveCloudflareDeployToken();
-    const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/r2/buckets/${BUCKET}/objects/${key.split('/').map(encodeURIComponent).join('/')}`, {
-      method, headers: { Authorization: `Bearer ${token}`, ...(contentType ? { 'Content-Type': contentType } : {}) }, ...(body ? { body } : {}), signal: AbortSignal.timeout(120000),
-    });
-    if (method === 'GET' && response.status === 404) return null;
-    if (!response.ok) throw new Error(`Customer R2 ${method} failed (${response.status})`);
-    if (method === 'GET') {
-      if (existenceOnly) { await response.body?.cancel(); return Buffer.alloc(0); }
-      const chunks = []; let total = 0;
-      for await (const chunk of response.body) {
-        total += chunk.length;
-        if (total > chunkSize + 1024 * 1024) throw new Error('Customer R2 readback exceeds bounded size');
-        chunks.push(Buffer.from(chunk));
-      }
-      return Buffer.concat(chunks);
-    }
-    const result = await response.json();
-    if (result.success !== true) throw new Error('Customer R2 upload rejected');
-  };
+  const remote = customerR2Transport(chunkSize);
   const put = putObject || ((key, body, type) => remote('PUT', key, body, type));
   const get = getObject || ((key, existenceOnly = false) => remote('GET', key, undefined, undefined, existenceOnly));
   const root = 'desktop/customer-releases/mac';
@@ -168,8 +172,104 @@ async function stageR2CustomerRelease({ releaseDir, sourceCommit, version, putOb
     tagName, manifest, metadata, staged: true, published: false,
     async publish() {
       await uploadVerified(`${root}/latest.json`, Buffer.from(JSON.stringify(metadata)), 'application/json');
-      return { published: true, tagName, url: '/api/users/me/desktop/customer-releases/mac' };
+      return { published: true, tagName, url: '/api/downloads/customer/mac' };
     },
   };
 }
-module.exports = { resolveDesktopReleaseStorage, stageR2DesktopRelease, stageR2CustomerRelease };
+
+/** Exact unsigned customer NSIS release only. Staging never moves a latest pointer. */
+async function stageR2CustomerWindowsRelease(options) {
+  const allowed = ['releaseDir', 'sourceCommit', 'version', 'installerSha256', 'allowUnsignedWindows', 'putObject', 'getObject', 'chunkSize'];
+  if (!options || typeof options !== 'object' || Array.isArray(options) ||
+      Object.keys(options).some(name => !allowed.includes(name)) || options.allowUnsignedWindows !== true ||
+      ((options.putObject !== undefined || options.getObject !== undefined) &&
+       (typeof options.putObject !== 'function' || typeof options.getObject !== 'function')))
+    throw new Error('Closed Windows customer staging options and explicit unsigned policy required');
+  const chunkSize = options.chunkSize === undefined ? 16 * 1024 * 1024 : options.chunkSize;
+  if (!Number.isSafeInteger(chunkSize) || chunkSize < 16384 || chunkSize > 64 * 1024 * 1024)
+    throw new Error('Invalid customer upload chunk size');
+  const { inspectCustomerWindowsRelease } = require('./customer-windows-release.cjs');
+  const inspected = await inspectCustomerWindowsRelease({
+    releaseDir: options.releaseDir, sourceCommit: options.sourceCommit, version: options.version,
+    installerSha256: options.installerSha256, allowUnsignedWindows: options.allowUnsignedWindows,
+  });
+  try {
+    const { manifest, files } = inspected;
+    const root = 'desktop/customer-releases/win';
+    const tagName = `v${manifest.version}`;
+    const prefix = `${root}/versions/${tagName}/assets`;
+    const assets = Object.freeze(files.map(file => Object.freeze({
+      name: file.name, size: file.before.size, contentType: file.contentType,
+    })));
+    const entries = files.map((file, index) => {
+      const count = file.before.size > chunkSize ? Math.ceil(file.before.size / chunkSize) : 0;
+      if (count > 128) throw new Error('Customer installer exceeds the public download part limit');
+      const partKeys = Array.from({ length: count }, (_, part) => `${prefix}/${file.name}.parts/${String(part).padStart(6, '0')}`);
+      return { file, asset: assets[index], partKeys,
+        key: count ? `${prefix}/${file.name}.parts/manifest.json` : `${prefix}/${file.name}` };
+    });
+    const remote = customerR2Transport(chunkSize);
+    const put = options.putObject || ((key, body, type) => remote('PUT', key, body, type));
+    const get = options.getObject || ((key, existenceOnly = false) => remote('GET', key, undefined, undefined, existenceOnly));
+    // Check the entire immutable allowlist before any upload. A partial previous
+    // stage is preserved for its owner; this command never overwrites or retries it.
+    for (const { file, key, partKeys } of entries) {
+      for (const destination of new Set([key, `${prefix}/${file.name}`, `${prefix}/${file.name}.parts/manifest.json`, ...partKeys])) {
+        if (await get(destination, true) !== null)
+          throw new Error('Customer Windows version already staged; inspect existing evidence before retrying');
+      }
+    }
+    const remoteReceipts = new Map();
+    const uploadVerified = async (key, body, contentType) => {
+      await put(key, body, contentType);
+      const readback = await get(key);
+      if (!(readback instanceof Uint8Array) || !Buffer.from(readback).equals(body))
+        throw new Error('Customer Windows upload readback mismatch');
+      remoteReceipts.set(key, { size: body.length, sha256: crypto.createHash('sha256').update(body).digest('hex') });
+    };
+    for (const { file, asset, key, partKeys } of entries) {
+      inspected.assertUnchanged();
+      const digest = crypto.createHash('sha256');
+      for (let offset = 0, part = 0; offset < asset.size; offset += chunkSize, part += 1) {
+        inspected.assertUnchanged();
+        const body = Buffer.alloc(Math.min(chunkSize, asset.size - offset));
+        if (fs.readSync(file.fd, body, 0, body.length, offset) !== body.length)
+          throw new Error('Customer Windows asset changed during upload');
+        digest.update(body);
+        await uploadVerified(partKeys[part] || key, body, asset.contentType);
+      }
+      inspected.assertUnchanged();
+      if (digest.digest('hex') !== file.sha256) throw new Error('Customer Windows asset changed during upload');
+      if (partKeys.length) await uploadVerified(key, Buffer.from(JSON.stringify({
+        ...asset, assetName: asset.name, partKeys, partCount: partKeys.length,
+      })), 'application/json');
+    }
+    const metadata = Object.freeze({ tagName, releaseName: `Aglit Customer ${manifest.version}`, publishedAt: new Date().toISOString(),
+      assetName: manifest.fileName, managedUpdateAsset: assets.find(asset => asset.name === manifest.fileName),
+      manifestName: 'customer-installer-windows.json', assets });
+    let publicationAttempted = false;
+    return {
+      tagName, manifest, metadata, staged: true, published: false,
+      async publish(acceptance) {
+        if (!acceptance || typeof acceptance !== 'object' || Array.isArray(acceptance) ||
+            Object.keys(acceptance).join(',') !== 'nativeAcceptance' ||
+            acceptance.nativeAcceptance !== 'reviewed-customer-e2e' || publicationAttempted)
+          throw new Error('Explicit reviewed customer Windows installation acceptance required');
+        publicationAttempted = true;
+        // The owner reviews real native Download/install/account/browser proof.
+        // This flag records that review; it never synthesizes product readiness.
+        for (const [key, receipt] of remoteReceipts) {
+          const bytes = await get(key);
+          if (!(bytes instanceof Uint8Array) || bytes.length !== receipt.size ||
+              crypto.createHash('sha256').update(bytes).digest('hex') !== receipt.sha256)
+            throw new Error('Staged customer Windows bytes changed before publication');
+        }
+        await uploadVerified(`${root}/latest.json`, Buffer.from(JSON.stringify(metadata)), 'application/json');
+        return { published: true, tagName, sourceCommit: manifest.sourceCommit,
+          installerSha256: manifest.sha256, unsignedWindows: true, url: '/api/downloads/customer/windows' };
+      },
+    };
+  } finally { inspected.close(); }
+}
+
+module.exports = { resolveDesktopReleaseStorage, stageR2DesktopRelease, stageR2CustomerRelease, stageR2CustomerWindowsRelease };

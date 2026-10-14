@@ -1,3 +1,4 @@
+import { isCustomerVmOnlyHost } from '../../middleware/customer-vm-host-boundary';
 import { consumeProviderJsonEvents } from './provider-json-events';
 import {
   classifyProviderPolicyRejection,
@@ -2531,6 +2532,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
   };
 
   const executeInvocationHandler = async (req: Request, res: Response) => {
+    if (isCustomerVmOnlyHost()) {
+      res.status(403).json({ error: 'customer_host_vm_only', message: 'Run employee chats inside your VM.' });
+      return;
+    }
     const endE2E = timeStart('TOTAL E2E');
     const requestReceivedAt = performance.now();
 

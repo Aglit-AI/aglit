@@ -101,6 +101,9 @@ function prunePythonVenvTemps(resourcesRoot) {
 module.exports = async function beforePack(context) {
   startTimer('beforePack');
   log('🔧 Running beforePack hook...');
+  const { prepareSharedChromeResources } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
+  const extensionVersion = prepareSharedChromeResources(context);
+  log(`Prepared shared Chrome extension ${extensionVersion}.`);
 
   if (
     context.electronPlatformName === 'linux' &&
@@ -135,7 +138,7 @@ module.exports = async function beforePack(context) {
       const maxAttempts = Number(process.env.AGLIT_SYNC_ACTION_TOOLS_RETRIES || '3');
       let lastError = null;
       for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-        const result = spawnSync('node', ['--experimental-strip-types', syncScript], {
+        const result = spawnSync('node', ['--experimental-strip-types', syncScript, '--preserve-source-runtimes'], {
           cwd: projectRoot,
           encoding: 'utf8',
           stdio: ['ignore', 'pipe', 'pipe'],

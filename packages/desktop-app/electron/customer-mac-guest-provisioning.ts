@@ -19,6 +19,12 @@ export interface CustomerGuestActivation {
   close(): Promise<void>;
   /** Synchronous cancellation notification; returns an owned unsubscribe callback. */
   onRevoked(revoke: () => void): () => void;
+  /** Main-only original factory lifecycle; never caller VM home/process input. */
+  readonly ownedVm?: CustomerGuestOwnedVm;
+}
+export interface CustomerGuestOwnedVm {
+  privateAddress(signal: AbortSignal): Promise<string>;
+  stopOriginal(): Promise<void>;
 }
 export interface CustomerGuestAuthority {
   resolve(options: Readonly<LocalMacGuestOptions>): Promise<CustomerGuestActivation>;
@@ -33,6 +39,11 @@ export interface CustomerGuestArtifact {
 /** Fixed SSH policy, shared by controller and native activation validation. */
 export function customerGuestSshOptions(options: Readonly<LocalMacGuestOptions>): string[] {
   return [
+    '-F', '/dev/null', '-T', '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'IdentityAgent=none',
+    '-o', 'PasswordAuthentication=no', '-o', 'KbdInteractiveAuthentication=no',
+    // No ambient forwarding configuration is read. Source-owned callers may add
+    // their fixed -L/-R tunnel, so do not clear command-line forwarding here.
+    '-o', 'ForwardAgent=no',
     '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=yes',
     '-o', `UserKnownHostsFile=${options.sshKnownHostsFile}`,
     '-o', `IdentityFile=${options.sshIdentityFile}`, '-o', 'IdentitiesOnly=yes',
@@ -101,7 +112,8 @@ export async function restoreCustomerMacGuest(
   appleIpsw: CustomerGuestArtifact,
   assertLive: () => Promise<void>,
   signal: AbortSignal,
-  journal: CustomerGuestRestoreJournal
+  journal: CustomerGuestRestoreJournal,
+  tartExecutable = 'tart'
 ): Promise<{ restoreId: string }> {
   if (!name.test(vmId)) throw new Error('Invalid customer VM name');
   await assertLive();
@@ -111,7 +123,7 @@ export async function restoreCustomerMacGuest(
     directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'aglit-customer-restore-'));
     const ipsw = await stageCustomerGuestArtifact(appleIpsw, directory, 'restore.ipsw');
     // Tart create refuses an existing VM. Never delete, overwrite or borrow a fleet VM.
-    await runCustomerGuestCommand('tart', ['create', vmId, '--from-ipsw', ipsw], assertLive, signal, 1800000);
+    await runCustomerGuestCommand(tartExecutable, ['create', vmId, '--from-ipsw', ipsw], assertLive, signal, 1800000);
     await journal.finish(receipt, 'created');
     return { restoreId: receipt.restoreId };
   } catch (error) {
@@ -142,6 +154,10 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     'mkdir -p "$root"',
     'test "$(stat -f %u "$root")" = "$(id -u)"',
     'chmod 700 "$root"',
+    'profile="$root/profile"',
+    'test ! -L "$profile"',
+    'if test -e "$profile"; then test -d "$profile"; test "$(stat -f %u "$profile")" = "$(id -u)"; else mkdir -m 700 "$profile"; fi',
+    'chmod 700 "$profile"',
     'archive="$root/incoming.zip"',
     'test ! -L "$archive"',
     'test "$(shasum -a 256 "$archive" | cut -d " " -f 1)" = ' + shellQuote(archiveSha256),
@@ -150,7 +166,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     'trap \'if test "$complete" = 0 && test -d "$stage/previous.app"; then rm -rf "$root/Aglit AI.app"; mv "$stage/previous.app" "$root/Aglit AI.app"; fi; rm -rf "$stage"; rm -f "$archive"\' EXIT',
     '/usr/bin/ditto -x -k "$archive" "$stage"',
     'bundle="$stage/Aglit AI.app"',
-    '/usr/bin/codesign --verify --deep --strict -R ' + shellQuote('anchor apple generic and certificate leaf[subject.OU] = "' + teamId + '"') + ' "$bundle"',
+    '/usr/bin/codesign --verify --deep --strict -R ' + shellQuote('=anchor apple generic and certificate leaf[subject.OU] = "' + teamId + '"') + ' "$bundle"',
     'test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$bundle/Contents/Info.plist")" = ai.aglit.desktop',
     'executable="$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$bundle/Contents/Info.plist")"',
     'case "$executable" in ""|*/*|*..*) exit 1;; esac',
@@ -193,6 +209,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     '/usr/bin/plutil -insert EnvironmentVariables.AGLIT_ELECTRON_USER_DATA_PATH -string "$root/profile" "$plist"',
     '/usr/bin/plutil -insert RunAtLoad -bool YES "$plist"',
     '/usr/bin/plutil -insert KeepAlive -bool YES "$plist"',
+    '/usr/bin/plutil -insert Umask -integer 63 "$plist"',
     'launchctl bootstrap "gui/$uid" "$plist"',
     'launchctl print "gui/$uid/' + label + '" >/dev/null',
     'complete=1',

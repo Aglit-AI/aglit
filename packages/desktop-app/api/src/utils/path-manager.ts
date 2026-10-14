@@ -114,7 +114,9 @@ export class PathManager {
   /** Provider sources are resolved in physical-user context, before session HOME overrides. */
   static getProviderHomes() {
     const enabled = (value: string | undefined) => value === '1' || value === 'true';
-    const managed = ['AGLIT_MANAGED_DEVICE', 'AGLIT_MANAGED_RUNTIME', 'AGLIT_LOCAL_GUEST']
+    // Customer-host account reuse is an owner-authorized native setup action.
+    // Ordinary path discovery must not inspect or seed the physical user's accounts.
+    const managed = ['AGLIT_MANAGED_DEVICE', 'AGLIT_MANAGED_RUNTIME', 'AGLIT_LOCAL_GUEST', 'AGLIT_CUSTOMER_VM_ONLY_HOST']
       .some(key => enabled(process.env[key])) ||
       Boolean(process.env.AGLIT_MANAGED_DEVICE_ID?.trim() || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim());
     return discoverProviderHomes({
@@ -1478,7 +1480,9 @@ export class PathManager {
       providerName: 'Claude',
       packageSegments: ['@anthropic-ai', 'claude-code'],
       legacyRelatives: [['cli.js'], ['bin', 'claude']],
-      packageRelatives: [['cli.js']],
+      // Current Claude releases ship a native binary and fallback JS wrapper.
+      // Older releases retain cli.js. Resolve only the sealed runtime package.
+      packageRelatives: [['bin', 'claude.exe'], ['cli-wrapper.cjs'], ['cli.js']],
     });
     cache.claudeCliPath = result;
     return result;

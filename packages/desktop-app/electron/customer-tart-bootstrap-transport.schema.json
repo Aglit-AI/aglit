@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Native retained Tart bootstrap connection",
+  "description": "Private native fd3 receipt only. Actual credential traffic uses the same once-connected FD owned by this signed helper. IDs supplied by a renderer never select authority.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "helperPid",
+    "parentPid",
+    "peerPid",
+    "guardianPid",
+    "uid",
+    "socketDev",
+    "socketIno"
+  ],
+  "properties": {
+    "guardianPid": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+    "kind": {
+      "const": "customer-tart-peer-connected-v1"
+    },
+    "helperPid": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "parentPid": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "peerPid": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "uid": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "socketDev": {
+      "type": "string",
+      "pattern": "^[0-9]{1,20}$"
+    },
+    "socketIno": {
+      "type": "string",
+      "pattern": "^[0-9]{1,20}$"
+    }
+  },
+  "$defs": {
+    "wire": {
+      "vendorSourceCommit": "26268c6d77d1c1059cd4a0fb88ae170c64cd2d9a",
+      "vendorProtoPath": "proto/v1/agent.proto",
+      "vendorProtoSha256": "bb631419e56429d1f9be24914d1da3913c78f94dd7a1dd08c971bc99688b0ef6",
+      "servicePath": "/Agent/Exec",
+      "workerCommand": "/usr/local/libexec/aglit-customer/customer-guest-enrollment",
+      "workerArgs": [
+        "--enroll"
+      ],
+      "requestOneof": {
+        "command": 1,
+        "standardInput": 2
+      },
+      "responseOneof": {
+        "exit": 1,
+        "standardOutput": 2,
+        "standardError": 3,
+        "started": 4
+      },
+      "maximumFrameBytes": 65536,
+      "maximumResponseBytes": 131072
+    }
+  }
+}

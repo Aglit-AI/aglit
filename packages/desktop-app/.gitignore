@@ -11,3 +11,6 @@ tmp/
 
 # Generated during packaging (copied from api/assets/kokoro/voices-v1.0.bin)
 resources/assets/kokoro/voices-v1.0.bin
+
+# Generated platform Python runtime; producer/pins remain in scripts/bundle-python.js.
+/resources/python-standalone/

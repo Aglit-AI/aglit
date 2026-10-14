@@ -1,3 +1,4 @@
+import { isCustomerVmOnlyHost } from '../../middleware/customer-vm-host-boundary';
 import { CallToolResult, getToolSchema } from '@aglit-ai/types';
 import {
   withTaskLifecycleActor,
@@ -528,6 +529,7 @@ export class ToolsProviderService {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (isCustomerVmOnlyHost()) return { isError: true, content: [{ type: 'text', text: 'Run employee tools inside your VM. The customer host provides setup only.' }] };
     return runWithLoggingContext(
       {
         sessionId: context ? (context.sessionId ?? '') : undefined,

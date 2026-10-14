@@ -1,0 +1,295 @@
+import path from 'node:path';
+import { app, ipcMain, BrowserWindow, dialog } from 'electron';
+import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
+import { resolveCodexNativeCommand } from '../api/src/services/provider/codex-native-command';
+import type { mountCustomerLocalAccounts } from './customer-local-accounts';
+import { isCustomerHostRuntime } from './customer-host-session';
+import { CustomerMacGuestCustody } from './customer-mac-guest-custody';
+import { NativeCustomerMacGuestAuthority } from './customer-mac-guest-authority';
+import type { LocalMacGuestOptions, LocalMacGuestStatus } from './local-mac-guest';
+import { startCustomerGuestClaude } from './customer-guest-claude';
+import { startCustomerGuestModelTransport } from './customer-guest-model-transport';
+import { readCustomerFleetPublicKeys } from './customer-fleet-public-keys';
+import { createCustomerLocalOsOwner, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
+import { customerLocalSetupStorage, parseCustomerLocalDraft } from './customer-local-setup-storage';
+import { detectCustomerAccounts, type CustomerAccountDetection } from './customer-account-discovery';
+import { copyCustomerGuestAccounts } from './customer-guest-account-copy';
+import { installCustomerGuestLocalOwner } from './customer-guest-local-owner';
+import { bootstrapCustomerGuestNative } from './customer-guest-native-bootstrap';
+import { inspectCustomerHostPlatform } from './customer-host-platform';
+import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
+import { openCustomerDeviceConsole } from './customer-device-console';
+import { requestCustomerGuestNativeValidation } from './customer-guest-native-validation';
+import type { CustomerLocalNativeValidation } from '../shared/customer-local-setup-contract';
+
+// Internal first-party IPC contract. The read-only task inspection preload does
+// not expose this channel. No principals, file paths or launch commands are inputs.
+export const customerSetupRequestSchema = {
+  actions: ['state', 'save', 'detect-accounts', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
+  fields: ['action', 'input'] as const,
+  providers: ['codex', 'grok', 'gemini', 'claude'] as const,
+  connectionSources: ['new-login', 'existing-login'] as const,
+};
+
+export function mountCustomerSetup(deps: {
+  storage: FileStorageManager;
+  accounts: ReturnType<typeof mountCustomerLocalAccounts>;
+  window: () => BrowserWindow | null;
+  origin: string;
+  status(): LocalMacGuestStatus;
+  startGuest(options: LocalMacGuestOptions): Promise<unknown>;
+  stopGuest(): Promise<unknown>;
+  focusGuestWindow?(): Promise<boolean>;
+}) {
+  if (process.platform === 'win32') return mountCustomerWindowsFirstPartySetup(deps);
+  const entry = new URL('/setup/local-employee', deps.origin).href;
+  let closed = false;
+  let configurationSaving = false;
+  let vmOperationPending = false;
+  let detectedAccounts: CustomerAccountDetection[] = [];
+  const active = new Set<AbortController>();
+  const nativeGuidance = new Map<string, readonly string[]>();
+  const nativeValidation = new Map<string, {
+    request(action: 'start' | 'status'): Promise<CustomerLocalNativeValidation>;
+    status?: CustomerLocalNativeValidation;
+  }>();
+  const assertRuntime = () => {
+    if (closed || !isCustomerHostRuntime()) throw new Error('Packaged customer setup required');
+  };
+  const principal = createCustomerLocalOsOwner(app.getPath('userData'), assertRuntime);
+  const configuration = customerLocalSetupStorage(deps.storage, principal);
+  const assertScope = async (owner: CustomerLocalOsPrincipal) => {
+    if (!sameLocalOsSession(owner, await principal())) throw new Error('Native setup ownership changed');
+  };
+  const custody: CustomerMacGuestCustody = new CustomerMacGuestCustody({
+    storage: deps.storage, profile: app.getPath('userData'),
+    appBundle: path.resolve(process.resourcesPath, '..', '..'), localPrincipal: principal, assertRuntime,
+    startLocalBootstrap: async (enrollment, sshArgs, destination, signal) => {
+      const owner = await principal();
+      await assertScope(enrollment.owner);
+      const assertLive = async () => { await assertScope(owner); await custody.assertLive(enrollment); };
+      await installCustomerGuestLocalOwner({ enrollment, sshArgs, destination, signal, assertLive });
+      const setup = await configuration.read();
+      const window = deps.window();
+      if (!window || window.isDestroyed()) throw new Error('Open local setup to finish installation');
+      if (setup?.providers.length) {
+        const decision = await dialog.showMessageBox(window, { type: 'question',
+          title: 'Use your AI accounts?', message: 'Copy your selected AI accounts to this mini computer?',
+          detail: `Copy ${setup.providers.join(', ')} to ${enrollment.options.vmId}. Aglit reads only the standard local login files or exact supported Keychain items, stores an encrypted local copy, and sends it over this mini computer’s verified private connection. Original logins stay unchanged. Credentials never appear here. Separate refresh may require signing in to the provider again.`,
+          buttons: ['Cancel', 'Copy accounts'], defaultId: 0, cancelId: 0, noLink: true });
+        await assertLive(); if (signal.aborted || decision.response !== 1) throw new Error('Account copy cancelled');
+        const selected = [];
+        for (const provider of setup.providers) {
+          const account = await deps.accounts.enrollLocalProvider(owner, provider, signal, assertScope);
+          selected.push({ provider, accountId: account.id });
+        }
+        await copyCustomerGuestAccounts({ principal: owner, options: enrollment.options,
+          guestIp: destination.slice(destination.indexOf('@') + 1), accounts: selected,
+          credential: (accountId, provider) => deps.accounts.credential(owner.installationId, accountId, provider), assertLive, signal });
+      }
+      const native = await bootstrapCustomerGuestNative({ enrollment,
+        privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
+        assertConsent: async () => {
+          const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Set up your mini computer',
+            message: 'Install the browser and AI apps inside your mini computer?',
+            detail: 'Aglit downloads verified Google Chrome and OpenAI apps into your mini computer. Any browser extension or computer-access permissions are granted inside it. Your physical computer’s permissions stay unchanged.',
+            buttons: ['Cancel', 'Install apps'], defaultId: 0, cancelId: 0, noLink: true });
+          await assertLive(); if (decision.response !== 1 || signal.aborted) throw new Error('App setup cancelled');
+        } });
+      await assertLive();
+      if (signal.aborted) throw new Error('Native setup cancelled');
+      if (native.guidedSteps.length > 10 || native.guidedSteps.some(step => typeof step !== 'string' || !step.trim() || step.length > 1000))
+        throw new Error('Native setup guidance unavailable');
+      nativeGuidance.set(enrollment.options.vmId, Object.freeze([...native.guidedSteps]));
+      if (!setup?.primaryProvider || !setup.model) return {
+        close: async () => {}, configuration: Promise.resolve({ readiness: 'installed' as const }),
+      };
+      const selected = deps.accounts.list(owner.installationId).find(account => account.provider === setup.primaryProvider);
+      if (!selected) throw new Error('Selected AI account unavailable');
+      const browserAccount = setup.providers.includes('codex')
+        ? deps.accounts.list(owner.installationId).find(account => account.provider === 'codex') : undefined;
+      const common = { sshArgs, destination, enrollmentVMId: enrollment.options.vmId, signal, assertLive,
+        assertOwner: () => assertScope(owner), ownerId: owner.installationId, localInstallationId: owner.installationId,
+        employeeName: setup.employeeName, systemPrompt: setup.systemPrompt, model: setup.model,
+        selectedAccountId: selected.id };
+      const transport = setup.primaryProvider === 'claude'
+        ? await startCustomerGuestClaude({ ...common, browserSelectedAccountId: browserAccount?.id, accounts: deps.accounts,
+            credential: () => deps.accounts.credential(owner.installationId, selected.id, 'claude') })
+        : await (async () => {
+          const node = path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node');
+          const command = resolveCodexNativeCommand(node,
+            [path.join(process.resourcesPath, 'app.asar', 'node_modules', '@openai', 'codex', 'bin', 'codex.js')], { PATH: '/usr/bin:/bin' });
+          if (command.command === node || command.args.length) throw new Error('Reviewed native Codex executable unavailable');
+          return startCustomerGuestModelTransport({ ...common, provider: setup.primaryProvider as 'codex' | 'grok' | 'gemini',
+            browserSelectedAccountId: browserAccount?.id,
+            codexCliPath: command.command, isManagedHost: () => !isCustomerHostRuntime(),
+            fleetPublicKeys: readCustomerFleetPublicKeys(), accounts: deps.accounts });
+        })();
+      const validation = { request: (action: 'start' | 'status') => requestCustomerGuestNativeValidation({
+        sshArgs, destination, installationId: owner.installationId, signal, assertLive,
+      }, action) };
+      // A vendor installation never stands in for accepted native browser proof.
+      return { close: async () => {
+        if (nativeValidation.get(enrollment.options.vmId) === validation)
+          nativeValidation.delete(enrollment.options.vmId);
+        await transport.close();
+      }, configuration: transport.configuration.then(async result => {
+        await assertLive();
+        if (signal.aborted) throw new Error('Native setup cancelled');
+        nativeValidation.set(enrollment.options.vmId, validation);
+        return { ...result, readiness: 'installed' as const };
+      }) };
+    },
+  });
+  const authority = new NativeCustomerMacGuestAuthority(custody);
+  ipcMain.handle('customer-first-party-setup', async (event, request: unknown) => {
+    const window = deps.window();
+    if (!window || window.isDestroyed() || event.sender !== window.webContents ||
+        event.senderFrame !== event.sender.mainFrame || event.senderFrame.url !== entry ||
+        event.sender.getURL() !== entry || !request || typeof request !== 'object' || Array.isArray(request))
+      throw new Error('Customer setup requires its own local window');
+    const fields = request as Record<string, unknown>;
+    if (Object.keys(fields).some(key => !customerSetupRequestSchema.fields.includes(key as 'action' | 'input')) ||
+        !customerSetupRequestSchema.actions.some(action => action === fields.action) ||
+        (!['save', 'enroll-vm'].includes(fields.action as string) && fields.input !== undefined))
+      throw new Error('Invalid customer setup request');
+    if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
+    if (fields.action === 'enroll-vm' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
+        Object.keys(fields.input).join(',') !== 'sshUser' ||
+        typeof (fields.input as Record<string, unknown>).sshUser !== 'string' ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test((fields.input as { sshUser: string }).sshUser)))
+      throw new Error('Enter the username created inside your mini computer');
+    const scope = await principal();
+    const assertOwner = async () => {
+      if (window.isDestroyed() || window.webContents.isDestroyed() || window.webContents.getURL() !== entry)
+        throw new Error('Customer setup window closed');
+      await assertScope(scope);
+    };
+    if (fields.action === 'state') {
+      const draft = await configuration.read();
+      let current = await custody.current();
+      let validation = current.vmId ? nativeValidation.get(current.vmId) : undefined;
+      let result: CustomerLocalNativeValidation | undefined;
+      if (validation) {
+        try { result = await validation.request('status'); }
+        catch { result = { state: 'revoked', reason: 'owner-or-invocation-changed' }; }
+      }
+      const platform = await inspectCustomerHostPlatform();
+      current = await custody.current();
+      await assertOwner();
+      if (!current.vmId || nativeValidation.get(current.vmId) !== validation ||
+          deps.status().vmId !== current.vmId || deps.status().state === 'stopped') validation = undefined;
+      if (validation && result) validation.status = result;
+      const vm = { ...current, runtime: deps.status(),
+        ...(current.vmId && nativeGuidance.has(current.vmId) ? { guidedSteps: nativeGuidance.get(current.vmId) } : {}),
+        ...(validation?.status ? { nativeValidation: validation.status } : {}) };
+      return { localSetupAvailable: true, configurationAvailable: true, detectedAccounts, draft, vm, platform };
+    }
+    if (fields.action === 'detect-accounts') {
+      const controller = new AbortController(); active.add(controller);
+      const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
+      try {
+        detectedAccounts = await detectCustomerAccounts({ principal: scope, assertLive: assertScope, signal: controller.signal });
+        await assertOwner(); return { success: true };
+      } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); }
+    }
+    if (fields.action === 'open-devices') {
+      return openCustomerDeviceConsole(assertOwner);
+    }
+    if (fields.action === 'check-native-setup') {
+      if (configurationSaving || vmOperationPending) throw new Error('Finish the current setup step first');
+      const current = await custody.current();
+      const validation = current.vmId ? nativeValidation.get(current.vmId) : undefined;
+      await assertOwner();
+      if (current.state !== 'enrolled' || !current.configuration?.agentId || !validation)
+        throw new Error('Start your AI inside the connected mini computer first');
+      const result = await validation.request('start');
+      const latest = await custody.current();
+      await assertOwner();
+      if (latest.vmId !== current.vmId || nativeValidation.get(current.vmId!) !== validation ||
+          deps.status().vmId !== current.vmId || deps.status().state === 'stopped')
+        throw new Error('Mini computer setup changed during validation');
+      validation.status = result;
+      return { success: true };
+    }
+    if (fields.action === 'create-vm') {
+      if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
+        throw new Error('Finish the current setup step first');
+      const platform = await inspectCustomerHostPlatform();
+      if (!platform.supported || platform.os !== 'mac') throw new Error('Mini computer setup is unavailable on this system');
+      vmOperationPending = true;
+      try { const result = await custody.create(); await assertOwner(); return result; }
+      finally { vmOperationPending = false; }
+    }
+    if (fields.action === 'vm-instructions') return custody.setupInstructions();
+    if (fields.action === 'open-vm-setup') {
+      if (configurationSaving || vmOperationPending)
+        throw new Error('Finish the current VM operation before opening its window');
+      if (deps.status().state !== 'stopped') {
+        const current = await custody.current();
+        const runtime = deps.status();
+        await assertOwner();
+        if (!current.vmId || current.state !== 'enrolled' || runtime.vmId !== current.vmId ||
+            !deps.focusGuestWindow || !(await deps.focusGuestWindow()))
+          throw new Error('Active mini computer window unavailable; stop setup and try again');
+        await assertOwner();
+        return { vmId: current.vmId };
+      }
+      if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
+        throw new Error('Finish the current VM operation before opening its setup window');
+      vmOperationPending = true;
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      active.add(controller);
+      window.webContents.once('destroyed', abort);
+      try { const result = await custody.openSetup(controller.signal); await assertOwner(); return result; }
+      catch (error) { controller.abort(); throw error; }
+      finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); vmOperationPending = false; }
+    }
+    if (fields.action === 'enroll-vm') {
+      if (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
+          Object.keys(fields.input).join(',') !== 'sshUser' ||
+          typeof (fields.input as Record<string, unknown>).sshUser !== 'string')
+        throw new Error('Enter the account username you created inside the VM');
+      return custody.enroll((fields.input as { sshUser: string }).sshUser);
+    }
+    if (fields.action === 'activate-vm') {
+      if (configurationSaving || vmOperationPending) throw new Error('Wait for the current VM operation to finish');
+      vmOperationPending = true;
+      try { return await deps.startGuest(await custody.options()); }
+      finally { vmOperationPending = false; }
+    }
+    if (fields.action === 'stop-vm') {
+      let factoryStopped = false; let factoryFailed = false; let failure: unknown; let stopped: unknown;
+      try { factoryStopped = await custody.cancelFactorySetup(); } catch (error) { factoryFailed = true; failure = error; }
+      // The factory owns the exact VM child; the native controller owns its
+      // runtime/tunnel/bootstrap. Join both before reporting Stop completed.
+      try { stopped = await deps.stopGuest(); }
+      catch (error) {
+        if (factoryFailed) throw new AggregateError([failure, error], 'Original mini computer cleanup did not settle');
+        throw error;
+      }
+      if (factoryFailed) throw failure;
+      return factoryStopped ? { state: 'stopped' } : stopped;
+    }
+    if (fields.action === 'save') {
+      if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
+        throw new Error('Stop setup before changing your AI accounts');
+      configurationSaving = true;
+      try { await assertOwner(); const result = await configuration.save(fields.input); await assertOwner(); return result; }
+      finally { configurationSaving = false; }
+    }
+    throw new Error('Unsupported customer setup action');
+  });
+  const dispose = () => {
+    closed = true;
+    for (const controller of active) controller.abort();
+    active.clear();
+    nativeGuidance.clear();
+    nativeValidation.clear();
+    custody.dispose();
+    ipcMain.removeHandler('customer-first-party-setup');
+  };
+  app.once('will-quit', dispose);
+  return { principal, custody, authority, dispose };
+}

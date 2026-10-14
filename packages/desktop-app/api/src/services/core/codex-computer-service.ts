@@ -6,7 +6,9 @@ import * as os from 'os';
 import { PathManager } from '../../utils/path-manager';
 import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import type { NativeRecord } from './browser/codex-browser-extension-service';
-import { prepareCodexBrowserLocalRuntime } from './browser/codex-browser-auth-relay';
+import { prepareCodexBrowserAuthRelay, prepareCodexBrowserLocalRuntime } from './browser/codex-browser-auth-relay';
+import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession } from './browser/customer-native-browser-client';
+import { resolveCustomerGuestNativePluginAssets } from './browser/customer-native-plugin-assets';
 import { prepareCodexSkyDiagnostics } from './desktop/codex-sky-diagnostics';
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
@@ -15,8 +17,30 @@ type Runtime = {
   pending: Map<number, Pending>; buffer: string; queue: Promise<unknown>;
   activeTurn?: string; lastTurn?: string; idle?: NodeJS.Timeout; closed: boolean; browserOnly: boolean; queued: number;
   nativeTurnId: string; browserAuthDeadline?: number; diagnosticEvents?: number;
+  customerBrowser?: { assertLive(): Promise<void>; cancellation: AbortController };
   deniedRequest?: { method: string; connector?: string; tool?: string };
 };
+
+export type CustomerRegistryNativeObservation = {
+  agentId: string; sessionId: string; threadId: string; nativeSessionId: string;
+  invocationId: string; completedAt: number; browserOnly: boolean;
+};
+const customerRegistryExecutions = new Map<string, {
+  runtime: Runtime; observation: CustomerRegistryNativeObservation;
+}>();
+/** Native composition only. Observes an existing approved execution; starts nothing. */
+export async function inspectExecutedCustomerNativeRuntime(agentId: string, sessionId: string,
+  assertAuthorized: () => Promise<void>): Promise<CustomerRegistryNativeObservation | undefined> {
+  if (process.env.AGLIT_LOCAL_GUEST !== '1') throw new Error('Native customer guest required');
+  await assertAuthorized();
+  await assertCustomerNativeBrowserSession(PathManager.getUserDataPath(), sessionId, AbortSignal.timeout(8000));
+  const key = `${agentId}/${sessionId}`, entry = customerRegistryExecutions.get(key);
+  if (!entry || entry.runtime.closed || entry.runtime.child.exitCode !== null || entry.runtime.child.signalCode !== null) return;
+  await entry.runtime.customerBrowser?.assertLive();
+  await assertAuthorized();
+  if (customerRegistryExecutions.get(key) !== entry || entry.runtime.closed) return;
+  return Object.freeze({ ...entry.observation });
+}
 
 type ManagedCaptureConsent = {
   status: 'completed' | 'stopped' | 'failed'; allowedCaptureDialogs?: number; error?: string;
@@ -238,6 +262,8 @@ export class CodexComputerService {
   private terminate(runtime: Runtime): void {
     if (runtime.closed) return;
     runtime.closed = true;
+    for (const [key, entry] of customerRegistryExecutions) if (entry.runtime === runtime) customerRegistryExecutions.delete(key);
+    runtime.customerBrowser?.cancellation.abort();
     if (runtime.idle) clearTimeout(runtime.idle);
     for (const pending of runtime.pending.values()) {
       clearTimeout(pending.timer); pending.reject(new Error('Native computer runtime stopped.'));
@@ -252,7 +278,10 @@ export class CodexComputerService {
   }
 
   private async start(agentId: string, sessionId: string): Promise<Runtime> {
-    const configured = process.env.AGLIT_CODEX_NATIVE_PLUGIN_SOURCE?.trim();
+    const configured = process.env.AGLIT_LOCAL_GUEST === '1' ? resolveCustomerGuestNativePluginAssets()
+      : process.env.AGLIT_CODEX_NATIVE_PLUGIN_SOURCE?.trim();
+    if (process.env.AGLIT_LOCAL_GUEST === '1' && !configured)
+      throw new Error('Complete Computer Use onboarding in the installed OpenAI app inside this VM');
     const source = configured || [PathManager.getCodexConfigDir(), path.join(os.homedir(), '.codex')]
       .find(directory => fs.existsSync(path.join(directory, '.tmp', 'bundled-marketplaces', 'openai-bundled')));
     if (!source) throw new Error('Preinstalled native Codex plugin assets unavailable.');
@@ -262,10 +291,23 @@ export class CodexComputerService {
     const sessionPath = path.join(PathManager.getUserDataPath(), 'agents', agentId, 'sessions', sessionId);
     const home = path.join(sessionPath, this.browserOnly ? '.codex-browser' : '.codex-computer');
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-    // Native action execution is local; inference/model credentials are separate.
-    const localBrowser = this.browserOnly;
+    // Preserve the customer's private guest/session capability. Other native
+    // browser execution uses the upstream local driver without model credentials.
+    const localBrowser = this.browserOnly && process.env.AGLIT_LOCAL_GUEST !== '1';
+    let relayBaseUrl: string | undefined;
+    let customerBrowser: Awaited<ReturnType<typeof resolveCustomerNativeBrowserClient>> | undefined;
+    let customerCancellation: AbortController | undefined;
+    if (this.browserOnly && !localBrowser) {
+        // Windows resolution is a held native worker capability; no macOS UID claims.
+        customerCancellation = new AbortController();
+        customerBrowser = await resolveCustomerNativeBrowserClient({
+          profile: PathManager.getUserDataPath(), sessionId, signal: customerCancellation.signal,
+          assertGuestSession: () => assertCustomerNativeBrowserSession(PathManager.getUserDataPath(), sessionId, customerCancellation!.signal),
+        });
+        relayBaseUrl = customerBrowser.proxyBaseUrl;
+    }
     const skyDiagnostics = !this.browserOnly && process.env.AGLIT_NATIVE_CONTROL_DIAGNOSTICS === '1';
-    if (localBrowser || skyDiagnostics) {
+    if (localBrowser || relayBaseUrl || skyDiagnostics) {
       const plugins = path.join(home, '.tmp/plugins');
       try {
         if (fs.lstatSync(plugins).isSymbolicLink()) {
@@ -281,16 +323,18 @@ export class CodexComputerService {
     }
     for (const relative of ['.tmp/plugins', '.tmp/bundled-marketplaces/openai-bundled',
       'plugins/cache/openai-bundled/computer-use', 'plugins/cache/openai-bundled/unified-computer-use']) {
-      if ((localBrowser || skyDiagnostics) && relative === '.tmp/plugins') continue;
+      if ((localBrowser || relayBaseUrl || skyDiagnostics) && relative === '.tmp/plugins') continue;
       const from = path.join(source, relative), to = path.join(home, relative);
       if (!fs.existsSync(from)) continue;
       fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
       if (!fs.existsSync(to)) fs.symlinkSync(from, to, 'dir');
     }
     const quoted = JSON.stringify(path.join(home, '.tmp', 'bundled-marketplaces', 'openai-bundled'));
-    const browserRuntime = localBrowser
-      ? prepareCodexBrowserLocalRuntime({ source, home, affinityId: `nb1_${Date.now()}_${randomUUID()}` })
-      : undefined;
+    const affinityId = `nb1_${Date.now()}_${randomUUID()}`;
+    const browserRuntime = relayBaseUrl
+      ? prepareCodexBrowserAuthRelay({ source, home, affinityId, proxyBaseUrl: relayBaseUrl,
+          ...(customerBrowser ? { customerHeaders: customerBrowser.headers(affinityId) } : {}) })
+      : localBrowser ? prepareCodexBrowserLocalRuntime({ source, home, affinityId }) : undefined;
     const preparedPlugin = browserRuntime ?? (skyDiagnostics ? prepareCodexSkyDiagnostics(source, home) : undefined);
     const pluginConfig = preparedPlugin?.config ?? '[plugins."unified-computer-use@openai-bundled"]\nenabled=true\n';
     fs.writeFileSync(path.join(home, 'config.toml'),
@@ -306,7 +350,8 @@ export class CodexComputerService {
     });
     const runtime: Runtime = { child, threadId: '', nativeSessionId: '', nextId: 0, pending: new Map(),
       buffer: '', queue: Promise.resolve(), closed: false, browserOnly: this.browserOnly, queued: 0,
-      nativeTurnId: randomUUID() };
+      nativeTurnId: randomUUID(), ...(customerBrowser && customerCancellation
+        ? { customerBrowser: { assertLive: customerBrowser.assertLive, cancellation: customerCancellation } } : {}) };
     child.stderr.on('data', data => {
       // Never emit native configuration, page content, paths, request IDs or credentials.
       if (process.env.AGLIT_NATIVE_CONTROL_DIAGNOSTICS !== '1') return;
@@ -326,6 +371,7 @@ export class CodexComputerService {
         pluginStartupFailure: /(?:plugin|mcp).*(?:error|failed)/i.test(text) };
       if (Object.values(indicators).some(Boolean)) this.diagnostic(runtime, 'stderr-indicators', indicators);
     });
+
     child.on('error', () => this.terminate(runtime));
     child.on('exit', () => this.terminate(runtime));
     child.stdout.on('data', data => {
@@ -374,6 +420,45 @@ export class CodexComputerService {
     } catch (error) { this.terminate(runtime); throw error; }
   }
 
+  /** Native composition only. Catalog admission is necessary, not browser-action proof. */
+  async inspectNativeTools(agentId: string, sessionId: string): Promise<{
+    runtimeId: string; nativeSessionId: string; server: 'cua_repl'; available: boolean; tools: string[];
+  }> {
+    const key = this.key(agentId, sessionId);
+    let entry = this.runtimes.get(key);
+    if (!entry) {
+      if (this.runtimes.size >= 8) throw new Error('Native runtime capacity reached');
+      entry = this.start(agentId, sessionId); this.runtimes.set(key, entry);
+    }
+    let runtime: Runtime;
+    try { runtime = await entry; } catch (error) { this.runtimes.delete(key); throw error; }
+    const inspection = runtime.queue.catch(() => {}).then(async () => {
+      await runtime.customerBrowser?.assertLive();
+      const status = await this.request(runtime, 'mcpServerStatus/list', {
+        threadId: runtime.threadId, serverName: 'cua_repl',
+      });
+      const servers = Array.isArray(status.data) ? status.data : [];
+      const server = servers.find((s: any) => s?.name === 'cua_repl');
+      const tools: string[] = server && server.tools && typeof server.tools === 'object'
+        ? (Array.isArray(server.tools) ? server.tools.map((t: any) => typeof t === 'string' ? t : t?.name) : Object.keys(server.tools))
+          .filter((name: unknown): name is string => typeof name === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(name))
+        : [];
+      return { runtimeId: runtime.threadId, nativeSessionId: runtime.nativeSessionId,
+        server: 'cua_repl' as const, available: Boolean(server && !server.error && tools.includes('js')), tools };
+    });
+    runtime.queue = inspection;
+    try { return await inspection; }
+    finally {
+      if (!runtime.closed && !runtime.activeTurn && runtime.queued === 0) {
+        if (runtime.idle) clearTimeout(runtime.idle);
+        runtime.idle = setTimeout(() => {
+          if (this.runtimes.get(key) === entry) void this.close(agentId, sessionId).catch(() => this.terminate(runtime));
+        }, 120000);
+        runtime.idle.unref();
+      }
+    }
+  }
+
   async execute(agentId: string, sessionId: string, code: string, title: string,
     signal?: AbortSignal, captureOnly = false): Promise<{ result: NativeRecord; invocationId: string }> {
     const key = this.key(agentId, sessionId);
@@ -392,6 +477,10 @@ export class CodexComputerService {
     if (runtime.queued >= 8) throw new Error('Native execution queue is full; execution was not started.');
     runtime.queued++;
     const operation = runtime.queue.catch(() => {}).then(async () => {
+      if (runtime.customerBrowser) {
+        try { await runtime.customerBrowser.assertLive(); }
+        catch (error) { this.runtimes.delete(key); this.terminate(runtime); throw error; }
+      }
       if (signal?.aborted) {
         if (!runtime.lastTurn) { this.runtimes.delete(key); this.terminate(runtime); }
         throw new Error('Native computer execution cancelled.');
@@ -436,6 +525,12 @@ export class CodexComputerService {
         const consent = await captureConsent?.stop();
         if (consent) result._meta = { ...result._meta, managedNativeCaptureConsent: consent };
         if (runtime.deniedRequest) result._meta = { ...result._meta, nativeApprovalDenied: runtime.deniedRequest };
+        if (process.env.AGLIT_LOCAL_GUEST === '1' && !result.isError && !runtime.deniedRequest && !signal?.aborted && !runtime.closed) {
+          await assertCustomerNativeBrowserSession(PathManager.getUserDataPath(), sessionId, signal ?? AbortSignal.timeout(8000));
+          customerRegistryExecutions.set(key, { runtime, observation: { agentId, sessionId,
+            threadId: runtime.threadId, nativeSessionId: runtime.nativeSessionId,
+            invocationId, completedAt: Date.now(), browserOnly: runtime.browserOnly } });
+        }
         return { result, invocationId };
       } finally {
         await captureConsent?.stop();
