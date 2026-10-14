@@ -38,6 +38,38 @@ Electron itself remains in the host because it displays the native setup and VM.
 
 The immutable guest supervisor owns one fixed private broker/connection file. `createCustomerMacGuestModelWorker` is an updateable verified-runtime ABI returning `handle`, `close`, a closed native binding and bounded request-body budget; it opens no shared port and writes no broker token. The supervisor admits its actual signed generation, validates each private broker request, switches worker handles only under real readiness, and drains active work before closing prior handles. Both the broker/worker admission and serving/promotion composition remain required native-baseline integration gates.
 
+`startCustomerMacGuestService(signal, capabilities)` and its Windows counterpart
+are installed native factories. They start only after original singleton/SDK
+ownership and never acquire a worker eagerly during initial setup. The two
+native capabilities are `getSelectedRuntime()` and `acquireRuntimeWorker()`;
+the latter returns the held selected generation/source, worker exports, verified
+same-generation Gemini child path, synchronous `assertCurrent()` and `release()`.
+The broker compares the actual native snapshot, rechecks custody immediately
+before dispatch, and awaits the full worker request cleanup before retiring its
+old lease. No request, manifest or environment variable selects a root, agent
+or worker. The separate `customer-{mac|windows}-guest-worker.js` entries contain
+the provider closure; neither is imported into the immutable native broker.
+
+The closed private health/connection contract is
+`electron/customer-guest-service.schema.json`. Broker availability without a
+selected admitted worker reports `ok:false/nativeBrowser:false`. The existing
+Mac browser health fields remain present for an actual selected worker. Windows
+generations read the protected native broker connection and independently verify
+the original SID/VM/profile and actual private SDK session, rather than starting
+another inference broker. The older native registration remains compatible.
+
+Canary resolution reads only the original protected `storage-v2.sqlite`, its
+held same-name WAL/SHM sidecars, `customer-local-guest-configuration-v1/agent`
+and the actual persisted `agents/list` from one read-only committed snapshot.
+It uses `matchesCustomerGuestLocalConfigurationReceipt` against the native
+owner and verifies the one registered selected agent/model, with scope checks
+before and after. It creates no schema, imports no legacy JSON and cannot use
+root-agent or a fabricated receipt. The generic supervisor must repeat this
+resolution before and after its real read-only MCP probe. Initial setup keeps
+the private SDK available while this canary is unavailable. First-run selection
+does not restart the supervisor, and preserves an existing differing model or
+account selection; later switching requires an explicit native idle/drain path.
+
 Mac provider selection is sent as closed, nonsecret configuration over the pinned
 original SSH connection. The guest independently verifies its native enrollment,
 copy receipts, selected provider/account and exact configured session through the

@@ -7778,28 +7778,8 @@ async function initializeServices() {
       container.registerInstance('FileStorageManager', storageManager);
       console.log('✅ StorageManager, StorageInterface, and FileStorageManager registered');
 
-      if (process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1') {
-        const { startCustomerWindowsGuestModels } = await import('./customer-windows-guest-models');
-        const { readCustomerFleetPublicKeys } = await import('./customer-fleet-public-keys');
-        const { resolveCodexNativeCommand } = await import('../api/src/services/provider/codex-native-command');
-        const nodePath = path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node.exe');
-        const command = resolveCodexNativeCommand(nodePath,
-          [path.join(process.resourcesPath, 'app.asar', 'node_modules', '@openai', 'codex', 'bin', 'codex.js')], process.env);
-        if (command.command === nodePath || command.args.length) throw new Error('Reviewed native Windows Codex executable unavailable');
-        const models = await startCustomerWindowsGuestModels({ profile: app.getPath('userData'), storage: require('electron').safeStorage,
-          fleetPublicKeys: readCustomerFleetPublicKeys(), codexCliPath: command.command, nodePath,
-          geminiWorkerPath: path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'electron', 'customer-gemini-worker.js') });
-        if (models) {
-          Object.assign(process.env, models.environment);
-          const { registerCustomerWindowsNativeBrowserResolver } = await import('../api/src/services/core/browser/customer-native-browser-client');
-          let unregister: () => void;
-          try {
-            unregister = registerCustomerWindowsNativeBrowserResolver({
-              assertGuestSession: models.assertBrowserGuestSession, resolveBrowserClient: models.resolveBrowserClient });
-          } catch (error) { await models.close(); throw error; }
-          app.once('will-quit', () => { unregister(); void models.close(); });
-        }
-      }
+      // The installed native supervisor owns local-guest model/browser workers.
+      // Runtime generations consume its private broker; they never acquire it.
 
       registerSessionAssetProtocol(storageManager);
 

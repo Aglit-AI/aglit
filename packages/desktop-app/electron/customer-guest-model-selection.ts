@@ -25,16 +25,13 @@ try{if(crypto.createHash('sha256').update(b).digest('hex')!==receipt.sha)throw E
 if(provider==='claude'){const dir=path.join(root,'claude');try{fs.mkdirSync(dir,{mode:448})}catch(e){if(e.code!=='EEXIST')throw e}const st=fs.lstatSync(dir);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==owner.guestUid||(st.mode&63)||fs.realpathSync(dir)!==dir)throw Error();const target=path.join(dir,'.credentials.json');try{const old=privateRead(target,1048576);try{if(!old.equals(b))throw Error()}finally{old.fill(0)}}catch(e){if(e.code!=='ENOENT')throw e;fs.writeFileSync(target,b,{flag:'wx',mode:384})}}
 }finally{b.fill(0)}}
 const value={kind:'customer-mac-model-selection-v1',...data,guestUid:owner.guestUid};const file=path.join(root,'mac-model-selection.json');
-try{const old=readJson(file);if(old.kind!==value.kind||['installationId','hostBinding','vmId','guestUid'].some(k=>old[k]!==value[k]))throw Error()}catch(e){if(e.code!=='ENOENT')throw e}
+try{const old=readJson(file);if(JSON.stringify(old)!==JSON.stringify(value))throw Error()}catch(e){if(e.code!=='ENOENT')throw e}
 const temp=file+'.'+crypto.randomUUID();try{fs.writeFileSync(temp,JSON.stringify(value),{flag:'wx',mode:384});fs.renameSync(temp,file)}finally{try{fs.unlinkSync(temp)}catch(e){if(e.code!=='ENOENT')throw e}}
-const plist=path.join(path.dirname(root),'runtime.plist'),label='ai.aglit.customer-guest.'+owner.vmId;
-if(cp.execFileSync('/usr/libexec/PlistBuddy',['-c','Print :Label',plist],{encoding:'utf8',timeout:5000,maxBuffer:256}).trim()!==label)throw Error();
-cp.execFileSync('/bin/launchctl',['kickstart','-k','gui/'+owner.guestUid+'/'+label],{stdio:'ignore',timeout:15000});
 if(JSON.stringify(readJson(file))!==JSON.stringify(value))throw Error();
 let ready=false;for(let i=0;i<10;i++){
 if(JSON.stringify(readJson(path.join(root,'native-local-owner.json')))!==JSON.stringify(owner)||JSON.stringify(readJson(file))!==JSON.stringify(value))throw Error();
 try{const connection=readJson(path.join(root,'customer-model-transport.json'));if(Object.keys(connection).sort().join(',')!=='baseUrl,connectionId,purpose,token,version'||connection.version!==2||connection.baseUrl!=='http://127.0.0.1:49281'||typeof connection.token!=='string'||!/^[a-f0-9]{64}$/.test(connection.token)||!uuid(connection.connectionId))throw Error();
-const result=await fetch(connection.baseUrl+'/health',{headers:{authorization:'Bearer '+connection.token},signal:AbortSignal.timeout(1000),redirect:'error'});if(result.ok){const h=await result.json();if(Object.keys(h).sort().join(',')!=='accountId,connectionId,enrollmentRevision,installationId,kind,model,provider,vmId'||h.kind!=='customer-mac-guest-model-service-v1'||h.connectionId!==connection.connectionId||['installationId','vmId','enrollmentRevision','provider','accountId','model'].some(k=>h[k]!==value[k]))throw Error();ready=true;break}}
+const result=await fetch(connection.baseUrl+'/health',{headers:{authorization:'Bearer '+connection.token},signal:AbortSignal.timeout(1000),redirect:'error'});if(result.ok){const h=await result.json();if(Object.keys(h).sort().join(',')!=='accountId,authMode,brokerReady,connectionId,enrollmentRevision,installationId,kind,model,nativeBrowser,ok,provider,vmId'||h.kind!=='customer-mac-guest-model-service-v1'||h.ok!==true||h.brokerReady!==true||h.authMode!=='customer-local-owner'||h.nativeBrowser!==Boolean(value.browserAccountId)||h.connectionId!==connection.connectionId||['installationId','vmId','enrollmentRevision','provider','accountId','model'].some(k=>h[k]!==value[k]))throw Error();ready=true;break}}
 catch{}await new Promise(r=>setTimeout(r,1000))}
 if(!ready||JSON.stringify(readJson(file))!==JSON.stringify(value))throw Error();process.stdout.write('selected');`;
 

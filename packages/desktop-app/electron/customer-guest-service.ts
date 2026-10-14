@@ -1,0 +1,122 @@
+import http from 'node:http';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { customerGuestServiceCustody } from './customer-guest-service-custody';
+import type { CustomerGuestModelWorker, CustomerGuestRuntimeWorkerLease, CustomerGuestService, CustomerGuestServiceCapabilities, CustomerGuestModelWorkerFactory } from './customer-guest-service-contract';
+
+type Handle = { worker: CustomerGuestModelWorker; lease: CustomerGuestRuntimeWorkerLease; active: number; retired: boolean; closing?: Promise<void> };
+/** Installed native singleton composition only. Provider code is obtained solely
+ * from a code-owned admitted runtime lease; it is never inlined into this broker. */
+export async function startCustomerGuestService(signal: AbortSignal, capabilities: CustomerGuestServiceCapabilities): Promise<CustomerGuestService> {
+  if (!capabilities || Object.keys(capabilities).sort().join(',') !== 'acquireRuntimeWorker,getSelectedRuntime' ||
+      typeof capabilities.acquireRuntimeWorker !== 'function' || typeof capabilities.getSelectedRuntime !== 'function' || signal.aborted)
+    throw new Error('Native verified-runtime capabilities required');
+  const lifetime = new AbortController(), custody = customerGuestServiceCustody(lifetime.signal);
+  let closed = false, closing: Promise<void> | undefined, current: Handle | undefined, acquiring: Promise<Handle | null> | undefined;
+  const handles = new Set<Handle>(), retirements = new Set<Promise<void>>(), retirementFailures: unknown[] = [], permits = new WeakMap<http.IncomingMessage, Handle>();
+  const failedStarts = new Set<{ lease: CustomerGuestRuntimeWorkerLease; worker: CustomerGuestModelWorker | null }>();
+  const token = randomBytes(32).toString('hex'), authorization = Buffer.from('Bearer ' + token), connectionId = randomUUID();
+  const selectedRuntime = () => {
+    const value = capabilities.getSelectedRuntime();
+    if (value !== null && (!value || Object.keys(value).sort().join(',') !== 'generationId,source' ||
+        typeof value.generationId !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(value.generationId) || typeof value.source !== 'string' || !/^[a-f0-9]{40}$/.test(value.source)))
+      throw new Error('Native selected runtime snapshot required');
+    return value;
+  };
+  const assertOwner = async () => { if (closed || signal.aborted || lifetime.signal.aborted) throw new Error('Original guest broker revoked'); await custody.assertOwner(); custody.assertConnection(); };
+  const admit = async (request: http.IncomingMessage) => {
+    await assertOwner(); const count = request.rawHeaders.filter((_, i) => i % 2 === 0 && request.rawHeaders[i].toLowerCase() === 'authorization').length;
+    const supplied = typeof request.headers.authorization === 'string' ? Buffer.from(request.headers.authorization) : Buffer.alloc(0);
+    try { if (count !== 1 || supplied.length !== authorization.length || !timingSafeEqual(supplied, authorization)) throw new Error('Private original guest broker required'); }
+    finally { supplied.fill(0); }
+  };
+  const retire = (handle: Handle) => {
+    handle.retired = true; if (handle.active || handle.closing) return;
+    const promise = handle.closing = (async () => { await handle.worker.close(); handle.lease.release(); handles.delete(handle); })();
+    retirements.add(promise); void promise.catch(error => retirementFailures.push(error)).finally(() => retirements.delete(promise));
+  };
+  const refresh = async (): Promise<Handle | null> => {
+    if (acquiring) return acquiring;
+    acquiring = (async () => {
+      await assertOwner(); const snapshot = selectedRuntime();
+      if (current && (!snapshot || current.lease.generationId !== snapshot.generationId || current.lease.source !== snapshot.source)) { retire(current); current = undefined; }
+      if (!snapshot) return null;
+      if (current) { current.lease.assertCurrent(); const selected = custody.selection();
+        if (Object.entries(current.worker.binding).some(([k, value]) => selected[k] !== value)) { retire(current); current = undefined; return null; }
+        return current; }
+      let lease: CustomerGuestRuntimeWorkerLease | undefined, worker: CustomerGuestModelWorker | null = null;
+      const startDeadline = setTimeout(() => abort(), 45000); startDeadline.unref();
+      try {
+        lease = await capabilities.acquireRuntimeWorker(); await assertOwner();
+        const live = selectedRuntime();
+        if (!live || lease.generationId !== live.generationId || lease.source !== live.source || lease.generationId !== snapshot.generationId || lease.source !== snapshot.source ||
+            typeof lease.assertCurrent !== 'function' || typeof lease.release !== 'function' || typeof lease.geminiWorkerPath !== 'string' || !lease.geminiWorkerPath ||
+            !lease.workerExports || typeof lease.workerExports !== 'object') throw new Error('Actual selected held worker required');
+        lease.assertCurrent();
+        const factory = lease.workerExports[custody.owner.kind === 'customer-local-guest-owner-v1' ? 'createCustomerMacGuestModelWorker' : 'createCustomerWindowsGuestModelWorker'];
+        if (typeof factory !== 'function') throw new Error('Fixed verified worker ABI required');
+        worker = await (factory as CustomerGuestModelWorkerFactory)({ signal: lifetime.signal, geminiWorkerPath: lease.geminiWorkerPath,
+          admitBrokerRequest: async request => { await admit(request); const permit = permits.get(request); if (!permit || permit.worker !== worker || permit.lease !== lease) throw new Error('Original admitted request handle required'); } });
+        await assertOwner(); lease.assertCurrent(); if (!worker) { lease.release(); lease = undefined; return null; }
+        const selected = custody.selection(), binding = worker.binding;
+        if (worker.kind !== (custody.owner.kind === 'customer-local-guest-owner-v1' ? 'customer-mac-guest-model-worker-v1' : 'customer-windows-guest-model-worker-v1') ||
+            typeof worker.handle !== 'function' || typeof worker.close !== 'function' || worker.maxRequestBytes !== 1048576 || worker.requestBodyDeadlineMs !== 15000 ||
+            !binding || Object.keys(binding).sort().join(',') !== 'accountId,enrollmentRevision,installationId,model,provider,vmId' ||
+            ['installationId', 'vmId', 'enrollmentRevision', 'provider', 'accountId', 'model'].some(k => binding[k as keyof typeof binding] !== selected[k])) throw new Error('Actual selected native worker binding required');
+        const handle = { worker, lease, active: 0, retired: false }; handles.add(handle); current = handle; return handle;
+      } catch { if (lease) { try { if (worker) { if (typeof worker.close !== 'function') throw new Error('Unknown worker cleanup preserved'); await worker.close(); } lease.release(); }
+        catch { failedStarts.add({ lease, worker }); } } throw new Error('Verified guest worker unavailable'); }
+      finally { clearTimeout(startDeadline); }
+    })();
+    try { return await acquiring; } finally { acquiring = undefined; }
+  };
+  const responses = new Set<http.ServerResponse>();
+  const server = http.createServer((request, response) => {
+    responses.add(response); response.once('close', () => responses.delete(response));
+    void (async () => {
+      await admit(request); const handle = await refresh(); await admit(request);
+      if (request.method === 'GET' && request.url === '/health') {
+        const selected = handle && custody.selection();
+        response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        response.end(JSON.stringify({ kind: custody.owner.kind === 'customer-local-guest-owner-v1' ? 'customer-mac-guest-model-service-v1' : 'customer-windows-guest-model-service-v1',
+          connectionId, brokerReady: true, ok: Boolean(handle), authMode: 'customer-local-owner', nativeBrowser: Boolean(handle && selected?.browserAccountId),
+          ...(handle ? handle.worker.binding : {}) })); return;
+      }
+      if (!handle || closed) throw new Error('Selected guest worker unavailable');
+      const contentLength = request.headers['content-length']; if (contentLength !== undefined && (typeof contentLength !== 'string' || !/^[0-9]{1,10}$/.test(contentLength) || Number(contentLength) > handle.worker.maxRequestBytes)) throw new Error('Guest request budget exceeded');
+      handle.active++; permits.set(request, handle); let settled = false;
+      const bodyDeadline = setTimeout(() => { request.destroy(); response.destroy(); }, handle.worker.requestBodyDeadlineMs); bodyDeadline.unref();
+      request.once('end', () => clearTimeout(bodyDeadline)); if (request.method === 'GET' || request.readableEnded) clearTimeout(bodyDeadline);
+      const settledResponse = () => { if (settled) return; settled = true; clearTimeout(bodyDeadline); permits.delete(request); handle.active--; if (handle.retired) retire(handle); };
+      try { await assertOwner(); handle.lease.assertCurrent(); await handle.worker.handle(request, response); }
+      catch { throw new Error('Original guest dispatch unavailable'); }
+      finally { settledResponse(); }
+    })().catch(() => { if (!response.headersSent) response.writeHead(503); response.end(); });
+  });
+  server.headersTimeout = 10000; server.requestTimeout = 15000; server.keepAliveTimeout = 5000;
+  const bounded = async (work: Promise<unknown>, milliseconds: number) => { let timer: ReturnType<typeof setTimeout> | undefined; try { await Promise.race([work, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Original guest broker did not settle')), milliseconds); })]); } finally { if (timer) clearTimeout(timer); } };
+  let listenCompletion: Promise<void> | undefined;
+  const abort = () => { lifetime.abort(); void close().catch(() => undefined); };
+  const idle = setInterval(() => { if (closed || !current) return; try { const snapshot = selectedRuntime(); if (!snapshot || current.lease.generationId !== snapshot.generationId || current.lease.source !== snapshot.source) { retire(current); current = undefined; } } catch { abort(); } }, 1000); idle.unref();
+  const close = () => closing ??= (async () => {
+    closed = true; lifetime.abort(); clearInterval(idle); signal.removeEventListener('abort', abort);
+    await bounded(Promise.resolve(listenCompletion?.catch(() => undefined)), 30000);
+    for (const response of responses) response.destroy(); server.closeAllConnections();
+    const listener = new Promise<void>((resolve, reject) => { if (!server.listening) resolve(); else server.close(error => error ? reject(new Error('Original broker listener did not settle')) : resolve()); });
+    await bounded(Promise.all([listener, acquiring?.catch(() => undefined)]), 30000);
+    for (const handle of handles) retire(handle);
+    await new Promise<void>((resolve, reject) => { let deadline: ReturnType<typeof setTimeout>; const check = setInterval(() => { if ([...handles].every(handle => handle.active === 0)) { clearInterval(check); clearTimeout(deadline); resolve(); } }, 25); deadline = setTimeout(() => { clearInterval(check); reject(new Error('Original worker response did not settle')); }, 30000); });
+    await bounded(Promise.all([...retirements]), 30000);
+    for (const start of failedStarts) { if (!start.worker || typeof start.worker.close !== 'function') throw new Error('Original failed worker preserved'); await bounded(start.worker.close(), 30000); start.lease.release(); failedStarts.delete(start); }
+    if (handles.size || retirementFailures.length) throw new Error('Original guest worker cleanup failed'); custody.retireConnection(); authorization.fill(0);
+  })();
+  signal.addEventListener('abort', abort, { once: true }); if (signal.aborted) abort();
+  server.on('error', () => { if (!closed) abort(); });
+  try {
+    await custody.assertOwner();
+    listenCompletion = new Promise<void>((resolve, reject) => { const fail = () => reject(new Error('Original fixed guest broker unavailable')); server.once('error', fail); server.listen(49281, '127.0.0.1', () => { server.removeListener('error', fail); resolve(); }); });
+    await listenCompletion;
+    await custody.publishConnection({ version: 2, purpose: 'inference', baseUrl: 'http://127.0.0.1:49281', token, connectionId }); await assertOwner();
+    return Object.freeze({ assertOwner, environment: Object.freeze({ AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281', AGLIT_PROXY_DUMMY_TOKEN: token }),
+      resolveCanaryAgent: async () => { await assertOwner(); const agent = await custody.resolveCanaryAgent(); await assertOwner(); return agent; }, close });
+  } catch { await close(); throw new Error('Original guest service unavailable'); }
+}
