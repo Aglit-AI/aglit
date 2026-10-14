@@ -428,7 +428,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   terminalStreams: {
-    start: (args: { streamId: string; terminalId: string; agentId: string; sessionId: string }) =>
+    start: (args: { streamId: string; terminalId: string; agentId: string; sessionId: string; deviceId?: string }) =>
       ipcRenderer.invoke('terminal-stream:start', args),
     onData: (streamId: string, callback: (payload: unknown) => void) => {
       const channel = `terminal-stream:data:${streamId}`;
@@ -436,6 +436,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.on(channel, listener);
       return () => ipcRenderer.removeListener(channel, listener);
     },
+    pull: (streamId: string) => ipcRenderer.invoke('terminal-stream:pull', streamId),
     cancel: (streamId: string) => ipcRenderer.invoke('terminal-stream:cancel', streamId),
   },
 

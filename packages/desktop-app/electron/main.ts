@@ -9900,7 +9900,7 @@ async function initializeServices() {
 
             // Renderer receives SSE bytes, never the local SDK credential. Requests
             // still pass the real HTTP authorization middleware and route guards.
-            const terminalIpcStreams = new Map<string, { senderId: number; controller: AbortController }>();
+            const terminalIpcStreams = new Map<string, { senderId: number; controller: AbortController; credit: boolean; resume?: () => void }>();
             const assertTerminalStreamRenderer = (event: any): void => {
               if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
                   event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('Terminal stream requires the owned main renderer');
@@ -9915,23 +9915,34 @@ async function initializeServices() {
               assertTerminalStreamRenderer(event);
               if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Invalid terminal stream request');
               const input = args as Record<string, unknown>;
-              if (Object.keys(input).some(key => !['streamId', 'terminalId', 'agentId', 'sessionId'].includes(key))) throw new Error('Unknown terminal stream input');
+              if (Object.keys(input).some(key => !['streamId', 'terminalId', 'agentId', 'sessionId', 'deviceId'].includes(key))) throw new Error('Unknown terminal stream input');
               if (typeof input.streamId !== 'string' || !/^[a-f0-9-]{36}$/i.test(input.streamId)) throw new Error('Invalid stream receipt');
               for (const key of ['terminalId', 'agentId', 'sessionId']) {
                 if (typeof input[key] !== 'string' || !(input[key] as string).trim() || (input[key] as string).length > 256 || /[\x00-\x1f]/.test(input[key] as string)) throw new Error('Invalid terminal stream scope');
               }
+              if (input.deviceId !== undefined && (typeof input.deviceId !== 'string' || !/^[a-f0-9]{16}$/i.test(input.deviceId))) throw new Error('Invalid terminal device selector');
               if (terminalIpcStreams.has(input.streamId) || terminalIpcStreams.size >= 16) throw new Error('Terminal stream capacity exceeded');
               const streamId = input.streamId;
               const controller = new AbortController();
               const sender = event.sender;
               const frame = event.senderFrame;
-              terminalIpcStreams.set(streamId, { senderId: sender.id, controller });
+              const receipt = { senderId: sender.id, controller, credit: false } as { senderId: number; controller: AbortController; credit: boolean; resume?: () => void };
+              terminalIpcStreams.set(streamId, receipt);
               const cancel = () => controller.abort();
               sender.once('destroyed', cancel);
               sender.once('did-start-navigation', cancel);
               const cleanup = () => {
                 controller.abort(); terminalIpcStreams.delete(streamId);
                 sender.removeListener('destroyed', cancel); sender.removeListener('did-start-navigation', cancel);
+              };
+              const waitForPull = async (): Promise<void> => {
+                if (controller.signal.aborted) throw new Error('Terminal stream canceled');
+                if (receipt.credit) { receipt.credit = false; return; }
+                await new Promise<void>((resolve, reject) => {
+                  const aborted = () => { receipt.resume = undefined; reject(new Error('Terminal stream canceled')); };
+                  receipt.resume = () => { controller.signal.removeEventListener('abort', aborted); receipt.resume = undefined; resolve(); };
+                  controller.signal.addEventListener('abort', aborted, { once: true });
+                });
               };
               const deliver = (payload: unknown): void => {
                 if (sender.isDestroyed() || frame.detached || sender.mainFrame !== frame) { cancel(); return; }
@@ -9942,6 +9953,7 @@ async function initializeServices() {
               const url = new URL(`/terminal/sessions/${encodeURIComponent(input.terminalId as string)}/stream`, `http://127.0.0.1:${port}`);
               url.searchParams.set('agentId', input.agentId as string);
               url.searchParams.set('sessionId', input.sessionId as string);
+              if (input.deviceId) url.searchParams.set('deviceId', input.deviceId as string);
               const connectTimeout = setTimeout(cancel, 15000);
               try {
                 const response = await fetch(url, { method: 'POST', headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json', ...getLocalSdkAuthorizationHeaders() }, body: '{}', redirect: 'error', signal: controller.signal });
@@ -9951,14 +9963,17 @@ async function initializeServices() {
                 if (!response.headers.get('content-type')?.includes('text/event-stream') || response.headers.get('x-aglit-encrypted') === '1') { cleanup(); throw new Error('Unexpected local terminal stream format'); }
                 void (async () => {
                   const reader = response.body!.getReader();
-                  const decoder = new TextDecoder();
                   try {
-                    while (!controller.signal.aborted) {
-                      const next = await reader.read();
-                      if (next.done) break;
-                      deliver({ type: 'chunk', text: decoder.decode(next.value, { stream: true }) });
+                    let next = await reader.read();
+                    while (!next.done && !controller.signal.aborted) {
+                      // Credit follows ReadableStream pull, so replay size and live
+                      // bursts cannot create an unbounded Electron message queue.
+                      for (let offset = 0; offset < next.value.byteLength; offset += 65536) {
+                        await waitForPull();
+                        deliver({ type: 'chunk', bytes: next.value.slice(offset, offset + 65536) });
+                      }
+                      next = await reader.read();
                     }
-                    const trailing = decoder.decode(); if (trailing) deliver({ type: 'chunk', text: trailing });
                     if (!controller.signal.aborted) deliver({ type: 'end' });
                   } catch {
                     if (!controller.signal.aborted) { try { deliver({ type: 'error' }); } catch {} }
@@ -9966,6 +9981,14 @@ async function initializeServices() {
                 })();
                 return { status: response.status };
               } catch (error) { clearTimeout(connectTimeout); cleanup(); throw error; }
+            });
+            ipcMain.removeHandler('terminal-stream:pull');
+            ipcMain.handle('terminal-stream:pull', (event: any, streamId: unknown) => {
+              assertTerminalStreamRenderer(event);
+              if (typeof streamId !== 'string') throw new Error('Invalid stream receipt');
+              const receipt = terminalIpcStreams.get(streamId);
+              if (!receipt || receipt.senderId !== event.sender.id) throw new Error('Terminal stream receipt is not owned by this renderer');
+              if (receipt.resume) receipt.resume(); else receipt.credit = true;
             });
             ipcMain.removeHandler('terminal-stream:cancel');
             ipcMain.handle('terminal-stream:cancel', (event: any, streamId: unknown) => {
