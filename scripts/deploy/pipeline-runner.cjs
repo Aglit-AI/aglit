@@ -92,7 +92,15 @@ async function deviceInventory(id,job){
   const quote=s=>"'"+s.replace(/'/g,"'\\''")+"'";command=quote(exe)+' -e '+quote(evalScript);
  }
  if(device.connection.transport==='local'){
-  if(id!=='6274c588cc041450'||device.platform!=='mac'||device.connection.guestDns!=='agle.tailnet.ts.net')throw Error('Local control is restricted to the registered Agle guest');
+  const localAgle=id==='6274c588cc041450'&&device.platform==='mac'&&device.connection.guestDns==='agle.tailnet.ts.net';
+  // The native Windows builder observes its own runtime after sealing a build.
+  // Original-host binding is checked by trustedDevices; control still verifies
+  // the assigned guest's private-key fingerprint and authenticates local SDK IPC.
+  const localEglitBuild=buildMode&&buildPlatform==='win'&&id==='ecc0ab8810cb1ebf'&&
+   device.platform==='win'&&device.connection.guestDns==='eglit.tailnet.ts.net'&&
+   device.connection.physicalHost==='allens-windows.tailnet.ts.net'&&
+   ['inventory','metrics'].includes(input.action);
+  if(!localAgle&&!localEglitBuild)throw Error('Local control is restricted to registered native builder scope');
   const result=await control(input);if(result.deviceId!==id)throw Error('Device result mismatch');return verifyPublicAlias(id,result);
  }
  if(device.connection.transport==='hyper-v'){
