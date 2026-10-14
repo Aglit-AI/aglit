@@ -6,11 +6,15 @@ import {
   P1ChatConversation,
   P1ChatConversationSummary,
   RuntimeApiEndpoint,
-  requestRuntimeApi,
+  buildRuntimeApiPath,
 } from '@aglit-ai/types';
 import { create } from 'zustand';
 
-import { RemoteRequestGate } from '../utils/remoteRequestGate';
+import {
+  isNativeRemoteSessionContext,
+  requestNativeDeviceRecentChats,
+} from '@aglit-ai/public-api-client/browser-native-bootstrap';
+import { requestScopedRemoteJson } from '../api/scoped-remote-request';
 
 import { getRuntimeAPI } from '../api/runtime-api';
 import {
@@ -35,14 +39,7 @@ type LoadRecentConversationsResult = {
   skipped?: boolean;
 };
 
-const recentDeviceRequests = new RemoteRequestGate();
-
 type RecentChatTarget = { deviceId: string };
-class RecentChatResponseError extends Error {
-  constructor(readonly status: number) {
-    super(`Recent chats unavailable (${status})`);
-  }
-}
 const sortRecentSummaries = (summaries: P1ChatConversationSummary[]) =>
   summaries.sort(
     (a, b) =>
@@ -449,77 +446,84 @@ const loadRecentConversationSummaries = async (
         nextOffset: 0,
         lastScanTime: new Date(),
       };
-    const results = await Promise.allSettled(
-      targets.map(target =>
-        recentDeviceRequests.run(
-          JSON.stringify([
+    const readTarget = async (target: RecentChatTarget) => {
+      const request = {
+        deviceId: target.deviceId,
+        limit: normalizedOffset + limit,
+        offset: 0,
+        ...(normalizedAgentId ? { agentId: normalizedAgentId } : {}),
+        ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
+        ...(showHiddenChats ? { includeHidden: true } : {}),
+      };
+      const signal = AbortSignal.timeout(12000);
+      // The inventory only selects a target. Each read still proves possession of
+      // that device's verified channel and decodes its authenticated response.
+      const path = new URL(
+        buildRuntimeApiPath(RuntimeApiEndpoint.LIST_CHATS, {}, 'remote'),
+        window.location.origin
+      );
+      for (const [key, value] of Object.entries(request)) {
+        path.searchParams.set(key, String(value));
+      }
+      const data = (isNativeRemoteSessionContext()
+        ? await requestNativeDeviceRecentChats({ ...request, signal })
+        : await requestScopedRemoteJson(
             target,
-            useRemoteBootstrapStore.getState().remoteAccountLabel,
-            normalizedOffset,
-            limit,
-            normalizedAgentId,
-            remoteAuthUserEmail,
-            showHiddenChats,
-            getRemotePublicApiAuthHeaders(),
-          ]),
-          async () => {
-            const response = await requestRuntimeApi({
-              baseUrl: window.location.origin,
-              context: 'remote',
-              endpoint: RuntimeApiEndpoint.LIST_CHATS,
-              params: {},
-              query: {
-                limit: normalizedOffset + limit,
-                offset: 0,
-                agentId: normalizedAgentId,
-                remoteAuthUserEmail,
+            `${path.pathname}${path.search}`,
+            'GET',
+            undefined,
+            { signal }
+          )) as {
+        summaries?: RemoteSummaryLike[];
+        defaultSummaries?: RemoteSummaryLike[];
+        totalCount?: number;
+        hasMore?: boolean;
+      };
+      if (!data || !Array.isArray(data.summaries))
+        throw new Error('Recent chat summaries unavailable');
+      return {
+        ...data,
+        defaultSummaries: (data.defaultSummaries ?? [])
+          .map(item =>
+            normalizeSummary({
+              ...item,
+              sessionContext: {
+                ...item.sessionContext,
                 deviceId: target.deviceId,
-                ...(showHiddenChats ? { includeHidden: true } : {}),
               },
-              headers: getRemotePublicApiAuthHeaders(),
-              credentials: 'include',
-              signal: AbortSignal.timeout(12000),
-            });
-            if (!response.ok) throw new RecentChatResponseError(response.status);
-            const data = (await response.json()) as {
-              summaries?: RemoteSummaryLike[];
-              defaultSummaries?: RemoteSummaryLike[];
-              totalCount?: number;
-              hasMore?: boolean;
-            };
-            if (!Array.isArray(data.summaries))
-              throw new Error('Recent chat summaries unavailable');
-            return {
-              ...data,
-              defaultSummaries: (data.defaultSummaries ?? [])
-                .map(item =>
-                  normalizeSummary({
-                    ...item,
-                    sessionContext: {
-                      ...item.sessionContext,
-                      deviceId: target.deviceId,
-                    },
-                  })
-                )
-                .filter(
-                  (item): item is P1ChatConversationSummary =>
-                    Boolean(item) && !isInternalHiddenConversationId(item?.id)
-                ),
-              summaries: data.summaries
-                .map(item =>
-                  normalizeSummary({
-                    ...item,
-                    sessionContext: {
-                      ...item.sessionContext,
-                      deviceId: target.deviceId,
-                    },
-                  })
-                )
-                .filter((item): item is P1ChatConversationSummary => Boolean(item)),
-            };
+            })
+          )
+          .filter(
+            (item): item is P1ChatConversationSummary =>
+              Boolean(item) && !isInternalHiddenConversationId(item?.id)
+          ),
+        summaries: data.summaries
+          .map(item =>
+            normalizeSummary({
+              ...item,
+              sessionContext: {
+                ...item.sessionContext,
+                deviceId: target.deviceId,
+              },
+            })
+          )
+          .filter((item): item is P1ChatConversationSummary => Boolean(item)),
+      };
+    };
+    // Bound cross-device handshakes without retaining failed authorization results.
+    const results: PromiseSettledResult<Awaited<ReturnType<typeof readTarget>>>[] = [];
+    let nextTarget = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(4, targets.length) }, async () => {
+        while (nextTarget < targets.length) {
+          const index = nextTarget++;
+          try {
+            results[index] = { status: 'fulfilled', value: await readTarget(targets[index]) };
+          } catch (reason) {
+            results[index] = { status: 'rejected', reason };
           }
-        )
-      )
+        }
+      })
     );
     const pages = results.flatMap(result => (result.status === 'fulfilled' ? [result.value] : []));
     // Only retain display rows for transient failures from targets still in the
@@ -527,11 +531,11 @@ const loadRecentConversationSummaries = async (
     const unavailableTargets = targets.filter((_, index) => {
       const result = results[index];
       if (result.status !== 'rejected') return false;
+      const status = result.reason?.status;
       return (
-        !(result.reason instanceof RecentChatResponseError) ||
-        result.reason.status >= 500 ||
-        result.reason.status === 408 ||
-        result.reason.status === 429
+        (Number.isInteger(status) && (status >= 500 || status === 408 || status === 429)) ||
+        result.reason?.name === 'AbortError' ||
+        result.reason?.name === 'TimeoutError'
       );
     });
     const summaries = sortRecentSummaries(pages.flatMap(page => page.summaries));
