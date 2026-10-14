@@ -7497,16 +7497,6 @@ done''',
                 )
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
-                # A compatible live controller can promote application generations while its
-                # own update remains deferred. Only a missing safety contract or drift in
-                # its loaded canonical bundle requires adoption before promotion.
-                publisher_fingerprint_changed = (
-                    (pre_promotion_handoff.get('currentBuild') or {}).get('publisherFingerprint')
-                    != (pre_promotion_handoff.get('candidateBuild') or {}).get('publisherFingerprint')
-                )
-                # Explicit maintenance adopts changed controller bytes even when the publisher
-                # protocol is unchanged. Normal rollouts may defer a compatible controller update.
-                # Publisher protocol updates also require the matching controller before promotion.
                 controller_adopted_before_promotion = False
                 # Readiness behavior is controller-owned. Adopt changed verified controller
                 # bytes before checking a new generation, even when publisher code is unchanged.
@@ -12814,16 +12804,6 @@ done''',
                 )
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
-                # A compatible live controller can promote application generations while its
-                # own update remains deferred. Only a missing safety contract or drift in
-                # its loaded canonical bundle requires adoption before promotion.
-                publisher_fingerprint_changed = (
-                    (pre_promotion_handoff.get('currentBuild') or {}).get('publisherFingerprint')
-                    != (pre_promotion_handoff.get('candidateBuild') or {}).get('publisherFingerprint')
-                )
-                # Explicit maintenance adopts changed controller bytes even when the publisher
-                # protocol is unchanged. Normal rollouts may defer a compatible controller update.
-                # Publisher protocol updates also require the matching controller before promotion.
                 controller_adopted_before_promotion = False
                 # Readiness behavior is controller-owned. Adopt changed verified controller
                 # bytes before checking a new generation, even when publisher code is unchanged.
