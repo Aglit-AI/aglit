@@ -4684,7 +4684,7 @@ namespace AglitManaged {
   $displayReady = @($displayModes | Where-Object { $_.width -eq 1440 -and $_.height -eq 900 }).Count -gt 0
   # This is preparation, not proof of an interactive browser connection.
   # Missing native assets block rollout instead of falling back to the retired extension.
-  $nativePluginRoot = if ($env:AGLIT_CODEX_NATIVE_PLUGIN_SOURCE) { $env:AGLIT_CODEX_NATIVE_PLUGIN_SOURCE } else { Join-Path $runtimeProfileRoot '.codex' }
+  $nativePluginRoot = if ($env:AGLIT_CODEX_NATIVE_PLUGIN_SOURCE) { $env:AGLIT_CODEX_NATIVE_PLUGIN_SOURCE } else { Join-Path $runtimeUserDataRoot 'codex-home\.codex' }
   $nativeControlPrepared = (
     (Test-Path -LiteralPath (Join-Path $nativePluginRoot '.tmp\bundled-marketplaces\openai-bundled') -PathType Container) -and
     (Test-Path -LiteralPath (Join-Path $appRuntimeRoot 'node_modules\@openai\codex\bin\codex.js') -PathType Leaf)

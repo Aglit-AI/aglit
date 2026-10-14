@@ -82,7 +82,9 @@ if(-not $registered){
 $hostManifest=Get-Content $registered.'(default)' -Raw|ConvertFrom-Json
 if($hostManifest.name -cne 'com.openai.codexextension' -or $hostManifest.allowed_origins -notcontains 'chrome-extension://hehggadaopoacecdllhhajmbjkdcmajg/' -or
  (Get-FileHash $hostManifest.path -Algorithm SHA256).Hash -ine $reviewedChromeFiles['extension-host\windows\x64\extension-host.exe']){throw 'Native Chrome host registration does not match the verified Store bundle'}
-$nativeAssetRoot=Join-Path $RuntimeProfileRoot '.codex'
+# Keep Aglit's public plugin configuration separate from the native app's
+# mutable cache. A first launch can replace that cache with browser-only pipes.
+$nativeAssetRoot=Join-Path $RuntimeProfileRoot 'AppData\Roaming\Aglit AI\codex-home\.codex'
 $marketplace=Join-Path $nativeAssetRoot '.tmp\bundled-marketplaces\openai-bundled'
 $cache=Join-Path $nativeAssetRoot ('plugins\cache\openai-bundled\unified-computer-use\'+$manifest.version)
 foreach($dest in @($marketplace,$cache)){
