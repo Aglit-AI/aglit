@@ -361,3 +361,10 @@ New uploads check Apple before building and immediately before uploading, and
 retain an exclusive upload-started marker. NFC releases reject incompatible
 manual provisioning profiles and use normal automatic provisioning. Production
 rollout and installed-device credential acceptance remain separate gates.
+
+The native TestFlight adapter sets an explicit UTF-8 locale because LaunchAgents
+have no interactive-shell locale and CocoaPods otherwise rejects path normalization.
+Read-only recovery also recognizes unchanged, revision-bound source/dependencies
+with an empty external output directory as an unstarted preparation. It retains
+those inputs in place. Any partial output, upload marker, noncanonical path,
+changed mobile source, active process or matching Apple build keeps quarantine.
