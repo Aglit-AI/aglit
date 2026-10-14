@@ -86,10 +86,26 @@ the current guest user; its real license/install feasibility remains unverified.
 A reviewed follow-up keeps custody paths aligned after staging-directory rename.
 Four TypeScript and three fixed JavaScript program syntax checks passed. Vendor
 permission onboarding and actual native model/browser evidence remain required.
-The current mutable vendor download URLs provide no version/hash metadata; real
-public artifact acquisition and content review are in progress before a new build
-is frozen. The installed reviewed Mac bundle's public resources passed bounded
-inventory compatibility, which does not establish today's download contents.
+Actual public vendor acquisition now established the current Mac DMG as
+783,674,802 bytes, SHA-256
+`4ab4d4569c5728ab0c6d314ce0ab0dcb84f861378a7a9bb2360100021b15a4cc`.
+Native publisher and Gatekeeper checks passed for version `26.1007.71326`.
+Its public browser driver matches the reviewed native driver, and its public
+asset inventory passed. The installer now admits that exact release while
+retaining the earlier reviewed version. It checks the whole DMG digest before
+mounting or copying; future mutable-URL byte drift requires a reviewed update.
+Separate private mountpoints also fix the fresh Chrome-then-Codex sequence.
+The current Windows MSIX is 944,929,441 bytes, SHA-256
+`230573079dc6ec7060c76778d470c029be90dddcc1efcb79427a3620864c816e`.
+Its resources match the existing pins, and native Authenticode verification
+passed on original allens-windows with the exact expected publisher. Neither
+vendor app was installed or launched during acquisition review.
+
+A fresh Chrome product check clicked the actual public Home `Download app`
+control. The live homepage still displayed `Hire Employee`; its `/download`
+destination reported the customer Mac installer unavailable. No installer was
+downloaded or executed. The replacement direct Download/Console source remains
+unpublished, and the public journey still fails acceptance.
 
 The current Mac retained the actual source50d bootstrap compilation. A separate
 source1814 restore-helper compilation also returned native Swift exit zero,
@@ -194,10 +210,16 @@ exclusive physical blocks saved. The native receipt SHA-256 is
 `57bd15d25d93d35ad9ff5a8881a78eb793f6f4f720d669d457ad91199a7ebbdc`.
 All owned native processes and the shared lease settled. This was a preparation
 boundary check, with no VM or distribution admission.
-The offline bootstrap's old exact directory-set guard still rejects the new
-compiler/staging records. Its paired closed-custody admission is being repaired
-before actual factory creation. Separate worker/tooling provenance also needs
-exact source/compilation binding; the existing worker receipt must not be relabeled.
+The paired offline admission repair is now integrated from source78127ce24.
+It accepts exactly the producer's held compiler/staging records and hashes,
+rejects extra artifacts, and binds the unchanged worker to its original source50d
+compilation receipt and unsigned binary. Current tooling must contain identical
+worker source bytes; signed-worker code must match the retained unsigned code.
+The signer's imported offline-source digest was refreshed separately without
+changing the frozen e77 signing packet. Independent source review and five
+focused syntax checks plus two JSON contract parses passed. Actual production
+preparation, offline bootstrap and fresh VM execution remain unverified. The
+legacy factory output-root migration is being paired before creation.
 
 The isolated draft branch now includes reviewed factory-consumer source through
 f9a8b05d. It preserves legacy enrollment, accepts only a qualified installed
