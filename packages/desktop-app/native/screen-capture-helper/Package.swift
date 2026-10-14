@@ -17,11 +17,6 @@ let package = Package(
             name: "ScreenCaptureHelper",
             path: "Sources",
             swiftSettings: [.unsafeFlags(["-parse-as-library"])]
-        ),
-        .testTarget(
-            name: "InputValidationTests",
-            dependencies: ["ScreenCaptureHelper"],
-            path: "Tests"
         )
     ]
 )

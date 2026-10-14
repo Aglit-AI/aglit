@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Original Agle final Mac guest native baseline artifact inputs",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "sourceCommit", "appPath", "publicEnrollment", "outputId", "url"],
+  "properties": {
+    "kind": {"const": "aglit-customer-mac-native-guest-artifact-input-v1"},
+    "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "appPath": {"type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^/Users/admin/[^\\x00-\\x1f\\x7f]+/release/customer-native-guest-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}/mac-arm64/Aglit AI\\.app$"},
+    "publicEnrollment": {"type": "string", "minLength": 1, "maxLength": 4096},
+    "outputId": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},
+    "url": {"type": "string", "pattern": "^https://github\\.com/Aglit-AI/desktop-app-release/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\\.zip$"}
+  }
+}

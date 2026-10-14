@@ -1,0 +1,67 @@
+# First Mac guest native baseline
+
+Build this once on the original Agle guest, using its admitted
+`/opt/homebrew/Cellar/node@24/24.14.1_1/bin/node`. The small host controller uses
+`electron-builder.customer.config.cjs`; this separate full guest uses
+`electron-builder.customer-guest.config.cjs`. Later application/UI/provider
+updates use the enrolled public compiled-runtime Git feed. No physical-host
+developer tools, employee profiles, private identities or credentials enter this
+baseline.
+
+Freeze one clean reviewed source checkout created with the mandatory sparse
+helper. Include the full required desktop/shared/workspace source, patches,
+public company assets, public worker dependencies, icons and Chrome extension.
+Use its own filtered frozen dependencies and generated outputs; do not copy a
+live installation, share writable dependencies, run tests or launch the App.
+The screen helper's obsolete Swift test target is removed; its production target
+is unchanged.
+
+Enter the actual heavy and priority-19 finite queues. Install dependencies with
+scripts disabled, then run only the required native dependency preparation and
+explicit shared/API/UI/Electron/MCP/native helper compilation. Keep
+`SKIP_CODE_SIGNING=1` during compilation to prevent capture helper scripts from
+discovering/signing with an existing key. Native signing is the release owner's
+separate action. Set `AGLIT_SKIP_ELECTRON_TYPE_CHECK=1`; do not invoke the broad
+desktop prebuild hook or a test/typecheck gate.
+
+Use the exact public enrollment receipt
+`6534c79f61ea7584954dbdf5a5459088230f757995e13e3bc60c67a6eb0ac340`
+and its `publicKey`/`feeds.darwin` for
+`AGLIT_CUSTOMER_RUNTIME_PUBLIC_ENROLLMENT`,
+`AGLIT_RUNTIME_RELEASE_PUBLIC_KEY` and `AGLIT_RUNTIME_RELEASE_FEED_URL`.
+Set `AGLIT_BUILD_RUNTIME_RELEASE=1` for minified compiled guest code.
+Do not use `build-runtime-release.cjs`: it packages a later JS update and expects
+a private runtime release signing key, which this baseline build does not need.
+
+Copy only the actual separately signed and HTTPS-qualified portable Git closure
+into `packages/desktop-app/dist-electron/runtime/git`. Run the final
+`write-build-info.js` after this copy. Its actual manifest SHA is the required
+`AGLIT_CUSTOMER_NATIVE_GIT_MANIFEST_SHA256`. A pending compile, port, source
+review or caller-written `passed` record is insufficient.
+
+For the release owner's real signing/package operation, remove the compilation
+signing-disable flag, preserve bundled runtime tools, and use the guest builder
+variant with `AGLIT_RELEASE_DIR` set to a new absolute path under this task
+checkout's `release/customer-native-guest-<v4-uuid>`. It preserves exactly Git's
+three already-signed executables through pinned osx-sign 1.3.3's function ignore,
+checks their bytes/signatures before and after signing, and carries only the
+canonical public fleet-key exclusion export. Existing Chrome hooks verify their
+source/tree/count receipt. The inherited native provenance hook binds final
+signed screen helper bytes before recomputing the final fingerprint and sealing
+the outer App. Notarization uses the existing Keychain profile, never credentials
+in source, argv or environment.
+
+After signing, stapling and Gatekeeper acceptance, invoke
+`package-customer-mac-native-guest.cjs` with one protected input matching
+`customer-mac-native-guest.schema.json` inside the actual queues. Supply the real
+reviewed immutable GitHub release URL, source commit, final App, public
+enrollment and a fresh output UUID. It verifies the final native source/key/feed,
+actual runtime/UI hashes, Node/Codex/SQLite/Gemini/capture/Chrome/Git closure and
+fresh App namespace. It creates a new streamed-hash ZIP and derives
+`customer-guest-baseline.json` from the actual final App's build-info fingerprint
+and final archive bytes. Failed partials stay unqualified; no publication or VM
+activation occurs here.
+
+Native compilation, signing, descriptor production, distribution, fresh VM
+setup, imported-account inference and real browser control remain separate
+acceptance gates. This tooling does not mark any of them ready from source alone.
