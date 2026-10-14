@@ -371,8 +371,6 @@
                     type: boolean
                   claudeCodeLoggedIn:
                     type: boolean
-                  geminiCodeLoggedIn:
-                    type: boolean
                   qwenLoggedIn:
                     type: boolean
                   grokLoggedIn:
@@ -384,10 +382,6 @@
                     items:
                       type: string
                   claudeCodeEvidencePaths:
-                    type: array
-                    items:
-                      type: string
-                  geminiCodeEvidencePaths:
                     type: array
                     items:
                       type: string
@@ -1185,9 +1179,6 @@
                         type: string
                         nullable: true
                       codexCliPath:
-                        type: string
-                        nullable: true
-                      geminiCliPath:
                         type: string
                         nullable: true
                       qwenCliPath:

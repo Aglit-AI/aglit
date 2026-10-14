@@ -2313,8 +2313,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             );
           case 'claude':
             return modelLower.startsWith('claude-');
-          case 'gemini':
-            return modelLower.startsWith('gemini');
           case 'grok':
             return modelLower.startsWith('grok');
           case 'qwen':
@@ -2322,7 +2320,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           case 'copilot':
             return (
               modelLower.startsWith('claude-') ||
-              modelLower.startsWith('gemini') ||
               modelLower.startsWith('gpt-') ||
               modelLower.includes('codex')
             );
@@ -2568,7 +2565,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         isSubInvocation,
         voiceMode,
         hidden, // Hidden mode: skip all file I/O (for ephemeral invocations like intent classification)
-        disableTools, // When true, force provider tool use off (Gemini/Codex/Claude no-tool mode)
+        disableTools, // When true, force provider tool use off (Codex/Claude no-tool mode)
         autoApproveTools, // Test mode: bypass tool approvals for this session
         provider: requestBodyProvider, // Provider override from request body (e.g., for priming)
         model: requestBodyModel, // Model override from request body
@@ -2718,7 +2715,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `1c) When multiple near-identical screenshots/frames exist, use the latest relevant frame from the active stream; do not stall trying to find an exact historical image match.\n` +
           `2) Otherwise, ${buildAutomaticSpokenReplyInstruction()}\n` +
           `3) If the task is multi-step, call p1_todo action:"add" to create a plan.\n` +
-          `4) The FINAL tool call for each handled user message MUST usually be p1_system respond_to_user (ALL providers: Codex, Claude, Gemini, Qwen). The exception is when you intentionally enter an awaiting-user-input state via p1_system request_clarification. Use request_clarification only when unresolved todos remain and you need to actively ask a new question.\n\n` +
+          `4) The FINAL tool call for each handled user message MUST usually be p1_system respond_to_user (ALL providers: Codex, Claude, Qwen). The exception is when you intentionally enter an awaiting-user-input state via p1_system request_clarification. Use request_clarification only when unresolved todos remain and you need to actively ask a new question.\n\n` +
           `[USER MESSAGE] ${userQuery}`;
         const sessionPath = resolveSessionPath(storageManager, {
           agentId,
@@ -4555,8 +4552,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             );
           case 'claude':
             return modelLower.startsWith('claude-');
-          case 'gemini':
-            return modelLower.startsWith('gemini');
           case 'grok':
             return modelLower.startsWith('grok');
           case 'qwen':
@@ -4564,7 +4559,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           case 'copilot':
             return (
               modelLower.startsWith('claude-') ||
-              modelLower.startsWith('gemini') ||
               modelLower.startsWith('gpt-') ||
               modelLower.includes('codex')
             );
@@ -4732,7 +4726,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (aglitRouteCandidates.length === 0) {
           const routeTargets = effectiveAgentProviderSettings?.aglitRouteTargets ?? [];
           const configuredTargets =
-            routeTargets.length > 0 ? routeTargets.join(', ') : 'claude, codex, gemini, copilot';
+            routeTargets.length > 0 ? routeTargets.join(', ') : 'claude, codex, copilot';
           const errorMsg = `Aglit could not find an available routed provider. Configure at least one enabled route target and sign in to one of: ${configuredTargets}.`;
           verboseLog(`❌ [ProviderInvocationRouter] ${errorMsg}`);
           res.write(`data: ${JSON.stringify({ type: 'error', error: errorMsg })}\n\n`);
@@ -4796,7 +4790,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       } else if (
         selectedProviderRouter === 'aglit' &&
         selectedProviderTransport &&
-        ['codex', 'grok', 'claude', 'gemini', 'copilot', 'ollama', 'qwen'].includes(
+        ['codex', 'grok', 'claude', 'copilot', 'ollama', 'qwen'].includes(
           effectiveProviderForAgent
         )
       ) {
@@ -7357,34 +7351,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   setTimeout(() => {
                     startInvocationAttempt(capacityRetryAttempt, transientProviderRetryAttempt);
                   }, 150);
-                  return;
-                }
-
-                const providerEventDetails =
-                  providerEventPayload?.details &&
-                  typeof providerEventPayload.details === 'object' &&
-                  !Array.isArray(providerEventPayload.details)
-                    ? (providerEventPayload.details as Record<string, unknown>)
-                    : null;
-                const shouldRetryTransientGeminiCapacity =
-                  !policyFailure &&
-                  effectiveProviderForAgent === 'gemini' &&
-                  capacityRetryAttempt < 1 &&
-                  code !== 143 &&
-                  signal == null &&
-                  providerEventDetails?.transientCapacity === true;
-                if (shouldRetryTransientGeminiCapacity) {
-                  const nextAttempt = capacityRetryAttempt + 1;
-                  verboseLog(
-                    `🔁 [ProviderInvocationRouter] Retrying Gemini invocation after transient capacity (attempt ${nextAttempt}/1)`
-                  );
-                  providerErrorWithSpecificMessageObserved = false;
-                  providerErrorDetailHint = null;
-                  stderrLineBuffer = '';
-                  stderrLineOmitted = false;
-                  setTimeout(() => {
-                    startInvocationAttempt(nextAttempt, transientProviderRetryAttempt);
-                  }, 250);
                   return;
                 }
 

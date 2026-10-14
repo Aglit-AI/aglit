@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 
-export type DiscoveredProvider = 'claude' | 'codex' | 'grok' | 'gemini';
+export type DiscoveredProvider = 'claude' | 'codex' | 'grok';
 export interface ProviderHomeContext {
   userHome: string;
   appRuntimeRoot: string;
@@ -32,7 +32,6 @@ export function discoverProviderHomes(context: ProviderHomeContext): Record<Disc
     claude: paths.join(context.appRuntimeRoot, 'claude'),
     codex: paths.join(context.appRuntimeRoot, 'codex-home', '.codex'),
     grok: paths.join(context.appRuntimeRoot, 'grok-home'),
-    gemini: paths.join(context.appRuntimeRoot, '.gemini'),
   };
   const resolve = (provider: DiscoveredProvider, overrides: string[], native: string): ProviderHome => {
     // Managed and guest identities must never inherit the physical user's provider accounts.
@@ -40,9 +39,7 @@ export function discoverProviderHomes(context: ProviderHomeContext): Record<Disc
     for (const key of overrides) {
       const value = context.env[key]?.trim();
       if (!value) continue;
-      let candidate = absolute(value, `${provider} home`);
-      // Gemini CLI treats GEMINI_CLI_HOME as HOME, not as its .gemini directory.
-      if (key === 'GEMINI_CLI_HOME') candidate = paths.join(candidate, '.gemini');
+      const candidate = absolute(value, `${provider} home`);
       return { configDir: candidate, source: 'override' };
     }
     const candidate = paths.join(context.userHome, native);
@@ -54,6 +51,5 @@ export function discoverProviderHomes(context: ProviderHomeContext): Record<Disc
     claude: resolve('claude', ['CLAUDE_CONFIG_DIR'], '.claude'),
     codex: resolve('codex', ['CODEX_HOME'], '.codex'),
     grok: resolve('grok', ['GROK_HOME'], '.grok'),
-    gemini: resolve('gemini', ['GEMINI_CONFIG_DIR', 'GEMINI_CLI_HOME'], '.gemini'),
   };
 }

@@ -36,43 +36,6 @@ interface UseProviderAuthFlowOptions {
   onAuthenticated?: (provider: Provider) => void;
 }
 
-interface ProviderOauthCanaryResponse {
-  success?: boolean;
-  error?: string;
-  data?: {
-    ok?: boolean;
-    provider?: string;
-    errorType?: string;
-    message?: string;
-    detail?: string;
-    verificationUrl?: string;
-    exitCode?: number | null;
-    signal?: string | null;
-  };
-}
-
-const GEMINI_ACCOUNT_VERIFICATION_HELP_URL = 'https://support.google.com/accounts?p=al_alert';
-
-const extractGeminiVerificationUrlFromPrompt = (promptChunk: string): string | null => {
-  if (!promptChunk) {
-    return null;
-  }
-
-  const signinMatch = promptChunk.match(
-    /https:\/\/accounts\.google\.com\/signin\/continue[^\s)]*/i
-  );
-  if (signinMatch?.[0]) {
-    return signinMatch[0].trim();
-  }
-
-  const helpMatch = promptChunk.match(/https:\/\/support\.google\.com\/accounts\?p=al_alert/i);
-  if (helpMatch?.[0]) {
-    return helpMatch[0].trim();
-  }
-
-  return null;
-};
-
 export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAuthFlowOptions) {
   const [authState, setAuthState] = useState<ProviderAuthState>({
     provider: null,
@@ -105,16 +68,8 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
   const claudeGoogleLoginPromptHandledRef = useRef(false);
   const claudeRescueAttemptedRef = useRef(false);
   const authDialogConfirmedRef = useRef(false);
-  const geminiBrowserLaunchPromptHandledRef = useRef(false);
-  const geminiVerificationPromptDetectedRef = useRef(false);
-  const geminiVerificationPromptHandledRef = useRef(false);
-  const geminiVerificationNoticeShownRef = useRef(false);
   const skipAuthSequenceRef = useRef(false);
   const launchToastShownRef = useRef(false);
-  const authCanaryInFlightRef = useRef(false);
-  const authCanaryPassedRef = useRef(false);
-  const authCanaryFailedRef = useRef(false);
-  const geminiVerificationUrlOpenedRef = useRef(false);
   const onAuthenticatedRef = useRef<((provider: Provider) => void) | undefined>(onAuthenticated);
   const [waitingHint, setWaitingHint] = useState<string | null>(null);
   const [deviceCode, setDeviceCode] = useState<string | null>(null);
@@ -162,16 +117,8 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     claudeGoogleLoginPromptHandledRef.current = false;
     claudeRescueAttemptedRef.current = false;
     authDialogConfirmedRef.current = false;
-    geminiBrowserLaunchPromptHandledRef.current = false;
-    geminiVerificationPromptDetectedRef.current = false;
-    geminiVerificationPromptHandledRef.current = false;
-    geminiVerificationNoticeShownRef.current = false;
     skipAuthSequenceRef.current = false;
     launchToastShownRef.current = false;
-    authCanaryInFlightRef.current = false;
-    authCanaryPassedRef.current = false;
-    authCanaryFailedRef.current = false;
-    geminiVerificationUrlOpenedRef.current = false;
     setWaitingHint(null);
     setDeviceCode(null);
     setVerificationUrl(null);
@@ -192,19 +139,17 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
 
     setWaitingHint(null);
     const providerLabel =
-      authState.provider === 'gemini'
-        ? 'Google'
-        : authState.provider === 'claude'
-          ? 'Claude'
-          : authState.provider === 'codex'
-            ? 'OpenAI'
-            : authState.provider === 'qwen'
-              ? 'Qwen'
-              : authState.provider === 'grok'
-                ? 'Grok'
-                : authState.provider === 'copilot'
-                  ? 'GitHub Copilot'
-                  : 'your provider';
+      authState.provider === 'claude'
+        ? 'Claude'
+        : authState.provider === 'codex'
+          ? 'OpenAI'
+          : authState.provider === 'qwen'
+            ? 'Qwen'
+            : authState.provider === 'grok'
+              ? 'Grok'
+              : authState.provider === 'copilot'
+                ? 'GitHub Copilot'
+                : 'your provider';
     const timer = setTimeout(() => {
       setWaitingHint(
         `Still waiting for ${providerLabel} OAuth completion. Check your browser and finish any remaining verification steps.`
@@ -249,65 +194,6 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       return true;
     },
     [authState.mode, enabled, terminalState.sendInput]
-  );
-
-  const runProviderOauthCanary = useCallback(
-    async (
-      provider: Provider
-    ): Promise<{
-      ok: boolean;
-      errorMessage: string | null;
-      verificationUrl: string | null;
-      errorType: string | null;
-    }> => {
-      if (provider !== 'gemini') {
-        return { ok: true, errorMessage: null, verificationUrl: null, errorType: null };
-      }
-
-      try {
-        const response = await typedApi.call<ProviderOauthCanaryResponse>({
-          method: 'POST',
-          path: `/system/setup/providers/${provider}/oauth-canary`,
-          body: { prompt: 'hi' },
-        });
-        const canaryData = response?.data;
-        if (response?.success && canaryData?.ok) {
-          providerAuthDebugLog('[ProviderAuth] Gemini OAuth canary passed', {
-            provider,
-          });
-          return { ok: true, errorMessage: null, verificationUrl: null, errorType: null };
-        }
-
-        const errorMessage =
-          canaryData?.message ||
-          response?.error ||
-          'Signed in, but Gemini failed a quick verification prompt. Try switching accounts and retry.';
-        const verificationUrl = canaryData?.verificationUrl?.trim() || null;
-        const errorType =
-          typeof canaryData?.errorType === 'string' && canaryData.errorType.trim().length > 0
-            ? canaryData.errorType.trim()
-            : null;
-        providerAuthDebugLog('[ProviderAuth] Gemini OAuth canary failed', {
-          provider,
-          errorType,
-          message: errorMessage,
-          detail: canaryData?.detail,
-          verificationUrl,
-        });
-        return { ok: false, errorMessage, verificationUrl, errorType };
-      } catch (error) {
-        const errorMessage =
-          error instanceof Error
-            ? error.message
-            : 'Signed in, but Gemini verification failed unexpectedly. Please retry.';
-        providerAuthDebugLog('[ProviderAuth] Gemini OAuth canary request failed', {
-          provider,
-          error,
-        });
-        return { ok: false, errorMessage, verificationUrl: null, errorType: null };
-      }
-    },
-    []
   );
 
   useEffect(() => {
@@ -362,83 +248,6 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       const nextVerificationUrl = extractCopilotVerificationUrl(promptRawChunk);
       if (nextVerificationUrl) {
         setVerificationUrl(prev => prev ?? nextVerificationUrl);
-      }
-    }
-
-    if (
-      authState.provider === 'gemini' &&
-      !geminiBrowserLaunchPromptHandledRef.current &&
-      (promptChunk.includes('do you want to continue') ||
-        promptChunk.includes('opening authentication page in your browser'))
-    ) {
-      geminiBrowserLaunchPromptHandledRef.current = true;
-      setTimeout(() => {
-        if (!enabled) {
-          return;
-        }
-        terminalState.sendInput(lineBreak);
-        providerAuthDebugLog(() => [
-          '[ProviderAuth] Confirmed Gemini browser launch prompt',
-          { mode: authState.mode },
-        ]);
-      }, 200);
-    }
-
-    if (authState.provider === 'gemini') {
-      const hasFurtherActionPrompt =
-        (promptChunk.includes('further action is required to use this service') &&
-          promptChunk.includes('verify your account')) ||
-        (promptChunk.includes('verify your account') &&
-          promptChunk.includes('change authentication')) ||
-        promptChunk.includes('support.google.com/accounts?p=al_alert');
-      if (hasFurtherActionPrompt) {
-        geminiVerificationPromptDetectedRef.current = true;
-        sawOauthPromptRef.current = true;
-        authCanaryFailedRef.current = true;
-        if (!geminiVerificationPromptHandledRef.current) {
-          geminiVerificationPromptHandledRef.current = true;
-          setTimeout(() => {
-            if (!enabled) {
-              return;
-            }
-            terminalState.sendInput(lineBreak);
-            providerAuthDebugLog(() => [
-              '[ProviderAuth] Confirmed Gemini account verification prompt',
-              { mode: authState.mode },
-            ]);
-          }, 250);
-        }
-
-        const verificationUrl =
-          extractGeminiVerificationUrlFromPrompt(promptChunk) ||
-          GEMINI_ACCOUNT_VERIFICATION_HELP_URL;
-        if (
-          verificationUrl &&
-          !geminiVerificationUrlOpenedRef.current &&
-          window.electronAPI?.openExternal
-        ) {
-          geminiVerificationUrlOpenedRef.current = true;
-          void window.electronAPI.openExternal(verificationUrl).catch(() => {});
-        }
-
-        if (!geminiVerificationNoticeShownRef.current) {
-          geminiVerificationNoticeShownRef.current = true;
-          clearTimeouts();
-          setAuthState(prev => {
-            if (
-              prev.provider !== 'gemini' ||
-              (prev.status !== 'waiting' && prev.status !== 'launching')
-            ) {
-              return prev;
-            }
-            return {
-              ...prev,
-              status: 'error',
-              error:
-                'Google requires additional account verification. Complete verification in your browser, then retry sign-in if needed.',
-            };
-          });
-        }
       }
     }
 
@@ -624,8 +433,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     }
 
     if (
-      authState.provider &&
-      (authState.provider === 'gemini' || authState.provider === 'qwen') &&
+      authState.provider === 'qwen' &&
       !authDialogConfirmedRef.current
     ) {
       const authDialogHints = [
@@ -687,14 +495,6 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       claudeGoogleLoginPromptHandledRef.current = false;
       claudeRescueAttemptedRef.current = false;
       authDialogConfirmedRef.current = false;
-      geminiBrowserLaunchPromptHandledRef.current = false;
-      geminiVerificationPromptDetectedRef.current = false;
-      geminiVerificationPromptHandledRef.current = false;
-      geminiVerificationNoticeShownRef.current = false;
-      authCanaryInFlightRef.current = false;
-      authCanaryPassedRef.current = false;
-      authCanaryFailedRef.current = false;
-      geminiVerificationUrlOpenedRef.current = false;
       // Codex receives an explicit "login" command as part of terminal launch.
       // Claude still benefits from deterministic Enter + /login priming to get past
       // first-run prompts and reliably open OAuth from setup retries.
@@ -722,7 +522,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
             status: authenticated ? 'authenticated' : 'error',
             error: authenticated
               ? null
-              : "Aglit uses Aglit's model first, then falls back to model providers on this computer. Connect Claude, Codex, Gemini, or Copilot to enable local fallback.",
+              : "Connect Claude, Codex, Qwen, Grok, or Copilot to enable local fallback.",
             terminalSessionId: null,
           });
           if (authenticated && onAuthenticatedRef.current) {
@@ -750,33 +550,6 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
             status.providerSettings ?? null
           );
           if (alreadyAuthenticated) {
-            authCanaryInFlightRef.current = true;
-            const canary = await runProviderOauthCanary(provider);
-            authCanaryInFlightRef.current = false;
-            if (!canary.ok) {
-              authCanaryFailedRef.current = true;
-              const fallbackVerificationUrl =
-                canary.errorType === 'auth_required' ? GEMINI_ACCOUNT_VERIFICATION_HELP_URL : null;
-              if (
-                (canary.verificationUrl || fallbackVerificationUrl) &&
-                !geminiVerificationUrlOpenedRef.current &&
-                window.electronAPI?.openExternal
-              ) {
-                geminiVerificationUrlOpenedRef.current = true;
-                void window.electronAPI
-                  .openExternal(canary.verificationUrl || fallbackVerificationUrl || '')
-                  .catch(() => {});
-              }
-              setAuthState({
-                provider,
-                mode,
-                status: 'error',
-                error: canary.errorMessage || 'Provider verification failed.',
-                terminalSessionId: null,
-              });
-              return;
-            }
-            authCanaryPassedRef.current = true;
             setAuthState({
               provider,
               mode,
@@ -857,7 +630,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
         });
       }
     },
-    [clearTimeouts, runProviderOauthCanary]
+    [clearTimeouts]
   );
 
   const sendAuthSequence = useCallback(
@@ -868,7 +641,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       if (authSequenceSentRef.current) {
         return;
       }
-      const slowerProvider = authState.provider === 'gemini' || authState.provider === 'claude';
+      const slowerProvider = authState.provider === 'claude';
       if (reason === 'output' && slowerProvider && firstOutputAtRef.current) {
         const elapsed = Date.now() - firstOutputAtRef.current;
         const delayTarget = 2000;
@@ -1012,7 +785,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     }
 
     if (!authSequenceTimerRef.current) {
-      const slowerProvider = authState.provider === 'gemini' || authState.provider === 'claude';
+      const slowerProvider = authState.provider === 'claude';
       const fallbackDelay = slowerProvider ? 6000 : 2500;
       authSequenceTimerRef.current = setTimeout(() => {
         authSequenceTimerRef.current = null;
@@ -1128,42 +901,6 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
   ]);
 
   useEffect(() => {
-    if (
-      !enabled ||
-      authState.provider !== 'gemini' ||
-      authState.status !== 'waiting' ||
-      !authState.terminalSessionId
-    ) {
-      return;
-    }
-
-    const startTime = authStartedAtRef.current ?? Date.now();
-    const loginTimeoutMs = 90_000;
-    const elapsedMs = Date.now() - startTime;
-    const remainingMs = Math.max(0, loginTimeoutMs - elapsedMs);
-
-    const timer = setTimeout(() => {
-      if (!enabled) {
-        return;
-      }
-      setAuthState(prev => {
-        if (prev.provider !== 'gemini' || prev.status !== 'waiting') {
-          return prev;
-        }
-        return {
-          ...prev,
-          status: 'error',
-          error: geminiVerificationPromptDetectedRef.current
-            ? 'Google account verification is still required. Finish verification in your browser, or switch to a verified account and retry.'
-            : 'Gemini sign-in timed out. Try again and complete all browser verification prompts.',
-        };
-      });
-    }, remainingMs);
-
-    return () => clearTimeout(timer);
-  }, [authState.provider, authState.status, authState.terminalSessionId, enabled]);
-
-  useEffect(() => {
     const provider = authState.provider;
     if (
       !enabled ||
@@ -1177,9 +914,6 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     let cancelled = false;
     const checkAuth = async () => {
       try {
-        if (authCanaryFailedRef.current) {
-          return;
-        }
         const reloginStart = authStartedAtRef.current;
         if (authState.mode === 'relogin' && reloginStart && Date.now() - reloginStart < 4000) {
           return;
@@ -1199,7 +933,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
         if (authState.mode === 'relogin') {
           const reloginElapsed = reloginStart ? Date.now() - reloginStart : 0;
           const providerNeedsPromptConfirmation =
-            provider === 'gemini' || provider === 'qwen' || provider === 'claude';
+            provider === 'qwen' || provider === 'claude';
 
           if (!authenticated) {
             reloginAwaitingLogoutRef.current = false;
@@ -1235,41 +969,6 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
           return;
         }
 
-        if (!authCanaryPassedRef.current) {
-          if (authCanaryInFlightRef.current) {
-            return;
-          }
-          authCanaryInFlightRef.current = true;
-          const canary = await runProviderOauthCanary(provider);
-          authCanaryInFlightRef.current = false;
-          if (cancelled) {
-            return;
-          }
-          if (!canary.ok) {
-            authCanaryFailedRef.current = true;
-            const fallbackVerificationUrl =
-              canary.errorType === 'auth_required' ? GEMINI_ACCOUNT_VERIFICATION_HELP_URL : null;
-            if (
-              (canary.verificationUrl || fallbackVerificationUrl) &&
-              !geminiVerificationUrlOpenedRef.current &&
-              window.electronAPI?.openExternal
-            ) {
-              geminiVerificationUrlOpenedRef.current = true;
-              void window.electronAPI
-                .openExternal(canary.verificationUrl || fallbackVerificationUrl || '')
-                .catch(() => {});
-            }
-            clearTimeouts();
-            setAuthState(prev => ({
-              ...prev,
-              status: 'error',
-              error: canary.errorMessage || 'Provider verification failed.',
-            }));
-            return;
-          }
-          authCanaryPassedRef.current = true;
-        }
-
         setAuthState(prev => ({ ...prev, status: 'authenticated', error: null }));
         if (!authCallbackFiredRef.current && onAuthenticatedRef.current) {
           authCallbackFiredRef.current = true;
@@ -1287,14 +986,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       cancelled = true;
       clearInterval(interval);
     };
-  }, [
-    authState.mode,
-    authState.provider,
-    authState.status,
-    clearTimeouts,
-    enabled,
-    runProviderOauthCanary,
-  ]);
+  }, [authState.mode, authState.provider, authState.status, enabled]);
 
   return {
     provider: authState.provider,

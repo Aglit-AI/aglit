@@ -691,12 +691,6 @@ export function normalizeProviderInput(value?: string | null): Provider | null {
   if (lower === 'codex' || lower === 'openai') {
     return 'codex';
   }
-  if (lower === 'gemini') {
-    return 'gemini';
-  }
-  if (lower === 'google') {
-    return 'gemini';
-  }
   if (lower === 'grok' || lower === 'xai' || lower === 'x.ai') {
     return 'grok';
   }

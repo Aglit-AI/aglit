@@ -223,13 +223,11 @@ export function createUserSettingsRouter(
           'aglit',
           'claude',
           'codex',
-          'gemini',
           'copilot',
           'qwen',
           'ollama',
           'anthropic',
           'openai',
-          'google',
           'github',
         ];
         return res.status(400).json({
