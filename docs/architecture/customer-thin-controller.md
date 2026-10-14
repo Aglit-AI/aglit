@@ -41,7 +41,8 @@ The immutable guest supervisor owns one fixed private broker/connection file. `c
 `startCustomerMacGuestService(signal, capabilities)` and its Windows counterpart
 are installed native factories. They start only after original singleton/SDK
 ownership and never acquire a worker eagerly during initial setup. The two
-native capabilities are `getSelectedRuntime()` and `acquireRuntimeWorker()`;
+native capabilities are `getSelectedRuntime()`, `acquireRuntimeWorker()` and
+`observeRuntimeJob(sessionId)`;
 the latter returns the held selected generation/source, worker exports, verified
 same-generation Gemini child path, synchronous `assertCurrent()` and `release()`.
 The broker compares the actual native snapshot, rechecks custody immediately
@@ -49,6 +50,15 @@ before dispatch, and awaits the full worker request cleanup before retiring its
 old lease. No request, manifest or environment variable selects a root, agent
 or worker. The separate `customer-{mac|windows}-guest-worker.js` entries contain
 the provider closure; neither is imported into the immutable native broker.
+
+Across response gaps, the native observer proves the sealed canary/session and
+actual live invocation PID tree. The first authorized active job binds its real
+job ID and generation to one held worker. Subsequent requests in that same job
+retain its code and conversation history across promotion. Only the native
+observer's confirmed inactive/revoked state releases that affinity; unknown or
+conflicting evidence preserves the old handle and denies new dispatch. A newly
+observed genuine job in the same conversation may bind current code. There is
+no TTL, request-supplied generation selector or guessed session-lifetime grant.
 
 The closed private health/connection contract is
 `electron/customer-guest-service.schema.json`. Broker availability without a

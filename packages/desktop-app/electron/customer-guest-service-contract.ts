@@ -13,7 +13,14 @@ export interface CustomerGuestRuntimeWorkerLease {
 export interface CustomerGuestServiceCapabilities {
   acquireRuntimeWorker(): Promise<CustomerGuestRuntimeWorkerLease>;
   getSelectedRuntime(): Readonly<{ generationId: string; source: string }> | null;
+  /** Native SDK owner/session and actual live invocation/PID-tree observation.
+   * A caller session ID is lookup only; unknown never terminates old work. */
+  observeRuntimeJob(sessionId: string): Promise<CustomerGuestRuntimeJobObservation>;
 }
+export type CustomerGuestRuntimeJobObservation = Readonly<
+  { state: 'active'; jobId: string; generationId: string } |
+  { state: 'inactive' | 'revoked' | 'unknown' }
+>;
 export interface CustomerGuestWorkerBinding {
   installationId: string; vmId: string; enrollmentRevision: string;
   provider: 'codex' | 'grok' | 'gemini' | 'claude'; accountId: string; model: string;
