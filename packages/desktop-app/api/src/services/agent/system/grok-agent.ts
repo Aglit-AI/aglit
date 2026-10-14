@@ -3,7 +3,6 @@ import {
   CARTESIA_VOICE_AGENT_VOICE_IDS,
   DEFAULT_BROWSER_PROFILE_IDS,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
-  DEFAULT_TERMINAL_PROFILE_IDS,
 } from '@aglit-ai/types';
 
 export const GROK_AGENT_ID = 'grok-agent';
@@ -21,7 +20,6 @@ export const GROK_AGENT: AgentConfig = {
   toolIds: ['p1_codex_browser', 'p1_codex_computer', 'p1_task'] as AgentConfig['toolIds'],
   securityConfig: {
     browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL,
-    terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },
   providerSettings: {

@@ -878,9 +878,6 @@ ${mcpServers}`.trimStart();
       }
     }
 
-    if (context.terminalProfileSummary) {
-      env.AGLIT_TERMINAL_PROFILE_SUMMARY = context.terminalProfileSummary;
-    }
 
     return env;
   }

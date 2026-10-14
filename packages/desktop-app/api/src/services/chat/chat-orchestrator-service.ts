@@ -7675,23 +7675,6 @@ export class ChatOrchestratorService {
     return handle;
   }
 
-  // Legacy no-op hooks retained so existing consumers compiling against the old API keep working.
-  async prewarmContainerResources(_params: {
-    agentId: string;
-    sessionId: string;
-    sessionPath: string;
-    containerId: string;
-    containerRuntime: 'podman' | 'docker';
-    containerWorkingDirectory: string;
-    hostWorkingDirectory?: string;
-  }): Promise<void> {
-    return;
-  }
-
-  async cleanupPrewarmedResources(_sessionId: string): Promise<void> {
-    return;
-  }
-
   private prepareCodexSessionHome(
     sessionPath: string,
     hostHomeDir: string

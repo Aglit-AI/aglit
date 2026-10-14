@@ -693,8 +693,7 @@ type ExtractedLLMInfo = {
   source?: string;
   profiles?: {
     browserProfileId?: string;
-    terminalProfileId?: string;
-    desktopAppProfileId?: string;
+      desktopAppProfileId?: string;
   };
   toolIds?: string[];
   securitySnapshot?: SessionSecuritySnapshot;
@@ -6861,7 +6860,6 @@ ${toolsList}
 
 export interface SessionConfigProfiles {
   browserProfileId?: string;
-  terminalProfileId?: string;
   desktopAppProfileId?: string;
 }
 
@@ -6916,8 +6914,8 @@ export async function updateSessionProfiles(
     return;
   }
 
-  const { browserProfileId, terminalProfileId, desktopAppProfileId } = updates;
-  if (!browserProfileId && !terminalProfileId && !desktopAppProfileId) {
+  const { browserProfileId, desktopAppProfileId } = updates;
+  if (!browserProfileId && !desktopAppProfileId) {
     return;
   }
 
@@ -6942,10 +6940,6 @@ export async function updateSessionProfiles(
     let changed = false;
     if (browserProfileId && nextProfiles.browserProfileId !== browserProfileId) {
       nextProfiles.browserProfileId = browserProfileId;
-      changed = true;
-    }
-    if (terminalProfileId && nextProfiles.terminalProfileId !== terminalProfileId) {
-      nextProfiles.terminalProfileId = terminalProfileId;
       changed = true;
     }
     if (desktopAppProfileId && nextProfiles.desktopAppProfileId !== desktopAppProfileId) {
