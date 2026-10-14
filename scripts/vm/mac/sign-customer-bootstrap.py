@@ -308,7 +308,9 @@ def main(argv):
     need(root.parent == BUILD_ROOT and packet.name == "packet", "custody")
     for directory in (BUILD_ROOT, root, packet):
         fd = custody.hold(directory, directory=True)
-        need(os.fstat(fd).st_uid == 501 and stat.S_IMODE(os.fstat(fd).st_mode) == 0o700, "custody")
+        info = os.fstat(fd)
+        need(info.st_uid == 501 and not info.st_mode & 0o022 and
+             (directory == BUILD_ROOT or stat.S_IMODE(info.st_mode) == 0o700), "custody")
     need(set(os.listdir(root)) == {"packet", "signing-progress.jsonl"} and set(os.listdir(packet)) == set(PACKET_HASHES), "custody")
     packet_bytes = {}
     for name, digest in PACKET_HASHES.items():

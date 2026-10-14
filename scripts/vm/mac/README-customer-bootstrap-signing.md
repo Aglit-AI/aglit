@@ -44,7 +44,8 @@ bytes before sending anything to the original trusted SSH target.
 On the existing pinned `allen@aglit.ai` connection, confirm native
 Darwin/arm64, UID=EUID501 and VirtualMac2,1. Do not change physical assignment.
 The artifact parent is the user's central retention namespace
-`/Users/admin/.aglit-ai/purgeable-artifacts`, owner501/mode0700. Create a fresh
+`/Users/admin/.aglit-ai/purgeable-artifacts`, owner501, canonical and not writable
+by group/others (the existing mode0755 is admitted without changing it). Create a fresh
 exclusive `customer-bootstrap-<UUIDv4>` job root, owner501/mode0700, containing
 exactly:
 
