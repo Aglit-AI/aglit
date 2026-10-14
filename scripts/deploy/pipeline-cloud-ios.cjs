@@ -13,6 +13,9 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const app=JSON.parse(fs.readFileSync(path.join(appRoot,'app.json'))),pkg=JSON.parse(fs.readFileSync(path.join(appRoot,'package.json'))),eas=JSON.parse(fs.readFileSync(path.join(appRoot,'eas.json')));
  const profile=eas.build['fido-unsigned'];
  if(profile.ios.withoutCredentials!==true||profile.ios.simulator!==false||profile.autoIncrement!==false||profile.ios.config!=='fido-unsigned.yml'||profile.extends)throw Error('Unsigned-only cloud profile is required');
+ // Older installed runner profiles omit this newly tracked root file. Materialize
+ // only its frozen bytes in this owned source, without changing runner tooling.
+ if(!fs.existsSync(path.join(root,'.easignore')))execFileSync('git',['checkout','--ignore-skip-worktree-bits','--','.easignore'],{cwd:root});
  const ignore=fs.readFileSync(path.join(root,'.easignore'));
  if(!ignore.equals(execFileSync('git',['show',sha+':.easignore'],{cwd:root})))throw Error('Cloud ignore policy differs from frozen source');
  const cloud=path.join(output,'cloud');fs.mkdirSync(cloud,{mode:0o700});
