@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
-import { requestMobileRemoteSessionMaterial } from '../utils/mobileEmbed';
 import { readDocumentVisibility, subscribeToDocumentVisibility } from './useDocumentVisibility';
 
 /** A suspended initial bootstrap has no mounted chat to reconnect it. */
@@ -67,7 +66,6 @@ export function useRemoteAuthBootstrapEffect(options: {
   hasOAuthCallbackFailed: boolean;
   isMobileEmbed: boolean;
   mobileBridgeReady: boolean;
-  mobileAuthBootstrapReady: boolean;
   runAuthCheckRef: MutableRefObject<() => Promise<void>>;
 }): void {
   const {
@@ -79,7 +77,6 @@ export function useRemoteAuthBootstrapEffect(options: {
     hasOAuthCallbackFailed,
     isMobileEmbed,
     mobileBridgeReady,
-    mobileAuthBootstrapReady,
     runAuthCheckRef,
   } = options;
   useEffect(() => {
@@ -89,22 +86,15 @@ export function useRemoteAuthBootstrapEffect(options: {
     if (isMobileEmbed && !mobileBridgeReady) {
       return;
     }
-    if (isMobileEmbed && !mobileAuthBootstrapReady) {
-      // A fresh install has no restored keys/session. Ask the native owner to
-      // establish the scoped material instead of waiting for it indefinitely.
-      // The readiness gate remains closed until the authenticated bridge update.
-      void requestMobileRemoteSessionMaterial(deviceId).catch(error => {
-        console.warn('[RemoteSurface] Failed to request native session material:', error);
-      });
-      return;
-    }
+    // The shared auth flow establishes the remote session using native vault
+    // keys. Waiting for that session before starting auth deadlocks cold or
+    // partial restores and hides the normal sign-in/2FA recovery path.
     void runAuthCheckRef.current();
   }, [
     deviceId,
     isOAuthCallbackPending,
     hasOAuthCallbackFailed,
     isMobileEmbed,
-    mobileAuthBootstrapReady,
     mobileBridgeReady,
     requestedSessionId,
     routeView,

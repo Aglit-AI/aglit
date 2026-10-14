@@ -17,6 +17,34 @@ recovery controls remain for missing employees, bootstrap errors, document load
 failures, and the bounded timeout before the shared shell appears. Rendering the
 WebView does not grant chat, voice, or employee-runtime authorization.
 
+Once the native signing/crypto bridge is ready, mobile runs the same scoped auth
+check and client-key enrollment as web. Do not wait for a restored remote session
+before starting the flow that creates it, or dispatch a second native repair from
+the new-chat loading panel. The backend's `viewerAuthorized` plus
+`requiresKeyEnrollment` response permits enrollment only; full verified session
+and encryption material still gate runtime readiness. Sign-in and 2FA challenges
+use the existing shared recovery UI. The shared loading component shrinks to fit
+the visible space above the composer when the keyboard opens.
+Mobile transport readiness recognizes the scoped native crypto bridge and its
+public client/server keys; it must not require private keys or an AES key in the
+WebView. The native owner still verifies account, device, session and signed
+identity before committing or using that material.
+
+```mermaid
+sequenceDiagram
+  participant Native as Native crypto bridge
+  participant Web as Shared loading/auth flow
+  participant API as Scoped auth API
+  Native->>Web: Bridge ready (native vault keys available)
+  Web->>API: Check account and selected device access
+  API-->>Web: Session, key enrollment, or challenge
+  Web->>Native: Request vault-backed key operations if enrollment is needed
+  Web->>API: Enroll keys through existing authenticate request
+  API-->>Web: Session and signed device identity proof
+  Web->>Native: Verify and commit scoped session
+  Web->>Web: Enable runtime only after verified bootstrap completes
+```
+
 ## Remote request authorization
 
 `resolveRemoteRouteInputs` owns path/query/header/cookie precedence. Parent and

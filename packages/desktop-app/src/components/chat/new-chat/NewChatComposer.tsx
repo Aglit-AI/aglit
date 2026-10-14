@@ -297,7 +297,11 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   React.useEffect(() => {
     if (!autoFocus || typeof window === 'undefined') return;
     const root = document.documentElement;
-    if (!root.classList.contains('aglit-mobile-webview-embed') && !('ReactNativeWebView' in window))
+    if (
+      !root.classList.contains('aglit-mobile-webview-embed') &&
+      !('ReactNativeWebView' in window) &&
+      window.innerWidth > 960
+    )
       return;
     const viewport = window.visualViewport;
     if (!viewport) return;
@@ -366,6 +370,17 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       } else {
         root.style.removeProperty('--aglit-new-chat-composer-offset');
       }
+      // Measure after aligning the dock with the visual viewport. Loading shares
+      // the stream stage, but must fit above the composer even without a video.
+      if (dock && stage) {
+        const loadingHeight = Math.max(
+          0,
+          Math.min(dock.getBoundingClientRect().top, viewport.height + viewport.offsetTop) -
+            stage.getBoundingClientRect().top -
+            12
+        );
+        stage.style.setProperty('--aglit-new-chat-loading-height', `${Math.floor(loadingHeight)}px`);
+      }
     };
     updateKeyboardInset();
     viewport.addEventListener('resize', updateKeyboardInset);
@@ -374,7 +389,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     const dock = inputRef.current?.closest('.aglit-new-chat-composer-dock');
     const stage = dock
       ?.closest('.aglit-new-chat-desktop-frame')
-      ?.querySelector('.aglit-new-chat-stream-stage');
+      ?.querySelector<HTMLElement>('.aglit-new-chat-stream-stage');
     const resizeObserver = dock ? new ResizeObserver(updateKeyboardInset) : null;
     if (dock && resizeObserver) resizeObserver.observe(dock);
     stage?.addEventListener('loadedmetadata', updateKeyboardInset, true);
@@ -387,6 +402,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       resizeObserver?.disconnect();
       stage?.removeEventListener('loadedmetadata', updateKeyboardInset, true);
       streamObserver?.disconnect();
+      stage?.style.removeProperty('--aglit-new-chat-loading-height');
       root.style.removeProperty('--aglit-new-chat-keyboard-inset');
       root.style.removeProperty('--aglit-new-chat-stream-keyboard-height');
       root.style.removeProperty('--aglit-new-chat-composer-offset');

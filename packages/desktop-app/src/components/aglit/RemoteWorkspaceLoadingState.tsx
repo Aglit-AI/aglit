@@ -6,10 +6,10 @@ export function RemoteWorkspaceLoadingState({
   subtitle?: string;
 }) {
   return (
-    <div className="flex min-h-[420px] w-full flex-1 items-center justify-center px-4 py-12">
-      <div className="flex w-full max-w-[360px] flex-col items-center gap-5 text-center">
+    <div className="flex min-h-0 w-full flex-1 items-center justify-center px-4 py-4 sm:py-12">
+      <div className="flex w-full max-w-[360px] flex-col items-center gap-3 text-center sm:gap-5">
         <div
-          className="h-14 w-14 bg-neutral-950"
+          className="h-10 w-10 shrink-0 bg-neutral-950 sm:h-14 sm:w-14"
           style={{
             WebkitMaskImage: 'url(/logo-icon.png)',
             maskImage: 'url(/logo-icon.png)',
