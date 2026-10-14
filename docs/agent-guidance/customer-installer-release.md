@@ -99,6 +99,23 @@ It has not published anything. Actual download-click, fresh VM setup, account
 reuse, AI browser control and recording remain unaccepted on both platforms.
 PR 754 stays draft and unmerged until those checks succeed.
 
+Fresh Windows setup now exposes the fixed Microsoft download action as
+`Get Windows`, with `Choose downloaded Windows` for the verified-media picker.
+The native shared contract also declares a closed, source-bound
+`waiting-for-codex-installation` receipt and persisted owner-bound checkpoint.
+Missing Store Codex stops before guest configuration or an installed claim;
+the setup page shows Codex/Computer Use/Chrome instructions and `Retry setup`
+at that actual waiting boundary. Existing native licensing/media checks and Mac
+behavior remain unchanged. Independent review and five-file syntax compilation
+passed. On the original trusted Windows builder, native MSI physical identity
+and signed Tailscale self DNS were verified before the exact public PowerShell
+bootstrap was transferred through private stdin and parsed in memory. Microsoft's
+native parser reported zero syntax errors with exit zero; it never executed the
+bootstrap or wrote remote source files. The existing sourceea55 NSIS predates
+this UX correction and needs rebuilding. A fresh key-only Joe check rejected
+authentication as aglit and admin; that establishes neither an outage nor fresh
+physical custody. No Joe access, VM, account or installation changed in this check.
+
 The clean Mac factory prerequisite and root guest-enrollment worker source are
 now integrated separately from the frozen runtime. The two Swift worker modules
 passed actual native compilation for arm64 macOS 14 through the finite-work
