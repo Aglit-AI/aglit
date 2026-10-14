@@ -103,12 +103,14 @@ foreach($dest in @($marketplace,$cache)){
  if(@(Get-ChildItem $source -Recurse -Force|Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}).Count){throw 'Official asset links need separate review'}
  $stage=Join-Path $parent ('.native-assets-'+[guid]::NewGuid().ToString('N'))
  Copy-Item -LiteralPath $source -Destination $stage -Recurse
- if($dest -eq $cache){
+
+ [IO.Directory]::Move($stage,$dest)
+}
   $modules=Join-Path $r 'cua_node\bin\node_modules'
   $node=Join-Path $r 'cua_node\bin\node.exe'
   $entry=Join-Path $modules '@oai\cua-repl\bin\cua-repl.mjs'
   foreach($file in @($node,$entry,(Join-Path $r 'codex.exe'),(Join-Path $modules '@oai\sky\bin\windows\codex-computer-use.exe'))){if(-not(Test-Path $file -PathType Leaf)){throw 'Official native runtime incomplete'}}
-  $config=Get-Content (Join-Path $stage '.mcp.json') -Raw|ConvertFrom-Json
+  $config=Get-Content (Join-Path $unified '.mcp.json') -Raw|ConvertFrom-Json
   $server=$config.mcpServers.cua_repl
   $server.command=$node;$server.args=@($entry);$server.enabled=$true
   $envConfig=[ordered]@{
@@ -118,10 +120,42 @@ foreach($dest in @($marketplace,$cache)){
    NODE_REPL_TRUSTED_SERVICES='{"browser":"@oai/browser-desktop/service","sky":"@oai/sky/service"}'
    CODEX_CLI_PATH=(Join-Path $r 'codex.exe');CUA_REPL_NODE_REPL_PATH=(Join-Path $r 'cua_node\bin\node_repl.exe');CUA_REPL_ENABLED_SURFACES='browser,computer'
   }
+  # Preserve the vendor's existing native pipe transport; direct helper spawn is
+  # unavailable inside the trusted REPL. This is routing metadata, never auth.json.
+  $vendorConfigPath=Join-Path $RuntimeProfileRoot ('.codex\plugins\cache\openai-bundled\unified-computer-use\'+$manifest.version+'\.mcp.json')
+  $cursor=$vendorConfigPath
+  while($cursor -and $cursor.StartsWith($RuntimeProfileRoot,[StringComparison]::OrdinalIgnoreCase)){
+   if((Test-Path $cursor) -and ((Get-Item $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Unsafe vendor native pipe configuration'}
+   $cursor=Split-Path -Parent $cursor
+  }
+  if(-not(Test-Path $vendorConfigPath -PathType Leaf)){throw 'Launch the verified native app once to provision its native pipe'}
+  $vendorRuntime=Get-Content $vendorConfigPath -Raw|ConvertFrom-Json
+  $vendorServer=$vendorRuntime.mcpServers.cua_repl
+  $pipe=$vendorServer.env.SKY_CUA_NATIVE_PIPE_DIRECTORY
+  $pipePattern='^'+[regex]::Escape('\\.\pipe\codex-computer-use-')+'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+  $vendorNode=[IO.Path]::GetFullPath([string]$vendorServer.command)
+  $runtimeNodePrefix=Join-Path $RuntimeProfileRoot 'AppData\Local\OpenAI\Codex\runtimes\cua_node'
+  $runtimeNodePattern='^'+[regex]::Escape($runtimeNodePrefix)+'\\[a-f0-9]{16}\\bin\\node\.exe$'
+  if($vendorNode -ine $node -and $vendorNode -cnotmatch $runtimeNodePattern){throw 'Unverified vendor native runtime path'}
+  $cursor=$vendorNode
+  while($cursor -and $cursor.StartsWith($RuntimeProfileRoot,[StringComparison]::OrdinalIgnoreCase)){
+   if((Test-Path $cursor) -and ((Get-Item $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Unsafe vendor runtime path'}
+   $cursor=Split-Path -Parent $cursor
+  }
+  if(-not(Test-Path $vendorNode -PathType Leaf) -or (Get-FileHash $vendorNode -Algorithm SHA256).Hash -ine (Get-FileHash $node -Algorithm SHA256).Hash){throw 'Vendor native runtime differs from the verified Store bundle'}
+  if($vendorServer.env.SKY_CUA_NATIVE_PIPE -cne '1' -or
+   $vendorServer.env.NODE_REPL_UNTRUSTED_ENV_ALLOWLIST -cne 'CODEX_WINDOWS_REGISTERED_CORE' -or $pipe -cnotmatch $pipePattern){throw 'Unverified vendor native pipe transport'}
+  $envConfig.SKY_CUA_NATIVE_PIPE='1'
+  $envConfig.SKY_CUA_NATIVE_PIPE_DIRECTORY=$pipe
+  $envConfig.NODE_REPL_UNTRUSTED_ENV_ALLOWLIST='CODEX_WINDOWS_REGISTERED_CORE'
   $server|Add-Member -NotePropertyName env -NotePropertyValue $envConfig -Force
   $server|Add-Member -NotePropertyName env_vars -NotePropertyValue @() -Force
-  [IO.File]::WriteAllText((Join-Path $stage '.mcp.json'),($config|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false))
- }
- [IO.Directory]::Move($stage,$dest)
-}
+  $configPath=Join-Path $cache '.mcp.json'
+  if((Test-Path $configPath) -and ((Get-Item $configPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Unsafe native MCP configuration'}
+  $temporaryConfig=$configPath+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+  $previousConfig=$temporaryConfig+'.previous'
+  try{
+   [IO.File]::WriteAllText($temporaryConfig,($config|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false))
+   if(Test-Path $configPath){[IO.File]::Replace($temporaryConfig,$configPath,$previousConfig)}else{[IO.File]::Move($temporaryConfig,$configPath)}
+  }finally{foreach($ownedFile in @($temporaryConfig,$previousConfig)){if(Test-Path $ownedFile){Remove-Item -LiteralPath $ownedFile -Force}}}
 [ordered]@{prepared=$true;version=$manifest.version;credentialFilesCreated=$false;marketplace=$marketplace;cache=$cache}|ConvertTo-Json -Compress
