@@ -30,12 +30,74 @@ function safeName(name) {
   }
   return name;
 }
+function identity(stat) { return [stat.dev, stat.ino, stat.uid, stat.mode, stat.nlink, stat.size, stat.mtimeMs, stat.ctimeMs].join(':'); }
 function regularFile(file, limit = MAX_BYTES) {
-  const stat = fs.lstatSync(file);
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > limit) {
-    throw Error('Runtime release must be a bounded regular file');
+  const before = fs.lstatSync(file);
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > limit) throw Error('Runtime release must be a bounded unlinked regular file');
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+  try {
+    const held = fs.fstatSync(fd);
+    if (identity(held) !== identity(before)) throw Error('Runtime file custody changed during open');
+    const bytes = fs.readFileSync(fd);
+    if (identity(fs.fstatSync(fd)) !== identity(held) || identity(fs.lstatSync(file)) !== identity(held)) throw Error('Runtime file custody changed during read');
+    return bytes;
+  } finally { fs.closeSync(fd); }
+}
+function privateDirectory(directory, strict = false) {
+  if (process.platform === 'win32') throw Error('Windows runtime admission requires qualified native ACL and held-handle custody');
+  const stat = fs.lstatSync(directory);
+  if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid() || stat.mode & (strict ? 0o077 : 0o022) ||
+      fs.realpathSync(directory) !== directory) throw Error('Runtime directory must belong to the original private OS profile');
+  return stat;
+}
+function privateRuntimeTree(root, profileRoot) {
+  if (!profileRoot || !path.isAbsolute(profileRoot) || !path.isAbsolute(root)) throw Error('Original runtime profile confinement required');
+  privateDirectory(profileRoot, true);
+  let ancestor = path.dirname(profileRoot);
+  for (;;) {
+    const stat = fs.lstatSync(ancestor);
+    if (!stat.isDirectory() || stat.isSymbolicLink() || ![0, process.getuid()].includes(stat.uid) ||
+        stat.mode & 0o022 && !(stat.mode & 0o1000)) throw Error('Runtime profile ancestor custody is unverified');
+    const parent = path.dirname(ancestor); if (parent === ancestor) break; ancestor = parent;
   }
-  return fs.readFileSync(file);
+  const relative = path.relative(profileRoot, root);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw Error('Runtime release is outside its original profile');
+  let current = profileRoot;
+  for (const part of relative.split(path.sep)) { current = path.join(current, part); privateDirectory(current); }
+  const visit = directory => { for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
+    const file = path.join(directory, item.name);
+    // These locally bound native resources are checked against the sealed baseline separately.
+    if (file === path.join(root, 'node_modules') || file === path.join(root, 'dist-electron/desktop-app/scripts') || file === path.join(root, 'dist-electron/runtime')) continue;
+    const stat = fs.lstatSync(file);
+    if (stat.isDirectory() && !stat.isSymbolicLink()) { privateDirectory(file); visit(file); }
+    else if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.uid !== process.getuid() || stat.mode & 0o022) throw Error('Runtime file ownership, permissions or links changed');
+  } };
+  visit(root);
+}
+function privateSubdirectory(profileRoot, directory) {
+  privateDirectory(profileRoot, true);
+  const relative = path.relative(profileRoot, directory);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw Error('Runtime staging is outside its original profile');
+  let current = profileRoot;
+  for (const part of relative.split(path.sep)) { current = path.join(current, part);
+    if (!fs.existsSync(current)) fs.mkdirSync(current, { mode: 0o700 });
+    privateDirectory(current);
+  }
+  return current;
+}
+function holdRuntimeCustody(root, profileRoot) {
+  privateRuntimeTree(root, profileRoot);
+  const files = [root, path.join(root, MANIFEST), path.join(root, 'package.json'), path.join(root, ENTRY)];
+  const held = []; let closed = false;
+  try {
+    for (const file of files) { const before = fs.lstatSync(file), fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      held.push({ file, fd, stat: fs.fstatSync(fd) });
+      if (identity(before) !== identity(held[held.length - 1].stat)) throw Error('Runtime custody changed');
+    }
+    return { assertCurrent() { if (closed) throw Error('Runtime custody is closed'); privateRuntimeTree(root, profileRoot);
+      for (const item of held) if (identity(fs.fstatSync(item.fd)) !== identity(item.stat) || identity(fs.lstatSync(item.file)) !== identity(item.stat)) throw Error('Runtime named/held identity changed before launch');
+    }, close() { if (!closed) { closed = true; for (const item of held) fs.closeSync(item.fd); } } };
+  } catch (error) { for (const item of held) fs.closeSync(item.fd); throw error; }
 }
 function publicKey(value) {
   if (typeof value !== 'string' || !value.trim()) throw Error('Runtime updates require a compiled release verification key');
@@ -150,7 +212,8 @@ async function inspectArchive(archive, key) {
   if (offset !== decoded.length) throw Error('Unexpected runtime archive bytes');
   return { envelope, envelopeBytes, files };
 }
-function verifyRuntimeDirectory(root, key, baseline, nativeRoot) {
+function verifyRuntimeDirectory(root, key, baseline, nativeRoot, profileRoot) {
+  privateRuntimeTree(root, profileRoot);
   if (!path.isAbsolute(root) || fs.lstatSync(root).isSymbolicLink() || fs.realpathSync(root) !== root) {
     throw Error('Runtime release directory must be private and canonical');
   }
@@ -158,6 +221,7 @@ function verifyRuntimeDirectory(root, key, baseline, nativeRoot) {
   if (path.basename(root) !== sha(envelopeBytes)) throw Error('Runtime directory identity changed');
   const envelope = readEnvelope(envelopeBytes, key);
   assertBaseline(envelope.manifest, baseline);
+  if (fs.readdirSync(root).some(name => !['package.json', MANIFEST, 'dist', 'dist-electron', 'node_modules'].includes(name))) throw Error('Unexpected runtime root content');
   const actual = ['package.json', ...walk(root, 'dist'), ...walk(root, 'dist-electron', [], nativeRoot)].sort();
   const expected = envelope.manifest.files.map(file => file.path).sort();
   if (JSON.stringify(actual) !== JSON.stringify(expected)) throw Error('Runtime file set changed');
@@ -186,7 +250,7 @@ function verifyRuntimeDirectory(root, key, baseline, nativeRoot) {
   return { root, entryPath: path.join(root, ENTRY), manifest: envelope.manifest };
 }
 async function stageRuntimeRelease(options) {
-  object(options, ['archive', 'directory', 'publicKey', 'baseline', 'nativeRoot']);
+  object(options, ['archive', 'directory', 'publicKey', 'baseline', 'nativeRoot', 'profileRoot']);
   if (!path.isAbsolute(options.directory) || !path.isAbsolute(options.nativeRoot)) throw Error('Invalid runtime staging paths');
   const inspected = await inspectArchive(options.archive, options.publicKey);
   return stageRuntimeFiles({ ...options, inspected });
@@ -200,11 +264,10 @@ function stageRuntimeFiles(options) {
     if (file.path !== expected.path || file.data.length !== expected.bytes || sha(file.data) !== expected.sha256) throw Error('Runtime staged file mismatch');
   }
   assertBaseline(inspected.envelope.manifest, options.baseline);
-  fs.mkdirSync(options.directory, { recursive: true, mode: 0o700 });
-  if (fs.lstatSync(options.directory).isSymbolicLink()) throw Error('Runtime staging root must not be a link');
+  privateSubdirectory(options.profileRoot, options.directory);
   const directory = fs.realpathSync(options.directory);
   const root = path.join(directory, sha(inspected.envelopeBytes));
-  if (fs.existsSync(root)) return verifyRuntimeDirectory(root, options.publicKey, options.baseline, options.nativeRoot);
+  if (fs.existsSync(root)) return verifyRuntimeDirectory(root, options.publicKey, options.baseline, options.nativeRoot, options.profileRoot);
   const temporary = fs.mkdtempSync(path.join(directory, '.incoming-'));
   try {
     for (const file of inspected.files) {
@@ -228,11 +291,11 @@ function stageRuntimeFiles(options) {
     if (process.platform === 'win32') fs.linkSync(nativeNode, runtimeNode);
     else fs.symlinkSync(nativeNode, runtimeNode);
     fs.renameSync(temporary, root);
-    return verifyRuntimeDirectory(root, options.publicKey, options.baseline, options.nativeRoot);
+    return verifyRuntimeDirectory(root, options.publicKey, options.baseline, options.nativeRoot, options.profileRoot);
   } catch (error) {
     fs.rmSync(temporary, { recursive: true, force: true });
     throw error;
   }
 }
 module.exports = { MAX_BYTES, ENTRY, MANIFEST, sha, publicKey, packRuntimeRelease, inspectArchive,
-  stageRuntimeRelease, stageRuntimeFiles, readEnvelope, verifyRuntimeDirectory, assertBaseline };
+  stageRuntimeRelease, stageRuntimeFiles, readEnvelope, verifyRuntimeDirectory, assertBaseline, holdRuntimeCustody, privateDirectory, privateSubdirectory, regularFile };

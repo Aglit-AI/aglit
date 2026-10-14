@@ -42,7 +42,7 @@ async function executeRuntimeJob({ config, job, platform, devicePlatforms, candi
   if (!['build', 'canary', 'promote'].includes(job.action)) return null;
   const settings = runtimeConfig(config);
   if (job.action === 'build') {
-    if (!settings || !eligibleSource(config.repo, job.sha, settings)) return null;
+    if (process.platform === 'win32' || !settings || !eligibleSource(config.repo, job.sha, settings)) return null;
     if (!platform || job.deviceIds.some(id => devicePlatforms[id] !== platform)) throw Error('Runtime build requires its selected native platform');
     await authorize();
     const c = await candidate(job);

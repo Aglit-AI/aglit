@@ -38,6 +38,14 @@ hashes, application source SHA and native compatibility fingerprint. The public
 key is compiled into the installed supervisor. Git transport and a Git ref do
 not grant execution authority. The manifest cannot replace that trusted key.
 
+Release admission confines the tree to the supervisor’s original private OS
+profile, checks actual ownership/permissions and refuses hardlinked code. File
+reads use held descriptors and compare named/held identity before and after reading.
+The supervisor holds root/manifest/package/entry descriptors and rechecks custody
+immediately before process creation. These controls isolate other OS principals;
+they do not claim to constrain a malicious process already running as the same
+authorized OS principal.
+
 A Git fetch rather than an in-place pull keeps serving files immutable. Git
 reuses existing blobs and transfers its normal deltas. The guest reads all blobs
 through one bounded batch process, verifies every file, stages a new directory,
@@ -104,8 +112,9 @@ advance a global branch as a side effect.
 
 Application files are bounded to 128 MiB expanded and 12,000 files; the Git cache
 has a 384 MiB ceiling and is pruned after a changed release. Native dependencies
-are linked from the installed baseline. Windows uses a same-volume hard link for
-Node. Retired runtime directories are deleted only after their process references
+are linked from the installed baseline. Windows runtime admission is currently
+disabled until a native ACL/reparse/held-handle custody implementation is qualified;
+Windows continues through the native installer path. Retired runtime directories are deleted only after their process references
 are gone, preserving active/draining and rollback generations. A fetch claim records its exact PID and nonce; only a proven dead owner is
 replaced after a crash. Before fetching, the supervisor reclaims verified abandoned
 code older than ten minutes only when its state and process snapshot retain no

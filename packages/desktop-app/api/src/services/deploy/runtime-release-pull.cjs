@@ -13,7 +13,7 @@ function startRuntimePull(options) {
       if (!current || current.transitioning) return;
       const started = Date.now();
       const staged = await fetchRuntimeGit({ feedUrl: options.feedUrl, publicKey: options.publicKey,
-        baseline: current.baseline, currentSource: current.buildInfo?.gitCommit, nativeRoot: options.nativeRoot, directory: options.directory, reclaim: options.reclaim, signal: abort.signal });
+        profileRoot: options.profileRoot, baseline: current.baseline, currentSource: current.buildInfo?.gitCommit, nativeRoot: options.nativeRoot, directory: options.directory, reclaim: options.reclaim, signal: abort.signal });
       const source = staged.manifest.source;
       if (source === current.buildInfo?.gitCommit) return;
       const created = Date.parse(staged.manifest.buildInfo.createdAt), previous = Date.parse(current.buildInfo?.createdAt || '');

@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
-const { MAX_BYTES, MANIFEST, sha, readEnvelope, assertBaseline, stageRuntimeFiles, verifyRuntimeDirectory } = require('./runtime-release.cjs');
+const { MAX_BYTES, MANIFEST, sha, readEnvelope, assertBaseline, stageRuntimeFiles, verifyRuntimeDirectory, privateSubdirectory } = require('./runtime-release.cjs');
 
 function gitFeed(value) {
   const url = new URL(value);
@@ -57,7 +57,7 @@ function cacheSize(root) {
 async function fetchRuntimeGitUnlocked(options) {
   const feed = gitFeed(options.feedUrl);
   const pointer = options.pointer ? parseRuntimePointer(options.pointer, feed.repository) : null;
-  fs.mkdirSync(options.directory, { recursive: true, mode: 0o700 });
+  privateSubdirectory(options.profileRoot, options.directory);
   if (fs.lstatSync(options.directory).isSymbolicLink()) throw Error('Runtime storage must not be a link');
   const cache = path.join(fs.realpathSync(options.directory), 'github-' + sha(Buffer.from(feed.repository)).slice(0, 16));
   if (!fs.existsSync(cache)) { fs.mkdirSync(cache, { mode: 0o700 }); await git(['init', '--bare', '.'], cache, options); }
@@ -104,7 +104,7 @@ async function fetchRuntimeGitUnlocked(options) {
   });
   if (offset !== batch.length) throw Error('Unexpected Git runtime bytes');
   const staged = stageRuntimeFiles({ inspected: { envelope, envelopeBytes, files }, directory: path.join(options.directory, 'releases'),
-    publicKey: options.publicKey, baseline: options.baseline, nativeRoot: options.nativeRoot });
+    publicKey: options.publicKey, baseline: options.baseline, nativeRoot: options.nativeRoot, profileRoot: options.profileRoot });
   await git(['reflog', 'expire', '--expire=now', '--all'], cache, options);
   await git(['gc', '--prune=now'], cache, options);
   return { ...staged, commit, cacheBytes: cacheSize(cache), applicationBytes: manifest.files.reduce((sum, file) => sum + file.bytes, 0) };
@@ -159,14 +159,14 @@ function reclaimRuntimeDirectories(options) {
         options.processReferences.some(command => command.replace(/\\/g, '/').toLowerCase().includes(candidate.replace(/\\/g, '/').toLowerCase()))) continue;
     // Only verified code in this supervisor's exact cache may be reclaimed.
     // Unrecognized directories, active processes and retained rollback bytes stay.
-    try { verifyRuntimeDirectory(candidate, options.publicKey, options.baseline, options.nativeRoot); }
+    try { verifyRuntimeDirectory(candidate, options.publicKey, options.baseline, options.nativeRoot, options.profileRoot); }
     catch { continue; }
     fs.rmSync(candidate, { recursive: true }); reclaimed++;
   }
   return reclaimed;
 }
 async function fetchRuntimeGit(options) {
-  fs.mkdirSync(options.directory, { recursive: true, mode: 0o700 });
+  privateSubdirectory(options.profileRoot, options.directory);
   if (fs.lstatSync(options.directory).isSymbolicLink()) throw Error('Runtime storage must not be a link');
   const release = claimFetch(options.directory);
   try { if (options.reclaim) await options.reclaim(); return await fetchRuntimeGitUnlocked(options); }

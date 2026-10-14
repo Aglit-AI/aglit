@@ -27,7 +27,7 @@ import * as path from 'path';
 import { execFile, spawn, spawnSync, type ChildProcess } from 'child_process';
 import { pipeline } from 'stream';
 import { runtimeReleasePublicKey, runtimeReleaseFeedUrl } from './runtime-release-key';
-const { verifyRuntimeDirectory, stageRuntimeRelease } = require('./runtime-release.cjs');
+const { verifyRuntimeDirectory, stageRuntimeRelease, holdRuntimeCustody } = require('./runtime-release.cjs');
 const { startRuntimePull } = require('./runtime-release-pull.cjs');
 const { fetchRuntimeGit, gitFeed, parseRuntimePointer, reclaimRuntimeDirectories } = require('./runtime-release-git.cjs');
 
@@ -2011,8 +2011,13 @@ const readBuildInfoForAppPath = (appPath: string): ReturnType<typeof getDesktopB
 
 const readProductionRuntime = (appPath: string, releasePath: string): {
   root: string; entryPath: string; manifest: { buildInfo: NonNullable<ReturnType<typeof getDesktopBuildInfo>> };
-} => verifyRuntimeDirectory(path.resolve(releasePath), runtimeReleasePublicKey,
-  readBuildInfoForAppPath(appPath), resolveRuntimeRootForAppPath(appPath));
+} => {
+  const profileRoot = PathManager.getUserDataPath(), root = path.resolve(releasePath);
+  const allowed = [path.join(profileRoot, 'deploy', 'runtime-github', 'releases'), path.join(profileRoot, 'deploy', 'runtime-releases')];
+  if (!allowed.includes(path.dirname(root))) throw Error('Runtime release must remain in its original private profile');
+  return verifyRuntimeDirectory(root, runtimeReleasePublicKey, readBuildInfoForAppPath(appPath),
+    resolveRuntimeRootForAppPath(appPath), profileRoot);
+};
 
 const readGenerationBuildInfo = (generation: RuntimeGeneration): ReturnType<typeof getDesktopBuildInfo> =>
   generation.runtimeReleasePath
@@ -2544,7 +2549,7 @@ export class RuntimeGenerationSupervisor {
     // self-amplifying orphan/recovery loop.
     await this.listenOnStablePort();
     if (runtimeReleasePublicKey && runtimeReleaseFeedUrl && !this.options.developmentEntryPath) {
-      this.runtimePull = startRuntimePull({ feedUrl: runtimeReleaseFeedUrl, publicKey: runtimeReleasePublicKey,
+      this.runtimePull = startRuntimePull({ profileRoot: PathManager.getUserDataPath(), feedUrl: runtimeReleaseFeedUrl, publicKey: runtimeReleasePublicKey,
         directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
         nativeRoot: resolveRuntimeRootForAppPath(this.appPath),
         reclaim: () => this.reclaimUnusedRuntimeCode(),
@@ -3521,7 +3526,11 @@ export class RuntimeGenerationSupervisor {
     );
     const generationLogs = getGenerationLogPaths(id);
     fs.mkdirSync(path.dirname(generationLogs.stdoutPath), { recursive: true });
-    const child = spawn(launchCommand.command, launchCommand.args, {
+    const runtimeCustody = productionRuntime ? holdRuntimeCustody(productionRuntime.root, PathManager.getUserDataPath()) : undefined;
+    let child: ChildProcess;
+    try {
+      runtimeCustody?.assertCurrent();
+      child = spawn(launchCommand.command, launchCommand.args, {
       cwd: path.dirname(executablePath),
       env: {
         ...process.env,
@@ -3621,7 +3630,8 @@ export class RuntimeGenerationSupervisor {
     });
     const stderrLog = fs.createWriteStream(generationLogs.stderrPath, {
       flags: 'a',
-    });
+      });
+    } finally { runtimeCustody?.close(); }
     const logHeader = `[${new Date().toISOString()}] generation=${id} pid=${child.pid ?? 'unknown'} appPath=${appPath} mainPort=${ports.mainPort} remotePort=${ports.remotePort}\n`;
     stdoutLog.write(logHeader);
     stderrLog.write(logHeader);
@@ -6171,7 +6181,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         supervisor: {
           ...clonePublicState(this.state),
           capabilities: {
-            runtimeReleaseVersion: runtimeReleasePublicKey ? 1 : 0,
+            runtimeReleaseVersion: runtimeReleasePublicKey && process.platform !== 'win32' ? 1 : 0,
             twoRuntimeGenerationLimitVersion: 1,
             preservesUnpromotedCandidates: true,
             protectsInFlightPromotionFromReaping: true,
@@ -6447,7 +6457,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           : `gen-${Date.now().toString(36)}`;
       if (body.runtimeGitRelease !== undefined) {
         try {
-          const staged = await fetchRuntimeGit({ pointer: body.runtimeGitRelease, feedUrl: runtimeReleaseFeedUrl,
+          const staged = await fetchRuntimeGit({ profileRoot: PathManager.getUserDataPath(), pointer: body.runtimeGitRelease, feedUrl: runtimeReleaseFeedUrl,
             directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
             publicKey: runtimeReleasePublicKey, baseline: readBuildInfoForAppPath(appPath),
             reclaim: () => this.reclaimUnusedRuntimeCode(),
@@ -6459,7 +6469,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
       if (body.runtimeArchivePath !== undefined) {
         try {
-          const staged = await stageRuntimeRelease({ archive: String(body.runtimeArchivePath),
+          const staged = await stageRuntimeRelease({ profileRoot: PathManager.getUserDataPath(), archive: String(body.runtimeArchivePath),
             directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-releases'),
             publicKey: runtimeReleasePublicKey, baseline: readBuildInfoForAppPath(appPath),
             nativeRoot: resolveRuntimeRootForAppPath(appPath) });
@@ -7614,7 +7624,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       g.runtimeReleasePath && (g.id === this.state.activeGenerationId || g.id === this.state.rollbackGenerationId ||
         isPidAlive(g.pid) || g.status !== 'stopped' || !g.retirementVerifiedAt))
       .map(g => g.runtimeReleasePath!);
-    reclaimRuntimeDirectories({ directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
+    reclaimRuntimeDirectories({ profileRoot: PathManager.getUserDataPath(), directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
       publicKey: runtimeReleasePublicKey, baseline: readBuildInfoForAppPath(this.appPath),
       nativeRoot: resolveRuntimeRootForAppPath(this.appPath), retainedPaths,
       processReferences: processes.map(entry => entry.command) });
