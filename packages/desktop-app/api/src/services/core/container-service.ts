@@ -219,6 +219,8 @@ export class PodmanContainerBackend implements ContainerBackend {
     return `d=${shellQuote(dir)}; [ ! -d "$d" ] || /bin/busybox touch "$d/cancel"; if [ -f "$d/group" ]; then
       p=$(/bin/busybox cat "$d/group"); case "$p" in ''|*[!0-9]*) exit 1;; esac
       if [ -r "/proc/$p/environ" ] && /bin/busybox tr '\\000' '\\n' < "/proc/$p/environ" | /bin/busybox grep -Fx ${shellQuote(`AGLIT_CONTAINER_EXEC_TOKEN=${token}`)} >/dev/null; then
+        group=$(/bin/busybox sed 's/.*) //' "/proc/$p/stat" | /bin/busybox awk '{print $3}')
+        [ "$group" = "$p" ] || exit 1
         /bin/busybox kill -KILL -- "-$p" || exit 1
       elif [ -d "/proc/$p" ]; then exit 1; fi
     fi`;
