@@ -44,7 +44,7 @@ function closedResponse(bytes: Buffer): protobuf.Message & { type?: string; exit
 }
 export interface CustomerTartBootstrapOptions {
   /** All paths/PIDs are derived by original native custody; never renderer fields. */
-  helper: string; cloneDirectory: string; vmChild: ChildProcess; input: Buffer;
+  helper: string; cloneDirectory: string; vmChild: ChildProcess; tartPid: number; input: Buffer;
   assertLive(): Promise<void>; signal: AbortSignal; deadline: number;
   /** Native consumer joins this exact child close during Stop; never IPC input. */
   onOwnedChild?(child: ChildProcess): void;
@@ -54,17 +54,17 @@ export interface CustomerTartBootstrapOptions {
 export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOptions): Promise<string> {
   validateCustomerMacFactoryRequest(options.input.toString('utf8'));
   await options.assertLive();
-  const peerPid = options.vmChild.pid; const uid = process.getuid?.();
+  const peerPid = options.tartPid; const guardianPid = options.vmChild.pid; const uid = process.getuid?.();
   let budget = Math.floor(Math.min(180000, options.deadline - performance.now()));
-  if (!peerPid || !uid || budget < 1 || options.signal.aborted ||
+  if (!Number.isSafeInteger(peerPid) || peerPid < 1 || !guardianPid || !uid || budget < 1 || options.signal.aborted ||
       options.vmChild.exitCode !== null || options.vmChild.signalCode !== null) throw failed();
   const socket = await fs.promises.lstat(options.cloneDirectory + '/control.sock', { bigint: true });
   if (!socket.isSocket() || socket.uid !== BigInt(uid)) throw failed();
   await options.assertLive();
   budget = Math.floor(Math.min(180000, options.deadline - performance.now()));
-  if (budget < 1 || options.signal.aborted || options.vmChild.pid !== peerPid ||
+  if (budget < 1 || options.signal.aborted || options.vmChild.pid !== guardianPid ||
       options.vmChild.exitCode !== null || options.vmChild.signalCode !== null) throw failed();
-  const child = spawn(options.helper, ['--stdio', String(peerPid), String(process.pid), String(budget)], {
+  const child = spawn(options.helper, ['--stdio', String(peerPid), String(process.pid), String(budget), String(guardianPid)], {
     cwd: options.cloneDirectory, env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' },
     stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
   });
@@ -98,7 +98,7 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
         try { const value = parseFactoryJson(Buffer.concat(parts).toString('utf8')) as Record<string, unknown>;
           if (!value || Object.keys(value).sort().join(',') !== [...transport.required].sort().join(',') ||
               value.kind !== transport.properties.kind.const || value.helperPid !== child.pid || value.parentPid !== process.pid ||
-              value.peerPid !== peerPid || value.uid !== uid || value.socketDev !== String(socket.dev) || value.socketIno !== String(socket.ino)) throw failed();
+              value.peerPid !== peerPid || value.guardianPid !== guardianPid || value.uid !== uid || value.socketDev !== String(socket.dev) || value.socketIno !== String(socket.ino)) throw failed();
           resolve(value);
         } catch { reject(failed()); }
         finally { for (const part of parts) part.fill(0); }

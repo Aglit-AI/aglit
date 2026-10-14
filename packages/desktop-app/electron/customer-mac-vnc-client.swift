@@ -73,6 +73,7 @@ struct DisplayRect {
 }
 final class PrivateDisplay {
     let parent: DisplayProcess
+    let guardian: DisplayProcess
     let tart: DisplayProcess
     let deadline: Double
     var socket: Int32 = -1
@@ -86,13 +87,17 @@ final class PrivateDisplay {
     var loginFrame: String?; var loginRect: DisplayRect?; var loginObservedAt: Double = 0
     var typed = false; var suppressedUntil: Double = 0
     var requestCount = 0
-    init(pid: Int32, budgetMs: Int) throws {
+    init(pid: Int32, guardianPid: Int32, budgetMs: Int) throws {
         try displayRequire(getuid() > 0 && geteuid() == getuid() && getpgrp() == getpid() && FileManager.default.currentDirectoryPath == "/")
-        parent = try DisplayProcess(getppid()); tart = try DisplayProcess(pid)
-        try displayRequire(parent.uid == getuid() && tart.uid == getuid() && tart.parent == UInt32(parent.pid))
+        parent = try DisplayProcess(getppid()); guardian = try DisplayProcess(guardianPid); tart = try DisplayProcess(pid)
+        try displayRequire(parent.uid == getuid() && guardian.uid == getuid() && tart.uid == getuid() && guardian.parent == UInt32(parent.pid) && tart.parent == UInt32(guardian.pid) && getpgid(guardian.pid) == guardian.pid && getpgid(tart.pid) == guardian.pid)
         let parentPath = try displayProcessPath(parent.pid)
         try displayRequire(parentPath.hasSuffix("/Aglit AI.app/Contents/MacOS/Aglit AI"))
         try displaySignature(parentPath, noEntitlements: false)
+        let bundle = URL(fileURLWithPath: parentPath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
+        let guardianPath = try displayProcessPath(guardian.pid)
+        try displayRequire(guardianPath == bundle + "/Contents/Resources/customer-tart-lifetime")
+        try displaySignature(guardianPath, noEntitlements: true); try displayRunningPublisher(guardian.pid)
         try displaySignature(try displayProcessPath(getpid()), noEntitlements: true)
         try displayRunningPublisher(parent.pid); try displayRunningPublisher(getpid())
         try displayRequire(budgetMs > 0 && budgetMs <= 180000)
@@ -101,7 +106,7 @@ final class PrivateDisplay {
     deinit { if socket >= 0 { close(socket) }; displayWipe(&pixels) }
     func live() throws {
         try displayRequire(ProcessInfo.processInfo.systemUptime < deadline && getppid() == parent.pid &&
-            DisplayProcess(parent.pid) == parent && DisplayProcess(tart.pid) == tart)
+            DisplayProcess(parent.pid) == parent && DisplayProcess(guardian.pid) == guardian && DisplayProcess(tart.pid) == tart && getpgid(guardian.pid) == guardian.pid && getpgid(tart.pid) == guardian.pid)
         if serverFD >= 0 {
             try acceptedOwner(stillHeld: true)
             if ProcessInfo.processInfo.systemUptime - listenerCheckedAt > 0.5 { try loopbackListener() }
@@ -367,7 +372,7 @@ final class PrivateDisplay {
                 if byte == 10 { break }; try displayRequire(first.count < 4096 && byte != 0); first.append(byte)
             }
             let header = try displayHeader(first)
-            let keys: Set<String> = ["kind","action","requestNonce","tartPid","port","vncPasswordBytes","budgetMs"]
+            let keys: Set<String> = ["kind","action","requestNonce","tartPid","tartGuardianPid","port","vncPasswordBytes","budgetMs"]
             try displayRequire(Set(header.keys) == keys && header["kind"] as? String == "aglit-customer-mac-private-vnc-v1" && header["action"] as? String == "connect")
             func number(_ key: String, _ low: Int, _ high: Int) throws -> Int {
                 guard let n = header[key] as? NSNumber else { throw DisplayRejected.unavailable }
@@ -375,7 +380,7 @@ final class PrivateDisplay {
             }
             guard let challenge = header["requestNonce"] as? String else { throw DisplayRejected.unavailable }
             try displayRequire(displayMatch(challenge, "^[0-9a-f]{64}$"))
-            let client = try PrivateDisplay(pid: Int32(number("tartPid", 2, Int(Int32.max))), budgetMs: number("budgetMs", 1, 180000))
+            let client = try PrivateDisplay(pid: Int32(number("tartPid", 2, Int(Int32.max))), guardianPid: Int32(number("tartGuardianPid", 1, Int(Int32.max))), budgetMs: number("budgetMs", 1, 180000))
             let count = try number("vncPasswordBytes", 1, 256); var password = try client.read(count, fd: STDIN_FILENO)
             defer { displayWipe(&password) }
             try client.connect(number("port", 1024, 65535)); try client.authenticate(&password); try client.emit(challenge, "connected")

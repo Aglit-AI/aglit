@@ -4,7 +4,7 @@
   "description": "Build-only pins for the actual qualified factory catalog and signed native resources. This manifest grants no runtime authority and does not manufacture qualification.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["kind", "sourceCommit", "catalogSha256", "catalogBytes", "transportHelperSha256", "transportHelperBytes", "vncHelperSha256", "vncHelperBytes", "observerSha256", "observerBytes"],
+  "required": ["kind", "sourceCommit", "catalogSha256", "catalogBytes", "transportHelperSha256", "transportHelperBytes", "vncHelperSha256", "vncHelperBytes", "observerSha256", "observerBytes", "lifetimeHelperSha256", "lifetimeHelperBytes"],
   "properties": {
     "kind": { "const": "aglit-customer-mac-factory-bundle-v1" },
     "sourceCommit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
@@ -15,6 +15,8 @@
     "vncHelperSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "vncHelperBytes": { "type": "integer", "minimum": 1, "maximum": 1048576 },
     "observerSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-    "observerBytes": { "type": "integer", "minimum": 1, "maximum": 1048576 }
+    "observerBytes": { "type": "integer", "minimum": 1, "maximum": 1048576 },
+    "lifetimeHelperSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "lifetimeHelperBytes": { "type": "integer", "minimum": 1, "maximum": 1048576 }
   }
 }

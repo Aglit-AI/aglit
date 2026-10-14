@@ -10,6 +10,7 @@ const rows = Object.freeze([
   ['customer-tart-channel', 'transportHelperSha256', 'transportHelperBytes'],
   ['customer-mac-vnc-client', 'vncHelperSha256', 'vncHelperBytes'],
   ['customer-guest-desktop-observer', 'observerSha256', 'observerBytes'],
+  ['customer-tart-lifetime', 'lifetimeHelperSha256', 'lifetimeHelperBytes'],
 ]);
 const denied = () => new Error('Qualified Mac factory catalog and signed native package resources required');
 const stamp = s => [s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
@@ -79,7 +80,9 @@ function admitCustomerMacFactoryBundle(manifestPath, sourceCommit, parsers) {
   if (catalog.transportHelperSha256 !== manifest.transportHelperSha256 ||
       catalog.desktopPayload.vncHelperSha256 !== manifest.vncHelperSha256 ||
       catalog.desktopPayload.observerSha256 !== manifest.observerSha256 ||
-      catalog.desktopPayload.observerBytes !== manifest.observerBytes) throw denied();
+      catalog.desktopPayload.observerBytes !== manifest.observerBytes ||
+      !catalog.lifetimeHelper || catalog.lifetimeHelper.sha256 !== manifest.lifetimeHelperSha256 ||
+      catalog.lifetimeHelper.bytes !== manifest.lifetimeHelperBytes) throw denied();
   const assertSource = () => {
     if (!read(manifestPath,manifestBytes.length).equals(manifestBytes)) throw denied();
     for (const row of snapshots) { read(row.from,row.bytes,row.sha256); if (row.to !== rows[0][0]) nativeHelper(row.from); }
@@ -105,7 +108,7 @@ function admitCustomerMacFactoryBundle(manifestPath, sourceCommit, parsers) {
       });
       const helpers = new Set(snapshots.slice(1).map(row => path.join(resources,row.to)));
       // Pass one function: osx-sign 1.3.3's option normalizer drops array ignores.
-      // These three resources already carry the admitted publisher signature;
+      // These four resources already carry the admitted publisher signature;
       // their exact signed bytes are part of the installed catalog's contract.
       return file => helpers.has(path.resolve(file)) || inherited.some(matches => matches(file));
     },

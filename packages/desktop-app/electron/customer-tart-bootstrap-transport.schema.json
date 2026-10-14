@@ -9,11 +9,13 @@
     "helperPid",
     "parentPid",
     "peerPid",
+    "guardianPid",
     "uid",
     "socketDev",
     "socketIno"
   ],
   "properties": {
+    "guardianPid": {"type": "integer", "minimum": 1, "maximum": 2147483647},
     "kind": {
       "const": "customer-tart-peer-connected-v1"
     },
