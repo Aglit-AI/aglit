@@ -1376,8 +1376,9 @@ export class PushNotificationService {
     accessToken: string | null,
     payload: PushNotificationPayload,
     sensitivePayload?: Record<string, unknown>,
-    options?: { recipientEmails?: string[] }
+    options?: { recipientEmails?: string[]; shouldDeliver?: () => boolean }
   ): Promise<PushNotificationDeliveryResult[]> {
+    if (options?.shouldDeliver && !options.shouldDeliver()) return [];
     // This is the last shared boundary before simulator, web push, APNs and audit delivery.
     // Sanitize presentation fields even when a caller bypasses the higher-level helpers.
     payload = {
@@ -1752,6 +1753,11 @@ export class PushNotificationService {
         }
       }
 
+      // Recheck after recipient/session lookup and encryption, immediately before
+      // handing the alert to the provider. A resolved approval needs no late push.
+      if (options?.shouldDeliver && !options.shouldDeliver()) {
+        return auditAndReturn(results, 'blocked', 'approval_resolved_before_push_delivery');
+      }
       const sendBody = JSON.stringify({
         ...(perDevicePayloads ? { perDevicePayloads } : { payload }),
         ...(relayEncryptedAssets.length > 0 ? { encryptedAssets: relayEncryptedAssets } : {}),
@@ -1843,7 +1849,8 @@ export class PushNotificationService {
       approvalImage?: string;
       toolArgs?: string;
       deviceId?: string;
-        }
+      isStillPending?: () => boolean;
+    }
   ): Promise<PushNotificationDeliveryResult[]> {
     const notificationKey = `${sessionId}:${toolExecutionId}`;
     const approvalDedupe = await this.reserveNotificationDedupe(
@@ -1936,7 +1943,9 @@ export class PushNotificationService {
       ...notificationProofImagePayload(options?.approvalImage),
     };
 
-    const results = await this.sendToUser(accessToken, payload, sensitivePayload);
+    const results = await this.sendToUser(accessToken, payload, sensitivePayload, {
+      shouldDeliver: options?.isStillPending,
+    });
     if (
       !results.some(result => result.success) &&
       !this.persistedAttentionDeliveries.has(results)

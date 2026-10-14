@@ -5675,12 +5675,12 @@ export class AgentManagementService {
               hasDisplayName: !!tool.displayName,
               toolReason: normalizedToolReason,
             });
-            const notificationApprovalImage = await captureApprovalNotificationWithDeadline(
-              captureNotificationApprovalImage
-            );
-            if (
-              this.toolApprovalService.getPendingApproval(pendingEntry.id)?.status === 'pending'
-            ) {
+            // Approval execution must not wait for image capture or an unavailable
+            // OS push relay. Delivery remains bounded, audited and independently caught.
+            void (async () => {
+              const notificationApprovalImage = await captureApprovalNotificationWithDeadline(
+                captureNotificationApprovalImage
+              );
               await this.sendToolApprovalPushNotification(
                 agentId,
                 agentConfig.name || 'Agent',
@@ -5694,7 +5694,9 @@ export class AgentManagementService {
                 notificationToolArgs,
                 notificationApprovalImage ?? undefined
               );
-            }
+            })().catch(error => {
+              console.warn('[AgentManagementService] Approval notification delivery failed:', error);
+            });
           }
         }
 
@@ -10629,13 +10631,18 @@ export class AgentManagementService {
       return;
     }
 
-    // Relay credentials are optional for publishing authorized in-app attention.
-    const accessToken = await this.getCurrentUserAccessToken();
-
     try {
+      // Relay credentials are optional for publishing authorized in-app attention.
+      const accessToken = await this.getCurrentUserAccessToken();
       const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
         sessionId,
       });
+      const taskContext = await this.resolveNotificationTaskContext(sessionId);
+      const isStillPending = () => {
+        const entry = this.toolApprovalService.getPendingApproval(toolExecutionId);
+        return entry?.status === 'pending' && entry.agentId === agentId && entry.sessionId === sessionId;
+      };
+      if (!isStillPending()) return;
       const results = await this.pushNotificationService.sendToolApprovalNotification(
         accessToken,
         agentId,
@@ -10650,8 +10657,9 @@ export class AgentManagementService {
           appIcon,
           toolArgs,
           approvalImage,
-          ...(await this.resolveNotificationTaskContext(sessionId)),
+          ...taskContext,
           ...this.resolveNotificationSessionScope(agentId, sessionId),
+          isStillPending,
         }
       );
 
