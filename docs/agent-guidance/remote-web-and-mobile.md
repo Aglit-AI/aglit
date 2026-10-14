@@ -322,3 +322,5 @@ flowchart LR
   Verify --> Mine[Restore participant windows]
   History[Replayed stream history] --> Reconcile[Reconcile without opening windows]
 ```
+
+Employee bootstrap errors retain the shared employee selector and recovery page on web and embedded mobile. Error recovery must not mount the failed runtime or grant runtime readiness; selecting another employee restarts the existing scoped authorization flow.
