@@ -349,12 +349,12 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
     });
   }
 
-  const { staticRouter: workspaceChatStaticRouter, apiRouter: workspaceRuntimeApiRouter } =
-    createRemoteAccessRouter();
   const serveDesktopSpaHtml = (_req: any, res: any) => {
     const htmlPath = resolveDesktopHtmlPath();
     res.sendFile(htmlPath);
   };
+  const { staticRouter: workspaceChatStaticRouter, apiRouter: workspaceRuntimeApiRouter } =
+    createRemoteAccessRouter({ renderBootstrapShell: serveDesktopSpaHtml });
   const serveRemoteChatPage = (req: any, res: any, next: NextFunction) => {
     const originalUrl = req.url;
     const originalBaseUrl = req.baseUrl;
@@ -572,7 +572,12 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   registerAgentMetadataRoute(`${REMOTE_ACCESS_API_PREFIX}/agents/:agentId`, remoteAccessSecurity);
 
   app.get('/health', (_req, res) => {
-    res.json({ status: 'ok', server: 'remote-chat', timestamp: new Date().toISOString() });
+    res.json({
+      status: 'ok',
+      server: 'remote-chat',
+      generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
+      timestamp: new Date().toISOString(),
+    });
   });
 
   app.get('/', (req: RemoteAccessRequest, res, next) => {
