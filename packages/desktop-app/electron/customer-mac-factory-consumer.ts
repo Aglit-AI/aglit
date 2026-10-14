@@ -10,12 +10,13 @@ import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession,
 import { parseCustomerMacFactoryCatalog, parseCustomerMacFactoryProof, parseFactoryJson,
   type CustomerMacFactoryMaterial, type FactoryRequestBinding } from './customer-mac-factory-contract';
 import { runCustomerTartBootstrap } from './customer-tart-bootstrap-client';
-import { CustomerMacDesktopCredentialStore, desktopStableOwner, canonicalDesktopJson,
+import { CustomerMacDesktopCredentialStore, desktopStableOwner, canonicalDesktopJson, desktopPublicDigest, checkCustomerMacDesktopContract,
   type CustomerMacDesktopContext, type CustomerMacDesktopEnrollment } from './customer-mac-desktop-credential-store';
 import type { MacProtectedStorage } from './local-account-key-store';
 import { createPrivateTartVncCapture, CustomerMacFirstDesktop,
-  type PrivateTartVncCapture, type PrivateTartVncEndpoint } from './customer-mac-first-desktop';
+  type PrivateTartVncCapture, type PrivateTartVncEndpoint, type CustomerMacDesktopQuery, type CustomerMacDesktopObservation } from './customer-mac-first-desktop';
 import { CustomerMacFactoryDesktopSsh } from './customer-mac-factory-desktop-ssh';
+import { validateCustomerMacFactoryRuntimeProvenance, type NativeCustomerMacFactoryRuntime } from './customer-mac-factory-runtime-handoff';
 
 const namespace = 'customer-mac-factory-clones-v1';
 const unavailable = () => new Error('Mini computer setup is unavailable in this app release. Install the latest Aglit app and retry.');
@@ -47,6 +48,9 @@ export class CustomerMacFactoryConsumer {
   private firstDesktop?: CustomerMacFirstDesktop;
   private desktopDeadline?: number;
   private desktopBusy = false;
+  private verifiedRuntime?: NativeCustomerMacFactoryRuntime;
+  private verifyRuntimeDesktop?: () => Promise<void>;
+  private runtimeChecking = false;
   private transition?: { oldChild: ChildProcess; newChild?: ChildProcess; phase: 'requesting' | 'waiting' | 'starting'; deadline: number; closed: boolean };
   private ownedRecord?: Record;
   private operationOwner?: Readonly<CustomerLocalOsPrincipal>;
@@ -267,6 +271,18 @@ export class CustomerMacFactoryConsumer {
     // The retained original/same-clone cold-start Tart child owns the native VM window.
     return { vmId: record.vmId };
   }
+  /** Native-only capability: metadata or persisted IDs cannot recreate it after app loss. */
+  async runtimeHandoff(): Promise<NativeCustomerMacFactoryRuntime | undefined> {
+    const runtime = this.verifiedRuntime;
+    if (!runtime) return undefined;
+    if (!this.verifyRuntimeDesktop || this.runtimeChecking) throw new Error('Original factory runtime handoff is unavailable');
+    this.runtimeChecking = true;
+    try {
+      await runtime.assertLive(); await this.verifyRuntimeDesktop(); await runtime.assertLive();
+      if (this.verifiedRuntime !== runtime) throw new Error('Original factory runtime handoff changed');
+      return runtime;
+    } finally { this.runtimeChecking = false; }
+  }
   private async finishDesktop() {
     if (this.desktopBusy || !this.desktop || !this.firstDesktop || !this.pending) throw new Error('Original desktop continuation unavailable; setup preserved');
     this.desktopBusy = true;
@@ -485,8 +501,9 @@ export class CustomerMacFactoryConsumer {
         throw new Error('Canonical native ED25519 host key required');
       const fingerprint = 'SHA256:' + createHash('sha256').update(blob).digest('base64').replace(/=+$/, '');
       if (fingerprint !== proof.sshHostFingerprint) throw new Error('Native SSH host key proof differs');
+      const enrollmentRaw = canonicalDesktopJson(proof); const enrollmentSha256 = createHash('sha256').update(enrollmentRaw).digest('hex');
       await channel(); await fs.promises.writeFile(path.join(directory, 'known_hosts'), `aglit-guest-${vmId} ${hostKey}\n`, { flag: 'wx', mode: 0o600 });
-      await fs.promises.writeFile(path.join(directory, 'enrollment.json'), JSON.stringify(proof), { flag: 'wx', mode: 0o600 });
+      await fs.promises.writeFile(path.join(directory, 'enrollment.json'), enrollmentRaw, { flag: 'wx', mode: 0o600 });
       await channel(); record = { ...record, state: 'account-enrolled' }; await this.deps.storage.put(namespace, 'current', record); this.ownedRecord = record;
       const identitySha = (await this.file(clientIdentity)).sha256;
       const knownHosts = path.join(directory, 'known_hosts'); const knownHostsSha = (await this.file(knownHosts)).sha256;
@@ -545,6 +562,7 @@ export class CustomerMacFactoryConsumer {
         await assertContext(context);
         if (!this.desktop || canonicalDesktopJson(currentEnrollment) !== canonicalDesktopJson(this.desktop.enrolled)) throw new Error('Original native desktop enrollment required');
       };
+      let checkpointSha256: string | undefined; let coldBootUuid: string | undefined;
       this.firstDesktop = new CustomerMacFirstDesktop({ credentialStore: this.desktopCredentials, signal: this.signal,
         assertContext, assertOriginal,
         status: async (context, requestNonce, deadline) => { await assertContext(context); return rpc('status', { ...enrollment, requestNonce }, {}, deadline); },
@@ -598,7 +616,8 @@ export class CustomerMacFactoryConsumer {
           await pending.assertLive();
           if (canonicalDesktopJson(value.binding) !== canonicalDesktopJson(desktopContext.binding) || canonicalDesktopJson(value.enrolled) !== canonicalDesktopJson(enrolled)) throw new Error('Original observed desktop binding required');
           const checkpoint = await fs.promises.open(path.join(directory, 'first-desktop.json'), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
-          try { await checkpoint.writeFile(canonicalDesktopJson(value)); await checkpoint.sync(); }
+          const raw = canonicalDesktopJson(value); const expectedSha256 = createHash('sha256').update(raw).digest('hex');
+          try { await checkpoint.writeFile(raw); await checkpoint.sync(); }
           finally { await checkpoint.close(); }
           const parent = await fs.promises.open(directory, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
           try { await parent.sync(); } finally { await parent.close(); }
@@ -612,11 +631,54 @@ export class CustomerMacFactoryConsumer {
             await pending.assertLive(); await this.deps.storage.put(namespace, 'current', next);
             pending.record = next; this.ownedRecord = next; await pending.assertLive();
           } finally { pending.publication = undefined; }
+          if ((await this.file(path.join(directory, 'first-desktop.json'), 65536)).sha256 !== expectedSha256) throw new Error('Original observed desktop checkpoint changed');
+          checkpointSha256 = expectedSha256; coldBootUuid = value.coldBoot.bootSessionUuid;
         },
         progress: phase => this.deps.progress({ vmId, phase }),
       });
       this.deps.progress({ vmId, phase: 'Waiting for the mini computer’s first desktop sign-in' });
       await this.finishDesktop(); record = pending.record;
+      if (!checkpointSha256 || !coldBootUuid || record.state !== 'desktop-verified') throw new Error('Original observed desktop proof required');
+      if ((await this.file(path.join(directory, 'enrollment.json'), 65536)).sha256 !== enrollmentSha256) throw new Error('Original accepted enrollment proof changed');
+      const provenance = validateCustomerMacFactoryRuntimeProvenance({ kind: 'aglit-customer-mac-factory-runtime-provenance-v1',
+        vmId, cloneId: restoreId, factoryId: catalog.manifest.factoryId, workerSourceCommit: catalog.factorySourceCommit,
+        catalogSha256: admitted.sha256, archiveSha256: catalog.archive.sha256,
+        enrollmentSha256, checkpointSha256,
+        cloneConfigurationSha256: clone.sha256, cloneVZIdentifierSha256: clone.vz, knownHostsSha256: knownHostsSha,
+        guestGeneratedUid: enrolled.guestGeneratedUid });
+      const runtime: NativeCustomerMacFactoryRuntime = Object.freeze({ vmId, restoreId, owner,
+        options: Object.freeze({ vmId, sshUser: 'aglit', sshIdentityFile: clientIdentity, sshKnownHostsFile: knownHosts, guestApiPort: 49117 }),
+        provenance, signal: this.signal,
+        assertLive: async () => {
+          if (this.verifiedRuntime !== runtime || !this.desktop || this.desktop.context !== desktopContext || pending.record.state !== 'desktop-verified') throw new Error('Original factory runtime capability revoked');
+          await pending.assertLive();
+          for (const [leaf, digest] of [['enrollment.json', provenance.enrollmentSha256], ['first-desktop.json', provenance.checkpointSha256]] as const)
+            if ((await this.file(path.join(directory, leaf), 65536)).sha256 !== digest) throw new Error('Original factory runtime provenance changed');
+        },
+        privateAddress: async signal => { if (signal?.aborted) throw new Error('Original factory address cancelled'); await runtime.assertLive();
+          const ip = await ssh.privateAddress(performance.now() + 15000); await runtime.assertLive(); if (signal?.aborted) throw new Error('Original factory address cancelled'); return ip; },
+        stopOriginal: async () => { if (!await this.revokePending()) throw new Error('Original factory VM shutdown did not settle'); },
+      });
+      this.verifiedRuntime = runtime;
+      this.verifyRuntimeDesktop = async () => {
+        await runtime.assertLive(); const deadline = performance.now() + 30000; const requestNonce = randomBytes(32).toString('hex');
+        const status = parseCustomerMacFactoryProof(await rpc('status', { ...enrollment, requestNonce }, {}, deadline), 'status', catalog, { ...enrollment, requestNonce });
+        if (status.enrollmentNonce !== enrollment.requestNonce || status.guestGeneratedUid !== enrolled.guestGeneratedUid ||
+            status.sshHostPublicKey !== enrolled.sshHostPublicKey || status.sshHostFingerprint !== enrolled.sshHostFingerprint || status.sshClientPublicKey !== clientKey)
+          throw new Error('Original factory enrollment status changed');
+        const query: CustomerMacDesktopQuery = { kind: 'aglit-customer-mac-desktop-query-v1', requestNonce: randomBytes(32).toString('hex'),
+          bindingSha256: desktopPublicDigest(desktopContext.binding), vmId, enrollmentNonce: enrollment.requestNonce,
+          guestGeneratedUid: enrolled.guestGeneratedUid, actualMac: clone.mac, actualSerial: enrollment.expectedSerial,
+          sshHostFingerprint: enrolled.sshHostFingerprint };
+        const raw = await this.desktopCredentials.withCredential(desktopContext, enrolled, () => runtime.assertLive(), password => ssh.observe(query, password, deadline));
+        const value = parseFactoryJson(raw); checkCustomerMacDesktopContract(value, 'observation'); const observed = value as CustomerMacDesktopObservation;
+        if (Object.keys(query).some(key => key !== 'kind' && observed[key as keyof CustomerMacDesktopObservation] !== query[key as keyof CustomerMacDesktopQuery]) ||
+            observed.bootSessionUuid !== coldBootUuid || observed.consoleUser !== 'aglit' || observed.consoleUid !== 501 ||
+            !observed.aquaSession || !observed.dockRunning || !observed.finderRunning || observed.secureToken !== 'enabled' || observed.volumeOwner !== 'yes' ||
+            !observed.sipEnabled || !observed.authenticatedRootEnabled || !observed.gatekeeperEnabled) throw new Error('Original factory desktop or ownership changed');
+        await runtime.assertLive();
+      };
+      await runtime.assertLive();
       return { vmId, restoreId };
     } catch (error) {
       this.credential?.fill(0); this.credential = undefined;
@@ -682,6 +744,7 @@ export class CustomerMacFactoryConsumer {
     this.revoked = true; clearInterval(this.pendingPoll);
     const pending = this.pending; this.pending = undefined;
     this.desktop = undefined;
+    this.verifiedRuntime = undefined; this.verifyRuntimeDesktop = undefined;
     this.firstDesktop = undefined; this.transition = undefined;
     this.display?.capture.dispose(); this.display = undefined;
     this.credential?.fill(0); this.credential = undefined;

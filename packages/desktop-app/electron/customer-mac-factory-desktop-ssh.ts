@@ -30,11 +30,15 @@ export class CustomerMacFactoryDesktopSsh {
         !/^[0-9a-f]{64}$/.test(deps.observerSha256) || !Number.isSafeInteger(deps.observerBytes) ||
         deps.observerBytes < 1 || deps.observerBytes > 1048576) throw failed();
   }
-  private async args(deadline: number): Promise<string[]> {
+  async privateAddress(deadline: number): Promise<string> {
     await this.deps.assertOriginal();
     const ip = await this.deps.command(this.deps.tart, ['ip', this.deps.vmId, '--wait', '60'], 60000, undefined, deadline);
     // Tart's default shared-network guest is private IPv4. No DNS/user-selected destination.
     if (isIP(ip) !== 4 || !/^(?:10\.|192\.168\.)[0-9.]+$/.test(ip)) throw failed();
+    await this.deps.assertOriginal(); return ip;
+  }
+  private async args(deadline: number): Promise<string[]> {
+    const ip = await this.privateAddress(deadline);
     return ['-F', '/dev/null', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8',
       '-o', 'StrictHostKeyChecking=yes', '-o', 'IdentityAgent=none', '-o', 'IdentitiesOnly=yes',
       '-o', 'PasswordAuthentication=no', '-o', 'KbdInteractiveAuthentication=no',
