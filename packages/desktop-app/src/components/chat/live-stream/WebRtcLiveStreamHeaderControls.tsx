@@ -579,11 +579,11 @@ export function WebRtcLiveStreamHeaderControls({
         type="button"
         {...buildActionButtonHandlers(onOpenPasskeys)}
         className={actionButtonClass(passkeysEnabled)}
-        title="Use this device’s passkeys"
-        aria-label="Use this device’s passkeys"
+        title="Security keys & passkeys"
+        aria-label="Security keys & passkeys"
         aria-pressed={passkeysEnabled}
       >
-        {renderActionContent('Passkeys', <KeyRound className="h-4 w-4" aria-hidden="true" />)}
+        {renderActionContent('Security keys & passkeys', <KeyRound className="h-4 w-4" aria-hidden="true" />)}
       </button>
     );
   }
