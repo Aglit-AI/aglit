@@ -6,7 +6,9 @@ const {control}=require('./pipeline-guest-control.cjs');
 const {maintenanceBundle}=require('./pipeline-maintenance-bundle.cjs');
 const {digestPath}=require('./pipeline-artifacts.cjs');
 const {readAdmittedRelease}=require('./pipeline-release-admission.cjs');
-const {buildWorkspace}=require('./pipeline-build-workspace.cjs');
+const {buildWorkspace,artifactRoot}=require('./pipeline-build-workspace.cjs');
+const {saveManifest}=require('./pipeline-artifact-retention.cjs');
+const {boundedLog}=require('./pipeline-bounded-log.cjs');
 const configPath=process.env.AGLIT_PIPELINE_RUNNER_CONFIG;
 if(!configPath)throw Error('Set AGLIT_PIPELINE_RUNNER_CONFIG to the operator-owned runner config');
 const config=JSON.parse(fs.readFileSync(configPath,'utf8'));
@@ -14,6 +16,19 @@ if(!path.isAbsolute(config.repo)||!path.isAbsolute(config.stateDirectory)||!conf
 if(config.preferDeltaTransfers!==undefined&&typeof config.preferDeltaTransfers!=='boolean')throw Error('Invalid delta transfer preference');
 if(config.allowUnsignedWindows!==undefined&&typeof config.allowUnsignedWindows!=='boolean')throw Error('Invalid Windows installer signing policy');
 if(config.buildDirectory!==undefined&&(typeof config.buildDirectory!=='string'||!path.isAbsolute(config.buildDirectory)))throw Error('Invalid build directory');
+const artifacts=artifactRoot(config);
+const role=process.argv[2]==='watch'?'inventory':process.argv[2]==='inspect'?'inspect':['build','listen-builds'].includes(process.argv[2])?'build':'commands';
+const runnerLog=role==='inspect'?process.stderr:boundedLog(path.join(artifacts,'logs',role+'.log'));
+if(role!=='inspect')runnerLog.on('error',()=>{stop();process.exitCode=1;});
+const logger=role==='inspect'?console:new (require('node:console').Console)({stdout:runnerLog,stderr:runnerLog});
+let activeBuild;
+function recordChild(pid,add){
+ if(!activeBuild)return;
+ const manifest=JSON.parse(fs.readFileSync(activeBuild.manifest,'utf8'));
+ manifest.children=add?[...manifest.children,pid]:manifest.children.filter(p=>p!==pid);
+ saveManifest(activeBuild,manifest);
+}
+function releaseState(releaseId){return fs.existsSync(path.join(artifacts,'candidates',releaseId))?artifacts:config.stateDirectory;}
 const buildMode=['build','listen-builds'].includes(process.argv[2]);
 const listeningBuilds=process.argv[2]==='listen-builds';
 const buildPlatform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
@@ -43,16 +58,17 @@ async function api(body){
 }
 function run(exe,args,options={}){
  return new Promise((resolve,reject)=>{
-  if(stopping)return reject(Error('Runner stopped'));
+  if(stopping&&!options.allowStopping)return reject(Error('Runner stopped'));
   const env={...process.env,...options.env};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
   if(options.input!==undefined&&(typeof options.input!=='string'||Buffer.byteLength(options.input)>128000))return reject(Error('Guest transport input exceeds limit'));
-  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:options.capture?[options.input===undefined?'ignore':'pipe','pipe','pipe']:['inherit','inherit','pipe'],shell:false});ownedChildren.add(child);
+  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined?'ignore':'pipe','pipe','pipe'],shell:false});ownedChildren.add(child);if(child.pid)recordChild(child.pid,true);
   if(options.input!==undefined){child.stdin.on('error',()=>{});child.stdin.end(options.input);}
   let output='',diagnostic='',size=0,timedOut=false,killTimer;
-  child.stderr.on('data',data=>{if(!options.capture)process.stderr.write(data);diagnostic=(diagnostic+data.toString().replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)))).slice(-8000);});const timer=setTimeout(()=>{timedOut=true;child.kill('SIGTERM');killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);},options.timeout||7200000);
+  child.stderr.on('data',data=>{if(!options.capture)runnerLog.write(data);diagnostic=(diagnostic+data.toString().replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)))).slice(-8000);});const timer=setTimeout(()=>{timedOut=true;child.kill('SIGTERM');killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);},options.timeout||7200000);
+  if(!options.capture)child.stdout.on('data',data=>runnerLog.write(data));
   if(options.capture)child.stdout.on('data',data=>{size+=data.length;if(size>256000){child.kill();return;}output+=data;});
-  child.on('error',error=>{clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);reject(error);});
-  child.on('exit',code=>{clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);diagnostic+=(output||'').replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));code===0&&!timedOut&&size<=256000?resolve(output):reject(Error('Runner command failed ('+code+')'+(/Managed Mac\/Windows installation requires --managed-release-archive/.test(diagnostic)?' — standard release archive required':/Managed extension versioning requires complete Git history/.test(diagnostic)?' — complete Git history required':/Insufficient disk headroom/.test(diagnostic)?' — insufficient disk headroom':/browser-profile-tool\.ts.*(?:Cannot find module|unresolved)|Cannot find module.*(?:agent-management-service|codex-browser-registry-service)/s.test(diagnostic)?' — frozen source import failure':/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/.test(diagnostic)?' — registered host key verification failed':/Permission denied/.test(diagnostic)?' — SSH authentication failed':/Could not resolve hostname/.test(diagnostic)?' — registered guest address unavailable':/Argument list too long|File name too long/.test(diagnostic)?' — transport command exceeded size limit':/Supervisor inventory failed: 404/.test(diagnostic)?' — supervisor inventory endpoint unavailable':/Device identity mismatch/.test(diagnostic)?' — device identity mismatch':/Get-Command|node.exe.*not recognized|Packaged guest Node runtime unavailable/.test(diagnostic)?' — guest Node executable unavailable':/Guest device binding mismatch/.test(diagnostic)?' — supervisor device binding mismatch':/Guest pipeline control failed/.test(diagnostic)?' — guest control execution failed':/Supervisor [a-z/0-9._-]+ failed: [0-9]{3}/.test(diagnostic)?' — supervisor request failed':/ParserError|Unexpected token/.test(diagnostic)?' — guest transport syntax failed':/NativeCommandError/.test(diagnostic)?' — guest runtime command failed':/Cannot bind|Cannot convert/.test(diagnostic)?' — guest transport argument failed':'')));});
+  child.on('error',error=>{clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);if(child.pid)recordChild(child.pid,false);reject(error);});
+  child.on('close',code=>{clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);if(child.pid)recordChild(child.pid,false);diagnostic+=(output||'').replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));code===0&&!timedOut&&size<=256000?resolve(output):reject(Error('Runner command failed ('+code+')'+(/Managed Mac\/Windows installation requires --managed-release-archive/.test(diagnostic)?' — standard release archive required':/Managed extension versioning requires complete Git history/.test(diagnostic)?' — complete Git history required':/Insufficient disk headroom/.test(diagnostic)?' — insufficient disk headroom':/browser-profile-tool\.ts.*(?:Cannot find module|unresolved)|Cannot find module.*(?:agent-management-service|codex-browser-registry-service)/s.test(diagnostic)?' — frozen source import failure':/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/.test(diagnostic)?' — registered host key verification failed':/Permission denied/.test(diagnostic)?' — SSH authentication failed':/Could not resolve hostname/.test(diagnostic)?' — registered guest address unavailable':/Argument list too long|File name too long/.test(diagnostic)?' — transport command exceeded size limit':/Supervisor inventory failed: 404/.test(diagnostic)?' — supervisor inventory endpoint unavailable':/Device identity mismatch/.test(diagnostic)?' — device identity mismatch':/Get-Command|node.exe.*not recognized|Packaged guest Node runtime unavailable/.test(diagnostic)?' — guest Node executable unavailable':/Guest device binding mismatch/.test(diagnostic)?' — supervisor device binding mismatch':/Guest pipeline control failed/.test(diagnostic)?' — guest control execution failed':/Supervisor [a-z/0-9._-]+ failed: [0-9]{3}/.test(diagnostic)?' — supervisor request failed':/ParserError|Unexpected token/.test(diagnostic)?' — guest transport syntax failed':/NativeCommandError/.test(diagnostic)?' — guest runtime command failed':/Cannot bind|Cannot convert/.test(diagnostic)?' — guest transport argument failed':'')));});
  });
 }
 function trustedDevices(){
@@ -183,7 +199,7 @@ async function observeDevice(id){
  }
 
  await api({action:'observe',results:inventory?[inventory]:[],observations:[observation]});
- if(!inventory)console.error('Inventory '+observation.status+' for '+id+' — '+reason);
+ if(!inventory)logger.error('Inventory '+observation.status+' for '+id+' — '+reason);
  return inventory;
 }
 async function observeMaintenance(probe=deviceInventory){
@@ -197,7 +213,7 @@ async function observeMaintenance(probe=deviceInventory){
   const completions=[];
   for(let i=0;i<outcomes.length;i++){
    const outcome=outcomes[i],receipt=job.maintenance[job.deviceIds[i]];
-   if(outcome.status==='rejected'){console.error('Cleanup completion unavailable for '+job.deviceIds[i]);continue;}
+   if(outcome.status==='rejected'){logger.error('Cleanup completion unavailable for '+job.deviceIds[i]);continue;}
    const result=outcome.value;
    if(result.deviceId!==job.deviceIds[i]||result.taskId!==receipt.taskId||result.runId!==receipt.runId)throw Error('Cleanup completion does not match its launch receipt');
    completions.push(result);
@@ -218,7 +234,7 @@ async function watchDevices(){
  };
  const repeat=async(action,describeError)=>{
   while(!stopping){
-   try{await action();}catch(error){if(!stopping)console.error(describeError(error));}
+   try{await action();}catch(error){if(!stopping)logger.error(describeError(error));}
    if(process.argv.includes('--once'))break;
    await pause(30000);
   }
@@ -271,74 +287,13 @@ function consumeEmergencyBuildCapacityGrant(job,workspace){
  manifest.emergencyBuildCapacityOverride={...audit,checks:[]};
  atomicPrivateJson(workspace.manifest,manifest);
  const safeAudit={jobId:job.id,sha:job.sha,deviceId:AGLE_DEVICE_ID,operator:grant.operator,reason:grant.reason,expiresAt:grant.expiresAt,consumedAt,floorGiB:16};
- console.log('PIPELINE_EMERGENCY_BUILD_CAPACITY_OVERRIDE '+JSON.stringify(safeAudit));
+ logger.log('PIPELINE_EMERGENCY_BUILD_CAPACITY_OVERRIDE '+JSON.stringify(safeAudit));
  return {audit,ledgerPath};
 }
-function removeAdmittedBuildOutputs(workspace,job,binding){
- // Admission already verified the retained archive. Only this owning build's
- // reproducible installer staging is disposable; source/manifest/archive stay.
- const expected=buildWorkspace(config,job.id);
- const payload=path.join(config.stateDirectory,'candidates',job.id,'payload');
- const receiptPath=path.join(payload,'receipt.json');
- const admissionRoot=path.join(config.stateDirectory,'admitted-releases',job.id);
- const insideOutputs=target=>{const relative=path.relative(workspace.outputs,target);return relative===''||relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative);};
- if(workspace.root!==expected.root||workspace.outputs!==expected.outputs||workspace.manifest!==expected.manifest||
-    path.dirname(workspace.outputs)!==workspace.root||!fs.existsSync(workspace.outputs))
-  throw Error('Build output cleanup path mismatch');
- for(const directory of [workspace.root,workspace.outputs,payload]){
-  const stat=fs.lstatSync(directory);
-  if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(directory)!==directory)
-   throw Error('Build output cleanup path is not a private directory');
- }
- const readBounded=(filename,limit)=>{
-  const stat=fs.lstatSync(filename);
-  if(!stat.isFile()||stat.isSymbolicLink()||stat.size<1||stat.size>limit)
-   throw Error('Build cleanup binding is not a bounded receipt');
-  return fs.readFileSync(filename);
- };
- const manifest=JSON.parse(readBounded(workspace.manifest,8192));
- const receiptBytes=readBounded(receiptPath,1024*1024),receipt=JSON.parse(receiptBytes);
- if(manifest.jobId!==job.id||manifest.source!==job.sha||manifest.state!=='admitted'||
-    manifest.outputs!==workspace.outputs||manifest.retainedCandidate!==payload||
-    receipt.version!==2||receipt.sha!==job.sha||!binding||
-    crypto.createHash('sha256').update(receiptBytes).digest('hex')!==binding.receiptDigest||
-    binding.admission.source!==job.sha||binding.admission.parentReceiptDigest!==binding.receiptDigest||
-    !['mac','win'].includes(binding.admission.platform)||
-    binding.admission.archive!==path.join(admissionRoot,binding.admission.platform,'release.zip')||
-    receipt.payloads?.[binding.admission.platform]?.sha256!==binding.admission.sha256||
-    insideOutputs(receiptPath)||insideOutputs(binding.admission.archive))
-  throw Error('Build output cleanup artifact binding mismatch');
- const diskFree=()=>{const disk=fs.statfsSync(workspace.root);return disk.bavail*disk.bsize;};
- const record={version:1,jobId:job.id,source:job.sha,outputs:workspace.outputs,
-  receiptDigest:binding.receiptDigest,admittedArchive:binding.admission.archive,
-  action:'preserved',checkedAt:Date.now(),freeBytesBefore:diskFree(),freeBytesAfter:null,netFreeBytes:null};
- const ledger=path.join(workspace.root,'build-output-retention.json');
- const save=()=>{const temporary=ledger+'.'+process.pid+'.tmp';fs.writeFileSync(temporary,JSON.stringify(record)+'\n',{flag:'wx',mode:0o600});fs.renameSync(temporary,ledger);};
- save();
- try{
-  // Inventory failures protect output but do not invalidate an admitted archive.
-  let references;
-  if(process.platform!=='darwin')record.reason='native-output-reference-guard-unavailable';
-  else{
-   const inventories=[['/bin/ps',['-axo','args=']],['/usr/sbin/lsof',['-nP','-Fpn']]].map(([exe,args])=>spawnSync(exe,args,{encoding:'utf8',timeout:10000,maxBuffer:16*1024*1024}));
-   if(inventories.some(result=>result.error||result.status!==0||result.stderr.trim()))record.reason='native-output-reference-inventory-incomplete';
-   else references=inventories.map(result=>result.stdout).join('\n');
-  }
-  if(references?.includes(workspace.outputs))record.reason='live-output-reference';
-  if(!record.reason){
-   // Recheck exact directory and immutable receipt after native observation.
-   if(!fs.readFileSync(receiptPath).equals(receiptBytes)||fs.lstatSync(workspace.outputs).isSymbolicLink()||fs.realpathSync(workspace.outputs)!==workspace.outputs)
-    throw Error('Candidate changed during output cleanup');
-   fs.rmSync(workspace.outputs,{recursive:true});record.action='removed';
-  }
- }finally{record.freeBytesAfter=diskFree();record.netFreeBytes=record.freeBytesAfter-record.freeBytesBefore;save();}
- console.log(JSON.stringify(record));
-}
-
 async function candidate(job){
  const releaseId=job.action==='build'?job.id:job.releaseId;
  if(!/^[A-Za-z0-9._-]+$/.test(releaseId)||! /^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid candidate');
- const dir=path.join(config.stateDirectory,'candidates',releaseId),workspace=buildWorkspace(config,releaseId),legacySource=path.join(dir,'source'),payload=path.join(dir,'payload');
+ const dir=path.join(job.action==='build'?artifacts:releaseState(releaseId),'candidates',releaseId),workspace=buildWorkspace(config,releaseId),legacySource=path.join(dir,'source'),payload=path.join(dir,'payload');
  if(fs.existsSync(workspace.source)&&fs.existsSync(legacySource))throw Error('Ambiguous candidate source; preserve both for inspection');
  const source=job.action==='build'||fs.existsSync(workspace.source)?workspace.source:legacySource;
  if(job.action==='build'){
@@ -346,7 +301,8 @@ async function candidate(job){
   git(['merge-base','--is-ancestor',job.sha,'origin/master']);
   const helper=path.join(config.repo,'scripts/dev/create-task-worktree.py');
   fs.mkdirSync(dir,{recursive:true});fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
-  fs.writeFileSync(workspace.manifest,JSON.stringify({version:1,jobId:job.id,source:job.sha,state:'preparing',outputs:workspace.outputs,retainedCandidate:payload,createdAt:Date.now()})+'\n',{flag:'wx',mode:0o600});
+  fs.writeFileSync(workspace.manifest,JSON.stringify({version:2,jobId:job.id,source:job.sha,state:'preparing',outputs:workspace.outputs,retainedCandidate:payload,createdAt:Date.now(),ownerPid:process.pid,children:[],finished:false})+'\n',{flag:'wx',mode:0o600});
+  activeBuild=workspace;
   await run('python3',[helper,source,'--branch','codex/pipeline-candidate-'+releaseId,'--base',job.sha,'--include','packages','--include','scripts','--include','patches']);
  }
  if(!fs.existsSync(path.join(source,'scripts/deploy/pipeline-artifacts.cjs')))throw Error('Candidate predates pipeline artifact support');
@@ -355,7 +311,7 @@ async function candidate(job){
  return {source,payload,receipt,workspace};
 }
 function admittedArchive(job,platform){
- return readAdmittedRelease({stateDirectory:config.stateDirectory,releaseId:job.releaseId,platform,source:job.sha,parentReceiptDigest:job.receiptDigest,allowUnsignedWindows:platform==='win'&&config.allowUnsignedWindows===true});
+ return readAdmittedRelease({stateDirectory:releaseState(job.releaseId),releaseId:job.releaseId,platform,source:job.sha,parentReceiptDigest:job.receiptDigest,allowUnsignedWindows:platform==='win'&&config.allowUnsignedWindows===true});
 }
 function runnerOperationState(targetJobId,targetAction){
  try{
@@ -381,11 +337,11 @@ async function execute(job){
    if(executionFinished)return;
    // Retry transient transport errors within the confirmed lease; never run beyond it.
    if([401,403,409].includes(error.status)||Date.now()-lastConfirmedLease>=65000){lostLease=true;stop();}
-   else console.error('Heartbeat temporarily unavailable; retrying within the runner lease');
+   else logger.error('Heartbeat temporarily unavailable; retrying within the runner lease');
   }finally{heartbeatPending=false;}
  },15000);
  const leaseDeadline=setInterval(()=>{if(Date.now()-lastConfirmedLease>=60000){lostLease=true;stop();}},5000);
- const results=[],maintenance=[];
+ const results=[],maintenance=[];let useMarker;
  const authorize=async()=>{if(lostLease||stopping)throw Error('Runner lease lost');await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
   if(job.action==='resource-release'){
@@ -450,6 +406,11 @@ async function execute(job){
     await authorize();
     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-cleanup-'+job.id,'--wait-ms','240000','--',process.execPath,'packages/desktop-app/scripts/deploy.js','--cleanup-only'],{env:{AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_WORK_DIR:buildWorkspace(config,job.id).cache}});
    }
+   if(job.action==='build')await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath,'--admission']);
+   if(job.action!=='build'&&releaseState(job.releaseId)===artifacts){
+    await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath,'--pin',job.releaseId,job.id,String(process.pid)]);
+    useMarker=path.join(artifacts,'uses',job.id+'.json');
+   }
    const c=await candidate(job);await authorize();
    const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--pipeline-standard-archive','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy'];
    const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1',AGLIT_DEPLOY_WORK_DIR:c.workspace.cache,AGLIT_MANAGED_PREFER_DELTA_TRANSFER:config.preferDeltaTransfers===false?'0':'1'};
@@ -476,14 +437,10 @@ async function execute(job){
     await authorize();
     // Native admission ran inside the frozen child with its exact build dependencies.
     // Its asynchronous archive read keeps this runner's lease heartbeats live.
-    const receiptDigest=crypto.createHash('sha256').update(fs.readFileSync(c.receipt)).digest('hex');
-    const admission=await readAdmittedRelease({stateDirectory:config.stateDirectory,releaseId:job.id,platform:nativePlatform,source:job.sha,parentReceiptDigest:receiptDigest,allowUnsignedWindows:nativePlatform==='win'&&config.allowUnsignedWindows===true});
+    await readAdmittedRelease({stateDirectory:artifacts,releaseId:job.id,platform:nativePlatform,source:job.sha,parentReceiptDigest:crypto.createHash('sha256').update(fs.readFileSync(c.receipt)).digest('hex'),allowUnsignedWindows:nativePlatform==='win'&&config.allowUnsignedWindows===true});
     // The admitted archive is retained outside disposable build scratch.
-    // Keep failed/unfinished outputs for the guarded collector; only a fully
-    // admitted build can release its exact owned unpacked output directory.
-    const priorManifest=JSON.parse(fs.readFileSync(c.workspace.manifest,'utf8'));
-    fs.writeFileSync(c.workspace.manifest,JSON.stringify({version:1,jobId:job.id,source:job.sha,state:'admitted',outputs:c.workspace.outputs,retainedCandidate:c.payload,admittedAt:Date.now(),...(priorManifest.emergencyBuildCapacityOverride?{emergencyBuildCapacityOverride:priorManifest.emergencyBuildCapacityOverride}:{})})+'\n',{mode:0o600});
-    removeAdmittedBuildOutputs(c.workspace,job,{receiptDigest,admission});
+    // Retention keeps this admitted build and disposes older or failed payloads.
+    saveManifest(c.workspace,{...JSON.parse(fs.readFileSync(c.workspace.manifest,'utf8')),state:'admitted',admittedAt:Date.now()});
     const baselinePath=path.join(config.stateDirectory,'last-build-sha');const baseline=fs.existsSync(baselinePath)?fs.readFileSync(baselinePath,'utf8').trim():null;
     const files=baseline&&/^[a-f0-9]{40}$/.test(baseline)?git(['diff','--name-only',baseline,job.sha,'--','packages']):git(['ls-tree','--name-only',job.sha+':packages']);
     const packages=[...new Set(files.split('\n').filter(Boolean).map(file=>file.startsWith('packages/')?file.split('/')[1]:file))].filter(name=>{try{git(['rev-parse',job.sha+':packages/'+name]);return true;}catch{return false;}});
@@ -495,7 +452,7 @@ async function execute(job){
     for(const id of job.deviceIds){
      await authorize();const platform=registered[id].platform,archive=archives[platform];
      const releaseArgs=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--no-pull','--managed-release-archive',archive.archive,'--managed-release-sha256',archive.sha256,'--managed-release-source',job.sha,'--os',platform,'--managed-device',id];
-     if(archive.admission==='unsigned-explicit'){console.log('Using explicitly admitted unsigned Windows installer '+archive.sha256);releaseArgs.push('--managed-release-allow-unsigned-windows');}
+     if(archive.admission==='unsigned-explicit'){logger.log('Using explicitly admitted unsigned Windows installer '+archive.sha256);releaseArgs.push('--managed-release-allow-unsigned-windows');}
      await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-deploy-'+job.id,'--wait-ms','240000','--',process.execPath,...releaseArgs],{cwd:c.source,env});results.push(await deviceInventory(id));
     }
    }
@@ -508,14 +465,27 @@ async function execute(job){
   // A command may have changed serving state before failing. Preserve observed partial results.
   if(!lostLease)await api({action:'complete',jobId:job.id,lease:job.lease,success:false,results,...(maintenance.length?{maintenance}:{}),error:String(error.message||'Runner command failed').slice(0,500)}).catch(()=>{});
   throw error;
- }finally{executionFinished=true;clearInterval(heartbeat);clearInterval(leaseDeadline);}
+ }finally{
+  executionFinished=true;clearInterval(heartbeat);clearInterval(leaseDeadline);
+  try{
+  if(useMarker)fs.unlinkSync(useMarker);
+  if(activeBuild){
+   const workspace=activeBuild;activeBuild=undefined;
+   const manifest=JSON.parse(fs.readFileSync(workspace.manifest,'utf8'));
+   saveManifest(workspace,{...manifest,finished:true,...(manifest.state==='admitted'?{}:{state:'failed'})});
+   // Keep retention out of the listener's event loop after the job lease ends.
+   try{await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath],{allowStopping:true,timeout:120000});}catch{logger.error('Artifact retention deferred; next startup/admission retries it');}
+  }
+  }catch{logger.error('Artifact finalization deferred; preserve unknown owners');}
+ }
 }
 (async()=>{
- if(inspecting){console.log(JSON.stringify(await deviceInventory(process.argv[3])));return;}
+ if(inspecting){logger.log(JSON.stringify(await deviceInventory(process.argv[3])));return;}
  fs.mkdirSync(config.stateDirectory,{recursive:true});
  const lock=path.join(config.stateDirectory,buildMode?'build-runner.lock':watching?'inventory-runner.lock':'command-runner.lock');
  const fd=fs.openSync(lock,'wx');fs.writeSync(fd,String(process.pid));
  try{
+  if(buildMode)await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath]);
   if(buildMode&&!buildPlatform)throw Error('A supported native build platform is required');
   if(buildMode&&!listeningBuilds){const {job}=await api({action:'claim-build',platform:buildPlatform,jobId:process.env.PIPELINE_JOB_ID});if(job.sha!==process.env.PIPELINE_SOURCE_SHA)throw Error('Workflow source does not match queued build');await execute(job);return;}
   if(!process.argv.includes('--once')){
@@ -536,18 +506,18 @@ async function execute(job){
   };
   let sourceTimer,retentionTimer;
   let runnerBusy=false;
-  if(listeningBuilds){await reportSource();sourceTimer=setInterval(()=>reportSource().catch(()=>console.error('GitHub source observation unavailable')),60000);retentionTimer=setInterval(()=>{if(!runnerBusy)void retainIdleCandidates().catch(()=>console.error('Automatic retention deferred; original owners preserved'));},3600000);}
+  if(listeningBuilds){await reportSource();sourceTimer=setInterval(()=>reportSource().catch(()=>logger.error('GitHub source observation unavailable')),60000);retentionTimer=setInterval(()=>{if(!runnerBusy)void retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));},3600000);}
   try{
   while(!stopping){
    if(runnerConnection)await runnerConnection.waitForWake();
    if(stopping)break;
    try{
     let claimed;do{
-    const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim'});claimed=Boolean(job);if(job){runnerBusy=true;try{await execute(job).catch(error=>console.error(error.message));}finally{runnerBusy=false;}}else if(listeningBuilds)await retainIdleCandidates().catch(()=>console.error('Automatic retention deferred; original owners preserved'));
+    const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim'});claimed=Boolean(job);if(job){runnerBusy=true;try{await execute(job).catch(error=>logger.error(error.message));}finally{runnerBusy=false;}}else if(listeningBuilds)await retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));
     }while(claimed&&!stopping&&!process.argv.includes('--once'));
-   }catch(error){console.error(String(error.message).slice(0,500));}
+   }catch(error){logger.error(String(error.message).slice(0,500));}
    if(process.argv.includes('--once'))break;
   }
   }finally{clearInterval(sourceTimer);clearInterval(retentionTimer);runnerConnection?.close();}
  }finally{runnerConnection?.close();fs.closeSync(fd);fs.unlinkSync(lock);}
-})().catch(error=>{console.error(error.message);process.exitCode=1;});
+})().catch(error=>{logger.error(error.message);process.exitCode=1;});
