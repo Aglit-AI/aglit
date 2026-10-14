@@ -123,9 +123,15 @@ unsupported loginwindow API is added here.
 
 Source validation used Node's builtin TypeScript syntax/transformation parser on
 the changed TypeScript leaves, JSON parsing and an exact comparison of the copied
-worker contract definitions. No factory consumer, native relay, VM, dependency
-installation or automated test was executed. Focused native compilation, full
-packaged compilation and native acceptance remain with the release owner.
+worker contract definitions. After two equivalent Swift loop syntax corrections,
+focused `swiftc -parse-as-library -O -target arm64-apple-macos14` compilation exited
+zero through the actual finite queue on the authorized Mac15,13/UID501. The source
+SHA-256 was `eae30231a79fd547cbee3230b475760b7e583d9109e8bd3a50cc8c055199214e`;
+the resulting arm64 Mach-O was 86,680 bytes. Compiler diagnostics and a native
+receipt remain in the owned central purgeable candidate directory. The compiled
+helper was not executed or signed for distribution. No factory consumer, VM,
+dependency installation or automated test was executed. Full packaged compilation,
+signing and native transport/product acceptance remain with the release owner.
 
 Primary source: [Tart random identity command](https://raw.githubusercontent.com/cirruslabs/tart/2.32.1/Sources/tart/Commands/Set.swift),
 [Tart private attached exec](https://raw.githubusercontent.com/cirruslabs/tart/2.32.1/Sources/tart/Commands/Exec.swift),
