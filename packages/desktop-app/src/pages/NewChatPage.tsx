@@ -2,6 +2,7 @@ import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSe
 import { RemoteEmployeeSelector } from '@/components/aglit/RemoteEmployeeSelector';
 import { RemoteWorkspaceHeader } from '@/components/aglit/RemoteWorkspaceHeader';
 import { RemoteWorkspaceLoadingState } from '@/components/aglit/RemoteWorkspaceLoadingState';
+import { useMobileChatViewport } from '@/components/chat/shared/useMobileChatViewport';
 import {
   type AglitWorkspaceDefaultStream,
   type AglitWorkspaceStartStream,
@@ -1578,6 +1579,8 @@ const buildDevNewChatDebugPayload = (payload: unknown): string => {
 };
 
 export const NewChatPage = React.memo(function NewChatPage() {
+  // Keep the header anchored even while connection/loading replaces the composer.
+  useMobileChatViewport();
   const isDocumentVisible = useDocumentVisibility();
   const isChatPageActive = usePageStore(state =>
     ['new-chat', 'home', 'chat'].includes(state.currentView)
