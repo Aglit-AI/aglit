@@ -86,6 +86,7 @@ export type TeamOperation = {
   action:
     | 'view'
     | 'authorize'
+    | 'authorize_devices'
     | 'authorize_notification'
     | 'mine'
     | 'accept'
@@ -104,6 +105,7 @@ export type TeamOperation = {
   reason?: string;
   requestId?: string;
   deviceId?: string;
+  deviceIds?: string[];
   attempt?: string;
   delivery?: 'sent' | 'failed' | 'uncertain';
   error?: string;
@@ -173,6 +175,15 @@ export function applyTeamOperation(
   if (op.action === 'authorize_notification') {
     return { authorized: Boolean(op.deviceId && team.deviceIds.includes(op.deviceId) && accepted),
       ...(accepted && member?.acceptedAt ? { acceptedAt: member.acceptedAt } : {}) };
+  }
+  if (op.action === 'authorize_devices') {
+    if (Object.keys(op).some(key => !['action', 'email', 'deviceIds'].includes(key)) ||
+        !Array.isArray(op.deviceIds) || op.deviceIds.length > 50 ||
+        op.deviceIds.some(id => typeof id !== 'string' || !team.deviceIds.includes(id)) ||
+        new Set(op.deviceIds).size !== op.deviceIds.length)
+      throw new TeamPolicyError('Invalid device authorization batch', 400);
+    return { authorizedDeviceIds: op.deviceIds.filter(deviceId =>
+      member ? accepted : grandfathered.some(rule => rule.deviceIds.includes(deviceId))) };
   }
   if (op.action === 'authorize') {
     if (!op.deviceId || !team.deviceIds.includes(op.deviceId)) return { authorized: false };

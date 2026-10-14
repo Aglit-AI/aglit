@@ -436,7 +436,9 @@ export const storeCloudflareRealtimeSession = async (
   // Complete the globally consistent write before exposing this session to another caller.
   record = await writeRealtimeSessionState(env, record, options.dataChannelMutation);
   const serialized = JSON.stringify(record);
-  const writes = [
+  // Consistent session reads use the Durable Object. Keep only discovery mirrors
+  // current; legacy/unbound environments still require the per-session KV copy.
+  const writes = env.REALTIME_SESSION_STATE ? [] : [
     env.USER_SESSIONS.put(sessionKey(record.realtimeSessionId), serialized, {
       expirationTtl: REALTIME_SESSION_TTL_SECONDS,
     }),
