@@ -383,12 +383,13 @@ verify_managed_guest_anywhere_access() {
 
   # The installer can select a valid fallback account. Authenticate the same
   # bounded candidate list once rather than retrying the rejected preferred login.
-  local probe_q vm_q guest_user_q guest_password_q resolved_user
+  local probe_q vm_q guest_user_q config_q device_q resolved_user
   probe_q="$(powershell_single_quote "${HOST_INSTALL_SCRIPT_PATH/install-managed-windows-app.ps1/probe-managed-windows-guest.ps1}")"
   vm_q="$(powershell_single_quote "$vm_name")"
   guest_user_q="$(powershell_single_quote "$guest_user")"
-  guest_password_q="((Get-Content -LiteralPath $(powershell_single_quote "$HOST_CONFIG_PATH") -Raw | ConvertFrom-Json).guestPassword)"
-  resolved_user="$(capture_ssh "powershell -NoProfile -Command \"& $probe_q -ResolveCredentialOnly -VmName $vm_q -GuestUser $guest_user_q -GuestPassword $guest_password_q\"")" || return 1
+  config_q="$(powershell_single_quote "$HOST_CONFIG_PATH")"
+  device_q="$(powershell_single_quote "$device_id")"
+  resolved_user="$(capture_ssh "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& $probe_q -ResolveCredentialOnly -VmName $vm_q -GuestUser $guest_user_q -ManagedInstallConfigPath $config_q -ExpectedDeviceId $device_q\"")" || return 1
   resolved_user="$(printf '%s' "$resolved_user" | tr -d '\r\n')"
   if ! [[ "$resolved_user" =~ ^[A-Za-z0-9_.-]+$ ]]; then
     echo 'Managed Windows guest credential resolution returned no verified account.' >&2
