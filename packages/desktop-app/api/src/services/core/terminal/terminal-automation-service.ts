@@ -72,6 +72,15 @@ interface TerminalStreamChunkPayload {
 
 const registryAdmissionBrand = Symbol('registry-terminal-admission');
 export type NativeRegistryTerminalAdmission = Readonly<{ [registryAdmissionBrand]: true }>;
+const containerAdmissionBrand = Symbol('native-container-admission');
+export type NativeContainerAdmission = Readonly<{ [containerAdmissionBrand]: true }>;
+export interface VerifiedContainerAdmission {
+  profileId: string;
+  canonicalSettings: Record<string, any>;
+  effectiveSettings: Record<string, any>;
+  workingDirectory: string;
+  agentVersion: string | number | null;
+}
 export interface RegistryTerminalAdmission {
   profileId: string;
   securitySettings: Record<string, any>;
@@ -138,6 +147,7 @@ export interface TerminalSession {
   sessionId: string;
   pty?: PtyProcess;
   nativePolicyGrant?: NativeIoPolicyGrant;
+  nativeContainerAdmission?: NativeContainerAdmission;
   nativeRegistryAdmission?: NativeRegistryTerminalAdmission;
   streamDeliveryFailures?: number;
   /** Canonical policy intersected with a stricter backend operation request. */
@@ -245,6 +255,7 @@ export interface TerminalExecutionResult {
 @singleton()
 export class TerminalService {
   private sessions: Map<string, TerminalSession> = new Map();
+  private readonly containerAdmissions = new WeakMap<object, { session: TerminalSession; canonicalSettings: Record<string, any>; effectiveSettings: Record<string, any>; workingDirectory: string; directoryBindings: Array<[string,string]> }>();
   private readonly registryAdmissions = new WeakMap<object, RegistryAdmissionRecord>();
 
   /**
@@ -869,7 +880,9 @@ export class TerminalService {
           session.workingDirectory,
           options,
           options.profileId,
-          profileVersion
+          profileVersion,
+          session.agentVersion ?? undefined,
+          await this.issueNativeContainerAdmission(session, options)
         );
         session.containerSession.runtime = backend.name;
         console.log(
@@ -1573,7 +1586,8 @@ export class TerminalService {
             options,
             options.profileId,
             profileVersion,
-            session.agentVersion ?? null
+            session.agentVersion ?? null,
+            await this.issueNativeContainerAdmission(session, options)
           );
           session.containerSession.runtime = backend.name;
           options.containerRuntime = backend.name;
@@ -1995,6 +2009,66 @@ export class TerminalService {
     // A patch-only receipt is rejected by arbitrary exec. FilePatchTool separately
     // preflights every operand against this session's current path permissions.
     return issueNativeUnrestrictedPatchGrant(settings);
+  }
+
+  private async canonicalContainerPath(target: string): Promise<string> {
+    let current = this.normalizePath(target); const missing: string[] = [];
+    while (true) {
+      try { return path.join(await fs.realpath(current), ...missing.reverse()); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        const parent = path.dirname(current); if (parent === current) throw error;
+        missing.push(path.basename(current)); current = parent;
+      }
+    }
+  }
+
+  private async issueNativeContainerAdmission(session: TerminalSession, options: TerminalSecurityOptions): Promise<NativeContainerAdmission> {
+    const previous = session.nativeRegistryAdmission && this.registryAdmissions.get(session.nativeRegistryAdmission);
+    if (!previous || previous.agentId !== session.agentId || previous.sessionId !== session.sessionId || previous.profileId !== session.profileId || this.sessions.get(session.windowId) !== session) throw new Error('Container requires its authenticated registry session');
+    const fresh = await this.admitRegistryTerminal({ id: 'container-policy', agentId: previous.agentId, sessionId: previous.sessionId }, previous.profileId);
+    if (JSON.stringify(fresh.securitySettings) !== JSON.stringify(previous.settings)) throw new Error('Canonical container assignment changed');
+    session.nativeRegistryAdmission = fresh.receipt;
+    const canonical = fresh.securitySettings;
+    const expected = this.resolveDirectoryAllowLists(session.sessionId, session.workingDirectory,
+      canonical.allowedReadDirectories, canonical.allowedWriteDirectories,
+      this.sessionManager.getSessionPath(previous.agentId, session.sessionId));
+    const subset = async (actual: string[] | undefined, allowed: string[]) => {
+      if (!Array.isArray(actual) || actual.some(value => typeof value !== 'string')) return false;
+      if (allowed.includes('*')) return true;
+      const roots = await Promise.all(allowed.map(value => this.canonicalContainerPath(value)));
+      for (const value of actual) {
+        if (value === '*') return false;
+        const target = await this.canonicalContainerPath(value);
+        if (!roots.some(root => { const relative = path.relative(root, target); return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)); })) return false;
+      }
+      return true;
+    };
+    if (!(await subset(session.allowedReadDirectories, expected.read)) || !(await subset(session.allowedWriteDirectories, expected.write)) ||
+        !Array.isArray(session.allowedCommands) || (!canonical.allowedCommands.includes('*') && session.allowedCommands.some(command => !canonical.allowedCommands.includes(command)))) throw new Error('Derived container permissions exceed canonical grants');
+    const networkAccess = options.networkAccess || session.networkAccess || 'proxy';
+    const enableNetworking = options.enableNetworking === false || session.enableNetworking === false ? false : canonical.enableNetworking;
+    if ((canonical.enableNetworking === false && enableNetworking !== false) || (canonical.networkAccess === 'none' && networkAccess !== 'none') || (canonical.networkAccess === 'proxy' && networkAccess === 'host')) throw new Error('Derived container networking exceeds canonical grants');
+    if ((enableNetworking === false || networkAccess === 'none') && options.portMappings?.length) throw new Error('Disabled networking cannot publish container ports');
+    if (Array.isArray(canonical.portMappings) && options.portMappings?.some(mapping => !canonical.portMappings.some((allowed: unknown) => JSON.stringify(allowed) === JSON.stringify(mapping)))) throw new Error('Derived container ports exceed canonical grants');
+    const effectiveSettings = { executionMode: 'container', allowedReadDirectories: [...session.allowedReadDirectories!], allowedWriteDirectories: [...session.allowedWriteDirectories!], allowedCommands: [...session.allowedCommands], networkAccess, enableNetworking,
+      ...(options.portMappings ? { portMappings: JSON.parse(JSON.stringify(options.portMappings)) } : {}) };
+    const grant = Object.freeze({ [containerAdmissionBrand]: true as const });
+    this.containerAdmissions.set(grant, { session, canonicalSettings: JSON.parse(JSON.stringify(canonical)), effectiveSettings,
+      workingDirectory: await this.canonicalContainerPath(session.workingDirectory),
+      directoryBindings: await Promise.all([...new Set([...session.allowedReadDirectories!, ...session.allowedWriteDirectories!])].filter(value => value !== '*').map(async value => [value, await this.canonicalContainerPath(value)] as [string,string])) });
+    session.nativeContainerAdmission = grant;
+    return grant;
+  }
+
+  /** Backend-only verifier: serialized options/IDs can never issue a policy receipt. */
+  async verifyNativeContainerAdmission(grant: unknown, agentId: string, sessionId: string): Promise<VerifiedContainerAdmission> {
+    const stored = typeof grant === 'object' && grant !== null ? this.containerAdmissions.get(grant) : undefined;
+    if (!stored || this.sessions.get(stored.session.windowId) !== stored.session || stored.session.agentId !== agentId || stored.session.sessionId !== sessionId || !stored.session.profileId || stored.session.executionMode !== 'container') throw new Error('Invalid owned container policy receipt');
+    const fresh = await this.admitRegistryTerminal({ id: 'container-verification', agentId, sessionId }, stored.session.profileId);
+    if (JSON.stringify(fresh.securitySettings) !== JSON.stringify(stored.canonicalSettings) || await this.canonicalContainerPath(stored.session.workingDirectory) !== stored.workingDirectory) throw new Error('Canonical container grant was revoked');
+    for (const [target, resolved] of stored.directoryBindings) if (await this.canonicalContainerPath(target) !== resolved) throw new Error('Container directory binding changed');
+    return { profileId: fresh.profileId, canonicalSettings: JSON.parse(JSON.stringify(stored.canonicalSettings)), effectiveSettings: JSON.parse(JSON.stringify(stored.effectiveSettings)), workingDirectory: stored.workingDirectory, agentVersion: stored.session.agentVersion ?? null };
   }
 
   private async revalidateNativePolicyGrant(session: TerminalSession): Promise<void> {
