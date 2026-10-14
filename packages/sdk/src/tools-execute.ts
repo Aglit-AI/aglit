@@ -195,101 +195,13 @@ export class ToolRun<TFinal = ToolExecutionResponse | null> implements PromiseLi
   }
 }
 
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-
-async function waitForBrowserDownload(params: {
-  agentId: string;
-  agentVersion?: string;
-  headers?: Record<string, string>;
-  requestMeta?: ExecuteToolInput['request']['_meta'];
-  streamId: string;
-  timeoutMs: number;
-  pollIntervalMs: number;
-}): Promise<{ filePath: string; final: ToolExecutionResponse | null }> {
-  const deadline = Date.now() + Math.max(1000, params.timeoutMs);
-
-  while (Date.now() < deadline) {
-    const progress = await executeTool({
-      agentId: params.agentId,
-      agentVersion: params.agentVersion,
-      headers: params.headers,
-      timeoutMs: Math.max(10_000, params.timeoutMs),
-      request: {
-        jsonrpc: '2.0',
-        id: crypto.randomUUID(),
-        method: 'tools/call',
-        params: {
-          name: 'p1_browser',
-          arguments: {
-            x_aglit_ai_tool_reason: 'SDK: Wait for browser download',
-            action: 'check_download_progress',
-            streamId: params.streamId,
-          },
-        },
-        _meta: params.requestMeta,
-      },
-    });
-
-    const meta = getToolMeta(progress.data);
-    const status = typeof meta.status === 'string' ? meta.status : '';
-    if (status === 'completed') {
-      const filePath = typeof meta.filePath === 'string' ? meta.filePath : '';
-      if (!filePath) {
-        throw new Error('Download completed but filePath missing.');
-      }
-      return { filePath, final: progress.data };
-    }
-    if (status === 'error' || status === 'failed') {
-      throw new Error(`Download failed (status=${status || 'unknown'}).`);
-    }
-
-    await sleep(Math.max(250, params.pollIntervalMs));
-  }
-
-  throw new Error(`Timed out waiting for download to complete after ${params.timeoutMs}ms.`);
-}
-
-/**
- * Execute a tool and return a promise-like `ToolRun`.
- *
- * Currently supports completion waiting for:
- * - `p1_browser` `download_file` via polling `check_download_progress`
+/** Execute a registry tool while retaining the existing promise-like UI contract.
+ * Native downloads complete in their own registry call; no retired browser polling is needed.
  */
 export async function executeToolRun(
   params: ExecuteToolInput,
-  waitOptions?: ToolRunWaitOptions
+  _waitOptions?: ToolRunWaitOptions
 ): Promise<ToolRun<unknown>> {
   const start = await executeTool(params);
-
-  const waiter = async () => {
-    const toolName = params.request?.params?.name;
-    const args = (params.request?.params?.arguments ?? {}) as Record<string, unknown>;
-    const action = typeof args.action === 'string' ? args.action : '';
-
-    if (toolName === 'p1_browser' && action === 'download_file') {
-      const meta = getToolMeta(start.data);
-      const streamId = typeof meta.streamId === 'string' ? meta.streamId : '';
-      if (!streamId) {
-        // If no streamId, we can't poll; fall back to returning the initial response.
-        return start.data;
-      }
-
-      const timeoutMs = waitOptions?.timeoutMs ?? params.timeoutMs ?? 2147483647;
-      const pollIntervalMs = waitOptions?.pollIntervalMs ?? 1000;
-      const { filePath, final } = await waitForBrowserDownload({
-        agentId: params.agentId,
-        agentVersion: params.agentVersion,
-        headers: params.headers,
-        requestMeta: params.request._meta,
-        streamId,
-        timeoutMs,
-        pollIntervalMs,
-      });
-      return { streamId, filePath, progress: final };
-    }
-
-    return start.data;
-  };
-
-  return new ToolRun(start, waiter);
+  return new ToolRun(start, async () => start.data);
 }
