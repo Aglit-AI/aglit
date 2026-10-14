@@ -105,7 +105,7 @@ final class NativeDesktopObserver {
         var root = stat(); try observationRequire(fstat(rootFD, &root) == 0 && root.st_mode & S_IFMT == S_IFDIR && root.st_uid == 0 && root.st_mode & 0o077 == 0)
         rootDevice = root.st_dev; rootInode = root.st_ino
         enrollment = try ObserverFile(observerFactoryRoot + "/enrollment.json")
-        publicHostKey = try ObserverFile("/private/etc/ssh/ssh_host_aglit_customer_ed25519_key.pub", limit: 256, privateFile: false)
+        publicHostKey = try ObserverFile("/private/etc/ssh/ssh_host_ed25519_key.pub", limit: 256, privateFile: false)
         guard let receipt = try JSONSerialization.jsonObject(with: enrollment.read()) as? [String: Any] else { throw DesktopObservationRejected.unavailable }
         try observationRequire(receipt["kind"] as? String == "aglit-customer-mac-pristine-enrollment-receipt-v2" && receipt["status"] as? String == "enrolled" &&
             receipt["workerSourceCommit"] as? String == "50d773a69276c4f04cf6e2b0718bf5bf9066a4bf" && receipt["guestUser"] as? String == "aglit" &&
@@ -189,7 +189,7 @@ final class NativeDesktopObserver {
             try observationRequire(count >= 0); if count == 0 { break }; try observationRequire(bytes.count + count <= 8192)
             bytes.append(contentsOf: chunk.prefix(count)); chunk.withUnsafeMutableBytes { memset($0.baseAddress, 0, $0.count) }
         }
-        let text = String(decoding: bytes, as: UTF8.self); let regex = try NSRegularExpression(pattern: "\"([A-Za-z]+)\"\\s*:")
+        let text = String(decoding: bytes, as: UTF8.self); let regex = try NSRegularExpression(pattern: "\"([A-Za-z][A-Za-z0-9]*)\"\\s*:")
         let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text)); var keys = Set<String>()
         for match in matches { guard let range = Range(match.range(at: 1), in: text) else { throw DesktopObservationRejected.unavailable }; try observationRequire(keys.insert(String(text[range])).inserted) }
         guard let v = try JSONSerialization.jsonObject(with: bytes) as? [String: String] else { throw DesktopObservationRejected.unavailable }

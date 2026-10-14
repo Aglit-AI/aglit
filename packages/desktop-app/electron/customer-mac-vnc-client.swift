@@ -19,7 +19,7 @@ func displayHash(_ data: Data) -> String { SHA256.hash(data: data).map { String(
 func displayWipe(_ data: inout Data) { data.resetBytes(in: 0..<data.count); data.removeAll(keepingCapacity: false) }
 func displayHeader(_ bytes: Data) throws -> [String: Any] {
     let text = String(decoding: bytes, as: UTF8.self)
-    let regexp = try NSRegularExpression(pattern: "\"([A-Za-z]+)\"\\s*:")
+    let regexp = try NSRegularExpression(pattern: "\"([A-Za-z][A-Za-z0-9]*)\"\\s*:")
     let matches = regexp.matches(in: text, range: NSRange(text.startIndex..., in: text)); var names = Set<String>()
     for match in matches {
         guard let range = Range(match.range(at: 1), in: text) else { throw DisplayRejected.unavailable }
