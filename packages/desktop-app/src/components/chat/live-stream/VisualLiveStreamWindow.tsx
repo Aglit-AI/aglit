@@ -1816,7 +1816,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
               >
                 <SecureImage
                   ref={mediaElementRef as React.RefObject<HTMLImageElement>}
-                  src={displayedFrameFailed ? undefined : frameSrc}
+                  src={frameSrc}
                   assetId={displayedFramePath ?? undefined}
                   showRetry
                   alt={title}

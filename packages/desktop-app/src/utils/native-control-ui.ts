@@ -4,7 +4,7 @@ import { p1_codex_browserTools, p1_codex_computerTools } from '../generated/tool
 // tool registry with the original authenticated device/chat context.
 type Context = Record<string, unknown>;
 type Args = Record<string, any>;
-const resultData = (result: any): any => result?.data ?? result?.structuredContent ?? result;
+const resultData = (result: any): any => result?.data ?? result?.raw?.structuredContent ?? result?.structuredContent ?? result;
 const checked = (result: any): any => {
   if (result?.success === false || result?.isError || result?.data?.success === false || result?.structuredContent?.success === false) {
     throw new Error(result?.error || result?.data?.error || 'Native control failed.');
@@ -27,7 +27,7 @@ const inventory = async (browser: boolean, reason: string, context: Context): Pr
   await execute(browser, code, reason, context);
   const result = await execute(browser, `nodeRepl.write(${JSON.stringify(marker)}+JSON.stringify(${variable}));`, reason, context);
   const payload = resultData(result);
-  const content = result.content ?? payload?.content ?? [];
+  const content = result.raw?.content ?? result.content ?? payload?.content ?? [];
   const matches = content.filter((item: any) => item.type === 'text' && item.text?.startsWith(marker));
   if (matches.length !== 1) throw new Error('Native inventory receipt unavailable.');
   const values = JSON.parse(matches[0].text.slice(marker.length).split('\n')[0]);
