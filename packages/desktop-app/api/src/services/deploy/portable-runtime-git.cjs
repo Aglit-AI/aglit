@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const MANIFEST = 'portable-git.json';
 const MAX_BYTES = 128 * 1024 * 1024;
 const MAX_FILES = 1024;
+const PUBLIC_VENDOR_CA_PEM = 'ucrt64/etc/ssl/cert.pem';
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const identity = st => [st.dev, st.ino, st.uid, st.mode, st.nlink, st.size, st.mtimeMs, st.ctimeMs].join(':');
 const exact = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
@@ -37,7 +38,7 @@ function relative(value) {
       value.split('/').some(p => !p || p === '.' || p === '..' || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p)) ||
       /(?:^|\/)(?:\.git|\.env(?:\.[^/]*)?|\.ssh|\.git-credentials|profiles?|accounts?|auth\.json)(?:\/|$)/i.test(value) ||
       !['LICENSE.txt', 'COPYING'].includes(value) && !['bin/', 'cmd/', 'lib/', 'libexec/', 'certs/', 'licenses/', 'ucrt64/', 'usr/'].some(p => value.startsWith(p)) ||
-      /\.(?:ts|tsx|c|cc|cpp|h|swift|map|pdb|key|pem|p12|pfx)$/i.test(value)) throw Error('Unsafe portable Git resource');
+      /\.(?:ts|tsx|c|cc|cpp|h|swift|map|pdb|key|pem|p12|pfx)$/i.test(value) && value !== PUBLIC_VENDOR_CA_PEM) throw Error('Unsafe portable Git resource');
   return value;
 }
 function heldBytes(file, maximum = MAX_BYTES, snapshot) {
@@ -106,11 +107,25 @@ function verifyPortableGit(root, expectedManifestSha, platform = process.platfor
   for (const file of manifest.files) {
     const data = heldBytes(path.join(root, file.path), MAX_BYTES, snapshot);
     if (data.length !== file.bytes || sha(data) !== file.sha256) throw Error('Portable Git resource differs');
+    if (file.path === PUBLIC_VENDOR_CA_PEM || file.path === manifest.caPath) assertPublicCertificateBundle(data);
     if (nativeEntries.has(file.path)) {
       assertNativeTarget(data, platform, arch);
     }
   }
   return manifest;
+}
+function assertPublicCertificateBundle(bytes) {
+  const text = bytes.toString('utf8');
+  if (/-----BEGIN [^-]*PRIVATE KEY-----/.test(text)) throw Error('Private key forbidden in portable Git CA resource');
+  const blocks = text.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g);
+  if (!blocks?.length) throw Error('Public certificates only in portable Git CA bundle');
+  const labels = text.replace(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g, '')
+    .split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+  // curl/Mozilla bundles include public certificate labels followed by === separators.
+  for (let i = 0; i < labels.length; i += 2) {
+    if (!/^[A-Za-z0-9 ()_.,'+/-]{1,200}$/.test(labels[i]) || !/^=+$/.test(labels[i + 1] || '')) throw Error('Public certificates only in portable Git CA bundle');
+  }
+  for (const block of blocks) if (!new crypto.X509Certificate(block).ca) throw Error('Qualified CA certificate required');
 }
 function portableGitEnvironment(root, manifest) {
   const bin = path.join(root, manifest.platform === 'win32' ? 'cmd' : 'bin'), vendorBin = path.join(root, 'ucrt64', 'bin');
@@ -129,4 +144,4 @@ function resolvePortableGit(nativeRoot, baseline) {
       for (const [file, stamp] of snapshots) if (identity(fs.lstatSync(file)) !== stamp) throw Error('Admitted portable Git changed before execution'); },
   };
 }
-module.exports = { MANIFEST, MAX_BYTES, MAX_FILES, sha, heldBytes, walk, parseManifest, assertNativeTarget, verifyPortableGit, portableGitEnvironment, resolvePortableGit };
+module.exports = { MANIFEST, MAX_BYTES, MAX_FILES, sha, heldBytes, walk, parseManifest, assertNativeTarget, assertPublicCertificateBundle, verifyPortableGit, portableGitEnvironment, resolvePortableGit };
