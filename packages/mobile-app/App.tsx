@@ -92,7 +92,7 @@ import { useMobileWebSessionRecovery } from './hooks/useMobileWebSessionRecovery
 import { buildMobileWebViewBridgeScript } from './hooks/useMobileWebViewBridgeScript';
 import { usePushNotifications } from './hooks/usePushNotifications';
 import type { RegisteredMobileNotificationRecipient } from './notifications/mobilePushRegistration';
-import { updateMobileNotificationRecipient } from './notifications/mobileNotificationRecipientEnrollment';
+import { NotificationRecipientUpdateError, updateMobileNotificationRecipient } from './notifications/mobileNotificationRecipientEnrollment';
 import { clearMobileNotificationTrust, readMobileNotificationEnvelope, setVerifiedMobileNotificationTrust, verifyMobileNotificationSource } from './notifications/mobileNotificationTrust';
 import { sha256 } from '@noble/hashes/sha256';
 import { parseCompositeAgentId } from './lib/mobileAppHelpers';
@@ -409,6 +409,9 @@ function AppContent(): React.JSX.Element {
   const notificationRecipientRef = useRef<RegisteredMobileNotificationRecipient | null>(null);
   const notificationEnrollmentPausedRef = useRef(false);
   const notificationEnrollmentRetryRef = useRef({ key: '', attempts: 0 });
+  const notificationEnrollmentOutcomesRef = useRef(new Map<string, {
+    binding: string; status: 'complete' | 'denied';
+  }>());
   const pendingNotificationResponseRef = useRef<{
     response: Notifications.NotificationResponse; expiresAt: number;
   } | null>(null);
@@ -776,6 +779,7 @@ function AppContent(): React.JSX.Element {
   notificationRecipientRef.current = registeredRecipient;
   useEffect(() => {
     notificationEnrollmentPausedRef.current = !hasSession;
+    notificationEnrollmentOutcomesRef.current.clear();
     // Account changes retire the previous account marker before any new
     // identity verification or enrollment can make notifications visible.
     void clearMobileNotificationTrust(SharedKeychainModule).catch(() =>
@@ -1765,14 +1769,20 @@ function AppContent(): React.JSX.Element {
     const timeout = setTimeout(() => controller.abort(), 10000);
     let disposed = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    const retryKey = JSON.stringify([registeredRecipient, Object.entries(remoteSessionByDevice)
-      .map(([id, session]) => [id, session.sessionId, session.sessionToken])]);
+    const retryKey = JSON.stringify([registeredRecipient, accessTokenVersion,
+      signing.publicKeyBase64, encryption.publicKeyBase64, Object.entries(remoteSessionByDevice)
+        .map(([id, session]) => [id, session.sessionId, session.sessionToken, session.serverPublicKey])]);
     if (notificationEnrollmentRetryRef.current.key !== retryKey) {
       notificationEnrollmentRetryRef.current = { key: retryKey, attempts: 0 };
     }
     const updates = Object.entries(remoteSessionByDevice)
       .filter(([, session]) => session.verifiedAccountId === registeredRecipient.userEmail)
       .map(async ([deviceId, session]) => {
+        const binding = JSON.stringify([registeredRecipient, accessTokenVersion,
+          session.sessionId, session.sessionToken, session.serverPublicKey,
+          signing.publicKeyBase64, encryption.publicKeyBase64, session.verifiedIdentityPublicKey,
+          session.verifiedIdentityFingerprint]);
+        if (notificationEnrollmentOutcomesRef.current.get(deviceId)?.binding === binding) return;
         const isCurrent = () => !controller.signal.aborted &&
           !notificationEnrollmentPausedRef.current &&
           nativeSessionScopeRef.current.accountId === registeredRecipient.userEmail;
@@ -1789,21 +1799,31 @@ function AppContent(): React.JSX.Element {
               publicKeyBase64: session.verifiedIdentityPublicKey,
               store: SharedKeychainModule, isCurrent,
             })) throw new Error('Verified native notification trust is unavailable');
-        return updateMobileNotificationRecipient({
-          action: 'enroll', recipient: registeredRecipient, deviceId, session,
-          runtimeBaseUrl: resolveRemoteRuntimeBaseUrlForDevice(deviceId),
-          signing, encryption,
-          bearerToken: accessTokenRef.current,
-          headers: buildAuthHeaders(),
-          isCurrent,
-          signal: controller.signal,
-        });
+        try {
+          await updateMobileNotificationRecipient({
+            action: 'enroll', recipient: registeredRecipient, deviceId, session,
+            runtimeBaseUrl: resolveRemoteRuntimeBaseUrlForDevice(deviceId),
+            signing, encryption,
+            bearerToken: accessTokenRef.current,
+            headers: buildAuthHeaders(),
+            isCurrent,
+            signal: controller.signal,
+          });
+          if (isCurrent()) notificationEnrollmentOutcomesRef.current.set(deviceId,
+            { binding, status: 'complete' });
+        } catch (error) {
+          if (!disposed && error instanceof NotificationRecipientUpdateError && !error.retryable) {
+            notificationEnrollmentOutcomesRef.current.set(deviceId, { binding, status: 'denied' });
+          }
+          throw error;
+        }
       });
     void Promise.allSettled(updates).then(results => {
       clearTimeout(timeout);
       if (!disposed && !notificationEnrollmentPausedRef.current &&
           nativeSessionScopeRef.current.accountId === registeredRecipient.userEmail &&
-          results.some(result => result.status === 'rejected')) {
+          results.some(result => result.status === 'rejected' &&
+            result.reason instanceof NotificationRecipientUpdateError && result.reason.retryable)) {
         console.warn('[PushNotifications] Secure endpoint enrollment unavailable');
         const attempt = notificationEnrollmentRetryRef.current.attempts++;
         const delays = [3000, 10000, 30000];

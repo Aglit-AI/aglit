@@ -30,6 +30,17 @@ type EnrollmentContext = {
   signal?: AbortSignal;
 };
 
+export class NotificationRecipientUpdateError extends Error {
+  constructor(
+    message: string,
+    readonly status: number | null,
+    readonly retryable: boolean
+  ) {
+    super(message);
+    this.name = 'NotificationRecipientUpdateError';
+  }
+}
+
 // Enrollment and revocation for one installation/endpoint run in order. A sign-out
 // revocation cannot be overtaken by an earlier in-flight enrollment response.
 const operations = new Map<string, Promise<void>>();
@@ -42,7 +53,9 @@ export function updateMobileNotificationRecipient(input: EnrollmentContext): Pro
     if (!session.sessionToken || !session.serverPublicKey ||
         session.verifiedAccountId !== recipient.userEmail ||
         !/^[0-9a-f]{64}$/.test(session.verifiedIdentityFingerprint ?? '')) {
-      throw new Error('Verified account-bound remote session required for notification enrollment');
+      throw new NotificationRecipientUpdateError(
+        'Verified account-bound remote session required for notification enrollment', null, false
+      );
     }
     const client = createRuntimeApiClient({ baseUrl: input.runtimeBaseUrl, context: 'remote' });
     const url = client.url(RuntimeApiEndpoint.UPDATE_NOTIFICATION_RECIPIENT, {}, {
@@ -72,17 +85,36 @@ export function updateMobileNotificationRecipient(input: EnrollmentContext): Pro
       getCachedAesKey: () => null,
     });
     if (!input.isCurrent()) return;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...prepared.headers },
-      body: JSON.stringify(prepared.jsonBody),
-      signal: input.signal,
-    });
-    const result = await readRemoteSessionJsonResponse<{ success?: boolean }>(
-      response, prepared.decryptResponse
-    );
-    if (!response.ok || result.success !== true) {
-      throw new Error(`Notification recipient update failed (${response.status})`);
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...prepared.headers },
+        body: JSON.stringify(prepared.jsonBody),
+        signal: input.signal,
+      });
+    } catch (error) {
+      throw new NotificationRecipientUpdateError(
+        'Notification recipient transport unavailable', null,
+        error instanceof TypeError ||
+          (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name))
+      );
+    }
+    if (!response.ok) {
+      throw new NotificationRecipientUpdateError(
+        `Notification recipient update failed (${response.status})`, response.status,
+        response.status === 408 || response.status >= 500
+      );
+    }
+    try {
+      const result = await readRemoteSessionJsonResponse<{ success?: boolean }>(
+        response, prepared.decryptResponse
+      );
+      if (result.success !== true) throw new Error('Recipient update was not confirmed');
+    } catch {
+      throw new NotificationRecipientUpdateError(
+        'Notification recipient response could not be authenticated', response.status, false
+      );
     }
   });
   operations.set(key, operation);
