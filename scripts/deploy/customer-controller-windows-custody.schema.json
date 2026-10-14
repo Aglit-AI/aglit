@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Native Windows task build custody frames; no account or runtime grant",
+  "$defs": {
+    "fileProof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "sid",
+        "identity",
+        "bytes",
+        "sha256",
+        "private"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-windows-build-file-proof-v1"
+        },
+        "sid": {
+          "type": "string",
+          "pattern": "^S-1-5-21-(\\d+-){3}\\d+$"
+        },
+        "identity": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}:[0-9a-f]{16}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 134217728
+        },
+        "sha256": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "private": {
+          "type": "boolean"
+        }
+      }
+    },
+    "processProof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "pid",
+        "parent",
+        "birth",
+        "script"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "heavy",
+            "finite"
+          ]
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "parent": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "birth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "script": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4096,
+          "pattern": "^[A-Za-z]:\\\\[^\\x00-\\x1f\\x7f]+$"
+        }
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "file",
+        "maximum",
+        "private",
+        "pid"
+      ],
+      "properties": {
+        "operation": {
+          "enum": [
+            "file",
+            "create-directory",
+            "queues"
+          ]
+        },
+        "file": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 4,
+              "maxLength": 4096,
+              "pattern": "^[A-Za-z]:\\\\[^\\x00-\\x1f\\x7f]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maximum": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 134217728
+        },
+        "private": {
+          "type": "boolean"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 2
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/fileProof"
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "sid",
+        "processes",
+        "finiteRoot",
+        "interpreter"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-windows-build-queue-proof-v1"
+        },
+        "sid": {
+          "type": "string",
+          "pattern": "^S-1-5-21-(\\d+-){3}\\d+$"
+        },
+        "processes": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/processProof"
+          }
+        },
+        "finiteRoot": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4096,
+          "pattern": "^[A-Za-z]:\\\\[^\\x00-\\x1f\\x7f]+$"
+        },
+        "interpreter": {
+          "$ref": "#/$defs/fileProof"
+        }
+      }
+    }
+  ]
+}
