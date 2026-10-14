@@ -741,9 +741,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     remotePlatform: event.desktopPlatform ?? null,
     sessionId,
     streamId: webrtcStreamId,
-    webrtcSessionId: registeredDeviceId
-      ? (webRtcSessionId ?? webRtcSessionIdRef.current)
-      : webRtcSignalingSessionId,
+    // Every input packet must bind to the live peer lease, including the
+    // primary desktop. The chat session identifies the conversation only.
+    webrtcSessionId: webRtcSessionId ?? webRtcSessionIdRef.current,
     streamType,
     webRtcInputReliableChannelRef,
     webRtcInputVolatileChannelRef,
