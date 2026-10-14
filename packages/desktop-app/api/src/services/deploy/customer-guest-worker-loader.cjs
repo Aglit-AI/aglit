@@ -42,7 +42,9 @@ function loadHeldCustomerGuestWorker(options) {
   const held = holdCustomerGuestWorkerFile(options);
   try {
     const { file, bytes } = held;
-    const instance = new Module(file, module);
+    // A parent Module permanently retains children even without require.cache.
+    // Leave this instance parentless so retiring a lease can reclaim its closure.
+    const instance = new Module(file);
     instance.filename = file;
     instance.paths = Module._nodeModulePaths(path.dirname(file));
     instance._compile(bytes.toString('utf8'), file);

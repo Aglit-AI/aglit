@@ -2223,7 +2223,7 @@ export class RuntimeGenerationSupervisor {
       value: new CustomerGuestSupervisorLifecycle(this.options.customerGuestServiceFactory, {
         getSelectedRuntime: () => {
           const generation = this.getActiveGeneration();
-          if (this.isClosing || !generation || !this.isGenerationRoutable(generation)) return null;
+          if (this.isClosing || !generation || generation.status !== 'ready' || !this.isGenerationRoutable(generation) || !isRuntimeExecutionReady(generation.lastHealth)) return null;
           const source = generation.runtimeReleasePath ? generation.runtimeBuildInfo?.gitCommit : getDesktopBuildInfo()?.gitCommit;
           return source && /^[a-f0-9]{40}$/.test(source) ? Object.freeze({ generationId: generation.id, source }) : null;
         },
@@ -2243,7 +2243,7 @@ export class RuntimeGenerationSupervisor {
   private async acquireCustomerRuntimeWorker(): Promise<CustomerGuestRuntimeWorkerLease> {
     if (this.isClosing || this.isStandby || !this.options.customerGuestServiceFactory) throw new Error('Customer runtime owner unavailable');
     const generation = this.getActiveGeneration();
-    if (!generation || !this.isGenerationRoutable(generation)) throw new Error('Customer runtime not selected');
+    if (!generation || generation.status !== 'ready' || !this.isGenerationRoutable(generation) || !isRuntimeExecutionReady(generation.lastHealth)) throw new Error('Customer runtime not selected or ready');
     if (!['darwin', 'win32'].includes(process.platform)) throw new Error('Unsupported customer guest platform');
     const relative = `electron/customer-${process.platform === 'darwin' ? 'mac' : 'windows'}-guest-worker.js`;
     const childRelative = 'electron/customer-gemini-worker.js';
