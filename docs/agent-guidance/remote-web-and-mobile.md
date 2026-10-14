@@ -393,3 +393,5 @@ never enable an unavailable or unreviewed release.
 Homepage publication and installer publication are separate release boundaries.
 Do not hold the homepage wording correction behind an unfinished installer, and
 do not treat publishing the homepage as proof of installer acceptance.
+
+A viewer that is disconnected when returning from background must enter the bounded foreground reconnect path, including a real blur/focus return without a document visibility transition. Keep connected peers intact and preserve the remote capture stream and session; an ordinary already-visible focus event must not be treated as a background return. Verify advancing video and visible input after reconnect, separately from runtime/capture readiness.
