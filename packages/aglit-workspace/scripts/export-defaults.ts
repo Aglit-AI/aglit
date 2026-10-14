@@ -1,3 +1,4 @@
+import { withRootWorkspaceSkills } from '@aglit-ai/root-workspace';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,9 +36,11 @@ async function copyDirectoryIfExists(sourceDir: string, targetDir: string): Prom
 }
 
 async function buildExportResources(): Promise<typeof AGLIT_AGLIT_PACKAGE.resources> {
-  return JSON.parse(
+  const resources = JSON.parse(
     JSON.stringify(AGLIT_AGLIT_PACKAGE.resources)
   ) as typeof AGLIT_AGLIT_PACKAGE.resources;
+  resources.skills = withRootWorkspaceSkills(resources.skills);
+  return resources;
 }
 
 async function run(): Promise<void> {

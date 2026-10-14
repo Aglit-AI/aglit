@@ -3,13 +3,16 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn,execFileSync}=require('node:child_process');
 const {control}=require('./pipeline-guest-control.cjs');
+const {maintenanceBundle}=require('./pipeline-maintenance-bundle.cjs');
 const {digestPath}=require('./pipeline-artifacts.cjs');
 const {readAdmittedRelease}=require('./pipeline-release-admission.cjs');
+const {buildWorkspace}=require('./pipeline-build-workspace.cjs');
 const configPath=process.env.AGLIT_PIPELINE_RUNNER_CONFIG;
 if(!configPath)throw Error('Set AGLIT_PIPELINE_RUNNER_CONFIG to the operator-owned runner config');
 const config=JSON.parse(fs.readFileSync(configPath,'utf8'));
 if(!path.isAbsolute(config.repo)||!path.isAbsolute(config.stateDirectory)||!config.devices||typeof config.devices!=='object')throw Error('Invalid runner config');
 if(config.allowUnsignedWindows!==undefined&&typeof config.allowUnsignedWindows!=='boolean')throw Error('Invalid Windows installer signing policy');
+if(config.buildDirectory!==undefined&&(typeof config.buildDirectory!=='string'||!path.isAbsolute(config.buildDirectory)))throw Error('Invalid build directory');
 const buildMode=['build','listen-builds'].includes(process.argv[2]);
 const listeningBuilds=process.argv[2]==='listen-builds';
 const buildPlatform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
@@ -66,9 +69,11 @@ async function deviceInventory(id,job){
  const device=trustedDevices()[id];if(!device?.connection)throw Error('Guest control is not configured for '+id);
  const input={action:job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
   ...(['maintenance','maintenance-status'].includes(job?.action)?{jobId:job.id}:{}),
+  ...(job?.action==='maintenance'?{buildsOnly:!job.workflowForDeploy,maintenanceBundle:maintenanceBundle(config.repo)}:{}),
   ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
   ...(job?.action==='rollback'?{generationId:job.generationId,expectedActiveGenerationId:job.expectedActiveGenerationId,force:job.force===true}:{})};
- const script='('+control.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
+ const safeGuestErrors=['Existing cleanup run is paused; preserve it','Existing cleanup owner is unconfirmed; preserve it','Existing cleanup run is busy or unconfirmed','Existing cleanup session is unavailable; preserve the run','Build cleanup follow-up was not confirmed','Existing cleanup tools changed','Unsafe cleanup tools directory','Pipeline cleanup task is paused, changed or outside this device'];
+ const script='('+control.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(('+JSON.stringify(safeGuestErrors)+').includes(message)||/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
  const encoded=Buffer.from(script).toString('base64');
  const evalScript='eval(Buffer.from("'+encoded+'","base64").toString())';
  const exe=device.connection.nodeExecutable;
@@ -189,21 +194,41 @@ async function watchDevices(){
  ]);
 }
 function git(args){return execFileSync('git',args,{cwd:config.repo,encoding:'utf8',maxBuffer:2000000}).trim();}
+function removeAdmittedBuildOutputs(workspace,job){
+ // The standard archive has already been copied to the separately pinned
+ // Pipeline candidate and admitted. Only this job's reproducible installer
+ // staging tree is disposable; keep its source, receipt and admitted archive.
+ const expected=buildWorkspace(config,job.id);
+ if(workspace.root!==expected.root||workspace.outputs!==expected.outputs||
+    path.dirname(workspace.outputs)!==workspace.root||!fs.existsSync(workspace.outputs))
+  throw Error('Build output cleanup path mismatch');
+ const rootStat=fs.lstatSync(workspace.root),outputStat=fs.lstatSync(workspace.outputs);
+ const manifest=JSON.parse(fs.readFileSync(workspace.manifest,'utf8'));
+ if(!rootStat.isDirectory()||rootStat.isSymbolicLink()||!outputStat.isDirectory()||outputStat.isSymbolicLink()||
+    fs.realpathSync(workspace.outputs)!==workspace.outputs||manifest.jobId!==job.id||manifest.source!==job.sha||
+    manifest.state!=='admitted'||manifest.outputs!==workspace.outputs||
+    !fs.existsSync(path.join(config.stateDirectory,'candidates',job.id,'receipt.json')))
+  throw Error('Build output cleanup path is not a private directory');
+ fs.rmSync(workspace.outputs,{recursive:true});
+}
 async function candidate(job){
  const releaseId=job.action==='build'?job.id:job.releaseId;
  if(!/^[A-Za-z0-9._-]+$/.test(releaseId)||! /^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid candidate');
- const dir=path.join(config.stateDirectory,'candidates',releaseId),source=path.join(dir,'source'),payload=path.join(dir,'payload');
+ const dir=path.join(config.stateDirectory,'candidates',releaseId),workspace=buildWorkspace(config,releaseId),legacySource=path.join(dir,'source'),payload=path.join(dir,'payload');
+ if(fs.existsSync(workspace.source)&&fs.existsSync(legacySource))throw Error('Ambiguous candidate source; preserve both for inspection');
+ const source=job.action==='build'||fs.existsSync(workspace.source)?workspace.source:legacySource;
  if(job.action==='build'){
   await run('git',['fetch','origin','master']);
   git(['merge-base','--is-ancestor',job.sha,'origin/master']);
   const helper=path.join(config.repo,'scripts/dev/create-task-worktree.py');
-  fs.mkdirSync(dir,{recursive:true});
+  fs.mkdirSync(dir,{recursive:true});fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
+  fs.writeFileSync(workspace.manifest,JSON.stringify({version:1,jobId:job.id,source:job.sha,state:'preparing',outputs:workspace.outputs,retainedCandidate:payload,createdAt:Date.now()})+'\n',{flag:'wx',mode:0o600});
   await run('python3',[helper,source,'--branch','codex/pipeline-candidate-'+releaseId,'--base',job.sha,'--include','packages','--include','scripts','--include','patches']);
  }
  if(!fs.existsSync(path.join(source,'scripts/deploy/pipeline-artifacts.cjs')))throw Error('Candidate predates pipeline artifact support');
  const receipt=path.join(payload,'receipt.json');
  if(job.action!=='build'&&(!fs.existsSync(receipt)||crypto.createHash('sha256').update(fs.readFileSync(receipt)).digest('hex')!==job.receiptDigest))throw Error('Candidate receipt mismatch');
- return {source,payload,receipt};
+ return {source,payload,receipt,workspace};
 }
 function admittedArchive(job,platform){
  return readAdmittedRelease({stateDirectory:config.stateDirectory,releaseId:job.releaseId,platform,source:job.sha,parentReceiptDigest:job.receiptDigest,allowUnsignedWindows:platform==='win'&&config.allowUnsignedWindows===true});
@@ -279,18 +304,19 @@ async function execute(job){
    // Heavy lease + deploy lock protect active source caches, generations and owners.
    {
     await authorize();
-    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-cleanup-'+job.id,'--wait-ms','240000','--',process.execPath,'packages/desktop-app/scripts/deploy.js','--cleanup-only'],{env:{AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo}});
+    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-cleanup-'+job.id,'--wait-ms','240000','--',process.execPath,'packages/desktop-app/scripts/deploy.js','--cleanup-only'],{env:{AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_WORK_DIR:buildWorkspace(config,job.id).cache}});
    }
    const c=await candidate(job);await authorize();
    const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--pipeline-standard-archive','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy'];
-   const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1'};
+   const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1',AGLIT_DEPLOY_WORK_DIR:c.workspace.cache};
    if(job.action==='build'){
     const platforms=[...new Set(job.deviceIds.map(id=>registered[id].platform))];
     const nativePlatform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
     if(platforms.length!==1||platforms[0]!==nativePlatform)throw Error('Standard archive Build requires a native builder for every selected platform');
     if(nativePlatform==='win'&&config.allowUnsignedWindows!==true)throw Error('Windows standard archive Build requires an explicit installer signing policy');
     if(!fs.existsSync(path.join(c.source,'scripts/deploy/pipeline-archive-candidate.cjs')))throw Error('Selected source predates standard archive Build support');
-    env.AGLIT_RELEASE_DIR=path.join(path.dirname(c.payload),'build-artifacts');
+    env.AGLIT_RELEASE_DIR=c.workspace.outputs;
+    env.AGLIT_DEPLOY_WORK_DIR=c.workspace.cache;
     // The committed-source launcher installs the exact filtered dependency tree once.
     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-build-'+job.id,'--wait-ms','7200000','--',process.execPath,...args,'--build-only','--os',nativePlatform,...(nativePlatform==='mac'?['--sign']:['--no-sign'])],{cwd:c.source,env});
     if(!fs.existsSync(c.receipt))throw Error('Build did not seal a standard archive candidate');
@@ -298,6 +324,11 @@ async function execute(job){
     // Native admission ran inside the frozen child with its exact build dependencies.
     // Its asynchronous archive read keeps this runner's lease heartbeats live.
     await readAdmittedRelease({stateDirectory:config.stateDirectory,releaseId:job.id,platform:nativePlatform,source:job.sha,parentReceiptDigest:crypto.createHash('sha256').update(fs.readFileSync(c.receipt)).digest('hex'),allowUnsignedWindows:nativePlatform==='win'&&config.allowUnsignedWindows===true});
+    // The admitted archive is retained outside disposable build scratch.
+    // Keep failed/unfinished outputs for the guarded collector; only a fully
+    // admitted build can release its exact owned unpacked output directory.
+    fs.writeFileSync(c.workspace.manifest,JSON.stringify({version:1,jobId:job.id,source:job.sha,state:'admitted',outputs:c.workspace.outputs,retainedCandidate:c.payload,admittedAt:Date.now()})+'\n',{mode:0o600});
+    removeAdmittedBuildOutputs(c.workspace,job);
     const baselinePath=path.join(config.stateDirectory,'last-build-sha');const baseline=fs.existsSync(baselinePath)?fs.readFileSync(baselinePath,'utf8').trim():null;
     const files=baseline&&/^[a-f0-9]{40}$/.test(baseline)?git(['diff','--name-only',baseline,job.sha,'--','packages']):git(['ls-tree','--name-only',job.sha+':packages']);
     const packages=[...new Set(files.split('\n').filter(Boolean).map(file=>file.startsWith('packages/')?file.split('/')[1]:file))].filter(name=>{try{git(['rev-parse',job.sha+':packages/'+name]);return true;}catch{return false;}});

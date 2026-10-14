@@ -1,5 +1,30 @@
 # Pipeline native releases
 
+Pipeline build scratch belongs under `~/.aglit-ai/builds/pipeline/`: each job has
+`jobs/<job-id>/source`, `outputs`, and an ownership manifest `build.json`. The
+bounded reusable committed-source cache lives under `cache`. Operator configuration
+may set an absolute `buildDirectory`. Legacy candidates remain readable in place;
+new builds do not write generated output into employee source worktrees.
+
+Sealed candidates and admitted release archives remain in Pipeline state, outside
+the scratch folder. After native archive admission succeeds, the runner removes
+only that job's isolated `outputs` directory. It retains the source checkout,
+job manifest, sealed candidate and admitted archive. Cleanup must preserve active
+builds, source edits, release pins and installed rollback generations. An `admitted`
+build manifest is evidence that its standard archive was verified, not
+authorization to delete a release.
+Heavy build leases share one machine lock root regardless of scratch folder;
+changing an output directory must never admit a second simultaneous heavy build.
+
+Manual **Clean builds** requests use the existing device-bound Pipeline cleanup
+task with a per-run build-only objective. Automatic pre-deploy maintenance retains
+the capacity objective. A verified active cleanup run receives an exact task/run/chat
+follow-up instead of a duplicate run; paused or unknown runs remain protected.
+Quarantined deployment commands do not prevent independent scratch cleanup, but
+running device operations, concurrent maintenance and all native release pins remain
+protected. Cancelled deployments keep their history without showing failed gates as
+current deployment blockers.
+
 Build selects a registered Staging device and produces its native platform without deploying it. A native runner claims only jobs for its platform; legacy claims default to macOS. The ingress and generated API contract accept the same platform enum and reject unknown inputs.
 
 A sealed candidate targets only devices for its admitted platforms. An explicit incompatible device is rejected. Demo promotion requires every Squad device on those platforms to have served that exact candidate and passed post-deploy sanity. Independent native candidates never borrow another candidate’s canary proof.
@@ -7,3 +32,17 @@ A sealed candidate targets only devices for its admitted platforms. An explicit 
 Queued top-level commands can be cancelled through Pipeline using their exact observed update revision. Running, dispatching, uncertain and active workflow operations cannot be cancelled through this control. The cancellation and operator are retained in job history; device processes and native maintenance tasks are untouched.
 
 An operator may record a capacity-only exception for one deployment and device after its sanity workflow succeeds and a fresh guest sample proves it is below 50 GB. This preserves the cleanup task and its native approval, does not claim completion, and retains the native installation disk, signing, identity and health checks. Stale or unavailable capacity and non-cleanup workflows cannot use this exception.
+
+Cleanup workflows ship the canonical `codex-skills/aglit-computer-cleanup/SKILL.md`
+and their native compiler collectors from the same reviewed runner source. Each
+file is hash-verified and stored immutably under the device maintenance tools
+directory for that commit. Artifact-only devices read that shipped code directly;
+they need no repository clone or preinstalled development skill catalog. Continue
+cleanup reuses the exact original task/run/chat and preserves paused runs and
+pending native approvals. New requests record their original workflow job IDs.
+
+A standalone operator Continue cleanup may reopen the original active cleanup
+task after its provider turn paused with no wait reason, condition or pending
+input/approval. It uses the normal task continuation API and exact run/chat.
+Automatic deployment workflows and explicitly paused task records retain their
+pause; conditional, blocked and unknown durable states are not resumed.

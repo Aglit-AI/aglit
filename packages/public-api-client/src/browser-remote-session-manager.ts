@@ -130,6 +130,8 @@ export type ApplyPublicApiSecurityBootstrapOptions = {
 
 export type CommitPublicApiSecurityBootstrapOptions = ApplyPublicApiSecurityBootstrapOptions & {
   signingKeyPair?: PublicApiSecuritySigningKeyPair | null;
+  /** Exact local public key submitted for this handshake, including native-held keys. */
+  clientSigningPublicKey?: string | null;
   encryptionKeyPair: PublicApiSecurityEncryptionKeyPair;
   authenticatedEmail?: string | null;
   clearExistingSession?: boolean;
@@ -396,7 +398,9 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
       }
 
       Object.assign(bootstrap, await verifyBootstrapIdentity(payload,
-        options.encryptionKeyPair.publicKeyBase64, options.signingKeyPair?.publicKeyBase64, assertCurrentScope));
+        options.encryptionKeyPair.publicKeyBase64,
+        readTrimmedString(options.clientSigningPublicKey) ?? options.signingKeyPair?.publicKeyBase64,
+        assertCurrentScope));
       assertCurrentScope();
       await bindings.onAuthenticatedBootstrapCommitted?.(bootstrap, options.encryptionKeyPair.publicKeyBase64);
       assertCurrentScope();
@@ -465,13 +469,15 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
       assertCurrentScope();
       const encryptionKeyPair = storedEncryptionKeyPair ?? (await generateEncryptionKeyPair());
       assertCurrentScope();
+      // Verify the response against the exact key sent, rather than re-reading
+      // browser storage: native-held keys need not exist in that storage.
+      const clientSigningPublicKey = externalSigningPublicKey ??
+        readTrimmedString(storedSigningKeyInfo?.publicKeyBase64) ??
+        readTrimmedString(signingKeyPair?.publicKeyBase64);
+      if (!clientSigningPublicKey) throw new Error('Local client key binding is unavailable.');
       const payload = await options.request({
         clientInstanceId,
-        signingPublicKey:
-          externalSigningPublicKey ??
-          storedSigningKeyInfo?.publicKeyBase64 ??
-          signingKeyPair?.publicKeyBase64 ??
-          '',
+        signingPublicKey: clientSigningPublicKey,
         signingKeyAlgorithm: externalSigningPublicKey
           ? readTrimmedString(options.externalSigningKeyAlgorithm)
           : (storedSigningKeyInfo?.algorithm ?? signingKeyPair?.algorithm ?? null),
@@ -505,6 +511,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
           persistServerEncryptionKey: options.persistServerEncryptionKey,
           authenticatedEmail: options.authenticatedEmail,
           clearExistingSession: options.clearExistingSession,
+          clientSigningPublicKey,
           signingKeyPair,
           encryptionKeyPair,
         },

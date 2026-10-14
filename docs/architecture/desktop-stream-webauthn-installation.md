@@ -113,15 +113,17 @@ still need verification.
 - Package: `ai.aglit.mobile`.
 - Store URL recorded in the product source:
   `https://play.google.com/store/apps/details?id=ai.aglit.mobile`.
-  Availability was not verified; supply an accessible signed APK if the listing
-  is unavailable.
+  Public listing availability for 1.0.270 was verified in the release checkpoint
+  below; this is not evidence of privileged-provider approval.
 - Play app-signing SHA-256: `4F:0F:68:9F:70:63:5D:8C:5D:2F:9E:F1:7A:B4:5E:24:0A:8C:D1:57:11:AD:CA:88:05:50:14:C6:31:ED:80:F6`,
   verified through the production version 61 generated-APK metadata. This is
   the Store signing certificate, distinct from the upload certificate.
   Confirm any future rotation against the actual distributed APK before review.
 - Privacy/terms URLs recorded in the product source:
   `https://aglit.ai/privacy` and `https://aglit.ai/terms`.
-  Verify that they render the actual policies before submitting.
+  Both rendered their actual policy documents in Chrome on October 13, with a
+  displayed October 13 update date. This verifies accessibility only, not legal
+  adequacy or credential-provider approval. No terms were accepted or form submitted.
 - Organization contact and submitter email: `allen@aglit.ai`, explicitly supplied
   by the user for this draft. Submitter: Allen. Organization: Aglit AI.
   Formal role/title and the form's required full name still need confirmation
@@ -233,6 +235,21 @@ Earlier cloud IDs above are superseded. Do not rebuild or resubmit completed rel
 
 - **Console:** source `fb3239626dcca9fe308a989fcf6e14c40d449fda`, worker
   `8c802156-3aa1-43fd-bb90-04e921f35818`; all six production assets matched.
+  This is historical delivery, not the current public UI. Fresh Chrome readback
+  on October 13 found entry `UJoZFq2o.js`; all 40 referenced modules returned 200
+  but none contained the FIDO channel, remote-origin override, passkey panel or
+  native bridge markers. The existing older tab's entry returned 404. A normal
+  public-only Console restoration was started from reviewed master
+  `23748255f8ec0e366ab72f6bc5f047db8338349a` in the clean owned launcher
+  `/private/tmp/aglit-fido-release-934`, with the shared build lease, source guards
+  and forced fresh UI build. Unified execution session `62291` completed with
+  exit 0: worker `2e5bbdf8-1011-4209-901d-dc96d523230b` deployed at 16:25 UTC,
+  and production matched all six built entry assets. The job released only its
+  own build lease. Fresh Chrome loaded entry `CKbYvmUY.js`; its 40 modules all
+  returned 200, with origin-override/passkey/native markers in `nsEoQEU02.js`
+  and private FIDO channel markers in `CnS9urIs2.js` and `D_fXFVf42.js`.
+  Agle still failed device-identity bootstrap on the older serving runtime;
+  Apple remained In Progress. Runtime activation and FIDO ceremonies are separate.
 - **iPhone:** EAS `ea1c5737-5f39-44c1-a6ed-7c2032ed3f32`, source `a1ecb29303`,
   version **1.0.270 (379)**, finished. IPA SHA-256
   `92e472c8d51105c23c8c184cf5738721d28bb87174e69c612985bbf4af1c3723`.
@@ -283,6 +300,17 @@ Earlier cloud IDs above are superseded. Do not rebuild or resubmit completed rel
   Preserve those submitted artifacts and receipts. Any subsequent candidate must
   integrate reviewed current master and preserve the invite/account-switch flow;
   do not silently substitute its source or bypass frozen-archive source guards.
+- **Integration:** PR 791 merged normally as
+  `d1cae5e141f377c67d3bc6f18ef77600f8085012`, verified on remote master.
+  Reviewed head `3a6a4b5cd9f67f3a5dd89d6d8af63bdc350635c9` includes master
+  `c5f8bd9d5`; version-only conflicts retained 1.0.271/build 380 and native FIDO
+  module references. JSON, plist/project and managed-policy shell checks passed.
+  Author review found no new blocking code issue in message schemas, isolated
+  renderer/stream lease ownership, cancellation or response origin/challenge
+  validation. GitHub reported a clean merge state and no status/check runs;
+  expected-head normal merge succeeded without a protection override. Integration
+  does not prove deployment or remaining credential/provider acceptance. Builds
+  created from master before this merge must not be described as containing FIDO.
 
 The user explicitly approved background continuation of these exact releases.
 The existing heartbeat continues from this checkpoint, preserving build-slot

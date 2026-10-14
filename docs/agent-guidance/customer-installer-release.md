@@ -1,5 +1,47 @@
 # Shared customer installers and managed VM rollout
 
+### Latest artifact state — October 14, 2026
+
+This supersedes artifact-availability statements in the historical checkpoints
+below. A separate user-authorized Agle cleanup removed older dependencies,
+pipeline candidates and build outputs, keeping the latest set in
+`~/.aglit-ai/purgeable-artifacts/`. Native SSH checks on the same trusted Agle
+guest confirmed admin UID501, VirtualMac2,1 and its original Tailscale identity.
+The source1814 and source790 worktrees remain; the source1814 App and DMG,
+recovery dependencies, staging namespace and all recovery ledgers are absent.
+The retained sealed receipt is 18,568 bytes, SHA-256
+`582f0cc2a848d9d81b99869c77bac566b706af91ef584c27bc901dd8a3727dcf`.
+That receipt alone does not admit missing artifacts. The prepared v5 recovery
+retry is halted. The authorized cleanup will not be undone; the next current
+customer build must use the centralized artifact folder.
+
+The real Windows sourcecf9 frozen dependency installation passed without source
+or lock changes. Its canonical build exposed a nested native-spawn lookup issue.
+A reviewed, exclusive copy of the same registry-verified package-manager PE now
+supplies the task-only native alias. The corrected job is waiting for the shared
+heavy lease; that alias has not yet been exercised by compilation.
+
+The current Mac retained the actual source50d bootstrap compilation. A separate
+source1814 restore-helper compilation also returned native Swift exit zero,
+producing 65,816 unsigned bytes with SHA-256
+`e211f4dd54038b70c20e9ecb2af0fc1959602792955a25847145dc8a17c62086`.
+The enclosing job stopped at a postcompile Mach-O guard that overwrote its
+load-command size while decoding the CodeDirectory. The corrected, separate
+native verification passed on the same retained binary without recompilation.
+Its receipt SHA-256 is
+`e232c03bb88758796508d75b38ef6b2967c3a20b933bd6f8aa8c168c675755c8`;
+the original queue exit 137 and native compiler exit zero remain explicit.
+No helper execution, signing,
+fresh VM, OAuth import or recording occurred. Fresh Mac factory-consumer source
+is being prepared with explicit admission and first-GUI gates.
+
+Current main-branch changes are being integrated into the isolated draft branch.
+The two browser conflict resolutions preserve private customer guest/session
+authorization while using the upstream local runtime for other native browser
+sessions. Both passed targeted Node syntax compilation and independent guard
+review. This is branch preparation, not merging the PR or publishing a release.
+Full download-to-VM, account reuse and AI browser video acceptance remain open.
+
 ### Current acceptance checkpoint — October 13, 2026
 
 The public website change now restores a direct Download CTA on Home. It selects

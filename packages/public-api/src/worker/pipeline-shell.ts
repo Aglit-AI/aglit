@@ -16,6 +16,25 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
   const append=(parent:Node,...children:Node[])=>{for(const child of children)parent.appendChild(child);};
   const element=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string,cls?:string)=>{const el=document.createElement(tag);if(text)el.textContent=text;if(cls)el.className=cls;return el;};
   const button=(label:string,fn:()=>Promise<void>)=>{const el=element('button',label) as HTMLButtonElement;el.onclick=async()=>{el.disabled=true;try{message.textContent='';await fn();}catch(e){message.textContent=e instanceof Error?e.message:'Request failed';const dialogError=document.querySelector('.dialog-error');if(dialogError)dialogError.textContent=message.textContent;}finally{el.disabled=false;}};return el;};
+  function askOperator(question:string,reasonRequired=false):Promise<string|null>{
+    return new Promise(resolve=>{
+      const dialog=element('dialog');const content=element('div',undefined,'dialog-content');
+      const title=element('h2',reasonRequired?'Record exception reason':'Confirm pipeline action');
+      append(content,title,element('p',question));
+      const reason=reasonRequired?element('textarea'):null;
+      if(reason){reason.setAttribute('aria-label','Reason');reason.rows=3;append(content,reason);}
+      const footer=element('div',undefined,'dialog-footer');
+      const cancel=element('button','Cancel'),submit=element('button',reasonRequired?'Record exception':'Confirm','primary');
+      submit.disabled=reasonRequired;
+      reason?.addEventListener('input',()=>{submit.disabled=!reason.value.trim();});
+      let result:string|null=null;
+      cancel.onclick=()=>dialog.close();
+      submit.onclick=()=>{if(reasonRequired&&!reason?.value.trim())return;result=reason?reason.value.trim():'confirmed';dialog.close();};
+      dialog.addEventListener('close',()=>{dialog.remove();resolve(result);},{once:true});
+      append(footer,cancel,submit);append(content,footer);append(dialog,content);append(document.body,dialog);
+      dialog.showModal();(reason||cancel).focus();
+    });
+  }
   async function api(name:string,body?:unknown){
     const csrf=document.cookie.split(';').map(x=>x.trim()).find(x=>x.startsWith('aglit_csrf_token='));
     const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),15000);
@@ -102,7 +121,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
         const policy=data.policies?.find(p=>p.flowId===flow.id&&p.channel===channel)||{flowId:flow.id,channel,revision:0,deployEnabled:false,rollbackEnabled:false,autoRollbackEnabled:false,steps:[],approvals:[]};
         const arrow=button('→',async()=>editTransition(policy,releases,data.teams.find(t=>t.channel===channel)!.devices,data));arrow.className='arrow '+(policy.deployEnabled?'enabled':'');arrow.setAttribute('aria-label',(channel==='canary'?'Source to Staging':'Staging to Production')+' transition — '+(policy.deployEnabled?'enabled':'disabled'));arrow.title='Enable / disable deploys and rollbacks';const connector=element('div',undefined,'connector');append(connector,arrow,element('small',policy.deployEnabled?'Enabled':'Disabled'));append(stages,connector);
         const stage=element('div',undefined,'stage '+(channel==='production'?'production':''));const stageHeading=element('div',undefined,'stage-heading');append(stageHeading,element('h3',channel==='canary'?'Staging':'Production'),element('small',policy.deployEnabled?'Deploys enabled':'Deploys disabled'));const deployment=data.jobs.find(j=>j.action===(channel==='canary'?'canary':'promote'));
-        const failedWorkflow=deployment&&workflowSteps(deployment).some(j=>!deployment.workflowBypasses?.some(b=>b.workflowId===j.id)&&workflowFailed(j));
+        const failedWorkflow=deployment&&deployment.state!=='cancelled'&&workflowSteps(deployment).some(j=>!deployment.workflowBypasses?.some(b=>b.workflowId===j.id)&&workflowFailed(j));
         if(failedWorkflow)append(stageHeading,element('span','Workflow failed','status failed'));
         append(stage,stageHeading);const cards=element('div',undefined,'resources');append(stage,cards);const stageColumn=element('div',undefined,'stage-column '+(channel==='production'?'production':''));append(stageColumn,stage);append(stages,stageColumn);
         for(const resource of flow.resources.filter(r=>r.stage===channel)){
@@ -128,7 +147,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
             const candidate=document.createElement('select');candidate.setAttribute('aria-label',channel+' release candidate');
             for(const release of releases){const option=element('option',releaseLabel(release)) as HTMLOptionElement;option.value=release.id;append(candidate,option);}
             restoreSelection(candidate);
-            const deploy=button(channel==='canary'?'Deploy':'Promote',async()=>{if(channel==='canary'||confirm('Promote this exact candidate to Demo Team?'))await command({action:channel==='canary'?'canary':'promote',releaseId:candidate.value,...(target.value?{deviceId:target.value}:{})});});
+            const deploy=button(channel==='canary'?'Deploy':'Promote',async()=>{if(channel==='canary'||await askOperator('Promote this exact candidate to Demo Team?'))await command({action:channel==='canary'?'canary':'promote',releaseId:candidate.value,...(target.value?{deviceId:target.value}:{})});});
             const updateDeploy=()=>{const release=releases.find(r=>r.id===candidate.value);const targets=team.devices.filter(d=>target.value?d.deviceId===target.value:!!release?.build?.modes?.[d.platform]);const supported=targets.length>0&&targets.every(d=>!!release?.build?.modes?.[d.platform]);deploy.disabled=!candidate.value||!supported||!policy.deployEnabled||channel==='production'&&!canaryVerified(candidate.value);deploy.title=supported?'Targets devices matching the candidate platforms':'Select a candidate for this device platform';};candidate.addEventListener('change',updateDeploy);target.addEventListener('change',updateDeploy);updateDeploy();const controls=element('div',undefined,'deploy-controls');append(controls,candidate,deploy);append(teamBody,controls);
             for(const device of team.devices){const inv=data.inventory.find(i=>i.deviceId===device.deviceId);const observation=data.observations?.find(o=>o.deviceId===device.deviceId);const hasInventory=inv&&inv.observedAt!==null;const known=hasInventory&&fresh(inv.observedAt)&&(!observation||observation.status==='available');
               const agent=element('details',undefined,'device');agent.dataset.deviceId=device.deviceId;agent.dataset.panel=flow.id+'-'+channel+'-'+device.deviceId;agent.open=expanded.has(agent.dataset.panel);
@@ -162,7 +181,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
               if(hasInventory&&'generations' in inv){
                 for(const generation of inv.generations.filter(g=>g.live||g.rollbackAvailable)){
                   const runtime=element('div',undefined,'runtime-row');const identity=element('div');append(identity,element('strong',generation.gitCommit?.slice(0,12)||'Revision unknown','mono'),element('small',(generation.id===inv.activeGenerationId?'Serving':generation.live?'Running · '+generation.status:'Retained for rollback')+' · PID '+(generation.pid||'none')));append(runtime,identity);
-                  if(generation.rollbackAvailable&&generation.id!==inv.activeGenerationId){const rollback=button('Rollback',async()=>command({action:'rollback',deviceId:device.deviceId,generationId:generation.id,expectedActiveGenerationId:inv.activeGenerationId}));rollback.disabled=!policy.rollbackEnabled||!known;rollback.title=policy.rollbackEnabled?'Restore this revision; let current work drain':'Enable rollbacks using the transition arrow';append(runtime,rollback);const force=button('Stop current',async()=>{if(confirm('Rollback to this revision and stop current active work?'))await command({action:'rollback',deviceId:device.deviceId,generationId:generation.id,expectedActiveGenerationId:inv.activeGenerationId,force:true});});force.disabled=!policy.rollbackEnabled||!known;force.title='Rollback and terminate the displaced runtime';append(runtime,force);}
+                  if(generation.rollbackAvailable&&generation.id!==inv.activeGenerationId){const rollback=button('Rollback',async()=>command({action:'rollback',deviceId:device.deviceId,generationId:generation.id,expectedActiveGenerationId:inv.activeGenerationId}));rollback.disabled=!policy.rollbackEnabled||!known;rollback.title=policy.rollbackEnabled?'Restore this revision; let current work drain':'Enable rollbacks using the transition arrow';append(runtime,rollback);const force=button('Stop current',async()=>{if(await askOperator('Rollback to this revision and stop current active work?'))await command({action:'rollback',deviceId:device.deviceId,generationId:generation.id,expectedActiveGenerationId:inv.activeGenerationId,force:true});});force.disabled=!policy.rollbackEnabled||!known;force.title='Rollback and terminate the displaced runtime';append(runtime,force);}
                   append(runtimes,runtime);
                 }
                 if(inv.liveRuntimeCount>1)append(runtimes,element('p',inv.liveRuntimeCount+' runtime generations observed · Older revisions may be draining active work. Inspect statuses before stopping them.','device-issue'));
@@ -190,7 +209,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
         const workflowHeading=element('div',undefined,'workflow-heading');append(workflowHeading,element('h3','Workflows'));append(workflows,workflowHeading);
         const addRow=(title:string,detail:string,action:HTMLButtonElement)=>{const line=element('div',undefined,'workflow-row');const panel=element('details',undefined,'workflow-panel') as HTMLDetailsElement;panel.dataset.panel=flow.id+'-'+channel+'-'+title;panel.open=expanded.has(panel.dataset.panel);append(panel,element('summary',title));const description=element('div');append(description,element('p',detail,'muted'));append(panel,description);append(line,panel,action);append(workflows,line);return description;};
         const deployment=data.jobs.find(j=>j.action===(channel==='canary'?'canary':'promote'));
-        const children=workflowSteps(deployment);
+        const children=workflowSteps(deployment?.state==='cancelled'?undefined:deployment);
         if(flow.id==='desktop')append(workflowHeading,element('small',deployment?.state==='queued'?'Automatic · Deployment waits for every workflow':'Run automatically before deployment'));
         const showGate=(description:HTMLElement,action:string)=>{
           const group=children.filter(j=>j.action===action);const bypassed=(j:Job)=>deployment?.workflowBypasses?.some(b=>b.workflowId===j.id);
@@ -208,14 +227,14 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
             const current=stored&&'computerMetrics' in stored?stored.computerMetrics:undefined;
             const metrics=observed&&(!current||observed.sampledAt>current.sampledAt)?observed:current;
             if(metrics&&fresh(metrics.sampledAt)&&metrics.diskFreeBytes!==null&&metrics.diskFreeBytes<50e9)append(line,button('Bypass capacity target',async()=>{
-              const reason=prompt('Reason for a release-scoped capacity exception for '+name+'. Native approvals and deployment checks remain enforced:');if(!reason?.trim())return;
+              const reason=await askOperator('Reason for a release-scoped capacity exception for '+name+'. Native approvals and deployment checks remain enforced:',true);if(!reason?.trim())return;
               await control({action:'bypass-capacity',flowId:'desktop',channel,expectedRevision:deployment.workflowPolicyRevision??policy.revision,deploymentId:deployment.id,workflowId:job.id,reason:reason.trim()});
             }));
           }
           if(failed&&!bypass&&deployment?.state==='queued')append(line,button('Retry',async()=>{
             await control({action:'retry-workflow',flowId:'desktop',channel,expectedRevision:deployment.workflowPolicyRevision??policy.revision,deploymentId:deployment.id,workflowId:job.id,reason:'Retry requested from Pipeline'});
           }),button('Bypass failure',async()=>{
-            const reason=prompt('Reason for bypassing '+name+' '+action+' failure:');if(!reason?.trim())return;
+            const reason=await askOperator('Reason for bypassing '+name+' '+action+' failure:',true);if(!reason?.trim())return;
             await control({action:'bypass-workflow',flowId:'desktop',channel,expectedRevision:deployment.workflowPolicyRevision??policy.revision,deploymentId:deployment.id,workflowId:job.id,reason:reason.trim()});
           }));
         }};
@@ -228,9 +247,9 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
           const cleanupTarget=document.createElement('select');cleanupTarget.setAttribute('aria-label',stageLabel+' cleanup device');
           for(const device of devices){const option=element('option',device.name) as HTMLOptionElement;option.value=device.deviceId;append(cleanupTarget,option);}
           restoreSelection(cleanupTarget);
-          const cleanupRun=button('Run',async()=>{const step=children.find(j=>j.action==='maintenance'&&j.deviceIds.includes(cleanupTarget.value));if(deployment?.state==='queued'&&step&&workflowFailed(step))await control({action:'retry-workflow',flowId:'desktop',channel,expectedRevision:deployment.workflowPolicyRevision??policy.revision,deploymentId:deployment.id,workflowId:step.id,reason:'Retry requested from Pipeline'});else await command({action:'maintenance',channel,deviceId:cleanupTarget.value});});
-          const cleanup=addRow('Device cleanup','Reclaim verified obsolete installs and worktrees · Keep active work and rollback revisions · Target 50 GB free',cleanupRun);append(cleanup,cleanupTarget);showGate(cleanup,'maintenance');
-          const updateCleanup=()=>{cleanup.querySelectorAll('.cleanup-request').forEach(n=>n.remove());const job=data.jobs.find(j=>j.action==='maintenance'&&j.deviceIds.includes(cleanupTarget.value));if(!job)return;const receipt=job.maintenance?.[cleanupTarget.value];const outcome=job.maintenanceCompletion?.[cleanupTarget.value];cleanupRun.disabled=['queued','running'].includes(job.state)||!!receipt&&(!outcome||outcome.state==='pending');cleanupRun.title=cleanupRun.disabled?'Waiting for the existing cleanup workflow':'Run or retry this device cleanup';append(cleanup,element('p',receipt?(job.maintenanceCompletion?.[cleanupTarget.value]?'Cleanup · '+cleanupLabel(job,cleanupTarget.value):'Task requested · '+new Date(receipt.requestedAt).toLocaleString()+' · Waiting for actual device completion.'):'Request '+job.state+(job.error?' · '+job.error:''),'cleanup-request'));if(receipt)append(cleanup,element('p','Task '+receipt.taskId+' · Run '+receipt.runId,'cleanup-request mono'));};cleanupTarget.addEventListener('change',updateCleanup);updateCleanup();
+          const cleanupRun=button(deployment?.state==='queued'?'Run':'Clean builds',async()=>{const step=children.find(j=>j.action==='maintenance'&&j.deviceIds.includes(cleanupTarget.value));if(deployment?.state==='queued'&&step&&workflowFailed(step))await control({action:'retry-workflow',flowId:'desktop',channel,expectedRevision:deployment.workflowPolicyRevision??policy.revision,deploymentId:deployment.id,workflowId:step.id,reason:'Retry requested from Pipeline'});else await command({action:'maintenance',channel,deviceId:cleanupTarget.value});});
+          const cleanup=addRow('Device cleanup','Autopilot · Reclaim verified obsolete installs and worktrees · Keep active work and rollback revisions · Target 50 GB free',cleanupRun);append(cleanup,cleanupTarget);showGate(cleanup,'maintenance');
+          const updateCleanup=()=>{cleanupRun.disabled=false;cleanupRun.textContent=deployment?.state==='queued'?'Run':'Clean builds';cleanupRun.title='Run build cleanup';cleanup.querySelectorAll('.cleanup-request').forEach(n=>n.remove());const job=data.jobs.find(j=>j.action==='maintenance'&&j.deviceIds.includes(cleanupTarget.value));if(!job)return;const receipt=job.maintenance?.[cleanupTarget.value];const outcome=job.maintenanceCompletion?.[cleanupTarget.value];cleanupRun.disabled=['queued','running'].includes(job.state);if(receipt&&(!outcome||outcome.state==='pending')&&!cleanupRun.disabled)cleanupRun.textContent='Continue cleanup';cleanupRun.title=cleanupRun.disabled?'Waiting for the existing cleanup workflow':'Run or retry this device cleanup';append(cleanup,element('p',receipt?(job.maintenanceCompletion?.[cleanupTarget.value]?'Cleanup · '+cleanupLabel(job,cleanupTarget.value):'Task requested · '+new Date(receipt.requestedAt).toLocaleString()+' · Waiting for actual device completion.'):'Request '+job.state+(job.error?' · '+job.error:''),'cleanup-request'));if(receipt)append(cleanup,element('p','Task '+receipt.taskId+' · Run '+receipt.runId,'cleanup-request mono'));};cleanupTarget.addEventListener('change',updateCleanup);updateCleanup();
         }
 
         const releaseSelect=document.createElement('select');releaseSelect.className='workflow-release';releaseSelect.setAttribute('aria-label',stageLabel+' workflow release');for(const release of releases){const option=document.createElement('option');option.value=release.id;option.textContent=releaseLabel(release);append(releaseSelect,option);}
@@ -248,7 +267,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
       const execution=element('details',undefined,'resource');execution.dataset.jobId=job.id;(execution as HTMLDetailsElement).open=openJobs.has(job.id);append(execution,element('summary',job.action+' · '+(job.action==='maintenance'&&job.state==='succeeded'?'Task requested':job.state)+' · '+new Date(job.createdAt).toLocaleString()));
       append(execution,element('p','Requested revision: '+(job.sha||'Not applicable')+' · Operator: '+job.actor,'mono'),element('p','Job: '+job.id,'mono'));
       if(job.action==='build')append(execution,element('p','Build targets: '+job.deviceIds.map(id=>{const device=data.teams.flatMap(t=>t.devices).find(d=>d.deviceId===id);return device?device.name+' · '+device.platform:id;}).join(', '),'mono'));
-      if(job.state==='queued'&&!job.workflowForDeploy){const cancel=button('Cancel queued command',async()=>{if(confirm('Cancel this queued command? Running operations will remain protected.'))await command({action:'cancel',targetJobId:job.id,expectedUpdatedAt:job.updatedAt});});append(execution,cancel);}
+      if(job.state==='queued'&&!job.workflowForDeploy){const cancel=button('Cancel queued command',async()=>{if(await askOperator('Cancel this queued command? Running operations will remain protected.'))await command({action:'cancel',targetJobId:job.id,expectedUpdatedAt:job.updatedAt});});append(execution,cancel);}
       if(job.state==='uncertain'&&['build','canary','promote','rollback','permission-reset'].includes(job.action)){
         const reconcile=button('Reconcile device outcomes',async()=>{await command({action:'reconcile',targetJobId:job.id,expectedUpdatedAt:job.updatedAt});});
         if(job.action!=='build'&&job.deviceIds.every(id=>data.teams.find(t=>t.channel==='canary')!.devices.some(d=>d.deviceId===id))){const verify=button('Verify legacy Squad controllers',async()=>{await command({action:'reconcile',targetJobId:job.id,expectedUpdatedAt:job.updatedAt,verifyLegacyController:true});});verify.disabled=!data.policies?.find(p=>p.flowId==='desktop'&&p.channel==='canary')?.deployEnabled;append(execution,verify,element('p','Guarded controller adoption checks manifests, live generation health and idle ownership. Keeps the serving runtime, publisher and sessions; refuses incompatible or busy controllers.'));}
@@ -299,7 +318,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
           append(card,element('p','Cleanup · '+(completion&&job?cleanupLabel(job,device.deviceId):receipt?'Waiting for device completion':job?job.state:'Not run'),'muted'));
           if(receipt)append(card,element('small','Requested '+new Date(receipt.requestedAt).toLocaleString()+' · '+(completion?'Checked '+new Date(completion.checkedAt).toLocaleString():'Completion not received')));
           const cleanup=button('Clean '+device.name,async()=>{await command({action:'maintenance',channel:policy.channel,deviceId:device.deviceId});snapshot=await api('snapshot') as components['schemas']['PipelineSnapshot'];renderDestination();});
-          cleanup.disabled=!!job&&(['queued','running'].includes(job.state)||!!receipt&&(!completion||completion.state==='pending'));
+          cleanup.disabled=!!job&&['queued','running'].includes(job.state);
           if(cleanup.disabled)cleanup.title='Waiting for the existing cleanup workflow';append(card,cleanup);
         }
       };
@@ -307,7 +326,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
       append(content,button('Refresh next environment',async()=>{snapshot=await api('snapshot') as components['schemas']['PipelineSnapshot'];renderDestination();}));
       const select=document.createElement('select');select.setAttribute('aria-label','Release for workflow');for(const r of releases){const option=document.createElement('option');option.value=r.id;option.textContent=(r.sha?.slice(0,12)||r.id)+' · '+Object.keys(r.build?.modes||{}).join(' + ');append(select,option);}append(content,element('h3','Release actions'),select);
       for(const step of policy.steps.filter(s=>s.type==='manual-qa')){const completed=policy.approvals.some(a=>a.releaseId===select.value&&a.stepId===step.id);const finish=button('Complete: '+step.label,async()=>{await control({action:'complete-step',flowId:policy.flowId,channel:policy.channel,expectedRevision:policy.revision,releaseId:select.value,stepId:step.id});dialog.close();dialog.remove();});finish.disabled=!select.value;append(content,finish,element('small',completed?'Completed for selected release':'Awaiting manual completion'));}
-      const dispatch=button(policy.channel==='canary'?'Deploy to Staging':'Promote to Production',async()=>{if(!select.value)throw Error('Build a candidate first');if(confirm('Request this exact release through the configured transition?')){await command({action:policy.channel==='canary'?'canary':'promote',releaseId:select.value,...(target.value?{deviceId:target.value}:{})});dialog.close();dialog.remove();}});dispatch.disabled=!policy.deployEnabled||!select.value;dispatch.className='primary';append(content,dispatch);
+      const dispatch=button(policy.channel==='canary'?'Deploy to Staging':'Promote to Production',async()=>{if(!select.value)throw Error('Build a candidate first');if(await askOperator('Request this exact release through the configured transition?')){await command({action:policy.channel==='canary'?'canary':'promote',releaseId:select.value,...(target.value?{deviceId:target.value}:{})});dialog.close();dialog.remove();}});dispatch.disabled=!policy.deployEnabled||!select.value;dispatch.className='primary';append(content,dispatch);
     }else append(content,element('p','This resource release adapter is not connected. Enabling its policy does not publish it.','muted'));
     dialog.showModal();
   }

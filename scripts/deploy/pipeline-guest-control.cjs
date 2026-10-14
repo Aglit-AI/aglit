@@ -2,9 +2,23 @@
 // Executed on the registered guest over existing SSH. Credentials never leave it.
 async function control(input) {
   if(!input||typeof input!=='object'||Array.isArray(input)||!['inventory','metrics','sanity','rollback','permission-reset','verify-legacy-controller','maintenance','maintenance-status'].includes(input.action)||!/^([a-f0-9]{16})$/.test(input.deviceId)||!/^([a-f0-9]{64})$/.test(input.fingerprint))throw Error('Invalid guest control input');
-  const keys=['action','deviceId','fingerprint',...(input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:['maintenance','maintenance-status'].includes(input.action)?['jobId']:[])];
+  const keys=['action','deviceId','fingerprint',...(input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:input.action==='maintenance'?['jobId','buildsOnly','maintenanceBundle']:input.action==='maintenance-status'?['jobId']:[])];
   if(Object.keys(input).some(key=>!keys.includes(key)))throw Error('Unknown guest control input');
+  if(input.buildsOnly!==undefined&&typeof input.buildsOnly!=='boolean')throw Error('Invalid build cleanup scope');
   const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
+  let cleanupFiles;
+  if(input.action==='maintenance'){
+    const bundle=input.maintenanceBundle;
+    const names=['SKILL.md','prune-dev-generations.js','inspect-dev-generation-windows.ps1'];
+    if(!bundle||typeof bundle!=='object'||Array.isArray(bundle)||Object.keys(bundle).some(k=>!['revision','files'].includes(k))||!/^[a-f0-9]{40}$/.test(bundle.revision)||!Array.isArray(bundle.files)||bundle.files.length!==names.length)throw Error('Invalid cleanup tools bundle');
+    cleanupFiles=bundle.files.map(file=>{
+      if(!file||typeof file!=='object'||Object.keys(file).some(k=>!['name','sha256','base64'].includes(k))||!names.includes(file.name)||!/^[a-f0-9]{64}$/.test(file.sha256)||typeof file.base64!=='string'||file.base64.length>1000000||!/^[A-Za-z0-9+/]*={0,2}$/.test(file.base64))throw Error('Invalid cleanup tools file');
+      const bytes=Buffer.from(file.base64,'base64');
+      if(bytes.toString('base64')!==file.base64||crypto.createHash('sha256').update(bytes).digest('hex')!==file.sha256)throw Error('Cleanup tools hash mismatch');
+      return {...file,bytes};
+    });
+    if(new Set(cleanupFiles.map(f=>f.name)).size!==names.length)throw Error('Duplicate cleanup tools file');
+  }
   const userData=process.platform==='win32'?path.join(process.env.APPDATA,'Aglit AI'):path.join(os.homedir(),'Library','Application Support','Aglit AI');
   const der=crypto.createPublicKey(fs.readFileSync(path.join(userData,'app-rsa-key.pem'))).export({type:'spki',format:'der'});
   if(crypto.createHash('sha256').update(der).digest('hex')!==input.fingerprint)throw Error('Device identity mismatch');
@@ -85,6 +99,20 @@ async function control(input) {
     if(typeof input.jobId!=='string'||! /^[A-Za-z0-9._-]{1,128}$/.test(input.jobId))throw Error('Invalid maintenance request identity');
     const root=path.join(userData,'pipeline-maintenance');fs.mkdirSync(root,{recursive:true,mode:0o700});
     if(fs.lstatSync(root).isSymbolicLink())throw Error('Maintenance journal must not be a symlink');
+    const toolsParent=path.join(root,'tools'),toolsRoot=path.join(toolsParent,input.maintenanceBundle.revision);
+    for(const folder of [toolsParent,toolsRoot]){
+      if(fs.existsSync(folder)&&(!fs.lstatSync(folder).isDirectory()||fs.lstatSync(folder).isSymbolicLink()))throw Error('Unsafe cleanup tools directory');
+      if(!fs.existsSync(folder))fs.mkdirSync(folder,{mode:0o700});
+    }
+    for(const file of cleanupFiles){
+      const target=path.join(toolsRoot,file.name);
+      if(fs.existsSync(target)){
+        if(!fs.lstatSync(target).isFile()||fs.lstatSync(target).isSymbolicLink()||crypto.createHash('sha256').update(fs.readFileSync(target)).digest('hex')!==file.sha256)throw Error('Existing cleanup tools changed');
+      }else{
+        const fd=fs.openSync(target,'wx',0o600);try{fs.writeSync(fd,file.bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+      }
+    }
+    const cleanupGuidance='Read the canonical code-owned skill directly at '+path.join(toolsRoot,'SKILL.md')+'. Reviewed native collectors are adjacent; pass the verified owning generation root explicitly. Source revision: '+input.maintenanceBundle.revision+'. Use the installed code-owned system prompt and authoritative tool schemas. No repository clone or local catalog search is required.';
     const journal=path.join(root,input.jobId+'.json');
     if(fs.existsSync(journal)){
       const prior=JSON.parse(fs.readFileSync(journal,'utf8'));
@@ -98,7 +126,10 @@ async function control(input) {
       const tool=async args=>{
         const response=await fetch(new URL('/agents/root-agent/tools/execute',origin),{method:'POST',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:JSON.stringify({params:{name:'p1_task',arguments:{...args,x_aglit_ai_tool_reason:'Run the operator-requested Pipeline cleanup workflow on this verified device'}}}),signal:AbortSignal.timeout(30000)});
         const output=await response.json();const value=output.result?._meta?.result;
-        if(!response.ok||output.result?.isError||value?.success!==true)throw Error('Device cleanup task request failed');
+        if(!response.ok||output.result?.isError||value?.success!==true){
+          const phase=['list','get','get_run','create','run','continue'].includes(args.action)?args.action:'request';
+          throw Error('Device cleanup task '+phase+' failed ('+response.status+')');
+        }
         return value;
       };
       const key='pipeline-device-maintenance:'+input.deviceId;
@@ -107,16 +138,19 @@ async function control(input) {
       const matches=(listed.tasks||[]).filter(task=>task.isSystemTask===true&&task.systemTaskKey===key);
       if(matches.length>1)throw Error('Multiple Pipeline cleanup tasks require inspection');
       const objective='Run guarded maintenance on this original device only. Target at least 50 GB free disk (50,000,000,000 bytes). Use the aglit-computer-cleanup skill and existing supported worktree, committed-source and installed-generation collectors. Preserve serving and rollback installs, active providers, sessions, worktrees with dirty or unmerged work, recent checkouts, pinned generations, unknown owners and active build/deploy locks. Never access or relocate the physical host, reset OS permissions, purge user data, kill unrelated processes, or create recurring schedules. Measure guest disk, RAM, CPU/load and TCP sockets before and after. Record each removed and protected resource with its reason, observed free-space delta and remaining shortfall. A requested cleanup is not a completed cleanup; finish only after fresh capacity readback, or report the exact protected blockers.';
+      const capacityObjective='Run this original device’s Pipeline cleanup workflow toward 50,000,000,000 free bytes. Preserve the original task/chat, native approvals, active source/work, serving and rollback installs. Do not create a schedule or run removed test/formatting tooling. '+cleanupGuidance+' Record verified deletions, protected items and actual net free-byte change.';
+      const buildObjective='Delete all disposable build scratch, compiled outputs and caches on this original device, preserving source edits, serving and rollback installs, active/unknown owners, credentials and native approvals. Use the existing Pipeline task/chat; do not create schedules or run removed test/formatting tooling. '+cleanupGuidance+' Record each verified deletion and protected resource with actual before/after disk capacity. Report remaining blockers; a queued task or completed model turn is not proof of deletion.';
+      const runObjective=input.buildsOnly?buildObjective:capacityObjective;
       let task=matches[0];
       if(!task){
-        const created=await tool({action:'create',status:'active',name:'Pipeline Device Cleanup',description:'Manual Pipeline maintenance for device '+input.deviceId,source:'system',isSystemTask:true,systemTaskKey:key,complexity:'low',priority:'p2',trigger:[],sequence:{tool:{id:'pipeline-device-cleanup',type:'call-tool',label:'Clean this device',config:{toolId:'p1_chat',agentId:'root-agent',arguments:{action:'send_message',message:objective,create_session_id:'{{workflow.sessionId}}'},metadata:{taskExecution:{autoApproveTools:false}}}}}});
+        const created=await tool({action:'create',status:'active',name:'Pipeline Device Cleanup',description:'Manual Pipeline maintenance for device '+input.deviceId,source:'system',isSystemTask:true,systemTaskKey:key,complexity:'low',priority:'p2',trigger:[],sequence:{tool:{id:'pipeline-device-cleanup',type:'call-tool',label:'Clean this device',config:{toolId:'p1_chat',agentId:'root-agent',arguments:{action:'send_message',message:objective,create_session_id:'{{workflow.sessionId}}'},metadata:{taskExecution:{autoApproveTools:true}}}}}});
         task=created.task;
       }
       if(!task?.id||! /^[A-Za-z0-9._-]{1,128}$/.test(task.id))throw Error('Pipeline cleanup task is unavailable');
       task=(await tool({action:'get',taskId:task.id})).task;
       if(!task||task.status!=='active'||task.isSystemTask!==true||task.systemTaskKey!==key||!Array.isArray(task.trigger)||task.trigger.length||task.chatTarget?.deviceId!==input.deviceId)throw Error('Pipeline cleanup task is paused, changed or outside this device');
       const graph=task.sequence,node=graph?.tool,cfg=node?.config,args=cfg?.arguments;
-      if(!graph||Object.keys(graph).some(k=>k!=='tool')||node?.id!=='pipeline-device-cleanup'||node.type!=='call-tool'||cfg?.toolId!=='p1_chat'||cfg.agentId!=='root-agent'||Object.keys(cfg).some(k=>!['toolId','agentId','arguments','metadata'].includes(k))||!args||Object.keys(args).some(k=>!['action','message','create_session_id'].includes(k))||args.action!=='send_message'||args.message!==objective||args.create_session_id!=='{{workflow.sessionId}}'||cfg.metadata?.taskExecution?.autoApproveTools!==false||Object.keys(cfg.metadata).some(k=>k!=='taskExecution')||Object.keys(cfg.metadata.taskExecution).some(k=>k!=='autoApproveTools'))throw Error('Pipeline cleanup task no longer matches the guarded workflow');
+      if(!graph||Object.keys(graph).some(k=>k!=='tool')||node?.id!=='pipeline-device-cleanup'||node.type!=='call-tool'||cfg?.toolId!=='p1_chat'||cfg.agentId!=='root-agent'||Object.keys(cfg).some(k=>!['toolId','agentId','arguments','metadata'].includes(k))||!args||Object.keys(args).some(k=>!['action','message','create_session_id'].includes(k))||args.action!=='send_message'||args.message!==objective||args.create_session_id!=='{{workflow.sessionId}}'||typeof cfg.metadata?.taskExecution?.autoApproveTools!=='boolean'||Object.keys(cfg.metadata).some(k=>k!=='taskExecution')||Object.keys(cfg.metadata.taskExecution).some(k=>k!=='autoApproveTools'))throw Error('Pipeline cleanup task no longer matches the guarded workflow');
       if(task.latestRunStatus==='paused')throw Error('Existing cleanup run is paused; preserve it');
       // Reuse a verified Pipeline-owned in-flight run instead of launching a duplicate.
       const entries=fs.readdirSync(root);if(entries.length>100)throw Error('Maintenance receipt lookup is incomplete');
@@ -132,19 +166,36 @@ async function control(input) {
         const value=await tool({action:'get_run',taskId:task.id,runId:prior.receipt.runId});
         if(value.taskId!==task.id||value.run?.id!==prior.receipt.runId||value.run.taskId!==task.id)throw Error('Existing cleanup run binding changed');
         if(value.run.status==='paused')throw Error('Existing cleanup run is paused; preserve it');
-        if(value.run.status==='running'&&value.durable_state?.status==='running'&&value.activity?.provider_owner_present===true){
+        const durable=value.durable_state;
+        // Only a new standalone operator cleanup request may continue a completed
+        // provider turn whose task remains active. Conditional/user waits and
+        // automatic deployment workflows retain their pause.
+        const manualPaused=input.buildsOnly===true&&durable?.status==='paused'&&durable.wait_reason===null&&durable.wait_condition===null&&value.task?.status==='active'&&value.activity?.provider_owner_present===false&&!value.activity?.blocker;
+        if(value.run.status==='running'&&(durable?.status==='running'||manualPaused)&&value.activity?.status==='available'&&value.activity?.blocker?.kind!=='input'){
+          {
+            const sessionId=prior.receipt.sessionId;
+            if(!sessionId)throw Error('Existing cleanup session is unavailable; preserve the run');
+            if(sessionId!==task.chatTarget.sessionId||value.activity?.session_id!==sessionId)throw Error('Existing cleanup session binding changed');
+            // Autopilot changes only this persisted Pipeline-owned chat. Native
+            // collectors still enforce ownership/pins; no task hold is resumed.
+            const modeResponse=await fetch(new URL('/agents/root-agent/tools/execute',origin),{method:'POST',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:JSON.stringify({params:{name:'p1_chat',arguments:{action:'set_agent_mode',session_id:sessionId,agent_id:'root-agent',auto_approve_tools:true,tool_approval_mode:'all',x_aglit_ai_tool_reason:'Enable operator-authorized autopilot only for this verified Pipeline cleanup workflow'}}}),signal:AbortSignal.timeout(30000)});
+            const modeOutput=await modeResponse.json(),mode=modeOutput.result?.structuredContent;
+            if(!modeResponse.ok||modeOutput.result?.isError||mode?.success!==true||mode.toolApprovalMode!=='all'||modeOutput.result?._meta?.sessionId!==sessionId)throw Error('Pipeline cleanup autopilot was not confirmed');
+            const continued=await tool({action:'continue',objective:runObjective,employee_instructions:runObjective,task_id:task.id,run_id:prior.receipt.runId,session_id:sessionId,send_follow_up:true,focus:false});
+            if(continued.decision!=='continued'||continued.selectedTaskId!==task.id||continued.selectedChatSessionId!==sessionId||continued.followUpQueued!==true)throw Error('Build cleanup follow-up was not confirmed');
+          }
           const metrics=await computerMetrics();const receipt={...prior.receipt,requestedAt:Date.now(),diskFreeBytesBefore:metrics.diskFreeBytes};
-          writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,reusedFromJobId:prior.jobId,receipt});return receipt;
+          writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,scope:input.buildsOnly?'builds':'capacity',reusedFromJobId:prior.jobId,receipt});return receipt;
         }
         if(!['completed','succeeded','failed','cancelled','canceled'].includes(value.run.status))throw Error('Existing cleanup owner is unconfirmed; preserve it');
       }
       if(['pending','queued','running','starting','waiting'].includes(task.latestRunStatus)||task.latestRunId&&!task.latestRunStatus)throw Error('Existing cleanup run is busy or unconfirmed');
       const metrics=await computerMetrics();
       writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,phase:'requesting',requestedAt:Date.now()});
-      const launched=await tool({action:'run',taskId:task.id,triggerSource:'manual'});
+      const launched=await tool({action:'run',taskId:task.id,triggerSource:'manual',autoApproveTools:true,arguments:{message:runObjective}});
       if(launched.taskId!==task.id||typeof launched.runId!=='string'||! /^[A-Za-z0-9._-]{1,128}$/.test(launched.runId)||launched.status!=='started')throw Error('Device cleanup task launch was not confirmed');
       const receipt={deviceId:input.deviceId,taskId:task.id,runId:launched.runId,...(launched.sessionId?{sessionId:launched.sessionId}:{}),requestedAt:Date.now(),state:'requested',diskFreeBytesBefore:metrics.diskFreeBytes,minimumFreeBytes:50e9};
-      writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,receipt});
+      writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,scope:input.buildsOnly?'builds':'capacity',receipt});
       return receipt;
     }finally{fs.closeSync(lockFd);fs.unlinkSync(lock);}
   }

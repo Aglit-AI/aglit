@@ -6,6 +6,7 @@ import type { AgentSkillsData } from '../agent/agent-skills-storage';
 import type { GlobalSkillRecord } from './global-skills-service';
 
 import { parseFrontmatter } from './project-validation-skills-service';
+import { isCodeManagedRootSkillId, withRootWorkspaceSkills } from '@aglit-ai/root-workspace';
 
 const PREFIX = 'aglit-saved-';
 const compact = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 400);
@@ -95,13 +96,17 @@ export async function materializeCodexAgentSkills({
       recipe.body
     );
   }
-  for (const skill of globalSkills) {
+  for (const skill of withRootWorkspaceSkills(globalSkills)) {
     // Callers use listGlobalSkillsForAgent; retain its assignment boundary defensively.
-    if (agentId !== 'root-agent' && !skill.agentIds.includes(agentId)) continue;
+    if (
+      agentId !== 'root-agent' &&
+      !isCodeManagedRootSkillId(skill.id) &&
+      !('agentIds' in skill && Array.isArray(skill.agentIds) && skill.agentIds.includes(agentId))
+    ) continue;
     const actions = skill.actions || [];
     const body = [
-      skill.website ? `Website: ${skill.website}` : '',
-      skill.appId ? `App: ${skill.appId}` : '',
+      'website' in skill && skill.website ? `Website: ${skill.website}` : '',
+      'appId' in skill && skill.appId ? `App: ${skill.appId}` : '',
       skill.content,
       ...actions.map(
         (action, index) => `- [${action.name}](actions/${index}.md): ${action.description}`

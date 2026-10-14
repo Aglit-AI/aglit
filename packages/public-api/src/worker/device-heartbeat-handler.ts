@@ -1,11 +1,11 @@
 import type { Context } from 'hono';
-import type { KVNamespace } from '@cloudflare/workers-types';
 import type { RemoteAccessApiVariables } from './remote-access-api-worker';
 import { deviceTelemetryKey, isDeviceHeartbeat, loadDeviceTelemetry } from './device-telemetry';
+import { writeCurrentDeviceTelemetry, type DeviceTelemetryStoreEnv } from './device-telemetry-store';
 
 export const handleDeviceHeartbeat = async (
   c: Context<{
-    Bindings: { SCOPED_REMOTE_DEVICES?: KVNamespace };
+    Bindings: DeviceTelemetryStoreEnv;
     Variables: RemoteAccessApiVariables;
   }>
 ): Promise<Response> => {
@@ -23,6 +23,10 @@ export const handleDeviceHeartbeat = async (
   if (!kv) return c.json({ error: 'device_telemetry_unavailable' }, 503);
   // Signed sample time, not arrival time: replay never refreshes lastSeen.
   const lastSeen = c.req.header('x-aglit-request-timestamp')!;
+  if (await writeCurrentDeviceTelemetry(c.env, { deviceId: auth.deviceId, platform: payload.platform, specs: payload.specs, lastSeen })) {
+    return c.json({ success: true });
+  }
+  // Compatibility for environments without the existing private state binding.
   const existing = await loadDeviceTelemetry(kv, auth.deviceId);
   if (!existing || Date.parse(lastSeen) > Date.parse(existing.lastSeen)) {
     await kv.put(

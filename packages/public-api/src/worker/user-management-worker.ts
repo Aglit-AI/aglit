@@ -11,11 +11,13 @@ import { acceptedTeamNotificationRecipient } from './team-notification-recipient
 import { buildFcmData } from './fcm-notification-data';
 import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
-import { loadDeviceTelemetry, mergeDeviceTelemetry } from './device-telemetry';
+import { mergeDeviceTelemetry } from './device-telemetry';
+import { loadCurrentDeviceTelemetries } from './device-telemetry-store';
 import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './remote-access/managed-device-viewer-access';
 import {
   isFixedReviewLoginCode,
   isFixedReviewLoginEmail,
+  isInviteQaLoginEmail,
   NO_DEVICE_REVIEW_LOGIN_EMAIL,
 } from './review-login-accounts';
 
@@ -150,6 +152,7 @@ type Variables = {
 };
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
+  REALTIME_SESSION_STATE?: DurableObjectNamespace;
   USER_CHAT_STARS?: DurableObjectNamespace;
   USER_OPENED_CHATS?: KVNamespace;
   TEAM_ACCESS_STATE?: DurableObjectNamespace;
@@ -222,6 +225,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
   AGLIT_APP_REVIEW_LOGIN_EMAILS?: string;
   AGLIT_APP_REVIEW_LOGIN_CODE?: string;
+  AGLIT_INVITE_QA_LOGIN_ACCOUNTS?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   SESSION_HMAC_SECRET?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?: string;
@@ -4073,15 +4077,6 @@ app.post('/auth/email/request-code', async c => {
       });
     }
 
-    if (isFixedReviewLoginEmail(c.env, normalizedEmail)) {
-      return c.json({
-        success: true,
-        codeSent: true,
-        expiresInSeconds: 24 * 60 * 60,
-        delivery: 'app-review-fixed-code',
-      });
-    }
-
     const clientIp = resolveClientIp(c.req);
     const requestIpCount = await incrementRateLimit(
       c.env.USER_SESSIONS,
@@ -4113,6 +4108,15 @@ app.post('/auth/email/request-code', async c => {
         },
         429
       );
+    }
+
+    if (isFixedReviewLoginEmail(c.env, normalizedEmail)) {
+      return c.json({
+        success: true,
+        codeSent: true,
+        expiresInSeconds: 24 * 60 * 60,
+        delivery: 'app-review-fixed-code',
+      });
     }
 
     const code = generateEmailLoginCode();
@@ -4186,6 +4190,11 @@ app.post('/auth/email/demo-eligibility', async c => {
         },
         400
       );
+    }
+
+    // This preflight permits login only; team/device authorization still requires membership.
+    if (isInviteQaLoginEmail(c.env, normalizedEmail)) {
+      return c.json({ success: true, eligible: true, companyDomain: null });
     }
 
     const demoAccountCompany = await resolveModelDemoAccountCompany(c.env, normalizedEmail);
@@ -6924,20 +6933,25 @@ app.get('/me/devices', requireAuth, async c => {
       return [];
     });
     const managedDevices = await listManagedRegistryDevicesForUser(c.env, acting.subject);
-    const managedLiveRowsList = await Promise.all(
-      managedDevices.map(async device => {
-        const [live, telemetry] = await Promise.all([
-          loadGlobalRemoteDeviceByDeviceId(c.env, device.deviceId),
-          loadDeviceTelemetry(c.env.SCOPED_REMOTE_DEVICES, device.deviceId),
-        ]).catch(error => {
+    const [telemetry, liveDevices] = await Promise.all([
+      loadCurrentDeviceTelemetries(c.env, managedDevices.map(device => device.deviceId)).catch(error => {
+        console.warn('[UserManagement] Managed-device telemetry unavailable', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return new Map();
+      }),
+      Promise.all(managedDevices.map(device =>
+        loadGlobalRemoteDeviceByDeviceId(c.env, device.deviceId).catch(error => {
           console.warn('[UserManagement] Live managed-device KV lookup unavailable', {
             deviceId: device.deviceId,
             error: error instanceof Error ? error.message : String(error),
           });
-          return [null, null] as const;
-        });
-        return [device.deviceId, mergeDeviceTelemetry(device, [live, telemetry])] as const;
-      })
+          return null;
+        })
+      )),
+    ]);
+    const managedLiveRowsList = managedDevices.map((device, index) =>
+      [device.deviceId, mergeDeviceTelemetry(device, [liveDevices[index], telemetry.get(device.deviceId)])] as const
     );
     const managedLiveRows = new Map(
       managedLiveRowsList.flatMap(([deviceId, live]) =>
