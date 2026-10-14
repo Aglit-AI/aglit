@@ -260,8 +260,17 @@ export function mountCustomerSetup(deps: {
       finally { vmOperationPending = false; }
     }
     if (fields.action === 'stop-vm') {
-      if (await custody.cancelFactorySetup()) return { state: 'stopped' };
-      return deps.stopGuest();
+      let factoryStopped = false; let factoryFailed = false; let failure: unknown; let stopped: unknown;
+      try { factoryStopped = await custody.cancelFactorySetup(); } catch (error) { factoryFailed = true; failure = error; }
+      // The factory owns the exact VM child; the native controller owns its
+      // runtime/tunnel/bootstrap. Join both before reporting Stop completed.
+      try { stopped = await deps.stopGuest(); }
+      catch (error) {
+        if (factoryFailed) throw new AggregateError([failure, error], 'Original mini computer cleanup did not settle');
+        throw error;
+      }
+      if (factoryFailed) throw failure;
+      return factoryStopped ? { state: 'stopped' } : stopped;
     }
     if (fields.action === 'save') {
       if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
