@@ -5048,11 +5048,15 @@ def verified_requested_generation(response_body=None):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{main_port}/health", timeout=10) as response:
             main = json.loads(response.read().decode())
-        with urllib.request.urlopen(f"http://127.0.0.1:{generation_remote_port}/health", timeout=10) as response:
+        remote_request = urllib.request.Request(
+            f"http://127.0.0.1:{generation_remote_port}/__aglit/runtime/desktop-capture-ready?timeoutMs=10000",
+            headers={"x-aglit-sdk-authorization": promotion_sdk_token},
+        )
+        with urllib.request.urlopen(remote_request, timeout=15) as response:
             remote = json.loads(response.read().decode())
     except Exception:
         return None
-    if (main.get("status") != "ok" or remote.get("status") != "ok"
+    if (main.get("status") != "ok" or remote.get("status") != "ready" or remote.get("success") is not True
             or main.get("generationId") != requested_id or remote.get("generationId") != requested_id
             or (main.get("buildInfo") or {}).get("fingerprint") != requested_build["fingerprint"]
             or (main.get("buildInfo") or {}).get("gitCommit") != requested_build["gitCommit"]):
@@ -10371,11 +10375,15 @@ def verified_requested_generation(response_body=None):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{main_port}/health", timeout=10) as response:
             main = json.loads(response.read().decode())
-        with urllib.request.urlopen(f"http://127.0.0.1:{generation_remote_port}/health", timeout=10) as response:
+        remote_request = urllib.request.Request(
+            f"http://127.0.0.1:{generation_remote_port}/__aglit/runtime/desktop-capture-ready?timeoutMs=10000",
+            headers={"x-aglit-sdk-authorization": promotion_sdk_token},
+        )
+        with urllib.request.urlopen(remote_request, timeout=15) as response:
             remote = json.loads(response.read().decode())
     except Exception:
         return None
-    if (main.get("status") != "ok" or remote.get("status") != "ok"
+    if (main.get("status") != "ok" or remote.get("status") != "ready" or remote.get("success") is not True
             or main.get("generationId") != requested_id or remote.get("generationId") != requested_id
             or (main.get("buildInfo") or {}).get("fingerprint") != requested_build["fingerprint"]
             or (main.get("buildInfo") or {}).get("gitCommit") != requested_build["gitCommit"]):
