@@ -9,9 +9,27 @@ export interface CustomerGuestSupervisorService {
   close(): Promise<void>;
 }
 
+export interface CustomerGuestRuntimeWorkerLease {
+  readonly generationId: string;
+  readonly source: string;
+  readonly workerExports: Readonly<Record<string, unknown>>;
+  /** Closed child entry in the same admitted release, held through worker drain. */
+  readonly geminiWorkerPath: string;
+  assertCurrent(): void;
+  release(): void;
+}
+
+export interface CustomerGuestSupervisorCapabilities {
+  /** Cheap native state snapshot for cache/idle-worker retirement, never caller input. */
+  getSelectedRuntime(): Readonly<{ generationId: string; source: string }> | null;
+  /** Actual selected runtime only. No caller-selected root or generation ID. */
+  acquireRuntimeWorker(): Promise<CustomerGuestRuntimeWorkerLease>;
+}
+
 export type CustomerGuestSupervisorFactory = (
 /** Abort must cancel startup and release acquired endpoints before rejecting. */
-  signal: AbortSignal
+  signal: AbortSignal,
+  capabilities: CustomerGuestSupervisorCapabilities
 ) => Promise<CustomerGuestSupervisorService>;
 
 const environmentKeys = new Set(['AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'AGLIT_PROXY_DUMMY_TOKEN']);
@@ -25,12 +43,15 @@ export class CustomerGuestSupervisorLifecycle {
   private disposed = false;
   private admittedEnvironment: Readonly<Record<string, string>> = Object.freeze({});
 
-  constructor(private readonly factory: CustomerGuestSupervisorFactory) {}
+  constructor(
+    private readonly factory: CustomerGuestSupervisorFactory,
+    private readonly capabilities: CustomerGuestSupervisorCapabilities
+  ) {}
 
   async start(): Promise<void> {
     if (this.disposed) throw new Error('Customer guest supervisor is closed');
     if (!this.pending) {
-      this.pending = Promise.resolve().then(() => this.factory(this.abort.signal)).then(async service => {
+      this.pending = Promise.resolve().then(() => this.factory(this.abort.signal, this.capabilities)).then(async service => {
         if (this.disposed) {
           await service.close();
           throw new Error('Customer guest supervisor closed during startup');

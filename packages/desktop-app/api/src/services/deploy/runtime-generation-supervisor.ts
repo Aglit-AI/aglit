@@ -1,4 +1,4 @@
-import { CustomerGuestSupervisorLifecycle, type CustomerGuestSupervisorFactory } from './customer-guest-supervisor-lifecycle';
+import { CustomerGuestSupervisorLifecycle, type CustomerGuestSupervisorFactory, type CustomerGuestRuntimeWorkerLease } from './customer-guest-supervisor-lifecycle';
 import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import { selectRuntimeRecoverySeed } from './runtime-recovery-seed';
 import { createGenerationProxyAgent } from './generation-proxy-agent';
@@ -29,6 +29,7 @@ import { execFile, spawn, spawnSync, type ChildProcess } from 'child_process';
 import { pipeline } from 'stream';
 import { runtimeReleasePublicKey, runtimeReleaseFeedUrl } from './runtime-release-key';
 const { verifyRuntimeDirectory, stageRuntimeRelease, holdRuntimeCustody } = require('./runtime-release.cjs');
+const { loadHeldCustomerGuestWorker, holdCustomerGuestWorkerFile } = require('./customer-guest-worker-loader.cjs');
 const { startRuntimePull } = require('./runtime-release-pull.cjs');
 const { fetchRuntimeGit, gitFeed, parseRuntimePointer, reclaimRuntimeDirectories } = require('./runtime-release-git.cjs');
 
@@ -2219,9 +2220,86 @@ export class RuntimeGenerationSupervisor {
     const key = Symbol.for('aglit.customer-guest-supervisor-service');
     const options = this.options as SupervisorOptions & { [key: symbol]: CustomerGuestSupervisorLifecycle };
     if (!options[key]) Object.defineProperty(options, key, {
-      value: new CustomerGuestSupervisorLifecycle(this.options.customerGuestServiceFactory),
+      value: new CustomerGuestSupervisorLifecycle(this.options.customerGuestServiceFactory, {
+        getSelectedRuntime: () => {
+          const generation = this.getActiveGeneration();
+          if (this.isClosing || !generation || !this.isGenerationRoutable(generation)) return null;
+          const source = generation.runtimeReleasePath ? generation.runtimeBuildInfo?.gitCommit : getDesktopBuildInfo()?.gitCommit;
+          return source && /^[a-f0-9]{40}$/.test(source) ? Object.freeze({ generationId: generation.id, source }) : null;
+        },
+        acquireRuntimeWorker: () => this.acquireCustomerRuntimeWorker(),
+      }),
     });
     return options[key];
+  }
+
+  private getCustomerWorkerLeases(): Map<object, { generationId: string; root?: string }> {
+    const key = Symbol.for('aglit.customer-guest-runtime-worker-leases');
+    const options = this.options as SupervisorOptions & { [key: symbol]: Map<object, { generationId: string; root?: string }> };
+    if (!options[key]) Object.defineProperty(options, key, { value: new Map() });
+    return options[key];
+  }
+
+  private async acquireCustomerRuntimeWorker(): Promise<CustomerGuestRuntimeWorkerLease> {
+    if (this.isClosing || this.isStandby || !this.options.customerGuestServiceFactory) throw new Error('Customer runtime owner unavailable');
+    const generation = this.getActiveGeneration();
+    if (!generation || !this.isGenerationRoutable(generation)) throw new Error('Customer runtime not selected');
+    if (!['darwin', 'win32'].includes(process.platform)) throw new Error('Unsupported customer guest platform');
+    const relative = `electron/customer-${process.platform === 'darwin' ? 'mac' : 'windows'}-guest-worker.js`;
+    const childRelative = 'electron/customer-gemini-worker.js';
+    const nativeRoot = resolveRuntimeRootForAppPath(this.appPath);
+    let root: string;
+    let source: string | undefined;
+    let record: { sha256: string; bytes: number } | undefined;
+    let childRecord: { sha256: string; bytes: number } | undefined;
+    let rootCustody: { assertCurrent(): void; close(): void } | undefined;
+    let assertRootCurrent: () => void;
+    if (generation.runtimeReleasePath) {
+      const verified = verifyRuntimeDirectory(generation.runtimeReleasePath, runtimeReleasePublicKey,
+        readBuildInfoForAppPath(this.appPath), nativeRoot, PathManager.getUserDataPath());
+      root = verified.root;
+      source = verified.manifest.source;
+      record = verified.manifest.files.find((file: { path: string }) => file.path === `dist-electron/desktop-app/${relative}`);
+      childRecord = verified.manifest.files.find((file: { path: string }) => file.path === `dist-electron/desktop-app/${childRelative}`);
+      rootCustody = holdRuntimeCustody(root, PathManager.getUserDataPath());
+      assertRootCurrent = () => rootCustody!.assertCurrent();
+    } else {
+      // The first worker is admitted by the immutable manifest of this executing
+      // native controller. Do not trust a later named app's mutable manifest.
+      if (generation.appPath !== this.appPath || generation.developmentEntryPath) throw new Error('Customer worker requires its native baseline');
+      const baseline = getDesktopBuildInfo();
+      if (!baseline || baseline.dirty !== false) throw new Error('Clean native worker baseline required');
+      root = nativeRoot;
+      source = baseline.gitCommit ?? undefined;
+      record = baseline.files?.find(file => file.path === relative);
+      childRecord = baseline.files?.find(file => file.path === childRelative);
+      const nativeStat = fs.lstatSync(root);
+      if (!nativeStat.isDirectory() || nativeStat.isSymbolicLink() || fs.realpathSync(root) !== root) throw new Error('Native worker root custody denied');
+      assertRootCurrent = () => {
+        const current = fs.lstatSync(root);
+        if (current.dev !== nativeStat.dev || current.ino !== nativeStat.ino || current.isSymbolicLink() || fs.realpathSync(root) !== root) throw new Error('Native worker root changed');
+      };
+    }
+    let heldChild: { file: string; assertCurrent(): void; close(): void } | undefined;
+    let held: { workerExports: Record<string, unknown>; assertCurrent(): void; close(): void } | undefined;
+    try {
+      if (!source || !/^[a-f0-9]{40}$/.test(source) || !record || !childRecord) throw new Error('Selected release has no admitted customer worker');
+      heldChild = holdCustomerGuestWorkerFile({ file: path.join(root, 'dist-electron/desktop-app', childRelative), record: childRecord, assertRootCurrent });
+      held = loadHeldCustomerGuestWorker({ file: path.join(root, 'dist-electron/desktop-app', relative), record, assertRootCurrent });
+      const exportName = process.platform === 'darwin' ? 'createCustomerMacGuestModelWorker' : 'createCustomerWindowsGuestModelWorker';
+      if (typeof held!.workerExports[exportName] !== 'function') throw new Error('Customer runtime worker ABI missing');
+      if (this.isClosing || this.getActiveGeneration() !== generation) throw new Error('Selected worker changed during admission');
+      const heldWorker = held!;
+      const childWorker = heldChild!;
+      const leaseKey = {};
+      const leases = this.getCustomerWorkerLeases();
+      leases.set(leaseKey, { generationId: generation.id, root: generation.runtimeReleasePath });
+      let released = false;
+      return Object.freeze({ generationId: generation.id, source, geminiWorkerPath: childWorker.file, workerExports: Object.freeze({ ...heldWorker.workerExports }),
+        assertCurrent: () => { if (released || this.isClosing) throw new Error('Customer worker lease unavailable'); heldWorker.assertCurrent(); childWorker.assertCurrent(); },
+        release: () => { if (!released) { released = true; leases.delete(leaseKey); heldWorker.close(); childWorker.close(); rootCustody?.close(); } },
+      });
+    } catch (error) { held?.close(); heldChild?.close(); rootCustody?.close(); throw error; }
   }
 
   private getGenerationConnections(): Map<string, number> {
@@ -7517,6 +7595,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (!force && liveProviderSessionCount === 0) {
         this.closeReconnectableGenerationListStreams(generation);
       }
+      if ([...this.getCustomerWorkerLeases().values()].some(lease => lease.generationId === generation.id)) continue;
       if (!force && (this.getGenerationConnections().get(generation.id) ?? 0) > 0) continue;
 
       // The fresh process inventory yields; promotion/rollback may have selected
@@ -7658,6 +7737,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       g.runtimeReleasePath && (g.id === this.state.activeGenerationId || g.id === this.state.rollbackGenerationId ||
         isPidAlive(g.pid) || g.status !== 'stopped' || !g.retirementVerifiedAt))
       .map(g => g.runtimeReleasePath!);
+    retainedPaths.push(...[...this.getCustomerWorkerLeases().values()].flatMap(lease => lease.root ? [lease.root] : []));
     reclaimRuntimeDirectories({ profileRoot: PathManager.getUserDataPath(), directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
       publicKey: runtimeReleasePublicKey, baseline: readBuildInfoForAppPath(this.appPath),
       nativeRoot: resolveRuntimeRootForAppPath(this.appPath), retainedPaths,
