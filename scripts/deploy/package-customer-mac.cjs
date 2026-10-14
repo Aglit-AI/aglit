@@ -109,7 +109,8 @@ async function packageCustomerMac(options) {
     entry.version !== options.version
   )
     throw new Error("Frozen source/version do not match the customer app");
-  const { admitCustomerMacFactoryBundle } = require('./customer-mac-factory-bundle.cjs');
+  const { admitCustomerMacFactoryBundle, hasHardenedCodeDirectory,
+    customerMacPublisherRequirement } = require('./customer-mac-factory-bundle.cjs');
   const factoryParsers = require(path.join(repoRoot,
     'packages/desktop-app/dist-electron/desktop-app/electron/customer-mac-factory-package-admission.js'));
   const factoryBundle = admitCustomerMacFactoryBundle(
@@ -129,7 +130,8 @@ async function packageCustomerMac(options) {
   ]);
   if (bundleId !== "ai.aglit.desktop" || version !== entry.version)
     throw new Error("Customer bundle identity/version required");
-  command("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
+  command("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--all-architectures",
+    "-R", customerMacPublisherRequirement, app]);
   // codesign emits display metadata on stderr; inspect it separately without exposing keys.
   const display = spawnSync("codesign", ["--display", "--verbose=4", app], {
     encoding: "utf8",
@@ -138,7 +140,7 @@ async function packageCustomerMac(options) {
   if (
     display.status !== 0 ||
     !/Authority=Developer ID Application:/.test(display.stderr) ||
-    !/flags=.*runtime/.test(display.stderr)
+    !hasHardenedCodeDirectory(display.stderr)
   )
     throw new Error("Developer ID and hardened runtime required");
   command("spctl", ["--assess", "--type", "execute", "--verbose=2", app]);

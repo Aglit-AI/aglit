@@ -171,6 +171,13 @@ canonical JSON/catalog parsers: 14,048 bytes, SHA-256
 The native compiler service stopped afterward. Five changed CJS build/package
 leaves and the new authoritative bundle schema passed targeted syntax checks.
 No native helper admission, copied factory resource or full App package was run.
+Independent source review caught a concrete hardened-runtime parsing problem:
+an unanchored display regex could match an executable pathname. Admission now
+requires one actual CodeDirectory line and numeric flag bit `0x10000`; newline
+manifest paths are rejected. Final app packaging also verifies the exact Aglit
+publisher requirement. A read-only native metadata observation on the retained
+helper returned `0x20002(adhoc,linker-signed)` and correctly rejected it as lacking
+hardened runtime. This did not execute or sign that helper.
 
 Read-only original Agle readiness confirmed UID501, VirtualMac2,1, its original
 Tailscale identity and existing valid Aglit Developer ID. Its private-key usability

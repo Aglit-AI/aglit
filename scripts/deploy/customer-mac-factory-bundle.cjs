@@ -13,6 +13,13 @@ const rows = Object.freeze([
 ]);
 const denied = () => new Error('Qualified Mac factory catalog and signed native package resources required');
 const stamp = s => [s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
+function hasHardenedCodeDirectory(display) {
+  if (typeof display !== 'string') return false;
+  const lines = display.split(/\r?\n/).filter(line => line.startsWith('CodeDirectory '));
+  if (lines.length !== 1 || [...lines[0].matchAll(/\bflags=/g)].length !== 1) return false;
+  const flags = /\bflags=0x([0-9a-f]{1,8})(?:\(|\s|$)/i.exec(lines[0]);
+  return Boolean(flags && (parseInt(flags[1],16) & 0x10000) !== 0);
+}
 function directory(file) {
   const s = fs.lstatSync(file);
   if (!s.isDirectory() || s.isSymbolicLink() || s.uid !== process.getuid?.() ||
@@ -44,11 +51,11 @@ function nativeHelper(file) {
     { encoding: 'utf8', timeout: 15000, maxBuffer: 1024 });
   if (verify.error || verify.status !== 0 || display.error || display.status !== 0 ||
       arch.error || arch.status !== 0 || arch.stdout.trim() !== 'arm64' ||
-      !/\bflags=0x[0-9a-f]+\(.*\bruntime\b/i.test(display.stderr || '')) throw denied();
+      !hasHardenedCodeDirectory(display.stderr)) throw denied();
 }
 function admitCustomerMacFactoryBundle(manifestPath, sourceCommit, parsers) {
   if (process.platform !== 'darwin' || process.arch !== 'arm64' || typeof manifestPath !== 'string' ||
-      !path.isAbsolute(manifestPath) || path.basename(manifestPath) !== 'customer-mac-factory-bundle.json' ||
+      !path.isAbsolute(manifestPath) || /[\0\r\n]/.test(manifestPath) || path.basename(manifestPath) !== 'customer-mac-factory-bundle.json' ||
       typeof parsers?.parseFactoryJson !== 'function' || typeof parsers?.parseCustomerMacFactoryCatalog !== 'function') throw denied();
   const size = fs.lstatSync(manifestPath).size;
   if (size < 1 || size > 65536) throw denied();
@@ -89,4 +96,4 @@ function admitCustomerMacFactoryBundle(manifestPath, sourceCommit, parsers) {
     },
   });
 }
-module.exports = { admitCustomerMacFactoryBundle };
+module.exports = { admitCustomerMacFactoryBundle, hasHardenedCodeDirectory, customerMacPublisherRequirement: publisher };
