@@ -4253,14 +4253,23 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               properties:
                 input:
                   type: string
+                data:
+                  type: string
+                  description: Compatibility alias; provide exactly one input field
                 waitForOutput:
                   type: boolean
                 sessionId:
                   type: string
-              required: [input]
+                  minLength: 1
+                agentId: { type: string, minLength: 1 }
+                deviceId: { type: string, minLength: 1 }
+              oneOf:
+                - required: [input]
+                - required: [data]
       responses:
         '200':
           description: Terminal input accepted
@@ -4288,11 +4297,19 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               properties:
                 cols:
                   type: integer
+                  minimum: 1
+                  maximum: 1000
                 rows:
                   type: integer
+                  minimum: 1
+                  maximum: 1000
+                sessionId: { type: string, minLength: 1 }
+                agentId: { type: string, minLength: 1 }
+                deviceId: { type: string, minLength: 1 }
               required: [cols, rows]
       responses:
         '200':

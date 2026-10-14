@@ -135,7 +135,14 @@ export function createTerminalSessionsRouter(
   const sendInputHandler = async (req: Request, res: Response) => {
     try {
       const { windowId } = req.params;
-      const rawInput = req.body?.input ?? req.body?.data;
+      const body = req.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body) ||
+          Object.keys(body).some(key => !['input','data','waitForOutput','agentId','sessionId','deviceId'].includes(key)) ||
+          (body.input !== undefined && body.data !== undefined) ||
+          (body.input !== undefined && typeof body.input !== 'string') || (body.data !== undefined && typeof body.data !== 'string') ||
+          (body.waitForOutput !== undefined && typeof body.waitForOutput !== 'boolean') ||
+          ['agentId','sessionId','deviceId'].some(key => body[key] !== undefined && (typeof body[key] !== 'string' || !body[key].trim()))) return res.status(400).json({ error: 'Invalid terminal input body' });
+      const rawInput = body.input ?? body.data;
       const input = typeof rawInput === 'string' ? rawInput : null;
 
       if (!windowId) {
@@ -172,13 +179,16 @@ export function createTerminalSessionsRouter(
   const resizeSessionHandler = async (req: Request, res: Response) => {
     try {
       const { windowId } = req.params;
-      const cols = Number(req.body?.cols);
-      const rows = Number(req.body?.rows);
+      const body = req.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['cols','rows','agentId','sessionId','deviceId'].includes(key)) ||
+          ['agentId','sessionId','deviceId'].some(key => body[key] !== undefined && (typeof body[key] !== 'string' || !body[key].trim()))) return res.status(400).json({ error: 'Invalid terminal resize body' });
+      const cols = body.cols;
+      const rows = body.rows;
 
       if (!windowId) {
         return res.status(400).json({ error: 'windowId is required' });
       }
-      if (!Number.isFinite(cols) || !Number.isFinite(rows) || cols <= 0 || rows <= 0) {
+      if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols <= 0 || rows <= 0 || cols > 1000 || rows > 1000) {
         return res.status(400).json({ error: 'Valid cols and rows are required' });
       }
 
