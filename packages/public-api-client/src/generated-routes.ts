@@ -162,6 +162,12 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['PipelineRunnerRequest'];
     output: Record<string, unknown>;
   };
+  '/pipeline/runner/connection': {
+    input: {
+  "channel": "commands" | "builds" | "inventory";
+};
+    output: unknown;
+  };
   '/subdomains/register-device': {
     input: components['schemas']['PublicApiDeviceTunnelRegistrationRequest'];
     output: components['schemas']['PublicApiDeviceTunnelTokenResponse'];
@@ -846,7 +852,15 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","jobId","completions","source","observations","results","lease","success","error","resourceReceipt","build","reconciliation","maintenance","platform"],
+    requestBodyKeys: ["action","jobId","expectedUpdatedAt","completions","source","observations","results","lease","success","error","resourceReceipt","build","reconciliation","maintenance","platform"],
+  },
+  '/pipeline/runner/connection': {
+    pathTemplate: '/pipeline/runner/connection',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'void',
+    requestBodyKeys: null,
   },
   '/subdomains/register-device': {
     pathTemplate: '/subdomains/register-device',

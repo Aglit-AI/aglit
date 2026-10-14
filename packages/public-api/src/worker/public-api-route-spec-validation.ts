@@ -124,13 +124,6 @@ export const validatePublicApiRouteSpecCoverage = (options: {
 
 export const PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG = {
   topLevelRouteKeys: [
-    'GET /pipeline',
-    'GET /pipeline/login',
-    'GET /api/pipeline',
-    'GET /api/pipeline/commits',
-    'POST /api/pipeline/commands',
-    'POST /api/pipeline/controls',
-    'POST /api/pipeline/runner',
     'POST /api/device-recovery/restarts',
     'POST /api/device-recovery/poll',
     'POST /api/device-recovery/result',

@@ -1,3 +1,4 @@
+import { pipelineRunnerScope } from './pipeline-runner-auth';
 import { isPipelineOperator } from './pipeline-access';
 import { parseControl } from './pipeline-policy';
 import { Hono, type Context } from 'hono';
@@ -13,18 +14,6 @@ export async function isPipelineIngress(request: Request, env: PipelineEnv): Pro
   const a=await hash(supplied),b=await hash(env.PIPELINE_INGRESS_TOKEN);
   let difference=0;for(let i=0;i<a.length;i++)difference|=a[i]^b[i];return difference===0;
 }
-export async function pipelineRunnerScope(request: Request, env: PipelineEnv): Promise<'build-runner' | 'runner' | null> {
-  if (new URL(request.url).pathname !== '/api/pipeline/runner' || request.method !== 'POST') return null;
-  const supplied = request.headers.get('authorization') || '';
-  const hash = async (s:string) => new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
-  const a = await hash(supplied);
-  for (const [scope, token] of [['build-runner',env.PIPELINE_BUILD_TOKEN],['runner',env.PIPELINE_RUNNER_TOKEN]] as const) {
-    if (!token) continue;
-    const b=await hash('Bearer '+token); let difference=0;for(let i=0;i<a.length;i++) difference |= a[i]^b[i];
-    if (difference===0) return scope;
-  }
-  return null;
-}
 export async function isPipelineRunner(request:Request,env:PipelineEnv) { return Boolean(await pipelineRunnerScope(request,env)); }
 /** Called only inside the parent's consolidated authentication boundary. */
 export function authorizePipelineActor(c: Context): Response | undefined {
@@ -39,7 +28,10 @@ async function state(c: Context, operation:string, body:unknown = {}) {
   return new Response(result.body as unknown as BodyInit,{status:result.status,headers:{'content-type':'application/json','cache-control':'private, no-store'}});
 }
 export const pipelineApp = new Hono<{Bindings:PipelineEnv}>();
-pipelineApp.use('*',async(c,next)=>{c.header('Cache-Control','private, no-store');await next();});
+pipelineApp.use('*',async(c,next)=>{
+  if(c.req.path==='/api/pipeline/runner/connection'&&c.req.header('Upgrade')?.toLowerCase()==='websocket'){await next();if(c.res.status!==101)c.header('Cache-Control','private, no-store');}
+  else{c.header('Cache-Control','private, no-store');await next();}
+});
 pipelineApp.get('/pipeline/login', c => c.redirect('https://aglit.ai/?login=1&redirectTo='+encodeURIComponent('https://pipeline.aglit.ai/pipeline'),302));
 pipelineApp.get('/pipeline', c => {
   const nonce=crypto.randomUUID();c.header('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
@@ -62,6 +54,11 @@ pipelineApp.post('/api/pipeline/controls',async c=>{
   if(c.req.header('Origin')!==new URL(c.req.url).origin)return c.json({error:'Same-origin policy update required'},403);
   try {const text=await c.req.text();if(text.length>8192)throw Error('Policy too large');return state(c,'control',parseControl(JSON.parse(text)));}
   catch(error){return c.json({error:error instanceof Error?error.message:'Invalid policy'},400);}
+});
+pipelineApp.get('/api/pipeline/runner/connection',async c=>{
+  if (!await pipelineRunnerScope(c.req.raw,c.env)) return c.json({error:'Runner authentication required'},401);
+  if (!c.env.PIPELINE_STATE) return c.json({error:'Pipeline storage is not configured'},503);
+  return c.env.PIPELINE_STATE.get(c.env.PIPELINE_STATE.idFromName('pipeline-v1')).fetch(c.req.raw as never) as unknown as Promise<Response>;
 });
 pipelineApp.post('/api/pipeline/runner',async c=>{
   const scope=await pipelineRunnerScope(c.req.raw,c.env);
